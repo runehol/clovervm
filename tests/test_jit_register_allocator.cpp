@@ -3,6 +3,7 @@
 
 #include "jit/aarch64_allocation_constraints.h"
 #include "jit/allocation_publication.h"
+#include "jit/cfg_materializer.h"
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
 #include "jit/side_exit_lowering.h"
@@ -123,6 +124,50 @@ namespace cl::jit
             }
             return AllocationConstraints(register_definitions(),
                                          std::move(overrides));
+        }
+
+        struct AllocationAndCFG
+        {
+            PublishedAllocation published;
+            MaterializedCFG output;
+        };
+
+        Result<AllocationAndCFG, RegisterAllocationError>
+        allocate_and_materialize(CompilationSession &session,
+                                 const ControlFlowGraph &graph,
+                                 const AllocationConstraints &constraints)
+        {
+            auto problem =
+                CL_TRY(prepare_register_allocation(graph, constraints));
+            auto allocation = CL_TRY(assign_bundles(problem, constraints));
+            auto layout = CL_TRY(AllocationFrameLayout::create(
+                graph, allocation.spill_slot_count()));
+            auto published = publish_allocation(problem, allocation, layout);
+            verify_published_allocation(graph, problem, allocation, constraints,
+                                        published);
+            auto output =
+                materialize_cfg(session, graph, published.transfers(),
+                                constraints.materialization_scratch());
+            return Result<AllocationAndCFG, RegisterAllocationError>::ok(
+                {std::move(published), std::move(output)});
+        }
+
+        InstructionAllocationConstraints fixed_result(Instruction instruction,
+                                                      PhysicalRegister reg)
+        {
+            return InstructionAllocationConstraints(
+                instruction, {},
+                ResultConstraint{AccessTiming::Late, fixed(reg)});
+        }
+
+        void expect_register_move(Instruction instruction,
+                                  PhysicalRegister destination,
+                                  PhysicalRegister source)
+        {
+            ASSERT_EQ(InstructionKind::RegisterMove, instruction.kind());
+            auto move = instruction.as<RegisterMoveInstruction>();
+            EXPECT_EQ(destination, move.destination());
+            EXPECT_EQ(source, move.source());
         }
 
         // Give each endpoint its own bundle so aliases only become visible
@@ -1528,6 +1573,134 @@ namespace cl::jit
         EXPECT_DEATH(verify(missing, empty), "orphaned JIT transfer point");
     }
 
+    TEST(JitAllocationIntegration,
+         DuplicateEdgeArgumentMovesOnceAndPreservesSource)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto *entry = builder.emplace_block();
+        auto *target = builder.emplace_block();
+        auto mid = builder.emplace_parameter<ParameterInstruction>(entry);
+        std::array args{ProgramValueRef(mid), ProgramValueRef(mid)};
+        auto *edge = builder.make_block_edge(entry, target, args);
+        auto jump = builder.emplace_instruction<UnconditionalBranchInstruction>(
+            entry, edge);
+        auto bound = builder.emplace_parameter<ParameterInstruction>(target);
+        auto retained = builder.emplace_parameter<ParameterInstruction>(target);
+        auto use = builder.emplace_instruction<AndSMIInstruction>(
+            target, TaggedValueRef(bound), TaggedValueRef(retained));
+        builder.emplace_instruction<BareReturnInstruction>(target,
+                                                           TaggedValueRef(use));
+        auto *graph = builder.finalize();
+
+        // The bisect._right failure: hi = mid while mid itself stays live.
+        constexpr PhysicalRegister x6(RegisterClass::GPR, 6);
+        constexpr PhysicalRegister x13(RegisterClass::GPR, 13);
+        constexpr std::array registers{x6, x13};
+        auto constraints = gpr_constraints(
+            registers, {fixed_result(mid, x6), fixed_result(bound, x13),
+                        fixed_result(retained, x6)});
+        auto result = allocate_and_materialize(session, *graph, constraints);
+        ASSERT_TRUE(result);
+        const auto &[published, output] = result.value();
+        const auto &locations = published.assignments();
+        EXPECT_EQ(PhysicalLocation::reg(x6), locations.result(mid.id()));
+        EXPECT_EQ(PhysicalLocation::reg(x13), locations.result(bound.id()));
+        EXPECT_EQ(PhysicalLocation::reg(x6), locations.result(retained.id()));
+        EXPECT_EQ(PhysicalLocation::reg(x13), locations.input(use, 0));
+        EXPECT_EQ(PhysicalLocation::reg(x6), locations.input(use, 1));
+        ASSERT_EQ(2u, edge->arguments().size());
+        EXPECT_EQ(mid.id(), edge->arguments()[0].instruction_id());
+        EXPECT_EQ(mid.id(), edge->arguments()[1].instruction_id());
+
+        const auto &blocks = output.graph->blocks();
+        ASSERT_EQ(3u, blocks.size());
+        ASSERT_EQ(1u, blocks[0]->instruction_ids().size());
+        EXPECT_EQ(jump.id(), output.overlay.original_id(
+                                 blocks[0]->instruction_ids().front()));
+        ASSERT_EQ(1u, blocks[0]->block_successor_edges().size());
+        auto *incoming = blocks[0]->block_successor_edges()[0];
+        EXPECT_TRUE(incoming->arguments().empty());
+        auto *helper = incoming->target();
+        ASSERT_EQ(blocks[2], helper);
+        EXPECT_TRUE(helper->parameter_ids().empty());
+        ASSERT_EQ(2u, helper->instruction_ids().size());
+        expect_register_move(helper->instruction_at(0), x13, x6);
+        ASSERT_EQ(1u, helper->block_successor_edges().size());
+        auto *outgoing = helper->block_successor_edges()[0];
+        EXPECT_TRUE(outgoing->arguments().empty());
+        EXPECT_EQ(blocks[1], outgoing->target());
+        EXPECT_EQ(target->parameter_ids(), blocks[1]->parameter_ids());
+        ASSERT_FALSE(blocks[1]->instruction_ids().empty());
+        EXPECT_EQ(use.id(), blocks[1]->instruction_ids().front());
+    }
+
+    TEST(JitAllocationIntegration, OnlyOneArmNeedsACopyToSharedTarget)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto *entry = builder.emplace_block();
+        auto *target = builder.emplace_block();
+        auto a = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto b = builder.emplace_parameter<ParameterInstruction>(entry);
+        std::array yes_args{ProgramValueRef(a)};
+        std::array no_args{ProgramValueRef(b)};
+        auto *yes = builder.make_block_edge(entry, target, yes_args);
+        auto *no = builder.make_block_edge(entry, target, no_args);
+        auto branch = builder.emplace_instruction<ConditionalBranchInstruction>(
+            entry, TaggedValueRef(a), yes, no);
+        auto param = builder.emplace_parameter<ParameterInstruction>(target);
+        builder.emplace_instruction<BareReturnInstruction>(
+            target, TaggedValueRef(param));
+        auto *graph = builder.finalize();
+        auto constraints = gpr_constraints(
+            default_gprs, {fixed_result(a, x0), fixed_result(b, x1),
+                           fixed_result(param, x0)});
+        auto result = allocate_and_materialize(session, *graph, constraints);
+        ASSERT_TRUE(result);
+        const auto &[published, output] = result.value();
+        EXPECT_TRUE(published.transfers().edge(yes).empty());
+        EXPECT_FALSE(published.transfers().edge(no).empty());
+        const auto &blocks = output.graph->blocks();
+        ASSERT_EQ(3u, blocks.size());
+        ASSERT_EQ(1u, blocks[0]->instruction_ids().size());
+        ASSERT_EQ(InstructionKind::ConditionalBranch,
+                  blocks[0]->instruction_at(0).kind());
+        auto rebuilt =
+            blocks[0]->instruction_at(0).as<ConditionalBranchInstruction>();
+        EXPECT_NE(branch.id(), rebuilt.id());
+        EXPECT_EQ(branch.id(), output.overlay.original_id(rebuilt.id()));
+        EXPECT_EQ(a.id(), rebuilt.condition().instruction_id());
+        EXPECT_EQ(blocks[1], rebuilt.true_edge()->target());
+        EXPECT_EQ(blocks[2], rebuilt.false_edge()->target());
+        ASSERT_EQ(2u, blocks[2]->instruction_ids().size());
+        expect_register_move(blocks[2]->instruction_at(0), x0, x1);
+        ASSERT_EQ(1u, blocks[2]->block_successor_edges().size());
+        EXPECT_EQ(blocks[1], blocks[2]->block_successor_edges()[0]->target());
+    }
+
+    TEST(JitAllocationIntegration, EmptyScheduleReusesInstructionsInFreshGraph)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto *entry = builder.emplace_block();
+        auto value = emplace_constant(builder, entry, Value::from_smi(7));
+        builder.emplace_instruction<BareReturnInstruction>(entry, value);
+        auto *graph = builder.finalize();
+        auto result = allocate_and_materialize(session, *graph,
+                                               gpr_constraints(default_gprs));
+        ASSERT_TRUE(result);
+        const auto &[published, output] = result.value();
+        EXPECT_EQ(0u, published.transfers().point_count());
+        EXPECT_NE(graph, output.graph);
+        EXPECT_EQ(IRLevel::MachineSSA, graph->ir_level());
+        EXPECT_EQ(IRLevel::Machine, output.graph->ir_level());
+        ASSERT_EQ(1u, output.graph->blocks().size());
+        auto *rebuilt = output.graph->normal_entry_block();
+        EXPECT_NE(entry, rebuilt);
+        EXPECT_EQ(entry->instruction_ids(), rebuilt->instruction_ids());
+    }
+
     TEST(JitAllocationPublication, ForwardedDefinitionAcrossTwoSplits)
     {
         CompilationSession session{test::compiler_thread()};
@@ -1558,22 +1731,22 @@ namespace cl::jit
                                guard, {{0, AccessTiming::Early, fixed(x1)}}),
                            InstructionAllocationConstraints(
                                ret, {{0, AccessTiming::Early, fixed(x0)}})});
-        auto problem = prepare_register_allocation(*graph, constraints);
-        ASSERT_TRUE(problem);
-        auto allocation = assign_bundles(problem.value(), constraints);
-        ASSERT_TRUE(allocation);
-        auto layout = AllocationFrameLayout::create(
-            *graph, allocation.value().spill_slot_count());
-        ASSERT_TRUE(layout);
-        auto published = publish_allocation(problem.value(), allocation.value(),
-                                            layout.value());
+        auto result = allocate_and_materialize(session, *graph, constraints);
+        ASSERT_TRUE(result);
+        const auto &[published, output] = result.value();
         const auto &assignments = published.assignments();
         ASSERT_EQ(PhysicalLocation::reg(x0),
                   assignments.result(parameter.id()));
         ASSERT_EQ(PhysicalLocation::reg(x1), assignments.result(guard.id()));
         EXPECT_EQ(PhysicalLocation::reg(x0), assignments.input(ret, 0));
-        verify_published_allocation(*graph, problem.value(), allocation.value(),
-                                    constraints, published);
+
+        auto *rebuilt = output.graph->normal_entry_block();
+        ASSERT_EQ(4u, rebuilt->instruction_ids().size());
+        expect_register_move(rebuilt->instruction_at(0), x1, x0);
+        EXPECT_EQ(guard.id(), rebuilt->instruction_ids()[1]);
+        expect_register_move(rebuilt->instruction_at(2), x0, x1);
+        EXPECT_EQ(ret.id(), rebuilt->instruction_ids()[3]);
+        EXPECT_EQ(guard.id(), ret.return_value().instruction_id());
     }
 
     TEST(JitAllocationPublication, RepeatedInputHasDistinctFixedRegisters)
@@ -1797,6 +1970,30 @@ namespace cl::jit
         EXPECT_EQ(
             (Transfer{RegisterClass::GPR, spill, PhysicalLocation::reg(x0)}),
             reload[0][0]);
+
+        auto output = materialize_cfg(session, *graph, schedule,
+                                      constraints.materialization_scratch());
+        auto *rebuilt = output.graph->normal_entry_block();
+        ASSERT_EQ(5u, rebuilt->instruction_ids().size());
+        // The resolver forwards the value to the fixed operand directly
+        // from the incoming register. Only the use after the call reloads.
+        expect_register_move(rebuilt->instruction_at(0), x1, source.reg());
+        ASSERT_EQ(InstructionKind::RegisterStoreStack,
+                  rebuilt->instruction_at(1).kind());
+        auto store =
+            rebuilt->instruction_at(1).as<RegisterStoreStackInstruction>();
+        EXPECT_EQ(source.reg(), store.source());
+        EXPECT_EQ(StackLocationKind::SpillSlot, store.destination().kind());
+        EXPECT_EQ(-5, store.destination().frame_offset());
+        EXPECT_EQ(call.id(), rebuilt->instruction_ids()[2]);
+        ASSERT_EQ(InstructionKind::RegisterLoadStack,
+                  rebuilt->instruction_at(3).kind());
+        auto load =
+            rebuilt->instruction_at(3).as<RegisterLoadStackInstruction>();
+        EXPECT_EQ(StackLocationKind::SpillSlot, load.source().kind());
+        EXPECT_EQ(-5, load.source().frame_offset());
+        EXPECT_EQ(x0, load.destination());
+        EXPECT_EQ(return_instruction.id(), rebuilt->instruction_ids()[4]);
     }
 
     TEST(JitRegisterAllocator, SpillsUnrelatedValueAcrossTrustedCall)

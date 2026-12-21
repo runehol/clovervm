@@ -439,9 +439,15 @@ focused tests and `ninja -C build-debug all check` passed.
 
 ### 5.1d.3 Exercise the new builder with real allocations
 
-- [ ] Feed verified publications to the new CFG builder. Inspect spills at
+- [x] Feed verified publications to the new CFG builder. Inspect spills at
   calls, duplicate edge arguments, conditional helpers and empty schedules.
   Keep normal compilation on the legacy path.
+
+The [integration tests](../tests/test_jit_register_allocator.cpp) verify
+that duplicate arguments require just one `x13 ← x6` move and leave `x6`
+available. They also cover a shared branch target, an empty schedule,
+a forwarding guard between splits and a spill across a call. All 101
+focused tests and `ninja -C build-debug all check` passed.
 
 ### 5.2 Emission and observation
 
