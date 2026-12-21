@@ -46,14 +46,14 @@ def _require(condition, message):
         raise ValueError(message)
 
 
-def _natural(value):
-    return type(value) is int and value >= 0
+def _valid_id(value):
+    return type(value) is int and 0 <= value < (1 << 64)
 
 
 def _block_id(value):
-    if _natural(value):
+    if _valid_id(value):
         return value
-    _require(isinstance(value, list) and len(value) == 2 and _natural(value[0])
+    _require(isinstance(value, list) and len(value) == 2 and _valid_id(value[0])
              and value[1] in ("unconditional", "true", "false"), f"invalid block ID {value!r}")
     return tuple(value)
 
@@ -67,7 +67,7 @@ TARGETS = {"terminal": (), "unconditional_branch": ("target",), "conditional_bra
 def _validate_item(item, helper):
     _require(isinstance(item, list) and item, "expected body instruction")
     if item[0] == "original":
-        _require(not helper and len(item) == 2 and _natural(item[1]), "invalid original instruction")
+        _require(not helper and len(item) == 2 and _valid_id(item[1]), "invalid original instruction")
         return
     _require(len(item) == 3 and all(isinstance(x, str) for x in item), "invalid copy")
     op, dst, src = item
@@ -102,11 +102,11 @@ def validate_graph(graph):
         targets = TARGETS[term["kind"]]
         fields = {"kind", *targets}
         if helper:
-            _require(term["kind"] == "unconditional_branch" and _natural(term.get("target")),
+            _require(term["kind"] == "unconditional_branch" and _valid_id(term.get("target")),
                      "expected helper branch to an original block")
         else:
             fields.add("id")
-            _require(_natural(term.get("id")), "invalid terminator ID")
+            _require(_valid_id(term.get("id")), "invalid terminator ID")
         _require(term.keys() == fields, "invalid terminator fields")
         references.update(_block_id(term[key]) for key in targets)
     _require(references <= ids, f"unresolved blocks {references - ids}")

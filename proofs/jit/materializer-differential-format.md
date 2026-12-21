@@ -242,10 +242,12 @@ arms if the common exit does not use slot 0.
 ### Blocks and terminators
 
 Require version 1 and a nonempty array of blocks in source order. The first
-is the normal entry. Block IDs and instruction IDs are nonnegative integers
-in separate namespaces. Each is unique within its namespace across the
-fixture. Body and terminator instructions share one namespace. All targets
-must resolve, including forward references and self-edges.
+is the normal entry. Block IDs and instruction IDs are unsigned 64-bit
+integers in separate namespaces. The same bound applies to branch targets
+and the source block ID in helper IDs. Each ID is unique within its
+namespace across the fixture. Body and terminator instructions share one
+namespace. All targets must resolve, including forward references and
+self-edges.
 
 Each block has `id`, `entry`, an ordered `body` of objects with `id` and
 `before`, and one `terminator`. All terminators have `kind`, `id` and

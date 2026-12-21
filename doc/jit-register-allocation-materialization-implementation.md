@@ -493,10 +493,15 @@ retains the valid identity until composition. All 105 focused tests and
 
 ### 5.1e.4 Align differential fixture ID bounds
 
-- [ ] Specify unsigned 64-bit block and instruction IDs in the
+- [x] Specify unsigned 64-bit block and instruction IDs in the
   [materializer differential format](../proofs/jit/materializer-differential-format.md).
   Exercise both runners at `2^64 - 1` and `2^64` for block IDs, targets
   and instruction IDs. Require agreement on acceptance and rejection.
+
+The [boundary tests](../tests/materializer_differential/test_compare.py)
+confirm both runners preserve `0` and `2^64 - 1` and reject `-1` and
+`2^64` at decoding. The Lean build and format, runner and CLI tests,
+all 26 differential tests and `ninja -C build-debug all check` passed.
 
 ### 5.2 Emission and observation
 

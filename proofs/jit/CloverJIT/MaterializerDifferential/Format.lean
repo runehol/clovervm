@@ -23,6 +23,11 @@ private def fields (j : Json) (names : List String) : Decode Unit := do
 private def natField (j : Json) (name : String) : Decode Nat := do
   (← j.getObjVal? name).getNat? |>.mapError fun e => s!"{name}: {e}"
 
+private def idField (j : Json) (name : String) : Decode Nat := do
+  let id ← natField j name
+  unless id < 2^64 do throw s!"{name}: ID outside uint64"
+  return id
+
 private structure Scratch where
   saved : Nat
   temporary : Nat
@@ -100,11 +105,11 @@ private def sequenceField (cfg : Config) (j : Json) (name : String) : Decode Seq
   return fun | .gpr => phases.map Prod.fst | .simd => phases.map Prod.snd
 
 private def decodeEdge (cfg : Config) (j : Json) : Decode (Edge Sequence) := do
-  return ⟨⟨← natField j "target"⟩, ← sequenceField cfg j "transfers"⟩
+  return ⟨⟨← idField j "target"⟩, ← sequenceField cfg j "transfers"⟩
 
 private def decodeTerminator (cfg : Config) (j : Json) : Decode AllocatedTerminator := do
   let common := ["kind", "id", "before"]
-  let id : InstructionId := ⟨← natField j "id"⟩
+  let id : InstructionId := ⟨← idField j "id"⟩
   match ← (← j.getObjVal? "kind").getStr? with
   | "terminal" =>
     fields j common
@@ -123,11 +128,11 @@ private def decodeTerminator (cfg : Config) (j : Json) : Decode AllocatedTermina
 
 private def decodeBlock (cfg : Config) (j : Json) : Decode (BlockId × AllocatedBlock) := do
   fields j ["id", "entry", "body", "terminator"]
-  let id : BlockId := ⟨← natField j "id"⟩
+  let id : BlockId := ⟨← idField j "id"⟩
   let entry ← sequenceField cfg j "entry"
   let body ← (← (← j.getObjVal? "body").getArr?).toList.mapM fun i => do
     fields i ["id", "before"]
-    return Instruction.mk ⟨← natField i "id"⟩ (← sequenceField cfg i "before")
+    return Instruction.mk ⟨← idField i "id"⟩ (← sequenceField cfg i "before")
   let term ← j.getObjVal? "terminator"
   return (id, ⟨entry, body, ← sequenceField cfg term "before", ← decodeTerminator cfg term⟩)
 

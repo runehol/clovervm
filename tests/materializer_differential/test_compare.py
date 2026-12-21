@@ -9,7 +9,8 @@ import sys
 import tempfile
 import unittest
 
-from compare import FIXTURES, GraphMismatch, RunnerFailure, assert_equivalent, canonical, main
+from compare import (CPP, FIXTURES, LEAN, GraphMismatch, RunnerFailure, assert_equivalent,
+                     canonical, main, run_runner)
 
 
 class DirectedTests(unittest.TestCase):
@@ -22,6 +23,48 @@ class DirectedTests(unittest.TestCase):
             with self.subTest(fixture=path.stem):
                 expected = json.loads(path.with_suffix(".expected.json").read_bytes())
                 assert_equivalent(path.read_bytes(), expected=expected)
+
+    @staticmethod
+    def loop_fixture(value):
+        fixture = json.loads((FIXTURES / "example.json").read_bytes())
+        fixture["blocks"] = [{
+            "id": value, "entry": [], "body": [{"id": value, "before": []}],
+            "terminator": {"kind": "unconditional_branch", "id": (1 << 64) - 1 - value,
+                           "before": [], "exit": [], "target": value, "transfers": [[["x0", "x1"]]]},
+        }]
+        return fixture
+
+    def test_id_bounds(self):
+        for value in (0, (1 << 64) - 1):
+            fixture = self.loop_fixture(value)
+            term = fixture["blocks"][0]["terminator"]
+            helper = [value, "unconditional"]
+            assert_equivalent(fixture, expected={"blocks": [
+                {"id": value, "body": [["original", value]],
+                 "terminator": {"kind": term["kind"], "id": term["id"], "target": helper}},
+                {"id": helper, "body": [["mov", "x0", "x1"]],
+                 "terminator": {"kind": term["kind"], "target": value}},
+            ]})
+
+    def test_reject_out_of_range_ids(self):
+        fixture = self.loop_fixture(0)
+        block = fixture["blocks"][0]
+        body, term = block["body"][0], block["terminator"]
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "input.json"
+            for name, obj, key in [("block", block, "id"), ("body", body, "id"),
+                                   ("terminator", term, "id"), ("target", term, "target")]:
+                original = obj[key]
+                for invalid in (-1, 1 << 64):
+                    obj[key] = invalid
+                    path.write_text(json.dumps(fixture), encoding="utf-8")
+                    for runner in (CPP, LEAN):
+                        with self.subTest(field=name, value=invalid, runner=runner.name):
+                            result = run_runner(runner, path, 15)
+                            self.assertEqual(result.status, "rejected", result.stderr)
+                            diagnostic = b"expected nonnegative integer" if runner == CPP else key.encode() + b":"
+                            self.assertIn(diagnostic, result.stderr)
+                obj[key] = original
 
 
 def graph(body):
@@ -55,7 +98,7 @@ class CompareTests(unittest.TestCase):
     def test_graph_schema(self):
         for item in [["mov", "x0", "v1"], ["load", "x1", "x0"], ["store", "x1", "xstack0"],
                      ["mov", "x64", "x3"], ["load", "xsaved", "xstack00"], ["original", True],
-                     ["original", 1.0], ["unknown"], [], None]:
+                     ["original", 1.0], ["original", 1 << 64], ["unknown"], [], None]:
             with self.subTest(item=item), self.assertRaises(ValueError):
                 canonical(graph([item]))
         for result in [{}, {"blocks": []}, {"blocks": [None]}, dict(graph([]), extra=1)]:
