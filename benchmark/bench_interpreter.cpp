@@ -1702,6 +1702,14 @@ static void BM_GCManyObjects(benchmark::State &state)
 }
 BENCHMARK(BM_GCManyObjects);
 
+static void BM_ShortLivedObjectAllocation(benchmark::State &state)
+{
+    run_python_comparison_case(
+        state, "benchmark/workloads/short_lived_object_allocation.py",
+        1'000'000, 0);
+}
+BENCHMARK(BM_ShortLivedObjectAllocation);
+
 static void BM_Hexiom(benchmark::State &state)
 {
     run_workload_comparison_case(state, "benchmark/workloads/hexiom.py", 1, 0);
