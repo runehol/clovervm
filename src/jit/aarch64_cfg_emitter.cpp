@@ -35,11 +35,12 @@ namespace cl::jit
         struct PendingSideExit
         {
             Label label;
-            SideExitBinding binding;
+            LegacySideExitBinding binding;
         };
 
         using BlockLabels = absl::flat_hash_map<const Block *, Label>;
-        using SideExitLabels = absl::flat_hash_map<SideExitBinding, size_t>;
+        using SideExitLabels =
+            absl::flat_hash_map<LegacySideExitBinding, size_t>;
 
         enum class ConsumedInstructionCount : size_t
         {
@@ -520,7 +521,7 @@ namespace cl::jit
 
         std::vector<PendingSideExit> pending_side_exits;
         SideExitLabels side_exit_labels;
-        auto side_exit_target = [&](SideExitBinding binding) {
+        auto side_exit_target = [&](LegacySideExitBinding binding) {
             auto found = side_exit_labels.find(binding);
             if(found != side_exit_labels.end())
             {
@@ -850,8 +851,8 @@ namespace cl::jit
                             add_instruction,
                             add_instruction.rhs_operand_index)));
                     assembler.b(AArch64Condition::Overflow,
-                                side_exit_target(
-                                    make_side_exit_binding(add_instruction)));
+                                side_exit_target(make_legacy_side_exit_binding(
+                                    add_instruction)));
                     break;
                 }
 
@@ -868,8 +869,8 @@ namespace cl::jit
                             sub_instruction,
                             sub_instruction.rhs_operand_index)));
                     assembler.b(AArch64Condition::Overflow,
-                                side_exit_target(
-                                    make_side_exit_binding(sub_instruction)));
+                                side_exit_target(make_legacy_side_exit_binding(
+                                    sub_instruction)));
                     break;
                 }
 
@@ -894,8 +895,8 @@ namespace cl::jit
                                                   temporary, result,
                                                   ArithmeticShift::Asr, 63);
                     assembler.b(AArch64Condition::NotEqual,
-                                side_exit_target(
-                                    make_side_exit_binding(mul_instruction)));
+                                side_exit_target(make_legacy_side_exit_binding(
+                                    mul_instruction)));
                     break;
                 }
 
@@ -906,7 +907,7 @@ namespace cl::jit
                         guard_instruction,
                         guard_instruction.object_operand_index));
                     Label target = side_exit_target(
-                        make_side_exit_binding(guard_instruction));
+                        make_legacy_side_exit_binding(guard_instruction));
                     switch(guard_instruction.subkind())
                     {
                         case ShapeGuardWithSideExitSubkind::
@@ -935,8 +936,8 @@ namespace cl::jit
                                   ValidityCell::valid_offset());
                     assembler.tst(XRegister(16), 1);
                     assembler.b(AArch64Condition::Equal,
-                                side_exit_target(
-                                    make_side_exit_binding(guard_instruction)));
+                                side_exit_target(make_legacy_side_exit_binding(
+                                    guard_instruction)));
                     break;
                 }
 
@@ -951,7 +952,7 @@ namespace cl::jit
                             assembler, input,
                             guard_instruction.expected_class(), XRegister(16));
                     Label target = side_exit_target(
-                        make_side_exit_binding(guard_instruction));
+                        make_legacy_side_exit_binding(guard_instruction));
                     assembler.b(invert_condition(success_condition), target);
                     break;
                 }
@@ -991,7 +992,7 @@ namespace cl::jit
                                                 resume_instruction)
                 {
                     assembler.b(side_exit_target(
-                        make_side_exit_binding(resume_instruction)));
+                        make_legacy_side_exit_binding(resume_instruction)));
                     break;
                 }
 
@@ -1120,8 +1121,8 @@ namespace cl::jit
                 if(guard.expected_class().kind() ==
                        TaggedValueClassKind::MaskedEqual &&
                    guard.expected_class() == next_guard.expected_class() &&
-                   make_side_exit_binding(guard) ==
-                       make_side_exit_binding(next_guard))
+                   make_legacy_side_exit_binding(guard) ==
+                       make_legacy_side_exit_binding(next_guard))
                 {
                     AArch64Condition success_condition =
                         emit_combined_tagged_value_class_check(
@@ -1133,7 +1134,7 @@ namespace cl::jit
                             guard.expected_class());
                     assembler.b(
                         invert_condition(success_condition),
-                        side_exit_target(make_side_exit_binding(guard)));
+                        side_exit_target(make_legacy_side_exit_binding(guard)));
                     return ConsumedInstructionCount::Two;
                 }
             }

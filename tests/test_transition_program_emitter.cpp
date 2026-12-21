@@ -86,9 +86,9 @@ namespace cl::jit
                                                                     region));
             }
 
-            SideExitBinding binding() const
+            LegacySideExitBinding binding() const
             {
-                return make_side_exit_binding(*side_exit_owner);
+                return make_legacy_side_exit_binding(*side_exit_owner);
             }
 
             test::VmTestContext context;
@@ -198,9 +198,9 @@ namespace cl::jit
         std::array input_locations = {TransitionLocation::register_file(32)};
 
         std::vector<TransitionInstruction> program =
-            emit_side_exit_transition_program(*session.storage(), state_order,
-                                              make_side_exit_binding(owner),
-                                              input_locations);
+            emit_side_exit_transition_program(
+                *session.storage(), state_order,
+                make_legacy_side_exit_binding(owner), input_locations);
 
         ASSERT_GE(program.size(), 3u);
         EXPECT_EQ(TransitionInstructionKind::BoxF64, program[1].kind());
@@ -347,7 +347,7 @@ namespace cl::jit
                 }
                 (void)emit_side_exit_transition_program(
                     *fixture.session.storage(), *fixture.state_order,
-                    make_side_exit_binding(owner), locations);
+                    make_legacy_side_exit_binding(owner), locations);
             }()),
             "unsupported instruction in transition program");
     }

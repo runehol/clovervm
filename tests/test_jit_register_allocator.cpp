@@ -3,6 +3,7 @@
 
 #include "jit/aarch64_allocation_constraints.h"
 #include "jit/aarch64_backend.h"
+#include "jit/aarch64_transition.h"
 #include "jit/allocation_publication.h"
 #include "jit/compilation_session.h"
 #include "jit/emission_assignments.h"
@@ -1845,6 +1846,52 @@ namespace cl::jit
         auto *rebuilt = output.graph->normal_entry_block();
         EXPECT_NE(entry, rebuilt);
         EXPECT_EQ(entry->instruction_ids(), rebuilt->instruction_ids());
+    }
+
+    TEST(JitAllocationIntegration, SameRecoveryArgumentMovesBetweenExitOwners)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto captured = builder.make_instruction<ParameterInstruction>();
+        std::array values{ProgramValueRef(captured)};
+        auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
+            values, BytecodePCOffset{9});
+        std::array params{captured.id()};
+        std::array body{exit.id()};
+        auto region = builder.make_side_exit_region(params, body)->id();
+        std::array args{ProgramValueRef(value)};
+        auto guard =
+            builder.emplace_instruction<InlineTagGuardWithSideExitInstruction>(
+                entry, TaggedValueRef(value), args, TaggedValueClass::smi(),
+                region);
+        auto resume = builder.emplace_instruction<
+            ResumeInInterpreterWithSideExitInstruction>(entry, args, region);
+        auto *graph = builder.finalize();
+        auto constraints = gpr_constraints(
+            default_gprs,
+            {fixed_result(value, x0),
+             InstructionAllocationConstraints(
+                 guard, {{guard.side_exit_arguments_operand_index,
+                          AccessTiming::Late, fixed(x0)}}),
+             InstructionAllocationConstraints(
+                 resume, {{resume.side_exit_arguments_operand_index,
+                           AccessTiming::Late, fixed(x1)}})});
+        auto result = allocate_and_materialize(session, *graph, constraints);
+        ASSERT_TRUE(result);
+        const auto &[published, output] = result.value();
+        EffectiveAssignments assignments(published.assignments(),
+                                         output.overlay);
+        auto table =
+            build_aarch64_side_exit_bindings(*output.graph, assignments);
+        ASSERT_EQ(2u, table.bindings().size());
+        EXPECT_EQ(
+            (SideExitBinding{region, {TransitionLocation::register_file(0)}}),
+            table[table.binding_for(guard.id())]);
+        EXPECT_EQ(
+            (SideExitBinding{region, {TransitionLocation::register_file(1)}}),
+            table[table.binding_for(resume.id())]);
     }
 
     TEST(JitAllocationPublication, ForwardedDefinitionAcrossTwoSplits)

@@ -4,12 +4,14 @@
 #include "jit/aarch64_cfg_emitter.h"
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
+#include "jit/emission_assignments.h"
 #include "jit/graph_builder.h"
 #include "jit/machine_address_internal.h"
 #include "jit/register_allocator.h"
 #include "jit/side_exit_lowering.h"
 #include "jit/transition_executor.h"
 #include "jit_code_cache_test_support.h"
+#include "object_model/validity_cell.h"
 #include "test_helpers.h"
 
 #include <gtest/gtest.h>
@@ -88,6 +90,122 @@ namespace cl::jit
         EXPECT_EQ(64u, AArch64TransitionRegisterSlotCount);
     }
 
+    TEST(AArch64Transition, DistinguishesNoExitsFromAnExitWithoutArguments)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto locations = LocationAssignmentsBuilder{}.finalize();
+        LegacyAssignments assignments(locations);
+        GraphBuilder plain(session, IRLevel::MachineSSA);
+        auto *entry = plain.emplace_block();
+        auto value = plain.emplace_parameter<ParameterInstruction>(entry);
+        plain.emplace_instruction<BareReturnInstruction>(entry,
+                                                         TaggedValueRef(value));
+        auto empty =
+            build_aarch64_side_exit_bindings(*plain.finalize(), assignments);
+        EXPECT_TRUE(empty.bindings().empty());
+
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        std::span<const ProgramValueRef> none;
+        auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
+            none, BytecodePCOffset{0});
+        std::array body{exit.id()};
+        auto region = builder.make_side_exit_region({}, body)->id();
+        auto *source = builder.emplace_block();
+        auto *target = builder.emplace_block();
+        builder.emplace_instruction<UnconditionalBranchInstruction>(
+            source, builder.make_block_edge(source, target));
+        auto resume = builder.emplace_instruction<
+            ResumeInInterpreterWithSideExitInstruction>(target, none, region);
+        auto table =
+            build_aarch64_side_exit_bindings(*builder.finalize(), assignments);
+        ASSERT_EQ(1u, table.bindings().size());
+        EXPECT_EQ((SideExitBinding{region, {}}),
+                  table[table.binding_for(resume.id())]);
+    }
+
+    TEST(AArch64Transition, InternsOrderedRecoveryLocationsAcrossExitOwners)
+    {
+        test::VmTestContext vm;
+        ThreadState::ActivationScope activation(vm.thread());
+        auto *validity = vm.thread()->make_internal_raw<ValidityCell>(
+            ValidityCellDependencyMutability::Mutable);
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto *entry = builder.emplace_block();
+        auto a = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto b = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto make_region = [&] {
+            auto p = builder.make_instruction<ParameterInstruction>();
+            auto q = builder.make_instruction<ParameterInstruction>();
+            std::array args{ProgramValueRef(p), ProgramValueRef(q)};
+            auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
+                args, BytecodePCOffset{7});
+            std::array parameters{p.id(), q.id()};
+            std::array body{exit.id()};
+            return builder.make_side_exit_region(parameters, body)->id();
+        };
+        auto region = make_region();
+        auto other = make_region();
+        std::array ab{ProgramValueRef(a), ProgramValueRef(b)};
+        std::array ba{ProgramValueRef(b), ProgramValueRef(a)};
+        std::array aa{ProgramValueRef(a), ProgramValueRef(a)};
+        auto tag =
+            builder.emplace_instruction<InlineTagGuardWithSideExitInstruction>(
+                entry, TaggedValueRef(a), ab, TaggedValueClass::smi(), region);
+        // The forwarding guard defines another name for the same location.
+        std::array forwarded{ProgramValueRef(tag), ProgramValueRef(b)};
+        auto add = builder.emplace_instruction<AddSMIWithSideExitInstruction>(
+            entry, TaggedValueRef(b), TaggedValueRef(tag), forwarded, region);
+        auto sub = builder.emplace_instruction<SubSMIWithSideExitInstruction>(
+            entry, TaggedValueRef(a), TaggedValueRef(b), ba, region);
+        auto mul = builder.emplace_instruction<MulSMIWithSideExitInstruction>(
+            entry, TaggedValueRef(a), TaggedValueRef(b), aa, region);
+        auto cell =
+            builder
+                .emplace_instruction<ValidityCellGuardWithSideExitInstruction>(
+                    entry, TaggedValueRef(a), ab, validity, other);
+        auto matching = vm.vm().get_or_create_interned_string_value(L"shape");
+        auto shape = builder.emplace_instruction<
+            PointerAndShapeGuardWithSideExitInstruction>(
+            entry, TaggedValueRef(b), ba, matching.extract()->get_shape(),
+            region);
+        auto shape_only =
+            builder.emplace_instruction<ShapeOnlyGuardWithSideExitInstruction>(
+                entry, TaggedValueRef(b), ab, matching.extract()->get_shape(),
+                region);
+        auto resume = builder.emplace_instruction<
+            ResumeInInterpreterWithSideExitInstruction>(entry, ab, region);
+        auto *graph = builder.finalize();
+
+        LocationAssignmentsBuilder locations;
+        locations.assign(a.id(), PhysicalLocation::reg(x(3)));
+        locations.assign(tag.id(), PhysicalLocation::reg(x(3)));
+        locations.assign(b.id(), PhysicalLocation::stack(
+                                     {StackLocationKind::SpillSlot, -7}));
+        auto legacy = std::move(locations).finalize();
+        auto table =
+            build_aarch64_side_exit_bindings(*graph, LegacyAssignments(legacy));
+        const auto reg = TransitionLocation::register_file(3);
+        const auto slot = TransitionLocation::stack(-7);
+        ASSERT_EQ(4u, table.bindings().size());
+        EXPECT_EQ((SideExitBinding{region, {reg, slot}}),
+                  table[SideExitBindingId(0)]);
+        EXPECT_EQ((SideExitBinding{region, {slot, reg}}),
+                  table[SideExitBindingId(1)]);
+        EXPECT_EQ((SideExitBinding{region, {reg, reg}}),
+                  table[SideExitBindingId(2)]);
+        EXPECT_EQ((SideExitBinding{other, {reg, slot}}),
+                  table[SideExitBindingId(3)]);
+        EXPECT_EQ(SideExitBindingId(0), table.binding_for(tag.id()));
+        EXPECT_EQ(SideExitBindingId(0), table.binding_for(add.id()));
+        EXPECT_EQ(SideExitBindingId(1), table.binding_for(sub.id()));
+        EXPECT_EQ(SideExitBindingId(2), table.binding_for(mul.id()));
+        EXPECT_EQ(SideExitBindingId(3), table.binding_for(cell.id()));
+        EXPECT_EQ(SideExitBindingId(1), table.binding_for(shape.id()));
+        EXPECT_EQ(SideExitBindingId(0), table.binding_for(shape_only.id()));
+        EXPECT_EQ(SideExitBindingId(0), table.binding_for(resume.id()));
+    }
+
     TEST(AArch64Transition, DeduplicatesSideExitBindingsDuringAArch64Emission)
     {
         test::VmTestContext vm;
@@ -142,7 +260,7 @@ namespace cl::jit
         std::vector<TransitionInstruction> expected_program =
             emit_aarch64_bound_side_exit_transition_program(
                 *graph->storage(), *graph->bytecode_state_order(),
-                make_side_exit_binding(first_guard), locations);
+                make_legacy_side_exit_binding(first_guard), locations);
 
         CacheAndPlatform fixture(16);
         MachineAddress side_exit_thunk =

@@ -24,10 +24,15 @@ namespace cl::jit
 
     TransitionLocation aarch64_transition_location(PhysicalLocation location);
 
+    template <typename Assignments>
+    SideExitBindings
+    build_aarch64_side_exit_bindings(const ControlFlowGraph &graph,
+                                     const Assignments &assignments);
+
     std::vector<TransitionInstruction>
     emit_aarch64_bound_side_exit_transition_program(
         const CompilationStorage &storage,
-        const BytecodeStateOrder &state_order, SideExitBinding binding,
+        const BytecodeStateOrder &state_order, LegacySideExitBinding binding,
         const LocationAssignments &locations);
 
 }  // namespace cl::jit

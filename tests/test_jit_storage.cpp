@@ -1129,17 +1129,18 @@ namespace cl::jit
                 .make_instruction<ResumeInInterpreterWithSideExitInstruction>(
                     reversed, SideExitRegionId{7});
 
-        SideExitBinding binding = make_side_exit_binding(owner);
-        SideExitBinding same = make_side_exit_binding(owner);
-        SideExitBinding different_order = make_side_exit_binding(other_owner);
-        SideExitBinding different_region{SideExitRegionId{8},
-                                         owner.side_exit_arguments()};
+        LegacySideExitBinding binding = make_legacy_side_exit_binding(owner);
+        LegacySideExitBinding same = make_legacy_side_exit_binding(owner);
+        LegacySideExitBinding different_order =
+            make_legacy_side_exit_binding(other_owner);
+        LegacySideExitBinding different_region{SideExitRegionId{8},
+                                               owner.side_exit_arguments()};
 
         EXPECT_EQ(binding, same);
         EXPECT_NE(binding, different_order);
         EXPECT_NE(binding, different_region);
 
-        absl::flat_hash_set<SideExitBinding> bindings;
+        absl::flat_hash_set<LegacySideExitBinding> bindings;
         EXPECT_TRUE(bindings.insert(binding).second);
         EXPECT_FALSE(bindings.insert(same).second);
         EXPECT_TRUE(bindings.insert(different_order).second);

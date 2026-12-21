@@ -593,15 +593,20 @@ tests and `ninja -C build-debug all check` passed.
 
 ### 5.2d.2a Build the side-exit binding table
 
-- [ ] Add [resolved bindings and dense IDs](jit-register-allocation-materialization.md#prepare-side-exit-bindings-before-emission).
+- [x] Add [resolved bindings and dense IDs](jit-register-allocation-materialization.md#prepare-side-exit-bindings-before-emission).
   Template construction over the assignment adapter. Walk the emission CFG
   once, resolving recovery operands at each owner into ordered
   `TransitionLocation` values. Intern by region and locations in first-use
   order. Retain the owner lookup and unique bindings only.
-- [ ] Test both adapters, empty tables, all owner kinds, zero arguments,
+- [x] Test both adapters, empty tables, all owner kinds, zero arguments,
   repeated and reordered locations, and different regions. Check that
   identical SSA arguments can have different IDs across occurrences and
   distinct SSA arguments with equal locations share an ID in one region.
+
+The [table tests](../tests/test_aarch64_transition.cpp) cover all eight
+owner kinds. The [allocation fixture](../tests/test_jit_register_allocator.cpp)
+distinguishes the same argument in `x0` at a guard and `x1` at a terminal.
+All 82 focused tests and `ninja -C build-debug all check` passed.
 
 ### 5.2d.2b Generate transitions from resolved bindings
 

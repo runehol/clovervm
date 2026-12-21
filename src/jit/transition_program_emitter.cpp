@@ -165,7 +165,7 @@ namespace cl::jit
 
         absl::flat_hash_map<InstructionId, TransitionLocation>
         side_exit_binding_value_locations(
-            const CompilationStorage &storage, SideExitBinding binding,
+            const CompilationStorage &storage, LegacySideExitBinding binding,
             std::span<const TransitionLocation> argument_locations)
         {
             const SideExitRegion &region =
@@ -194,7 +194,7 @@ namespace cl::jit
 
     std::vector<TransitionInstruction> emit_side_exit_transition_program(
         const CompilationStorage &storage,
-        const BytecodeStateOrder &state_order, SideExitBinding binding,
+        const BytecodeStateOrder &state_order, LegacySideExitBinding binding,
         std::span<const TransitionLocation> argument_locations)
     {
         const SideExitRegion &region = storage.side_exit_region(binding.region);

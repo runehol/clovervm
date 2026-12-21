@@ -14,7 +14,7 @@ namespace cl::jit
 
     std::vector<TransitionInstruction> emit_side_exit_transition_program(
         const CompilationStorage &storage,
-        const BytecodeStateOrder &state_order, SideExitBinding binding,
+        const BytecodeStateOrder &state_order, LegacySideExitBinding binding,
         std::span<const TransitionLocation> argument_locations);
 
 }  // namespace cl::jit
