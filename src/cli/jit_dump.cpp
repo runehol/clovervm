@@ -78,17 +78,11 @@ namespace
                             UnsupportedSameAsInput:
                             return "UnsupportedSameAsInput";
                         case cl::jit::RegisterAllocationError::
-                            UnsupportedTransferPoint:
-                            return "UnsupportedTransferPoint";
-                        case cl::jit::RegisterAllocationError::
                             RequiresConstraintFixup:
                             return "RequiresConstraintFixup";
                         case cl::jit::RegisterAllocationError::
                             RequiresSplittingOrSpilling:
                             return "RequiresSplittingOrSpilling";
-                        case cl::jit::RegisterAllocationError::
-                            InsufficientTransferScratchRegisters:
-                            return "InsufficientTransferScratchRegisters";
                         case cl::jit::RegisterAllocationError::
                             MissingBytecodeStateOrder:
                             return "MissingBytecodeStateOrder";
@@ -104,6 +98,8 @@ namespace
                     {
                         case cl::jit::JitCodeError::PoolOutOfRange:
                             return "PoolOutOfRange";
+                        case cl::jit::JitCodeError::StackOffsetOutOfRange:
+                            return "StackOffsetOutOfRange";
                         case cl::jit::JitCodeError::AllocationFailure:
                             return "AllocationFailure";
                         case cl::jit::JitCodeError::PublicationFailure:
@@ -376,9 +372,17 @@ namespace
             fmt::print("Optimized Core IR:\n{}\n", cl::jit::format_ir(graph));
         }
 
-        void on_machine_ir(const cl::jit::ControlFlowGraph &graph) override
+        void on_machine_ssa_ir(const cl::jit::ControlFlowGraph &graph) override
         {
-            fmt::print("Machine IR:\n{}\n", cl::jit::format_ir(graph));
+            fmt::print("MachineSSA IR:\n{}\n", cl::jit::format_ir(graph));
+        }
+
+        void
+        on_machine_ir(const cl::jit::ControlFlowGraph &graph,
+                      const cl::jit::EffectiveAssignments &assignments) override
+        {
+            fmt::print("Machine IR:\n{}\n",
+                       cl::jit::format_ir(graph, assignments));
         }
 
         void on_machine_code(const cl::jit::PublishedCode &code) override

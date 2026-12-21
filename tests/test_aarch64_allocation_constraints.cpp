@@ -90,7 +90,7 @@ namespace cl::jit
          DefinesInitialGPRClassAndPlatformEntryABI)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         ParameterInstruction first =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -127,9 +127,9 @@ namespace cl::jit
         ASSERT_EQ(24u, gprs.allocation_order().size());
         EXPECT_EQ(x(0), gprs.allocation_order().front());
         EXPECT_EQ(x(28), gprs.allocation_order().back());
-        ASSERT_EQ(2u, gprs.scratch_registers().size());
-        EXPECT_EQ(x(16), gprs.scratch_registers()[0]);
-        EXPECT_EQ(x(17), gprs.scratch_registers()[1]);
+        auto scratch = constraints.materialization_scratch();
+        EXPECT_EQ(x(16), scratch.gpr.saved);
+        EXPECT_EQ(x(17), scratch.gpr.temporary);
 
         const RegisterClassDefinition &simd = constraints.register_classes()[1];
         EXPECT_EQ(RegisterClass::SIMD, simd.register_class());
@@ -144,9 +144,8 @@ namespace cl::jit
         ASSERT_EQ(22u, simd.allocation_order().size());
         EXPECT_EQ(v(0), simd.allocation_order().front());
         EXPECT_EQ(v(29), simd.allocation_order().back());
-        ASSERT_EQ(2u, simd.scratch_registers().size());
-        EXPECT_EQ(v(30), simd.scratch_registers()[0]);
-        EXPECT_EQ(v(31), simd.scratch_registers()[1]);
+        EXPECT_EQ(v(30), scratch.simd.saved);
+        EXPECT_EQ(v(31), scratch.simd.temporary);
 
         ASSERT_EQ(4u, constraints.instruction_overrides().size());
         std::array<Instruction, 3> parameters = {first, second, third};
@@ -181,7 +180,7 @@ namespace cl::jit
         code_object->function_signature.n_parameters = 1;
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         builder.set_bytecode_state_order(BytecodeStateOrder(*code_object));
         Block *entry = builder.emplace_block();
         ParameterInstruction argument =
@@ -260,7 +259,7 @@ namespace cl::jit
          ConstrainsTrustedHandlerNativeCallBoundary)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         std::array<TaggedValueRef, 3> arguments = {
             emplace_constant(builder, entry, Value::from_smi(1)),
@@ -346,7 +345,7 @@ namespace cl::jit
     TEST(AArch64AllocationConstraints, ConstrainsBoxF64NativeCallBoundary)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -404,7 +403,7 @@ namespace cl::jit
     TEST(AArch64AllocationConstraints, OmitsOrdinaryInstructionsAndBranches)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         Block *if_true = builder.emplace_block();
         Block *if_false = builder.emplace_block();
@@ -458,7 +457,7 @@ namespace cl::jit
     TEST(AArch64AllocationConstraints, ObservesSideExitArgumentsLate)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         ParameterInstruction value =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -492,7 +491,7 @@ namespace cl::jit
          ObservesInlineTagGuardSideExitArgumentsLate)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         ParameterInstruction value =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -527,7 +526,7 @@ namespace cl::jit
     TEST(AArch64AllocationConstraints, ObservesAddSMISideExitArgumentsLate)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         ParameterInstruction lhs =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -563,7 +562,7 @@ namespace cl::jit
     TEST(AArch64AllocationConstraints, GivesIdentityTestsOneGPRTemporary)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         ParameterInstruction lhs =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -598,7 +597,7 @@ namespace cl::jit
          InternalBlockParametersUseDefaultConstraints)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
         ParameterInstruction argument =
@@ -624,10 +623,10 @@ namespace cl::jit
         EXPECT_NE(nullptr, find_override(constraints, return_instruction));
     }
 
-    TEST(AArch64AllocationConstraints, RejectsUnsupportedInstruction)
+    TEST(AArch64AllocationConstraints, TaggedMoveUsesDefaultConstraints)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         TaggedValueRef parameter(
             builder.emplace_parameter<ParameterInstruction>(entry));
@@ -637,8 +636,9 @@ namespace cl::jit
             entry, TaggedValueRef(move));
         ControlFlowGraph *graph = builder.finalize();
 
-        EXPECT_DEATH((void)make_aarch64_allocation_constraints(*graph),
-                     "unsupported instruction");
+        AllocationConstraints constraints =
+            make_aarch64_allocation_constraints(*graph);
+        EXPECT_EQ(nullptr, find_override(constraints, move));
     }
 
 }  // namespace cl::jit

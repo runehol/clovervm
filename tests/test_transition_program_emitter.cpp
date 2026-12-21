@@ -6,6 +6,7 @@
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
+#include "jit/side_exit_region.h"
 #include "jit/transition_executor.h"
 #include "test_helpers.h"
 
@@ -16,8 +17,7 @@
 #include <bit>
 #include <cstdint>
 #include <cstring>
-#include <optional>
-#include <span>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -58,37 +58,21 @@ namespace cl::jit
                 state_order =
                     std::make_unique<BytecodeStateOrder>(*code_object);
 
-                captured.emplace_back(
-                    builder.make_instruction<ParameterInstruction>());
-                while(captured.size() < state_order->size())
+                std::vector<ProgramValueRef> captured;
+                std::vector<InstructionId> parameter_ids;
+                for(size_t i = 0; i < state_order->size(); ++i)
                 {
-                    captured.emplace_back(
-                        builder.make_instruction<ParameterInstruction>());
+                    auto parameter =
+                        builder.make_instruction<ParameterInstruction>();
+                    captured.emplace_back(parameter);
+                    parameter_ids.push_back(parameter.id());
                 }
-
-                ExitToInterpreterInstruction exit =
+                auto exit =
                     builder.make_instruction<ExitToInterpreterInstruction>(
                         captured, BytecodePCOffset{0});
-                exit_id = exit.id();
-                std::vector<InstructionId> parameter_ids;
-                parameter_ids.reserve(captured.size());
-                for(ProgramValueRef value: captured)
-                {
-                    parameter_ids.push_back(value.instruction_id());
-                }
                 std::array instructions = {exit.id()};
-                SideExitRegionId region =
-                    builder.make_side_exit_region(parameter_ids, instructions)
-                        ->id();
-                side_exit_owner.emplace(
-                    builder.make_instruction<
-                        ResumeInInterpreterWithSideExitInstruction>(captured,
-                                                                    region));
-            }
-
-            SideExitBinding binding() const
-            {
-                return make_side_exit_binding(*side_exit_owner);
+                region =
+                    builder.make_side_exit_region(parameter_ids, instructions);
             }
 
             test::VmTestContext context;
@@ -96,10 +80,7 @@ namespace cl::jit
             std::unique_ptr<BytecodeStateOrder> state_order;
             CompilationSession session{test::compiler_thread()};
             GraphBuilder builder;
-            std::vector<ProgramValueRef> captured;
-            std::optional<InstructionId> exit_id;
-            std::optional<ResumeInInterpreterWithSideExitInstruction>
-                side_exit_owner;
+            const SideExitRegion *region;
         };
 
         struct ExecutionStorage
@@ -135,7 +116,7 @@ namespace cl::jit
         std::vector<TransitionInstruction> program =
             emit_side_exit_transition_program(
                 *fixture.session.storage(), *fixture.state_order,
-                fixture.binding(), input_locations);
+                {fixture.region->id(), std::move(input_locations)});
 
         ASSERT_FALSE(program.empty());
         ASSERT_EQ(3u, fixture.code_object->n_locals +
@@ -188,19 +169,10 @@ namespace cl::jit
         SideExitRegion *region =
             builder.make_side_exit_region(parameter_ids, instruction_ids);
 
-        ParameterF64Instruction owner_f64 =
-            builder.make_instruction<ParameterF64Instruction>();
-        std::array owner_arguments = {ProgramValueRef(owner_f64)};
-        ResumeInInterpreterWithSideExitInstruction owner =
-            builder
-                .make_instruction<ResumeInInterpreterWithSideExitInstruction>(
-                    owner_arguments, region->id());
-        std::array input_locations = {TransitionLocation::register_file(32)};
-
-        std::vector<TransitionInstruction> program =
-            emit_side_exit_transition_program(*session.storage(), state_order,
-                                              make_side_exit_binding(owner),
-                                              input_locations);
+        SideExitBinding binding{region->id(),
+                                {TransitionLocation::register_file(32)}};
+        auto program = emit_side_exit_transition_program(*session.storage(),
+                                                         state_order, binding);
 
         ASSERT_GE(program.size(), 3u);
         EXPECT_EQ(TransitionInstructionKind::BoxF64, program[1].kind());
@@ -236,7 +208,7 @@ namespace cl::jit
         std::vector<TransitionInstruction> program =
             emit_side_exit_transition_program(
                 *fixture.session.storage(), *fixture.state_order,
-                fixture.binding(), input_locations);
+                {fixture.region->id(), std::move(input_locations)});
 
         ASSERT_EQ(3u, program.size());
         EXPECT_EQ(TransitionInstructionKind::BeginTransition,
@@ -282,7 +254,7 @@ namespace cl::jit
         std::vector<TransitionInstruction> program =
             emit_side_exit_transition_program(
                 *fixture.session.storage(), *fixture.state_order,
-                fixture.binding(), input_locations);
+                {fixture.region->id(), std::move(input_locations)});
 
         EXPECT_EQ(2u, program.front().scratch_slot_count());
         TransitionExecutionContext &context =
@@ -303,17 +275,51 @@ namespace cl::jit
         }
     }
 
-    TEST(TransitionProgramEmitter, RejectsMismatchedInputLocations)
+    TEST(TransitionProgramEmitter, PreservesRepeatedLocationsInParameterOrder)
     {
-        EXPECT_DEATH(
-            {
-                EmitterFixture fixture;
-                std::array locations = {TransitionLocation::register_file(0)};
+        EmitterFixture fixture;
+        SideExitBinding binding{fixture.region->id(), {}};
+        for(size_t i = 0; i < fixture.state_order->size(); ++i)
+        {
+            binding.arguments.push_back(
+                TransitionLocation::register_file(i % 2));
+        }
+        auto program = emit_side_exit_transition_program(
+            *fixture.session.storage(), *fixture.state_order, binding);
+
+        ExecutionStorage execution;
+        auto &context =
+            fixture.context.thread()->transition_execution_context();
+        context.register_file()[0] = word_for(Value::from_smi(41));
+        context.register_file()[1] = word_for(Value::from_smi(73));
+        const auto *resume = cl_execute_transition_program(
+            fixture.context.thread(), program.data(), execution.frame_pointer);
+        EXPECT_EQ(Value::from_smi(41), resume->accumulator);
+        for(size_t i = BytecodeStateOrder::FirstFramePosition;
+            i < fixture.state_order->size(); ++i)
+        {
+            EXPECT_EQ(
+                Value::from_smi(i % 2 == 0 ? 41 : 73),
+                execution
+                    .frame_pointer[fixture.state_order->frame_offset_at(i)]);
+        }
+    }
+
+    TEST(TransitionProgramEmitter, RejectsMismatchedBindingArity)
+    {
+        EmitterFixture fixture;
+        for(size_t count:
+            {fixture.state_order->size() - 1, fixture.state_order->size() + 1})
+        {
+            SideExitBinding binding{
+                fixture.region->id(),
+                std::vector<TransitionLocation>(
+                    count, TransitionLocation::register_file(0))};
+            EXPECT_DEATH(
                 (void)emit_side_exit_transition_program(
-                    *fixture.session.storage(), *fixture.state_order,
-                    fixture.binding(), locations);
-            },
-            "argument locations do not match");
+                    *fixture.session.storage(), *fixture.state_order, binding),
+                "binding arguments do not match side-exit region parameters");
+        }
     }
 
     TEST(TransitionProgramEmitter, RejectsAnUnsupportedRetainedInstruction)
@@ -324,30 +330,17 @@ namespace cl::jit
                 ConstInstruction constant =
                     fixture.builder.make_instruction<ConstInstruction>(
                         Value::None());
-                std::array instructions = {constant.id(), *fixture.exit_id};
-                std::vector<InstructionId> parameter_ids;
-                parameter_ids.reserve(fixture.captured.size());
-                for(ProgramValueRef value: fixture.captured)
-                {
-                    parameter_ids.push_back(value.instruction_id());
-                }
-                SideExitRegionId region =
-                    fixture.builder
-                        .make_side_exit_region(parameter_ids, instructions)
-                        ->id();
-                ResumeInInterpreterWithSideExitInstruction owner =
-                    fixture.builder.make_instruction<
-                        ResumeInInterpreterWithSideExitInstruction>(
-                        fixture.captured, region);
-                std::vector<TransitionLocation> locations;
-                for(size_t index = 0; index < fixture.captured.size(); ++index)
-                {
-                    locations.push_back(TransitionLocation::register_file(
-                        static_cast<int16_t>(index)));
-                }
+                std::array instructions = {
+                    constant.id(), fixture.region->instruction_ids().back()};
+                auto parameters = fixture.region->parameter_ids();
+                auto *region = fixture.builder.make_side_exit_region(
+                    parameters, instructions);
+                SideExitBinding binding{
+                    region->id(), std::vector<TransitionLocation>(
+                                      parameters.size(),
+                                      TransitionLocation::register_file(0))};
                 (void)emit_side_exit_transition_program(
-                    *fixture.session.storage(), *fixture.state_order,
-                    make_side_exit_binding(owner), locations);
+                    *fixture.session.storage(), *fixture.state_order, binding);
             }()),
             "unsupported instruction in transition program");
     }

@@ -90,10 +90,10 @@ namespace cl::jit
 
     }  // namespace
 
-    aarch64_detail::LoadStoreAddressEncoding
-    aarch64_detail::encode_load_store_address(XRegisterOrSP base,
-                                              int64_t byte_offset,
-                                              uint32_t access_bytes)
+    std::optional<aarch64_detail::LoadStoreAddressEncoding>
+    aarch64_detail::try_encode_load_store_address(XRegisterOrSP base,
+                                                  int64_t byte_offset,
+                                                  uint32_t access_bytes)
     {
         assert(access_bytes != 0);
         int64_t maximum_scaled_byte_offset = 4095 * access_bytes;
@@ -102,14 +102,29 @@ namespace cl::jit
         {
             uint32_t scaled_offset =
                 static_cast<uint32_t>(byte_offset / access_bytes);
-            return {LoadStoreAddressMode::UnsignedScaled,
-                    (scaled_offset << 10) | register_field(base.encoding(), 5)};
+            return LoadStoreAddressEncoding{
+                LoadStoreAddressMode::UnsignedScaled,
+                (scaled_offset << 10) | register_field(base.encoding(), 5)};
         }
         if(fits_signed_scaled_displacement(byte_offset, 9, 0))
         {
             uint32_t immediate = signed_immediate(byte_offset, 9, 0);
-            return {LoadStoreAddressMode::SignedUnscaled,
-                    (immediate << 12) | register_field(base.encoding(), 5)};
+            return LoadStoreAddressEncoding{
+                LoadStoreAddressMode::SignedUnscaled,
+                (immediate << 12) | register_field(base.encoding(), 5)};
+        }
+        return std::nullopt;
+    }
+
+    aarch64_detail::LoadStoreAddressEncoding
+    aarch64_detail::encode_load_store_address(XRegisterOrSP base,
+                                              int64_t byte_offset,
+                                              uint32_t access_bytes)
+    {
+        if(std::optional<LoadStoreAddressEncoding> encoding =
+               try_encode_load_store_address(base, byte_offset, access_bytes))
+        {
+            return *encoding;
         }
         fatal("AArch64 load/store offset is not encodable");
     }

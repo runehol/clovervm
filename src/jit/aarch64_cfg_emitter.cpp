@@ -5,10 +5,12 @@
 #include "jit/aarch64_assembler.h"
 #include "jit/aarch64_jit_registers.h"
 #include "jit/aarch64_transition.h"
+#include "jit/block_order.h"
 #include "jit/control_flow_graph.h"
+#include "jit/emission_assignments.h"
 #include "jit/instruction.h"
-#include "jit/location_assignments.h"
 #include "jit/machine_address_internal.h"
+#include "jit/transition_program_emitter.h"
 #include "object_model/object.h"
 #include "object_model/shape.h"
 #include "object_model/validity_cell.h"
@@ -31,15 +33,7 @@ namespace cl::jit
         constexpr XRegister Scratch0(16);
         constexpr XRegister Scratch1(17);
 
-        struct PendingSideExit
-        {
-            Label label;
-            SideExitBinding binding;
-        };
-
         using BlockLabels = absl::flat_hash_map<const Block *, Label>;
-        using SideExitLabels = absl::flat_hash_map<SideExitBinding, size_t>;
-
         enum class ConsumedInstructionCount : size_t
         {
             One = 1,
@@ -52,10 +46,8 @@ namespace cl::jit
             return labels.at(block);
         }
 
-        XRegister assigned_register(const LocationAssignments &locations,
-                                    ProgramValueRef value)
+        XRegister gpr(PhysicalLocation location)
         {
-            PhysicalLocation location = locations.location_for(value);
             if(!location.is_register())
             {
                 fatal("AArch64 emitter requires a register-mapped value");
@@ -68,11 +60,8 @@ namespace cl::jit
             return XRegister(reg.number());
         }
 
-        DRegister assigned_f64_register(const LocationAssignments &locations,
-                                        F64Ref value)
+        DRegister f64(PhysicalLocation location)
         {
-            PhysicalLocation location =
-                locations.location_for(ProgramValueRef(value));
             if(!location.is_register())
             {
                 fatal("AArch64 emitter requires a register-mapped F64 value");
@@ -85,39 +74,43 @@ namespace cl::jit
             return DRegister(reg.number());
         }
 
-        XRegister assigned_temporary(const LocationAssignments &locations,
-                                     Instruction instruction,
-                                     size_t temporary_index)
-        {
-            PhysicalLocation location =
-                locations.location_for(instruction, temporary_index);
-            if(!location.is_register())
-            {
-                fatal("AArch64 emitter requires a register-mapped temporary");
-            }
-            PhysicalRegister reg = location.reg();
-            if(reg.register_class() != RegisterClass::GPR)
-            {
-                fatal("AArch64 emitter requires a GPR-mapped temporary");
-            }
-            return XRegister(reg.number());
-        }
-
-        StackLocation assigned_stack(const LocationAssignments &locations,
-                                     ProgramValueRef value)
-        {
-            PhysicalLocation location = locations.location_for(value);
-            if(!location.is_stack())
-            {
-                fatal("AArch64 emitter requires a stack-mapped value");
-            }
-            return location.stack();
-        }
-
         int64_t stack_byte_offset(StackLocation stack)
         {
             static_assert(sizeof(Value) == 8);
             return static_cast<int64_t>(stack.frame_offset()) * sizeof(Value);
+        }
+
+        // Only direct loads and stores need an encodable displacement.
+        // Transition programs access their stack operands through C++.
+        bool stack_access_fits(Instruction instruction,
+                               const EffectiveAssignments &assignments)
+        {
+            auto fits = [](StackLocation slot) {
+                return aarch64_detail::try_encode_load_store_address(
+                           AArch64ManagedFramePointerRegister,
+                           stack_byte_offset(slot), sizeof(Value))
+                    .has_value();
+            };
+            auto input_fits = [&](size_t index) {
+                PhysicalLocation source = assignments.input(instruction, index);
+                return source.is_register() || fits(source.stack());
+            };
+            switch(instruction.kind())
+            {
+                case InstructionKind::RegisterLoadStack:
+                    return fits(instruction.as<RegisterLoadStackInstruction>()
+                                    .source());
+                case InstructionKind::RegisterStoreStack:
+                    return fits(instruction.as<RegisterStoreStackInstruction>()
+                                    .destination());
+                case InstructionKind::BoxF64:
+                    return input_fits(BoxF64Instruction::source_operand_index);
+                case InstructionKind::Return:
+                    return input_fits(ReturnInstruction::
+                                          previous_frame_pointer_operand_index);
+                default:
+                    return true;
+            }
         }
 
         MachineAddress trusted_handler_address(TrustedHandlerTarget handler)
@@ -134,7 +127,7 @@ namespace cl::jit
         }
 
         void emit_binary_logical_smi(AArch64MacroAssembler &assembler,
-                                     const LocationAssignments &locations,
+                                     const EffectiveAssignments &assignments,
                                      BinaryLogicalSMIInstruction logical)
         {
             LogicalOp operation = [&] {
@@ -150,14 +143,13 @@ namespace cl::jit
                 __builtin_unreachable();
             }();
             assembler.emit_logical_reg(
-                operation,
-                assigned_register(locations, ProgramValueRef(logical)),
-                assigned_register(locations, logical.lhs()),
-                assigned_register(locations, logical.rhs()));
+                operation, gpr(assignments.result(logical.id())),
+                gpr(assignments.input(logical, logical.lhs_operand_index)),
+                gpr(assignments.input(logical, logical.rhs_operand_index)));
         }
 
         void emit_unary_arithmetic_f64(AArch64MacroAssembler &assembler,
-                                       const LocationAssignments &locations,
+                                       const EffectiveAssignments &assignments,
                                        UnaryArithmeticF64Instruction arithmetic)
         {
             FPUnaryOp operation = [&] {
@@ -169,13 +161,14 @@ namespace cl::jit
                 __builtin_unreachable();
             }();
             assembler.emit_fp_unary(
-                operation, assigned_f64_register(locations, F64Ref(arithmetic)),
-                assigned_f64_register(locations, arithmetic.source()));
+                operation, f64(assignments.result(arithmetic.id())),
+                f64(assignments.input(arithmetic,
+                                      arithmetic.source_operand_index)));
         }
 
         void
         emit_binary_arithmetic_f64(AArch64MacroAssembler &assembler,
-                                   const LocationAssignments &locations,
+                                   const EffectiveAssignments &assignments,
                                    BinaryArithmeticF64Instruction arithmetic)
         {
             FPBinaryOp operation = [&] {
@@ -193,18 +186,22 @@ namespace cl::jit
                 __builtin_unreachable();
             }();
             assembler.emit_fp_binary(
-                operation, assigned_f64_register(locations, F64Ref(arithmetic)),
-                assigned_f64_register(locations, arithmetic.lhs()),
-                assigned_f64_register(locations, arithmetic.rhs()));
+                operation, f64(assignments.result(arithmetic.id())),
+                f64(assignments.input(arithmetic,
+                                      arithmetic.lhs_operand_index)),
+                f64(assignments.input(arithmetic,
+                                      arithmetic.rhs_operand_index)));
         }
 
         AArch64Condition
         emit_is_comparison(AArch64MacroAssembler &assembler,
-                           const LocationAssignments &locations,
+                           const EffectiveAssignments &assignments,
                            IsComparisonInstruction comparison)
         {
-            assembler.cmp(assigned_register(locations, comparison.lhs()),
-                          assigned_register(locations, comparison.rhs()));
+            assembler.cmp(gpr(assignments.input(comparison,
+                                                comparison.lhs_operand_index)),
+                          gpr(assignments.input(comparison,
+                                                comparison.rhs_operand_index)));
             switch(comparison.subkind())
             {
                 case IsComparisonSubkind::Is:
@@ -217,11 +214,13 @@ namespace cl::jit
 
         AArch64Condition
         emit_binary_comparison_smi(AArch64MacroAssembler &assembler,
-                                   const LocationAssignments &locations,
+                                   const EffectiveAssignments &assignments,
                                    BinaryComparisonSMIInstruction comparison)
         {
-            assembler.cmp(assigned_register(locations, comparison.lhs()),
-                          assigned_register(locations, comparison.rhs()));
+            assembler.cmp(gpr(assignments.input(comparison,
+                                                comparison.lhs_operand_index)),
+                          gpr(assignments.input(comparison,
+                                                comparison.rhs_operand_index)));
             switch(comparison.subkind())
             {
                 case BinaryComparisonSMISubkind::EqualSMI:
@@ -242,12 +241,14 @@ namespace cl::jit
 
         AArch64Condition
         emit_binary_comparison_f64(AArch64MacroAssembler &assembler,
-                                   const LocationAssignments &locations,
+                                   const EffectiveAssignments &assignments,
                                    BinaryComparisonF64Instruction comparison)
         {
             assembler.emit_fp_compare(
-                assigned_f64_register(locations, comparison.lhs()),
-                assigned_f64_register(locations, comparison.rhs()));
+                f64(assignments.input(comparison,
+                                      comparison.lhs_operand_index)),
+                f64(assignments.input(comparison,
+                                      comparison.rhs_operand_index)));
             switch(comparison.subkind())
             {
                 case BinaryComparisonF64Subkind::EqualF64:
@@ -268,13 +269,13 @@ namespace cl::jit
 
         void
         emit_tagged_boolean_from_flags(AArch64MacroAssembler &assembler,
-                                       const LocationAssignments &locations,
+                                       const EffectiveAssignments &assignments,
                                        AArch64Condition true_condition,
                                        Instruction instruction)
         {
-            XRegister result =
-                assigned_register(locations, ProgramValueRef(instruction));
-            XRegister temporary = assigned_temporary(locations, instruction, 0);
+            XRegister result = gpr(assignments.result(instruction.id()));
+            XRegister temporary =
+                gpr(assignments.temporary(instruction.id(), 0));
             assembler.mov(result,
                           static_cast<uint64_t>(Value::False().as.integer));
             assembler.mov(temporary,
@@ -423,45 +424,25 @@ namespace cl::jit
             return edge_uses_value(*branch.true_edge(), value) ||
                    edge_uses_value(*branch.false_edge(), value);
         }
-
-        Result<PublishedCode, JitCodeError>
-        generate_code(const ControlFlowGraph &graph, CodeCache &cache,
-                      const LocationAssignments &locations,
-                      AArch64ValuePoolMode pool_mode,
-                      MachineAddress side_exit_thunk)
-        {
-            AArch64MacroAssembler assembler(pool_mode);
-            generate_aarch64_assembly(graph, locations, assembler,
-                                      side_exit_thunk);
-            CodeAllocation allocation =
-                CL_TRY(assembler.emitter().finalize(cache));
-            size_t tagged_value_count =
-                assembler.emitter().tagged_value_count();
-            CL_TRY(cache.publish(allocation));
-            return Result<PublishedCode, JitCodeError>::ok(PublishedCode(
-                allocation.code, allocation.constant_pool(),
-                allocation.constant_pool_address(), tagged_value_count,
-                allocation.encoded_code_size()));
-        }
     }  // namespace
 
-    void generate_aarch64_assembly(const ControlFlowGraph &graph,
-                                   const LocationAssignments &locations,
-                                   AArch64MacroAssembler &assembler,
-                                   MachineAddress side_exit_thunk)
+    static void generate_assembly(const ControlFlowGraph &graph,
+                                  const EffectiveAssignments &assignments,
+                                  const SideExitBindings &bindings,
+                                  AArch64MacroAssembler &assembler,
+                                  MachineAddress side_exit_thunk)
     {
-        assert(graph.is_published());
-        assert(graph.ir_level() == IRLevel::Machine);
-
+        const std::vector<const Block *> layout =
+            ordered_blocks(graph, BlockOrder::Forward);
         const Block *entry = graph.normal_entry_block();
         assert(entry != nullptr);
-        assert(graph.blocks()[0] == entry);
+        assert(layout.front() == entry);
         assert(entry->predecessor_edges().empty());
         (void)entry;
 
         BlockLabels block_labels;
-        block_labels.reserve(graph.blocks().size());
-        for(const Block *block: graph.blocks())
+        block_labels.reserve(layout.size());
+        for(const Block *block: layout)
         {
             bool inserted =
                 block_labels.emplace(block, assembler.emitter().make_label())
@@ -470,20 +451,16 @@ namespace cl::jit
             (void)inserted;
         }
 
-        std::vector<PendingSideExit> pending_side_exits;
-        SideExitLabels side_exit_labels;
-        auto side_exit_target = [&](SideExitBinding binding) {
-            auto found = side_exit_labels.find(binding);
-            if(found != side_exit_labels.end())
-            {
-                return pending_side_exits[found->second].label;
-            }
-
-            Label label = assembler.emitter().make_label();
-            size_t index = pending_side_exits.size();
-            pending_side_exits.push_back({label, binding});
-            side_exit_labels.emplace(binding, index);
-            return label;
+        std::span<const SideExitBinding> exits = bindings.bindings();
+        std::vector<Label> side_exit_labels;
+        side_exit_labels.reserve(exits.size());
+        for(size_t i = 0; i < exits.size(); ++i)
+        {
+            side_exit_labels.push_back(assembler.emitter().make_label());
+        }
+        auto side_exit_target = [&](Instruction owner) {
+            SideExitBindingId id = bindings.binding_for(owner.id());
+            return side_exit_labels[id.value()];
         };
 
         auto emit_single_instruction = [&](Instruction instruction,
@@ -495,8 +472,7 @@ namespace cl::jit
                     // Side exits recover unavailable values too. Define a
                     // valid sentinel rather than expose stale register bits.
                     assembler.mov(
-                        assigned_register(locations,
-                                          ProgramValueRef(instruction)),
+                        gpr(assignments.result(instruction.id())),
                         static_cast<uint64_t>(Value::not_present().as.integer));
                     break;
                 }
@@ -504,8 +480,8 @@ namespace cl::jit
                 CL_JIT_MACHINE_INSTRUCTION_CASE(Const, constant_instruction)
                 {
                     Value constant = constant_instruction.constant();
-                    XRegister destination = assigned_register(
-                        locations, ProgramValueRef(instruction));
+                    XRegister destination =
+                        gpr(assignments.result(instruction.id()));
                     if(constant.is_inline())
                     {
                         assembler.mov(destination, static_cast<uint64_t>(
@@ -521,8 +497,8 @@ namespace cl::jit
                 CL_JIT_MACHINE_INSTRUCTION_CASE(ConstF64, constant_instruction)
                 {
                     uint64_t bits = constant_instruction.bits();
-                    DRegister destination = assigned_f64_register(
-                        locations, F64Ref(constant_instruction));
+                    DRegister destination =
+                        f64(assignments.result(constant_instruction.id()));
                     if(bits == 0)
                     {
                         assembler.emit_movi_64bit_mask(destination, 0);
@@ -544,18 +520,19 @@ namespace cl::jit
 
                 CL_JIT_MACHINE_INSTRUCTION_CASE(UnboxF64, unbox_instruction)
                 {
-                    assembler.ldr(assigned_f64_register(
-                                      locations, F64Ref(unbox_instruction)),
-                                  assigned_register(locations,
-                                                    unbox_instruction.source()),
-                                  Float::value_offset());
+                    assembler.ldr(
+                        f64(assignments.result(unbox_instruction.id())),
+                        gpr(assignments.input(
+                            unbox_instruction,
+                            unbox_instruction.source_operand_index)),
+                        Float::value_offset());
                     break;
                 }
 
                 CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(BinaryLogicalSMI,
                                                        logical_instruction)
                 {
-                    emit_binary_logical_smi(assembler, locations,
+                    emit_binary_logical_smi(assembler, assignments,
                                             logical_instruction);
                     break;
                 }
@@ -563,7 +540,7 @@ namespace cl::jit
                 CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(UnaryArithmeticF64,
                                                        arithmetic_instruction)
                 {
-                    emit_unary_arithmetic_f64(assembler, locations,
+                    emit_unary_arithmetic_f64(assembler, assignments,
                                               arithmetic_instruction);
                     break;
                 }
@@ -571,7 +548,7 @@ namespace cl::jit
                 CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(BinaryArithmeticF64,
                                                        arithmetic_instruction)
                 {
-                    emit_binary_arithmetic_f64(assembler, locations,
+                    emit_binary_arithmetic_f64(assembler, assignments,
                                                arithmetic_instruction);
                     break;
                 }
@@ -579,8 +556,8 @@ namespace cl::jit
                 CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(IsComparison, comparison)
                 {
                     AArch64Condition true_condition =
-                        emit_is_comparison(assembler, locations, comparison);
-                    emit_tagged_boolean_from_flags(assembler, locations,
+                        emit_is_comparison(assembler, assignments, comparison);
+                    emit_tagged_boolean_from_flags(assembler, assignments,
                                                    true_condition, instruction);
                     break;
                 }
@@ -589,9 +566,9 @@ namespace cl::jit
                                                        comparison)
                 {
                     AArch64Condition true_condition =
-                        emit_binary_comparison_smi(assembler, locations,
+                        emit_binary_comparison_smi(assembler, assignments,
                                                    comparison);
-                    emit_tagged_boolean_from_flags(assembler, locations,
+                    emit_tagged_boolean_from_flags(assembler, assignments,
                                                    true_condition, instruction);
                     break;
                 }
@@ -600,19 +577,86 @@ namespace cl::jit
                                                        comparison)
                 {
                     AArch64Condition true_condition =
-                        emit_binary_comparison_f64(assembler, locations,
+                        emit_binary_comparison_f64(assembler, assignments,
                                                    comparison);
-                    emit_tagged_boolean_from_flags(assembler, locations,
+                    emit_tagged_boolean_from_flags(assembler, assignments,
                                                    true_condition, instruction);
                     break;
                 }
 
+                CL_JIT_MACHINE_INSTRUCTION_CASE(RegisterMove, move)
+                {
+                    const PhysicalRegister dst = move.destination();
+                    const PhysicalRegister src = move.source();
+                    assert(dst.register_class() == src.register_class());
+                    switch(dst.register_class())
+                    {
+                        case RegisterClass::GPR:
+                            assembler.mov(XRegister(dst.number()),
+                                          XRegister(src.number()));
+                            return;
+                        case RegisterClass::SIMD:
+                            assembler.emit_fp_unary(FPUnaryOp::Mov,
+                                                    DRegister(dst.number()),
+                                                    DRegister(src.number()));
+                            return;
+                        case RegisterClass::Count:
+                            break;
+                    }
+                    fatal("invalid AArch64 move register class");
+                }
+
+                CL_JIT_MACHINE_INSTRUCTION_CASE(RegisterLoadStack, load)
+                {
+                    const PhysicalRegister dst = load.destination();
+                    const int64_t offset = stack_byte_offset(load.source());
+                    switch(dst.register_class())
+                    {
+                        case RegisterClass::GPR:
+                            assembler.ldr(XRegister(dst.number()),
+                                          AArch64ManagedFramePointerRegister,
+                                          offset);
+                            return;
+                        case RegisterClass::SIMD:
+                            assembler.ldr(DRegister(dst.number()),
+                                          AArch64ManagedFramePointerRegister,
+                                          offset);
+                            return;
+                        case RegisterClass::Count:
+                            break;
+                    }
+                    fatal("invalid AArch64 load register class");
+                }
+
+                CL_JIT_MACHINE_INSTRUCTION_CASE(RegisterStoreStack, store)
+                {
+                    const PhysicalRegister src = store.source();
+                    const int64_t offset =
+                        stack_byte_offset(store.destination());
+                    switch(src.register_class())
+                    {
+                        case RegisterClass::GPR:
+                            assembler.str(XRegister(src.number()),
+                                          AArch64ManagedFramePointerRegister,
+                                          offset);
+                            return;
+                        case RegisterClass::SIMD:
+                            assembler.str(DRegister(src.number()),
+                                          AArch64ManagedFramePointerRegister,
+                                          offset);
+                            return;
+                        case RegisterClass::Count:
+                            break;
+                    }
+                    fatal("invalid AArch64 store register class");
+                }
+
                 CL_JIT_MACHINE_INSTRUCTION_CASE(Mov, move_instruction)
                 {
-                    assembler.mov(assigned_register(
-                                      locations, ProgramValueRef(instruction)),
-                                  assigned_register(locations,
-                                                    move_instruction.source()));
+                    assembler.mov(gpr(assignments.result(instruction.id())),
+                                  gpr(assignments.input(
+                                      move_instruction,
+                                      move_instruction.source_operand_index)));
                     break;
                 }
 
@@ -620,10 +664,10 @@ namespace cl::jit
                 {
                     assembler.emit_fp_unary(
                         FPUnaryOp::Mov,
-                        assigned_f64_register(locations,
-                                              F64Ref(move_instruction)),
-                        assigned_f64_register(locations,
-                                              move_instruction.source()));
+                        f64(assignments.result(move_instruction.id())),
+                        f64(assignments.input(
+                            move_instruction,
+                            move_instruction.source_operand_index)));
                     break;
                 }
 
@@ -631,79 +675,10 @@ namespace cl::jit
                                                 move_pointer_instruction)
                 {
                     assembler.mov(
-                        assigned_register(locations,
-                                          ProgramValueRef(instruction)),
-                        assigned_register(locations,
-                                          move_pointer_instruction.source()));
-                    break;
-                }
-
-                CL_JIT_MACHINE_INSTRUCTION_CASE(LoadStack, load_instruction)
-                {
-                    assembler.ldr(assigned_register(
-                                      locations, ProgramValueRef(instruction)),
-                                  AArch64ManagedFramePointerRegister,
-                                  stack_byte_offset(assigned_stack(
-                                      locations, load_instruction.source())));
-                    break;
-                }
-
-                CL_JIT_MACHINE_INSTRUCTION_CASE(LoadStackPointer,
-                                                load_pointer_instruction)
-                {
-                    assembler.ldr(
-                        assigned_register(locations,
-                                          ProgramValueRef(instruction)),
-                        AArch64ManagedFramePointerRegister,
-                        stack_byte_offset(assigned_stack(
-                            locations, load_pointer_instruction.source())));
-                    break;
-                }
-
-                CL_JIT_MACHINE_INSTRUCTION_CASE(LoadStackF64, load_instruction)
-                {
-                    assembler.ldr(
-                        assigned_f64_register(locations,
-                                              F64Ref(load_instruction)),
-                        AArch64ManagedFramePointerRegister,
-                        stack_byte_offset(assigned_stack(
-                            locations,
-                            ProgramValueRef(load_instruction.source()))));
-                    break;
-                }
-
-                CL_JIT_MACHINE_INSTRUCTION_CASE(StoreStack, store_instruction)
-                {
-                    assembler.str(
-                        assigned_register(locations,
-                                          store_instruction.source()),
-                        AArch64ManagedFramePointerRegister,
-                        stack_byte_offset(assigned_stack(
-                            locations, ProgramValueRef(instruction))));
-                    break;
-                }
-
-                CL_JIT_MACHINE_INSTRUCTION_CASE(StoreStackPointer,
-                                                store_pointer_instruction)
-                {
-                    assembler.str(
-                        assigned_register(locations,
-                                          store_pointer_instruction.source()),
-                        AArch64ManagedFramePointerRegister,
-                        stack_byte_offset(assigned_stack(
-                            locations, ProgramValueRef(instruction))));
-                    break;
-                }
-
-                CL_JIT_MACHINE_INSTRUCTION_CASE(StoreStackF64,
-                                                store_instruction)
-                {
-                    assembler.str(
-                        assigned_f64_register(locations,
-                                              store_instruction.source()),
-                        AArch64ManagedFramePointerRegister,
-                        stack_byte_offset(assigned_stack(
-                            locations, ProgramValueRef(store_instruction))));
+                        gpr(assignments.result(instruction.id())),
+                        gpr(assignments.input(
+                            move_pointer_instruction,
+                            move_pointer_instruction.source_operand_index)));
                     break;
                 }
 
@@ -727,15 +702,16 @@ namespace cl::jit
                 CL_JIT_MACHINE_INSTRUCTION_CASE(TrustedHandlerCall,
                                                 call_instruction)
                 {
-                    assert(assigned_register(locations,
-                                             ProgramValueRef(call_instruction))
+                    assert(gpr(assignments.result(call_instruction.id()))
                                .encoding() == 0);
                     for(size_t index = 0;
                         index < call_instruction.arguments().size(); ++index)
                     {
                         assert(
-                            assigned_register(
-                                locations, call_instruction.arguments()[index])
+                            gpr(assignments.input(
+                                    call_instruction,
+                                    call_instruction.arguments_operand_index +
+                                        index))
                                 .encoding() == index + 1);
                     }
                     assembler.mov(XRegister(0), AArch64ThreadStateRegister);
@@ -746,14 +722,11 @@ namespace cl::jit
 
                 CL_JIT_MACHINE_INSTRUCTION_CASE(BoxF64, box_instruction)
                 {
-                    PhysicalLocation source = locations.location_for(
-                        ProgramValueRef(box_instruction.source()));
+                    PhysicalLocation source = assignments.input(
+                        box_instruction, box_instruction.source_operand_index);
                     if(source.is_register())
                     {
-                        PhysicalRegister source_register = source.reg();
-                        assert(source_register.register_class() ==
-                               RegisterClass::SIMD);
-                        DRegister fp_source(source_register.number());
+                        DRegister fp_source = f64(source);
                         if(fp_source.encoding() != 0)
                         {
                             assembler.emit_fp_unary(FPUnaryOp::Mov,
@@ -766,8 +739,7 @@ namespace cl::jit
                                       AArch64ManagedFramePointerRegister,
                                       stack_byte_offset(source.stack()));
                     }
-                    assert(assigned_register(locations,
-                                             ProgramValueRef(box_instruction))
+                    assert(gpr(assignments.result(box_instruction.id()))
                                .encoding() == 0);
                     assembler.mov(XRegister(0), AArch64ThreadStateRegister);
                     assembler.bl(box_float_address());
@@ -779,13 +751,15 @@ namespace cl::jit
                 {
                     assembler.emit_arithmetic_reg(
                         ArithmeticOp::Adds,
-                        assigned_register(locations,
-                                          ProgramValueRef(instruction)),
-                        assigned_register(locations, add_instruction.lhs()),
-                        assigned_register(locations, add_instruction.rhs()));
+                        gpr(assignments.result(instruction.id())),
+                        gpr(assignments.input(
+                            add_instruction,
+                            add_instruction.lhs_operand_index)),
+                        gpr(assignments.input(
+                            add_instruction,
+                            add_instruction.rhs_operand_index)));
                     assembler.b(AArch64Condition::Overflow,
-                                side_exit_target(
-                                    make_side_exit_binding(add_instruction)));
+                                side_exit_target(add_instruction));
                     break;
                 }
 
@@ -794,47 +768,50 @@ namespace cl::jit
                 {
                     assembler.emit_arithmetic_reg(
                         ArithmeticOp::Subs,
-                        assigned_register(locations,
-                                          ProgramValueRef(instruction)),
-                        assigned_register(locations, sub_instruction.lhs()),
-                        assigned_register(locations, sub_instruction.rhs()));
+                        gpr(assignments.result(instruction.id())),
+                        gpr(assignments.input(
+                            sub_instruction,
+                            sub_instruction.lhs_operand_index)),
+                        gpr(assignments.input(
+                            sub_instruction,
+                            sub_instruction.rhs_operand_index)));
                     assembler.b(AArch64Condition::Overflow,
-                                side_exit_target(
-                                    make_side_exit_binding(sub_instruction)));
+                                side_exit_target(sub_instruction));
                     break;
                 }
 
                 CL_JIT_MACHINE_INSTRUCTION_CASE(MulSMIWithSideExit,
                                                 mul_instruction)
                 {
-                    XRegister result = assigned_register(
-                        locations, ProgramValueRef(mul_instruction));
-                    XRegister lhs =
-                        assigned_register(locations, mul_instruction.lhs());
+                    XRegister result =
+                        gpr(assignments.result(mul_instruction.id()));
+                    XRegister lhs = gpr(assignments.input(
+                        mul_instruction, mul_instruction.lhs_operand_index));
                     XRegister temporary =
-                        assigned_temporary(locations, mul_instruction, 0);
+                        gpr(assignments.temporary(mul_instruction.id(), 0));
 
-                    assembler.asr(
-                        temporary,
-                        assigned_register(locations, mul_instruction.rhs()), 5);
+                    assembler.asr(temporary,
+                                  gpr(assignments.input(
+                                      mul_instruction,
+                                      mul_instruction.rhs_operand_index)),
+                                  5);
                     assembler.mul(result, lhs, temporary);
                     assembler.smulh(temporary, lhs, temporary);
                     assembler.emit_arithmetic_reg(ArithmeticOp::Subs, xzr,
                                                   temporary, result,
                                                   ArithmeticShift::Asr, 63);
                     assembler.b(AArch64Condition::NotEqual,
-                                side_exit_target(
-                                    make_side_exit_binding(mul_instruction)));
+                                side_exit_target(mul_instruction));
                     break;
                 }
 
                 CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(ShapeGuardWithSideExit,
                                                        guard_instruction)
                 {
-                    XRegister input = assigned_register(
-                        locations, guard_instruction.object());
-                    Label target = side_exit_target(
-                        make_side_exit_binding(guard_instruction));
+                    XRegister input = gpr(assignments.input(
+                        guard_instruction,
+                        guard_instruction.object_operand_index));
+                    Label target = side_exit_target(guard_instruction);
                     switch(guard_instruction.subkind())
                     {
                         case ShapeGuardWithSideExitSubkind::
@@ -863,22 +840,21 @@ namespace cl::jit
                                   ValidityCell::valid_offset());
                     assembler.tst(XRegister(16), 1);
                     assembler.b(AArch64Condition::Equal,
-                                side_exit_target(
-                                    make_side_exit_binding(guard_instruction)));
+                                side_exit_target(guard_instruction));
                     break;
                 }
 
                 CL_JIT_MACHINE_INSTRUCTION_CASE(InlineTagGuardWithSideExit,
                                                 guard_instruction)
                 {
-                    XRegister input =
-                        assigned_register(locations, guard_instruction.value());
+                    XRegister input = gpr(assignments.input(
+                        guard_instruction,
+                        guard_instruction.value_operand_index));
                     AArch64Condition success_condition =
                         emit_tagged_value_class_check(
                             assembler, input,
                             guard_instruction.expected_class(), XRegister(16));
-                    Label target = side_exit_target(
-                        make_side_exit_binding(guard_instruction));
+                    Label target = side_exit_target(guard_instruction);
                     assembler.b(invert_condition(success_condition), target);
                     break;
                 }
@@ -892,8 +868,9 @@ namespace cl::jit
                         branch_instruction.false_edge()->target();
                     if(true_target != false_target)
                     {
-                        XRegister condition = assigned_register(
-                            locations, branch_instruction.condition());
+                        XRegister condition = gpr(assignments.input(
+                            branch_instruction,
+                            branch_instruction.condition_operand_index));
                         assembler.tst(condition, value_truthy_mask);
                     }
                     emit_branch_from_flags(
@@ -916,34 +893,36 @@ namespace cl::jit
                 CL_JIT_MACHINE_INSTRUCTION_CASE(ResumeInInterpreterWithSideExit,
                                                 resume_instruction)
                 {
-                    assembler.b(side_exit_target(
-                        make_side_exit_binding(resume_instruction)));
+                    assembler.b(side_exit_target(resume_instruction));
                     break;
                 }
 
                 CL_JIT_MACHINE_INSTRUCTION_CASE(Return, return_instruction)
                 {
-                    assert(assigned_register(locations,
-                                             return_instruction.return_value())
-                               .encoding() == 0);
                     assert(
-                        assigned_register(
-                            locations, return_instruction.return_code_object())
-                            .encoding() ==
-                        AArch64CodeObjectRegister.encoding());
-                    assert(assigned_register(locations,
-                                             return_instruction.return_pc())
+                        gpr(assignments.input(
+                                return_instruction,
+                                return_instruction.return_value_operand_index))
+                            .encoding() == 0);
+                    assert(gpr(assignments.input(
+                                   return_instruction,
+                                   return_instruction
+                                       .return_code_object_operand_index))
+                               .encoding() ==
+                           AArch64CodeObjectRegister.encoding());
+                    assert(gpr(assignments.input(
+                                   return_instruction,
+                                   return_instruction.return_pc_operand_index))
                                .encoding() ==
                            AArch64InterpreterPcRegister.encoding());
 
-                    PhysicalLocation previous_frame_pointer =
-                        locations.location_for(
-                            return_instruction.previous_frame_pointer());
+                    PhysicalLocation previous_frame_pointer = assignments.input(
+                        return_instruction,
+                        return_instruction
+                            .previous_frame_pointer_operand_index);
                     if(previous_frame_pointer.is_register())
                     {
-                        XRegister source = assigned_register(
-                            locations,
-                            return_instruction.previous_frame_pointer());
+                        XRegister source = gpr(previous_frame_pointer);
                         if(source.encoding() !=
                            AArch64ManagedFramePointerRegister.encoding())
                         {
@@ -964,8 +943,9 @@ namespace cl::jit
 
                 CL_JIT_MACHINE_INSTRUCTION_CASE(BareReturn, return_instruction)
                 {
-                    (void)assigned_register(locations,
-                                            return_instruction.return_value());
+                    (void)gpr(assignments.input(
+                        return_instruction,
+                        return_instruction.return_value_operand_index));
                     assembler.emit_ret();
                     break;
                 }
@@ -992,7 +972,7 @@ namespace cl::jit
                         IsComparisonInstruction comparison =
                             instruction.as<IsComparisonInstruction>();
                         true_condition = emit_is_comparison(
-                            assembler, locations, comparison);
+                            assembler, assignments, comparison);
                     }
                     else if(BinaryComparisonSMIInstruction::accepts_kind(
                                 instruction.kind()))
@@ -1000,7 +980,7 @@ namespace cl::jit
                         BinaryComparisonSMIInstruction comparison =
                             instruction.as<BinaryComparisonSMIInstruction>();
                         true_condition = emit_binary_comparison_smi(
-                            assembler, locations, comparison);
+                            assembler, assignments, comparison);
                     }
                     else if(BinaryComparisonF64Instruction::accepts_kind(
                                 instruction.kind()))
@@ -1008,16 +988,16 @@ namespace cl::jit
                         BinaryComparisonF64Instruction comparison =
                             instruction.as<BinaryComparisonF64Instruction>();
                         true_condition = emit_binary_comparison_f64(
-                            assembler, locations, comparison);
+                            assembler, assignments, comparison);
                     }
 
                     if(true_condition.has_value())
                     {
                         if(branch_edges_use_value(branch, instruction.id()))
                         {
-                            emit_tagged_boolean_from_flags(assembler, locations,
-                                                           *true_condition,
-                                                           instruction);
+                            emit_tagged_boolean_from_flags(
+                                assembler, assignments, *true_condition,
+                                instruction);
                         }
                         emit_branch_from_flags(assembler, *true_condition,
                                                branch.true_edge()->target(),
@@ -1039,21 +1019,22 @@ namespace cl::jit
                 InlineTagGuardWithSideExitInstruction next_guard =
                     next_instruction
                         ->as<InlineTagGuardWithSideExitInstruction>();
+                SideExitBindingId binding_id = bindings.binding_for(guard.id());
                 if(guard.expected_class().kind() ==
                        TaggedValueClassKind::MaskedEqual &&
                    guard.expected_class() == next_guard.expected_class() &&
-                   make_side_exit_binding(guard) ==
-                       make_side_exit_binding(next_guard))
+                   binding_id == bindings.binding_for(next_guard.id()))
                 {
                     AArch64Condition success_condition =
                         emit_combined_tagged_value_class_check(
                             assembler,
-                            assigned_register(locations, guard.value()),
-                            assigned_register(locations, next_guard.value()),
+                            gpr(assignments.input(guard,
+                                                  guard.value_operand_index)),
+                            gpr(assignments.input(
+                                next_guard, next_guard.value_operand_index)),
                             guard.expected_class());
-                    assembler.b(
-                        invert_condition(success_condition),
-                        side_exit_target(make_side_exit_binding(guard)));
+                    assembler.b(invert_condition(success_condition),
+                                side_exit_labels[binding_id.value()]);
                     return ConsumedInstructionCount::Two;
                 }
             }
@@ -1062,13 +1043,12 @@ namespace cl::jit
             return ConsumedInstructionCount::One;
         };
 
-        for(size_t block_index = 0; block_index < graph.blocks().size();
-            ++block_index)
+        for(size_t block_index = 0; block_index < layout.size(); ++block_index)
         {
-            const Block *block = graph.blocks()[block_index];
-            const Block *next_block = block_index + 1 == graph.blocks().size()
+            const Block *block = layout[block_index];
+            const Block *next_block = block_index + 1 == layout.size()
                                           ? nullptr
-                                          : graph.blocks()[block_index + 1];
+                                          : layout[block_index + 1];
             assembler.emitter().resolve(block_label(block_labels, block));
 
             for(Instruction parameter: block->parameters())
@@ -1093,48 +1073,88 @@ namespace cl::jit
             }
         }
 
-        if(!pending_side_exits.empty())
+        assert(side_exit_labels.empty() ||
+               graph.bytecode_state_order().has_value());
+        for(size_t i = 0; i < side_exit_labels.size(); ++i)
         {
-            assert(graph.bytecode_state_order().has_value());
-        }
-        for(const PendingSideExit &pending: pending_side_exits)
-        {
-            assembler.emitter().resolve(pending.label);
+            assembler.emitter().resolve(side_exit_labels[i]);
+            const SideExitBinding &binding = exits[i];
             std::vector<TransitionInstruction> program =
-                emit_aarch64_bound_side_exit_transition_program(
-                    *graph.storage(), *graph.bytecode_state_order(),
-                    pending.binding, locations);
+                emit_side_exit_transition_program(
+                    *graph.storage(), *graph.bytecode_state_order(), binding);
             ConstantPoolEntry entry = assembler.add_transition_program(program);
             assembler.adr(XRegister(16), entry);
             assembler.b(side_exit_thunk, XRegister(17));
         }
     }
 
+    void generate_aarch64_assembly(const ControlFlowGraph &graph,
+                                   const EffectiveAssignments &assignments,
+                                   AArch64MacroAssembler &assembler,
+                                   MachineAddress side_exit_thunk)
+    {
+        assert(graph.is_published());
+        assert(graph.ir_level() == IRLevel::Machine);
+        const SideExitBindings bindings =
+            build_aarch64_side_exit_bindings(graph, assignments);
+        generate_assembly(graph, assignments, bindings, assembler,
+                          side_exit_thunk);
+    }
+
+    namespace
+    {
+        Result<PublishedCode, JitCodeError>
+        generate_code(const ControlFlowGraph &graph, CodeCache &cache,
+                      const EffectiveAssignments &assignments,
+                      const SideExitBindings &bindings,
+                      AArch64ValuePoolMode pool_mode,
+                      MachineAddress side_exit_thunk)
+        {
+            AArch64MacroAssembler assembler(pool_mode);
+            generate_assembly(graph, assignments, bindings, assembler,
+                              side_exit_thunk);
+            CodeAllocation allocation =
+                CL_TRY(assembler.emitter().finalize(cache));
+            size_t tagged_value_count =
+                assembler.emitter().tagged_value_count();
+            CL_TRY(cache.publish(allocation));
+            return Result<PublishedCode, JitCodeError>::ok(PublishedCode(
+                allocation.code, allocation.constant_pool(),
+                allocation.constant_pool_address(), tagged_value_count,
+                allocation.encoded_code_size()));
+        }
+    }  // namespace
+
     Result<PublishedCode, JitCodeError>
     emit_aarch64_from_cfg(const ControlFlowGraph &graph,
-                          const LocationAssignments &locations,
+                          const EffectiveAssignments &assignments,
                           CodeCache &cache, MachineAddress side_exit_thunk)
     {
+        assert(graph.is_published());
+        assert(graph.ir_level() == IRLevel::Machine);
+        for(const Block *block: graph.blocks())
+        {
+            for(Instruction instruction: block->instructions())
+            {
+                if(!stack_access_fits(instruction, assignments))
+                {
+                    return Result<PublishedCode, JitCodeError>::error(
+                        JitCodeError::StackOffsetOutOfRange);
+                }
+            }
+        }
+        const SideExitBindings bindings =
+            build_aarch64_side_exit_bindings(graph, assignments);
         Result<PublishedCode, JitCodeError> near =
-            generate_code(graph, cache, locations,
+            generate_code(graph, cache, assignments, bindings,
                           AArch64ValuePoolMode::NearLiteral, side_exit_thunk);
-        if(near)
+        if(near || near.error() != JitCodeError::PoolOutOfRange)
         {
             return near;
         }
-        if(near.error() != JitCodeError::PoolOutOfRange)
-        {
-            return Result<PublishedCode, JitCodeError>::error(near.error());
-        }
-
-        Result<PublishedCode, JitCodeError> far = generate_code(
-            graph, cache, locations, AArch64ValuePoolMode::FarPageRelative,
-            side_exit_thunk);
-        if(!far)
-        {
-            return Result<PublishedCode, JitCodeError>::error(far.error());
-        }
-        return far;
+        return generate_code(graph, cache, assignments, bindings,
+                             AArch64ValuePoolMode::FarPageRelative,
+                             side_exit_thunk);
     }
 
 }  // namespace cl::jit

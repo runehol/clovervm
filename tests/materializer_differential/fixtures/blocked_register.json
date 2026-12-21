@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "scratch": {"gpr": {"saved": 16, "temporary": 17}, "simd": {"saved": 30, "temporary": 31}},
+  "stack_slots": [
+    {"kind": "spill_slot", "offset": -7},
+    {"kind": "local_or_temporary", "offset": -2},
+    {"kind": "outgoing_call_argument", "offset": 4}
+  ],
+  "blocks": [
+    {
+      "id": 0,
+      "entry": [[["xstack1", "xstack0"], ["xstack2", "x0"], ["x0", "xstack0"]]],
+      "body": [],
+      "terminator": {"kind": "terminal", "id": 0, "before": []}
+    }
+  ]
+}

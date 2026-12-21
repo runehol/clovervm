@@ -52,6 +52,18 @@ namespace cl::jit
         uint8_t number_;
     };
 
+    struct ScratchPair
+    {
+        PhysicalRegister saved;
+        PhysicalRegister temporary;
+    };
+
+    struct MaterializationScratch
+    {
+        ScratchPair gpr;
+        ScratchPair simd;
+    };
+
     class RegisterSet
     {
     public:
@@ -103,7 +115,7 @@ namespace cl::jit
         RegisterClassDefinition(
             RegisterClass register_class,
             std::span<const PhysicalRegister> allocation_order,
-            std::span<const PhysicalRegister> scratch_registers = {});
+            ScratchPair scratch);
 
         RegisterClass register_class() const { return register_class_; }
         const RegisterSet &members() const { return members_; }
@@ -111,16 +123,13 @@ namespace cl::jit
         {
             return allocation_order_;
         }
-        const std::vector<PhysicalRegister> &scratch_registers() const
-        {
-            return scratch_registers_;
-        }
+        ScratchPair scratch() const { return scratch_; }
 
     private:
         RegisterClass register_class_;
         RegisterSet members_;
         std::vector<PhysicalRegister> allocation_order_;
-        std::vector<PhysicalRegister> scratch_registers_;
+        ScratchPair scratch_;
     };
 
 }  // namespace cl::jit

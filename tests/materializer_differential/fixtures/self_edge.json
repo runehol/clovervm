@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "scratch": {"gpr": {"saved": 16, "temporary": 17}, "simd": {"saved": 30, "temporary": 31}},
+  "stack_slots": [],
+  "blocks": [
+    {
+      "id": 9,
+      "entry": [],
+      "body": [],
+      "terminator": {
+        "kind": "unconditional_branch",
+        "id": 30,
+        "target": 2,
+        "before": [],
+        "exit": [],
+        "transfers": []
+      }
+    },
+    {
+      "id": 2,
+      "entry": [],
+      "body": [],
+      "terminator": {
+        "kind": "unconditional_branch",
+        "id": 4,
+        "target": 2,
+        "before": [],
+        "exit": [[["x1", "x2"], ["x2", "x1"]]],
+        "transfers": [[["x3", "x4"], ["x4", "x3"]]]
+      }
+    }
+  ]
+}

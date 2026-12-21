@@ -41,7 +41,7 @@ namespace cl::jit
     TEST(AArch64LinkRegisterPreservation, LeavesLeafGraphUnchanged)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         ParameterInstruction value =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -60,7 +60,7 @@ namespace cl::jit
     TEST(AArch64LinkRegisterPreservation, SurroundsCallsWithFrameSaveAndRestore)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         ParameterInstruction value =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -90,7 +90,7 @@ namespace cl::jit
     TEST(AArch64LinkRegisterPreservation, TreatsBoxF64AsANonLeafNativeCall)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         ParameterF64Instruction value =
             builder.emplace_parameter<ParameterF64Instruction>(entry);

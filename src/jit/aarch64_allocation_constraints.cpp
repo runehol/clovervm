@@ -34,7 +34,7 @@ namespace cl::jit
             gpr(12), gpr(13), gpr(14), gpr(15), gpr(19), gpr(20),
             gpr(22), gpr(23), gpr(24), gpr(26), gpr(27), gpr(28),
         };
-        constexpr std::array GPRScratchRegisters = {gpr(16), gpr(17)};
+        constexpr ScratchPair GPRScratchRegisters = {gpr(16), gpr(17)};
 
         constexpr std::array SIMDAllocationOrder = {
             simd(0),  simd(1),  simd(2),  simd(3),  simd(4),  simd(5),
@@ -42,7 +42,7 @@ namespace cl::jit
             simd(20), simd(21), simd(22), simd(23), simd(24), simd(25),
             simd(26), simd(27), simd(28), simd(29),
         };
-        constexpr std::array SIMDScratchRegisters = {simd(30), simd(31)};
+        constexpr ScratchPair SIMDScratchRegisters = {simd(30), simd(31)};
 
         [[noreturn]] void unsupported_instruction(InstructionKind kind)
         {
@@ -255,7 +255,7 @@ namespace cl::jit
     make_aarch64_allocation_constraints(const ControlFlowGraph &graph)
     {
         assert(graph.is_published());
-        assert(graph.ir_level() == IRLevel::Machine);
+        assert(graph.ir_level() == IRLevel::MachineSSA);
         const Block *entry = graph.normal_entry_block();
         assert(entry != nullptr);
 
@@ -277,32 +277,30 @@ namespace cl::jit
             {
                 std::vector<ProgramValueUseConstraint> input_overrides =
                     side_exit_argument_constraints(instruction);
-                switch(CL_JIT_MACHINE_INSTRUCTION_MATCH(instruction))
+                switch(CL_JIT_MACHINE_SSA_INSTRUCTION_MATCH(instruction))
                 {
-                    CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(Const)
-                    CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(ConstF64)
-                    CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(Uninitialized)
-                    CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(MovF64)
-                    CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(LoadStackF64)
-                    CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(StoreStackF64)
-                    CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(UnboxF64)
-                    CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(AddSMIWithSideExit)
-                    CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(SubSMIWithSideExit)
-                    CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(MovPointer)
-                    CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(LoadStackPointer)
-                    CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(StoreStackPointer)
-                    CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(Const)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(ConstF64)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(Uninitialized)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(Mov)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(MovF64)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(MovPointer)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(UnboxF64)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(AddSMIWithSideExit)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(SubSMIWithSideExit)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
                         ValidityCellGuardWithSideExit)
-                    CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
                         InlineTagGuardWithSideExit)
-                    CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
                         ResumeInInterpreterWithSideExit)
-                    CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(ExitToInterpreter)
-                    CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(ConditionalBranch)
-                    CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(UnconditionalBranch)
-                    CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(ExitToInterpreter)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(ConditionalBranch)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
+                        UnconditionalBranch)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
                         SaveLinkRegisterToFrame)
-                    CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
                         RestoreLinkRegisterFromFrame)
                     {
                         if(!input_overrides.empty())
@@ -313,8 +311,8 @@ namespace cl::jit
                         break;
                     }
 
-                    CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(BinaryLogicalSMI,
-                                                           logical_instruction)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_FAMILY_CASE(
+                        BinaryLogicalSMI, logical_instruction)
                     {
                         if(!input_overrides.empty())
                         {
@@ -324,7 +322,7 @@ namespace cl::jit
                         break;
                     }
 
-                    CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_FAMILY_CASE(
                         UnaryArithmeticF64, arithmetic_instruction)
                     {
                         if(!input_overrides.empty())
@@ -335,7 +333,7 @@ namespace cl::jit
                         break;
                     }
 
-                    CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_FAMILY_CASE(
                         BinaryArithmeticF64, arithmetic_instruction)
                     {
                         if(!input_overrides.empty())
@@ -346,7 +344,7 @@ namespace cl::jit
                         break;
                     }
 
-                    CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_FAMILY_CASE(
                         ShapeGuardWithSideExit, guard_instruction)
                     {
                         if(!input_overrides.empty())
@@ -357,7 +355,7 @@ namespace cl::jit
                         break;
                     }
 
-                    CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(MulSMIWithSideExit)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(MulSMIWithSideExit)
                     {
                         input_overrides.emplace_back(
                             MulSMIWithSideExitInstruction::lhs_operand_index,
@@ -374,54 +372,55 @@ namespace cl::jit
                         break;
                     }
 
-                    CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(IsComparison,
-                                                           comparison)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_FAMILY_CASE(IsComparison,
+                                                               comparison)
                     {
                         overrides.push_back(gpr_temporary_constraints(
                             comparison, std::move(input_overrides)));
                         break;
                     }
 
-                    CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(BinaryComparisonSMI,
-                                                           comparison)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_FAMILY_CASE(
+                        BinaryComparisonSMI, comparison)
                     {
                         overrides.push_back(gpr_temporary_constraints(
                             comparison, std::move(input_overrides)));
                         break;
                     }
 
-                    CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(BinaryComparisonF64,
-                                                           comparison)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_FAMILY_CASE(
+                        BinaryComparisonF64, comparison)
                     {
                         overrides.push_back(gpr_temporary_constraints(
                             comparison, std::move(input_overrides)));
                         break;
                     }
 
-                    CL_JIT_MACHINE_INSTRUCTION_CASE(Return, return_instruction)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(Return,
+                                                        return_instruction)
                     {
                         overrides.push_back(return_constraints(
                             return_instruction, std::move(input_overrides)));
                         break;
                     }
 
-                    CL_JIT_MACHINE_INSTRUCTION_CASE(BareReturn,
-                                                    return_instruction)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(BareReturn,
+                                                        return_instruction)
                     {
                         overrides.push_back(bare_return_constraints(
                             return_instruction, std::move(input_overrides)));
                         break;
                     }
 
-                    CL_JIT_MACHINE_INSTRUCTION_CASE(TrustedHandlerCall,
-                                                    call_instruction)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(TrustedHandlerCall,
+                                                        call_instruction)
                     {
                         overrides.push_back(trusted_handler_call_constraints(
                             call_instruction, std::move(input_overrides)));
                         break;
                     }
 
-                    CL_JIT_MACHINE_INSTRUCTION_CASE(BoxF64, box_instruction)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(BoxF64, box_instruction)
                     {
                         overrides.push_back(
                             box_f64_call_constraints(box_instruction));

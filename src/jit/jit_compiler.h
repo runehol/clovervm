@@ -12,6 +12,7 @@ namespace cl
     namespace jit
     {
         class ControlFlowGraph;
+        class EffectiveAssignments;
         class JitCodeObject;
         class PublishedCode;
 
@@ -23,7 +24,12 @@ namespace cl
             virtual void on_bytecode(const CodeObject &) {}
             virtual void on_core_ir_translated(const ControlFlowGraph &) {}
             virtual void on_core_ir_optimized(const ControlFlowGraph &) {}
-            virtual void on_machine_ir(const ControlFlowGraph &) {}
+            // Graphs and assignments are borrowed only for the callback.
+            virtual void on_machine_ssa_ir(const ControlFlowGraph &) {}
+            virtual void on_machine_ir(const ControlFlowGraph &,
+                                       const EffectiveAssignments &)
+            {
+            }
             virtual void on_machine_code(const PublishedCode &) {}
         };
 

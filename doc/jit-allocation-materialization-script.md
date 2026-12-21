@@ -3,13 +3,13 @@
 | Field | Value |
 |---|---|
 | Document type | Implementation plan |
-| Status | Accepted |
-| Implementation | Not started |
+| Status | Superseded by [JIT Register Allocation Materialization](jit-register-allocation-materialization.md) |
+| Implementation | Historical proposal. Retained for the failure cases and the rationale for replacing the old materializer. |
 | Scope | Replacement of the post-allocation CFG materializer and extraction of shared structural mutation machinery |
 | Owning layers | Generic register allocation owns carrier planning; JIT graph infrastructure owns structural mutation and commit |
 | Validated against | `cca2079b6fd3e48d00456a7845b133b5bba8faf4`, 2026-10-25 |
 | Supersedes | The fresh-graph construction direction in earlier revisions of this document (`f5e3a25f`, 2026-08-08; refined in `528a64e4`, 2026-08-09) |
-| Inputs | Frozen Machine CFG, `PreparedAllocationProblem`, `AllocationConstraints`, and `RegisterAllocationResult` |
+| Inputs | Frozen MachineSSA CFG, `PreparedAllocationProblem`, `AllocationConstraints`, and `RegisterAllocationResult` |
 | Outputs | The same CFG after planned mutation, `LocationAssignments`, and managed-frame spill extent |
 
 The allocation materializer will derive a complete carrier script from the
@@ -335,7 +335,7 @@ request's result. Validation independently checks every original request's value
 destination, and operand binding and permits shared result definitions. Physical
 sharing never erases logical accounting.
 
-The materialized input is Machine IR. Snapshot instructions and Snapshot
+The materialized input is MachineSSA IR. Snapshot instructions and Snapshot
 operands have already been removed by side-exit lowering, so every main-CFG
 ProgramValue operand has an allocation occurrence. If a future Python-call
 representation introduces nonphysical operands, that design must extend the

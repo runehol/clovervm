@@ -1,0 +1,26 @@
+{
+  "blocks": [
+    {
+      "id": 9,
+      "body": [],
+      "terminator": {"kind": "unconditional_branch", "id": 30, "target": 2}
+    },
+    {
+      "id": 2,
+      "body": [],
+      "terminator": {"kind": "unconditional_branch", "id": 4, "target": [2, "unconditional"]}
+    },
+    {
+      "id": [2, "unconditional"],
+      "body": [
+        ["mov", "xsaved", "x1"],
+        ["mov", "x1", "x2"],
+        ["mov", "x2", "xsaved"],
+        ["mov", "xsaved", "x3"],
+        ["mov", "x3", "x4"],
+        ["mov", "x4", "xsaved"]
+      ],
+      "terminator": {"kind": "unconditional_branch", "target": 2}
+    }
+  ]
+}

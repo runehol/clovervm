@@ -77,7 +77,7 @@ namespace cl::jit
             return !has_snapshot_operand;
         }
 
-        BinaryArithmeticSMIWithSideExitSubkind machine_arithmetic_subkind(
+        BinaryArithmeticSMIWithSideExitSubkind machine_ssa_arithmetic_subkind(
             BinaryArithmeticSMIWithSnapshotSubkind subkind)
         {
             switch(subkind)
@@ -96,7 +96,7 @@ namespace cl::jit
         }
 
         ShapeGuardWithSideExitSubkind
-        machine_shape_guard_subkind(ShapeGuardSubkind subkind)
+        machine_ssa_shape_guard_subkind(ShapeGuardSubkind subkind)
         {
             switch(subkind)
             {
@@ -359,7 +359,8 @@ namespace cl::jit
                     return RewriteResult::replace(
                         context.make_instruction<
                             BinaryArithmeticSMIWithSideExitInstruction>(
-                            machine_arithmetic_subkind(arithmetic.subkind()),
+                            machine_ssa_arithmetic_subkind(
+                                arithmetic.subkind()),
                             arithmetic.lhs(), arithmetic.rhs(),
                             region.arguments, region.region->id()));
                 }
@@ -373,7 +374,7 @@ namespace cl::jit
                     return RewriteResult::replace(
                         context.make_instruction<
                             ShapeGuardWithSideExitInstruction>(
-                            machine_shape_guard_subkind(guard.subkind()),
+                            machine_ssa_shape_guard_subkind(guard.subkind()),
                             guard.object(), region.arguments,
                             guard.expected_shape(), region.region->id()));
                 }
@@ -688,7 +689,7 @@ namespace cl::jit
             plan_side_exit_lowering(graph, sunk_instructions);
         SideExitLoweringRewrite rewrite(plans, sunk_instructions);
         GraphRewriter rewriter(session, graph);
-        rewriter.set_target_ir_level(IRLevel::Machine);
+        rewriter.set_target_ir_level(IRLevel::MachineSSA);
         RewriteSummary summary =
             rewriter.rewrite_instructions(InstructionTraversal(), rewrite);
         return Result<bool, JitCompilationError>::ok(

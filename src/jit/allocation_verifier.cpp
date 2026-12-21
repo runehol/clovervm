@@ -1,10 +1,15 @@
 #include "jit/register_allocator.h"
 
+#include "bytecode/code_object.h"
+#include "jit/allocation_publication.h"
+#include "jit/compilation_storage.h"
 #include "runtime/fatal.h"
 
 #include <absl/container/flat_hash_map.h>
+#include <absl/container/flat_hash_set.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <optional>
 #include <unordered_set>
 #include <vector>
@@ -579,18 +584,6 @@ namespace cl::jit
             fatal("JIT allocator assignment count does not match bundles");
         }
 
-        auto register_class =
-            [&](RegisterClass required) -> const RegisterClassDefinition & {
-            for(const RegisterClassDefinition &definition:
-                constraints.register_classes())
-            {
-                if(definition.register_class() == required)
-                {
-                    return definition;
-                }
-            }
-            fatal("JIT allocator assignment has no register class definition");
-        };
         auto ranges_overlap = [](LivenessRange lhs, LivenessRange rhs) {
             return lhs.start < rhs.end && rhs.start < lhs.end;
         };
@@ -610,12 +603,12 @@ namespace cl::jit
         {
             BundleId bundle_id(bundle_index);
             const LiveBundle &bundle = bundles[bundle_index];
-            BundleLocation location = assignments.location_for(bundle_id);
+            ProgramLocation location = assignments.location_for(bundle_id);
             if(location.is_register())
             {
                 PhysicalRegister reg = location.reg();
                 const RegisterClassDefinition &definition =
-                    register_class(bundle.register_class);
+                    constraints.register_class(bundle.register_class);
                 if(reg.register_class() != bundle.register_class ||
                    !definition.members().contains(reg))
                 {
@@ -732,7 +725,7 @@ namespace cl::jit
                                            false);
         for(size_t index = 0; index < allocation.locations().size(); ++index)
         {
-            BundleLocation location =
+            ProgramLocation location =
                 allocation.locations().location_for(BundleId(index));
             if(!location.is_spill_slot())
             {
@@ -869,4 +862,386 @@ namespace cl::jit
                                   allocation.locations());
     }
 
+    namespace
+    {
+        // Unlike physical aliasing, publication must preserve the stack kind.
+        bool same_location(PhysicalLocation actual, PhysicalLocation expected)
+        {
+            return actual == expected &&
+                   (!actual.is_stack() ||
+                    actual.stack().kind() == expected.stack().kind());
+        }
+
+        std::vector<PhysicalLocation>
+        expected_bundle_locations(const ControlFlowGraph &graph,
+                                  const RegisterAllocationResult &allocation)
+        {
+            uint32_t extent = 0;
+            if(allocation.spill_slot_count() != 0)
+            {
+                if(!graph.bytecode_state_order())
+                {
+                    fatal("JIT published spills require frame metadata");
+                }
+                const auto &order = *graph.bytecode_state_order();
+                extent = round_up_to_abi_alignment(order.n_locals() +
+                                                   order.n_temporaries());
+            }
+            std::vector<PhysicalLocation> locations;
+            locations.reserve(allocation.bundles().size());
+            for(size_t i = 0; i < allocation.bundles().size(); ++i)
+            {
+                auto location =
+                    allocation.locations().location_for(BundleId(i));
+                if(location.is_physical())
+                {
+                    locations.push_back(location.physical());
+                    continue;
+                }
+                int32_t offset =
+                    -int32_t(extent + 1 + location.spill_slot().value());
+                locations.push_back(PhysicalLocation::stack(
+                    {StackLocationKind::SpillSlot, offset}));
+            }
+            return locations;
+        }
+
+        // Walk from fragments to their uses, independently of publication's
+        // binary search from an occurrence to the covering bundle.
+        std::vector<std::optional<PhysicalLocation>>
+        expected_carriers(const PreparedAllocationProblem &problem,
+                          std::span<const LiveBundle> bundles,
+                          std::span<const PhysicalLocation> locations)
+        {
+            std::vector<std::optional<PhysicalLocation>> carriers(
+                problem.occurrences().size());
+            for(size_t i = 0; i < bundles.size(); ++i)
+            {
+                for(const auto &fragment: bundles[i].fragments)
+                {
+                    const auto &range =
+                        problem.live_ranges()[fragment.source.value()];
+                    for(auto id: range.occurrences)
+                    {
+                        if(!fragment.range.contains(
+                               problem.occurrences()[id.value()]
+                                   .minimum_coverage))
+                        {
+                            continue;
+                        }
+                        if(carriers[id.value()])
+                        {
+                            fatal("JIT occurrence has multiple covering "
+                                  "fragments");
+                        }
+                        carriers[id.value()] = locations[i];
+                    }
+                }
+            }
+            if(std::ranges::any_of(
+                   carriers, [](const auto &carrier) { return !carrier; }))
+            {
+                fatal("JIT occurrence has no covering fragment");
+            }
+            return carriers;
+        }
+
+        void verify_published_occurrences(
+            const ControlFlowGraph &graph,
+            const PreparedAllocationProblem &problem,
+            const AllocationConstraints &constraints,
+            const OccurrenceAssignments &assignments,
+            std::span<const std::optional<PhysicalLocation>> carriers)
+        {
+            struct ExpectedFixedCopy
+            {
+                PhysicalRegister destination;
+                bool requested = false;
+            };
+            absl::flat_hash_map<std::pair<InstructionId, size_t>,
+                                ExpectedFixedCopy>
+                fixed;
+            for(const auto &instruction: constraints.instruction_overrides())
+            {
+                for(const auto &input: instruction.input_overrides())
+                {
+                    if(input.requirement.kind() ==
+                       LocationRequirement::Kind::FixedOperandCopy)
+                    {
+                        fixed.emplace(std::pair{instruction.instruction_id(),
+                                                input.operand_index},
+                                      ExpectedFixedCopy{
+                                          input.requirement
+                                              .fixed_operand_copy_register()});
+                    }
+                }
+            }
+            // Effective input lookup alone cannot detect a missing identity
+            // copy. Only composition may discard a requested copy.
+            for(const auto &request: problem.fixed_operand_copies())
+            {
+                const auto &anchor =
+                    problem.occurrences()[request.source.value()].anchor;
+                auto copy =
+                    fixed.find({anchor.instruction_id(), anchor.index()});
+                if(copy == fixed.end())
+                {
+                    fatal("unexpected JIT fixed operand copy request");
+                }
+                if(copy->second.requested)
+                {
+                    fatal("duplicate JIT fixed operand copy request");
+                }
+                if(copy->second.destination != request.destination)
+                {
+                    fatal("incorrect JIT fixed operand copy destination");
+                }
+                copy->second.requested = true;
+            }
+            for(size_t i = 0; i < carriers.size(); ++i)
+            {
+                const auto &anchor = problem.occurrences()[i].anchor;
+                auto expected = *carriers[i];
+                switch(anchor.kind())
+                {
+                    case OccurrenceAnchor::Kind::InstructionResult:
+                        if(!same_location(
+                               assignments.result(anchor.instruction_id()),
+                               expected))
+                        {
+                            fatal("incorrect published JIT result location");
+                        }
+                        break;
+                    case OccurrenceAnchor::Kind::InstructionTemporary:
+                        if(!same_location(
+                               assignments.temporary(anchor.instruction_id(),
+                                                     anchor.index()),
+                               expected))
+                        {
+                            fatal("incorrect published JIT temporary location");
+                        }
+                        break;
+                    case OccurrenceAnchor::Kind::InstructionOperand:
+                        {
+                            auto instruction = graph.storage()->instruction(
+                                anchor.instruction_id());
+                            auto copy =
+                                fixed.find({instruction.id(), anchor.index()});
+                            if(copy != fixed.end())
+                            {
+                                if(!copy->second.requested)
+                                {
+                                    fatal("missing JIT fixed operand copy "
+                                          "request");
+                                }
+                                expected = PhysicalLocation::reg(
+                                    copy->second.destination);
+                                fixed.erase(copy);
+                            }
+                            if(!same_location(assignments.input(instruction,
+                                                                anchor.index()),
+                                              expected))
+                            {
+                                fatal("incorrect published JIT input location");
+                            }
+                            break;
+                        }
+                    case OccurrenceAnchor::Kind::BlockEdgeArgument:
+                        break;
+                }
+            }
+            if(!fixed.empty())
+            {
+                fatal("JIT fixed operand copy has no input occurrence");
+            }
+        }
+
+        void verify_transfer_phase(ParallelTransfer phase,
+                                   const AllocationConstraints &constraints)
+        {
+            absl::flat_hash_set<PhysicalLocation> destinations;
+            for(const Transfer &transfer: phase)
+            {
+                if(transfer.register_class >= RegisterClass::Count)
+                {
+                    fatal("invalid JIT transfer register class");
+                }
+                // PhysicalLocation equality compares stack offsets across
+                // kinds.
+                if(!destinations.insert(transfer.destination).second)
+                {
+                    fatal(
+                        "duplicate JIT transfer destination in parallel phase");
+                }
+                for(auto location: {transfer.source, transfer.destination})
+                {
+                    if(location.is_stack())
+                    {
+                        continue;
+                    }
+                    auto reg = location.reg();
+                    if(reg.register_class() != transfer.register_class)
+                    {
+                        fatal("JIT transfer register class mismatch");
+                    }
+                    auto scratch =
+                        constraints.register_class(transfer.register_class)
+                            .scratch();
+                    if(reg == scratch.saved || reg == scratch.temporary)
+                    {
+                        fatal("JIT transfer uses a reserved scratch register");
+                    }
+                }
+            }
+        }
+
+        // A slot has one class until the next original instruction, even
+        // when composition would eliminate one of the reads or writes.
+        void verify_slot_classes(const TransferSequence &first,
+                                 const TransferSequence &second)
+        {
+            absl::flat_hash_map<int32_t, RegisterClass> classes;
+            auto check = [&](PhysicalLocation location, RegisterClass cls) {
+                if(location.is_stack())
+                {
+                    auto [it, inserted] =
+                        classes.emplace(location.stack().frame_offset(), cls);
+                    if(!inserted && it->second != cls)
+                    {
+                        fatal("JIT stack slot changes class within a transfer "
+                              "sequence");
+                    }
+                }
+            };
+            for(const auto *sequence: {&first, &second})
+            {
+                for(ParallelTransfer phase: *sequence)
+                {
+                    for(const Transfer &transfer: phase)
+                    {
+                        check(transfer.source, transfer.register_class);
+                        check(transfer.destination, transfer.register_class);
+                    }
+                }
+            }
+        }
+
+        struct ExpectedTransfers
+        {
+            std::vector<Transfer> regular;
+            std::vector<Transfer> fixed;
+        };
+
+        void verify_phase(ParallelTransfer expected,
+                          const TransferSequence &actual, size_t &index)
+        {
+            if(expected.empty())
+            {
+                return;
+            }
+            if(index >= actual.size() ||
+               !std::ranges::equal(
+                   expected, actual[index],
+                   [](const Transfer &a, const Transfer &b) {
+                       return a.register_class == b.register_class &&
+                              same_location(a.source, b.source) &&
+                              same_location(a.destination, b.destination);
+                   }))
+            {
+                fatal("incorrect published JIT transfer phase");
+            }
+            ++index;
+        }
+    }  // namespace
+
+    void verify_published_allocation(const ControlFlowGraph &graph,
+                                     const PreparedAllocationProblem &problem,
+                                     const RegisterAllocationResult &allocation,
+                                     const AllocationConstraints &constraints,
+                                     const PublishedAllocation &published)
+    {
+        if(published.managed_frame_spill_extent() !=
+           allocation.spill_slot_count())
+        {
+            fatal("incorrect published JIT spill extent");
+        }
+        auto locations = expected_bundle_locations(graph, allocation);
+        auto carriers =
+            expected_carriers(problem, allocation.bundles(), locations);
+        verify_published_occurrences(graph, problem, constraints,
+                                     published.assignments(), carriers);
+
+        absl::flat_hash_map<TransferPoint, ExpectedTransfers> pending;
+        for(const auto &set: allocation.transfers().sets())
+        {
+            for(const auto &transfer: set.transfers)
+            {
+                auto cls = allocation.bundles()[transfer.destination.value()]
+                               .register_class;
+                pending[set.point].regular.push_back(
+                    {cls, locations[transfer.source.value()],
+                     locations[transfer.destination.value()]});
+            }
+        }
+        for(const auto &copy: problem.fixed_operand_copies())
+        {
+            const auto &anchor =
+                problem.occurrences()[copy.source.value()].anchor;
+            auto point =
+                TransferPoint::before_instruction(anchor.instruction_id());
+            pending[point].fixed.push_back(
+                {copy.destination.register_class(),
+                 *carriers[copy.source.value()],
+                 PhysicalLocation::reg(copy.destination)});
+        }
+
+        const auto &schedule = published.transfers();
+        size_t visited = 0;
+        auto check = [&](TransferPoint point, const TransferSequence &actual) {
+            auto it = pending.find(point);
+            size_t index = 0;
+            if(it != pending.end())
+            {
+                verify_phase(it->second.regular, actual, index);
+                verify_phase(it->second.fixed, actual, index);
+                pending.erase(it);
+                ++visited;
+            }
+            if(index != actual.size())
+            {
+                fatal("unexpected published JIT transfer phase");
+            }
+            for(ParallelTransfer phase: actual)
+            {
+                verify_transfer_phase(phase, constraints);
+            }
+        };
+        for(const Block *block: graph.blocks())
+        {
+            auto entry = schedule.entry(block);
+            check(TransferPoint::block_entry(block), entry);
+            for(InstructionId id: block->instruction_ids())
+            {
+                auto before = schedule.before(id);
+                check(TransferPoint::before_instruction(id), before);
+                verify_slot_classes(entry, before);
+                entry.clear();
+            }
+            if(block->block_successor_edges().size() != 0)
+            {
+                auto exit = schedule.exit(block);
+                check(TransferPoint::block_exit(block), exit);
+                for(const BlockEdge *edge: block->block_successor_edges())
+                {
+                    auto moves = schedule.edge(edge);
+                    check(TransferPoint::block_edge(edge), moves);
+                    verify_slot_classes(exit, moves);
+                }
+            }
+        }
+        if(!pending.empty() || visited != schedule.point_count())
+        {
+            fatal("orphaned JIT transfer point");
+        }
+    }
 }  // namespace cl::jit

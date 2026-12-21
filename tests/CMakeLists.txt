@@ -66,7 +66,6 @@ target_sources(test_clovervm PRIVATE
 	test_aarch64_transition.cpp
 	test_code_cache.cpp
 	test_jit_allocation_constraints.cpp
-	test_jit_allocation_materializer.cpp
 	test_jit_parallel_assignment_resolver.cpp
 	test_jit_storage.cpp
 	test_jit_tagged_value_facts.cpp
@@ -78,6 +77,7 @@ target_sources(test_clovervm PRIVATE
 	test_jit_block_order.cpp
 	test_jit_block_parameter_join.cpp
 	test_jit_cfg.cpp
+	test_jit_cfg_materializer.cpp
 	test_jit_core_bytecode_translator.cpp
 	test_jit_core_ir_optimization.cpp
 	test_jit_constant_folding.cpp
@@ -87,9 +87,10 @@ target_sources(test_clovervm PRIVATE
 	test_jit_graph_rewrites.cpp
 	test_jit_code_object.cpp
 	test_jit_ir_print.cpp
-	test_jit_location_assignments.cpp
 	test_jit_register_allocator.cpp
 	test_jit_side_exit_lowering.cpp
+	test_jit_transfer_composition.cpp
+	test_jit_transfer_resolver.cpp
 	test_machine_address.cpp
 	test_machine_code_emitter.cpp
 	test_native_module_build.cpp
@@ -122,6 +123,7 @@ set_source_files_properties(test_gc_no_exceptions.cpp PROPERTIES
 	COMPILE_OPTIONS "-fno-exceptions")
 
 add_subdirectory(gc_differential)
+add_subdirectory(materializer_differential)
 
 target_link_libraries(test_clovervm PRIVATE gtest_main)
 target_link_libraries(test_clovervm PRIVATE libclovervm_objects)
@@ -249,7 +251,7 @@ function(add_clovervm_check target)
     add_custom_target(${target}
         COMMAND clovervm -c "assert 1 + 2 == 3"
         DEPENDS ${shards} clovervm check_native_module_linkage check_gc_cpp
-            check_clovervm_cli
+            check_clovervm_cli check_materializer_cpp
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
         VERBATIM)
 endfunction()

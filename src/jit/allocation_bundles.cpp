@@ -424,7 +424,6 @@ namespace cl::jit
                    assignments.location_for(destination)))
             {
                 transfers.add(TransferPoint::block_edge(affinity.edge),
-                              TransferPhase::Regular,
                               BundleTransfer{source, destination});
             }
         }

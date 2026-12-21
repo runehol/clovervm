@@ -4,13 +4,10 @@
 #include "jit/instruction.h"
 #include "jit/instruction_reconstruction.h"
 #include "jit/object_pool.h"
-#include "jit/side_exit_binding.h"
 #include "object_model/validity_cell.h"
 #include "object_model/value.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
-
-#include <absl/container/flat_hash_set.h>
 
 #include <gtest/gtest.h>
 
@@ -228,6 +225,113 @@ namespace cl::jit
         EXPECT_EQ(snapshot.id(), snapshot_reference.instruction_id());
     }
 
+    TEST(JitInstructionSchema, PhysicalRegisterAttributeUsesOneWord)
+    {
+        static_assert(sizeof(InstructionAttributeStorage_PhysicalRegister) ==
+                      sizeof(uint32_t));
+        for(auto cls: {RegisterClass::GPR, RegisterClass::SIMD})
+        {
+            for(uint8_t number = 0;
+                number < PhysicalRegister::MaxRegistersPerClass; ++number)
+            {
+                PhysicalRegister reg(cls, number);
+                uint32_t word = UINT32_MAX;
+                encode_instruction_attribute_PhysicalRegister(nullptr, &word,
+                                                              reg);
+                EXPECT_EQ((cls == RegisterClass::SIMD ? 0x100u : 0u) + number,
+                          word);
+                EXPECT_EQ(reg, decode_instruction_attribute_PhysicalRegister(
+                                   nullptr, &word));
+            }
+        }
+    }
+
+    TEST(JitInstructionSchema,
+         StackLocationAttributePreservesKindAndSignedOffset)
+    {
+        static_assert(sizeof(InstructionAttributeStorage_StackLocation) ==
+                      2 * sizeof(uint32_t));
+        constexpr std::array<int32_t, 5> offsets{INT32_MIN, -17, 0, 23,
+                                                 INT32_MAX};
+        for(auto kind: {StackLocationKind::IncomingParameter,
+                        StackLocationKind::LocalOrTemporary,
+                        StackLocationKind::OutgoingCallArgument,
+                        StackLocationKind::SpillSlot})
+        {
+            for(int32_t offset: offsets)
+            {
+                std::array<uint32_t, 2> words{};
+                encode_instruction_attribute_StackLocation(
+                    nullptr, words.data(), StackLocation(kind, offset));
+                EXPECT_EQ(static_cast<uint32_t>(kind), words[0]);
+                EXPECT_EQ(static_cast<uint32_t>(offset), words[1]);
+                auto decoded = decode_instruction_attribute_StackLocation(
+                    nullptr, words.data());
+                EXPECT_EQ(kind, decoded.kind());
+                EXPECT_EQ(offset, decoded.frame_offset());
+            }
+        }
+    }
+
+    TEST(JitInstructionSchema, MachineCopiesHaveOnlyInlineLocationAttributes)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::Machine);
+        PhysicalRegister dst(RegisterClass::SIMD, 2);
+        PhysicalRegister src(RegisterClass::SIMD, 1);
+        StackLocation spill(StackLocationKind::SpillSlot, -17);
+        auto move = builder.make_instruction<RegisterMoveInstruction>(dst, src);
+        auto load =
+            builder.make_instruction<RegisterLoadStackInstruction>(spill, dst);
+        auto store =
+            builder.make_instruction<RegisterStoreStackInstruction>(spill, src);
+
+        for(Instruction copy: std::array<Instruction, 3>{move, load, store})
+        {
+            auto kind = copy.kind();
+            const auto &metadata = instruction_kind_metadata(kind);
+            EXPECT_EQ(IRLevelMask::Machine, metadata.allowed_ir_levels);
+            EXPECT_EQ(EffectProfile::MachineState, metadata.must_effects);
+            EXPECT_EQ(EffectProfile::MachineState, metadata.may_effects);
+            EXPECT_EQ(ResultClass::None, copy.result_class());
+            EXPECT_EQ(ValueRepresentation::None,
+                      instruction_value_representation(kind));
+            EXPECT_EQ(ResultDefinitionKind::NoDef,
+                      metadata.result_definition_kind);
+            EXPECT_EQ(0u, copy.operand_count());
+            EXPECT_FALSE(copy.operands_are_indirect());
+            EXPECT_EQ(2u, metadata.attribute_count);
+            EXPECT_EQ(kind == InstructionKind::RegisterMove ? 2u : 3u,
+                      metadata.inline_slot_count);
+        }
+
+        EXPECT_EQ(dst, move.destination());
+        EXPECT_EQ(src, move.source());
+        EXPECT_EQ(dst, load.destination());
+        EXPECT_EQ(src, store.source());
+        for(auto stack: {load.source(), store.destination()})
+        {
+            EXPECT_EQ(spill.kind(), stack.kind());
+            EXPECT_EQ(spill.frame_offset(), stack.frame_offset());
+        }
+        EXPECT_EQ(move.slot(0), load.slot(2));
+        EXPECT_EQ(move.slot(1), store.slot(2));
+        EXPECT_EQ(static_cast<uint32_t>(spill.kind()), load.slot(0));
+        EXPECT_EQ(static_cast<uint32_t>(spill.frame_offset()), load.slot(1));
+        EXPECT_EQ(load.slot(0), store.slot(0));
+        EXPECT_EQ(load.slot(1), store.slot(1));
+    }
+
+    TEST(JitInstructionSchema, RejectsInvalidLocationWordsBeforeNarrowing)
+    {
+        EXPECT_FALSE(valid_physical_register_attribute(
+            PhysicalRegister::MaxRegistersPerClass));
+        EXPECT_FALSE(valid_physical_register_attribute(
+            static_cast<uint32_t>(RegisterClass::Count) << 8));
+        EXPECT_FALSE(valid_physical_register_attribute(0x10000u));
+        EXPECT_FALSE(valid_stack_location_kind_attribute(0x100u));
+    }
+
     TEST(JitInstructionSchema, GeneratesIntrinsicMetadata)
     {
         const InstructionFamilyMetadata &add =
@@ -290,7 +394,7 @@ namespace cl::jit
             std::is_same_v<std::underlying_type_t<CoreInstructionKind>,
                            uint16_t>);
         static_assert(
-            std::is_same_v<std::underlying_type_t<MachineInstructionKind>,
+            std::is_same_v<std::underlying_type_t<MachineSSAInstructionKind>,
                            uint16_t>);
         static_assert(
             std::is_same_v<std::underlying_type_t<TransitionInstructionKind>,
@@ -299,16 +403,16 @@ namespace cl::jit
         EXPECT_EQ(static_cast<uint8_t>(IRLevelMask::Core) |
                       static_cast<uint8_t>(IRLevelMask::Transition),
                   static_cast<uint8_t>(IRLevelMask::CoreTransition));
-        EXPECT_EQ(
-            static_cast<uint8_t>(IRLevelMask::Semantic) |
-                static_cast<uint8_t>(IRLevelMask::Core) |
-                static_cast<uint8_t>(IRLevelMask::Machine) |
-                static_cast<uint8_t>(IRLevelMask::Transition),
-            static_cast<uint8_t>(IRLevelMask::SemanticCoreMachineTransition));
+        EXPECT_EQ(static_cast<uint8_t>(IRLevelMask::Semantic) |
+                      static_cast<uint8_t>(IRLevelMask::Core) |
+                      static_cast<uint8_t>(IRLevelMask::MachineSSA) |
+                      static_cast<uint8_t>(IRLevelMask::Transition),
+                  static_cast<uint8_t>(
+                      IRLevelMask::SemanticCoreMachineSSATransition));
         EXPECT_TRUE(instruction_kind_is_allowed_at(InstructionKind::Return,
                                                    IRLevelMask::Core));
         EXPECT_TRUE(instruction_kind_is_allowed_at(InstructionKind::Return,
-                                                   IRLevelMask::Machine));
+                                                   IRLevelMask::MachineSSA));
         EXPECT_FALSE(instruction_kind_is_allowed_at(InstructionKind::Return,
                                                     IRLevelMask::Transition));
         EXPECT_EQ(CoreInstructionKind::Return,
@@ -317,18 +421,45 @@ namespace cl::jit
                   core_instruction_kind<BareReturnInstruction>());
         EXPECT_EQ(InstructionKind::Return,
                   instruction_kind(CoreInstructionKind::Return));
+        EXPECT_EQ(MachineSSAInstructionKind::Return,
+                  machine_ssa_instruction_kind(InstructionKind::Return));
+        EXPECT_EQ(MachineSSAInstructionKind::BareReturn,
+                  machine_ssa_instruction_kind<BareReturnInstruction>());
+        EXPECT_FALSE(instruction_kind_is_allowed_at(InstructionKind::Snapshot,
+                                                    IRLevelMask::MachineSSA));
+        EXPECT_TRUE(instruction_kind_is_allowed_at(
+            InstructionKind::ExitToInterpreter, IRLevelMask::MachineSSA));
+        EXPECT_FALSE(instruction_kind_is_allowed_at(
+            InstructionKind::ExitToInterpreter, IRLevelMask::Core));
+        EXPECT_FALSE(instruction_kind_is_allowed_at(
+            InstructionKind::ResumeInInterpreter, IRLevelMask::MachineSSA));
+    }
+
+    TEST(JitInstructionSchema, MachineIncludesEveryMachineSSAFamily)
+    {
+        for(uint8_t i = 0;
+            i < static_cast<uint8_t>(InstructionFamilyKind::Count); ++i)
+        {
+            const auto &metadata = instruction_family_metadata(
+                static_cast<InstructionFamilyKind>(i));
+            if(ir_levels_include(metadata.allowed_ir_levels,
+                                 IRLevelMask::MachineSSA))
+            {
+                EXPECT_TRUE(ir_levels_include(metadata.allowed_ir_levels,
+                                              IRLevelMask::Machine))
+                    << unsigned(i);
+            }
+        }
+        EXPECT_FALSE(instruction_kind_is_allowed_at(InstructionKind::Snapshot,
+                                                    IRLevel::Machine));
+        EXPECT_FALSE(instruction_kind_is_allowed_at(
+            InstructionKind::ResumeInInterpreter, IRLevel::Machine));
         EXPECT_EQ(MachineInstructionKind::Return,
                   machine_instruction_kind(InstructionKind::Return));
         EXPECT_EQ(MachineInstructionKind::BareReturn,
                   machine_instruction_kind<BareReturnInstruction>());
-        EXPECT_FALSE(instruction_kind_is_allowed_at(InstructionKind::Snapshot,
-                                                    IRLevelMask::Machine));
-        EXPECT_TRUE(instruction_kind_is_allowed_at(
-            InstructionKind::ExitToInterpreter, IRLevelMask::Machine));
-        EXPECT_FALSE(instruction_kind_is_allowed_at(
-            InstructionKind::ExitToInterpreter, IRLevelMask::Core));
-        EXPECT_FALSE(instruction_kind_is_allowed_at(
-            InstructionKind::ResumeInInterpreter, IRLevelMask::Machine));
+        EXPECT_EQ(InstructionKind::BoxF64,
+                  instruction_kind(MachineInstructionKind::BoxF64));
     }
 
     TEST(JitInstructionSchema, EncodesResultsAndDenseFamilies)
@@ -574,7 +705,8 @@ namespace cl::jit
                   ConstF64Instruction::Representation);
         EXPECT_EQ(EffectProfile::None, ConstF64Instruction::MustEffects);
         EXPECT_EQ(EffectProfile::None, ConstF64Instruction::MayEffects);
-        EXPECT_EQ(IRLevelMask::Core | IRLevelMask::Machine,
+        EXPECT_EQ(IRLevelMask::Core | IRLevelMask::MachineSSA |
+                      IRLevelMask::Machine,
                   ConstF64Instruction::AllowedIRLevels);
         EXPECT_EQ(IRLevelMask::Core, AddSMIInstruction::AllowedIRLevels);
         EXPECT_FALSE(AddSMIInstruction::IsVariadic);
@@ -611,9 +743,9 @@ namespace cl::jit
                   ResumeInInterpreterInstruction::MayEffects);
         EXPECT_TRUE(has_effects(ResumeInInterpreterInstruction::MustEffects,
                                 EffectProfile::TerminateBlock));
-        EXPECT_EQ(IRLevelMask::Machine,
+        EXPECT_EQ(IRLevelMask::MachineSSA | IRLevelMask::Machine,
                   ResumeInInterpreterWithSideExitInstruction::AllowedIRLevels);
-        EXPECT_EQ(IRLevelMask::Machine,
+        EXPECT_EQ(IRLevelMask::MachineSSA | IRLevelMask::Machine,
                   InlineTagGuardWithSideExitInstruction::AllowedIRLevels);
         EXPECT_EQ(terminating_side_exit,
                   ResumeInInterpreterWithSideExitInstruction::MustEffects);
@@ -971,45 +1103,6 @@ namespace cl::jit
         EXPECT_EQ(f64.instruction_id(), references[1]);
         EXPECT_EQ(truth.instruction_id(), references[2]);
         EXPECT_EQ(none.instruction_id(), references[3]);
-    }
-
-    TEST(JitSideExitBinding, ComparesAndHashesByRegionAndOrderedArguments)
-    {
-        CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
-        ParameterInstruction first =
-            builder.make_instruction<ParameterInstruction>();
-        ParameterInstruction second =
-            builder.make_instruction<ParameterInstruction>();
-        std::array<ProgramValueRef, 2> arguments = {ProgramValueRef(first),
-                                                    ProgramValueRef(second)};
-        ResumeInInterpreterWithSideExitInstruction owner =
-            builder
-                .make_instruction<ResumeInInterpreterWithSideExitInstruction>(
-                    arguments, SideExitRegionId{7});
-        std::array<ProgramValueRef, 2> reversed = {ProgramValueRef(second),
-                                                   ProgramValueRef(first)};
-        ResumeInInterpreterWithSideExitInstruction other_owner =
-            builder
-                .make_instruction<ResumeInInterpreterWithSideExitInstruction>(
-                    reversed, SideExitRegionId{7});
-
-        SideExitBinding binding = make_side_exit_binding(owner);
-        SideExitBinding same = make_side_exit_binding(owner);
-        SideExitBinding different_order = make_side_exit_binding(other_owner);
-        SideExitBinding different_region{SideExitRegionId{8},
-                                         owner.side_exit_arguments()};
-
-        EXPECT_EQ(binding, same);
-        EXPECT_NE(binding, different_order);
-        EXPECT_NE(binding, different_region);
-
-        absl::flat_hash_set<SideExitBinding> bindings;
-        EXPECT_TRUE(bindings.insert(binding).second);
-        EXPECT_FALSE(bindings.insert(same).second);
-        EXPECT_TRUE(bindings.insert(different_order).second);
-        EXPECT_TRUE(bindings.insert(different_region).second);
-        EXPECT_EQ(3u, bindings.size());
     }
 
 }  // namespace cl::jit

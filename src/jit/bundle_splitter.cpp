@@ -1,5 +1,7 @@
 #include "jit/register_allocator_internal.h"
 
+#include "jit/compilation_storage.h"
+
 #include <cassert>
 #include <optional>
 #include <utility>
@@ -224,8 +226,7 @@ namespace cl::jit
         transfers.remap_split_bundle(bundle_id, right_id, bundles);
         if(crosses_boundary)
         {
-            transfers.add(transfer_point, TransferPhase::Regular,
-                          BundleTransfer{bundle_id, right_id});
+            transfers.add(transfer_point, BundleTransfer{bundle_id, right_id});
         }
         return right_id;
     }

@@ -58,6 +58,8 @@ namespace cl::jit
                     return "Semantic";
                 case IRLevel::Core:
                     return "Core";
+                case IRLevel::MachineSSA:
+                    return "MachineSSA";
                 case IRLevel::Machine:
                     return "Machine";
                 case IRLevel::Transition:
@@ -127,6 +129,10 @@ namespace cl::jit
             const ControlFlowGraph &graph, const SideExitRegion &region,
             const absl::flat_hash_set<InstructionId> &graph_instructions)
         {
+            // Materialization reuses the original MachineSSA side-exit regions.
+            IRLevel region_level = graph.ir_level() == IRLevel::Machine
+                                       ? IRLevel::MachineSSA
+                                       : graph.ir_level();
             std::string region_name = side_exit_region_name(region.id());
             if(region.instruction_ids().empty())
             {
@@ -149,11 +155,11 @@ namespace cl::jit
                                    " is not a parameter instruction");
                 }
                 if(!instruction_kind_is_allowed_at(parameter.kind(),
-                                                   graph.ir_level()))
+                                                   region_level))
                 {
                     return invalid(instruction_name(parameter) +
                                    " is not legal in " +
-                                   ir_level_name(graph.ir_level()) + " IR");
+                                   ir_level_name(region_level) + " IR");
                 }
                 if(graph_instructions.contains(id))
                 {
@@ -184,11 +190,11 @@ namespace cl::jit
                                    " is a parameter in the instruction list");
                 }
                 if(!instruction_kind_is_allowed_at(instruction.kind(),
-                                                   graph.ir_level()))
+                                                   region_level))
                 {
                     return invalid(instruction_name(instruction) +
                                    " is not legal in " +
-                                   ir_level_name(graph.ir_level()) + " IR");
+                                   ir_level_name(region_level) + " IR");
                 }
                 if(graph_instructions.contains(id))
                 {
@@ -413,6 +419,43 @@ namespace cl::jit
                 };
                 switch(CL_JIT_INSTRUCTION_MATCH(instruction))
                 {
+                    CL_JIT_INSTRUCTION_CASE(RegisterMove, move)
+                    {
+                        if(!valid_physical_register_attribute(move.slot(0)) ||
+                           !valid_physical_register_attribute(move.slot(1)))
+                        {
+                            return invalid(
+                                instruction_name(move) +
+                                " has an invalid register attribute");
+                        }
+                        if(move.destination().register_class() !=
+                           move.source().register_class())
+                        {
+                            return invalid(instruction_name(move) +
+                                           " moves between register classes");
+                        }
+                        break;
+                    }
+                    CL_JIT_INSTRUCTION_KIND_CASE(RegisterLoadStack)
+                    CL_JIT_INSTRUCTION_KIND_CASE(RegisterStoreStack)
+                    {
+                        // Both layouts put the two-word stack attribute first.
+                        if(!valid_stack_location_kind_attribute(
+                               instruction.slot(0)))
+                        {
+                            return invalid(
+                                instruction_name(instruction) +
+                                " has an invalid stack location kind");
+                        }
+                        if(!valid_physical_register_attribute(
+                               instruction.slot(2)))
+                        {
+                            return invalid(
+                                instruction_name(instruction) +
+                                " has an invalid register attribute");
+                        }
+                        break;
+                    }
                     CL_JIT_INSTRUCTION_FAMILY_CASE(
                         BinaryArithmeticSMIWithSideExit, owner)
                     {
@@ -592,9 +635,15 @@ namespace cl::jit
         {
             for(const BlockEdge *edge: block->block_successor_edges())
             {
-                InstructionRange parameters = edge->target()->parameters();
+                if(graph.ir_level() == IRLevel::Machine)
+                {
+                    // Copies implement parameter passing. Outgoing arguments
+                    // still name source-local uses, checked below.
+                    continue;
+                }
                 const std::vector<ProgramValueRef> &arguments =
                     edge->arguments();
+                InstructionRange parameters = edge->target()->parameters();
                 if(arguments.size() != parameters.size())
                 {
                     return invalid(edge_name(edge) + " supplies " +

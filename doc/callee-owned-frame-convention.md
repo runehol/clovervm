@@ -159,9 +159,12 @@ cleared, reused, or popped.
 ## Compiled Entry and Recovery
 
 The AArch64 interpreter can enter an already-published compiled body with at
-most eight logical parameters and zero managed spills. A pending safepoint
-selects interpreted `Enter`. The interpreter binds into the same callee-owned
-slots in either case. The arity thunk loads register arguments from those slots.
+most eight logical parameters. With `CLOVERVM_ENABLE_JIT`, the call that
+exhausts the tiering budget attempts synchronous compilation. Both explicit
+and automatic publication use the same entry checks. A pending safepoint
+or insufficient room for spills selects interpreted `Enter`. The interpreter
+binds into the same callee-owned slots in either case. The arity thunk
+loads register arguments from those slots.
 Executable AArch64 JIT code objects validate their interpreter entry thunk at
 construction.
 
@@ -171,9 +174,16 @@ continuation slots omitted from the snapshot before interpreter re-entry can
 poll. A Python call reached in compiled code exits to the interpreter at the
 call bytecode.
 
-Automatic tiering, general managed spills, stack-passed compiled arguments,
-and direct JIT-to-JIT calls remain follow-up work. Native and managed stacks
-remain separate.
+Spills start below the aligned locals and temporaries. Entry checks that
+this extent plus the spill count fits between FP and the managed stack
+limit. Spills can reuse the callee's continuation slots because the body
+cannot call Python or safepoint before side exit. Return discards the
+frame. Recovery consumes any live spills before clearing those slots.
+Compiled loop backedges do not poll, so collection requests can be delayed
+until return or side exit.
+
+Stack-passed compiled arguments, compiled safepoints and direct JIT-to-JIT
+calls remain follow-up work. Native and managed stacks remain separate.
 
 See the [AArch64 JIT calling convention](aarch64-jit-calling-convention.md),
 [native boundary contracts](native-managed-boundaries.md), and

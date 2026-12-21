@@ -8,6 +8,7 @@
 
 #include <array>
 #include <span>
+#include <type_traits>
 #include <vector>
 
 namespace cl::jit
@@ -18,6 +19,15 @@ namespace cl::jit
         constexpr PhysicalRegister x1(RegisterClass::GPR, 1);
         constexpr PhysicalRegister x63(RegisterClass::GPR, 63);
         constexpr PhysicalRegister d0(RegisterClass::SIMD, 0);
+        constexpr ScratchPair gpr_scratch{{RegisterClass::GPR, 62}, x63};
+        constexpr ScratchPair simd_scratch{{RegisterClass::SIMD, 62},
+                                           {RegisterClass::SIMD, 63}};
+
+        static_assert(!std::is_default_constructible_v<ScratchPair>);
+        static_assert(!std::is_constructible_v<ScratchPair, PhysicalRegister>);
+        static_assert(
+            !std::is_constructible_v<RegisterClassDefinition, RegisterClass,
+                                     std::span<const PhysicalRegister>>);
 
         LocationRequirement fixed(PhysicalRegister reg)
         {
@@ -65,47 +75,68 @@ namespace cl::jit
         members.insert(x1);
         std::array order = {x1, x0};
 
-        RegisterClassDefinition definition(RegisterClass::GPR, order);
+        RegisterClassDefinition definition(RegisterClass::GPR, order,
+                                           gpr_scratch);
         EXPECT_EQ(RegisterClass::GPR, definition.register_class());
         EXPECT_EQ(members, definition.members());
         EXPECT_EQ(x1, definition.allocation_order()[0]);
-        EXPECT_TRUE(definition.scratch_registers().empty());
-
-        std::array scratch = {x63};
-        RegisterClassDefinition with_scratch(RegisterClass::GPR, order,
-                                             scratch);
-        ASSERT_EQ(1u, with_scratch.scratch_registers().size());
-        EXPECT_EQ(x63, with_scratch.scratch_registers()[0]);
+        EXPECT_EQ(gpr_scratch.saved, definition.scratch().saved);
+        EXPECT_EQ(gpr_scratch.temporary, definition.scratch().temporary);
 
         std::array duplicate = {x0, x0};
-        EXPECT_DEATH(
-            (void)RegisterClassDefinition(RegisterClass::GPR, duplicate),
-            "contains a duplicate");
+        EXPECT_DEATH((void)RegisterClassDefinition(RegisterClass::GPR,
+                                                   duplicate, gpr_scratch),
+                     "contains a duplicate");
 
         std::array wrong_class = {x0, d0};
-        EXPECT_DEATH(
-            (void)RegisterClassDefinition(RegisterClass::GPR, wrong_class),
-            "wrong register class");
-        EXPECT_DEATH((void)RegisterClassDefinition(RegisterClass::GPR, order,
-                                                   std::array{d0}),
-                     "scratch register has the wrong");
-        EXPECT_DEATH((void)RegisterClassDefinition(RegisterClass::GPR, order,
-                                                   std::array{x0}),
-                     "scratch register is also allocatable");
-        EXPECT_DEATH((void)RegisterClassDefinition(RegisterClass::GPR, order,
-                                                   std::array{x63, x63}),
-                     "scratch register list contains a duplicate");
+        EXPECT_DEATH((void)RegisterClassDefinition(RegisterClass::GPR,
+                                                   wrong_class, gpr_scratch),
+                     "wrong register class");
     }
 
-    TEST(JitPhysicalRegister, RejectsDuplicateClassDefinitions)
+    TEST(JitPhysicalRegister, RejectsInvalidScratchPairs)
     {
         std::array order = {x0, x1};
-        std::vector<RegisterClassDefinition> definitions;
-        definitions.emplace_back(RegisterClass::GPR, order);
-        definitions.emplace_back(RegisterClass::GPR, order);
+        for(auto pair: {ScratchPair{d0, x63}, ScratchPair{x63, d0}})
+        {
+            EXPECT_DEATH(
+                (void)RegisterClassDefinition(RegisterClass::GPR, order, pair),
+                "scratch register has the wrong");
+        }
+        for(auto pair: {ScratchPair{x0, x63}, ScratchPair{x63, x1}})
+        {
+            EXPECT_DEATH(
+                (void)RegisterClassDefinition(RegisterClass::GPR, order, pair),
+                "scratch register is also allocatable");
+        }
+        EXPECT_DEATH((void)RegisterClassDefinition(RegisterClass::GPR, order,
+                                                   ScratchPair{x63, x63}),
+                     "scratch registers must be distinct");
+    }
 
-        EXPECT_DEATH((void)AllocationConstraints(std::move(definitions), {}),
+    TEST(JitPhysicalRegister, RequiresExactlyOneDefinitionPerClass)
+    {
+        std::array order = {x0, x1};
+        RegisterClassDefinition gpr(RegisterClass::GPR, order, gpr_scratch);
+        RegisterClassDefinition simd(RegisterClass::SIMD, {}, simd_scratch);
+        EXPECT_DEATH((void)AllocationConstraints({}, {}),
+                     "missing JIT register class definition");
+        EXPECT_DEATH((void)AllocationConstraints({gpr}, {}),
+                     "missing JIT register class definition");
+        EXPECT_DEATH((void)AllocationConstraints({simd}, {}),
+                     "missing JIT register class definition");
+        EXPECT_DEATH((void)AllocationConstraints({gpr, gpr}, {}),
                      "duplicate JIT register class definition");
+
+        AllocationConstraints constraints({simd, gpr}, {});
+        EXPECT_TRUE(constraints.register_class(RegisterClass::SIMD)
+                        .allocation_order()
+                        .empty());
+        auto scratch = constraints.materialization_scratch();
+        EXPECT_EQ(gpr_scratch.saved, scratch.gpr.saved);
+        EXPECT_EQ(gpr_scratch.temporary, scratch.gpr.temporary);
+        EXPECT_EQ(simd_scratch.saved, scratch.simd.saved);
+        EXPECT_EQ(simd_scratch.temporary, scratch.simd.temporary);
     }
 
     TEST(JitStackLocation, KeepsSemanticKindSeparateFromPhysicalIdentity)

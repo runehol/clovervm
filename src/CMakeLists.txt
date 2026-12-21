@@ -189,8 +189,7 @@ add_library(libclovervm_objects OBJECT
     jit/allocation_constraints.cpp
     jit/allocation_constraints.h
     jit/physical_location.h
-    jit/allocation_materializer.cpp
-    jit/allocation_materializer.h
+    jit/allocation_publication.cpp
     jit/allocation_problem.cpp
     jit/allocation_problem.h
     jit/allocation_bundles.cpp
@@ -204,6 +203,7 @@ add_library(libclovervm_objects OBJECT
     jit/block_parameter_join.cpp
     jit/block_parameter_join.h
     jit/cfg_verifier.cpp
+    jit/cfg_materializer.cpp
     jit/cfg_verifier.h
     jit/compilation_storage.cpp
     jit/compilation_storage.h
@@ -220,6 +220,7 @@ add_library(libclovervm_objects OBJECT
     jit/dead_code_elimination.cpp
     jit/dead_code_elimination.h
     jit/deduplicating_queue.h
+    jit/emission_assignments.h
     jit/equivalent_block_parameters.cpp
     jit/equivalent_block_parameters.h
     jit/f64_box_simplification.cpp
@@ -251,8 +252,6 @@ add_library(libclovervm_objects OBJECT
     jit/jit_code_object.cpp
     jit/jit_code_object.h
     jit/live_range_scanner.cpp
-    jit/location_assignments.cpp
-    jit/location_assignments.h
     jit/location_constraint_splitter.cpp
     jit/code_cache_types.h
     jit/machine_address.h
@@ -276,6 +275,11 @@ add_library(libclovervm_objects OBJECT
     jit/side_exit_lowering.h
     jit/standard_code_memory.cpp
     jit/standard_code_memory.h
+    jit/transfer_composition.cpp
+    jit/transfer_composition.h
+    jit/transfer_resolver.cpp
+    jit/transfer_resolver.h
+    jit/transfer_schedule.h
     jit/transition_executor.cpp
     jit/transition_executor.h
     jit/transition_program.cpp

@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "scratch": {"gpr": {"saved": 16, "temporary": 17}, "simd": {"saved": 30, "temporary": 31}},
+  "stack_slots": [],
+  "blocks": [
+    {
+      "id": 0,
+      "entry": [],
+      "body": [],
+      "terminator": {
+        "kind": "conditional_branch",
+        "id": 1,
+        "before": [],
+        "exit": [[["x1", "x2"], ["x2", "x1"]]],
+        "true": {"target": 8, "transfers": [[["x1", "x2"], ["x2", "x1"]]]},
+        "false": {"target": 8, "transfers": [[], [["x3", "x1"], ["x4", "x1"]]]}
+      }
+    },
+    {
+      "id": 8,
+      "entry": [],
+      "body": [],
+      "terminator": {"kind": "terminal", "id": 2, "before": []}
+    }
+  ]
+}

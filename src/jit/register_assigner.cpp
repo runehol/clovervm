@@ -246,7 +246,7 @@ namespace cl::jit
                     {
                         std::optional<PhysicalRegister> selected;
                         for(PhysicalRegister candidate:
-                            register_class(bundle.register_class)
+                            constraints_.register_class(bundle.register_class)
                                 .allocation_order())
                         {
                             if(probe_register(candidate, bundle).fits())
@@ -311,7 +311,7 @@ namespace cl::jit
                         std::optional<RegisterProbe> eviction_probe;
                         std::optional<PressureSplitCandidate> split_candidate;
                         for(PhysicalRegister candidate:
-                            register_class(bundle.register_class)
+                            constraints_.register_class(bundle.register_class)
                                 .allocation_order())
                         {
                             RegisterProbe probe =
@@ -376,9 +376,9 @@ namespace cl::jit
                 }
 
                 uint32_t spill_slot_count = assign_spill_slots();
-                std::vector<BundleLocation> result;
+                std::vector<ProgramLocation> result;
                 result.reserve(location_by_bundle_.size());
-                for(const std::optional<BundleLocation> &location:
+                for(const std::optional<ProgramLocation> &location:
                     location_by_bundle_)
                 {
                     if(!location.has_value())
@@ -426,21 +426,6 @@ namespace cl::jit
                     }
                 }
                 return result;
-            }
-
-            const RegisterClassDefinition &
-            register_class(RegisterClass register_class) const
-            {
-                for(const RegisterClassDefinition &definition:
-                    constraints_.register_classes())
-                {
-                    if(definition.register_class() == register_class)
-                    {
-                        return definition;
-                    }
-                }
-                fatal("JIT allocator has no definition for a required register "
-                      "class");
             }
 
             RegisterProbe probe_register(PhysicalRegister reg,
@@ -940,7 +925,7 @@ namespace cl::jit
 
             void unplace(BundleId bundle_id)
             {
-                std::optional<BundleLocation> &location =
+                std::optional<ProgramLocation> &location =
                     location_by_bundle_[bundle_id.value()];
                 assert(location.has_value() && location->is_register());
                 RegisterOccupancy &occupancy = occupancy_[location->reg()];
@@ -977,7 +962,7 @@ namespace cl::jit
             {
                 assert(!location_by_bundle_[bundle_id.value()].has_value());
                 location_by_bundle_[bundle_id.value()] =
-                    BundleLocation::physical(location);
+                    ProgramLocation::physical(location);
 
                 RegisterOccupancy &occupancy =
                     location.is_register()
@@ -1033,7 +1018,9 @@ namespace cl::jit
                     const LiveBundle &bundle = bundles_[bundle_id.value()];
                     assert(bundle.fragments.size() == 1);
                     LivenessRange range = bundle.fragments.front().range;
-                    while(!active.empty() && active.top().end <= range.start)
+                    // Touching carriers reload and store at the same transfer
+                    // point. Keep their slots distinct across register classes.
+                    while(!active.empty() && active.top().end < range.start)
                     {
                         free_slots.insert(active.top().slot);
                         active.pop();
@@ -1051,7 +1038,7 @@ namespace cl::jit
                         free_slots.erase(first);
                     }
                     location_by_bundle_[bundle_id.value()] =
-                        BundleLocation::spill_slot(SpillSlotId(slot));
+                        ProgramLocation::spill_slot(SpillSlotId(slot));
                     active.push({range.end, slot});
                 }
                 return slot_count;
@@ -1061,7 +1048,7 @@ namespace cl::jit
             std::vector<LiveBundle> &bundles_;
             BundleTransferSchedule &transfers_;
             const AllocationConstraints &constraints_;
-            std::vector<std::optional<BundleLocation>> location_by_bundle_;
+            std::vector<std::optional<ProgramLocation>> location_by_bundle_;
             std::vector<bool> spill_candidate_by_bundle_;
             std::vector<BundleId> deferred_spill_bundles_;
             std::vector<SpillBoundary> spill_boundaries_;

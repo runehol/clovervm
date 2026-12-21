@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Partial; Core-to-Machine owner lowering, side-exit regions and bindings, allocation-visible owner arguments, allocation materialization, IR printing, CFG verification, `ExitToInterpreter` publication emission, deterministic AArch64 binding deduplication, target register-save thunks, transition execution, interpreter handoff, and snapshot-only `BoxF64` sinking are implemented; broader transition computation support remains |
+| Implementation | Partial; Core-to-MachineSSA owner lowering, side-exit regions and bindings, allocation-visible owner arguments, allocation materialization, IR printing, CFG verification, `ExitToInterpreter` publication emission, deterministic AArch64 binding deduplication, target register-save thunks, transition execution, interpreter handoff, and snapshot-only `BoxF64` sinking are implemented; broader transition computation support remains |
 | Scope | Moving non-returning recovery state out of executable block order while preserving a normal operand surface for allocation and emission |
 | Owning layers | Core optimization owns sinking analysis while instructions remain in the main CFG; side-exit lowering owns region construction and executable owner bindings; ordinary instruction rewriting, use lists, and register allocation own the owner argument operands; transition emission owns deferred computation and interpreter-state publication |
 | Validated against | `tests/test_jit_side_exit_lowering.cpp`, `tests/test_jit_cfg.cpp`, `tests/test_jit_register_allocator.cpp`, `tests/test_transition_program_emitter.cpp`, and `tests/test_aarch64_cfg_emitter.cpp` |
@@ -32,7 +32,7 @@ SideExitBinding
 A `SideExitRegion` is a closed, block-like recovery region. It owns
 side-exit-local parameters and cloned body instructions. It has no CFG edges,
 predecessors, successors, dominance, loop membership, or normal-path execution
-position. Its final instruction is the Machine terminator `ExitToInterpreter`.
+position. Its final instruction is the MachineSSA terminator `ExitToInterpreter`.
 
 A `SideExitBinding` is one executable owner use of a region: the region ID plus
 the owner's ordinary program-value arguments. The binding invariant is:
@@ -89,10 +89,10 @@ The region itself does not reference mainline instruction IDs. Region body
 operands may refer only to region parameters or earlier region-local cloned
 instructions. The final `ExitToInterpreter` carries the recovery payload:
 captured values in `BytecodeStateOrder` and the bytecode resume PC. It is
-Machine IR, terminates the side-exit region, and is distinct from executable
+MachineSSA IR, terminates the side-exit region, and is distinct from executable
 main-block `ResumeInInterpreter` instructions.
 
-The executable Machine owner carries:
+The executable MachineSSA owner carries:
 
 - a `side_exit_region` attribute naming the region;
 - a `side_exit_arguments()` operand range parallel to
@@ -201,7 +201,7 @@ Every side-exiting owner that used `S` is then rewritten with the package's
 region ID and exact ordered argument environment. Owners do not independently
 rediscover or reorder arguments.
 
-If lowering expands one Core operation into several Machine instructions, the
+If lowering expands one Core operation into several MachineSSA instructions, the
 exact instruction that can take the exit carries both the `side_exit_region`
 attribute and the parallel side-exit argument range.
 
@@ -260,7 +260,7 @@ compaction or a graph-owned live registry.
 ## Register Allocation
 
 The live-range scanner processes executable blocks in the usual program order.
-The owning Machine instruction exposes its side-exit arguments as an ordinary
+The owning MachineSSA instruction exposes its side-exit arguments as an ordinary
 operand range whose allocation timing is Late. The scanner processes that range
 without traversing the `SideExitRegion` or its cloned instruction sequence.
 
@@ -403,11 +403,11 @@ The structural implementation slices are complete:
 
 - storage-owned `SideExitRegion` records own parameter IDs and cloned
   instruction IDs;
-- Machine side-exit owners carry a `side_exit_region` attribute plus a named
+- MachineSSA side-exit owners carry a `side_exit_region` attribute plus a named
   heterogeneous side-exit argument tail;
 - the backend boundary lowers direct-Snapshot exits, including terminating
   interpreter resumes and value-producing inline tag guards, and changes the
-  CFG from Core to Machine;
+  CFG from Core to MachineSSA;
 - allocation observes side-exit arguments at the owner's Late position and
   materialization rewrites those executable arguments normally;
 - the CFG verifier checks reachable side-exit regions from executable owner
@@ -419,7 +419,7 @@ The structural implementation slices are complete:
 
 The initial sinking implementation handles snapshot-only `BoxF64`. Broader
 sinking extends the transition-capable instruction set while retaining the
-same effect, operand, and use checks. Machine constraints and target emission
+same effect, operand, and use checks. MachineSSA constraints and target emission
 for individual nonterminal side-exit owners are added as those owners become
 executable.
 

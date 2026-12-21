@@ -3,54 +3,62 @@
 
 #include "jit/instruction.h"
 #include "jit/side_exit_region_id.h"
+#include "jit/transition_program.h"
+#include "util/dense_id.h"
+
+#include <absl/container/flat_hash_map.h>
 
 #include <cstddef>
+#include <span>
 #include <utility>
+#include <vector>
 
 namespace cl::jit
 {
+    class ControlFlowGraph;
+    class EffectiveAssignments;
+
     struct SideExitBinding
     {
         SideExitRegionId region;
-        ProgramValueRefRange arguments;
+        std::vector<TransitionLocation> arguments;
+
+        friend bool operator==(const SideExitBinding &,
+                               const SideExitBinding &) = default;
+
+        template <typename H>
+        friend H AbslHashValue(H hash, const SideExitBinding &binding)
+        {
+            return H::combine(std::move(hash), binding.region,
+                              binding.arguments);
+        }
     };
 
-    template <typename InstructionT>
-    SideExitBinding make_side_exit_binding(InstructionT instruction)
-    {
-        return {instruction.side_exit_region(),
-                instruction.side_exit_arguments()};
-    }
+    using SideExitBindingId = DenseId<SideExitBinding>;
 
-    inline bool operator==(SideExitBinding lhs, SideExitBinding rhs)
+    class SideExitBindings
     {
-        if(lhs.region != rhs.region ||
-           lhs.arguments.size() != rhs.arguments.size())
+    public:
+        SideExitBindingId binding_for(InstructionId owner) const
         {
-            return false;
+            return owners_.at(owner);
         }
-        for(size_t index = 0; index < lhs.arguments.size(); ++index)
-        {
-            if(lhs.arguments[index].instruction_id() !=
-               rhs.arguments[index].instruction_id())
-            {
-                return false;
-            }
-        }
-        return true;
-    }
 
-    template <typename H> H AbslHashValue(H hash, SideExitBinding binding)
-    {
-        H result = H::combine(std::move(hash), binding.region,
-                              binding.arguments.size());
-        for(size_t index = 0; index < binding.arguments.size(); ++index)
+        const SideExitBinding &operator[](SideExitBindingId id) const
         {
-            result = H::combine(std::move(result),
-                                binding.arguments[index].instruction_id());
+            return bindings_.at(id.value());
         }
-        return result;
-    }
+
+        std::span<const SideExitBinding> bindings() const { return bindings_; }
+
+    private:
+        friend SideExitBindings
+        build_aarch64_side_exit_bindings(const ControlFlowGraph &,
+                                         const EffectiveAssignments &);
+
+        std::vector<SideExitBinding> bindings_;
+        absl::flat_hash_map<InstructionId, SideExitBindingId> owners_;
+    };
 
 }  // namespace cl::jit
 

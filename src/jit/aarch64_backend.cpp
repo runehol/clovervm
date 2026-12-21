@@ -3,6 +3,7 @@
 #include "jit/aarch64_allocation_constraints.h"
 #include "jit/aarch64_cfg_emitter.h"
 #include "jit/aarch64_link_register_preservation.h"
+#include "jit/emission_assignments.h"
 #include "jit/jit_compiler.h"
 #include "jit/side_exit_lowering.h"
 
@@ -11,10 +12,22 @@
 
 namespace cl::jit
 {
+    Result<AllocationAndCFG, RegisterAllocationError>
+    allocate_and_materialize(CompilationSession &session,
+                             const ControlFlowGraph &graph,
+                             const AllocationConstraints &constraints)
+    {
+        auto published = CL_TRY(allocate_registers(graph, constraints));
+        auto output = materialize_cfg(session, graph, published.transfers(),
+                                      constraints.materialization_scratch());
+        return Result<AllocationAndCFG, RegisterAllocationError>::ok(
+            {std::move(published), std::move(output)});
+    }
+
     Result<AArch64CompiledCode, AArch64CompilationError>
     compile_to_aarch64(CompilationSession &session, ControlFlowGraph &graph,
                        CodeCache &cache, MachineAddress side_exit_thunk,
-                       JitCompilationObserver *observer)
+                       const JitCompilerOptions &options)
     {
         assert(graph.ir_level() == IRLevel::Core);
         SunkInstructionIds sunk_instructions =
@@ -25,27 +38,31 @@ namespace cl::jit
             return Result<AArch64CompiledCode, AArch64CompilationError>::error(
                 std::move(lowering).error());
         }
-        assert(graph.ir_level() == IRLevel::Machine);
+        assert(graph.ir_level() == IRLevel::MachineSSA);
         insert_aarch64_link_register_preservation(session, graph);
 
+        if(options.observer != nullptr)
+        {
+            options.observer->on_machine_ssa_ir(graph);
+        }
         AllocationConstraints constraints =
             make_aarch64_allocation_constraints(graph);
-        auto materialized_result =
-            allocate_registers(session, graph, constraints);
-        if(!materialized_result)
+        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+            allocate_and_materialize(session, graph, constraints);
+        if(!allocation)
         {
             return Result<AArch64CompiledCode, AArch64CompilationError>::error(
-                std::move(materialized_result).error());
+                std::move(allocation).error());
         }
-        MaterializedAllocation materialized =
-            std::move(materialized_result).value();
-        if(observer != nullptr)
+        const auto &[published, output] = allocation.value();
+        const EffectiveAssignments assignments(published.assignments(),
+                                               output.overlay);
+        if(options.observer != nullptr)
         {
-            observer->on_machine_ir(graph);
+            options.observer->on_machine_ir(*output.graph, assignments);
         }
-
-        auto emission = emit_aarch64_from_cfg(graph, materialized.locations(),
-                                              cache, side_exit_thunk);
+        Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
+            *output.graph, assignments, cache, side_exit_thunk);
         if(!emission)
         {
             return Result<AArch64CompiledCode, AArch64CompilationError>::error(
@@ -53,7 +70,7 @@ namespace cl::jit
         }
         return Result<AArch64CompiledCode, AArch64CompilationError>::ok(
             {std::move(emission).value(),
-             materialized.managed_frame_spill_extent()});
+             published.managed_frame_spill_extent()});
     }
 
 }  // namespace cl::jit

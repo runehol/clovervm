@@ -107,7 +107,7 @@ measurement shows that frontend inference would pay for its compilation cost.
 Before tuning allocator heuristics or adding broad optimization machinery,
 record compact per-compilation statistics for:
 
-- Core and Machine instruction counts;
+- Core and MachineSSA instruction counts;
 - side-exit count, unique transition-program count, and transition bytes;
 - hot and cold machine-code bytes;
 - moves introduced by guards, block edges, splits, and spills;

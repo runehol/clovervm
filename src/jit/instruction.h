@@ -1,6 +1,7 @@
 #ifndef CL_JIT_INSTRUCTION_H
 #define CL_JIT_INSTRUCTION_H
 
+#include "jit/physical_location.h"
 #include "jit/side_exit_region_id.h"
 #include "jit/tagged_value_facts.h"
 #include "object_model/value.h"
@@ -11,6 +12,7 @@
 #include <span>
 
 #include <array>
+#include <bit>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -170,8 +172,9 @@ namespace cl::jit
     {
         Semantic = 1 << 0,
         Core = 1 << 1,
-        Machine = 1 << 2,
+        MachineSSA = 1 << 2,
         Transition = 1 << 3,
+        Machine = 1 << 4,
     };
 
     enum class IRLevelMask : uint8_t
@@ -179,21 +182,27 @@ namespace cl::jit
         None = 0,
         Semantic = static_cast<uint8_t>(IRLevel::Semantic),
         Core = static_cast<uint8_t>(IRLevel::Core),
-        Machine = static_cast<uint8_t>(IRLevel::Machine),
+        MachineSSA = static_cast<uint8_t>(IRLevel::MachineSSA),
         Transition = static_cast<uint8_t>(IRLevel::Transition),
+        Machine = static_cast<uint8_t>(IRLevel::Machine),
+        MachineSSAMachine = static_cast<uint8_t>(IRLevel::MachineSSA) |
+            static_cast<uint8_t>(IRLevel::Machine),
         SemanticCore = static_cast<uint8_t>(IRLevel::Semantic) |
-                       static_cast<uint8_t>(IRLevel::Core),
-        CoreMachine = static_cast<uint8_t>(IRLevel::Core) |
-                      static_cast<uint8_t>(IRLevel::Machine),
-        CoreTransition = static_cast<uint8_t>(IRLevel::Core) |
-                         static_cast<uint8_t>(IRLevel::Transition),
-        CoreMachineTransition = static_cast<uint8_t>(IRLevel::Core) |
-                                static_cast<uint8_t>(IRLevel::Machine) |
-                                static_cast<uint8_t>(IRLevel::Transition),
-        SemanticCoreMachineTransition =
-            static_cast<uint8_t>(IRLevel::Semantic) |
+            static_cast<uint8_t>(IRLevel::Core),
+        CoreMachineSSAMachine = static_cast<uint8_t>(IRLevel::Machine) |
             static_cast<uint8_t>(IRLevel::Core) |
-            static_cast<uint8_t>(IRLevel::Machine) |
+            static_cast<uint8_t>(IRLevel::MachineSSA),
+        CoreTransition = static_cast<uint8_t>(IRLevel::Core) |
+            static_cast<uint8_t>(IRLevel::Transition),
+        CoreMachineSSAMachineTransition =
+                static_cast<uint8_t>(IRLevel::Machine) |
+            static_cast<uint8_t>(IRLevel::Core) |
+            static_cast<uint8_t>(IRLevel::MachineSSA) |
+            static_cast<uint8_t>(IRLevel::Transition),
+        SemanticCoreMachineSSATransition =
+                static_cast<uint8_t>(IRLevel::Semantic) |
+            static_cast<uint8_t>(IRLevel::Core) |
+            static_cast<uint8_t>(IRLevel::MachineSSA) |
             static_cast<uint8_t>(IRLevel::Transition),
     };
 
@@ -364,20 +373,24 @@ namespace cl::jit
     callback(name, Semantic)
 #define CL_JIT_IR_LEVEL_MEMBERS_Core(callback, name)                          \
     callback(name, Core)
-#define CL_JIT_IR_LEVEL_MEMBERS_Machine(callback, name)                       \
+#define CL_JIT_IR_LEVEL_MEMBERS_MachineSSA(callback, name)                     \
+    callback(name, MachineSSA)
+#define CL_JIT_IR_LEVEL_MEMBERS_Machine(callback, name)                        \
     callback(name, Machine)
+#define CL_JIT_IR_LEVEL_MEMBERS_MachineSSAMachine(callback, name)              \
+    callback(name, MachineSSA) callback(name, Machine)
 #define CL_JIT_IR_LEVEL_MEMBERS_Transition(callback, name)                    \
     callback(name, Transition)
 #define CL_JIT_IR_LEVEL_MEMBERS_SemanticCore(callback, name)                  \
     callback(name, Semantic) callback(name, Core)
-#define CL_JIT_IR_LEVEL_MEMBERS_CoreMachine(callback, name)                   \
-    callback(name, Core) callback(name, Machine)
+#define CL_JIT_IR_LEVEL_MEMBERS_CoreMachineSSAMachine(callback, name)          \
+    callback(name, Core) callback(name, MachineSSA) callback(name, Machine)
 #define CL_JIT_IR_LEVEL_MEMBERS_CoreTransition(callback, name)                \
     callback(name, Core) callback(name, Transition)
-#define CL_JIT_IR_LEVEL_MEMBERS_CoreMachineTransition(callback, name)         \
-    callback(name, Core) callback(name, Machine) callback(name, Transition)
-#define CL_JIT_IR_LEVEL_MEMBERS_SemanticCoreMachineTransition(callback, name) \
-    callback(name, Semantic) callback(name, Core) callback(name, Machine)     \
+#define CL_JIT_IR_LEVEL_MEMBERS_CoreMachineSSAMachineTransition(cb, name)      \
+    CL_JIT_IR_LEVEL_MEMBERS_CoreMachineSSAMachine(cb, name) cb(name, Transition)
+#define CL_JIT_IR_LEVEL_MEMBERS_SemanticCoreMachineSSATransition(callback, name)\
+    callback(name, Semantic) callback(name, Core) callback(name, MachineSSA)   \
         callback(name, Transition)
 #define CL_JIT_LEVEL_KIND_MEMBER(name, level)                                 \
     CL_JIT_LEVEL_KIND_JOIN(CL_JIT_LEVEL_KIND_MEMBER_, level)(name)
@@ -393,37 +406,58 @@ namespace cl::jit
     CL_JIT_INSTRUCTION_FAMILY(name, ir_levels, result, effects, operands,     \
                               attributes, CL_JIT_SINGLETON_SUBKINDS)
 
+#define CL_JIT_LEVEL_KIND_MEMBER_Machine(name)
 #define CL_JIT_LEVEL_KIND_MEMBER_Semantic(name)                               \
     name = static_cast<uint16_t>(InstructionKind::name),
 #define CL_JIT_LEVEL_KIND_MEMBER_Core(name)
-#define CL_JIT_LEVEL_KIND_MEMBER_Machine(name)
+#define CL_JIT_LEVEL_KIND_MEMBER_MachineSSA(name)
 #define CL_JIT_LEVEL_KIND_MEMBER_Transition(name)
     enum class SemanticInstructionKind : uint16_t
     {
 #include "jit/instruction.def"
     };
 #undef CL_JIT_LEVEL_KIND_MEMBER_Transition
-#undef CL_JIT_LEVEL_KIND_MEMBER_Machine
+#undef CL_JIT_LEVEL_KIND_MEMBER_MachineSSA
 #undef CL_JIT_LEVEL_KIND_MEMBER_Core
 #undef CL_JIT_LEVEL_KIND_MEMBER_Semantic
+#undef CL_JIT_LEVEL_KIND_MEMBER_Machine
 
+#define CL_JIT_LEVEL_KIND_MEMBER_Machine(name)
 #define CL_JIT_LEVEL_KIND_MEMBER_Semantic(name)
 #define CL_JIT_LEVEL_KIND_MEMBER_Core(name)                                   \
     name = static_cast<uint16_t>(InstructionKind::name),
-#define CL_JIT_LEVEL_KIND_MEMBER_Machine(name)
+#define CL_JIT_LEVEL_KIND_MEMBER_MachineSSA(name)
 #define CL_JIT_LEVEL_KIND_MEMBER_Transition(name)
     enum class CoreInstructionKind : uint16_t
     {
 #include "jit/instruction.def"
     };
 #undef CL_JIT_LEVEL_KIND_MEMBER_Transition
-#undef CL_JIT_LEVEL_KIND_MEMBER_Machine
+#undef CL_JIT_LEVEL_KIND_MEMBER_MachineSSA
 #undef CL_JIT_LEVEL_KIND_MEMBER_Core
 #undef CL_JIT_LEVEL_KIND_MEMBER_Semantic
+#undef CL_JIT_LEVEL_KIND_MEMBER_Machine
+
+#define CL_JIT_LEVEL_KIND_MEMBER_Machine(name)
+#define CL_JIT_LEVEL_KIND_MEMBER_Semantic(name)
+#define CL_JIT_LEVEL_KIND_MEMBER_Core(name)
+#define CL_JIT_LEVEL_KIND_MEMBER_MachineSSA(name)                              \
+    name = static_cast<uint16_t>(InstructionKind::name),
+#define CL_JIT_LEVEL_KIND_MEMBER_Transition(name)
+    enum class MachineSSAInstructionKind : uint16_t
+    {
+#include "jit/instruction.def"
+    };
+#undef CL_JIT_LEVEL_KIND_MEMBER_Transition
+#undef CL_JIT_LEVEL_KIND_MEMBER_MachineSSA
+#undef CL_JIT_LEVEL_KIND_MEMBER_Core
+#undef CL_JIT_LEVEL_KIND_MEMBER_Semantic
+#undef CL_JIT_LEVEL_KIND_MEMBER_Machine
 
 #define CL_JIT_LEVEL_KIND_MEMBER_Semantic(name)
 #define CL_JIT_LEVEL_KIND_MEMBER_Core(name)
-#define CL_JIT_LEVEL_KIND_MEMBER_Machine(name)                                \
+#define CL_JIT_LEVEL_KIND_MEMBER_MachineSSA(name)
+#define CL_JIT_LEVEL_KIND_MEMBER_Machine(name)                                 \
     name = static_cast<uint16_t>(InstructionKind::name),
 #define CL_JIT_LEVEL_KIND_MEMBER_Transition(name)
     enum class MachineInstructionKind : uint16_t
@@ -432,12 +466,14 @@ namespace cl::jit
     };
 #undef CL_JIT_LEVEL_KIND_MEMBER_Transition
 #undef CL_JIT_LEVEL_KIND_MEMBER_Machine
+#undef CL_JIT_LEVEL_KIND_MEMBER_MachineSSA
 #undef CL_JIT_LEVEL_KIND_MEMBER_Core
 #undef CL_JIT_LEVEL_KIND_MEMBER_Semantic
 
+#define CL_JIT_LEVEL_KIND_MEMBER_Machine(name)
 #define CL_JIT_LEVEL_KIND_MEMBER_Semantic(name)
 #define CL_JIT_LEVEL_KIND_MEMBER_Core(name)
-#define CL_JIT_LEVEL_KIND_MEMBER_Machine(name)
+#define CL_JIT_LEVEL_KIND_MEMBER_MachineSSA(name)
 #define CL_JIT_LEVEL_KIND_MEMBER_Transition(name)                             \
     name = static_cast<uint16_t>(InstructionKind::name),
     enum class TransitionInstructionKind : uint16_t
@@ -453,22 +489,25 @@ namespace cl::jit
             (15u << InstructionSubkindShift) | ReservedInstructionFamily,
     };
 #undef CL_JIT_LEVEL_KIND_MEMBER_Transition
-#undef CL_JIT_LEVEL_KIND_MEMBER_Machine
+#undef CL_JIT_LEVEL_KIND_MEMBER_MachineSSA
 #undef CL_JIT_LEVEL_KIND_MEMBER_Core
 #undef CL_JIT_LEVEL_KIND_MEMBER_Semantic
+#undef CL_JIT_LEVEL_KIND_MEMBER_Machine
 
 #undef CL_JIT_INSTRUCTION
 #undef CL_JIT_INSTRUCTION_FAMILY
 #undef CL_JIT_LEVEL_FAMILY_SUBKIND
 #undef CL_JIT_IR_LEVELS
 #undef CL_JIT_LEVEL_KIND_MEMBER
-#undef CL_JIT_IR_LEVEL_MEMBERS_SemanticCoreMachineTransition
-#undef CL_JIT_IR_LEVEL_MEMBERS_CoreMachineTransition
+#undef CL_JIT_IR_LEVEL_MEMBERS_SemanticCoreMachineSSATransition
+#undef CL_JIT_IR_LEVEL_MEMBERS_CoreMachineSSAMachineTransition
 #undef CL_JIT_IR_LEVEL_MEMBERS_CoreTransition
-#undef CL_JIT_IR_LEVEL_MEMBERS_CoreMachine
+#undef CL_JIT_IR_LEVEL_MEMBERS_CoreMachineSSAMachine
+#undef CL_JIT_IR_LEVEL_MEMBERS_MachineSSAMachine
+#undef CL_JIT_IR_LEVEL_MEMBERS_Machine
 #undef CL_JIT_IR_LEVEL_MEMBERS_SemanticCore
 #undef CL_JIT_IR_LEVEL_MEMBERS_Transition
-#undef CL_JIT_IR_LEVEL_MEMBERS_Machine
+#undef CL_JIT_IR_LEVEL_MEMBERS_MachineSSA
 #undef CL_JIT_IR_LEVEL_MEMBERS_Core
 #undef CL_JIT_IR_LEVEL_MEMBERS_Semantic
 #undef CL_JIT_IR_LEVEL_MEMBERS
@@ -657,6 +696,26 @@ namespace cl::jit
     }
 
     constexpr InstructionKind instruction_kind(CoreInstructionKind kind)
+    {
+        return static_cast<InstructionKind>(kind);
+    }
+
+    inline MachineSSAInstructionKind
+    machine_ssa_instruction_kind(InstructionKind kind)
+    {
+        assert(instruction_kind_is_allowed_at(kind, IRLevelMask::MachineSSA));
+        return static_cast<MachineSSAInstructionKind>(kind);
+    }
+
+    template <typename ConcreteInstruction>
+    consteval MachineSSAInstructionKind machine_ssa_instruction_kind()
+    {
+        return instruction_detail::instruction_kind_for_level<
+            MachineSSAInstructionKind, IRLevelMask::MachineSSA,
+            ConcreteInstruction>();
+    }
+
+    constexpr InstructionKind instruction_kind(MachineSSAInstructionKind kind)
     {
         return static_cast<InstructionKind>(kind);
     }
@@ -1122,6 +1181,8 @@ namespace cl::jit
     using InstructionAttributeStorage_TaggedValueClass = uint32_t;
     using InstructionAttributeStorage_ValueConstant = uint32_t;
     using InstructionAttributeStorage_F64Bits = uint64_t;
+    using InstructionAttributeStorage_PhysicalRegister = uint32_t;
+    using InstructionAttributeStorage_StackLocation = uint64_t;
     using InstructionAttributeStorage_BytecodePCOffset = uint32_t;
     using InstructionAttributeStorage_SideExitRegionId = uint32_t;
     using InstructionAttributeStorage_BlockEdge = uint32_t;
@@ -1171,6 +1232,34 @@ namespace cl::jit
                                          const uint32_t *words)
     {
         return decode_instruction_attribute_storage<uint64_t>(words);
+    }
+
+    // Check the full words before narrowing to the typed attributes.
+    constexpr bool valid_physical_register_attribute(uint32_t word)
+    {
+        return (word >> 8) < static_cast<uint32_t>(RegisterClass::Count) &&
+               (word & 0xffu) < PhysicalRegister::MaxRegistersPerClass;
+    }
+
+    constexpr bool valid_stack_location_kind_attribute(uint32_t word)
+    {
+        return word <= static_cast<uint32_t>(StackLocationKind::SpillSlot);
+    }
+
+    inline PhysicalRegister
+    decode_instruction_attribute_PhysicalRegister(const CompilationStorage *,
+                                                  const uint32_t *words)
+    {
+        return PhysicalRegister(static_cast<RegisterClass>(words[0] >> 8),
+                                static_cast<uint8_t>(words[0]));
+    }
+
+    inline StackLocation
+    decode_instruction_attribute_StackLocation(const CompilationStorage *,
+                                               const uint32_t *words)
+    {
+        return StackLocation(static_cast<StackLocationKind>(words[0]),
+                             std::bit_cast<int32_t>(words[1]));
     }
 
     inline BytecodePCOffset
@@ -1244,6 +1333,20 @@ namespace cl::jit
                                                      uint64_t bits)
     {
         encode_instruction_attribute_storage(words, bits);
+    }
+
+    inline void encode_instruction_attribute_PhysicalRegister(
+        CompilationStorage *, uint32_t *words, PhysicalRegister reg)
+    {
+        words[0] =
+            (static_cast<uint32_t>(reg.register_class()) << 8) | reg.number();
+    }
+
+    inline void encode_instruction_attribute_StackLocation(
+        CompilationStorage *, uint32_t *words, StackLocation location)
+    {
+        words[0] = static_cast<uint32_t>(location.kind());
+        words[1] = std::bit_cast<uint32_t>(location.frame_offset());
     }
 
     inline void encode_instruction_attribute_BytecodePCOffset(
@@ -1322,6 +1425,8 @@ namespace cl::jit
 #define CL_JIT_ATTRIBUTE_TYPE_TaggedValueClass TaggedValueClass
 #define CL_JIT_ATTRIBUTE_TYPE_ValueConstant Value
 #define CL_JIT_ATTRIBUTE_TYPE_F64Bits uint64_t
+#define CL_JIT_ATTRIBUTE_TYPE_PhysicalRegister PhysicalRegister
+#define CL_JIT_ATTRIBUTE_TYPE_StackLocation StackLocation
 #define CL_JIT_ATTRIBUTE_TYPE_BytecodePCOffset BytecodePCOffset
 #define CL_JIT_ATTRIBUTE_TYPE_SideExitRegionId SideExitRegionId
 #define CL_JIT_ATTRIBUTE_TYPE_BlockEdge BlockEdge *
@@ -1812,6 +1917,8 @@ namespace cl::jit
 #undef CL_JIT_ATTRIBUTE_TYPE_TrustedHandlerTarget
 #undef CL_JIT_ATTRIBUTE_TYPE_SideExitRegionId
 #undef CL_JIT_ATTRIBUTE_TYPE_BytecodePCOffset
+#undef CL_JIT_ATTRIBUTE_TYPE_StackLocation
+#undef CL_JIT_ATTRIBUTE_TYPE_PhysicalRegister
 #undef CL_JIT_ATTRIBUTE_TYPE_F64Bits
 #undef CL_JIT_ATTRIBUTE_TYPE_ValueConstant
 #undef CL_JIT_ATTRIBUTE_TYPE_TaggedValueClass
@@ -1889,6 +1996,16 @@ namespace cl::jit
 #define CL_JIT_CORE_INSTRUCTION_FAMILY_CASE(family, variable)                  \
     CL_JIT_LEVEL_INSTRUCTION_FAMILY_CASE(                                      \
         family, variable, core_instruction_kind)
+
+#define CL_JIT_MACHINE_SSA_INSTRUCTION_MATCH(instruction)                      \
+    CL_JIT_LEVEL_INSTRUCTION_MATCH(instruction, machine_ssa_instruction_kind)
+#define CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(name)                         \
+    CL_JIT_LEVEL_INSTRUCTION_KIND_CASE(name, machine_ssa_instruction_kind)
+#define CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(name, variable)                    \
+    CL_JIT_LEVEL_INSTRUCTION_CASE(name, variable, machine_ssa_instruction_kind)
+#define CL_JIT_MACHINE_SSA_INSTRUCTION_FAMILY_CASE(family, variable)           \
+    CL_JIT_LEVEL_INSTRUCTION_FAMILY_CASE(                                      \
+        family, variable, machine_ssa_instruction_kind)
 
 #define CL_JIT_MACHINE_INSTRUCTION_MATCH(instruction)                          \
     CL_JIT_LEVEL_INSTRUCTION_MATCH(instruction, machine_instruction_kind)

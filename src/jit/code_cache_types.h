@@ -11,6 +11,7 @@ namespace cl::jit
     enum class JitCodeError : uint8_t
     {
         PoolOutOfRange,
+        StackOffsetOutOfRange,
         AllocationFailure,
         PublicationFailure,
     };

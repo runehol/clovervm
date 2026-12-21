@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "scratch": {"gpr": {"saved": 16, "temporary": 17}, "simd": {"saved": 30, "temporary": 31}},
+  "stack_slots": [],
+  "blocks": [
+    {
+      "id": 0,
+      "entry": [[["x1", "x2"], ["x2", "x1"]], [["x1", "x2"]]],
+      "body": [],
+      "terminator": {"kind": "terminal", "id": 0, "before": [[["x1", "x3"], ["x2", "x4"]]]}
+    }
+  ]
+}
