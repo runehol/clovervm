@@ -1088,6 +1088,62 @@ namespace cl::jit
                       BareReturnInstruction::return_value_operand_index));
     }
 
+    TEST(JitAllocationPublication, PreservesStackKindAcrossAliasingSplit)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto *entry = builder.emplace_block();
+        auto parameter = builder.emplace_parameter<ParameterInstruction>(entry);
+        // Force a register fragment between the two fixed stack locations.
+        auto op = builder.emplace_instruction<AndSMIInstruction>(
+            entry, TaggedValueRef(parameter), TaggedValueRef(parameter));
+        auto ret = builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(parameter));
+        auto *graph = builder.finalize();
+
+        auto incoming =
+            PhysicalLocation::stack({StackLocationKind::IncomingParameter, 4});
+        auto outgoing = PhysicalLocation::stack(
+            {StackLocationKind::OutgoingCallArgument, 4});
+        EXPECT_TRUE(incoming.aliases(outgoing));
+        EXPECT_EQ(incoming, outgoing);
+        EXPECT_FALSE(incoming.exactly_matches(outgoing));
+        EXPECT_TRUE(incoming.exactly_matches(incoming));
+        constexpr auto index =
+            BareReturnInstruction::return_value_operand_index;
+        auto constraints = gpr_constraints(
+            default_gprs,
+            {InstructionAllocationConstraints(
+                 parameter, {},
+                 ResultConstraint{AccessTiming::Late,
+                                  LocationRequirement::fixed(incoming)}),
+             InstructionAllocationConstraints(
+                 ret, {{index, AccessTiming::Early,
+                        LocationRequirement::fixed(outgoing)}})});
+        auto problem = prepare_register_allocation(*graph, constraints);
+        ASSERT_TRUE(problem);
+        auto allocation = assign_bundles(problem.value(), constraints);
+        ASSERT_TRUE(allocation);
+        auto layout = AllocationFrameLayout::create(
+            *graph, allocation.value().spill_slot_count());
+        ASSERT_TRUE(layout);
+        auto published = publish_allocation(problem.value(), allocation.value(),
+                                            layout.value());
+        const auto &assignments = published.assignments();
+        auto definition = assignments.result(parameter.id());
+        auto input = assignments.input(ret, index);
+        ASSERT_TRUE(definition.is_stack());
+        EXPECT_EQ(StackLocationKind::IncomingParameter,
+                  definition.stack().kind());
+        EXPECT_TRUE(assignments.input(op, 0).is_register());
+        ASSERT_TRUE(input.is_stack());
+        EXPECT_EQ(4, input.stack().frame_offset());
+        ASSERT_EQ(StackLocationKind::OutgoingCallArgument,
+                  input.stack().kind());
+        verify_published_allocation(*graph, problem.value(), allocation.value(),
+                                    constraints, published);
+    }
+
     TEST(JitRegisterAllocator,
          PreservesFixedStackLocationsForConstraintSplitting)
     {

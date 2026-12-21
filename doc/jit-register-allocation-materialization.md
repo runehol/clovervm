@@ -1091,7 +1091,9 @@ can forward the same live range while defining a new result in a different
 register after a split. Using the live range's origin here would disagree
 with the fallback lookup. Use the required destination register for a
 fixed operand copy. Store an override keyed by
-`(original_instruction_id, operand_index)` only when the locations differ.
+`(original_instruction_id, operand_index)` only when the locations differ
+in register, frame offset or stack kind. Two stack locations at the same
+offset alias for transfers but must keep their own kinds in occurrence lookup.
 This handles splits and two uses of the same definition in different
 registers at one instruction. Edge arguments belong to the transfer
 schedule. Snapshot operands have no program-value lookup.

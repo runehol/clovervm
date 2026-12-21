@@ -93,6 +93,14 @@ namespace cl::jit
             return false;
         }
 
+        // Published assignments must preserve the stack kind even when
+        // two locations alias the same frame cell.
+        bool exactly_matches(const PhysicalLocation &other) const
+        {
+            return aliases(other) &&
+                   (!is_stack() || stack().kind() == other.stack().kind());
+        }
+
         friend bool operator==(const PhysicalLocation &lhs,
                                const PhysicalLocation &rhs)
         {

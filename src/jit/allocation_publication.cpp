@@ -199,14 +199,14 @@ namespace cl::jit
             auto fixed = overrides.find(key);
             if(fixed != overrides.end())
             {
-                if(fixed->second == fallback)
+                if(fixed->second.exactly_matches(fallback))
                 {
                     overrides.erase(fixed);
                 }
                 continue;
             }
             auto location = resolve(bundles[i]);
-            if(location != fallback)
+            if(!location.exactly_matches(fallback))
             {
                 overrides.emplace(key, location);
             }

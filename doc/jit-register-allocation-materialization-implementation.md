@@ -467,11 +467,16 @@ focused tests and `ninja -C build-debug all check` passed.
 
 ### 5.1e.2 Preserve exact stack locations in sparse assignments
 
-- [ ] Omit an input override only when the effective location matches
+- [x] Omit an input override only when the effective location matches
   the fallback exactly, including stack kind. Preserve offset-only alias
   equality for transfers and keep the verifier independent. Test a split
   from an incoming parameter through a register to an outgoing argument
   at the same offset.
+
+The [stack-kind regression](../tests/test_jit_register_allocator.cpp)
+failed before the fix. Both override decisions now use
+[`PhysicalLocation::exactly_matches`](../src/jit/physical_location.h).
+All 104 focused tests and `ninja -C build-debug all check` passed.
 
 ### 5.1e.3 Check fixed-copy request coverage
 
