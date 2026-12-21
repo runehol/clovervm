@@ -16,16 +16,14 @@ The [AArch64 backend](../src/jit/aarch64_backend.cpp) uses one path for every
 compilation. A split changes where an operand is read. It does not require
 a new SSA definition for each move.
 
-```text
-Core CFG
-  lower side exits and preserve the link register
-MachineSSA CFG
-  allocate_registers → PublishedAllocation
-    transfers   → materialize_cfg → Machine CFG + branch ID overlay
-    assignments + branch ID overlay → EffectiveAssignments
-  emit_aarch64_from_cfg(Machine CFG, EffectiveAssignments, …)
-Published code + managed frame spill extent
-```
+![AArch64 JIT data flow. The transfer schedule feeds the Machine CFG builder. Occurrence assignments reach emission through the rebuilt branch ID overlay.](jit-register-allocation-materialization.svg)
+
+The dashed path carries operand locations directly to emission.
+The materializer reads the schedule, original graph and target scratch
+pairs. [`AllocationAndCFG`](../src/jit/aarch64_backend.h) keeps the
+publication and rebuilt graph's ID overlay alive while
+`EffectiveAssignments` borrows the two lookup tables. The backend pairs
+the published code with the spill extent from `PublishedAllocation`.
 
 For example, a call can pass one value twice. The [Machine dump](../tests/test_jit_ir_print.cpp)
 shows the same definition in two argument registers and the call result
