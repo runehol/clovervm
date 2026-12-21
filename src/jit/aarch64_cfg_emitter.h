@@ -7,6 +7,7 @@ namespace cl::jit
 {
     class AArch64MacroAssembler;
     class ControlFlowGraph;
+    class EffectiveAssignments;
     class LocationAssignments;
     class RegisterMoveInstruction;
     class RegisterLoadStackInstruction;
@@ -27,6 +28,12 @@ namespace cl::jit
     [[nodiscard]] Result<PublishedCode, JitCodeError>
     emit_aarch64_from_cfg(const ControlFlowGraph &graph,
                           const LocationAssignments &locations,
+                          CodeCache &cache, MachineAddress side_exit_thunk);
+
+    [[nodiscard]] Result<PublishedCode, JitCodeError>
+    emit_aarch64_from_cfg(const ControlFlowGraph &original,
+                          const ControlFlowGraph &graph,
+                          const EffectiveAssignments &assignments,
                           CodeCache &cache, MachineAddress side_exit_thunk);
 
 }  // namespace cl::jit

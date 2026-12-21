@@ -642,15 +642,21 @@ All 82 focused tests and `ninja -C build-debug all check` passed.
 
 ### 5.2d.3 Instantiate the shared emitter
 
-- [ ] Template the internal emitter and its lookup helpers over the
+- [x] Template the internal emitter and its lookup helpers over the
   [assignment interface](jit-register-allocation-materialization.md#emitter-responsibilities).
   Pass the original and emission CFGs. Keep the MachineSSA entry point
   and add a Machine entry point with `EffectiveAssignments`. Enforce the
   expected IR level at each entry point.
-- [ ] Exercise both adapters, including side exits. Dispatch explicit copies
+- [x] Exercise both adapters, including side exits. Dispatch explicit copies
   through the rebuilt CFG. Check an input whose register differs from its
   definition and a temporary whose register differs from the result.
   Keep comparison/branch fusion on the legacy path until 5.2e.
+
+The [execution tests](../tests/test_aarch64_execution.cpp) overwrite the
+original input register before comparison and spill an F64 across a native
+call. The [recovery test](../tests/test_aarch64_transition.cpp) executes
+the emitted transition with different values in the definition and exit
+registers. All 85 focused tests and `ninja -C build-debug all check` passed.
 
 ### 5.2e Emit control flow in reverse postorder
 

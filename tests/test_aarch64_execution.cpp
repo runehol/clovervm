@@ -11,6 +11,7 @@
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
 #include "jit/core_bytecode_translator.h"
+#include "jit/emission_assignments.h"
 #include "jit/graph_builder.h"
 #include "jit/jit_code_object.h"
 #include "jit/jit_compiler.h"
@@ -3260,6 +3261,121 @@ def replace_equal():
                                    static_cast<uint64_t>(rhs_value.as.integer)},
                                   context.thread()));
         expected_trusted_handler_thread = nullptr;
+    }
+
+    TEST(AArch64Execution, MachineComparisonUsesMovedInputsAndTemporary)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        auto lhs = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto rhs = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto comparison = builder.emplace_instruction<IsInstruction>(
+            entry, TaggedValueRef(lhs), TaggedValueRef(rhs));
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(comparison));
+        ControlFlowGraph *graph = builder.finalize();
+
+        // Move lhs out of x0 and overwrite it with rhs. Looking up the
+        // definition of lhs at the comparison would compare rhs to itself.
+        AllocationConstraints target =
+            make_aarch64_allocation_constraints(*graph);
+        std::vector<InstructionAllocationConstraints> overrides =
+            target.instruction_overrides();
+        for(InstructionAllocationConstraints &constraint: overrides)
+        {
+            if(constraint.instruction_id() == comparison.id())
+            {
+                constraint = InstructionAllocationConstraints(
+                    comparison,
+                    {{comparison.lhs_operand_index, AccessTiming::Early,
+                      LocationRequirement::fixed(PhysicalLocation::reg(x2))},
+                     {comparison.rhs_operand_index, AccessTiming::Early,
+                      LocationRequirement::fixed(PhysicalLocation::reg(x0))}},
+                    constraint.result_override(), constraint.temporaries());
+            }
+        }
+        AllocationConstraints constraints(target.register_classes(),
+                                          std::move(overrides));
+        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+            allocate_and_materialize(session, *graph, constraints);
+        ASSERT_TRUE(allocation);
+        const auto &[published, output] = allocation.value();
+        const EffectiveAssignments assignments(published.assignments(),
+                                               output.overlay);
+        ASSERT_EQ(InstructionKind::RegisterMove,
+                  output.graph->normal_entry_block()->instruction_at(0).kind());
+        ASSERT_EQ(PhysicalLocation::reg(x0), assignments.result(lhs.id()));
+        ASSERT_EQ(PhysicalLocation::reg(x2),
+                  assignments.input(comparison, comparison.lhs_operand_index));
+        ASSERT_EQ(PhysicalLocation::reg(x0),
+                  assignments.input(comparison, comparison.rhs_operand_index));
+        ASSERT_NE(assignments.result(comparison.id()),
+                  assignments.temporary(comparison.id(), 0));
+
+        CodeCache cache;
+        Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
+            *graph, *output.graph, assignments, cache, no_side_exit_thunk());
+        ASSERT_TRUE(emission);
+        uint64_t a = static_cast<uint64_t>(Value::from_smi(7).as.integer);
+        uint64_t b = static_cast<uint64_t>(Value::from_smi(8).as.integer);
+        EXPECT_EQ(static_cast<uint64_t>(Value::True().as.integer),
+                  execute_published_jit(emission.value(), {a, a}));
+        EXPECT_EQ(static_cast<uint64_t>(Value::False().as.integer),
+                  execute_published_jit(emission.value(), {a, b}));
+    }
+
+    TEST(AArch64Execution, MachineSpillsF64AcrossNativeCall)
+    {
+        test::VmTestContext context;
+        ThreadState::ActivationScope activation_scope(context.thread());
+        CodeObject *code_object = context.compile_file(L"pass\n");
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        builder.set_bytecode_state_order(BytecodeStateOrder(*code_object));
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_instruction<ConstF64Instruction>(
+            entry, std::bit_cast<uint64_t>(2.5));
+        auto other = builder.emplace_instruction<ConstF64Instruction>(
+            entry, std::bit_cast<uint64_t>(3.25));
+        builder.emplace_instruction<BoxF64Instruction>(entry, F64Ref(other));
+        auto sum = builder.emplace_instruction<AddF64Instruction>(
+            entry, F64Ref(value), F64Ref(value));
+        auto result =
+            builder.emplace_instruction<BoxF64Instruction>(entry, F64Ref(sum));
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(result));
+        ControlFlowGraph *graph = builder.finalize();
+        insert_aarch64_link_register_preservation(session, *graph);
+        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+            allocate_and_materialize(
+                session, *graph, make_aarch64_allocation_constraints(*graph));
+        ASSERT_TRUE(allocation);
+        const auto &[published, output] = allocation.value();
+        const EffectiveAssignments assignments(published.assignments(),
+                                               output.overlay);
+        bool stored = false;
+        bool loaded = false;
+        for(Instruction instruction:
+            output.graph->normal_entry_block()->instructions())
+        {
+            stored |= instruction.kind() == InstructionKind::RegisterStoreStack;
+            loaded |= instruction.kind() == InstructionKind::RegisterLoadStack;
+        }
+        ASSERT_TRUE(stored);
+        ASSERT_TRUE(loaded);
+        CodeCache cache;
+        Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
+            *graph, *output.graph, assignments, cache, no_side_exit_thunk());
+        ASSERT_TRUE(emission);
+        Value boxed_result;
+        boxed_result.as.integer = static_cast<int64_t>(
+            execute_published_jit(emission.value(), {}, context.thread()));
+        StackRoot<Value> owned_result(context.thread(), boxed_result);
+        ASSERT_TRUE(has_native_layout<Float>(owned_result.raw_value()));
+        EXPECT_DOUBLE_EQ(5.0,
+                         owned_result.raw_value().get_ptr<Float>()->value());
+        EXPECT_FALSE(context.thread()->has_pending_exception());
     }
 
     TEST(AArch64Execution, BoxesF64AcrossAllocatedNativeCalls)

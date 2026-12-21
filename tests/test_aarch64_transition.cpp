@@ -1,6 +1,7 @@
 #include "jit/aarch64_transition.h"
 
 #include "jit/aarch64_allocation_constraints.h"
+#include "jit/aarch64_backend.h"
 #include "jit/aarch64_cfg_emitter.h"
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
@@ -343,6 +344,73 @@ namespace cl::jit
         check(Change::RecoveryLocation, CodeCache::DefaultSlabSize);
         check(Change::Region, CodeCache::DefaultSlabSize);
         check(Change::RecoveryLocation, 2 * CodeCache::DefaultSlabSize);
+    }
+
+    TEST(AArch64Transition, MachineRecoveryReadsTheExitOccurrence)
+    {
+        test::VmTestContext vm;
+        CodeObject *code_object = vm.compile_file(L"pass\n");
+        code_object->function_signature.n_parameters = 1;
+        BytecodeStateOrder state_order(*code_object);
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        builder.set_bytecode_state_order(state_order);
+        Block *entry = builder.emplace_block();
+        auto argument = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto parameter = builder.make_instruction<ParameterInstruction>();
+        std::vector<ProgramValueRef> captured(state_order.size(),
+                                              ProgramValueRef(parameter));
+        auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
+            captured, BytecodePCOffset{0});
+        std::array params{parameter.id()};
+        std::array body{exit.id()};
+        SideExitRegionId region =
+            builder.make_side_exit_region(params, body)->id();
+        std::array args{ProgramValueRef(argument)};
+        auto owner = builder.emplace_instruction<
+            ResumeInInterpreterWithSideExitInstruction>(entry, args, region);
+        ControlFlowGraph *graph = builder.finalize();
+
+        AllocationConstraints constraints(
+            make_aarch64_allocation_constraints(*graph).register_classes(),
+            {{argument,
+              {},
+              ResultConstraint{
+                  AccessTiming::Late,
+                  LocationRequirement::fixed(PhysicalLocation::reg(x(0)))}},
+             {owner,
+              {{owner.side_exit_arguments_operand_index, AccessTiming::Late,
+                LocationRequirement::fixed(PhysicalLocation::reg(x(1)))}}}});
+        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+            allocate_and_materialize(session, *graph, constraints);
+        ASSERT_TRUE(allocation);
+        const auto &[published, output] = allocation.value();
+        const EffectiveAssignments assignments(published.assignments(),
+                                               output.overlay);
+        ASSERT_EQ(PhysicalLocation::reg(x(0)),
+                  assignments.result(argument.id()));
+        ASSERT_EQ(
+            PhysicalLocation::reg(x(1)),
+            assignments.input(owner, owner.side_exit_arguments_operand_index));
+
+        CacheAndPlatform fixture(16);
+        MachineAddress thunk = detail::MachineAddressAccess::from_pointer(
+            reinterpret_cast<const void *>(&unused_side_exit_thunk));
+        Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
+            *graph, *output.graph, assignments, *fixture.cache, thunk);
+        ASSERT_TRUE(emission);
+        std::span<const std::byte> bytes = emission.value().constant_pool();
+        ASSERT_GE(bytes.size(), sizeof(TransitionInstruction));
+        const TransitionInstruction *program =
+            reinterpret_cast<const TransitionInstruction *>(bytes.data());
+        TransitionExecutionContext &execution =
+            vm.thread()->transition_execution_context();
+        execution.register_file()[0] = word_for(Value::from_smi(12));
+        execution.register_file()[1] = word_for(Value::from_smi(73));
+        std::array<Value, 64> stack{};
+        const InterpreterResumeState *resume = cl_execute_transition_program(
+            vm.thread(), program, stack.data() + 32);
+        EXPECT_EQ(Value::from_smi(73), resume->accumulator);
     }
 
     TEST(AArch64Transition,
