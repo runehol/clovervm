@@ -2,8 +2,8 @@
 #include "test_helpers.h"
 
 #include "jit/aarch64_allocation_constraints.h"
+#include "jit/aarch64_backend.h"
 #include "jit/allocation_publication.h"
-#include "jit/cfg_materializer.h"
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
 #include "jit/side_exit_lowering.h"
@@ -124,32 +124,6 @@ namespace cl::jit
             }
             return AllocationConstraints(register_definitions(),
                                          std::move(overrides));
-        }
-
-        struct AllocationAndCFG
-        {
-            PublishedAllocation published;
-            MaterializedCFG output;
-        };
-
-        Result<AllocationAndCFG, RegisterAllocationError>
-        allocate_and_materialize(CompilationSession &session,
-                                 const ControlFlowGraph &graph,
-                                 const AllocationConstraints &constraints)
-        {
-            auto problem =
-                CL_TRY(prepare_register_allocation(graph, constraints));
-            auto allocation = CL_TRY(assign_bundles(problem, constraints));
-            auto layout = CL_TRY(AllocationFrameLayout::create(
-                graph, allocation.spill_slot_count()));
-            auto published = publish_allocation(problem, allocation, layout);
-            verify_published_allocation(graph, problem, allocation, constraints,
-                                        published);
-            auto output =
-                materialize_cfg(session, graph, published.transfers(),
-                                constraints.materialization_scratch());
-            return Result<AllocationAndCFG, RegisterAllocationError>::ok(
-                {std::move(published), std::move(output)});
         }
 
         InstructionAllocationConstraints fixed_result(Instruction instruction,
@@ -2099,14 +2073,9 @@ namespace cl::jit
         EXPECT_EQ(TransferPoint::before_instruction(return_instruction),
                   allocation.transfers().sets()[1].point);
 
-        auto layout = AllocationFrameLayout::create(
-            *graph, allocation.spill_slot_count());
-        ASSERT_TRUE(layout);
-        EXPECT_EQ(1u, layout.value().managed_frame_spill_extent());
-        auto published =
-            publish_allocation(prepared, allocation, layout.value());
-        verify_published_allocation(*graph, prepared, allocation, constraints,
-                                    published);
+        auto result = allocate_and_materialize(session, *graph, constraints);
+        ASSERT_TRUE(result);
+        const auto &[published, output] = result.value();
         EXPECT_EQ(1u, published.managed_frame_spill_extent());
         const auto &assignments = published.assignments();
         EXPECT_EQ(
@@ -2145,8 +2114,6 @@ namespace cl::jit
             (Transfer{RegisterClass::GPR, spill, PhysicalLocation::reg(x0)}),
             reload[0][0]);
 
-        auto output = materialize_cfg(session, *graph, schedule,
-                                      constraints.materialization_scratch());
         auto *rebuilt = output.graph->normal_entry_block();
         ASSERT_EQ(5u, rebuilt->instruction_ids().size());
         // The resolver forwards the value to the fixed operand directly
@@ -2226,6 +2193,11 @@ namespace cl::jit
                 prepared.live_ranges()[source.value()].origin.instruction_id());
         }
         EXPECT_EQ(1u, spill_bundle_count);
+
+        auto result = allocate_and_materialize(session, *graph, constraints);
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(RegisterAllocationError::MissingBytecodeStateOrder,
+                  result.error());
     }
 
     TEST(JitRegisterAllocator, SpillsF64ValueAcrossClobberingBox)
@@ -2351,6 +2323,11 @@ namespace cl::jit
         ASSERT_TRUE(assignment_result.has_error());
         EXPECT_EQ(RegisterAllocationError::RequiresSplittingOrSpilling,
                   assignment_result.error());
+
+        auto result = allocate_and_materialize(session, *graph, constraints);
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(RegisterAllocationError::RequiresSplittingOrSpilling,
+                  result.error());
     }
 
     TEST(JitRegisterAllocator, SeparatesTouchingSimdAndGprSpills)

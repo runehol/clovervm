@@ -526,14 +526,18 @@ void generate_aarch64_assembly(const ControlFlowGraph &original,
 
 ### 5.2a Own the allocation through emission
 
-- [ ] Promote [`allocate_and_materialize`](../tests/test_jit_register_allocator.cpp)
+- [x] Promote [`allocate_and_materialize`](../src/jit/aarch64_backend.cpp)
   into production code. Return `PublishedAllocation` and `MaterializedCFG`
-  together. Keep the publication and overlay alive in the
-  [backend](../src/jit/aarch64_backend.cpp) through emission. The compilation
-  session owns graph storage.
-- [ ] Share one frame layout between schedule publication, occurrence
+  together in `AllocationAndCFG`. The compilation session owns graph storage.
+- [x] Share one frame layout between schedule publication, occurrence
   lookup and spill extent. Run the 5.1d.3 fixtures through the production
   entry point and check that allocation errors propagate.
+
+The [allocator overload](../src/jit/register_allocator.cpp) verifies the
+publication before returning it. The [integration fixtures](../tests/test_jit_register_allocator.cpp)
+check one spill slot at offset `-5` and propagation of
+`RequiresSplittingOrSpilling` and `MissingBytecodeStateOrder`. All 73
+focused tests and `ninja -C build-debug all check` passed.
 
 ### 5.2b Share the assignment lookup interface
 
@@ -607,6 +611,8 @@ void generate_aarch64_assembly(const ControlFlowGraph &original,
 
 ### 5.2i Exercise the complete backend
 
+- [ ] Keep `AllocationAndCFG` alive in the backend through observation and
+  emission so both consumers can borrow the publication and overlay.
 - [ ] Run focused compilation and execution tests through the new backend
   path from lowering through code publication. Cover real allocation,
   helper routing, spills, recovery and observation together. Check the

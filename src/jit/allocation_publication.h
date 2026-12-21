@@ -164,6 +164,12 @@ namespace cl::jit
         uint32_t managed_frame_spill_extent_;
     };
 
+    // The publication owns its tables and borrows block and edge identities
+    // from the original graph.
+    Result<PublishedAllocation, RegisterAllocationError>
+    allocate_registers(const ControlFlowGraph &graph,
+                       const AllocationConstraints &constraints);
+
     PublishedAllocation
     publish_allocation(const PreparedAllocationProblem &problem,
                        const RegisterAllocationResult &allocation,
