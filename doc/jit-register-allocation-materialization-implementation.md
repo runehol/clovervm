@@ -810,11 +810,19 @@ with the rebuilt backend. The latter function entered native code 118
 times. The former published with nine spill slots and stayed interpreted.
 The ordinary source tests alone cannot establish compilation.
 
-#### 5.3b Migrate remaining callers
+#### 5.3b.1 Migrate tests that allocate registers
 
-- [ ] Migrate direct legacy allocator and emitter callers and tests to
-  published assignments and rebuilt graphs. Preserve coverage of allocation,
-  transition programs and hand-built emission cases.
+- [x] Move the eight direct callers of the legacy allocating overload to
+  `allocate_and_materialize`. Check copies in the rebuilt graph, preserve
+  original side-exit references and use occurrence assignments for recovery.
+
+All 129 focused tests and `ninja -C build-debug all check` passed.
+
+#### 5.3b.2 Migrate hand-assigned fixtures
+
+- [ ] Move the remaining emitter and transition tests with explicit locations
+  to effective assignments. Preserve control over register and stack locations
+  without running allocation. Retire tests specific to the legacy adapter.
 
 #### 5.3c Remove the legacy materializer
 

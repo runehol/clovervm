@@ -301,7 +301,7 @@ namespace cl::jit
     TEST(JitRegisterAllocator, AllocatesAndMaterializesGraph)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -312,12 +312,19 @@ namespace cl::jit
         AllocationConstraints constraints =
             allocator_test_constraints({parameter}, return_instruction);
 
-        auto allocation = allocate_registers(session, *graph, constraints);
-
+        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+            allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
+        const auto &[published, output] = allocation.value();
+        const EffectiveAssignments assignments(published.assignments(),
+                                               output.overlay);
+        EXPECT_EQ(IRLevel::Machine, output.graph->ir_level());
         EXPECT_EQ(PhysicalLocation::reg(x0),
-                  allocation.value().locations().location_for(
-                      ProgramValueRef(parameter)));
+                  assignments.result(parameter.id()));
+        EXPECT_EQ(PhysicalLocation::reg(x0),
+                  assignments.input(
+                      return_instruction,
+                      BareReturnInstruction::return_value_operand_index));
     }
 
     TEST(JitRegisterAllocator,
@@ -359,32 +366,32 @@ namespace cl::jit
         AllocationConstraints constraints =
             gpr_constraints(registers, std::move(overrides));
 
-        auto allocation = allocate_registers(session, *graph, constraints);
-
+        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+            allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
-        LocationAssignments locations =
-            std::move(allocation).value().take_locations();
-        ASSERT_EQ(2u, entry->instructions().size());
-        MovInstruction move = entry->instruction_at(0).as<MovInstruction>();
-        auto rewritten_owner =
-            entry->instruction_at(1)
-                .as<ResumeInInterpreterWithSideExitInstruction>();
-        ASSERT_EQ(1u, rewritten_owner.side_exit_arguments().size());
-        EXPECT_EQ(move.id(),
-                  rewritten_owner.side_exit_arguments()[0].instruction_id());
-        EXPECT_EQ(parameter.id(), move.source().instruction_id());
+        const auto &[published, output] = allocation.value();
+        const EffectiveAssignments assignments(published.assignments(),
+                                               output.overlay);
+        const Block *rebuilt = output.graph->normal_entry_block();
+        ASSERT_EQ(2u, rebuilt->instructions().size());
+        expect_register_move(rebuilt->instruction_at(0), x1, x0);
+        EXPECT_EQ(owner.id(), rebuilt->instruction_at(1).id());
+        ASSERT_EQ(1u, owner.side_exit_arguments().size());
+        EXPECT_EQ(parameter.id(),
+                  owner.side_exit_arguments()[0].instruction_id());
         EXPECT_EQ(PhysicalLocation::reg(x0),
-                  locations.location_for(ProgramValueRef(parameter)));
-        EXPECT_EQ(PhysicalLocation::reg(x1),
-                  locations.location_for(ProgramValueRef(move)));
+                  assignments.result(parameter.id()));
+        EXPECT_EQ(
+            PhysicalLocation::reg(x1),
+            assignments.input(owner, owner.side_exit_arguments_operand_index));
 
+        const SideExitRegion &region =
+            output.graph->storage()->side_exit_region(owner.side_exit_region());
+        ASSERT_EQ(1u, region.parameter_ids().size());
         ExitToInterpreterInstruction retained_exit =
-            graph->storage()
-                ->side_exit_region(rewritten_owner.side_exit_region())
-                .instruction_at(0)
-                .as<ExitToInterpreterInstruction>();
+            region.instruction_at(0).as<ExitToInterpreterInstruction>();
         ASSERT_EQ(1u, retained_exit.captured_values().size());
-        EXPECT_NE(parameter.id(),
+        EXPECT_EQ(region.parameter_ids()[0],
                   retained_exit.captured_values()[0].instruction_id());
     }
 

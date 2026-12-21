@@ -538,29 +538,32 @@ namespace cl::jit
 
         AllocationConstraints constraints =
             make_aarch64_allocation_constraints(*graph);
-        auto allocation = allocate_registers(session, *graph, constraints);
+        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+            allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
-        LocationAssignments locations =
-            std::move(allocation).value().take_locations();
-
+        const auto &[published, output] = allocation.value();
+        const EffectiveAssignments assignments(published.assignments(),
+                                               output.overlay);
+        const Block *rebuilt = output.graph->normal_entry_block();
         ResumeInInterpreterWithSideExitInstruction owner =
-            entry->instruction_at(entry->instructions().size() - 1)
+            rebuilt->instruction_at(rebuilt->instructions().size() - 1)
                 .as<ResumeInInterpreterWithSideExitInstruction>();
 
         std::vector<TransitionLocation> input_locations;
         ProgramValueRefRange arguments = owner.side_exit_arguments();
         for(size_t index = 0; index < arguments.size(); ++index)
         {
-            input_locations.push_back(aarch64_transition_location(
-                locations.location_for(arguments[index])));
+            input_locations.push_back(
+                aarch64_transition_location(assignments.input(
+                    owner, owner.side_exit_arguments_operand_index + index)));
         }
 
         CacheAndPlatform fixture(16);
         MachineAddress side_exit_thunk =
             detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&unused_side_exit_thunk));
-        auto emission = emit_aarch64_from_cfg(*graph, locations, *fixture.cache,
-                                              side_exit_thunk);
+        auto emission = emit_aarch64_from_cfg(*output.graph, assignments,
+                                              *fixture.cache, side_exit_thunk);
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
         std::span<const std::byte> program_bytes = code.constant_pool();

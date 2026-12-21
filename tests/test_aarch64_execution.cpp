@@ -690,13 +690,16 @@ def delete_equality():
             insert_aarch64_link_register_preservation(session, *graph);
             AllocationConstraints constraints =
                 make_aarch64_allocation_constraints(*graph);
-            auto allocation = allocate_registers(session, *graph, constraints);
+            Result<AllocationAndCFG, RegisterAllocationError> allocation =
+                allocate_and_materialize(session, *graph, constraints);
             ASSERT_TRUE(allocation);
+            const auto &[published, output] = allocation.value();
+            const EffectiveAssignments assignments(published.assignments(),
+                                                   output.overlay);
 
             CodeCache cache;
-            auto emission =
-                emit_aarch64_from_cfg(*graph, allocation.value().locations(),
-                                      cache, no_side_exit_thunk());
+            auto emission = emit_aarch64_from_cfg(*output.graph, assignments,
+                                                  cache, no_side_exit_thunk());
             ASSERT_TRUE(emission);
             PublishedCode code = std::move(emission).value();
 
@@ -1046,15 +1049,27 @@ def delete_equality():
         AllocationConstraints constraints(std::move(classes),
                                           std::move(overrides));
 
-        auto locations = allocate_registers(session, *graph, constraints);
-        ASSERT_TRUE(locations);
-        ASSERT_EQ(3u, graph->blocks().size());
-        ASSERT_EQ(InstructionKind::Mov,
-                  graph->blocks()[1]->instruction_at(0).kind());
+        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+            allocate_and_materialize(session, *graph, constraints);
+        ASSERT_TRUE(allocation);
+        const auto &[published, output] = allocation.value();
+        const EffectiveAssignments assignments(published.assignments(),
+                                               output.overlay);
+        ASSERT_EQ(3u, output.graph->blocks().size());
+        const Block *rebuilt = output.graph->normal_entry_block();
+        ASSERT_EQ(1u, rebuilt->block_successor_edges().size());
+        const Block *helper = rebuilt->block_successor_edges()[0]->target();
+        ASSERT_EQ(2u, helper->instructions().size());
+        ASSERT_EQ(InstructionKind::RegisterMove,
+                  helper->instruction_at(0).kind());
+        RegisterMoveInstruction move =
+            helper->instruction_at(0).as<RegisterMoveInstruction>();
+        EXPECT_EQ(x1, move.destination());
+        EXPECT_EQ(x0, move.source());
 
         CodeCache cache;
-        auto emission = emit_aarch64_from_cfg(
-            *graph, locations.value().locations(), cache, no_side_exit_thunk());
+        auto emission = emit_aarch64_from_cfg(*output.graph, assignments, cache,
+                                              no_side_exit_thunk());
 
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
@@ -3430,13 +3445,16 @@ def replace_equal():
         insert_aarch64_link_register_preservation(session, *graph);
         AllocationConstraints constraints =
             make_aarch64_allocation_constraints(*graph);
-        auto allocation = allocate_registers(session, *graph, constraints);
+        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+            allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
+        const auto &[published, output] = allocation.value();
+        const EffectiveAssignments assignments(published.assignments(),
+                                               output.overlay);
 
         CodeCache cache;
-        auto emission =
-            emit_aarch64_from_cfg(*graph, allocation.value().locations(), cache,
-                                  no_side_exit_thunk());
+        auto emission = emit_aarch64_from_cfg(*output.graph, assignments, cache,
+                                              no_side_exit_thunk());
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 
@@ -3921,13 +3939,16 @@ subtract(5.0, 2.0)
         insert_aarch64_link_register_preservation(session, *graph);
         AllocationConstraints constraints =
             make_aarch64_allocation_constraints(*graph);
-        auto allocation = allocate_registers(session, *graph, constraints);
+        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+            allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
+        const auto &[published, output] = allocation.value();
+        const EffectiveAssignments assignments(published.assignments(),
+                                               output.overlay);
 
         CodeCache cache;
-        auto emission =
-            emit_aarch64_from_cfg(*graph, allocation.value().locations(), cache,
-                                  no_side_exit_thunk());
+        auto emission = emit_aarch64_from_cfg(*output.graph, assignments, cache,
+                                              no_side_exit_thunk());
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 
@@ -4084,13 +4105,16 @@ subtract(5.0, 2.0)
 
         insert_aarch64_link_register_preservation(session, *graph);
         auto constraints = make_aarch64_allocation_constraints(*graph);
-        auto allocation = allocate_registers(session, *graph, constraints);
+        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+            allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
+        const auto &[published, output] = allocation.value();
+        const EffectiveAssignments assignments(published.assignments(),
+                                               output.overlay);
 
         CodeCache cache(2 * CodeCache::DefaultSlabSize);
-        auto emission =
-            emit_aarch64_from_cfg(*graph, allocation.value().locations(), cache,
-                                  no_side_exit_thunk());
+        auto emission = emit_aarch64_from_cfg(*output.graph, assignments, cache,
+                                              no_side_exit_thunk());
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 
