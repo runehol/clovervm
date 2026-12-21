@@ -950,6 +950,18 @@ namespace cl::jit
         ASSERT_EQ(1u, set.transfers.size());
         EXPECT_EQ(BundleId(0), set.transfers[0].source);
         EXPECT_EQ(BundleId(1), set.transfers[0].destination);
+
+        auto layout = AllocationFrameLayout::create(
+            *graph, allocation.spill_slot_count());
+        ASSERT_TRUE(layout);
+        auto published =
+            publish_allocation(prepared, allocation, layout.value());
+        EXPECT_EQ(PhysicalLocation::reg(x0),
+                  published.assignments().result(parameter.id()));
+        EXPECT_EQ(PhysicalLocation::reg(x1),
+                  published.assignments().input(
+                      return_instruction,
+                      BareReturnInstruction::return_value_operand_index));
     }
 
     TEST(JitRegisterAllocator,
@@ -1093,6 +1105,18 @@ namespace cl::jit
         ASSERT_TRUE(location.is_stack());
         EXPECT_EQ(4, location.stack().frame_offset());
         EXPECT_TRUE(allocation.transfers().sets().empty());
+
+        auto layout = AllocationFrameLayout::create(
+            *graph, allocation.spill_slot_count());
+        ASSERT_TRUE(layout);
+        auto published =
+            publish_allocation(prepared, allocation, layout.value());
+        auto input = published.assignments().input(
+            owner, ResumeInInterpreterWithSideExitInstruction::
+                       side_exit_arguments_operand_index);
+        ASSERT_TRUE(input.is_stack());
+        EXPECT_EQ(StackLocationKind::IncomingParameter, input.stack().kind());
+        EXPECT_EQ(location, input);
     }
 
     TEST(JitRegisterAllocator, GroupsSamePointSplitTransfersInParallel)
@@ -1253,7 +1277,7 @@ namespace cl::jit
         const auto local =
             PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -1});
         const auto reg = PhysicalLocation::reg(v0);
-        auto schedule = [&] {
+        auto published = [&] {
             PreparedAllocationProblem problem({}, {}, {}, {}, {}, {}, {}, {});
             BundleTransferSchedule native;
             auto add = [&](TransferPoint point, uint32_t src, uint32_t dst) {
@@ -1272,7 +1296,7 @@ namespace cl::jit
                                            ProgramLocation::physical(local),
                                            ProgramLocation::physical(reg)}),
                 std::move(native), {}, 0);
-            return publish_transfers(problem, allocation, layout.value());
+            return publish_allocation(problem, allocation, layout.value());
         }();
 
         auto check = [](TransferSequence sequence, PhysicalLocation source,
@@ -1282,6 +1306,7 @@ namespace cl::jit
             EXPECT_EQ((Transfer{RegisterClass::SIMD, source, destination}),
                       sequence.front().front());
         };
+        const auto &schedule = published.transfers();
         auto start = schedule.entry(entry);
         check(schedule.before(branch.id()), local, reg);
         check(schedule.exit(entry), reg, local);
@@ -1296,6 +1321,48 @@ namespace cl::jit
         EXPECT_TRUE(schedule.entry(exit).empty());
         EXPECT_TRUE(schedule.before(ret.id()).empty());
         EXPECT_TRUE(schedule.exit(exit).empty());
+    }
+
+    TEST(JitAllocationPublication, RepeatedInputHasDistinctFixedRegisters)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        auto parameter = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto op = builder.emplace_instruction<AndSMIInstruction>(
+            entry, TaggedValueRef(parameter), TaggedValueRef(parameter));
+        builder.emplace_instruction<BareReturnInstruction>(entry,
+                                                           TaggedValueRef(op));
+        auto *graph = builder.finalize();
+
+        RegisterSet clobbers;
+        clobbers.insert(x0);
+        clobbers.insert(x1);
+        auto constraints = gpr_constraints(
+            default_gprs, {InstructionAllocationConstraints(
+                               parameter, {},
+                               ResultConstraint{AccessTiming::Late, fixed(x2)}),
+                           InstructionAllocationConstraints(
+                               op,
+                               {{0, AccessTiming::Early,
+                                 LocationRequirement::fixed_operand_copy(x0)},
+                                {1, AccessTiming::Early,
+                                 LocationRequirement::fixed_operand_copy(x1)}},
+                               std::nullopt, {}, clobbers)});
+        auto problem = prepare_register_allocation(*graph, constraints);
+        ASSERT_TRUE(problem);
+        auto allocation = assign_bundles(problem.value(), constraints);
+        ASSERT_TRUE(allocation);
+        auto layout = AllocationFrameLayout::create(
+            *graph, allocation.value().spill_slot_count());
+        ASSERT_TRUE(layout);
+        auto published = publish_allocation(problem.value(), allocation.value(),
+                                            layout.value());
+        const auto &assignments = published.assignments();
+        EXPECT_EQ(PhysicalLocation::reg(x2),
+                  assignments.result(parameter.id()));
+        EXPECT_EQ(PhysicalLocation::reg(x0), assignments.input(op, 0));
+        EXPECT_EQ(PhysicalLocation::reg(x1), assignments.input(op, 1));
     }
 
     TEST(JitAllocationPublication, FixedCopyWithoutRegularTransfers)
@@ -1318,16 +1385,31 @@ namespace cl::jit
                            trusted_call_constraints(call),
                            InstructionAllocationConstraints(
                                ret, {{0, AccessTiming::Early, fixed(x0)}})});
-        auto problem = prepare_register_allocation(*graph, constraints);
-        ASSERT_TRUE(problem);
-        auto allocation = assign_bundles(problem.value(), constraints);
-        ASSERT_TRUE(allocation);
-        auto layout = AllocationFrameLayout::create(
-            *graph, allocation.value().spill_slot_count());
-        ASSERT_TRUE(layout);
-        auto schedule = publish_transfers(problem.value(), allocation.value(),
-                                          layout.value());
-        auto phases = schedule.before(call.id());
+        std::optional<PublishedAllocation> published;
+        {
+            auto problem = prepare_register_allocation(*graph, constraints);
+            ASSERT_TRUE(problem);
+            auto allocation = assign_bundles(problem.value(), constraints);
+            ASSERT_TRUE(allocation);
+            auto layout = AllocationFrameLayout::create(
+                *graph, allocation.value().spill_slot_count());
+            ASSERT_TRUE(layout);
+            published.emplace(publish_allocation(
+                problem.value(), allocation.value(), layout.value()));
+        }
+        const auto &assignments = published->assignments();
+        EXPECT_EQ(0u, published->managed_frame_spill_extent());
+        EXPECT_EQ(PhysicalLocation::reg(x2),
+                  assignments.result(parameter.id()));
+        EXPECT_EQ(
+            PhysicalLocation::reg(x1),
+            assignments.input(
+                call, TrustedHandlerCallInstruction::arguments_operand_index));
+        EXPECT_EQ(PhysicalLocation::reg(x0), assignments.result(call.id()));
+        EXPECT_EQ(PhysicalLocation::reg(x0),
+                  assignments.input(
+                      ret, BareReturnInstruction::return_value_operand_index));
+        auto phases = published->transfers().before(call.id());
         ASSERT_EQ(1u, phases.size());
         ASSERT_EQ(1u, phases[0].size());
         EXPECT_EQ((Transfer{RegisterClass::GPR, PhysicalLocation::reg(x2),
@@ -1399,7 +1481,19 @@ namespace cl::jit
             *graph, allocation.spill_slot_count());
         ASSERT_TRUE(layout);
         EXPECT_EQ(1u, layout.value().managed_frame_spill_extent());
-        auto schedule = publish_transfers(prepared, allocation, layout.value());
+        auto published =
+            publish_allocation(prepared, allocation, layout.value());
+        EXPECT_EQ(1u, published.managed_frame_spill_extent());
+        const auto &assignments = published.assignments();
+        EXPECT_EQ(
+            PhysicalLocation::reg(x1),
+            assignments.input(
+                call, TrustedHandlerCallInstruction::arguments_operand_index));
+        EXPECT_EQ(PhysicalLocation::reg(x0),
+                  assignments.input(
+                      return_instruction,
+                      BareReturnInstruction::return_value_operand_index));
+        const auto &schedule = published.transfers();
         auto phases = schedule.before(call.id());
         ASSERT_EQ(2u, phases.size());
         ASSERT_EQ(1u, phases[0].size());
@@ -1764,6 +1858,21 @@ namespace cl::jit
         EXPECT_EQ(3u, prepared.clobbers()[0].range.start.value());
         EXPECT_EQ(4u, prepared.clobbers()[0].range.end.value());
         EXPECT_EQ(x2, prepared.clobbers()[0].reg);
+
+        auto allocation = assign_bundles(prepared, constraints);
+        ASSERT_TRUE(allocation);
+        auto layout = AllocationFrameLayout::create(
+            *graph, allocation.value().spill_slot_count());
+        ASSERT_TRUE(layout);
+        auto published =
+            publish_allocation(prepared, allocation.value(), layout.value());
+        const auto &assignments = published.assignments();
+        auto op = graph->storage()->instruction(result.instruction_id());
+        EXPECT_EQ(PhysicalLocation::reg(x1), assignments.temporary(op.id(), 0));
+        EXPECT_EQ(assignments.result(parameter.instruction_id()),
+                  assignments.input(op, 0));
+        EXPECT_EQ(assignments.result(parameter.instruction_id()),
+                  assignments.input(op, 1));
     }
 
     TEST(JitRegisterAllocator, GivesDeadDefinitionsMinimalRanges)

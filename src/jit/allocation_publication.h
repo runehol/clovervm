@@ -7,7 +7,9 @@
 #include <absl/container/flat_hash_map.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace cl::jit
@@ -36,6 +38,8 @@ namespace cl::jit
         uint32_t spill_slot_count_;
     };
 
+    class PublishedAllocation;
+
     // Keys borrow original CFG identities. Phase spans borrow immutable
     // transfer storage owned by the schedule, independent of the allocator.
     class ResolvedTransferSchedule
@@ -59,10 +63,10 @@ namespace cl::jit
         }
 
     private:
-        friend ResolvedTransferSchedule
-        publish_transfers(const PreparedAllocationProblem &,
-                          const RegisterAllocationResult &,
-                          const AllocationFrameLayout &);
+        friend PublishedAllocation
+        publish_allocation(const PreparedAllocationProblem &,
+                           const RegisterAllocationResult &,
+                           const AllocationFrameLayout &);
 
         TransferSequence lookup(TransferPoint point) const;
         using Phases = std::array<std::vector<Transfer>, 2>;
@@ -71,10 +75,89 @@ namespace cl::jit
 
     static_assert(TransferSchedule<ResolvedTransferSchedule>);
 
-    ResolvedTransferSchedule
-    publish_transfers(const PreparedAllocationProblem &problem,
-                      const RegisterAllocationResult &allocation,
-                      const AllocationFrameLayout &layout);
+    class OccurrenceAssignments
+    {
+    public:
+        // Only program-value inputs of original instructions have locations.
+        PhysicalLocation input(Instruction instruction,
+                               size_t operand_index) const
+        {
+            if(!input_overrides_.empty())
+            {
+                auto found =
+                    input_overrides_.find({instruction.id(), operand_index});
+                if(found != input_overrides_.end())
+                {
+                    return found->second;
+                }
+            }
+            return result(
+                InstructionId(instruction.operand_word(operand_index)));
+        }
+
+        PhysicalLocation result(InstructionId id) const
+        {
+            return defaults_.location_for(id);
+        }
+
+        PhysicalLocation temporary(InstructionId id, size_t index) const
+        {
+            return defaults_.location_for(id, index);
+        }
+
+    private:
+        friend PublishedAllocation
+        publish_allocation(const PreparedAllocationProblem &,
+                           const RegisterAllocationResult &,
+                           const AllocationFrameLayout &);
+
+        explicit OccurrenceAssignments(LocationAssignments defaults)
+            : defaults_(std::move(defaults))
+        {
+        }
+
+        LocationAssignments defaults_;
+        absl::flat_hash_map<std::pair<InstructionId, size_t>, PhysicalLocation>
+            input_overrides_;
+    };
+
+    class PublishedAllocation
+    {
+    public:
+        const ResolvedTransferSchedule &transfers() const { return transfers_; }
+        const OccurrenceAssignments &assignments() const
+        {
+            return assignments_;
+        }
+        uint32_t managed_frame_spill_extent() const
+        {
+            return managed_frame_spill_extent_;
+        }
+
+    private:
+        friend PublishedAllocation
+        publish_allocation(const PreparedAllocationProblem &,
+                           const RegisterAllocationResult &,
+                           const AllocationFrameLayout &);
+
+        PublishedAllocation(ResolvedTransferSchedule transfers,
+                            OccurrenceAssignments assignments,
+                            uint32_t spill_extent)
+            : transfers_(std::move(transfers)),
+              assignments_(std::move(assignments)),
+              managed_frame_spill_extent_(spill_extent)
+        {
+        }
+
+        ResolvedTransferSchedule transfers_;
+        OccurrenceAssignments assignments_;
+        uint32_t managed_frame_spill_extent_;
+    };
+
+    PublishedAllocation
+    publish_allocation(const PreparedAllocationProblem &problem,
+                       const RegisterAllocationResult &allocation,
+                       const AllocationFrameLayout &layout);
 }  // namespace cl::jit
 
 #endif  // CL_JIT_ALLOCATION_PUBLICATION_H

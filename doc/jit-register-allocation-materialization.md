@@ -981,10 +981,12 @@ public:
 };
 ```
 
-The published result owns the resolved schedule and any storage needed
-by occurrence lookup. Both views use the same register identities and
-frame layout. Bundle IDs, fragments and abstract spill slots stay private
-to allocation. Materialization borrows only the schedule and returns the
+The [published result](../src/jit/allocation_publication.h) owns the
+resolved schedule and the occurrence lookup tables. During
+[publication](../src/jit/allocation_publication.cpp), both views share one
+temporary index from occurrences to final bundles and one frame layout.
+Bundle IDs, fragments and abstract spill slots stay private to allocation.
+Materialization borrows only the schedule and returns the
 rebuilt CFG and [instruction ID overlay](#instruction-id-overlay). The
 backend combines the overlay with occurrence lookup for the
 [observer](#compilation-observer) and emitter.

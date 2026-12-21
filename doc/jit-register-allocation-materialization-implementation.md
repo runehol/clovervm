@@ -403,9 +403,16 @@ All 93 focused tests and `ninja -C build-debug all check` passed.
 
 ### 5.1c Publish occurrence assignments
 
-- [ ] Provide occurrence lookup for inputs, results and temporaries,
+- [x] Provide occurrence lookup for inputs, results and temporaries,
   including effective fixed operands. Exercise the default assignment
   and sparse input overrides across split ranges.
+
+[`publish_allocation`](../src/jit/allocation_publication.cpp) builds both
+views from one occurrence index and frame layout. The
+[tests](../tests/test_jit_register_allocator.cpp) cover repeated operands,
+spilled carriers, temporaries, stack fallback and lookup after allocator
+intermediates are destroyed. All 94 focused tests and
+`ninja -C build-debug all check` passed.
 
 ### 5.1d Verify allocation and exercise the new builder
 

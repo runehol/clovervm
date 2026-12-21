@@ -28,13 +28,24 @@ namespace cl::jit
 
         PhysicalLocation location_for(ProgramValueRef value) const
         {
-            return program_values_.at(value.instruction_id());
+            return location_for(value.instruction_id());
+        }
+
+        PhysicalLocation location_for(InstructionId id) const
+        {
+            return program_values_.at(id);
         }
 
         PhysicalLocation location_for(Instruction instruction,
                                       size_t temporary_index) const
         {
-            return temporaries_.at({instruction.id(), temporary_index});
+            return location_for(instruction.id(), temporary_index);
+        }
+
+        PhysicalLocation location_for(InstructionId id,
+                                      size_t temporary_index) const
+        {
+            return temporaries_.at({id, temporary_index});
         }
 
     private:
@@ -62,14 +73,24 @@ namespace cl::jit
     public:
         void assign(ProgramValueRef value, PhysicalLocation location)
         {
-            program_values_.insert_or_assign(value.instruction_id(), location);
+            assign(value.instruction_id(), location);
+        }
+
+        void assign(InstructionId id, PhysicalLocation location)
+        {
+            program_values_.insert_or_assign(id, location);
         }
 
         void assign(Instruction instruction, size_t temporary_index,
                     PhysicalLocation location)
         {
-            temporaries_.insert_or_assign({instruction.id(), temporary_index},
-                                          location);
+            assign(instruction.id(), temporary_index, location);
+        }
+
+        void assign(InstructionId id, size_t temporary_index,
+                    PhysicalLocation location)
+        {
+            temporaries_.insert_or_assign({id, temporary_index}, location);
         }
 
         LocationAssignments finalize() &&
