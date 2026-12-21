@@ -360,13 +360,18 @@ all 18 tests. `ninja -C build-debug all check` passed.
 
 ### 4.2b Bounded Hypothesis campaigns
 
-- [ ] Generate valid fixtures with independently varied phase counts,
+- [x] Generate valid fixtures with independently varied phase counts,
   shared slot classes within each uninterrupted sequence, and targeted
   cycles, fan-out and cancellation. Include loops and equal targets.
-- [ ] Run the [directed cases](jit-register-allocation-materialization.md#differential-cases)
+- [x] Run the [directed cases](jit-register-allocation-materialization.md#differential-cases)
   and bounded Hypothesis campaigns. Record commands, seeds and case counts.
   Retain failing inputs and both outputs for replay. Resolve discrepancies
   before connecting the production allocator.
+
+The [recorded campaigns](../proofs/jit/materializer-differential-format.md#recorded-campaign-results)
+matched on all 100 smoke comparisons and 1,000 main comparisons across
+four seeds. All 24 host Python tests and `ninja -C build-debug all check`
+passed. These comparisons exercise fixture schedules before VM integration.
 
 ## Stage 5. VM integration
 

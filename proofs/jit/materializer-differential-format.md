@@ -67,6 +67,66 @@ exact input, both runners' stdout and stderr, and `run.json` with statuses
 and replay commands pointing at the saved input. Mismatches include
 `difference.diff`. A supplied reference is saved as `expected.json`.
 
+## Bounded Hypothesis campaigns
+
+Use host CPython 3.11 or newer in an isolated environment. The commands
+below run the directed cases, comparator and generator tests, then a
+100-example smoke campaign and four 250-example campaigns.
+
+```sh
+python3 -m venv build-materializer-python
+python=build-materializer-python/bin/python
+"$python" -m pip install -r tests/materializer_differential/requirements.txt
+"$python" -m unittest discover -s tests/materializer_differential
+"$python" tests/materializer_differential/campaign.py --examples 100 --seed 4200
+for seed in 4201 4202 4203 4204; do
+  "$python" tests/materializer_differential/campaign.py --examples 250 --seed "$seed" || break
+done
+```
+
+The [generator](../../tests/materializer_differential/strategies.py) chooses
+all block IDs before drawing targets, allowing loops, equal targets and
+unreachable blocks. Each class gets four program registers and two distinct
+scratch registers. Up to six slots have distinct signed frame offsets.
+Slot classes bind on first use within each uninterrupted sequence. An arm
+inherits the exit bindings and can independently assign any remaining slots.
+
+The default limits are five blocks, four body instructions per block,
+three phases per transfer point and six assignments per phase. Adjust them
+with `--max-blocks`, `--max-body`, `--max-phases` and `--max-assignments`.
+Arbitrary sequences vary the phase count independently at each point.
+Targeted cases exercise cycles, blocked loads, fan-out and swaps cancelled
+across an exit and one arm.
+
+The [campaign](../../tests/materializer_differential/campaign.py) uses
+Hypothesis reuse and generation phases with shrinking disabled. The
+per-runner timeout still applies. Explicit seeds disable the example
+database. For replay use the recorded versions, bounds, seed and generator
+revision, or pass the preserved input directly to the comparator. Failures
+add the campaign settings, comparison count and coverage so far to `run.json`.
+
+Coverage counts successful comparisons with each observed feature. Each
+fixture contributes at most once per column. Columns overlap. Cycle saves
+write a `saved` register, helpers are emitted blocks with symbolic arm IDs,
+stack copies are loads or stores, and both classes means the graph contains
+both GPR and SIMD copies. Cancellation counts only a single nonidentity swap
+at exit repeated on an arm without an emitted helper.
+
+### Recorded campaign results
+
+CPython 3.15.2 and Hypothesis 6.170.15 ran the commands above with default
+bounds. All comparisons matched. The total excludes the smoke seed and
+counts comparison calls, which can include repeated inputs.
+
+| Seed | Comparisons | Cycle save | Helper | Stack copy | Cancelled swap | Both classes |
+|---|---:|---:|---:|---:|---:|---:|
+| 4200 (smoke) | 100 | 58 | 53 | 61 | 27 | 63 |
+| 4201 | 250 | 189 | 135 | 164 | 72 | 189 |
+| 4202 | 250 | 172 | 139 | 136 | 86 | 159 |
+| 4203 | 250 | 164 | 113 | 158 | 80 | 170 |
+| 4204 | 250 | 149 | 125 | 131 | 103 | 152 |
+| 4201–4204 | 1000 | 674 | 512 | 589 | 341 | 670 |
+
 ## Input
 
 Both arms of block 0 reach block 1. Only the true arm swaps registers.

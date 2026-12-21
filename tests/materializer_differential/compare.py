@@ -167,7 +167,7 @@ def preserve_failure(directory, data, runs, expected, timeout, outcome, differen
 
 
 def assert_equivalent(fixture, *, cpp=CPP, lean=LEAN, expected=None, timeout=15, failure_dir=FAILURES):
-    """Run both executables on one file. Accept a generated fixture or exact file bytes."""
+    """Compare a generated fixture or exact input bytes and return the agreed graph."""
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("timeout must be finite and positive")
     data = fixture if isinstance(fixture, bytes) else json.dumps(fixture, allow_nan=False).encode()
@@ -176,8 +176,8 @@ def assert_equivalent(fixture, *, cpp=CPP, lean=LEAN, expected=None, timeout=15,
         path.write_bytes(data)
         cpp_run = run_runner(cpp, path, timeout)
         lean_run = run_runner(lean, path, timeout)
-    compare_results(data, cpp=cpp_run, lean=lean_run, expected=expected,
-                    timeout=timeout, failure_dir=failure_dir)
+    return compare_results(data, cpp=cpp_run, lean=lean_run, expected=expected,
+                           timeout=timeout, failure_dir=failure_dir)
 
 
 def compare_results(data, *, cpp, lean, expected=None, timeout=15, failure_dir=FAILURES):
@@ -185,10 +185,12 @@ def compare_results(data, *, cpp, lean, expected=None, timeout=15, failure_dir=F
     reference = canonical(expected) if expected is not None else None
     runs = {"cpp": cpp, "lean": lean}
     graphs = {}
+    parsed = {}
     for name, run in runs.items():
         if run.status == "success":
             try:
-                graphs[name] = canonical(json.loads(run.stdout, object_pairs_hook=_object))
+                parsed[name] = json.loads(run.stdout, object_pairs_hook=_object)
+                graphs[name] = canonical(parsed[name])
             except (ValueError, RecursionError) as exc:
                 runs[name] = replace(run, status="invalid_output", error=str(exc))
     failures = [f"{name}: {run.status}" for name, run in runs.items() if run.status != "success"]
@@ -211,6 +213,7 @@ def compare_results(data, *, cpp, lean, expected=None, timeout=15, failure_dir=F
     if mismatches:
         artifact = preserve_failure(failure_dir, data, runs, reference, timeout, "mismatch", differences)
         raise GraphMismatch("different graphs: " + ", ".join(mismatches), artifact)
+    return parsed["lean"]
 
 
 def main(argv=None):
