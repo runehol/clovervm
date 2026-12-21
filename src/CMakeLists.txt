@@ -223,6 +223,7 @@ add_library(libclovervm_objects OBJECT
     jit/dead_code_elimination.cpp
     jit/dead_code_elimination.h
     jit/deduplicating_queue.h
+    jit/emission_assignments.h
     jit/equivalent_block_parameters.cpp
     jit/equivalent_block_parameters.h
     jit/f64_box_simplification.cpp

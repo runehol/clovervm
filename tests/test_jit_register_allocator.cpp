@@ -5,6 +5,7 @@
 #include "jit/aarch64_backend.h"
 #include "jit/allocation_publication.h"
 #include "jit/compilation_session.h"
+#include "jit/emission_assignments.h"
 #include "jit/graph_builder.h"
 #include "jit/side_exit_lowering.h"
 #include "jit/transfer_composition.h"
@@ -1706,6 +1707,74 @@ namespace cl::jit
         EXPECT_EQ(use.id(), blocks[1]->instruction_ids().front());
     }
 
+    TEST(JitAllocationIntegration, LegacyAssignmentsFollowOperandDefinitions)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto *entry = builder.emplace_block();
+        auto left = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto right = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto op = builder.emplace_instruction<AndSMIInstruction>(
+            entry, TaggedValueRef(left), TaggedValueRef(right));
+        builder.emplace_instruction<BareReturnInstruction>(entry,
+                                                           TaggedValueRef(op));
+        builder.finalize();
+
+        LocationAssignmentsBuilder locations;
+        locations.assign(left.id(), PhysicalLocation::reg(x0));
+        locations.assign(right.id(), PhysicalLocation::reg(x1));
+        locations.assign(op.id(), PhysicalLocation::reg(x2));
+        locations.assign(op.id(), 0, PhysicalLocation::reg(x1));
+        auto table = std::move(locations).finalize();
+        LegacyAssignments assignments(table);
+        EXPECT_EQ(table.location_for(left.id()), assignments.input(op, 0));
+        EXPECT_EQ(table.location_for(right.id()), assignments.input(op, 1));
+        EXPECT_EQ(table.location_for(op.id()), assignments.result(op.id()));
+        EXPECT_EQ(table.location_for(op.id(), 0),
+                  assignments.temporary(op.id(), 0));
+    }
+
+    TEST(JitAllocationIntegration,
+         RebuiltBranchUsesOriginalOverrideAndTemporary)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto *entry = builder.emplace_block();
+        auto *target = builder.emplace_block();
+        auto condition = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto *yes = builder.make_block_edge(entry, target);
+        auto *no = builder.make_block_edge(entry, target);
+        auto branch = builder.emplace_instruction<ConditionalBranchInstruction>(
+            entry, TaggedValueRef(condition), yes, no);
+        auto value = emplace_constant(builder, target, Value::from_smi(1));
+        builder.emplace_instruction<BareReturnInstruction>(target, value);
+        auto *graph = builder.finalize();
+
+        constexpr auto index =
+            ConditionalBranchInstruction::condition_operand_index;
+        auto constraints = gpr_constraints(
+            default_gprs,
+            {fixed_result(condition, x0),
+             InstructionAllocationConstraints(
+                 branch, {{index, AccessTiming::Early, fixed(x1)}},
+                 std::nullopt, {TemporaryConstraint(fixed(x2))})});
+        auto result = allocate_and_materialize(session, *graph, constraints);
+        ASSERT_TRUE(result);
+        const auto &[published, output] = result.value();
+        auto *block = output.graph->normal_entry_block();
+        auto rebuilt =
+            block->instruction_at(block->instruction_ids().size() - 1);
+        ASSERT_EQ(InstructionKind::ConditionalBranch, rebuilt.kind());
+        ASSERT_NE(branch.id(), rebuilt.id());
+        EffectiveAssignments assignments(published.assignments(),
+                                         output.overlay);
+        EXPECT_EQ(PhysicalLocation::reg(x0),
+                  assignments.result(condition.id()));
+        EXPECT_EQ(PhysicalLocation::reg(x1), assignments.input(rebuilt, index));
+        EXPECT_EQ(PhysicalLocation::reg(x2),
+                  assignments.temporary(rebuilt.id(), 0));
+    }
+
     TEST(JitAllocationIntegration, OnlyOneArmNeedsACopyToSharedTarget)
     {
         CompilationSession session{test::compiler_thread()};
@@ -1742,6 +1811,12 @@ namespace cl::jit
         EXPECT_NE(branch.id(), rebuilt.id());
         EXPECT_EQ(branch.id(), output.overlay.original_id(rebuilt.id()));
         EXPECT_EQ(a.id(), rebuilt.condition().instruction_id());
+        EffectiveAssignments assignments(published.assignments(),
+                                         output.overlay);
+        EXPECT_EQ(PhysicalLocation::reg(x0),
+                  assignments.input(
+                      rebuilt,
+                      ConditionalBranchInstruction::condition_operand_index));
         EXPECT_EQ(blocks[1], rebuilt.true_edge()->target());
         EXPECT_EQ(blocks[2], rebuilt.false_edge()->target());
         ASSERT_EQ(2u, blocks[2]->instruction_ids().size());
@@ -1805,7 +1880,8 @@ namespace cl::jit
         auto result = allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(result);
         const auto &[published, output] = result.value();
-        const auto &assignments = published.assignments();
+        EffectiveAssignments assignments(published.assignments(),
+                                         output.overlay);
         ASSERT_EQ(PhysicalLocation::reg(x0),
                   assignments.result(parameter.id()));
         ASSERT_EQ(PhysicalLocation::reg(x1), assignments.result(guard.id()));
@@ -1857,7 +1933,8 @@ namespace cl::jit
                                             layout.value());
         verify_published_allocation(*graph, problem.value(), allocation.value(),
                                     constraints, published);
-        const auto &assignments = published.assignments();
+        InstructionIdOverlay overlay;
+        EffectiveAssignments assignments(published.assignments(), overlay);
         EXPECT_EQ(PhysicalLocation::reg(x2),
                   assignments.result(parameter.id()));
         EXPECT_EQ(PhysicalLocation::reg(x0), assignments.input(op, 0));

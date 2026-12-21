@@ -84,16 +84,7 @@ namespace cl::jit
         PhysicalLocation input(Instruction instruction,
                                size_t operand_index) const
         {
-            if(!input_overrides_.empty())
-            {
-                auto found =
-                    input_overrides_.find({instruction.id(), operand_index});
-                if(found != input_overrides_.end())
-                {
-                    return found->second;
-                }
-            }
-            return default_input(instruction, operand_index);
+            return input_at(instruction.id(), instruction, operand_index);
         }
 
         PhysicalLocation result(InstructionId id) const
@@ -107,6 +98,7 @@ namespace cl::jit
         }
 
     private:
+        friend class EffectiveAssignments;
         friend PublishedAllocation
         publish_allocation(const PreparedAllocationProblem &,
                            const RegisterAllocationResult &,
@@ -115,6 +107,22 @@ namespace cl::jit
         explicit OccurrenceAssignments(LocationAssignments defaults)
             : defaults_(std::move(defaults))
         {
+        }
+
+        PhysicalLocation input_at(InstructionId original_id,
+                                  Instruction instruction,
+                                  size_t operand_index) const
+        {
+            if(!input_overrides_.empty())
+            {
+                auto found =
+                    input_overrides_.find({original_id, operand_index});
+                if(found != input_overrides_.end())
+                {
+                    return found->second;
+                }
+            }
+            return default_input(instruction, operand_index);
         }
 
         // Use the operand's named definition. A forwarding definition can

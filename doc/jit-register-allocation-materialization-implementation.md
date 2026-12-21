@@ -541,13 +541,19 @@ focused tests and `ninja -C build-debug all check` passed.
 
 ### 5.2b Share the assignment lookup interface
 
-- [ ] Give both adapters `input(instruction, operand_index)`, `result(id)`
+- [x] Give both adapters `input(instruction, operand_index)`, `result(id)`
   and `temporary(id, index)`. Borrow the backing assignments. Use the
   [overlay](jit-register-allocation-materialization.md#instruction-id-overlay)
   to translate rebuilt branch IDs before looking up overrides.
-- [ ] Check a rebuilt branch with a sparse override, a fallback to the
+- [x] Check a rebuilt branch with a sparse override, a fallback to the
   named definition, two uses of one value in different locations, results
   and temporaries. Check legacy lookups against `LocationAssignments`.
+
+For input lookup, [`EffectiveAssignments`](../src/jit/emission_assignments.h)
+consults the overlay only for conditional branches. The
+[rebuilt branch test](../tests/test_jit_register_allocator.cpp) distinguishes
+the definition in `x0`, condition in `x1` and temporary in `x2`. All 75
+focused tests and `ninja -C build-debug all check` passed.
 
 ### 5.2c Emit explicit copies
 
