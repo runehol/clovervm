@@ -45,6 +45,8 @@ namespace cl::jit
     class ResolvedTransferSchedule
     {
     public:
+        size_t point_count() const { return points_.size(); }
+
         TransferSequence entry(const Block *block) const
         {
             return lookup(TransferPoint::block_entry(block));
@@ -91,8 +93,7 @@ namespace cl::jit
                     return found->second;
                 }
             }
-            return result(
-                InstructionId(instruction.operand_word(operand_index)));
+            return default_input(instruction, operand_index);
         }
 
         PhysicalLocation result(InstructionId id) const
@@ -114,6 +115,15 @@ namespace cl::jit
         explicit OccurrenceAssignments(LocationAssignments defaults)
             : defaults_(std::move(defaults))
         {
+        }
+
+        // Use the operand's named definition. A forwarding definition can
+        // share a live range with its source but occupy a different register.
+        PhysicalLocation default_input(Instruction instruction,
+                                       size_t operand_index) const
+        {
+            return result(
+                InstructionId(instruction.operand_word(operand_index)));
         }
 
         LocationAssignments defaults_;
@@ -158,6 +168,14 @@ namespace cl::jit
     publish_allocation(const PreparedAllocationProblem &problem,
                        const RegisterAllocationResult &allocation,
                        const AllocationFrameLayout &layout);
+
+    // Check a publication against a verified native allocation and its original
+    // CFG.
+    void verify_published_allocation(const ControlFlowGraph &graph,
+                                     const PreparedAllocationProblem &problem,
+                                     const RegisterAllocationResult &allocation,
+                                     const AllocationConstraints &constraints,
+                                     const PublishedAllocation &published);
 }  // namespace cl::jit
 
 #endif  // CL_JIT_ALLOCATION_PUBLICATION_H

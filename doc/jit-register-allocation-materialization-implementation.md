@@ -414,12 +414,29 @@ spilled carriers, temporaries, stack fallback and lookup after allocator
 intermediates are destroyed. All 94 focused tests and
 `ninja -C build-debug all check` passed.
 
-### 5.1d Verify allocation and exercise the new builder
+### 5.1d.1 Verify publication independently
 
-- [ ] Extend the [allocator verifier](jit-register-allocation-materialization.md#allocator-verification).
-  Check native request coverage, aliases, reserved registers and slot class
-  consistency across entire sequences. Exercise real allocations through
-  the new builder, including spills at calls and duplicate edge arguments.
+- [x] Extend the [allocator verifier](jit-register-allocation-materialization.md#allocator-verification).
+  Derive expected locations from final fragments and frame metadata independently
+  of publication. Check every occurrence lookup and all regular and fixed
+  transfers at their owning CFG points. Reject missing and orphaned transfers.
+
+The [publication tests](../tests/test_jit_register_allocator.cpp) caught
+a missing override when a guard forwarded a value between two splits.
+Publication now compares against the operand's named definition. All 96
+focused tests and `ninja -C build-debug all check` passed.
+
+### 5.1d.2 Verify materializer preconditions
+
+- [ ] Check destination uniqueness after alias resolution, register classes
+  and scratch exclusion. Check slot classes across uninterrupted sequences,
+  including exit combined with each arm separately.
+
+### 5.1d.3 Exercise the new builder with real allocations
+
+- [ ] Feed verified publications to the new CFG builder. Inspect spills at
+  calls, duplicate edge arguments, conditional helpers and empty schedules.
+  Keep normal compilation on the legacy path.
 
 ### 5.2 Emission and observation
 

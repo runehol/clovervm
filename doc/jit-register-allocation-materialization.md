@@ -1086,8 +1086,11 @@ public:
 ```
 
 During publication, compare each input occurrence's effective location
-with its definition's assigned location. Use the required destination
-register for a fixed operand copy. Store an override keyed by
+with the result location of the definition named by the operand. A guard
+can forward the same live range while defining a new result in a different
+register after a split. Using the live range's origin here would disagree
+with the fallback lookup. Use the required destination register for a
+fixed operand copy. Store an override keyed by
 `(original_instruction_id, operand_index)` only when the locations differ.
 This handles splits and two uses of the same definition in different
 registers at one instruction. Edge arguments belong to the transfer
@@ -1121,7 +1124,12 @@ the Lean proof.
 
 Extend the [allocator verifier](../src/jit/allocation_verifier.cpp) to
 check the same published views consumed by materialization and emission.
-Retain the internal bundle and fragment checks.
+Retain the internal bundle and fragment checks. Verify publication
+independently by walking from each final fragment to the occurrences it
+covers. Derive spill offsets from the original CFG's frame metadata and
+fixed input locations from the instruction constraints. Compare the
+published queries at every legal CFG point and account for every stored
+point, including those the builder would never query.
 
 - Account for every native transfer and fixed operand constraint at its
   owning point. Reject orphaned entries, including transfers before

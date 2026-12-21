@@ -188,23 +188,25 @@ namespace cl::jit
             {
                 continue;
             }
-            const auto &origin =
-                problem.live_ranges()[use.live_range.value()].origin;
-            auto definition = assignments.result(origin.instruction_id());
+            const auto &range = problem.live_ranges()[use.live_range.value()];
+            auto instruction = range.block->storage()->instruction(
+                use.anchor.instruction_id());
+            auto fallback =
+                assignments.default_input(instruction, use.anchor.index());
             auto key =
                 std::pair{use.anchor.instruction_id(), use.anchor.index()};
             auto &overrides = assignments.input_overrides_;
             auto fixed = overrides.find(key);
             if(fixed != overrides.end())
             {
-                if(fixed->second == definition)
+                if(fixed->second == fallback)
                 {
                     overrides.erase(fixed);
                 }
                 continue;
             }
             auto location = resolve(bundles[i]);
-            if(location != definition)
+            if(location != fallback)
             {
                 overrides.emplace(key, location);
             }

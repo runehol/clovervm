@@ -956,6 +956,8 @@ namespace cl::jit
         ASSERT_TRUE(layout);
         auto published =
             publish_allocation(prepared, allocation, layout.value());
+        verify_published_allocation(*graph, prepared, allocation, constraints,
+                                    published);
         EXPECT_EQ(PhysicalLocation::reg(x0),
                   published.assignments().result(parameter.id()));
         EXPECT_EQ(PhysicalLocation::reg(x1),
@@ -1111,6 +1113,8 @@ namespace cl::jit
         ASSERT_TRUE(layout);
         auto published =
             publish_allocation(prepared, allocation, layout.value());
+        verify_published_allocation(*graph, prepared, allocation, constraints,
+                                    published);
         auto input = published.assignments().input(
             owner, ResumeInInterpreterWithSideExitInstruction::
                        side_exit_arguments_operand_index);
@@ -1296,7 +1300,11 @@ namespace cl::jit
                                            ProgramLocation::physical(local),
                                            ProgramLocation::physical(reg)}),
                 std::move(native), {}, 0);
-            return publish_allocation(problem, allocation, layout.value());
+            auto result =
+                publish_allocation(problem, allocation, layout.value());
+            verify_published_allocation(*graph, problem, allocation,
+                                        gpr_constraints(default_gprs), result);
+            return result;
         }();
 
         auto check = [](TransferSequence sequence, PhysicalLocation source,
@@ -1321,6 +1329,115 @@ namespace cl::jit
         EXPECT_TRUE(schedule.entry(exit).empty());
         EXPECT_TRUE(schedule.before(ret.id()).empty());
         EXPECT_TRUE(schedule.exit(exit).empty());
+    }
+
+    TEST(JitAllocationPublication, RejectsOrphanedAndChangedTransfers)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        auto parameter = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto ret = builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(parameter));
+        auto *graph = builder.finalize();
+        auto constraints = gpr_constraints(default_gprs);
+        auto layout = AllocationFrameLayout::create(*graph, 0);
+        ASSERT_TRUE(layout);
+        PreparedAllocationProblem problem({}, {}, {}, {}, {}, {}, {}, {});
+        auto native = [](std::optional<TransferPoint> point,
+                         StackLocationKind kind =
+                             StackLocationKind::IncomingParameter) {
+            BundleTransferSchedule transfers;
+            if(point)
+            {
+                transfers.add(*point, TransferPhase::Regular,
+                              {BundleId(0), BundleId(1)});
+            }
+            return RegisterAllocationResult(
+                std::vector<LiveBundle>(
+                    2, LiveBundle{RegisterClass::GPR, {}, {}, 0, 0}),
+                BundleLocationAssignments(
+                    {ProgramLocation::physical(
+                         PhysicalLocation::stack({kind, 4})),
+                     ProgramLocation::physical(PhysicalLocation::reg(x0))}),
+                std::move(transfers), {}, 0);
+        };
+        auto verify = [&](const RegisterAllocationResult &expected,
+                          const RegisterAllocationResult &actual) {
+            auto published =
+                publish_allocation(problem, actual, layout.value());
+            verify_published_allocation(*graph, problem, expected, constraints,
+                                        published);
+        };
+        auto point = TransferPoint::before_instruction(ret);
+        auto regular = native(point);
+        auto empty = native(std::nullopt);
+        verify(regular, regular);
+        EXPECT_DEATH(verify(regular, empty),
+                     "incorrect published JIT transfer phase");
+        EXPECT_DEATH(verify(empty, regular),
+                     "unexpected published JIT transfer phase");
+        // The same offset aliases for transfer composition, but changing
+        // the stack kind is still a publication error.
+        auto wrong_kind =
+            native(point, StackLocationKind::OutgoingCallArgument);
+        EXPECT_DEATH(verify(regular, wrong_kind),
+                     "incorrect published JIT transfer phase");
+        auto terminal_exit = native(TransferPoint::block_exit(entry));
+        EXPECT_DEATH(verify(terminal_exit, terminal_exit),
+                     "orphaned JIT transfer point");
+        auto missing =
+            native(TransferPoint::before_instruction(InstructionId(9999)));
+        EXPECT_DEATH(verify(empty, missing), "orphaned JIT transfer point");
+        EXPECT_DEATH(verify(missing, empty), "orphaned JIT transfer point");
+    }
+
+    TEST(JitAllocationPublication, ForwardedDefinitionAcrossTwoSplits)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        auto parameter = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto captured = builder.make_instruction<ParameterInstruction>();
+        std::array<ProgramValueRef, 1> values = {ProgramValueRef(captured)};
+        auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
+            values, BytecodePCOffset{9});
+        std::array<InstructionId, 1> params = {captured.id()};
+        std::array<InstructionId, 1> body = {exit.id()};
+        auto region = builder.make_side_exit_region(params, body)->id();
+        std::array<ProgramValueRef, 1> arguments = {ProgramValueRef(parameter)};
+        auto guard =
+            builder.emplace_instruction<InlineTagGuardWithSideExitInstruction>(
+                entry, TaggedValueRef(parameter), arguments,
+                TaggedValueClass::smi(), region);
+        auto ret = builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(guard));
+        auto *graph = builder.finalize();
+
+        auto constraints = gpr_constraints(
+            default_gprs, {InstructionAllocationConstraints(
+                               parameter, {},
+                               ResultConstraint{AccessTiming::Late, fixed(x0)}),
+                           InstructionAllocationConstraints(
+                               guard, {{0, AccessTiming::Early, fixed(x1)}}),
+                           InstructionAllocationConstraints(
+                               ret, {{0, AccessTiming::Early, fixed(x0)}})});
+        auto problem = prepare_register_allocation(*graph, constraints);
+        ASSERT_TRUE(problem);
+        auto allocation = assign_bundles(problem.value(), constraints);
+        ASSERT_TRUE(allocation);
+        auto layout = AllocationFrameLayout::create(
+            *graph, allocation.value().spill_slot_count());
+        ASSERT_TRUE(layout);
+        auto published = publish_allocation(problem.value(), allocation.value(),
+                                            layout.value());
+        const auto &assignments = published.assignments();
+        ASSERT_EQ(PhysicalLocation::reg(x0),
+                  assignments.result(parameter.id()));
+        ASSERT_EQ(PhysicalLocation::reg(x1), assignments.result(guard.id()));
+        EXPECT_EQ(PhysicalLocation::reg(x0), assignments.input(ret, 0));
+        verify_published_allocation(*graph, problem.value(), allocation.value(),
+                                    constraints, published);
     }
 
     TEST(JitAllocationPublication, RepeatedInputHasDistinctFixedRegisters)
@@ -1358,11 +1475,30 @@ namespace cl::jit
         ASSERT_TRUE(layout);
         auto published = publish_allocation(problem.value(), allocation.value(),
                                             layout.value());
+        verify_published_allocation(*graph, problem.value(), allocation.value(),
+                                    constraints, published);
         const auto &assignments = published.assignments();
         EXPECT_EQ(PhysicalLocation::reg(x2),
                   assignments.result(parameter.id()));
         EXPECT_EQ(PhysicalLocation::reg(x0), assignments.input(op, 0));
         EXPECT_EQ(PhysicalLocation::reg(x1), assignments.input(op, 1));
+
+        // Swapping the two fixed copies leaves both covering bundles intact.
+        auto swapped = gpr_constraints(
+            default_gprs, {InstructionAllocationConstraints(
+                               parameter, {},
+                               ResultConstraint{AccessTiming::Late, fixed(x2)}),
+                           InstructionAllocationConstraints(
+                               op,
+                               {{0, AccessTiming::Early,
+                                 LocationRequirement::fixed_operand_copy(x1)},
+                                {1, AccessTiming::Early,
+                                 LocationRequirement::fixed_operand_copy(x0)}},
+                               std::nullopt, {}, clobbers)});
+        EXPECT_DEATH(verify_published_allocation(*graph, problem.value(),
+                                                 allocation.value(), swapped,
+                                                 published),
+                     "incorrect published JIT input location");
     }
 
     TEST(JitAllocationPublication, FixedCopyWithoutRegularTransfers)
@@ -1396,6 +1532,9 @@ namespace cl::jit
             ASSERT_TRUE(layout);
             published.emplace(publish_allocation(
                 problem.value(), allocation.value(), layout.value()));
+            verify_published_allocation(*graph, problem.value(),
+                                        allocation.value(), constraints,
+                                        *published);
         }
         const auto &assignments = published->assignments();
         EXPECT_EQ(0u, published->managed_frame_spill_extent());
@@ -1483,6 +1622,8 @@ namespace cl::jit
         EXPECT_EQ(1u, layout.value().managed_frame_spill_extent());
         auto published =
             publish_allocation(prepared, allocation, layout.value());
+        verify_published_allocation(*graph, prepared, allocation, constraints,
+                                    published);
         EXPECT_EQ(1u, published.managed_frame_spill_extent());
         const auto &assignments = published.assignments();
         EXPECT_EQ(
@@ -1866,6 +2007,8 @@ namespace cl::jit
         ASSERT_TRUE(layout);
         auto published =
             publish_allocation(prepared, allocation.value(), layout.value());
+        verify_published_allocation(*graph, prepared, allocation.value(),
+                                    constraints, published);
         const auto &assignments = published.assignments();
         auto op = graph->storage()->instruction(result.instruction_id());
         EXPECT_EQ(PhysicalLocation::reg(x1), assignments.temporary(op.id(), 0));
