@@ -207,8 +207,7 @@ namespace cl::jit
                     bundles.push_back({transfer.register_class, {}, {}, 0, 0});
                     locations.push_back(ProgramLocation::physical(location));
                 }
-                native.add(point, TransferPhase::Regular,
-                           {source, BundleId(bundles.size() - 1)});
+                native.add(point, {source, BundleId(bundles.size() - 1)});
             }
             PreparedAllocationProblem problem({}, {}, {}, {}, {}, {}, {}, {});
             RegisterAllocationResult allocation(
@@ -1449,8 +1448,7 @@ namespace cl::jit
             PreparedAllocationProblem problem({}, {}, {}, {}, {}, {}, {}, {});
             BundleTransferSchedule native;
             auto add = [&](TransferPoint point, uint32_t src, uint32_t dst) {
-                native.add(point, TransferPhase::Regular,
-                           {BundleId(src), BundleId(dst)});
+                native.add(point, {BundleId(src), BundleId(dst)});
             };
             add(TransferPoint::block_entry(entry), 0, 1);
             add(TransferPoint::before_instruction(branch), 1, 2);
@@ -1614,8 +1612,7 @@ namespace cl::jit
             BundleTransferSchedule transfers;
             if(point)
             {
-                transfers.add(*point, TransferPhase::Regular,
-                              {BundleId(0), BundleId(1)});
+                transfers.add(*point, {BundleId(0), BundleId(1)});
             }
             return RegisterAllocationResult(
                 std::vector<LiveBundle>(

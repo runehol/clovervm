@@ -1038,13 +1038,17 @@ This preserves the existing liveness, splitting and assignment algorithms.
   and fixed stack locations unchanged. Resolve each `SpillSlotId` using
   the [shared frame layout](#shared-frame-layout). Carry the register
   class even for stack-to-stack transfers.
-- Extend `TransferPhase` with `FixedOperandCopy` after `Regular`. For each
-  fixed operand constraint, use the occurrence anchor to find the owning
-  instruction and the final covering bundle to find its location after
-  the regular phase. Publish a copy from there to the required register.
-  The emitter's lookup for that operand returns the required register.
-- Present both phases through `before(id)` in execution order. The
-  materializer needs neither bundle IDs nor a separate fixup vector.
+- Group native bundle transfers by `TransferPoint` alone. Publication
+  resolves each set into the point's `regular` group. Fixed operand
+  fixups remain separate until publication because their destinations
+  are required registers and need no destination bundle.
+- For each fixup, use the occurrence anchor to find the owning instruction
+  and the final covering bundle to find its location after the regular
+  phase. Append a copy from there to the required register in
+  `fixed_operand_copies`. The emitter's lookup returns that register.
+- Return the nonempty groups through `before(id)` in execution order,
+  regular first. The materializer consumes the same `TransferSequence`
+  as at every other point.
 
 A call can require its first input in `x1` while the allocator spills
 that argument from `x2`. The fixed copy must read the newly stored value.

@@ -4,18 +4,18 @@
 
 namespace cl::jit
 {
-    void BundleTransferSchedule::add(TransferPoint point, TransferPhase phase,
+    void BundleTransferSchedule::add(TransferPoint point,
                                      BundleTransfer transfer)
     {
         for(BundleTransferSet &set: sets_)
         {
-            if(set.point == point && set.phase == phase)
+            if(set.point == point)
             {
                 set.transfers.push_back(transfer);
                 return;
             }
         }
-        sets_.push_back({point, phase, {transfer}});
+        sets_.push_back({point, {transfer}});
     }
 
     LivenessRange minimum_liveness_coverage(LivenessPosition instruction_early,

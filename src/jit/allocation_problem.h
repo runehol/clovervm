@@ -317,12 +317,6 @@ namespace cl::jit
         const void *owner_;
     };
 
-    enum class TransferPhase : uint8_t
-    {
-        Regular,
-        FixedOperandCopy,
-    };
-
     struct BundleTransfer
     {
         BundleId source;
@@ -332,15 +326,13 @@ namespace cl::jit
     struct BundleTransferSet
     {
         TransferPoint point;
-        TransferPhase phase;
         std::vector<BundleTransfer> transfers;
     };
 
     class BundleTransferSchedule
     {
     public:
-        void add(TransferPoint point, TransferPhase phase,
-                 BundleTransfer transfer);
+        void add(TransferPoint point, BundleTransfer transfer);
         void remap_split_bundle(BundleId left, BundleId right,
                                 std::span<const LiveBundle> bundles);
 

@@ -86,20 +86,17 @@ code.
 - block-edge parallel transfers;
 - spills and reloads.
 
-Each transfer names only its source and destination bundles. Transfers sharing
-one structural point and phase are grouped into one parallel set; phases at the
-same point remain ordered. Transfers do not name source or destination live
-ranges, ProgramValueRefs, or physical locations: bundle fragments retain source
-provenance, and bundle assignment supplies the locations later.
+Each transfer names only its source and destination bundles. Bundle transfers
+at one structural point form a single parallel set. Bundle fragments retain
+source provenance, and bundle assignment supplies the locations later.
 
-An operand-local fixed copy is deliberately not a bundle transfer. Its source
-bundle remains the authoritative location of the value; materialization copies
-that value to the required physical register and rewrites only the selected
-instruction operand. Fixed uses at one instruction are resolved as one parallel
-assignment. When their incoming values are already in registers, that assignment
-is combined with ordinary authoritative transfers at the same boundary so both
-consume the original register values. A stack-sourced copy executes after the
-authoritative transfer so it can reuse the loaded register value.
+Fixed operand copies stay separate until publication. Each copy reads the
+covering bundle's location after the regular transfers and writes the register
+required by one operand. Publication groups those copies into a second
+parallel phase and records the register for the selected occurrence.
+The [materialization design](jit-register-allocation-materialization.md#allocator-output)
+defines the current publication and emission interfaces and supersedes the
+earlier Core rewriting design described below.
 
 The generic materializer combines the published Core CFG, prepared allocation
 problem, bundle locations, bundle transfers, and target-provided
@@ -148,11 +145,6 @@ public:
     bool is_spill_slot() const;
 };
 
-enum class TransferPhase : uint8_t
-{
-    Regular,
-};
-
 struct FixedOperandCopyFixup
 {
     OccurrenceId source;
@@ -162,7 +154,6 @@ struct FixedOperandCopyFixup
 struct BundleTransferSet
 {
     TransferPoint point;
-    TransferPhase phase;
     std::vector<BundleTransfer> transfers;
 };
 
@@ -1597,17 +1588,16 @@ Transfer sets are keyed by `TransferPoint`. Transfers in one set have parallel
 semantics. Authoritative bundle transitions include spill stores and reloads.
 Fixed operand copies are a separate per-instruction plan rather than bundle
 transfers, because their destination register is not an authoritative bundle
-location. The materializer may combine register-sourced copies with ordinary
-transfers at the same instruction into one parallel assignment. Stack-sourced
-copies execute after ordinary transfers so they reuse the authoritative load.
-All fixed operand copies emitted in either phase have parallel semantics, so
-argument-register permutations remain correct.
+location. Publication orders the regular bundle transfers before the fixed
+operand copies, omitting empty phases. All copies within a phase have parallel
+semantics. This lets a fixed copy read a newly spilled value while preserving
+argument-register permutations.
 
 A transfer contains only source and destination `BundleId`s. After bundle
-assignment, generic materialization maps those endpoints to locations, removes
-aliasing transfers, and resolves each remaining set together. This avoids move
-chains created when block arguments, spills, and instruction fixups are lowered
-independently. The resolver handles register, mixed register/stack, and
+assignment, publication maps those endpoints to locations. Materialization
+composes the ordered phases, removes identities and resolves the result.
+This avoids move chains created when block arguments, spills, and instruction
+fixups are lowered independently. The resolver handles register, mixed register/stack, and
 all-stack cycles with the ordered non-allocatable scratch registers declared by
 the target register class. Acyclic memory-to-memory transfers pass through the
 first available scratch.

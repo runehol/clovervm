@@ -226,8 +226,7 @@ namespace cl::jit
         transfers.remap_split_bundle(bundle_id, right_id, bundles);
         if(crosses_boundary)
         {
-            transfers.add(transfer_point, TransferPhase::Regular,
-                          BundleTransfer{bundle_id, right_id});
+            transfers.add(transfer_point, BundleTransfer{bundle_id, right_id});
         }
         return right_id;
     }

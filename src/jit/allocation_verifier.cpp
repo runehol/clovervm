@@ -1174,10 +1174,6 @@ namespace cl::jit
         absl::flat_hash_map<TransferPoint, ExpectedTransfers> pending;
         for(const auto &set: allocation.transfers().sets())
         {
-            if(set.phase != TransferPhase::Regular)
-            {
-                fatal("unexpected native JIT transfer phase");
-            }
             for(const auto &transfer: set.transfers)
             {
                 auto cls = allocation.bundles()[transfer.destination.value()]

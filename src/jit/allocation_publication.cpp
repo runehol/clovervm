@@ -100,12 +100,14 @@ namespace cl::jit
         auto found = points_.find(point);
         if(found != points_.end())
         {
-            for(const auto &phase: found->second)
+            const Phases &phases = found->second;
+            if(!phases.regular.empty())
             {
-                if(!phase.empty())
-                {
-                    sequence.emplace_back(phase);
-                }
+                sequence.emplace_back(phases.regular);
+            }
+            if(!phases.fixed_operand_copies.empty())
+            {
+                sequence.emplace_back(phases.fixed_operand_copies);
             }
         }
         return sequence;
@@ -122,10 +124,9 @@ namespace cl::jit
         };
         for(const BundleTransferSet &set: allocation.transfers().sets())
         {
-            assert(set.phase == TransferPhase::Regular);
-            auto &phase =
-                schedule.points_[set.point][static_cast<size_t>(set.phase)];
-            phase.reserve(set.transfers.size());
+            std::vector<Transfer> &regular =
+                schedule.points_[set.point].regular;
+            regular.reserve(set.transfers.size());
             for(const BundleTransfer &transfer: set.transfers)
             {
                 RegisterClass cls =
@@ -133,8 +134,8 @@ namespace cl::jit
                         .register_class;
                 assert(cls == allocation.bundles()[transfer.destination.value()]
                                   .register_class);
-                phase.push_back({cls, resolve(transfer.source),
-                                 resolve(transfer.destination)});
+                regular.push_back({cls, resolve(transfer.source),
+                                   resolve(transfer.destination)});
             }
         }
 
@@ -170,11 +171,9 @@ namespace cl::jit
             assert(anchor.kind() == OccurrenceAnchor::Kind::InstructionOperand);
             auto point =
                 TransferPoint::before_instruction(anchor.instruction_id());
-            auto &phase = schedule.points_[point][static_cast<size_t>(
-                TransferPhase::FixedOperandCopy)];
             BundleId source = bundles[copy.source.value()];
             auto destination = PhysicalLocation::reg(copy.destination);
-            phase.push_back(
+            schedule.points_[point].fixed_operand_copies.push_back(
                 {allocation.bundles()[source.value()].register_class,
                  resolve(source), destination});
             assignments.input_overrides_.emplace(

@@ -7,7 +7,6 @@
 
 #include <absl/container/flat_hash_map.h>
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -72,7 +71,12 @@ namespace cl::jit
                            const AllocationFrameLayout &);
 
         TransferSequence lookup(TransferPoint point) const;
-        using Phases = std::array<std::vector<Transfer>, 2>;
+        struct Phases
+        {
+            std::vector<Transfer> regular;
+            std::vector<Transfer> fixed_operand_copies;
+        };
+
         absl::flat_hash_map<TransferPoint, Phases> points_;
     };
 

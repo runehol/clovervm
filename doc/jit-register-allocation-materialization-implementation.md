@@ -920,12 +920,16 @@ seeds 4200–4204 matched exactly and reproduced the recorded coverage counts.
 
 ### 6.2 Keep transfer phases at publication
 
-- [ ] Key native bundle transfers solely by `TransferPoint`. Remove
+- [x] Key native bundle transfers solely by `TransferPoint`. Remove
   `TransferPhase` from the allocator and keep fixed operand fixups separate.
   Give [publication](../src/jit/allocation_publication.cpp) named regular and
   fixed-copy groups and return nonempty groups in that order.
-- [ ] Preserve independent verification of the published sequence. Check
+- [x] Preserve independent verification of the published sequence. Check
   regular-only, fixed-only and spill-then-fixed-copy schedules.
+
+All 87 focused tests and `ninja -C build-debug all check` passed.
+The trusted-call spill test checks both the ordered phases and the
+composed source of the fixed copy.
 
 ### 6.3 Consolidate occurrence assignment storage
 
