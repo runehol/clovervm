@@ -51,7 +51,10 @@ python3 -m unittest discover -s tests/materializer_differential
 The first command compares one input. Omit `--expected` to compare just
 the runners. The [test suite](../../tests/materializer_differential/test_compare.py)
 runs every directed fixture with its paired hand-written expectation and
-tests the comparator's failure handling.
+tests the comparator's failure handling. The [mutation tests](../../tests/materializer_differential/test_mutations.py)
+first confirm that both runners agree, then change only the captured C++
+result. Each change must pass output validation and produce a graph
+mismatch against the unchanged Lean result.
 
 Exit 0 means all requested comparisons matched. Exit 1 means valid symbolic
 graphs differed. Exit 2 indicates a runner, output format or invocation

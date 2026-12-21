@@ -2,7 +2,7 @@
 """Compare the symbolic CFGs emitted by the C++ and Lean materializers."""
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import difflib
 import json
 import math
@@ -126,7 +126,6 @@ class RunResult:
     stderr: bytes = b""
     returncode: int | None = None
     error: str | None = None
-    graph: str | None = None
 
 
 def run_runner(executable, path, timeout):
@@ -142,12 +141,6 @@ def run_runner(executable, path, timeout):
         run.status = "crashed" if process.returncode < 0 else "rejected"
     elif process.stderr:
         run.status = "unexpected_stderr"
-    else:
-        try:
-            run.graph = canonical(json.loads(process.stdout, object_pairs_hook=_object))
-        except (ValueError, RecursionError) as exc:
-            run.status = "invalid_output"
-            run.error = str(exc)
     return run
 
 
@@ -178,17 +171,31 @@ def assert_equivalent(fixture, *, cpp=CPP, lean=LEAN, expected=None, timeout=15,
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("timeout must be finite and positive")
     data = fixture if isinstance(fixture, bytes) else json.dumps(fixture, allow_nan=False).encode()
-    reference = canonical(expected) if expected is not None else None
     with tempfile.TemporaryDirectory(prefix="materializer-compare-") as temp:
         path = Path(temp) / "input.json"
         path.write_bytes(data)
-        runs = {name: run_runner(exe, path, timeout) for name, exe in (("cpp", cpp), ("lean", lean))}
+        cpp_run = run_runner(cpp, path, timeout)
+        lean_run = run_runner(lean, path, timeout)
+    compare_results(data, cpp=cpp_run, lean=lean_run, expected=expected,
+                    timeout=timeout, failure_dir=failure_dir)
+
+
+def compare_results(data, *, cpp, lean, expected=None, timeout=15, failure_dir=FAILURES):
+    """Validate and compare captured output, preserving the exact bytes used for comparison."""
+    reference = canonical(expected) if expected is not None else None
+    runs = {"cpp": cpp, "lean": lean}
+    graphs = {}
+    for name, run in runs.items():
+        if run.status == "success":
+            try:
+                graphs[name] = canonical(json.loads(run.stdout, object_pairs_hook=_object))
+            except (ValueError, RecursionError) as exc:
+                runs[name] = replace(run, status="invalid_output", error=str(exc))
     failures = [f"{name}: {run.status}" for name, run in runs.items() if run.status != "success"]
     if failures:
         artifact = preserve_failure(failure_dir, data, runs, reference, timeout, "runner_failure", [])
         raise RunnerFailure(", ".join(failures), artifact)
 
-    graphs = {name: run.graph for name, run in runs.items()}
     comparisons = [("lean", "cpp")]
     if reference is not None:
         graphs["expected"] = reference

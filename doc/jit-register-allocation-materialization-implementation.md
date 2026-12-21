@@ -347,10 +347,22 @@ hand-written results for all ten [directed fixtures](../tests/materializer_diffe
 Failure tests covered malformed output, subprocess failures, replay and
 agreement on an incorrect result. `ninja -C build-debug all check` passed.
 
-### 4.2 Validate the comparator and run campaigns
+### 4.2a Validate the comparator with single-output mutations
 
-- [ ] Require rejection of every [single-output mutation](jit-register-allocation-materialization.md#negative-tests-for-the-differential-comparator).
-  Distinguish mismatches from runner failures.
+- [x] Require rejection of every [single-output mutation](jit-register-allocation-materialization.md#negative-tests-for-the-differential-comparator).
+  First compare successful results from both runners. Change only the C++
+  output and require a graph mismatch with both runner statuses successful.
+
+All ten [mutations](../tests/materializer_differential/test_mutations.py)
+produced `GraphMismatch` after passing output validation.
+`python3 -m unittest discover -s tests/materializer_differential` passed
+all 18 tests. `ninja -C build-debug all check` passed.
+
+### 4.2b Bounded Hypothesis campaigns
+
+- [ ] Generate valid fixtures with independently varied phase counts,
+  shared slot classes within each uninterrupted sequence, and targeted
+  cycles, fan-out and cancellation. Include loops and equal targets.
 - [ ] Run the [directed cases](jit-register-allocation-materialization.md#differential-cases)
   and bounded Hypothesis campaigns. Record commands, seeds and case counts.
   Retain failing inputs and both outputs for replay. Resolve discrepancies
