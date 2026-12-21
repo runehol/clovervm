@@ -650,7 +650,7 @@ All 82 focused tests and `ninja -C build-debug all check` passed.
 - [x] Exercise both adapters, including side exits. Dispatch explicit copies
   through the rebuilt CFG. Check an input whose register differs from its
   definition and a temporary whose register differs from the result.
-  Keep comparison/branch fusion on the legacy path until 5.2e.
+  Keep comparison/branch fusion on the legacy path until 5.2e.1.
 
 The [execution tests](../tests/test_aarch64_execution.cpp) overwrite the
 original input register before comparison and spill an F64 across a native
@@ -658,12 +658,24 @@ call. The [recovery test](../tests/test_aarch64_transition.cpp) executes
 the emitted transition with different values in the definition and exit
 registers. All 85 focused tests and `ninja -C build-debug all check` passed.
 
-### 5.2e Emit control flow in reverse postorder
+### 5.2e.1 Fuse comparisons with rebuilt conditional branches
 
-- [ ] Resolve rebuilt branch conditions through the overlay. For comparison
+- [x] Resolve rebuilt branch conditions through the overlay. For comparison
   fusion, check the original SSA condition and both original edge argument
   lists. Use the emission graph for adjacency and targets. Check that a
-  copy breaks fusion and that a helper needing the boolean still gets it.
+  branch-only comparison skips boolean materialization and that a helper
+  on either arm receives the boolean when needed.
+- [x] Check that an intervening copy prevents fusion and the rebuilt branch
+  tests the condition in its assigned register.
+
+The [execution test](../tests/test_aarch64_execution.cpp) covers both
+outcomes for a branch-only comparison, a helper on either arm and a
+moved condition. It checks the register encoded in the truthiness test
+because the old register can still hold the same boolean. All 86 focused
+tests and `ninja -C build-debug all check` passed.
+
+### 5.2e.2 Emit the rebuilt CFG in reverse postorder
+
 - [ ] Lay out the rebuilt Machine CFG in reverse postorder using
   [`ordered_blocks(graph, BlockOrder::Forward)`](../src/jit/block_order.cpp).
   Compute fallthrough from the next emitted block. Preserve block IDs and

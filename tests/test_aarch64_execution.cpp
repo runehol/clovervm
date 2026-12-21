@@ -3263,6 +3263,145 @@ def replace_equal():
         expected_trusted_handler_thread = nullptr;
     }
 
+    TEST(AArch64Execution, MachineComparisonFusionRespectsCopiesAndEdgeUses)
+    {
+        enum class Use
+        {
+            BranchOnly,
+            TrueEdge,
+            FalseEdge,
+            MovedCondition
+        };
+        for(Use use: {Use::BranchOnly, Use::TrueEdge, Use::FalseEdge,
+                      Use::MovedCondition})
+        {
+            SCOPED_TRACE(static_cast<int>(use));
+            CompilationSession session{test::compiler_thread()};
+            GraphBuilder builder(session, IRLevel::MachineSSA);
+            Block *entry = builder.emplace_block();
+            auto lhs = builder.emplace_parameter<ParameterInstruction>(entry);
+            auto rhs = builder.emplace_parameter<ParameterInstruction>(entry);
+            auto comparison = builder.emplace_instruction<IsInstruction>(
+                entry, TaggedValueRef(lhs), TaggedValueRef(rhs));
+
+            // Put the boolean in x2. An arm returning it must copy it to
+            // x0 in a helper, even though the rebuilt edge has no arguments.
+            auto fixed = [](PhysicalRegister reg) {
+                return LocationRequirement::fixed(PhysicalLocation::reg(reg));
+            };
+            std::vector<InstructionAllocationConstraints> overrides;
+            auto make_arm = [&](Use arm, Value fallback) -> BlockEdge * {
+                Block *target = builder.emplace_block();
+                if(use == arm)
+                {
+                    auto parameter =
+                        builder.emplace_parameter<ParameterInstruction>(target);
+                    overrides.emplace_back(
+                        parameter, std::vector<ProgramValueUseConstraint>{},
+                        ResultConstraint{AccessTiming::Late, fixed(x0)});
+                    builder.emplace_instruction<BareReturnInstruction>(
+                        target, TaggedValueRef(parameter));
+                    std::array args{ProgramValueRef(comparison)};
+                    return builder.make_block_edge(entry, target, args);
+                }
+                auto constant = builder.emplace_instruction<ConstInstruction>(
+                    target, fallback);
+                builder.emplace_instruction<BareReturnInstruction>(
+                    target, TaggedValueRef(constant));
+                return builder.make_block_edge(entry, target);
+            };
+            BlockEdge *yes = make_arm(Use::TrueEdge, Value::from_smi(19));
+            BlockEdge *no = make_arm(Use::FalseEdge, Value::from_smi(23));
+            auto branch =
+                builder.emplace_instruction<ConditionalBranchInstruction>(
+                    entry, TaggedValueRef(comparison), yes, no);
+            ControlFlowGraph *graph = builder.finalize();
+            AllocationConstraints target =
+                make_aarch64_allocation_constraints(*graph);
+            for(const InstructionAllocationConstraints &constraint:
+                target.instruction_overrides())
+            {
+                if(constraint.instruction_id() == comparison.id())
+                {
+                    overrides.emplace_back(
+                        comparison, std::vector<ProgramValueUseConstraint>{},
+                        ResultConstraint{AccessTiming::Late, fixed(x2)},
+                        constraint.temporaries());
+                }
+                else
+                {
+                    overrides.push_back(constraint);
+                }
+            }
+            if(use == Use::MovedCondition)
+            {
+                overrides.emplace_back(branch,
+                                       std::vector<ProgramValueUseConstraint>{
+                                           {branch.condition_operand_index,
+                                            AccessTiming::Early, fixed(x3)}});
+            }
+            AllocationConstraints constraints(target.register_classes(),
+                                              std::move(overrides));
+            Result<AllocationAndCFG, RegisterAllocationError> allocation =
+                allocate_and_materialize(session, *graph, constraints);
+            ASSERT_TRUE(allocation);
+            const auto &[published, output] = allocation.value();
+            const EffectiveAssignments assignments(published.assignments(),
+                                                   output.overlay);
+            const Block *rebuilt = output.graph->normal_entry_block();
+            auto terminal =
+                rebuilt->instruction_at(rebuilt->instructions().size() - 1)
+                    .as<ConditionalBranchInstruction>();
+            ASSERT_EQ(branch.id(), assignments.original_id(terminal.id()));
+            if(use == Use::TrueEdge || use == Use::FalseEdge)
+            {
+                const Block *helper =
+                    (use == Use::TrueEdge ? terminal.true_edge()
+                                          : terminal.false_edge())
+                        ->target();
+                ASSERT_EQ(InstructionKind::RegisterMove,
+                          helper->instruction_at(0).kind());
+            }
+
+            CodeCache cache;
+            Result<PublishedCode, JitCodeError> emission =
+                emit_aarch64_from_cfg(*graph, *output.graph, assignments, cache,
+                                      no_side_exit_thunk());
+            ASSERT_TRUE(emission);
+            const PublishedCode &code = emission.value();
+            size_t index = first_conditional_branch_index(code);
+            if(use == Use::MovedCondition)
+            {
+                ASSERT_EQ(InstructionKind::RegisterMove,
+                          rebuilt->instruction_at(1).kind());
+                ASSERT_EQ(PhysicalLocation::reg(x3),
+                          assignments.input(terminal,
+                                            terminal.condition_operand_index));
+                // CMP, boolean materialization, MOV, TST, branch. The old
+                // register still holds the same value, so check TST's Rn.
+                ASSERT_EQ(6u, index);
+                const void *instructions = reinterpret_cast<const void *>(
+                    code.entry().bits_for_indirect_target());
+                EXPECT_EQ(x3.number(),
+                          (instruction_at(instructions, index - 1) >> 5) & 31u);
+            }
+            else
+            {
+                EXPECT_EQ(use == Use::BranchOnly ? 1u : 4u, index);
+            }
+            uint64_t a = static_cast<uint64_t>(Value::from_smi(7).as.integer);
+            uint64_t b = static_cast<uint64_t>(Value::from_smi(8).as.integer);
+            Value expected_true =
+                use == Use::TrueEdge ? Value::True() : Value::from_smi(19);
+            Value expected_false =
+                use == Use::FalseEdge ? Value::False() : Value::from_smi(23);
+            EXPECT_EQ(static_cast<uint64_t>(expected_true.as.integer),
+                      execute_published_jit(code, {a, a}));
+            EXPECT_EQ(static_cast<uint64_t>(expected_false.as.integer),
+                      execute_published_jit(code, {a, b}));
+        }
+    }
+
     TEST(AArch64Execution, MachineComparisonUsesMovedInputsAndTemporary)
     {
         CompilationSession session{test::compiler_thread()};

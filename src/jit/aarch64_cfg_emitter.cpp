@@ -5,6 +5,7 @@
 #include "jit/aarch64_assembler.h"
 #include "jit/aarch64_jit_registers.h"
 #include "jit/aarch64_transition.h"
+#include "jit/compilation_storage.h"
 #include "jit/control_flow_graph.h"
 #include "jit/emission_assignments.h"
 #include "jit/instruction.h"
@@ -479,7 +480,6 @@ namespace cl::jit
                                   MachineAddress side_exit_thunk)
     {
         assert(original.storage() == graph.storage());
-        (void)original;
         const Block *entry = graph.normal_entry_block();
         assert(entry != nullptr);
         assert(graph.blocks()[0] == entry);
@@ -1024,15 +1024,21 @@ namespace cl::jit
         auto emit_instruction = [&](Instruction instruction,
                                     std::optional<Instruction> next_instruction,
                                     const Block *next_block) {
-            // Rebuilt branches have empty argument lists. Fusion needs the
-            // original edges to decide whether to materialize the boolean.
-            if(graph.ir_level() == IRLevel::MachineSSA &&
-               next_instruction.has_value() &&
+            if(next_instruction.has_value() &&
                next_instruction->kind() == InstructionKind::ConditionalBranch)
             {
                 ConditionalBranchInstruction branch =
                     next_instruction->as<ConditionalBranchInstruction>();
-                if(branch.condition().instruction_id() == instruction.id())
+                // The rebuilt branch has the actual targets, but only the
+                // original edges record uses of the comparison result.
+                InstructionId original_id =
+                    assignments.original_id(branch.id());
+                ConditionalBranchInstruction original_branch =
+                    original.storage()
+                        ->instruction(original_id)
+                        .as<ConditionalBranchInstruction>();
+                if(original_branch.condition().instruction_id() ==
+                   instruction.id())
                 {
                     std::optional<AArch64Condition> true_condition;
                     if(IsComparisonInstruction::accepts_kind(
@@ -1062,7 +1068,8 @@ namespace cl::jit
 
                     if(true_condition.has_value())
                     {
-                        if(branch_edges_use_value(branch, instruction.id()))
+                        if(branch_edges_use_value(original_branch,
+                                                  instruction.id()))
                         {
                             emit_tagged_boolean_from_flags(
                                 assembler, assignments, *true_condition,
