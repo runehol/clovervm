@@ -1314,9 +1314,10 @@ The emitter selects the encoding from the register class. All three
 instructions have `MachineState` effects and encode `None` for both result
 class and representation. They have no `ProgramValueRef` inputs or
 occurrence lookups. A same-register move is legal even though the
-resolver eliminates identities. Existing
-[SSA copy instructions](../src/jit/instruction.def) remain opaque
-originals.
+resolver eliminates identities. The [SSA moves](../src/jit/instruction.def)
+`Mov`, `MovF64` and `MovPointer` still define values. Materialization treats
+them as opaque original instructions and the emitter looks up their operands
+and results. Only the explicit Machine copies perform stack transfers.
 
 [Graph publication](../src/jit/graph_builder.cpp) runs the
 [CFG verifier](../src/jit/cfg_verifier.cpp). Preserve structural checks,

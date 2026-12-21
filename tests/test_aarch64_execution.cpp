@@ -33,6 +33,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <bit>
@@ -3231,6 +3232,51 @@ def replace_equal():
         }
     }
 
+    TEST(AArch64Execution, PreservesSSAMovesThroughEmission)
+    {
+        test::VmTestContext context;
+        ThreadState::ActivationScope activation_scope(context.thread());
+        CodeObject *code = context.compile_file(L"pass\n");
+        code->function_signature.n_parameters = 1;
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        builder.set_bytecode_state_order(BytecodeStateOrder(*code));
+        Block *entry = builder.emplace_block();
+        auto argument = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto fp = builder.emplace_parameter<ParameterPointerInstruction>(entry);
+        builder.emplace_parameter<ParameterPointerInstruction>(entry);
+        auto caller = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto pc = builder.emplace_parameter<ParameterPointerInstruction>(entry);
+        auto constant = builder.emplace_instruction<ConstF64Instruction>(
+            entry, std::bit_cast<uint64_t>(2.5));
+        auto number = builder.emplace_instruction<MovF64Instruction>(
+            entry, F64Ref(constant));
+        auto pointer = builder.emplace_instruction<MovPointerInstruction>(
+            entry, PointerRef(fp));
+        auto result = builder.emplace_instruction<MovInstruction>(
+            entry, TaggedValueRef(argument));
+        builder.emplace_instruction<ReturnInstruction>(
+            entry, TaggedValueRef(result), PointerRef(pointer),
+            TaggedValueRef(caller), PointerRef(pc));
+        ControlFlowGraph *graph = builder.finalize();
+
+        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+            allocate_and_materialize(
+                session, *graph, make_aarch64_allocation_constraints(*graph));
+        ASSERT_TRUE(allocation);
+        const auto &[published, output] = allocation.value();
+        const EffectiveAssignments assignments(published.assignments(),
+                                               output.overlay);
+        const auto &ids = output.graph->normal_entry_block()->instruction_ids();
+        for(InstructionId id: {number.id(), pointer.id(), result.id()})
+        {
+            EXPECT_NE(ids.end(), std::ranges::find(ids, id));
+        }
+        CodeCache cache;
+        ASSERT_TRUE(emit_aarch64_from_cfg(*output.graph, assignments, cache,
+                                          no_side_exit_thunk()));
+    }
+
     TEST(AArch64Execution, EmitsExplicitMachineCopiesWithoutAssignments)
     {
         CompilationSession session{test::compiler_thread()};
@@ -3282,30 +3328,21 @@ def replace_equal():
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
-        LoadStackInstruction load =
-            builder.emplace_instruction<LoadStackInstruction>(
-                entry, TaggedValueRef(parameter));
-        StoreStackInstruction store =
-            builder.emplace_instruction<StoreStackInstruction>(
-                entry, TaggedValueRef(load));
-        LoadStackInstruction reload =
-            builder.emplace_instruction<LoadStackInstruction>(
-                entry, TaggedValueRef(store));
+        constexpr StackLocation incoming(StackLocationKind::IncomingParameter,
+                                         4);
+        constexpr StackLocation local(StackLocationKind::LocalOrTemporary, -1);
+        builder.emplace_instruction<RegisterLoadStackInstruction>(entry,
+                                                                  incoming, x1);
+        builder.emplace_instruction<RegisterStoreStackInstruction>(entry, local,
+                                                                   x1);
+        builder.emplace_instruction<RegisterLoadStackInstruction>(entry, local,
+                                                                  x0);
         builder.emplace_instruction<BareReturnInstruction>(
-            entry, TaggedValueRef(reload));
+            entry, TaggedValueRef(parameter));
         ControlFlowGraph *graph = builder.finalize();
 
         LocationAssignmentsBuilder location_builder;
-        location_builder.assign(ProgramValueRef(parameter),
-                                PhysicalLocation::stack(StackLocation(
-                                    StackLocationKind::IncomingParameter, 4)));
-        location_builder.assign(ProgramValueRef(load),
-                                PhysicalLocation::reg(x1));
-        location_builder.assign(ProgramValueRef(store),
-                                PhysicalLocation::stack(StackLocation(
-                                    StackLocationKind::LocalOrTemporary, -1)));
-        location_builder.assign(ProgramValueRef(reload),
-                                PhysicalLocation::reg(x0));
+        location_builder.assign(parameter.id(), PhysicalLocation::reg(x0));
         const HandAssignedLocations locations(
             std::move(location_builder).finalize());
         AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
@@ -3333,14 +3370,16 @@ def replace_equal():
             builder.emplace_parameter<ParameterInstruction>(entry);
         ParameterF64Instruction parameter =
             builder.emplace_parameter<ParameterF64Instruction>(entry);
-        LoadStackF64Instruction load =
-            builder.emplace_instruction<LoadStackF64Instruction>(
-                entry, F64Ref(parameter));
+        constexpr StackLocation incoming(StackLocationKind::IncomingParameter,
+                                         4);
+        constexpr StackLocation local(StackLocationKind::LocalOrTemporary, -1);
+        builder.emplace_instruction<RegisterLoadStackInstruction>(entry,
+                                                                  incoming, v1);
         AddF64Instruction add = builder.emplace_instruction<AddF64Instruction>(
-            entry, F64Ref(load), F64Ref(load));
+            entry, F64Ref(parameter), F64Ref(parameter));
         SubF64Instruction subtract =
             builder.emplace_instruction<SubF64Instruction>(entry, F64Ref(add),
-                                                           F64Ref(load));
+                                                           F64Ref(parameter));
         MulF64Instruction multiply =
             builder.emplace_instruction<MulF64Instruction>(
                 entry, F64Ref(subtract), F64Ref(add));
@@ -3349,12 +3388,10 @@ def replace_equal():
                 entry, F64Ref(multiply), F64Ref(add));
         MovF64Instruction move = builder.emplace_instruction<MovF64Instruction>(
             entry, F64Ref(divide));
-        StoreStackF64Instruction store =
-            builder.emplace_instruction<StoreStackF64Instruction>(entry,
-                                                                  F64Ref(move));
-        LoadStackF64Instruction reload =
-            builder.emplace_instruction<LoadStackF64Instruction>(entry,
-                                                                 F64Ref(store));
+        builder.emplace_instruction<RegisterStoreStackInstruction>(entry, local,
+                                                                   v5);
+        builder.emplace_instruction<RegisterLoadStackInstruction>(entry, local,
+                                                                  v0);
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(return_value));
         ControlFlowGraph *graph = builder.finalize();
@@ -3363,9 +3400,6 @@ def replace_equal():
         location_builder.assign(ProgramValueRef(return_value),
                                 PhysicalLocation::reg(x0));
         location_builder.assign(ProgramValueRef(parameter),
-                                PhysicalLocation::stack(StackLocation(
-                                    StackLocationKind::IncomingParameter, 4)));
-        location_builder.assign(ProgramValueRef(load),
                                 PhysicalLocation::reg(v1));
         location_builder.assign(ProgramValueRef(add),
                                 PhysicalLocation::reg(v2));
@@ -3377,11 +3411,6 @@ def replace_equal():
                                 PhysicalLocation::reg(v4));
         location_builder.assign(ProgramValueRef(move),
                                 PhysicalLocation::reg(v5));
-        location_builder.assign(ProgramValueRef(store),
-                                PhysicalLocation::stack(StackLocation(
-                                    StackLocationKind::LocalOrTemporary, -1)));
-        location_builder.assign(ProgramValueRef(reload),
-                                PhysicalLocation::reg(v0));
         const HandAssignedLocations locations(
             std::move(location_builder).finalize());
         AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);

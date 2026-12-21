@@ -850,11 +850,19 @@ The 100-example campaign with seed 4200 matched Lean exactly.
 
 All 130 focused tests and `ninja -C build-debug all check` passed.
 
-#### 5.3d Retire SSA copies
+#### 5.3d Retire SSA stack accesses
 
-- [ ] Retire the nine SSA copy instructions (`Mov`, `LoadStack` and
-  `StoreStack` and their F64 and Pointer variants).
-  Migrate remaining test uses and remove obsolete emitter cases.
+- [x] Retire `LoadStack` and `StoreStack` and their F64 and Pointer variants.
+  Use `RegisterLoadStack` and `RegisterStoreStack` for explicit Machine
+  transfers. Preserve the frame-relative encoding tests.
+- [x] Keep `Mov`, `MovF64` and `MovPointer` as ordinary SSA instructions
+  through allocation and AArch64 emission. The materializer treats them
+  as opaque original instructions.
+
+The [AArch64 tests](../tests/test_aarch64_execution.cpp) check that all three
+move IDs survive materialization, emission succeeds and explicit stack
+transfers retain their encodings. All 173 focused tests and
+`ninja -C build-debug all check` passed.
 
 #### 5.3e Verify the final implementation
 

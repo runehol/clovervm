@@ -282,15 +282,12 @@ namespace cl::jit
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(Const)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(ConstF64)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(Uninitialized)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(Mov)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(MovF64)
-                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(LoadStackF64)
-                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(StoreStackF64)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(MovPointer)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(UnboxF64)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(AddSMIWithSideExit)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(SubSMIWithSideExit)
-                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(MovPointer)
-                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(LoadStackPointer)
-                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(StoreStackPointer)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
                         ValidityCellGuardWithSideExit)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(

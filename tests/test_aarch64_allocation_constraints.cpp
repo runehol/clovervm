@@ -623,7 +623,7 @@ namespace cl::jit
         EXPECT_NE(nullptr, find_override(constraints, return_instruction));
     }
 
-    TEST(AArch64AllocationConstraints, RejectsUnsupportedInstruction)
+    TEST(AArch64AllocationConstraints, TaggedMoveUsesDefaultConstraints)
     {
         CompilationSession session{test::compiler_thread()};
         GraphBuilder builder(session, IRLevel::MachineSSA);
@@ -636,8 +636,9 @@ namespace cl::jit
             entry, TaggedValueRef(move));
         ControlFlowGraph *graph = builder.finalize();
 
-        EXPECT_DEATH((void)make_aarch64_allocation_constraints(*graph),
-                     "unsupported instruction");
+        AllocationConstraints constraints =
+            make_aarch64_allocation_constraints(*graph);
+        EXPECT_EQ(nullptr, find_override(constraints, move));
     }
 
 }  // namespace cl::jit

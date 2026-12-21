@@ -120,12 +120,6 @@ namespace cl::jit
                 case InstructionFamilyKind::Mov:
                     return facts_for(ProgramValueRef(
                         instruction.as<MovInstruction>().source()));
-                case InstructionFamilyKind::LoadStack:
-                    return facts_for(ProgramValueRef(
-                        instruction.as<LoadStackInstruction>().source()));
-                case InstructionFamilyKind::StoreStack:
-                    return facts_for(ProgramValueRef(
-                        instruction.as<StoreStackInstruction>().source()));
                 case InstructionFamilyKind::BinaryArithmeticSMIWithSnapshot:
                 case InstructionFamilyKind::BinaryLogicalSMI:
                     return TaggedValueSet::smi();

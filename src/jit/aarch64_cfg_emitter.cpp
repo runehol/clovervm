@@ -74,15 +74,6 @@ namespace cl::jit
             return DRegister(reg.number());
         }
 
-        StackLocation stack(PhysicalLocation location)
-        {
-            if(!location.is_stack())
-            {
-                fatal("AArch64 emitter requires a stack-mapped value");
-            }
-            return location.stack();
-        }
-
         int64_t stack_byte_offset(StackLocation stack)
         {
             static_assert(sizeof(Value) == 8);
@@ -669,75 +660,6 @@ namespace cl::jit
                         gpr(assignments.input(
                             move_pointer_instruction,
                             move_pointer_instruction.source_operand_index)));
-                    break;
-                }
-
-                CL_JIT_MACHINE_INSTRUCTION_CASE(LoadStack, load_instruction)
-                {
-                    assembler.ldr(gpr(assignments.result(instruction.id())),
-                                  AArch64ManagedFramePointerRegister,
-                                  stack_byte_offset(stack(assignments.input(
-                                      load_instruction,
-                                      load_instruction.source_operand_index))));
-                    break;
-                }
-
-                CL_JIT_MACHINE_INSTRUCTION_CASE(LoadStackPointer,
-                                                load_pointer_instruction)
-                {
-                    assembler.ldr(
-                        gpr(assignments.result(instruction.id())),
-                        AArch64ManagedFramePointerRegister,
-                        stack_byte_offset(stack(assignments.input(
-                            load_pointer_instruction,
-                            load_pointer_instruction.source_operand_index))));
-                    break;
-                }
-
-                CL_JIT_MACHINE_INSTRUCTION_CASE(LoadStackF64, load_instruction)
-                {
-                    assembler.ldr(
-                        f64(assignments.result(load_instruction.id())),
-                        AArch64ManagedFramePointerRegister,
-                        stack_byte_offset(stack(assignments.input(
-                            load_instruction,
-                            load_instruction.source_operand_index))));
-                    break;
-                }
-
-                CL_JIT_MACHINE_INSTRUCTION_CASE(StoreStack, store_instruction)
-                {
-                    assembler.str(gpr(assignments.input(
-                                      store_instruction,
-                                      store_instruction.source_operand_index)),
-                                  AArch64ManagedFramePointerRegister,
-                                  stack_byte_offset(stack(
-                                      assignments.result(instruction.id()))));
-                    break;
-                }
-
-                CL_JIT_MACHINE_INSTRUCTION_CASE(StoreStackPointer,
-                                                store_pointer_instruction)
-                {
-                    assembler.str(
-                        gpr(assignments.input(
-                            store_pointer_instruction,
-                            store_pointer_instruction.source_operand_index)),
-                        AArch64ManagedFramePointerRegister,
-                        stack_byte_offset(
-                            stack(assignments.result(instruction.id()))));
-                    break;
-                }
-
-                CL_JIT_MACHINE_INSTRUCTION_CASE(StoreStackF64,
-                                                store_instruction)
-                {
-                    assembler.str(f64(assignments.input(
-                                      store_instruction,
-                                      store_instruction.source_operand_index)),
-                                  AArch64ManagedFramePointerRegister,
-                                  stack_byte_offset(stack(assignments.result(
-                                      store_instruction.id()))));
                     break;
                 }
 
