@@ -88,6 +88,14 @@ This repository contains clovervm, a Python VM.
 
 # Code style
 - This is a C++20 code base.
+- Prefer explicit local variable types when they help the reader reason about
+  the code, especially for domain-specific types and function call results.
+  Use `auto` when the initializer makes the type clear, for iterators,
+  structured bindings and lambdas, or when spelling out the type would add
+  clutter without useful information.
+- Always make ownership, rooting and lifetime semantics visible at the
+  declaration site. Avoid `auto` when it would obscure whether a value is
+  borrowed, rooted, managed or owned, particularly for GC-managed values.
 - Prefer `enum class` over `bool` for function parameters and non-type template
   parameters that select a behavior or mode. Use named enum values at call sites
   and in template arguments instead of bare `true`/`false` flags, e.g.
