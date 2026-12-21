@@ -3015,6 +3015,50 @@ def replace_equal():
         }
     }
 
+    TEST(AArch64Execution, EmitsExplicitMachineCopiesWithoutAssignments)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::Machine);
+        AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
+        constexpr StackLocation incoming(StackLocationKind::IncomingParameter,
+                                         4);
+        constexpr StackLocation spill(StackLocationKind::SpillSlot, -32);
+        auto emit = [&](PhysicalRegister saved, PhysicalRegister temporary) {
+            emit_aarch64_copy(
+                assembler,
+                builder.make_instruction<RegisterLoadStackInstruction>(incoming,
+                                                                       saved));
+            emit_aarch64_copy(assembler,
+                              builder.make_instruction<RegisterMoveInstruction>(
+                                  temporary, saved));
+            emit_aarch64_copy(assembler,
+                              builder.make_instruction<RegisterMoveInstruction>(
+                                  temporary, temporary));
+            emit_aarch64_copy(
+                assembler,
+                builder.make_instruction<RegisterStoreStackInstruction>(
+                    spill, temporary));
+        };
+        emit({RegisterClass::GPR, 16}, {RegisterClass::GPR, 17});
+        emit({RegisterClass::SIMD, 30}, {RegisterClass::SIMD, 31});
+
+        CodeCache cache;
+        auto finalization = assembler.emitter().finalize(cache);
+        ASSERT_TRUE(finalization);
+        CodeAllocation allocation = std::move(finalization).value();
+        const void *code = allocation.writable_code().data();
+        EXPECT_EQ(0xf94012b0u, instruction_at(code, 0));  // ldr x16, [x21, #32]
+        EXPECT_EQ(0xaa1003f1u, instruction_at(code, 1));  // mov x17, x16
+        EXPECT_EQ(0xaa1103f1u, instruction_at(code, 2));  // mov x17, x17
+        EXPECT_EQ(0xf81002b1u,
+                  instruction_at(code, 3));  // stur x17, [x21, #-256]
+        EXPECT_EQ(0xfd4012beu, instruction_at(code, 4));  // ldr d30, [x21, #32]
+        EXPECT_EQ(0x1e6043dfu, instruction_at(code, 5));  // fmov d31, d30
+        EXPECT_EQ(0x1e6043ffu, instruction_at(code, 6));  // fmov d31, d31
+        EXPECT_EQ(0xfc1002bfu,
+                  instruction_at(code, 7));  // stur d31, [x21, #-256]
+    }
+
     TEST(AArch64Execution, EmitsManagedFrameRelativeStackTransfers)
     {
         CompilationSession session{test::compiler_thread()};

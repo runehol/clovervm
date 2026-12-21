@@ -8,6 +8,16 @@ namespace cl::jit
     class AArch64MacroAssembler;
     class ControlFlowGraph;
     class LocationAssignments;
+    class RegisterMoveInstruction;
+    class RegisterLoadStackInstruction;
+    class RegisterStoreStackInstruction;
+
+    void emit_aarch64_copy(AArch64MacroAssembler &assembler,
+                           RegisterMoveInstruction move);
+    void emit_aarch64_copy(AArch64MacroAssembler &assembler,
+                           RegisterLoadStackInstruction load);
+    void emit_aarch64_copy(AArch64MacroAssembler &assembler,
+                           RegisterStoreStackInstruction store);
 
     void generate_aarch64_assembly(const ControlFlowGraph &graph,
                                    const LocationAssignments &locations,

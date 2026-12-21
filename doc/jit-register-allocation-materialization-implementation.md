@@ -557,11 +557,25 @@ focused tests and `ninja -C build-debug all check` passed.
 
 ### 5.2c Emit explicit copies
 
-- [ ] Add `RegisterMove`, `RegisterLoadStack` and `RegisterStoreStack` to
+- [x] Add `RegisterMove`, `RegisterLoadStack` and `RegisterStoreStack` to
   shared dispatch. Read location attributes directly. Retain the nine
   SSA copy cases and enforce the input IR level at each entry point.
-- [ ] Check both register classes, scratch registers and stack offsets.
+- [x] Check both register classes, scratch registers and stack offsets.
   Exercise copies without consulting occurrence assignments.
+
+The [emitter](../src/jit/aarch64_cfg_emitter.cpp) uses Machine dispatch
+and retains the MachineSSA assertion at the legacy CFG entry point.
+The [encoding test](../tests/test_aarch64_execution.cpp) calls the typed
+copy helpers directly, including identity moves and frame slot `-32`.
+All 64 AArch64 execution tests and `ninja -C build-debug all check` passed.
+
+**Follow-up for large frames.** The [AArch64 address encoder](../src/jit/aarch64_assembler.cpp)
+aborts outside the directly encodable range of `-32` through `4095`
+eight-byte frame slots. Slot `-33` already needs a different addressing
+sequence. A copy can be part of a cycle where one scratch register holds
+a saved value and the other carries a stack-to-stack transfer. Address
+generation must preserve both live values. Cover that case and both
+offset boundaries when adding large-frame support.
 
 ### 5.2d Migrate ordinary instructions
 
@@ -569,7 +583,9 @@ focused tests and `ninja -C build-debug all check` passed.
   [shared lookup](jit-register-allocation-materialization.md#emitter-responsibilities).
   Resolve each input by operand index, each result by definition and each
   temporary by index. Keep fixed clobbers explicit.
-- [ ] Exercise the shared emitter with both adapters. Check an instruction
+- [ ] Exercise the shared emitter with both adapters. Check the new Machine
+  CFG entry point's IR level and dispatch explicit copies through it.
+  Check an instruction
   whose input register differs from its definition and a temporary whose
   register differs from the result.
 
