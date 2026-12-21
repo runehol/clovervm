@@ -428,9 +428,14 @@ focused tests and `ninja -C build-debug all check` passed.
 
 ### 5.1d.2 Verify materializer preconditions
 
-- [ ] Check destination uniqueness after alias resolution, register classes
+- [x] Check destination uniqueness after alias resolution, register classes
   and scratch exclusion. Check slot classes across uninterrupted sequences,
   including exit combined with each arm separately.
+
+The [verifier tests](../tests/test_jit_register_allocator.cpp) cover
+aliased destinations, identity copies, register classes, scratch operands
+and slot reuse across instructions and mutually exclusive arms. All 98
+focused tests and `ninja -C build-debug all check` passed.
 
 ### 5.1d.3 Exercise the new builder with real allocations
 

@@ -5,8 +5,10 @@
 #include "runtime/fatal.h"
 
 #include <absl/container/flat_hash_map.h>
+#include <absl/container/flat_hash_set.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <optional>
 #include <unordered_set>
 #include <vector>
@@ -1019,6 +1021,76 @@ namespace cl::jit
             }
         }
 
+        void verify_transfer_phase(ParallelTransfer phase,
+                                   const AllocationConstraints &constraints)
+        {
+            absl::flat_hash_set<PhysicalLocation> destinations;
+            for(const Transfer &transfer: phase)
+            {
+                if(transfer.register_class >= RegisterClass::Count)
+                {
+                    fatal("invalid JIT transfer register class");
+                }
+                // PhysicalLocation equality compares stack offsets across
+                // kinds.
+                if(!destinations.insert(transfer.destination).second)
+                {
+                    fatal(
+                        "duplicate JIT transfer destination in parallel phase");
+                }
+                for(auto location: {transfer.source, transfer.destination})
+                {
+                    if(location.is_stack())
+                    {
+                        continue;
+                    }
+                    auto reg = location.reg();
+                    if(reg.register_class() != transfer.register_class)
+                    {
+                        fatal("JIT transfer register class mismatch");
+                    }
+                    auto scratch =
+                        constraints.register_class(transfer.register_class)
+                            .scratch();
+                    if(reg == scratch.saved || reg == scratch.temporary)
+                    {
+                        fatal("JIT transfer uses a reserved scratch register");
+                    }
+                }
+            }
+        }
+
+        // A slot has one class until the next original instruction, even
+        // when composition would eliminate one of the reads or writes.
+        void verify_slot_classes(const TransferSequence &first,
+                                 const TransferSequence &second)
+        {
+            absl::flat_hash_map<int32_t, RegisterClass> classes;
+            auto check = [&](PhysicalLocation location, RegisterClass cls) {
+                if(location.is_stack())
+                {
+                    auto [it, inserted] =
+                        classes.emplace(location.stack().frame_offset(), cls);
+                    if(!inserted && it->second != cls)
+                    {
+                        fatal("JIT stack slot changes class within a transfer "
+                              "sequence");
+                    }
+                }
+            };
+            for(const auto *sequence: {&first, &second})
+            {
+                for(ParallelTransfer phase: *sequence)
+                {
+                    for(const Transfer &transfer: phase)
+                    {
+                        check(transfer.source, transfer.register_class);
+                        check(transfer.destination, transfer.register_class);
+                    }
+                }
+            }
+        }
+
         struct ExpectedTransfers
         {
             std::vector<Transfer> regular;
@@ -1108,21 +1180,31 @@ namespace cl::jit
             {
                 fatal("unexpected published JIT transfer phase");
             }
+            for(ParallelTransfer phase: actual)
+            {
+                verify_transfer_phase(phase, constraints);
+            }
         };
         for(const Block *block: graph.blocks())
         {
-            check(TransferPoint::block_entry(block), schedule.entry(block));
+            auto entry = schedule.entry(block);
+            check(TransferPoint::block_entry(block), entry);
             for(InstructionId id: block->instruction_ids())
             {
-                check(TransferPoint::before_instruction(id),
-                      schedule.before(id));
+                auto before = schedule.before(id);
+                check(TransferPoint::before_instruction(id), before);
+                verify_slot_classes(entry, before);
+                entry.clear();
             }
             if(block->block_successor_edges().size() != 0)
             {
-                check(TransferPoint::block_exit(block), schedule.exit(block));
+                auto exit = schedule.exit(block);
+                check(TransferPoint::block_exit(block), exit);
                 for(const BlockEdge *edge: block->block_successor_edges())
                 {
-                    check(TransferPoint::block_edge(edge), schedule.edge(edge));
+                    auto moves = schedule.edge(edge);
+                    check(TransferPoint::block_edge(edge), moves);
+                    verify_slot_classes(exit, moves);
                 }
             }
         }

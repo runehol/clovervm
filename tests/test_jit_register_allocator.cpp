@@ -124,6 +124,42 @@ namespace cl::jit
             return AllocationConstraints(register_definitions(),
                                          std::move(overrides));
         }
+
+        // Give each endpoint its own bundle so aliases only become visible
+        // through the resolved physical locations.
+        void verify_transfers(
+            const ControlFlowGraph &graph,
+            std::initializer_list<std::pair<TransferPoint, Transfer>> transfers)
+        {
+            BundleTransferSchedule native;
+            std::vector<LiveBundle> bundles;
+            std::vector<ProgramLocation> locations;
+            for(const auto &[point, transfer]: transfers)
+            {
+                auto source = BundleId(bundles.size());
+                for(auto location: {transfer.source, transfer.destination})
+                {
+                    bundles.push_back({transfer.register_class, {}, {}, 0, 0});
+                    locations.push_back(ProgramLocation::physical(location));
+                }
+                native.add(point, TransferPhase::Regular,
+                           {source, BundleId(bundles.size() - 1)});
+            }
+            PreparedAllocationProblem problem({}, {}, {}, {}, {}, {}, {}, {});
+            RegisterAllocationResult allocation(
+                std::move(bundles),
+                BundleLocationAssignments(std::move(locations)),
+                std::move(native), {}, 0);
+            auto layout = AllocationFrameLayout::create(graph, 0);
+            ASSERT_TRUE(layout);
+            auto published =
+                publish_allocation(problem, allocation, layout.value());
+            constexpr std::array simds = {v0, v1};
+            AllocationConstraints constraints(
+                register_definitions(default_gprs, simds), {});
+            verify_published_allocation(graph, problem, allocation, constraints,
+                                        published);
+        }
     }  // namespace
 
     TEST(JitRegisterAllocator, ComputesMinimumInstructionLivenessCoverage)
@@ -1329,6 +1365,106 @@ namespace cl::jit
         EXPECT_TRUE(schedule.entry(exit).empty());
         EXPECT_TRUE(schedule.before(ret.id()).empty());
         EXPECT_TRUE(schedule.exit(exit).empty());
+    }
+
+    TEST(JitAllocationPublication, ChecksEachParallelPhaseBeforeComposition)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *block = builder.emplace_block();
+        auto parameter = builder.emplace_parameter<ParameterInstruction>(block);
+        auto ret = builder.emplace_instruction<BareReturnInstruction>(
+            block, TaggedValueRef(parameter));
+        auto *graph = builder.finalize();
+        auto entry = TransferPoint::block_entry(block);
+        auto before = TransferPoint::before_instruction(ret);
+        auto x = PhysicalLocation::reg(x0);
+        auto y = PhysicalLocation::reg(x1);
+        auto v = PhysicalLocation::reg(v0);
+        auto local =
+            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -1});
+        auto spill =
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -1});
+        constexpr auto gpr = RegisterClass::GPR;
+        constexpr auto simd = RegisterClass::SIMD;
+        auto scratch = gpr_constraints(default_gprs).materialization_scratch();
+
+        // Identities and overwrites in successive phases are legal.
+        verify_transfers(*graph, {{entry, {gpr, x, local}},
+                                  {before, {gpr, y, spill}},
+                                  {before, {gpr, x, x}}});
+        EXPECT_DEATH(verify_transfers(*graph, {{before, {gpr, x, local}},
+                                               {before, {gpr, y, spill}}}),
+                     "duplicate JIT transfer destination");
+        EXPECT_DEATH(verify_transfers(*graph, {{before, {gpr, x, y}},
+                                               {before, {gpr, x, y}}}),
+                     "duplicate JIT transfer destination");
+        EXPECT_DEATH(verify_transfers(*graph, {{before, {gpr, v, x}}}),
+                     "register class mismatch");
+        EXPECT_DEATH(verify_transfers(*graph, {{before, {gpr, x, v}}}),
+                     "register class mismatch");
+        EXPECT_DEATH(
+            verify_transfers(
+                *graph,
+                {{before, {gpr, PhysicalLocation::reg(scratch.gpr.saved), x}}}),
+            "reserved scratch register");
+        EXPECT_DEATH(
+            verify_transfers(
+                *graph,
+                {{before,
+                  {simd, v, PhysicalLocation::reg(scratch.simd.temporary)}}}),
+            "reserved scratch register");
+        EXPECT_DEATH(verify_transfers(*graph, {{before, {gpr, x, local}},
+                                               {before, {simd, spill, v}}}),
+                     "stack slot changes class");
+        // The terminator is the first instruction, so entry and before combine.
+        EXPECT_DEATH(verify_transfers(*graph, {{entry, {gpr, x, local}},
+                                               {before, {simd, spill, v}}}),
+                     "stack slot changes class");
+    }
+
+    TEST(JitAllocationPublication,
+         StackClassesResetAtInstructionsAndBetweenArms)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        Block *target = builder.emplace_block();
+        auto value = emplace_constant(builder, entry, Value::from_smi(1));
+        std::array<ProgramValueRef, 1> arguments = {value};
+        auto *left = builder.make_block_edge(entry, target, arguments);
+        auto *right = builder.make_block_edge(entry, target, arguments);
+        auto branch = builder.emplace_instruction<ConditionalBranchInstruction>(
+            entry, value, left, right);
+        auto parameter =
+            builder.emplace_parameter<ParameterInstruction>(target);
+        builder.emplace_instruction<BareReturnInstruction>(
+            target, TaggedValueRef(parameter));
+        auto *graph = builder.finalize();
+
+        auto start = TransferPoint::block_entry(entry);
+        auto first = TransferPoint::before_instruction(value.instruction_id());
+        auto before = TransferPoint::before_instruction(branch);
+        auto exit = TransferPoint::block_exit(entry);
+        auto a = TransferPoint::block_edge(left);
+        auto b = TransferPoint::block_edge(right);
+        auto slot =
+            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -1});
+        Transfer store{RegisterClass::GPR, PhysicalLocation::reg(x0), slot};
+        Transfer load{RegisterClass::SIMD, slot, PhysicalLocation::reg(v0)};
+        Transfer other{
+            RegisterClass::GPR, PhysicalLocation::reg(x1),
+            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -2})};
+
+        verify_transfers(*graph,
+                         {{start, store}, {before, load}, {exit, store}});
+        verify_transfers(*graph, {{exit, other}, {a, store}, {b, load}});
+        EXPECT_DEATH(verify_transfers(*graph, {{start, store}, {first, load}}),
+                     "stack slot changes class");
+        EXPECT_DEATH(verify_transfers(*graph, {{exit, store}, {a, load}}),
+                     "stack slot changes class");
+        EXPECT_DEATH(verify_transfers(*graph, {{exit, store}, {b, load}}),
+                     "stack slot changes class");
     }
 
     TEST(JitAllocationPublication, RejectsOrphanedAndChangedTransfers)
