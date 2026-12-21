@@ -275,5 +275,20 @@ namespace cl::jit
         EXPECT_EQ(new_loop, direct_edge->target());
         EXPECT_EQ(jump.id(), direct.overlay.original_id(
                                  new_loop->instruction_ids().back()));
+
+        // On a shared target, only the arm that repeats the exit swap
+        // cancels it. The other arm still has to execute the swap.
+        cancelled.exits[entry] = {swap};
+        cancelled.edges[yes] = {swap};
+        auto partial = materialize_cfg(session, *original, cancelled, scratch);
+        const auto &routed = partial.graph->blocks();
+        ASSERT_EQ(3u, routed.size());
+        auto split =
+            routed[0]->instruction_at(0).as<ConditionalBranchInstruction>();
+        EXPECT_EQ(routed[1], split.true_edge()->target());
+        EXPECT_EQ(routed[2], split.false_edge()->target());
+        ASSERT_EQ(1u, routed[2]->block_successor_edges().size());
+        EXPECT_EQ(routed[1], routed[2]->block_successor_edges()[0]->target());
+        EXPECT_EQ(4u, routed[2]->instructions().size());
     }
 }  // namespace cl::jit

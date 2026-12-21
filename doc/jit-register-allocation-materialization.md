@@ -3,11 +3,11 @@
 | Field | Value |
 |---|---|
 | Document type | Design |
-| Status | Draft |
-| Implementation | Partial |
+| Status | Accepted |
+| Implementation | The Lean algorithm and proofs, C++ materializer and AArch64 backend integration are complete. |
 | Scope | Lowering allocated blocks and assembling the emission CFG from lowered arms |
 | Owning layers | Allocation supplies transfers and occurrence assignments. Materialization lowers transfers. Projection builds helpers and binds scratch registers. The emitter looks up original operands and chooses layout. |
-| Validated against | N/A |
+| Validated against | [Final verification and proof scope](jit-register-allocation-materialization-implementation.md#53e-verify-the-final-implementation) |
 | Supersedes | N/A |
 
 ## Materialization contract
@@ -1108,7 +1108,7 @@ The assignments object needs no separate storage pointer.
 
 ### Shared frame layout
 
-The input adapter and legacy materializer share
+The allocator resolves transfers and occurrence assignments using one
 [`AllocationFrameLayout`](../src/jit/allocation_publication.cpp).
 Slot `i` maps to `-(ordinary_extent + i + 1)`, where `ordinary_extent` is
 the ABI-aligned size of locals and temporaries in frame slots. The

@@ -1011,6 +1011,71 @@ def delete_equality():
                       code, {static_cast<uint64_t>(Value::True().as.integer)}));
     }
 
+    TEST(AArch64Execution, DuplicatesDifferentInputsOnArmsWithSharedTarget)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        Block *target = builder.emplace_block();
+        auto condition = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto a = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto b = builder.emplace_parameter<ParameterInstruction>(entry);
+        std::array yes{ProgramValueRef(a), ProgramValueRef(a)};
+        std::array no{ProgramValueRef(b), ProgramValueRef(b)};
+        builder.emplace_instruction<ConditionalBranchInstruction>(
+            entry, TaggedValueRef(condition),
+            builder.make_block_edge(entry, target, yes),
+            builder.make_block_edge(entry, target, no));
+        auto left = builder.emplace_parameter<ParameterInstruction>(target);
+        auto right = builder.emplace_parameter<ParameterInstruction>(target);
+        auto both = builder.emplace_instruction<AndSMIInstruction>(
+            target, TaggedValueRef(left), TaggedValueRef(right));
+        builder.emplace_instruction<BareReturnInstruction>(
+            target, TaggedValueRef(both));
+        ControlFlowGraph *graph = builder.finalize();
+
+        // Each arm keeps one input in place and copies it over the other.
+        AllocationConstraints platform =
+            make_aarch64_allocation_constraints(*graph);
+        std::vector<InstructionAllocationConstraints> overrides =
+            platform.instruction_overrides();
+        auto pin = [&](Instruction parameter, PhysicalRegister reg) {
+            overrides.emplace_back(
+                parameter, std::vector<ProgramValueUseConstraint>{},
+                ResultConstraint{
+                    AccessTiming::Late,
+                    LocationRequirement::fixed(PhysicalLocation::reg(reg))});
+        };
+        pin(left, x1);
+        pin(right, x2);
+        AllocationConstraints constraints(platform.register_classes(),
+                                          std::move(overrides));
+        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+            allocate_and_materialize(session, *graph, constraints);
+        ASSERT_TRUE(allocation);
+        const auto &[published, output] = allocation.value();
+        const EffectiveAssignments assignments(published.assignments(),
+                                               output.overlay);
+        EXPECT_EQ(PhysicalLocation::reg(x1), assignments.input(both, 0));
+        EXPECT_EQ(PhysicalLocation::reg(x2), assignments.input(both, 1));
+        CodeCache cache;
+        Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
+            *output.graph, assignments, cache, no_side_exit_thunk());
+        ASSERT_TRUE(emission);
+        // The inputs have disjoint bits. A missing copy makes the AND zero.
+        auto run = [&](Value flag) {
+            return execute_published_jit(
+                emission.value(),
+                {static_cast<uint64_t>(flag.as.integer),
+                 static_cast<uint64_t>(Value::from_smi(5).as.integer),
+                 static_cast<uint64_t>(Value::from_smi(10).as.integer)});
+        };
+        EXPECT_EQ(static_cast<uint64_t>(Value::from_smi(5).as.integer),
+                  run(Value::True()));
+        EXPECT_EQ(static_cast<uint64_t>(Value::from_smi(10).as.integer),
+                  run(Value::False()));
+    }
+
     TEST(AArch64Execution, EmitsAllocationCreatedEdgeTransferBlock)
     {
         CompilationSession session{test::compiler_thread()};
@@ -3513,6 +3578,97 @@ def replace_equal():
         expected_trusted_handler_thread = nullptr;
     }
 
+    TEST(AArch64Execution, ObserverReceivesMachineGraphWithoutTransfers)
+    {
+        class Observer : public JitCompilationObserver
+        {
+        public:
+            void on_machine_ssa_ir(const ControlFlowGraph &graph) override
+            {
+                EXPECT_EQ(IRLevel::MachineSSA, graph.ir_level());
+                saw_ssa = true;
+            }
+
+            void on_machine_ir(const ControlFlowGraph &graph,
+                               const EffectiveAssignments &assignments) override
+            {
+                EXPECT_TRUE(saw_ssa);
+                EXPECT_EQ(IRLevel::Machine, graph.ir_level());
+                const Block *entry = graph.normal_entry_block();
+                ASSERT_EQ(1u, entry->instructions().size());
+                Instruction ret = entry->instruction_at(0);
+                ASSERT_EQ(InstructionKind::BareReturn, ret.kind());
+                EXPECT_EQ(PhysicalLocation::reg(x0), assignments.input(ret, 0));
+                saw_machine = true;
+            }
+
+            bool saw_ssa = false;
+            bool saw_machine = false;
+        };
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::Core);
+        Block *entry = builder.emplace_block();
+        auto input = builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(input));
+        ControlFlowGraph *graph = builder.finalize();
+        Observer observer;
+        CodeCache cache;
+        ASSERT_TRUE(compile_to_aarch64(session, *graph, cache,
+                                       no_side_exit_thunk(),
+                                       JitCompilerOptions{&observer}));
+        EXPECT_TRUE(observer.saw_machine);
+    }
+
+    TEST(AArch64Execution, ObserverSeesBothLocationsOfRepeatedCallArgument)
+    {
+        class Observer : public JitCompilationObserver
+        {
+        public:
+            void on_machine_ir(const ControlFlowGraph &graph,
+                               const EffectiveAssignments &assignments) override
+            {
+                for(Instruction instruction:
+                    graph.normal_entry_block()->instructions())
+                {
+                    if(instruction.kind() !=
+                       InstructionKind::TrustedHandlerCall)
+                    {
+                        continue;
+                    }
+                    auto call = instruction.as<TrustedHandlerCallInstruction>();
+                    ASSERT_EQ(2u, call.arguments().size());
+                    EXPECT_EQ(call.arguments()[0].instruction_id(),
+                              call.arguments()[1].instruction_id());
+                    const size_t first = call.arguments_operand_index;
+                    EXPECT_EQ(PhysicalLocation::reg(x1),
+                              assignments.input(call, first));
+                    EXPECT_EQ(PhysicalLocation::reg(x2),
+                              assignments.input(call, first + 1));
+                    saw_call = true;
+                }
+            }
+            bool saw_call = false;
+        };
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::Core);
+        Block *entry = builder.emplace_block();
+        auto input = builder.emplace_parameter<ParameterInstruction>(entry);
+        std::array args{TaggedValueRef(input), TaggedValueRef(input)};
+        auto call = builder.emplace_instruction<TrustedHandlerCallInstruction>(
+            entry, args,
+            erase_trusted_handler_target(test_trusted_binary_handler));
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(call));
+        ControlFlowGraph *graph = builder.finalize();
+        Observer observer;
+        CodeCache cache;
+        ASSERT_TRUE(compile_to_aarch64(session, *graph, cache,
+                                       no_side_exit_thunk(),
+                                       JitCompilerOptions{&observer}));
+        EXPECT_TRUE(observer.saw_call);
+    }
+
     TEST(AArch64Execution, MachineComparisonFusionRespectsCopiesAndEdgeUses)
     {
         enum class Use
@@ -3892,7 +4048,7 @@ subtract(5.0, 2.0)
             << trace;
     }
 
-    TEST(AArch64Execution, MachineSpillsF64AcrossNativeCall)
+    TEST(AArch64Execution, MachineReusesF64SpillSlotAcrossNativeCalls)
     {
         test::VmTestContext context;
         ThreadState::ActivationScope activation_scope(context.thread());
@@ -3908,8 +4064,14 @@ subtract(5.0, 2.0)
         builder.emplace_instruction<BoxF64Instruction>(entry, F64Ref(other));
         auto sum = builder.emplace_instruction<AddF64Instruction>(
             entry, F64Ref(value), F64Ref(value));
-        auto result =
-            builder.emplace_instruction<BoxF64Instruction>(entry, F64Ref(sum));
+        // The first value is dead. Keep only its sum live across another call.
+        auto next = builder.emplace_instruction<ConstF64Instruction>(
+            entry, std::bit_cast<uint64_t>(4.5));
+        builder.emplace_instruction<BoxF64Instruction>(entry, F64Ref(next));
+        auto doubled = builder.emplace_instruction<AddF64Instruction>(
+            entry, F64Ref(sum), F64Ref(sum));
+        auto result = builder.emplace_instruction<BoxF64Instruction>(
+            entry, F64Ref(doubled));
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(result));
         ControlFlowGraph *graph = builder.finalize();
@@ -3921,16 +4083,39 @@ subtract(5.0, 2.0)
         const auto &[published, output] = allocation.value();
         const EffectiveAssignments assignments(published.assignments(),
                                                output.overlay);
-        bool stored = false;
-        bool loaded = false;
+        ASSERT_EQ(1u, published.managed_frame_spill_extent());
+        // Each call spills a different value to the same physical frame slot.
+        size_t stores = 0;
+        size_t loads = 0;
+        const int32_t offset =
+            -static_cast<int32_t>(round_up_to_abi_alignment(
+                code_object->n_locals + code_object->n_temporaries)) -
+            1;
         for(Instruction instruction:
             output.graph->normal_entry_block()->instructions())
         {
-            stored |= instruction.kind() == InstructionKind::RegisterStoreStack;
-            loaded |= instruction.kind() == InstructionKind::RegisterLoadStack;
+            if(instruction.kind() == InstructionKind::RegisterStoreStack)
+            {
+                StackLocation slot =
+                    instruction.as<RegisterStoreStackInstruction>()
+                        .destination();
+                EXPECT_EQ(StackLocationKind::SpillSlot, slot.kind());
+                EXPECT_EQ(offset, slot.frame_offset());
+                EXPECT_EQ(stores, loads);
+                ++stores;
+            }
+            if(instruction.kind() == InstructionKind::RegisterLoadStack)
+            {
+                StackLocation slot =
+                    instruction.as<RegisterLoadStackInstruction>().source();
+                EXPECT_EQ(StackLocationKind::SpillSlot, slot.kind());
+                EXPECT_EQ(offset, slot.frame_offset());
+                EXPECT_EQ(stores, loads + 1);
+                ++loads;
+            }
         }
-        ASSERT_TRUE(stored);
-        ASSERT_TRUE(loaded);
+        EXPECT_EQ(2u, stores);
+        EXPECT_EQ(2u, loads);
         CodeCache cache;
         Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
             *output.graph, assignments, cache, no_side_exit_thunk());
@@ -3940,7 +4125,7 @@ subtract(5.0, 2.0)
             execute_published_jit(emission.value(), {}, context.thread()));
         StackRoot<Value> owned_result(context.thread(), boxed_result);
         ASSERT_TRUE(has_native_layout<Float>(owned_result.raw_value()));
-        EXPECT_DOUBLE_EQ(5.0,
+        EXPECT_DOUBLE_EQ(10.0,
                          owned_result.raw_value().get_ptr<Float>()->value());
         EXPECT_FALSE(context.thread()->has_pending_exception());
     }

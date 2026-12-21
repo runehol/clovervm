@@ -1907,6 +1907,48 @@ namespace cl::jit
         EXPECT_EQ(blocks[1], blocks[2]->block_successor_edges()[0]->target());
     }
 
+    TEST(JitAllocationIntegration,
+         RoutesSwappedLoopParametersBackToRebuiltBlock)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        Block *loop = builder.emplace_block();
+        auto a = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto b = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto left = builder.emplace_parameter<ParameterInstruction>(loop);
+        auto right = builder.emplace_parameter<ParameterInstruction>(loop);
+        std::array initial{ProgramValueRef(a), ProgramValueRef(b)};
+        std::array swapped{ProgramValueRef(right), ProgramValueRef(left)};
+        BlockEdge *start = builder.make_block_edge(entry, loop, initial);
+        BlockEdge *back = builder.make_block_edge(loop, loop, swapped);
+        builder.emplace_instruction<UnconditionalBranchInstruction>(entry,
+                                                                    start);
+        builder.emplace_instruction<UnconditionalBranchInstruction>(loop, back);
+        ControlFlowGraph *graph = builder.finalize();
+
+        AllocationConstraints constraints = gpr_constraints(
+            default_gprs, {fixed_result(a, x0), fixed_result(b, x1),
+                           fixed_result(left, x0), fixed_result(right, x1)});
+        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+            allocate_and_materialize(session, *graph, constraints);
+        ASSERT_TRUE(allocation);
+        const auto &[published, output] = allocation.value();
+        EXPECT_TRUE(published.transfers().edge(start).empty());
+        ASSERT_FALSE(published.transfers().edge(back).empty());
+        const auto &blocks = output.graph->blocks();
+        ASSERT_EQ(3u, blocks.size());
+        const Block *rebuilt = blocks[1];
+        const Block *helper = blocks[2];
+        ASSERT_EQ(1u, rebuilt->block_successor_edges().size());
+        EXPECT_EQ(helper, rebuilt->block_successor_edges()[0]->target());
+        EXPECT_EQ(back->arguments(),
+                  rebuilt->block_successor_edges()[0]->arguments());
+        ASSERT_EQ(1u, helper->block_successor_edges().size());
+        EXPECT_EQ(rebuilt, helper->block_successor_edges()[0]->target());
+        EXPECT_EQ(4u, helper->instructions().size());
+    }
+
     TEST(JitAllocationIntegration, EmptyScheduleReusesInstructionsInFreshGraph)
     {
         CompilationSession session{test::compiler_thread()};

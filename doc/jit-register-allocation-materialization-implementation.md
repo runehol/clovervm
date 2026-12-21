@@ -3,11 +3,11 @@
 | Field | Value |
 |---|---|
 | Document type | Implementation plan |
-| Status | Proposed |
-| Implementation | Partial |
+| Status | Complete |
+| Implementation | All five stages complete. The AArch64 backend uses the rebuilt Machine CFG. |
 | Scope | Prove the executable Lean algorithm, reproduce it in C++, then switch the VM to the new materializer |
 | Owning layers | Lean owns the model and proofs. The JIT owns allocation, materialization, projection and emission. The differential harness checks correspondence. |
-| Validated against | N/A |
+| Validated against | Production code at `2e54ee2c` with the [final integration tests](#53e-verify-the-final-implementation) |
 | Supersedes | N/A |
 
 The [design](jit-register-allocation-materialization.md) defines the contract.
@@ -866,7 +866,30 @@ transfers retain their encodings. All 173 focused tests and
 
 #### 5.3e Verify the final implementation
 
-- [ ] Repeat the Lake build and axiom audits, differential campaigns,
+- [x] Repeat the Lake build and axiom audits, differential campaigns,
   [production integration cases](jit-register-allocation-materialization.md#integration-tests-for-production-adapters)
   and full Debug checks on the final tree. Record results and update
   implementation status only after verification succeeds.
+
+The clean Lean 4.35.0 build passed all 29 [guarded axiom checks](../proofs/jit/CloverJIT/Audit.lean).
+The audited claims depend only on `propext` and, for 25 claims, `Quot.sound`.
+The format, runner and CLI executables, 26 Python harness tests and the
+directed expected-output comparison passed. All 1,100 comparisons across
+[seeds 4200–4204](../proofs/jit/materializer-differential-format.md#recorded-campaign-results)
+matched exactly, reproducing the recorded coverage counts including the smoke run.
+
+The final integration pass added checks at three boundaries.
+
+- [Real allocation](../tests/test_jit_register_allocator.cpp) routes a swap
+  on a loop backedge through a helper to the rebuilt loop. A
+  [supplied schedule](../tests/test_jit_cfg_materializer.cpp) forces an
+  exit swap to cancel on just one of two arms sharing a target.
+- [Native execution](../tests/test_aarch64_execution.cpp) returns the
+  correct duplicated value on both arms. Two disjoint F64 spills use one
+  published slot and reload from the expected offset across native calls.
+- The backend observer receives both IR levels with an empty schedule and
+  resolves two occurrences of the same call argument to `x1` and `x2`.
+
+All 472 focused tests and `ninja -C build-debug all check` passed. The Lean
+proof starts at the published schedule. Allocator correctness, automatic
+tiering and large-frame addressing remain separate work.
