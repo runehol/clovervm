@@ -610,13 +610,18 @@ All 82 focused tests and `ninja -C build-debug all check` passed.
 
 ### 5.2d.2b Generate transitions from resolved bindings
 
-- [ ] Make the [transition program emitter](../src/jit/transition_program_emitter.cpp)
+- [x] Make the [transition program emitter](../src/jit/transition_program_emitter.cpp)
   consume a resolved binding directly. Check region arity and preserve
   parameter order. Remove the separate argument-location span and keep
   assignment lookup outside transition generation.
-- [ ] Migrate transition fixtures and verify execution, repeated arguments
+- [x] Migrate transition fixtures and verify execution, repeated arguments
   and rejection of mismatched arity. Keep the legacy CFG caller working
   until 5.2d.2c.
+
+The [transition tests](../tests/test_transition_program_emitter.cpp) execute
+recovery from repeated register locations in parameter order and reject
+both missing and extra arguments. All 83 focused tests and
+`ninja -C build-debug all check` passed.
 
 ### 5.2d.2c Use binding IDs throughout emission
 

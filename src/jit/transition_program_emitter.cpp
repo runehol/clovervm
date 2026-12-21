@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -24,16 +25,26 @@ namespace cl::jit
         class SideExitTransitionEmitter
         {
         public:
-            SideExitTransitionEmitter(
-                const CompilationStorage &storage,
-                const BytecodeStateOrder &state_order,
-                std::span<const InstructionId> instructions,
-                absl::flat_hash_map<InstructionId, TransitionLocation>
-                    value_locations)
-                : storage_(&storage), state_order_(&state_order),
-                  instructions_(instructions),
-                  value_locations_(std::move(value_locations))
+            SideExitTransitionEmitter(const CompilationStorage &storage,
+                                      const BytecodeStateOrder &state_order,
+                                      const SideExitBinding &binding)
+                : storage_(&storage), state_order_(&state_order)
             {
+                const SideExitRegion &region =
+                    storage.side_exit_region(binding.region);
+                auto parameters = region.parameter_ids();
+                if(binding.arguments.size() != parameters.size())
+                {
+                    fatal("transition program binding arguments do not match "
+                          "side-exit region parameters");
+                }
+                instructions_ = region.instruction_ids();
+                value_locations_.reserve(parameters.size());
+                for(size_t index = 0; index < parameters.size(); ++index)
+                {
+                    value_locations_.emplace(parameters[index],
+                                             binding.arguments[index]);
+                }
             }
 
             std::vector<TransitionInstruction> build() &&
@@ -162,47 +173,14 @@ namespace cl::jit
             absl::flat_hash_map<InstructionId, TransitionLocation>
                 value_locations_;
         };
-
-        absl::flat_hash_map<InstructionId, TransitionLocation>
-        side_exit_binding_value_locations(
-            const CompilationStorage &storage, LegacySideExitBinding binding,
-            std::span<const TransitionLocation> argument_locations)
-        {
-            const SideExitRegion &region =
-                storage.side_exit_region(binding.region);
-            if(binding.arguments.size() != region.parameter_ids().size())
-            {
-                fatal("transition program binding arguments do not match "
-                      "side-exit region parameters");
-            }
-            if(argument_locations.size() != binding.arguments.size())
-            {
-                fatal("transition program argument locations do not match "
-                      "side-exit binding arguments");
-            }
-
-            absl::flat_hash_map<InstructionId, TransitionLocation> result;
-            for(size_t index = 0; index < region.parameter_ids().size();
-                ++index)
-            {
-                result.emplace(region.parameter_ids()[index],
-                               argument_locations[index]);
-            }
-            return result;
-        }
     }  // namespace
 
-    std::vector<TransitionInstruction> emit_side_exit_transition_program(
-        const CompilationStorage &storage,
-        const BytecodeStateOrder &state_order, LegacySideExitBinding binding,
-        std::span<const TransitionLocation> argument_locations)
+    std::vector<TransitionInstruction>
+    emit_side_exit_transition_program(const CompilationStorage &storage,
+                                      const BytecodeStateOrder &state_order,
+                                      const SideExitBinding &binding)
     {
-        const SideExitRegion &region = storage.side_exit_region(binding.region);
-        return SideExitTransitionEmitter(
-                   storage, state_order, region.instruction_ids(),
-                   side_exit_binding_value_locations(storage, binding,
-                                                     argument_locations))
-            .build();
+        return SideExitTransitionEmitter(storage, state_order, binding).build();
     }
 
 }  // namespace cl::jit

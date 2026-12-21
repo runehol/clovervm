@@ -4,7 +4,6 @@
 #include "jit/side_exit_binding.h"
 #include "jit/transition_program.h"
 
-#include <span>
 #include <vector>
 
 namespace cl::jit
@@ -12,10 +11,10 @@ namespace cl::jit
     class BytecodeStateOrder;
     class CompilationStorage;
 
-    std::vector<TransitionInstruction> emit_side_exit_transition_program(
-        const CompilationStorage &storage,
-        const BytecodeStateOrder &state_order, LegacySideExitBinding binding,
-        std::span<const TransitionLocation> argument_locations);
+    std::vector<TransitionInstruction>
+    emit_side_exit_transition_program(const CompilationStorage &storage,
+                                      const BytecodeStateOrder &state_order,
+                                      const SideExitBinding &binding);
 
 }  // namespace cl::jit
 

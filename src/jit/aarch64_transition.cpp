@@ -136,16 +136,16 @@ namespace cl::jit
         const BytecodeStateOrder &state_order, LegacySideExitBinding binding,
         const LocationAssignments &locations)
     {
-        std::vector<TransitionLocation> argument_locations;
-        argument_locations.reserve(binding.arguments.size());
+        SideExitBinding resolved{binding.region, {}};
+        resolved.arguments.reserve(binding.arguments.size());
         for(size_t index = 0; index < binding.arguments.size(); ++index)
         {
-            argument_locations.push_back(aarch64_transition_location(
+            resolved.arguments.push_back(aarch64_transition_location(
                 locations.location_for(binding.arguments[index])));
         }
 
-        return emit_side_exit_transition_program(storage, state_order, binding,
-                                                 argument_locations);
+        return emit_side_exit_transition_program(storage, state_order,
+                                                 resolved);
     }
 
 }  // namespace cl::jit
