@@ -8,6 +8,7 @@
 #include "jit/aarch64_cfg_emitter.h"
 #include "jit/aarch64_jit_entry.h"
 #include "jit/aarch64_link_register_preservation.h"
+#include "jit/block_order.h"
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
 #include "jit/core_bytecode_translator.h"
@@ -138,6 +139,24 @@ namespace cl::jit
                 }
             }
             return instruction_count;
+        }
+
+        size_t unconditional_branch_count(const PublishedCode &code)
+        {
+            size_t count = 0;
+            const void *instructions = reinterpret_cast<const void *>(
+                code.entry().bits_for_indirect_target());
+            size_t instruction_count =
+                code.encoded_code_size() / sizeof(uint32_t);
+            for(size_t index = 0; index < instruction_count; ++index)
+            {
+                uint32_t instruction = instruction_at(instructions, index);
+                if((instruction & 0xfc000000u) == 0x14000000u)
+                {
+                    ++count;
+                }
+            }
+            return count;
         }
 
         PublishedCode publish_allocation(CodeCache &cache,
@@ -770,115 +789,210 @@ def delete_equality():
                   function(std::numeric_limits<double>::quiet_NaN(), 3.0));
     }
 
-    TEST(AArch64Execution, BranchesOnInlineTruthinessWithEitherFallthrough)
+    TEST(AArch64Execution, BranchesOnInlineTruthinessInReversePostorder)
     {
-        auto execute = [](bool true_falls_through, Value condition) {
+        enum class Fallthrough
+        {
+            TrueArm,
+            FalseArm,
+            Neither
+        };
+        for(Fallthrough fallthrough:
+            {Fallthrough::TrueArm, Fallthrough::FalseArm, Fallthrough::Neither})
+        {
+            SCOPED_TRACE(static_cast<int>(fallthrough));
             CompilationSession session{test::compiler_thread()};
             GraphBuilder builder(session, IRLevel::MachineSSA);
             Block *entry = builder.emplace_block();
-            Block *first = builder.emplace_block();
-            Block *second = builder.emplace_block();
-            Block *if_true = true_falls_through ? first : second;
-            Block *if_false = true_falls_through ? second : first;
-            ParameterInstruction input =
+            Block *if_true = builder.emplace_block();
+            Block *if_false = builder.emplace_block();
+            Block *test = builder.emplace_block();
+            auto input = builder.emplace_parameter<ParameterInstruction>(entry);
+            auto bypass =
                 builder.emplace_parameter<ParameterInstruction>(entry);
-            BlockEdge *true_edge = builder.make_block_edge(entry, if_true);
-            BlockEdge *false_edge = builder.make_block_edge(entry, if_false);
+            auto condition =
+                builder.emplace_parameter<ParameterInstruction>(test);
+
+            LocationAssignmentsBuilder locations;
+            // DFS visits the bypass first. Only targets not reached by
+            // that path can fall through from the block under test.
+            Block *other =
+                fallthrough == Fallthrough::TrueArm ? if_false : if_true;
+            if(fallthrough == Fallthrough::Neither)
+            {
+                other = builder.emplace_block();
+                auto constant = builder.emplace_instruction<ConstInstruction>(
+                    other, Value::True());
+                locations.assign(constant.id(), PhysicalLocation::reg(x0));
+                builder.emplace_instruction<ConditionalBranchInstruction>(
+                    other, TaggedValueRef(constant),
+                    builder.make_block_edge(other, if_true),
+                    builder.make_block_edge(other, if_false));
+            }
+            std::array args{ProgramValueRef(input)};
             builder.emplace_instruction<ConditionalBranchInstruction>(
-                entry, TaggedValueRef(input), true_edge, false_edge);
-            ConstInstruction true_result =
-                builder.emplace_instruction<ConstInstruction>(if_true,
-                                                              Value::True());
+                entry, TaggedValueRef(bypass),
+                builder.make_block_edge(entry, other),
+                builder.make_block_edge(entry, test, args));
+            builder.emplace_instruction<ConditionalBranchInstruction>(
+                test, TaggedValueRef(condition),
+                builder.make_block_edge(test, if_true),
+                builder.make_block_edge(test, if_false));
+            auto true_result = builder.emplace_instruction<ConstInstruction>(
+                if_true, Value::True());
             builder.emplace_instruction<BareReturnInstruction>(
                 if_true, TaggedValueRef(true_result));
-            ConstInstruction false_result =
-                builder.emplace_instruction<ConstInstruction>(if_false,
-                                                              Value::False());
+            auto false_result = builder.emplace_instruction<ConstInstruction>(
+                if_false, Value::False());
             builder.emplace_instruction<BareReturnInstruction>(
                 if_false, TaggedValueRef(false_result));
             ControlFlowGraph *graph = builder.finalize();
-            LocationAssignments locations = assign_program_values_to_x0(*graph);
+            const std::vector<const Block *> layout =
+                ordered_blocks(*graph, BlockOrder::Forward);
+            ASSERT_EQ(test, layout[1]);
+            ASSERT_EQ(fallthrough == Fallthrough::TrueArm,
+                      layout[2] == if_true);
+            ASSERT_EQ(fallthrough == Fallthrough::FalseArm,
+                      layout[2] == if_false);
+
+            locations.assign(input.id(), PhysicalLocation::reg(x0));
+            locations.assign(bypass.id(), PhysicalLocation::reg(x1));
+            locations.assign(condition.id(), PhysicalLocation::reg(x0));
+            locations.assign(true_result.id(), PhysicalLocation::reg(x0));
+            locations.assign(false_result.id(), PhysicalLocation::reg(x0));
 
             CodeCache cache;
-            auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
-                                                  no_side_exit_thunk());
-            EXPECT_TRUE(emission);
-            PublishedCode code = std::move(emission).value();
-            return execute_published_jit(
-                code, {static_cast<uint64_t>(condition.as.integer)});
-        };
-
-        const Value falsy[] = {Value::None(), Value::False(),
-                               Value::from_smi(0)};
-        const Value truthy[] = {Value::True(), Value::Ellipsis(),
-                                Value::from_smi(42)};
-        for(bool true_falls_through: {false, true})
-        {
-            for(Value condition: falsy)
-            {
+            Result<PublishedCode, JitCodeError> emission =
+                emit_aarch64_from_cfg(*graph, std::move(locations).finalize(),
+                                      cache, no_side_exit_thunk());
+            ASSERT_TRUE(emission);
+            const PublishedCode &code = emission.value();
+            EXPECT_EQ(fallthrough == Fallthrough::Neither ? 1u : 0u,
+                      unconditional_branch_count(code));
+            auto execute = [&](Value value) {
+                return execute_published_jit(
+                    code, {static_cast<uint64_t>(value.as.integer),
+                           static_cast<uint64_t>(Value::False().as.integer)});
+            };
+            for(Value value:
+                {Value::None(), Value::False(), Value::from_smi(0)})
                 EXPECT_EQ(static_cast<uint64_t>(Value::False().as.integer),
-                          execute(true_falls_through, condition));
-            }
-            for(Value condition: truthy)
-            {
+                          execute(value));
+            for(Value value:
+                {Value::True(), Value::Ellipsis(), Value::from_smi(42)})
                 EXPECT_EQ(static_cast<uint64_t>(Value::True().as.integer),
-                          execute(true_falls_through, condition));
-            }
+                          execute(value));
         }
     }
 
-    TEST(AArch64Execution, BranchesWhenNeitherSuccessorFallsThrough)
+    TEST(AArch64Execution, MachineFallsThroughBothSidesOfCopyHelper)
     {
         CompilationSession session{test::compiler_thread()};
         GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
-        Block *join = builder.emplace_block();
-        Block *if_true = builder.emplace_block();
-        Block *if_false = builder.emplace_block();
-        ParameterInstruction condition =
-            builder.emplace_parameter<ParameterInstruction>(entry);
-        BlockEdge *true_edge = builder.make_block_edge(entry, if_true);
-        BlockEdge *false_edge = builder.make_block_edge(entry, if_false);
-        builder.emplace_instruction<ConditionalBranchInstruction>(
-            entry, TaggedValueRef(condition), true_edge, false_edge);
-        ParameterInstruction result =
-            builder.emplace_parameter<ParameterInstruction>(join);
+        Block *target = builder.emplace_block();
+        builder.emplace_parameter<ParameterInstruction>(entry);
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        std::array args{ProgramValueRef(value)};
+        builder.emplace_instruction<UnconditionalBranchInstruction>(
+            entry, builder.make_block_edge(entry, target, args));
+        auto result = builder.emplace_parameter<ParameterInstruction>(target);
         builder.emplace_instruction<BareReturnInstruction>(
-            join, TaggedValueRef(result));
-        ConstInstruction true_result =
-            builder.emplace_instruction<ConstInstruction>(if_true,
-                                                          Value::True());
-        std::array<ProgramValueRef, 1> true_arguments = {
-            ProgramValueRef(true_result)};
-        BlockEdge *true_join =
-            builder.make_block_edge(if_true, join, true_arguments);
-        builder.emplace_instruction<UnconditionalBranchInstruction>(if_true,
-                                                                    true_join);
-        ConstInstruction false_result =
-            builder.emplace_instruction<ConstInstruction>(if_false,
-                                                          Value::False());
-        std::array<ProgramValueRef, 1> false_arguments = {
-            ProgramValueRef(false_result)};
-        BlockEdge *false_join =
-            builder.make_block_edge(if_false, join, false_arguments);
-        builder.emplace_instruction<UnconditionalBranchInstruction>(if_false,
-                                                                    false_join);
+            target, TaggedValueRef(result));
         ControlFlowGraph *graph = builder.finalize();
-        LocationAssignments locations = assign_program_values_to_x0(*graph);
 
-        CodeCache cache;
-        auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
-                                              no_side_exit_thunk());
-
-        ASSERT_TRUE(emission);
-        PublishedCode code = std::move(emission).value();
-        EXPECT_EQ(static_cast<uint64_t>(Value::False().as.integer),
-                  execute_published_jit(
-                      code, {static_cast<uint64_t>(Value::None().as.integer)}));
+        // Force x1 -> x0 on the edge instead of before the return.
+        AllocationConstraints platform =
+            make_aarch64_allocation_constraints(*graph);
+        std::vector<InstructionAllocationConstraints> overrides =
+            platform.instruction_overrides();
+        overrides.emplace_back(
+            result, std::vector<ProgramValueUseConstraint>{},
+            ResultConstraint{
+                AccessTiming::Late,
+                LocationRequirement::fixed(PhysicalLocation::reg(x0))});
+        AllocationConstraints constraints(platform.register_classes(),
+                                          std::move(overrides));
+        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+            allocate_and_materialize(session, *graph, constraints);
+        ASSERT_TRUE(allocation);
+        const auto &[published, output] = allocation.value();
+        const EffectiveAssignments assignments(published.assignments(),
+                                               output.overlay);
+        const std::vector<Block *> storage = output.graph->blocks();
+        ASSERT_EQ(3u, storage.size());
+        ASSERT_EQ(InstructionKind::RegisterMove,
+                  storage[2]->instruction_at(0).kind());
         EXPECT_EQ(
-            static_cast<uint64_t>(Value::True().as.integer),
-            execute_published_jit(
-                code, {static_cast<uint64_t>(Value::from_smi(42).as.integer)}));
+            (std::vector<const Block *>{storage[0], storage[2], storage[1]}),
+            ordered_blocks(*output.graph, BlockOrder::Forward));
+        CodeCache cache;
+        Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
+            *output.graph, assignments, cache, no_side_exit_thunk());
+        ASSERT_TRUE(emission);
+        const PublishedCode &code = emission.value();
+        EXPECT_EQ(storage, output.graph->blocks());
+        EXPECT_EQ(0u, unconditional_branch_count(code));
+        EXPECT_EQ(2u * sizeof(uint32_t), code.encoded_code_size());
+        EXPECT_EQ(42u, execute_published_jit(code, {17, 42}));
+    }
+
+    TEST(AArch64Execution, PreservesLoopBackedgeAndExceptionEntryInLayout)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        Block *handler = builder.emplace_block();
+        Block *body = builder.emplace_block();
+        Block *header = builder.emplace_block();
+        Block *exit = builder.emplace_block();
+        builder.register_exception_entry_block(handler);
+        auto input = builder.emplace_parameter<ParameterInstruction>(entry);
+        std::array initial{ProgramValueRef(input)};
+        builder.emplace_instruction<UnconditionalBranchInstruction>(
+            entry, builder.make_block_edge(entry, header, initial));
+        auto condition =
+            builder.emplace_parameter<ParameterInstruction>(header);
+        builder.emplace_instruction<ConditionalBranchInstruction>(
+            header, TaggedValueRef(condition),
+            builder.make_block_edge(header, body),
+            builder.make_block_edge(header, exit));
+        auto stop =
+            builder.emplace_instruction<ConstInstruction>(body, Value::False());
+        std::array next{ProgramValueRef(stop)};
+        builder.emplace_instruction<UnconditionalBranchInstruction>(
+            body, builder.make_block_edge(body, header, next));
+        auto result =
+            builder.emplace_instruction<ConstInstruction>(exit, Value::True());
+        builder.emplace_instruction<BareReturnInstruction>(
+            exit, TaggedValueRef(result));
+        builder.emplace_instruction<UnconditionalBranchInstruction>(
+            handler, builder.make_block_edge(handler, exit));
+        ControlFlowGraph *graph = builder.finalize();
+        ASSERT_EQ(
+            (std::vector<const Block *>{entry, header, exit, body, handler}),
+            ordered_blocks(*graph, BlockOrder::Forward));
+        LocationAssignments locations = assign_program_values_to_x0(*graph);
+        CodeCache cache;
+        Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
+            *graph, locations, cache, no_side_exit_thunk());
+        ASSERT_TRUE(emission);
+        const PublishedCode &code = emission.value();
+        // Both the loop body and the exception entry jump backwards.
+        ASSERT_EQ(2u, unconditional_branch_count(code));
+        const void *instructions = reinterpret_cast<const void *>(
+            code.entry().bits_for_indirect_target());
+        size_t words = code.encoded_code_size() / sizeof(uint32_t);
+        auto expect_jump = [&](size_t from, size_t to) {
+            // B encodes a signed 26-bit offset in instruction words.
+            uint32_t offset = static_cast<uint32_t>(to - from) & 0x03ffffffu;
+            EXPECT_EQ(0x14000000u | offset, instruction_at(instructions, from));
+        };
+        expect_jump(words - 2, 0);
+        expect_jump(words - 1, first_conditional_branch_index(code) + 1);
+        EXPECT_EQ(static_cast<uint64_t>(Value::True().as.integer),
+                  execute_published_jit(
+                      code, {static_cast<uint64_t>(Value::True().as.integer)}));
     }
 
     TEST(AArch64Execution, EmitsAllocationCreatedEdgeTransferBlock)
@@ -2898,18 +3012,8 @@ def replace_equal():
             void on_machine_code(const PublishedCode &code) override
             {
                 first_conditional_branch = first_conditional_branch_index(code);
-                const void *instructions = reinterpret_cast<const void *>(
-                    code.entry().bits_for_indirect_target());
-                size_t instruction_count =
-                    code.encoded_code_size() / sizeof(uint32_t);
-                for(size_t index = 0; index < instruction_count; ++index)
-                {
-                    uint32_t instruction = instruction_at(instructions, index);
-                    if((instruction & 0xfc000000u) == 0x14000000u)
-                    {
-                        ++emitted_unconditional_branch_count;
-                    }
-                }
+                emitted_unconditional_branch_count =
+                    unconditional_branch_count(code);
             }
 
             size_t block_count = 0;

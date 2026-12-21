@@ -5,6 +5,7 @@
 #include "jit/aarch64_assembler.h"
 #include "jit/aarch64_jit_registers.h"
 #include "jit/aarch64_transition.h"
+#include "jit/block_order.h"
 #include "jit/control_flow_graph.h"
 #include "jit/emission_assignments.h"
 #include "jit/instruction.h"
@@ -477,15 +478,17 @@ namespace cl::jit
                                   AArch64MacroAssembler &assembler,
                                   MachineAddress side_exit_thunk)
     {
+        const std::vector<const Block *> layout =
+            ordered_blocks(graph, BlockOrder::Forward);
         const Block *entry = graph.normal_entry_block();
         assert(entry != nullptr);
-        assert(graph.blocks()[0] == entry);
+        assert(layout.front() == entry);
         assert(entry->predecessor_edges().empty());
         (void)entry;
 
         BlockLabels block_labels;
-        block_labels.reserve(graph.blocks().size());
-        for(const Block *block: graph.blocks())
+        block_labels.reserve(layout.size());
+        for(const Block *block: layout)
         {
             bool inserted =
                 block_labels.emplace(block, assembler.emitter().make_label())
@@ -1106,13 +1109,12 @@ namespace cl::jit
             return ConsumedInstructionCount::One;
         };
 
-        for(size_t block_index = 0; block_index < graph.blocks().size();
-            ++block_index)
+        for(size_t block_index = 0; block_index < layout.size(); ++block_index)
         {
-            const Block *block = graph.blocks()[block_index];
-            const Block *next_block = block_index + 1 == graph.blocks().size()
+            const Block *block = layout[block_index];
+            const Block *next_block = block_index + 1 == layout.size()
                                           ? nullptr
-                                          : graph.blocks()[block_index + 1];
+                                          : layout[block_index + 1];
             assembler.emitter().resolve(block_label(block_labels, block));
 
             for(Instruction parameter: block->parameters())

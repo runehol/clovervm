@@ -701,14 +701,22 @@ directly in `x0`. All 129 focused tests, 26 differential tests and
 `ninja -C build-debug all check` passed. The seed 4200 campaign matched
 all 100 cases, including 53 with helpers.
 
-### 5.2e.3 Emit the rebuilt CFG in reverse postorder
+### 5.2e.3 Emit both CFGs in reverse postorder
 
-- [ ] Lay out the rebuilt Machine CFG in reverse postorder using
-  [`ordered_blocks(graph, BlockOrder::Forward)`](../src/jit/block_order.cpp).
-  Compute fallthrough from the next emitted block. Preserve block IDs and
-  CFG storage order. Check that a straight-line source → helper → target
+- [x] Compute [reverse postorder](../src/jit/block_order.cpp) inside shared
+  assembly generation for both MachineSSA and Machine on each attempt.
+  Compute fallthrough from the next emitted block. Preserve block IDs,
+  CFG storage order and side-exit binding order.
+- [x] Exercise true, false and neither successor falling through using
+  CFG topology. Check that a straight-line source → helper → target
   emits the copies without either jump. Cover conditional arms, loops
   and exception entries.
+
+The [execution tests](../tests/test_aarch64_execution.cpp) check that the
+straight-line helper emits only a move and return, exercise all three
+conditional fallthrough cases and verify the loop and exception entry
+jump targets. All 132 focused tests and `ninja -C build-debug all check`
+passed.
 
 ### 5.2f Execute spilled F64 recovery
 
