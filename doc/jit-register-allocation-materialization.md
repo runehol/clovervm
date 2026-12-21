@@ -1258,7 +1258,8 @@ attribute **first** for both loads and stores to meet the eight-byte
 alignment check. Both forms then fit in three inline slots. The table
 shows dataflow direction independently of storage order.
 
-The emitter selects the encoding from the register class. All three
+The [AArch64 instruction switch](../src/jit/aarch64_cfg_emitter.cpp)
+encodes each operation directly using the register class. All three
 instructions have `MachineState` effects and encode `None` for both result
 class and representation. They have no `ProgramValueRef` inputs or
 occurrence lookups. A same-register move is legal even though the

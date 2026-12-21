@@ -3306,29 +3306,35 @@ def replace_equal():
     {
         CompilationSession session{test::compiler_thread()};
         GraphBuilder builder(session, IRLevel::Machine);
-        AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
+        Block *entry = builder.emplace_block();
+        Block *loop = builder.emplace_block();
         constexpr StackLocation incoming(StackLocationKind::IncomingParameter,
                                          4);
         constexpr StackLocation spill(StackLocationKind::SpillSlot, -32);
-        auto emit = [&](PhysicalRegister saved, PhysicalRegister temporary) {
-            emit_aarch64_copy(
-                assembler,
-                builder.make_instruction<RegisterLoadStackInstruction>(incoming,
-                                                                       saved));
-            emit_aarch64_copy(assembler,
-                              builder.make_instruction<RegisterMoveInstruction>(
-                                  temporary, saved));
-            emit_aarch64_copy(assembler,
-                              builder.make_instruction<RegisterMoveInstruction>(
-                                  temporary, temporary));
-            emit_aarch64_copy(
-                assembler,
-                builder.make_instruction<RegisterStoreStackInstruction>(
-                    spill, temporary));
+        auto append = [&](PhysicalRegister saved, PhysicalRegister temporary) {
+            builder.emplace_instruction<RegisterLoadStackInstruction>(
+                entry, incoming, saved);
+            builder.emplace_instruction<RegisterMoveInstruction>(
+                entry, temporary, saved);
+            builder.emplace_instruction<RegisterMoveInstruction>(
+                entry, temporary, temporary);
+            builder.emplace_instruction<RegisterStoreStackInstruction>(
+                entry, spill, temporary);
         };
-        emit({RegisterClass::GPR, 16}, {RegisterClass::GPR, 17});
-        emit({RegisterClass::SIMD, 30}, {RegisterClass::SIMD, 31});
+        append({RegisterClass::GPR, 16}, {RegisterClass::GPR, 17});
+        append({RegisterClass::SIMD, 30}, {RegisterClass::SIMD, 31});
 
+        // This encoding-only graph falls through to a loop so neither
+        // terminator needs an assigned operand. Never execute it.
+        builder.emplace_instruction<UnconditionalBranchInstruction>(
+            entry, builder.make_block_edge(entry, loop));
+        builder.emplace_instruction<UnconditionalBranchInstruction>(
+            loop, builder.make_block_edge(loop, loop));
+        ControlFlowGraph *graph = builder.finalize();
+        const HandAssignedLocations locations(OccurrenceAssignments{});
+        AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
+        generate_aarch64_assembly(*graph, locations.effective(), assembler,
+                                  no_side_exit_thunk());
         CodeCache cache;
         auto finalization = assembler.emitter().finalize(cache);
         ASSERT_TRUE(finalization);

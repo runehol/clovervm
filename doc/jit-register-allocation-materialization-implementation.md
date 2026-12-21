@@ -3,11 +3,11 @@
 | Field | Value |
 |---|---|
 | Document type | Implementation plan |
-| Status | VM integration complete. Stage 6 simplifications planned. |
-| Implementation | Stages 1–5 complete. The AArch64 backend uses the rebuilt Machine CFG. |
+| Status | Complete |
+| Implementation | All six stages complete. The AArch64 backend uses the rebuilt Machine CFG. |
 | Scope | Prove the executable Lean algorithm, reproduce it in C++, then switch the VM to the new materializer |
 | Owning layers | Lean owns the model and proofs. The JIT owns allocation, materialization, projection and emission. The differential harness checks correspondence. |
-| Validated against | Production code at `2e54ee2c` with the [final integration tests](#53e-verify-the-final-implementation) |
+| Validated against | [Integration tests](#53e-verify-the-final-implementation) and [post-integration checks](#stage-6-c-simplification) |
 | Supersedes | N/A |
 
 The [design](jit-register-allocation-materialization.md) defines the contract.
@@ -945,10 +945,14 @@ All 180 focused tests and `ninja -C build-debug all check` passed.
 The hand-assigned integration test also checks that a fixed register
 matching the named definition supersedes a prior spill override.
 
-### 6.4 Make AArch64 copy emission private
+### 6.4 Inline AArch64 moves, loads and stores
 
-- [ ] Move the three `emit_aarch64_copy` overloads into the emitter's private
-  implementation. Exercise them through `generate_aarch64_assembly` with a
+- [x] Inline the three encodings in the instruction switch and remove the
+  helper functions. Exercise `generate_aarch64_assembly` with a
   Machine block and empty assignments in the [encoding test](../tests/test_aarch64_execution.cpp).
-- [ ] Retain exact GPR and SIMD instruction checks for loads, moves, identity
+- [x] Retain exact GPR and SIMD instruction checks for loads, moves, identity
   moves and stores at the existing frame offsets.
+
+All 101 focused AArch64 tests and `ninja -C build-debug all check` passed.
+The encoding test emitted all eight expected words through the CFG emitter
+with empty occurrence assignments.

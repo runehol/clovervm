@@ -393,69 +393,6 @@ namespace cl::jit
         }
     }  // namespace
 
-    void emit_aarch64_copy(AArch64MacroAssembler &assembler,
-                           RegisterMoveInstruction move)
-    {
-        auto dst = move.destination();
-        auto src = move.source();
-        assert(dst.register_class() == src.register_class());
-        switch(dst.register_class())
-        {
-            case RegisterClass::GPR:
-                assembler.mov(XRegister(dst.number()), XRegister(src.number()));
-                return;
-            case RegisterClass::SIMD:
-                assembler.emit_fp_unary(FPUnaryOp::Mov, DRegister(dst.number()),
-                                        DRegister(src.number()));
-                return;
-            case RegisterClass::Count:
-                break;
-        }
-        fatal("invalid AArch64 move register class");
-    }
-
-    void emit_aarch64_copy(AArch64MacroAssembler &assembler,
-                           RegisterLoadStackInstruction load)
-    {
-        auto dst = load.destination();
-        auto offset = stack_byte_offset(load.source());
-        switch(dst.register_class())
-        {
-            case RegisterClass::GPR:
-                assembler.ldr(XRegister(dst.number()),
-                              AArch64ManagedFramePointerRegister, offset);
-                return;
-            case RegisterClass::SIMD:
-                assembler.ldr(DRegister(dst.number()),
-                              AArch64ManagedFramePointerRegister, offset);
-                return;
-            case RegisterClass::Count:
-                break;
-        }
-        fatal("invalid AArch64 load register class");
-    }
-
-    void emit_aarch64_copy(AArch64MacroAssembler &assembler,
-                           RegisterStoreStackInstruction store)
-    {
-        auto src = store.source();
-        auto offset = stack_byte_offset(store.destination());
-        switch(src.register_class())
-        {
-            case RegisterClass::GPR:
-                assembler.str(XRegister(src.number()),
-                              AArch64ManagedFramePointerRegister, offset);
-                return;
-            case RegisterClass::SIMD:
-                assembler.str(DRegister(src.number()),
-                              AArch64ManagedFramePointerRegister, offset);
-                return;
-            case RegisterClass::Count:
-                break;
-        }
-        fatal("invalid AArch64 store register class");
-    }
-
     static void generate_assembly(const ControlFlowGraph &graph,
                                   const EffectiveAssignments &assignments,
                                   const SideExitBindings &bindings,
@@ -614,22 +551,71 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(RegisterMove, copy)
+                CL_JIT_MACHINE_INSTRUCTION_CASE(RegisterMove, move)
                 {
-                    emit_aarch64_copy(assembler, copy);
-                    break;
+                    const PhysicalRegister dst = move.destination();
+                    const PhysicalRegister src = move.source();
+                    assert(dst.register_class() == src.register_class());
+                    switch(dst.register_class())
+                    {
+                        case RegisterClass::GPR:
+                            assembler.mov(XRegister(dst.number()),
+                                          XRegister(src.number()));
+                            return;
+                        case RegisterClass::SIMD:
+                            assembler.emit_fp_unary(FPUnaryOp::Mov,
+                                                    DRegister(dst.number()),
+                                                    DRegister(src.number()));
+                            return;
+                        case RegisterClass::Count:
+                            break;
+                    }
+                    fatal("invalid AArch64 move register class");
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(RegisterLoadStack, copy)
+                CL_JIT_MACHINE_INSTRUCTION_CASE(RegisterLoadStack, load)
                 {
-                    emit_aarch64_copy(assembler, copy);
-                    break;
+                    const PhysicalRegister dst = load.destination();
+                    const int64_t offset = stack_byte_offset(load.source());
+                    switch(dst.register_class())
+                    {
+                        case RegisterClass::GPR:
+                            assembler.ldr(XRegister(dst.number()),
+                                          AArch64ManagedFramePointerRegister,
+                                          offset);
+                            return;
+                        case RegisterClass::SIMD:
+                            assembler.ldr(DRegister(dst.number()),
+                                          AArch64ManagedFramePointerRegister,
+                                          offset);
+                            return;
+                        case RegisterClass::Count:
+                            break;
+                    }
+                    fatal("invalid AArch64 load register class");
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(RegisterStoreStack, copy)
+                CL_JIT_MACHINE_INSTRUCTION_CASE(RegisterStoreStack, store)
                 {
-                    emit_aarch64_copy(assembler, copy);
-                    break;
+                    const PhysicalRegister src = store.source();
+                    const int64_t offset =
+                        stack_byte_offset(store.destination());
+                    switch(src.register_class())
+                    {
+                        case RegisterClass::GPR:
+                            assembler.str(XRegister(src.number()),
+                                          AArch64ManagedFramePointerRegister,
+                                          offset);
+                            return;
+                        case RegisterClass::SIMD:
+                            assembler.str(DRegister(src.number()),
+                                          AArch64ManagedFramePointerRegister,
+                                          offset);
+                            return;
+                        case RegisterClass::Count:
+                            break;
+                    }
+                    fatal("invalid AArch64 store register class");
                 }
 
                 CL_JIT_MACHINE_INSTRUCTION_CASE(Mov, move_instruction)
