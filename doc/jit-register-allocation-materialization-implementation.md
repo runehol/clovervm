@@ -577,17 +577,48 @@ a saved value and the other carries a stack-to-stack transfer. Address
 generation must preserve both live values. Cover that case and both
 offset boundaries when adding large-frame support.
 
-### 5.2d Migrate ordinary instructions
+### 5.2d.1 Migrate ordinary lookups on the legacy path
 
-- [ ] Route ordinary instruction cases and their helpers through the
-  [shared lookup](jit-register-allocation-materialization.md#emitter-responsibilities).
-  Resolve each input by operand index, each result by definition and each
-  temporary by index. Keep fixed clobbers explicit.
-- [ ] Exercise the shared emitter with both adapters. Check the new Machine
-  CFG entry point's IR level and dispatch explicit copies through it.
-  Check an instruction
-  whose input register differs from its definition and a temporary whose
-  register differs from the result.
+- [x] Use [`LegacyAssignments`](../src/jit/emission_assignments.h) in the
+  [AArch64 emitter](../src/jit/aarch64_cfg_emitter.cpp) and its helpers.
+  Resolve inputs by operand index, results by definition and temporaries
+  by index. Keep fixed clobbers explicit. Convert resolved locations to
+  registers or stack slots independently of lookup.
+- [x] Run existing emission and execution tests with the legacy entry point.
+  Keep side-exit recovery on the existing lookup until 5.2d.2.
+
+All 72 focused AArch64 execution, transition and allocation integration
+tests and `ninja -C build-debug all check` passed.
+
+### 5.2d.2 Resolve side-exit bindings at construction
+
+- [ ] Template binding construction over the assignment adapter. Resolve
+  each recovery operand at its owning instruction and store the region ID
+  and ordered `TransitionLocation` values in the binding. Remove the separate
+  assignment lookup from [transition emission](../src/jit/aarch64_transition.cpp).
+  Keep the [transition program emitter](../src/jit/transition_program_emitter.cpp)
+  independent of assignment adapters and check region arity.
+- [ ] Use the same [binding equality](../src/jit/side_exit_binding.h) for
+  side-exit deduplication and adjacent inline tag guard fusion. Compare the
+  region ID and ordered recovery locations resolved at each occurrence,
+  preserving duplicates. Test fusion of otherwise compatible guards whose
+  checked values occupy different registers. Changing the region or one
+  recovery location must prevent both fusion and exit sharing.
+- [ ] Pass those same ordered locations to transition generation. Check
+  repeated arguments and two exits with identical SSA arguments but
+  different recovery locations.
+
+### 5.2d.3 Instantiate the shared emitter
+
+- [ ] Template the internal emitter and its lookup helpers over the
+  [assignment interface](jit-register-allocation-materialization.md#emitter-responsibilities).
+  Pass the original and emission CFGs. Keep the MachineSSA entry point
+  and add a Machine entry point with `EffectiveAssignments`. Enforce the
+  expected IR level at each entry point.
+- [ ] Exercise both adapters, including side exits. Dispatch explicit copies
+  through the rebuilt CFG. Check an input whose register differs from its
+  definition and a temporary whose register differs from the result.
+  Keep comparison/branch fusion on the legacy path until 5.2e.
 
 ### 5.2e Emit control flow in reverse postorder
 
@@ -602,19 +633,7 @@ offset boundaries when adding large-frame support.
   emits the copies without either jump. Cover conditional arms, loops
   and exception entries.
 
-### 5.2f Resolve side-exit bindings
-
-- [ ] Use the same [binding equality](../src/jit/side_exit_binding.h) for
-  side-exit deduplication and adjacent inline tag guard fusion. Compare the
-  region ID and ordered recovery locations resolved at each occurrence,
-  preserving duplicates. Test fusion of otherwise compatible guards whose
-  checked values occupy different registers. Changing the region or one
-  recovery location must prevent both fusion and exit sharing.
-- [ ] Pass those same ordered locations to transition generation. Check
-  repeated arguments and two exits with identical SSA arguments but
-  different recovery locations.
-
-### 5.2g Execute spilled F64 recovery
+### 5.2f Execute spilled F64 recovery
 
 - [ ] Exercise [side-exit transition emission](../src/jit/aarch64_transition.cpp)
   with an F64 defined in a register and spilled at the exit. Resolve the
@@ -622,7 +641,7 @@ offset boundaries when adding large-frame support.
   offset, then execute the transition and verify the boxed value reaches
   the intended interpreter slot. Give the old register a different value.
 
-### 5.2h Observe both graphs
+### 5.2g Observe both graphs
 
 - [ ] Wire [both observer callbacks](jit-register-allocation-materialization.md#compilation-observer)
   and the [dump tool](../src/cli/jit_dump.cpp). Observe MachineSSA before
@@ -631,7 +650,7 @@ offset boundaries when adding large-frame support.
 - [ ] Check callback order, rebuilt branch lookup, explicit copy attributes
   and dump annotations for two uses of one value in different locations.
 
-### 5.2i Exercise the complete backend
+### 5.2h Exercise the complete backend
 
 - [ ] Keep `AllocationAndCFG` alive in the backend through observation and
   emission so both consumers can borrow the publication and overlay.
