@@ -1359,10 +1359,12 @@ The initial implementation does not create one shared spill bundle per source
 live range. Each trimmed interval is an independent candidate, which keeps the
 existing scheduled-transfer graph simple. Before assigning memory, the
 allocator gives the candidate one final ordinary register probe. If no register
-fits, it receives an abstract `SpillSlotId`. A deterministic first-fit pass may
-reuse one slot for non-overlapping spill candidates; optimal spill-slot coloring
-is not required. Adjacent compatible spill candidates may be coalesced before
-transfer scheduling, but correctness does not depend on doing so.
+fits, it receives an abstract `SpillSlotId`. A deterministic first-fit pass
+reuses a slot only when the previous carrier ends strictly before the next
+one starts. Liveness remains half-open, but touching carriers reload and
+store at the same transfer point. Keeping their slots distinct lets the
+materializer lower register classes independently. The rule applies even
+when both carriers have the same class.
 
 A temporary spill carrier may contain only source fragments with no ordinary
 register-required use and, optionally, one trusted-handler `FixedOperandCopy` when the
@@ -1785,7 +1787,7 @@ levels:
 - every temporary spill carrier excludes defs, forwarding defs, Snapshots,
   side-exit arguments, safepoints, Python calls, and Python reentry, and its
   split boundaries cover every retained occurrence's `minimum_coverage`;
-- abstract spill slots assigned to overlapping carrier intervals are distinct,
+- abstract spill slots assigned to overlapping or touching carriers are distinct,
   while reused slots are reflected in the finalized managed-frame spill extent;
 - no sunk def receives a physical assignment, and every non-sunk input on the
   transition frontier is live and assigned at each consuming exit;

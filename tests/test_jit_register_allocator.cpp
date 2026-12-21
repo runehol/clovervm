@@ -170,6 +170,47 @@ namespace cl::jit
             EXPECT_EQ(source, move.source());
         }
 
+        void
+        expect_separate_spill_slots(const ControlFlowGraph &graph,
+                                    const AllocationConstraints &constraints,
+                                    InstructionId boundary,
+                                    RegisterClass reload_class)
+        {
+            auto problem = prepare_register_allocation(graph, constraints);
+            ASSERT_TRUE(problem);
+            auto allocation = assign_bundles(problem.value(), constraints);
+            ASSERT_TRUE(allocation);
+            auto layout = AllocationFrameLayout::create(
+                graph, allocation.value().spill_slot_count());
+            ASSERT_TRUE(layout);
+            auto published = publish_allocation(
+                problem.value(), allocation.value(), layout.value());
+
+            auto phases = published.transfers().before(boundary);
+            ASSERT_EQ(1u, phases.size());
+            std::optional<int32_t> reload;
+            std::optional<int32_t> store;
+            for(const Transfer &transfer: phases.front())
+            {
+                if(transfer.register_class == reload_class &&
+                   transfer.source.is_stack())
+                {
+                    reload = transfer.source.stack().frame_offset();
+                }
+                if(transfer.register_class == RegisterClass::GPR &&
+                   transfer.destination.is_stack())
+                {
+                    store = transfer.destination.stack().frame_offset();
+                }
+            }
+            ASSERT_TRUE(reload);
+            ASSERT_TRUE(store);
+            ASSERT_NE(*reload, *store);
+            verify_published_allocation(graph, problem.value(),
+                                        allocation.value(), constraints,
+                                        published);
+        }
+
         // Give each endpoint its own bundle so aliases only become visible
         // through the resolved physical locations.
         void verify_transfers(
@@ -2177,6 +2218,82 @@ namespace cl::jit
         ASSERT_TRUE(assignment_result.has_error());
         EXPECT_EQ(RegisterAllocationError::RequiresSplittingOrSpilling,
                   assignment_result.error());
+    }
+
+    TEST(JitRegisterAllocator, SeparatesTouchingSimdAndGprSpills)
+    {
+        test::VmTestContext context;
+        auto *code = context.compile_file(L"pass");
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        builder.set_bytecode_state_order(BytecodeStateOrder(*code));
+        auto *entry = builder.emplace_block();
+
+        // Occupy all eight call-preserved GPRs across both boxing calls.
+        std::vector<TaggedValueRef> live;
+        for(int i = 0; i < 8; ++i)
+        {
+            live.push_back(
+                emplace_constant(builder, entry, Value::from_smi(i)));
+        }
+        auto value = builder.emplace_instruction<ConstF64Instruction>(
+            entry, uint64_t{0});
+        auto first = builder.emplace_instruction<BoxF64Instruction>(
+            entry, F64Ref(value));
+        auto add = builder.emplace_instruction<AddF64Instruction>(
+            entry, F64Ref(value), F64Ref(value));
+        auto second =
+            builder.emplace_instruction<BoxF64Instruction>(entry, F64Ref(add));
+        auto combined = live.front();
+        for(size_t i = 1; i < live.size(); ++i)
+        {
+            combined =
+                TaggedValueRef(builder.emplace_instruction<AndSMIInstruction>(
+                    entry, combined, live[i]));
+        }
+        auto equal = builder.emplace_instruction<IsInstruction>(
+            entry, TaggedValueRef(first), TaggedValueRef(second));
+        builder.emplace_instruction<IsInstruction>(entry, combined,
+                                                   TaggedValueRef(equal));
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(first));
+        auto *graph = builder.finalize();
+
+        auto constraints = make_aarch64_allocation_constraints(*graph);
+        // The SIMD reload and the store of the first box result meet at add.
+        expect_separate_spill_slots(*graph, constraints, add.id(),
+                                    RegisterClass::SIMD);
+    }
+
+    TEST(JitRegisterAllocator, SeparatesTouchingGprSpills)
+    {
+        test::VmTestContext context;
+        auto *code = context.compile_file(L"pass");
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        builder.set_bytecode_state_order(BytecodeStateOrder(*code));
+        auto *entry = builder.emplace_block();
+        auto parameter = builder.emplace_parameter<ParameterInstruction>(entry);
+        std::array first_args{TaggedValueRef(parameter)};
+        auto first = builder.emplace_instruction<TrustedHandlerCallInstruction>(
+            entry, first_args, allocator_test_trusted_target());
+        auto use = builder.emplace_instruction<AndSMIInstruction>(
+            entry, TaggedValueRef(parameter), TaggedValueRef(parameter));
+        std::array second_args{TaggedValueRef(first)};
+        auto second =
+            builder.emplace_instruction<TrustedHandlerCallInstruction>(
+                entry, second_args, allocator_test_trusted_target());
+        auto ret = builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(first));
+        auto *graph = builder.finalize();
+        constexpr std::array registers{x0, x1};
+        auto constraints = gpr_constraints(
+            registers,
+            {trusted_call_constraints(first), trusted_call_constraints(second),
+             InstructionAllocationConstraints(
+                 ret, {{0, AccessTiming::Early, fixed(x0)}})});
+        expect_separate_spill_slots(*graph, constraints, use.id(),
+                                    RegisterClass::GPR);
     }
 
     TEST(JitRegisterAllocator, ReusesCallLocalSpillSlots)

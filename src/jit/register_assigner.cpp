@@ -1018,7 +1018,9 @@ namespace cl::jit
                     const LiveBundle &bundle = bundles_[bundle_id.value()];
                     assert(bundle.fragments.size() == 1);
                     LivenessRange range = bundle.fragments.front().range;
-                    while(!active.empty() && active.top().end <= range.start)
+                    // Touching carriers reload and store at the same transfer
+                    // point. Keep their slots distinct across register classes.
+                    while(!active.empty() && active.top().end < range.start)
                     {
                         free_slots.insert(active.top().slot);
                         active.pop();

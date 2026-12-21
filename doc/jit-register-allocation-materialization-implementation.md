@@ -449,6 +449,44 @@ available. They also cover a shared branch target, an empty schedule,
 a forwarding guard between splits and a spill across a call. All 101
 focused tests and `ninja -C build-debug all check` passed.
 
+### 5.1e.1 Prevent spill-slot collisions at transfer boundaries
+
+- [x] In [spill-slot assignment](../src/jit/register_assigner.cpp), free a
+  slot only when `previous.end < next.start`. Keep liveness half-open.
+  The old reload and new store share a transfer point when the endpoints
+  coincide. Apply the rule uniformly, including to same-class spills.
+- [x] Reproduce the collision under AArch64 constraints with two boxing
+  calls and eight live tagged values. Check that the SIMD reload and GPR
+  store use different offsets and pass publication verification. Cover
+  touching same-class spills and retain reuse after a gap.
+
+Both [touching-interval regressions](../tests/test_jit_register_allocator.cpp)
+failed with the previous rule. With strict separation both pass publication
+verification, and the existing gap case still reuses one slot. All 103
+focused tests and `ninja -C build-debug all check` passed.
+
+### 5.1e.2 Preserve exact stack locations in sparse assignments
+
+- [ ] Omit an input override only when the effective location matches
+  the fallback exactly, including stack kind. Preserve offset-only alias
+  equality for transfers and keep the verifier independent. Test a split
+  from an incoming parameter through a register to an outgoing argument
+  at the same offset.
+
+### 5.1e.3 Check fixed-copy request coverage
+
+- [ ] Cross-check fixed-copy requests against the original constraints
+  by instruction, operand index and destination register. Reject missing
+  or duplicate requests even when the carrier already holds the value
+  in the required register. Composition may still eliminate identities.
+
+### 5.1e.4 Align differential fixture ID bounds
+
+- [ ] Specify unsigned 64-bit block and instruction IDs in the
+  [materializer differential format](../proofs/jit/materializer-differential-format.md).
+  Exercise both runners at `2^64 - 1` and `2^64` for block IDs, targets
+  and instruction IDs. Require agreement on acceptance and rejection.
+
 ### 5.2 Emission and observation
 
 - [ ] Make the [backend](../src/jit/aarch64_backend.cpp) own the allocation
@@ -456,7 +494,19 @@ focused tests and `ninja -C build-debug all check` passed.
   layout between occurrence lookup, schedule publication and spill extent.
 - [ ] Adapt [AArch64 emission](jit-register-allocation-materialization.md#emitter-responsibilities)
   to explicit copies and occurrence lookup. Check branch ID translation,
-  comparison fusion, fallthrough, side-exit binding and transition generation.
+  comparison fusion, side-exit binding and transition generation.
+- [ ] Lay out the rebuilt Machine CFG in reverse postorder using
+  [`ordered_blocks(graph, BlockOrder::Forward)`](../src/jit/block_order.cpp).
+  Compute fallthrough from the next emitted block. Preserve block IDs and
+  CFG storage order. Check that a straight-line source → helper → target
+  emits the copies without either jump. Cover conditional arms, loops
+  and exception entries.
+- [ ] Use the same [binding equality](../src/jit/side_exit_binding.h) for
+  side-exit deduplication and adjacent inline tag guard fusion. Compare the
+  region ID and ordered recovery locations resolved at each occurrence,
+  preserving duplicates. Test fusion of otherwise compatible guards whose
+  checked values occupy different registers. Changing the region or one
+  recovery location must prevent both fusion and exit sharing.
 - [ ] Exercise [side-exit transition emission](../src/jit/aarch64_transition.cpp)
   with an F64 defined in a register and spilled at the exit. Resolve the
   source through occurrence lookup, check that `BoxF64` reads the spill

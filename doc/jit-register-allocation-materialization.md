@@ -1363,6 +1363,13 @@ produce it, including when a helper copies it to another register.
 > at that occurrence, preserving duplicates. Use those same locations for
 > [transition program generation](../src/jit/aarch64_transition.cpp).
 
+The [combined inline tag check](../src/jit/aarch64_cfg_emitter.cpp)
+branches to one shared exit. In addition to adjacency and matching
+`MaskedEqual` class checks, require the same resolved binding equality
+used for side-exit deduplication. The two values being checked may occupy
+different registers. Identical SSA recovery arguments alone cannot justify
+fusion if their locations differ between the guards.
+
 ## Compilation observer
 
 The [backend](../src/jit/aarch64_backend.cpp) currently calls
