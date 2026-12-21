@@ -4,13 +4,10 @@
 #include "jit/instruction.h"
 #include "jit/instruction_reconstruction.h"
 #include "jit/object_pool.h"
-#include "jit/side_exit_binding.h"
 #include "object_model/validity_cell.h"
 #include "object_model/value.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
-
-#include <absl/container/flat_hash_set.h>
 
 #include <gtest/gtest.h>
 
@@ -1106,46 +1103,6 @@ namespace cl::jit
         EXPECT_EQ(f64.instruction_id(), references[1]);
         EXPECT_EQ(truth.instruction_id(), references[2]);
         EXPECT_EQ(none.instruction_id(), references[3]);
-    }
-
-    TEST(JitSideExitBinding, ComparesAndHashesByRegionAndOrderedArguments)
-    {
-        CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
-        ParameterInstruction first =
-            builder.make_instruction<ParameterInstruction>();
-        ParameterInstruction second =
-            builder.make_instruction<ParameterInstruction>();
-        std::array<ProgramValueRef, 2> arguments = {ProgramValueRef(first),
-                                                    ProgramValueRef(second)};
-        ResumeInInterpreterWithSideExitInstruction owner =
-            builder
-                .make_instruction<ResumeInInterpreterWithSideExitInstruction>(
-                    arguments, SideExitRegionId{7});
-        std::array<ProgramValueRef, 2> reversed = {ProgramValueRef(second),
-                                                   ProgramValueRef(first)};
-        ResumeInInterpreterWithSideExitInstruction other_owner =
-            builder
-                .make_instruction<ResumeInInterpreterWithSideExitInstruction>(
-                    reversed, SideExitRegionId{7});
-
-        LegacySideExitBinding binding = make_legacy_side_exit_binding(owner);
-        LegacySideExitBinding same = make_legacy_side_exit_binding(owner);
-        LegacySideExitBinding different_order =
-            make_legacy_side_exit_binding(other_owner);
-        LegacySideExitBinding different_region{SideExitRegionId{8},
-                                               owner.side_exit_arguments()};
-
-        EXPECT_EQ(binding, same);
-        EXPECT_NE(binding, different_order);
-        EXPECT_NE(binding, different_region);
-
-        absl::flat_hash_set<LegacySideExitBinding> bindings;
-        EXPECT_TRUE(bindings.insert(binding).second);
-        EXPECT_FALSE(bindings.insert(same).second);
-        EXPECT_TRUE(bindings.insert(different_order).second);
-        EXPECT_TRUE(bindings.insert(different_region).second);
-        EXPECT_EQ(3u, bindings.size());
     }
 
 }  // namespace cl::jit

@@ -625,15 +625,20 @@ both missing and extra arguments. All 83 focused tests and
 
 ### 5.2d.2c Use binding IDs throughout emission
 
-- [ ] Prepare the table once before [AArch64 emission](../src/jit/aarch64_cfg_emitter.cpp).
+- [x] Prepare the table once before [AArch64 emission](../src/jit/aarch64_cfg_emitter.cpp).
   Reuse it for a far-pool retry with fresh labels per attempt. Replace
   pending exits and the deduplication map with label lookup by binding ID.
   Emit transitions in binding order. Remove the old SSA binding and
   [late assignment lookup](../src/jit/aarch64_transition.cpp).
-- [ ] Use binding ID equality for exit sharing and adjacent inline tag
+- [x] Use binding ID equality for exit sharing and adjacent inline tag
   guard fusion. Check compatible guards with different checked registers.
   Changing the region or one recovery location must prevent both fusion
   and sharing. Test deterministic ordering and the pool retry path.
+
+The [emission test](../tests/test_aarch64_transition.cpp) checks the
+conditional branch targets and transition bytes for fused guards, separate
+guards sharing an exit and distinct exits, including a far-pool retry.
+All 82 focused tests and `ninja -C build-debug all check` passed.
 
 ### 5.2d.3 Instantiate the shared emitter
 

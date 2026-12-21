@@ -7,14 +7,9 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <vector>
 
 namespace cl::jit
 {
-    class BytecodeStateOrder;
-    class CompilationStorage;
-    class LocationAssignments;
-
     // The AArch64 side-exit thunk saves one 64-bit slot per architectural
     // register. GPRs occupy the first half and the low 64 bits of SIMD
     // registers occupy the second half.
@@ -28,12 +23,6 @@ namespace cl::jit
     SideExitBindings
     build_aarch64_side_exit_bindings(const ControlFlowGraph &graph,
                                      const Assignments &assignments);
-
-    std::vector<TransitionInstruction>
-    emit_aarch64_bound_side_exit_transition_program(
-        const CompilationStorage &storage,
-        const BytecodeStateOrder &state_order, LegacySideExitBinding binding,
-        const LocationAssignments &locations);
 
 }  // namespace cl::jit
 

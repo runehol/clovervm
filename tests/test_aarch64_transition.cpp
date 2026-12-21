@@ -10,6 +10,7 @@
 #include "jit/register_allocator.h"
 #include "jit/side_exit_lowering.h"
 #include "jit/transition_executor.h"
+#include "jit/transition_program_emitter.h"
 #include "jit_code_cache_test_support.h"
 #include "object_model/validity_cell.h"
 #include "test_helpers.h"
@@ -18,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <span>
@@ -206,73 +208,141 @@ namespace cl::jit
         EXPECT_EQ(SideExitBindingId(0), table.binding_for(resume.id()));
     }
 
-    TEST(AArch64Transition, DeduplicatesSideExitBindingsDuringAArch64Emission)
+    TEST(AArch64Transition, SharesExitsAndFusesGuardsByResolvedBinding)
     {
         test::VmTestContext vm;
         CodeObject *code_object = vm.compile_file(L"pass\n");
-        code_object->function_signature.n_parameters = 1;
-        code_object->n_locals = 0;
-        code_object->n_temporaries = 0;
+        code_object->function_signature.n_parameters = 2;
         BytecodeStateOrder state_order(*code_object);
 
-        CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
-        builder.set_bytecode_state_order(state_order);
-        Block *entry = builder.emplace_block();
-        ParameterInstruction argument =
-            builder.emplace_parameter<ParameterInstruction>(entry);
+        enum class Change
+        {
+            ForwardedName,
+            CheckedClass,
+            RecoveryLocation,
+            Region,
+        };
+        auto check = [&](Change change, size_t slab_size) {
+            SCOPED_TRACE(static_cast<int>(change));
+            SCOPED_TRACE(slab_size);
+            CompilationSession session{test::compiler_thread()};
+            GraphBuilder builder(session, IRLevel::MachineSSA);
+            builder.set_bytecode_state_order(state_order);
+            Block *entry = builder.emplace_block();
+            auto lhs = builder.emplace_parameter<ParameterInstruction>(entry);
+            auto rhs = builder.emplace_parameter<ParameterInstruction>(entry);
+            auto make_region = [&](BytecodePCOffset offset) {
+                auto parameter =
+                    builder.make_instruction<ParameterInstruction>();
+                std::vector<ProgramValueRef> captured(
+                    state_order.size(), ProgramValueRef(parameter));
+                auto exit =
+                    builder.make_instruction<ExitToInterpreterInstruction>(
+                        captured, offset);
+                std::array parameters{parameter.id()};
+                std::array instructions{exit.id()};
+                return builder.make_side_exit_region(parameters, instructions)
+                    ->id();
+            };
+            SideExitRegionId first_region = make_region(BytecodePCOffset{31});
+            SideExitRegionId second_region =
+                change == Change::Region ? make_region(BytecodePCOffset{17})
+                                         : first_region;
 
-        ParameterInstruction region_parameter =
-            builder.make_instruction<ParameterInstruction>();
-        std::vector<ProgramValueRef> captured(
-            state_order.size(), ProgramValueRef(region_parameter));
-        ExitToInterpreterInstruction exit =
-            builder.make_instruction<ExitToInterpreterInstruction>(
-                captured, BytecodePCOffset{31});
-        std::array<InstructionId, 1> parameter_ids = {region_parameter.id()};
-        std::array<InstructionId, 1> instructions = {exit.id()};
-        SideExitRegionId region =
-            builder.make_side_exit_region(parameter_ids, instructions)->id();
+            std::array first_args{ProgramValueRef(lhs)};
+            auto first =
+                builder
+                    .emplace_instruction<InlineTagGuardWithSideExitInstruction>(
+                        entry, TaggedValueRef(lhs), first_args,
+                        TaggedValueClass::smi(), first_region);
+            // The first guard forwards lhs in x0. The second check reads x1.
+            std::array second_args{change == Change::RecoveryLocation
+                                       ? ProgramValueRef(rhs)
+                                       : ProgramValueRef(first)};
+            auto second =
+                builder
+                    .emplace_instruction<InlineTagGuardWithSideExitInstruction>(
+                        entry, TaggedValueRef(rhs), second_args,
+                        change == Change::CheckedClass
+                            ? TaggedValueClass::any_inline()
+                            : TaggedValueClass::smi(),
+                        second_region);
+            builder.emplace_instruction<BareReturnInstruction>(
+                entry, TaggedValueRef(first));
+            ControlFlowGraph *graph = builder.finalize();
+            LocationAssignmentsBuilder assignment_builder;
+            assignment_builder.assign(lhs.id(), PhysicalLocation::reg(x(0)));
+            assignment_builder.assign(first.id(), PhysicalLocation::reg(x(0)));
+            assignment_builder.assign(rhs.id(), PhysicalLocation::reg(x(1)));
+            assignment_builder.assign(second.id(), PhysicalLocation::reg(x(1)));
+            LocationAssignments locations =
+                std::move(assignment_builder).finalize();
 
-        std::array<ProgramValueRef, 1> arguments = {ProgramValueRef(argument)};
-        InlineTagGuardWithSideExitInstruction first_guard =
-            builder.emplace_instruction<InlineTagGuardWithSideExitInstruction>(
-                entry, TaggedValueRef(argument), arguments,
-                TaggedValueClass::smi(), region);
-        InlineTagGuardWithSideExitInstruction second_guard =
-            builder.emplace_instruction<InlineTagGuardWithSideExitInstruction>(
-                entry, TaggedValueRef(argument), arguments,
-                TaggedValueClass::smi(), region);
-        builder.emplace_instruction<BareReturnInstruction>(
-            entry, TaggedValueRef(argument));
-        ControlFlowGraph *graph = builder.finalize();
-
-        LocationAssignmentsBuilder assignment_builder;
-        assignment_builder.assign(ProgramValueRef(argument),
-                                  PhysicalLocation::reg(x(0)));
-        assignment_builder.assign(ProgramValueRef(first_guard),
-                                  PhysicalLocation::reg(x(1)));
-        assignment_builder.assign(ProgramValueRef(second_guard),
-                                  PhysicalLocation::reg(x(2)));
-        LocationAssignments locations =
-            std::move(assignment_builder).finalize();
-
-        std::vector<TransitionInstruction> expected_program =
-            emit_aarch64_bound_side_exit_transition_program(
-                *graph->storage(), *graph->bytecode_state_order(),
-                make_legacy_side_exit_binding(first_guard), locations);
-
-        CacheAndPlatform fixture(16);
-        MachineAddress side_exit_thunk =
-            detail::MachineAddressAccess::from_pointer(
+            CacheAndPlatform fixture(16, slab_size);
+            MachineAddress thunk = detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&unused_side_exit_thunk));
-        auto emission = emit_aarch64_from_cfg(*graph, locations, *fixture.cache,
-                                              side_exit_thunk);
-        ASSERT_TRUE(emission);
-        PublishedCode code = std::move(emission).value();
+            Result<PublishedCode, JitCodeError> emission =
+                emit_aarch64_from_cfg(*graph, locations, *fixture.cache, thunk);
+            ASSERT_TRUE(emission);
+            const PublishedCode &code = emission.value();
 
-        EXPECT_EQ(expected_program.size() * sizeof(TransitionInstruction),
-                  code.constant_pool().size());
+            // Check the programs independently of the emitter's binding table.
+            std::vector<TransitionInstruction> expected =
+                emit_side_exit_transition_program(
+                    *graph->storage(), state_order,
+                    {first_region, {TransitionLocation::register_file(0)}});
+            const bool separate_exits =
+                change == Change::RecoveryLocation || change == Change::Region;
+            if(separate_exits)
+            {
+                TransitionLocation source = TransitionLocation::register_file(
+                    change == Change::RecoveryLocation ? 1 : 0);
+                std::vector<TransitionInstruction> other =
+                    emit_side_exit_transition_program(
+                        *graph->storage(), state_order,
+                        {second_region, {source}});
+                expected.insert(expected.end(), other.begin(), other.end());
+            }
+            EXPECT_TRUE(std::ranges::equal(code.constant_pool(),
+                                           std::as_bytes(std::span(expected))));
+
+            const test_support::FakePlatformCodeSlab &slab =
+                *fixture.platform->last_slab;
+            const auto *bytes = static_cast<const std::byte *>(
+                slab.write_pointer_at(slab.committed_code_offset));
+            std::vector<size_t> targets;
+            std::vector<size_t> exits;
+            // Near pools use ADR and the far retry uses ADRP, both into x16.
+            uint32_t address_opcode = slab_size > CodeCache::DefaultSlabSize
+                                          ? 0x90000010u
+                                          : 0x10000010u;
+            for(size_t offset = 0; offset < code.encoded_code_size();
+                offset += sizeof(uint32_t))
+            {
+                uint32_t word;
+                std::memcpy(&word, bytes + offset, sizeof(word));
+                if((word & 0xff000010u) == 0x54000000u)  // b.cond
+                {
+                    // All exit labels follow the body, so the displacement is
+                    // positive.
+                    targets.push_back(offset + ((word >> 5) & 0x7ffffu) * 4);
+                }
+                if((word & 0x9f00001fu) == address_opcode)
+                {
+                    exits.push_back(offset);
+                }
+            }
+            ASSERT_EQ(separate_exits ? 2u : 1u, exits.size());
+            ASSERT_EQ(change == Change::ForwardedName ? 1u : 2u,
+                      targets.size());
+            EXPECT_EQ(exits.front(), targets.front());
+            EXPECT_EQ(exits.back(), targets.back());
+        };
+        check(Change::ForwardedName, CodeCache::DefaultSlabSize);
+        check(Change::CheckedClass, CodeCache::DefaultSlabSize);
+        check(Change::RecoveryLocation, CodeCache::DefaultSlabSize);
+        check(Change::Region, CodeCache::DefaultSlabSize);
+        check(Change::RecoveryLocation, 2 * CodeCache::DefaultSlabSize);
     }
 
     TEST(AArch64Transition,

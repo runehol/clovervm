@@ -10,6 +10,7 @@
 #include "jit/instruction.h"
 #include "jit/location_assignments.h"
 #include "jit/machine_address_internal.h"
+#include "jit/transition_program_emitter.h"
 #include "object_model/object.h"
 #include "object_model/shape.h"
 #include "object_model/validity_cell.h"
@@ -32,16 +33,7 @@ namespace cl::jit
         constexpr XRegister Scratch0(16);
         constexpr XRegister Scratch1(17);
 
-        struct PendingSideExit
-        {
-            Label label;
-            LegacySideExitBinding binding;
-        };
-
         using BlockLabels = absl::flat_hash_map<const Block *, Label>;
-        using SideExitLabels =
-            absl::flat_hash_map<LegacySideExitBinding, size_t>;
-
         enum class ConsumedInstructionCount : size_t
         {
             One = 1,
@@ -408,26 +400,6 @@ namespace cl::jit
             return edge_uses_value(*branch.true_edge(), value) ||
                    edge_uses_value(*branch.false_edge(), value);
         }
-
-        Result<PublishedCode, JitCodeError>
-        generate_code(const ControlFlowGraph &graph, CodeCache &cache,
-                      const LocationAssignments &locations,
-                      AArch64ValuePoolMode pool_mode,
-                      MachineAddress side_exit_thunk)
-        {
-            AArch64MacroAssembler assembler(pool_mode);
-            generate_aarch64_assembly(graph, locations, assembler,
-                                      side_exit_thunk);
-            CodeAllocation allocation =
-                CL_TRY(assembler.emitter().finalize(cache));
-            size_t tagged_value_count =
-                assembler.emitter().tagged_value_count();
-            CL_TRY(cache.publish(allocation));
-            return Result<PublishedCode, JitCodeError>::ok(PublishedCode(
-                allocation.code, allocation.constant_pool(),
-                allocation.constant_pool_address(), tagged_value_count,
-                allocation.encoded_code_size()));
-        }
     }  // namespace
 
     void emit_aarch64_copy(AArch64MacroAssembler &assembler,
@@ -493,15 +465,12 @@ namespace cl::jit
         fatal("invalid AArch64 store register class");
     }
 
-    void generate_aarch64_assembly(const ControlFlowGraph &graph,
-                                   const LocationAssignments &locations,
-                                   AArch64MacroAssembler &assembler,
-                                   MachineAddress side_exit_thunk)
+    static void generate_assembly(const ControlFlowGraph &graph,
+                                  const LegacyAssignments &assignments,
+                                  const SideExitBindings &bindings,
+                                  AArch64MacroAssembler &assembler,
+                                  MachineAddress side_exit_thunk)
     {
-        assert(graph.is_published());
-        assert(graph.ir_level() == IRLevel::MachineSSA);
-        const LegacyAssignments assignments(locations);
-
         const Block *entry = graph.normal_entry_block();
         assert(entry != nullptr);
         assert(graph.blocks()[0] == entry);
@@ -519,20 +488,16 @@ namespace cl::jit
             (void)inserted;
         }
 
-        std::vector<PendingSideExit> pending_side_exits;
-        SideExitLabels side_exit_labels;
-        auto side_exit_target = [&](LegacySideExitBinding binding) {
-            auto found = side_exit_labels.find(binding);
-            if(found != side_exit_labels.end())
-            {
-                return pending_side_exits[found->second].label;
-            }
-
-            Label label = assembler.emitter().make_label();
-            size_t index = pending_side_exits.size();
-            pending_side_exits.push_back({label, binding});
-            side_exit_labels.emplace(binding, index);
-            return label;
+        std::span<const SideExitBinding> exits = bindings.bindings();
+        std::vector<Label> side_exit_labels;
+        side_exit_labels.reserve(exits.size());
+        for(size_t i = 0; i < exits.size(); ++i)
+        {
+            side_exit_labels.push_back(assembler.emitter().make_label());
+        }
+        auto side_exit_target = [&](Instruction owner) {
+            SideExitBindingId id = bindings.binding_for(owner.id());
+            return side_exit_labels[id.value()];
         };
 
         auto emit_single_instruction = [&](Instruction instruction,
@@ -851,8 +816,7 @@ namespace cl::jit
                             add_instruction,
                             add_instruction.rhs_operand_index)));
                     assembler.b(AArch64Condition::Overflow,
-                                side_exit_target(make_legacy_side_exit_binding(
-                                    add_instruction)));
+                                side_exit_target(add_instruction));
                     break;
                 }
 
@@ -869,8 +833,7 @@ namespace cl::jit
                             sub_instruction,
                             sub_instruction.rhs_operand_index)));
                     assembler.b(AArch64Condition::Overflow,
-                                side_exit_target(make_legacy_side_exit_binding(
-                                    sub_instruction)));
+                                side_exit_target(sub_instruction));
                     break;
                 }
 
@@ -895,8 +858,7 @@ namespace cl::jit
                                                   temporary, result,
                                                   ArithmeticShift::Asr, 63);
                     assembler.b(AArch64Condition::NotEqual,
-                                side_exit_target(make_legacy_side_exit_binding(
-                                    mul_instruction)));
+                                side_exit_target(mul_instruction));
                     break;
                 }
 
@@ -906,8 +868,7 @@ namespace cl::jit
                     XRegister input = gpr(assignments.input(
                         guard_instruction,
                         guard_instruction.object_operand_index));
-                    Label target = side_exit_target(
-                        make_legacy_side_exit_binding(guard_instruction));
+                    Label target = side_exit_target(guard_instruction);
                     switch(guard_instruction.subkind())
                     {
                         case ShapeGuardWithSideExitSubkind::
@@ -936,8 +897,7 @@ namespace cl::jit
                                   ValidityCell::valid_offset());
                     assembler.tst(XRegister(16), 1);
                     assembler.b(AArch64Condition::Equal,
-                                side_exit_target(make_legacy_side_exit_binding(
-                                    guard_instruction)));
+                                side_exit_target(guard_instruction));
                     break;
                 }
 
@@ -951,8 +911,7 @@ namespace cl::jit
                         emit_tagged_value_class_check(
                             assembler, input,
                             guard_instruction.expected_class(), XRegister(16));
-                    Label target = side_exit_target(
-                        make_legacy_side_exit_binding(guard_instruction));
+                    Label target = side_exit_target(guard_instruction);
                     assembler.b(invert_condition(success_condition), target);
                     break;
                 }
@@ -991,8 +950,7 @@ namespace cl::jit
                 CL_JIT_MACHINE_INSTRUCTION_CASE(ResumeInInterpreterWithSideExit,
                                                 resume_instruction)
                 {
-                    assembler.b(side_exit_target(
-                        make_legacy_side_exit_binding(resume_instruction)));
+                    assembler.b(side_exit_target(resume_instruction));
                     break;
                 }
 
@@ -1118,11 +1076,11 @@ namespace cl::jit
                 InlineTagGuardWithSideExitInstruction next_guard =
                     next_instruction
                         ->as<InlineTagGuardWithSideExitInstruction>();
+                SideExitBindingId binding_id = bindings.binding_for(guard.id());
                 if(guard.expected_class().kind() ==
                        TaggedValueClassKind::MaskedEqual &&
                    guard.expected_class() == next_guard.expected_class() &&
-                   make_legacy_side_exit_binding(guard) ==
-                       make_legacy_side_exit_binding(next_guard))
+                   binding_id == bindings.binding_for(next_guard.id()))
                 {
                     AArch64Condition success_condition =
                         emit_combined_tagged_value_class_check(
@@ -1132,9 +1090,8 @@ namespace cl::jit
                             gpr(assignments.input(
                                 next_guard, next_guard.value_operand_index)),
                             guard.expected_class());
-                    assembler.b(
-                        invert_condition(success_condition),
-                        side_exit_target(make_legacy_side_exit_binding(guard)));
+                    assembler.b(invert_condition(success_condition),
+                                side_exit_labels[binding_id.value()]);
                     return ConsumedInstructionCount::Two;
                 }
             }
@@ -1174,30 +1131,72 @@ namespace cl::jit
             }
         }
 
-        if(!pending_side_exits.empty())
+        assert(side_exit_labels.empty() ||
+               graph.bytecode_state_order().has_value());
+        for(size_t i = 0; i < side_exit_labels.size(); ++i)
         {
-            assert(graph.bytecode_state_order().has_value());
-        }
-        for(const PendingSideExit &pending: pending_side_exits)
-        {
-            assembler.emitter().resolve(pending.label);
+            assembler.emitter().resolve(side_exit_labels[i]);
+            const SideExitBinding &binding = exits[i];
             std::vector<TransitionInstruction> program =
-                emit_aarch64_bound_side_exit_transition_program(
-                    *graph.storage(), *graph.bytecode_state_order(),
-                    pending.binding, locations);
+                emit_side_exit_transition_program(
+                    *graph.storage(), *graph.bytecode_state_order(), binding);
             ConstantPoolEntry entry = assembler.add_transition_program(program);
             assembler.adr(XRegister(16), entry);
             assembler.b(side_exit_thunk, XRegister(17));
         }
     }
 
+    void generate_aarch64_assembly(const ControlFlowGraph &graph,
+                                   const LocationAssignments &locations,
+                                   AArch64MacroAssembler &assembler,
+                                   MachineAddress side_exit_thunk)
+    {
+        assert(graph.is_published());
+        assert(graph.ir_level() == IRLevel::MachineSSA);
+        const LegacyAssignments assignments(locations);
+        const SideExitBindings bindings =
+            build_aarch64_side_exit_bindings(graph, assignments);
+        generate_assembly(graph, assignments, bindings, assembler,
+                          side_exit_thunk);
+    }
+
+    namespace
+    {
+        Result<PublishedCode, JitCodeError>
+        generate_code(const ControlFlowGraph &graph, CodeCache &cache,
+                      const LegacyAssignments &assignments,
+                      const SideExitBindings &bindings,
+                      AArch64ValuePoolMode pool_mode,
+                      MachineAddress side_exit_thunk)
+        {
+            AArch64MacroAssembler assembler(pool_mode);
+            generate_assembly(graph, assignments, bindings, assembler,
+                              side_exit_thunk);
+            CodeAllocation allocation =
+                CL_TRY(assembler.emitter().finalize(cache));
+            size_t tagged_value_count =
+                assembler.emitter().tagged_value_count();
+            CL_TRY(cache.publish(allocation));
+            return Result<PublishedCode, JitCodeError>::ok(PublishedCode(
+                allocation.code, allocation.constant_pool(),
+                allocation.constant_pool_address(), tagged_value_count,
+                allocation.encoded_code_size()));
+        }
+    }  // namespace
+
     Result<PublishedCode, JitCodeError>
     emit_aarch64_from_cfg(const ControlFlowGraph &graph,
                           const LocationAssignments &locations,
                           CodeCache &cache, MachineAddress side_exit_thunk)
     {
+        assert(graph.is_published());
+        assert(graph.ir_level() == IRLevel::MachineSSA);
+        const LegacyAssignments assignments(locations);
+        const SideExitBindings bindings =
+            build_aarch64_side_exit_bindings(graph, assignments);
+
         Result<PublishedCode, JitCodeError> near =
-            generate_code(graph, cache, locations,
+            generate_code(graph, cache, assignments, bindings,
                           AArch64ValuePoolMode::NearLiteral, side_exit_thunk);
         if(near)
         {
@@ -1209,8 +1208,8 @@ namespace cl::jit
         }
 
         Result<PublishedCode, JitCodeError> far = generate_code(
-            graph, cache, locations, AArch64ValuePoolMode::FarPageRelative,
-            side_exit_thunk);
+            graph, cache, assignments, bindings,
+            AArch64ValuePoolMode::FarPageRelative, side_exit_thunk);
         if(!far)
         {
             return Result<PublishedCode, JitCodeError>::error(far.error());
