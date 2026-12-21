@@ -3,6 +3,7 @@
 
 #include "jit/block_materializer.h"
 #include "jit/graph_builder.h"
+#include "jit/physical_register.h"
 
 #include <absl/container/flat_hash_map.h>
 #include <absl/container/inlined_vector.h>
@@ -11,18 +12,6 @@
 
 namespace cl::jit
 {
-    struct ScratchPair
-    {
-        PhysicalRegister saved;
-        PhysicalRegister temporary;
-    };
-
-    struct MaterializationScratch
-    {
-        ScratchPair gpr;
-        ScratchPair simd;
-    };
-
     namespace materializer_detail
     {
         class MaterializedBlockBuilder;

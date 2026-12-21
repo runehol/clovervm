@@ -127,9 +127,9 @@ namespace cl::jit
         ASSERT_EQ(24u, gprs.allocation_order().size());
         EXPECT_EQ(x(0), gprs.allocation_order().front());
         EXPECT_EQ(x(28), gprs.allocation_order().back());
-        ASSERT_EQ(2u, gprs.scratch_registers().size());
-        EXPECT_EQ(x(16), gprs.scratch_registers()[0]);
-        EXPECT_EQ(x(17), gprs.scratch_registers()[1]);
+        auto scratch = constraints.materialization_scratch();
+        EXPECT_EQ(x(16), scratch.gpr.saved);
+        EXPECT_EQ(x(17), scratch.gpr.temporary);
 
         const RegisterClassDefinition &simd = constraints.register_classes()[1];
         EXPECT_EQ(RegisterClass::SIMD, simd.register_class());
@@ -144,9 +144,8 @@ namespace cl::jit
         ASSERT_EQ(22u, simd.allocation_order().size());
         EXPECT_EQ(v(0), simd.allocation_order().front());
         EXPECT_EQ(v(29), simd.allocation_order().back());
-        ASSERT_EQ(2u, simd.scratch_registers().size());
-        EXPECT_EQ(v(30), simd.scratch_registers()[0]);
-        EXPECT_EQ(v(31), simd.scratch_registers()[1]);
+        EXPECT_EQ(v(30), scratch.simd.saved);
+        EXPECT_EQ(v(31), scratch.simd.temporary);
 
         ASSERT_EQ(4u, constraints.instruction_overrides().size());
         std::array<Instruction, 3> parameters = {first, second, third};

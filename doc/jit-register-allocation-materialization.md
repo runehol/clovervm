@@ -951,12 +951,12 @@ will check the C++ builder against these projected results.
 
 ### Target configuration
 
-Reserve **two distinct scratch registers per register class** for
-`saved` and `temporary`. Validate the pair when constructing the target
-configuration, before allocation. The [register class checks](../src/jit/physical_register.cpp)
-already reject duplicates, wrong-class registers and overlap with the
-allocation order. Also reject a missing or incomplete pair, regardless
-of which transfers a particular compilation needs.
+[AllocationConstraints](../src/jit/allocation_constraints.h) requires exactly
+one GPR and one SIMD definition. An unused class may have an empty allocation
+order. Each [definition](../src/jit/physical_register.h) requires a
+`ScratchPair` with both `saved` and `temporary`. Its [constructor](../src/jit/physical_register.cpp)
+rejects duplicates, wrong-class registers and overlap with the allocation
+order. `materialization_scratch()` returns both validated pairs by class.
 
 [AArch64](../src/jit/aarch64_allocation_constraints.cpp) already reserves
 `x16` and `x17` for GPRs and `v30` and `v31` for SIMD. With a validated
@@ -1448,9 +1448,9 @@ remaining boundaries with real allocations and the production emitter.
 
 #### Allocation
 
-- Move the [missing second scratch register regression](../tests/test_jit_allocation_materializer.cpp)
-  to target configuration validation. Reject zero or one scratch register
-  in either class. Keep the successful all-stack cycle as a resolver test.
+- Check [scratch pair construction](../tests/test_jit_allocation_constraints.cpp)
+  and missing class definitions before allocation. Keep the successful
+  [all-stack cycle](../tests/test_jit_transfer_resolver.cpp) as a resolver test.
 - Reject cross-class reuse of a slot between exit and edge. Accept reuse
   after an opaque instruction and on mutually exclusive arms compatible
   with the common exit sequence.

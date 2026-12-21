@@ -213,6 +213,13 @@ namespace cl::jit
             std::vector<InstructionAllocationConstraints>
                 instruction_overrides);
 
+        const RegisterClassDefinition &register_class(RegisterClass cls) const;
+        MaterializationScratch materialization_scratch() const
+        {
+            return {register_class(RegisterClass::GPR).scratch(),
+                    register_class(RegisterClass::SIMD).scratch()};
+        }
+
         const std::vector<RegisterClassDefinition> &register_classes() const
         {
             return register_classes_;

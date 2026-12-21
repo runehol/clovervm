@@ -151,6 +151,19 @@ namespace cl::jit
                                "duplicate JIT register class definition");
             seen[index] = true;
         }
+        require_constraint(register_classes_.size() == seen.size(),
+                           "missing JIT register class definition");
+    }
+
+    const RegisterClassDefinition &
+    AllocationConstraints::register_class(RegisterClass cls) const
+    {
+        for(const auto &definition: register_classes_)
+        {
+            if(definition.register_class() == cls)
+                return definition;
+        }
+        fatal("invalid JIT register class");
     }
 
     InstructionAllocationConstraints::InstructionAllocationConstraints(

@@ -8,7 +8,6 @@
 #include <absl/container/flat_hash_map.h>
 
 #include <algorithm>
-#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -19,9 +18,6 @@ namespace cl::jit
 {
     namespace
     {
-        using ScratchRegisters =
-            std::array<std::vector<PhysicalRegister>,
-                       static_cast<size_t>(RegisterClass::Count)>;
         using FutureSourceCounts =
             absl::flat_hash_map<PhysicalLocation, int32_t>;
 
@@ -290,12 +286,12 @@ namespace cl::jit
         }
 
         std::optional<PhysicalRegister>
-        available_scratch(const ScratchRegisters &scratch_registers,
+        available_scratch(const AllocationConstraints &constraints,
                           RegisterClass register_class,
                           const FutureSourceCounts &future_sources)
         {
-            for(PhysicalRegister scratch:
-                scratch_registers[static_cast<size_t>(register_class)])
+            auto pair = constraints.register_class(register_class).scratch();
+            for(PhysicalRegister scratch: {pair.saved, pair.temporary})
             {
                 if(!future_sources.contains(PhysicalLocation::reg(scratch)))
                 {
@@ -324,7 +320,7 @@ namespace cl::jit
                RegisterAllocationError>
         legalize_stack_transfers(
             OrderedParallelAssignment<PhysicalLocation> ordered,
-            const ScratchRegisters &scratch_registers)
+            const AllocationConstraints &constraints)
         {
             OrderedParallelAssignment<PhysicalLocation> result;
             result.aliasing_assignments =
@@ -347,7 +343,7 @@ namespace cl::jit
                    move.destination.is_stack())
                 {
                     std::optional<PhysicalRegister> scratch = available_scratch(
-                        scratch_registers, move.register_class, future_sources);
+                        constraints, move.register_class, future_sources);
                     if(!scratch.has_value())
                     {
                         return Result<
@@ -388,19 +384,16 @@ namespace cl::jit
                RegisterAllocationError>
         plan_physical_assignments(
             std::span<const ParallelAssignment<PhysicalLocation>> assignments,
-            const ScratchRegisters &scratch_registers)
+            const AllocationConstraints &constraints)
         {
             auto ordered = order_parallel_assignments<PhysicalLocation>(
                 assignments,
                 [&](RegisterClass register_class,
                     size_t) -> std::optional<PhysicalLocation> {
-                    const std::vector<PhysicalRegister> &scratch =
-                        scratch_registers[static_cast<size_t>(register_class)];
-                    if(scratch.empty())
-                    {
-                        return std::nullopt;
-                    }
-                    return PhysicalLocation::reg(scratch.front());
+                    return PhysicalLocation::reg(
+                        constraints.register_class(register_class)
+                            .scratch()
+                            .saved);
                 });
             if(!ordered)
             {
@@ -410,7 +403,7 @@ namespace cl::jit
                               InsufficientTransferScratchRegisters);
             }
             return legalize_stack_transfers(std::move(ordered).value(),
-                                            scratch_registers);
+                                            constraints);
         }
 
         Result<MaterializationPlan, RegisterAllocationError>
@@ -479,15 +472,6 @@ namespace cl::jit
                     edge_order.push_back(affinity.edge);
                 }
                 position->second.push_back(&affinity);
-            }
-
-            ScratchRegisters scratch_registers;
-            for(const RegisterClassDefinition &definition:
-                constraints.register_classes())
-            {
-                scratch_registers[static_cast<size_t>(
-                    definition.register_class())] =
-                    definition.scratch_registers();
             }
 
             struct PendingFixedOperandCopySet
@@ -644,7 +628,7 @@ namespace cl::jit
                     }
                 }
                 auto ordered =
-                    plan_physical_assignments(transfers, scratch_registers);
+                    plan_physical_assignments(transfers, constraints);
                 if(!ordered)
                 {
                     return propagate_failure(std::move(ordered));
@@ -733,7 +717,7 @@ namespace cl::jit
                          register_class});
                 }
                 auto ordered =
-                    plan_physical_assignments(assignments, scratch_registers);
+                    plan_physical_assignments(assignments, constraints);
                 if(!ordered)
                 {
                     return propagate_failure(std::move(ordered));
@@ -914,8 +898,8 @@ namespace cl::jit
                 {
                     continue;
                 }
-                auto ordered = plan_physical_assignments(pending.assignments,
-                                                         scratch_registers);
+                auto ordered =
+                    plan_physical_assignments(pending.assignments, constraints);
                 if(!ordered)
                 {
                     return propagate_failure(std::move(ordered));

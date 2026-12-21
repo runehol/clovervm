@@ -34,7 +34,7 @@ namespace cl::jit
             gpr(12), gpr(13), gpr(14), gpr(15), gpr(19), gpr(20),
             gpr(22), gpr(23), gpr(24), gpr(26), gpr(27), gpr(28),
         };
-        constexpr std::array GPRScratchRegisters = {gpr(16), gpr(17)};
+        constexpr ScratchPair GPRScratchRegisters = {gpr(16), gpr(17)};
 
         constexpr std::array SIMDAllocationOrder = {
             simd(0),  simd(1),  simd(2),  simd(3),  simd(4),  simd(5),
@@ -42,7 +42,7 @@ namespace cl::jit
             simd(20), simd(21), simd(22), simd(23), simd(24), simd(25),
             simd(26), simd(27), simd(28), simd(29),
         };
-        constexpr std::array SIMDScratchRegisters = {simd(30), simd(31)};
+        constexpr ScratchPair SIMDScratchRegisters = {simd(30), simd(31)};
 
         [[noreturn]] void unsupported_instruction(InstructionKind kind)
         {

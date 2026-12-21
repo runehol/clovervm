@@ -66,21 +66,6 @@ namespace cl::jit
             fatal("unresolved SameAsInput in JIT allocator preparation");
         }
 
-        const RegisterClassDefinition *
-        find_register_class(const AllocationConstraints &constraints,
-                            RegisterClass register_class)
-        {
-            for(const RegisterClassDefinition &definition:
-                constraints.register_classes())
-            {
-                if(definition.register_class() == register_class)
-                {
-                    return &definition;
-                }
-            }
-            return nullptr;
-        }
-
         void validate_requirement(const AllocationConstraints &constraints,
                                   LocationRequirement requirement,
                                   RegisterClass expected_class)
@@ -90,13 +75,7 @@ namespace cl::jit
                 fatal("unresolved SameAsInput in JIT allocator preparation");
             }
 
-            const RegisterClassDefinition *definition =
-                find_register_class(constraints, expected_class);
-            if(definition == nullptr)
-            {
-                fatal("JIT allocator has no definition for a required register "
-                      "class");
-            }
+            const auto &definition = constraints.register_class(expected_class);
 
             if(requirement.kind() == LocationRequirement::Kind::AnyRegister)
             {
@@ -118,7 +97,7 @@ namespace cl::jit
                 PhysicalRegister reg =
                     requirement.fixed_operand_copy_register();
                 if(reg.register_class() != expected_class ||
-                   !definition->members().contains(reg))
+                   !definition.members().contains(reg))
                 {
                     fatal("JIT allocator fixed operand copy names an invalid "
                           "register");
@@ -129,7 +108,7 @@ namespace cl::jit
             PhysicalLocation location = requirement.fixed_location();
             if(location.is_register() &&
                (location.reg().register_class() != expected_class ||
-                !definition->members().contains(location.reg())))
+                !definition.members().contains(location.reg())))
             {
                 fatal("JIT allocator fixed register is incompatible with its "
                       "value");

@@ -50,11 +50,19 @@ namespace cl::jit
                 builder.emplace_instruction<ConstInstruction>(block, value));
         }
 
-        std::vector<RegisterClassDefinition> gpr_definition()
+        constexpr std::array default_gprs = {x0, x1, x2};
+
+        std::vector<RegisterClassDefinition> register_definitions(
+            std::span<const PhysicalRegister> gprs = default_gprs,
+            std::span<const PhysicalRegister> simds = {})
         {
-            constexpr std::array registers = {x0, x1, x2};
+            constexpr ScratchPair gpr_scratch{{RegisterClass::GPR, 16},
+                                              {RegisterClass::GPR, 17}};
+            constexpr ScratchPair simd_scratch{{RegisterClass::SIMD, 30},
+                                               {RegisterClass::SIMD, 31}};
             std::vector<RegisterClassDefinition> result;
-            result.emplace_back(RegisterClass::GPR, registers);
+            result.emplace_back(RegisterClass::GPR, gprs, gpr_scratch);
+            result.emplace_back(RegisterClass::SIMD, simds, simd_scratch);
             return result;
         }
 
@@ -62,9 +70,7 @@ namespace cl::jit
             std::span<const PhysicalRegister> registers,
             std::vector<InstructionAllocationConstraints> overrides = {})
         {
-            std::vector<RegisterClassDefinition> definitions;
-            definitions.emplace_back(RegisterClass::GPR, registers);
-            return AllocationConstraints(std::move(definitions),
+            return AllocationConstraints(register_definitions(registers),
                                          std::move(overrides));
         }
 
@@ -113,7 +119,7 @@ namespace cl::jit
                         TemporaryConstraint(LocationRequirement::any_register(
                             RegisterClass::GPR))});
             }
-            return AllocationConstraints(gpr_definition(),
+            return AllocationConstraints(register_definitions(),
                                          std::move(overrides));
         }
     }  // namespace
@@ -1373,10 +1379,7 @@ namespace cl::jit
                  AccessTiming::Early, fixed(x0)}});
         constexpr std::array gprs = {x0};
         constexpr std::array simds = {v0, v1};
-        std::vector<RegisterClassDefinition> register_classes;
-        register_classes.emplace_back(RegisterClass::GPR, gprs);
-        register_classes.emplace_back(RegisterClass::SIMD, simds);
-        AllocationConstraints constraints(std::move(register_classes),
+        AllocationConstraints constraints(register_definitions(gprs, simds),
                                           std::move(overrides));
 
         auto prepared_result = prepare_register_allocation(*graph, constraints);
@@ -1590,7 +1593,7 @@ namespace cl::jit
             std::vector<ProgramValueUseConstraint>{}, std::nullopt,
             std::vector<TemporaryConstraint>{TemporaryConstraint(fixed(x1))},
             clobbers);
-        AllocationConstraints constraints(gpr_definition(),
+        AllocationConstraints constraints(register_definitions(),
                                           std::move(overrides));
 
         auto prepared_result = prepare_register_allocation(*graph, constraints);
@@ -1718,10 +1721,8 @@ namespace cl::jit
 
         constexpr std::array gprs = {x0, x1, x2};
         constexpr std::array simds = {v0, v1};
-        std::vector<RegisterClassDefinition> register_classes;
-        register_classes.emplace_back(RegisterClass::GPR, gprs);
-        register_classes.emplace_back(RegisterClass::SIMD, simds);
-        AllocationConstraints constraints(std::move(register_classes), {});
+        AllocationConstraints constraints(register_definitions(gprs, simds),
+                                          {});
 
         auto prepared_result = prepare_register_allocation(*graph, constraints);
         ASSERT_TRUE(prepared_result);
@@ -1749,7 +1750,7 @@ namespace cl::jit
         builder.emplace_instruction<ResumeInInterpreterInstruction>(entry,
                                                                     snapshot);
         ControlFlowGraph *graph = builder.finalize();
-        AllocationConstraints constraints(gpr_definition(), {});
+        AllocationConstraints constraints(register_definitions(), {});
 
         auto prepared = prepare_register_allocation(*graph, constraints);
 
@@ -1776,7 +1777,7 @@ namespace cl::jit
             move, std::vector<ProgramValueUseConstraint>{},
             ResultConstraint{AccessTiming::Late,
                              LocationRequirement::same_as_input(0)});
-        AllocationConstraints constraints(gpr_definition(),
+        AllocationConstraints constraints(register_definitions(),
                                           std::move(overrides));
 
         auto prepared_result = prepare_register_allocation(*graph, constraints);

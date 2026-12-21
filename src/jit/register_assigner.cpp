@@ -246,7 +246,7 @@ namespace cl::jit
                     {
                         std::optional<PhysicalRegister> selected;
                         for(PhysicalRegister candidate:
-                            register_class(bundle.register_class)
+                            constraints_.register_class(bundle.register_class)
                                 .allocation_order())
                         {
                             if(probe_register(candidate, bundle).fits())
@@ -311,7 +311,7 @@ namespace cl::jit
                         std::optional<RegisterProbe> eviction_probe;
                         std::optional<PressureSplitCandidate> split_candidate;
                         for(PhysicalRegister candidate:
-                            register_class(bundle.register_class)
+                            constraints_.register_class(bundle.register_class)
                                 .allocation_order())
                         {
                             RegisterProbe probe =
@@ -426,21 +426,6 @@ namespace cl::jit
                     }
                 }
                 return result;
-            }
-
-            const RegisterClassDefinition &
-            register_class(RegisterClass register_class) const
-            {
-                for(const RegisterClassDefinition &definition:
-                    constraints_.register_classes())
-                {
-                    if(definition.register_class() == register_class)
-                    {
-                        return definition;
-                    }
-                }
-                fatal("JIT allocator has no definition for a required register "
-                      "class");
             }
 
             RegisterProbe probe_register(PhysicalRegister reg,

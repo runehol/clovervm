@@ -579,18 +579,6 @@ namespace cl::jit
             fatal("JIT allocator assignment count does not match bundles");
         }
 
-        auto register_class =
-            [&](RegisterClass required) -> const RegisterClassDefinition & {
-            for(const RegisterClassDefinition &definition:
-                constraints.register_classes())
-            {
-                if(definition.register_class() == required)
-                {
-                    return definition;
-                }
-            }
-            fatal("JIT allocator assignment has no register class definition");
-        };
         auto ranges_overlap = [](LivenessRange lhs, LivenessRange rhs) {
             return lhs.start < rhs.end && rhs.start < lhs.end;
         };
@@ -615,7 +603,7 @@ namespace cl::jit
             {
                 PhysicalRegister reg = location.reg();
                 const RegisterClassDefinition &definition =
-                    register_class(bundle.register_class);
+                    constraints.register_class(bundle.register_class);
                 if(reg.register_class() != bundle.register_class ||
                    !definition.members().contains(reg))
                 {

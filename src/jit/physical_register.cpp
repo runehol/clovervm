@@ -6,11 +6,10 @@ namespace cl::jit
 {
     RegisterClassDefinition::RegisterClassDefinition(
         RegisterClass register_class,
-        std::span<const PhysicalRegister> allocation_order,
-        std::span<const PhysicalRegister> scratch_registers)
+        std::span<const PhysicalRegister> allocation_order, ScratchPair scratch)
         : register_class_(register_class),
           allocation_order_(allocation_order.begin(), allocation_order.end()),
-          scratch_registers_(scratch_registers.begin(), scratch_registers.end())
+          scratch_(scratch)
     {
         if(register_class >= RegisterClass::Count)
         {
@@ -31,22 +30,20 @@ namespace cl::jit
             members_.insert(reg);
         }
 
-        RegisterSet seen_scratch;
-        for(PhysicalRegister scratch: scratch_registers_)
+        for(PhysicalRegister reg: {scratch.saved, scratch.temporary})
         {
-            if(scratch.register_class() != register_class)
+            if(reg.register_class() != register_class)
             {
                 fatal("JIT scratch register has the wrong register class");
             }
-            if(members_.contains(scratch))
+            if(members_.contains(reg))
             {
                 fatal("JIT scratch register is also allocatable");
             }
-            if(seen_scratch.contains(scratch))
-            {
-                fatal("JIT scratch register list contains a duplicate");
-            }
-            seen_scratch.insert(scratch);
+        }
+        if(scratch.saved == scratch.temporary)
+        {
+            fatal("JIT scratch registers must be distinct");
         }
     }
 

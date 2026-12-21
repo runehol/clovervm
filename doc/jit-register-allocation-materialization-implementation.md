@@ -375,16 +375,35 @@ passed. These comparisons exercise fixture schedules before VM integration.
 
 ## Stage 5. VM integration
 
-### 5.1 Publish real schedules and occurrence assignments
+### 5.1a Target scratch configuration
 
-- [ ] Validate [two distinct scratch registers per class](jit-register-allocation-materialization.md#target-configuration)
-  at target configuration time. Move the insufficient-scratch regression
-  there and keep the successful all-stack cycle.
+- [x] Require both GPR and SIMD definitions in `AllocationConstraints`.
+  Allow an empty allocation order for an unused class. Require a named
+  [scratch pair](jit-register-allocation-materialization.md#target-configuration)
+  per class and validate it before allocation.
+- [x] Migrate AArch64, synthetic configurations and the legacy materializer.
+  Replace the insufficient-scratch regression with configuration checks
+  and retain the successful all-stack cycle.
+
+The [configuration tests](../tests/test_jit_allocation_constraints.cpp)
+cover incomplete and reversed definitions and invalid scratch pairs.
+All 91 focused tests and `ninja -C build-debug all check` passed.
+
+### 5.1b Publish resolved transfer schedules
+
 - [ ] Publish [resolved transfers](jit-register-allocation-materialization.md#publishing-transfers-after-assignment)
   after final assignment and edge reconciliation. Resolve spill slots in
   the input adapter using the shared frame layout. Expose fixed operand
-  copies after regular transfers. Provide occurrence lookup for inputs,
-  results and temporaries, including effective fixed operands.
+  copies after regular transfers.
+
+### 5.1c Publish occurrence assignments
+
+- [ ] Provide occurrence lookup for inputs, results and temporaries,
+  including effective fixed operands. Exercise the default assignment
+  and sparse input overrides across split ranges.
+
+### 5.1d Verify allocation and exercise the new builder
+
 - [ ] Extend the [allocator verifier](jit-register-allocation-materialization.md#allocator-verification).
   Check native request coverage, aliases, reserved registers and slot class
   consistency across entire sequences. Exercise real allocations through

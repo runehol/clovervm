@@ -38,6 +38,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <limits>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -903,7 +904,9 @@ def delete_equality():
         constexpr PhysicalRegister x16(RegisterClass::GPR, 16);
         constexpr PhysicalRegister x17(RegisterClass::GPR, 17);
         constexpr std::array registers = {x0, x1};
-        constexpr std::array scratch = {x16, x17};
+        constexpr ScratchPair scratch{x16, x17};
+        constexpr ScratchPair simd_scratch{{RegisterClass::SIMD, 30},
+                                           {RegisterClass::SIMD, 31}};
         auto fixed = [](PhysicalRegister reg) {
             return LocationRequirement::fixed(PhysicalLocation::reg(reg));
         };
@@ -922,6 +925,8 @@ def delete_equality():
                  AccessTiming::Early, fixed(x0)}});
         std::vector<RegisterClassDefinition> classes;
         classes.emplace_back(RegisterClass::GPR, registers, scratch);
+        classes.emplace_back(RegisterClass::SIMD,
+                             std::span<const PhysicalRegister>{}, simd_scratch);
         AllocationConstraints constraints(std::move(classes),
                                           std::move(overrides));
 

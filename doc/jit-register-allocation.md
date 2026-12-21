@@ -281,31 +281,42 @@ private:
         members_{};
 };
 
+struct ScratchPair
+{
+    PhysicalRegister saved;
+    PhysicalRegister temporary;
+};
+
+struct MaterializationScratch
+{
+    ScratchPair gpr;
+    ScratchPair simd;
+};
+
 class RegisterClassDefinition
 {
 public:
     RegisterClassDefinition(
         RegisterClass register_class,
         std::span<const PhysicalRegister> allocation_order,
-        std::span<const PhysicalRegister> scratch_registers = {});
+        ScratchPair scratch);
 
     RegisterClass register_class() const;
     const RegisterSet &members() const;
     const std::vector<PhysicalRegister> &allocation_order() const;
-    const std::vector<PhysicalRegister> &scratch_registers() const;
+    ScratchPair scratch() const;
 
 private:
     RegisterClass register_class_;
     RegisterSet members_;
     std::vector<PhysicalRegister> allocation_order_;
-    std::vector<PhysicalRegister> scratch_registers_;
+    ScratchPair scratch_;
 };
 ```
 
-`RegisterClass` identifies the architectural storage class. `GPR` and `SIMD`
-are initially sufficient; `Count` is an implementation sentinel rather than a
-class. Another target need not provide definitions for classes it does not use,
-and future storage classes may extend the enum.
+`AllocationConstraints` requires exactly one definition for each architectural
+register class, `GPR` and `SIMD`. An unused class may have an empty allocation
+order. `Count` is an implementation sentinel.
 
 `PhysicalRegister` identifies one indivisible allocation unit by class and
 target-local number. Architectural width views are not separate physical
@@ -318,12 +329,11 @@ x86-64 RAX/EAX/AX/AL  -> { GPR, 0 }
 x86-64 XMM0/YMM0/ZMM0 -> { SIMD, 0 }
 ```
 
-Each class may also declare an ordered list of target-owned scratch registers.
-Scratch registers are excluded from `members()` and `allocation_order()`, so
-allocator bundles and fixed instruction constraints cannot claim them.
-Post-allocation backend operations such as parallel-transfer resolution may use
-them explicitly. The initial resolver continues to use only the first register
-until two-scratch transfer scheduling is implemented.
+Each class reserves two distinct scratch registers. The constructor checks
+that both belong to the class and are absent from the allocation order.
+This keeps them out of `members()` and unavailable to bundles and fixed
+instruction constraints. `AllocationConstraints::materialization_scratch()`
+returns both pairs by class, independent of definition order.
 
 The emitter converts a `PhysicalRegister` to the target instruction's required
 view. A partial-width x86 definition still occupies and conflicts on the whole
@@ -333,8 +343,7 @@ same register. Otherwise the result owns the whole allocation unit and any
 unwritten upper bits are unspecified until an explicit extension. Legacy x86
 high-byte registers are not exposed to the allocator.
 
-One `RegisterClassDefinition` enables and defines a class for an allocation
-attempt. Its constructor copies the target's allocation order into owned
+The `RegisterClassDefinition` constructor copies the target's allocation order into owned
 storage and derives `members` from it, making it impossible for the two views
 to disagree or for the order to outlive its backing storage. The
 order contains every allocatable physical register exactly once and excludes
@@ -625,7 +634,7 @@ completed check. Debug constructors call `validate()` automatically. Release
 constructors only store the sparse data; compiler stages may call `validate()`
 explicitly when they need an exhaustive check.
 
-The backend publishes the enabled register-class definitions and sparse
+The backend publishes both register-class definitions and sparse
 instruction overrides together as one read-only `AllocationConstraints`
 product. Overrides remain in CFG traversal order. The allocator combines this
 product with the common representation-derived defaults and generic block-edge
@@ -1671,13 +1680,10 @@ this analysis only if redundant transfers are material in practice.
 
 ### All-Stack Transfer Cycles
 
-An all-stack cycle uses the first scratch to preserve the value at the broken
-cycle edge and the second scratch to shuttle the remaining memory-to-memory
-transfers. Longer cycles reuse the second scratch after each store. Targets
-must therefore provide two scratch registers for every class that may carry
-stack values. If no scratch is currently available, resolution reports
-`InsufficientTransferScratchRegisters` during materialization preflight and
-makes no CFG changes.
+An all-stack cycle uses `saved` to preserve the value at the broken cycle
+edge and `temporary` to shuttle the remaining memory-to-memory transfers.
+Longer cycles reuse `temporary` after each store. The target supplies both
+roles at configuration time, before any transfer schedule exists.
 
 ## Interpreter Locations and Spillability
 
