@@ -503,35 +503,115 @@ confirm both runners preserve `0` and `2^64 - 1` and reject `-1` and
 `2^64` at decoding. The Lean build and format, runner and CLI tests,
 all 26 differential tests and `ninja -C build-debug all check` passed.
 
-### 5.2 Emission and observation
+### 5.2 Migrate one AArch64 emitter
 
-- [ ] Make the [backend](../src/jit/aarch64_backend.cpp) own the allocation
-  result and any borrowed backing storage through emission. Share the frame
-  layout between occurrence lookup, schedule publication and spill extent.
-- [ ] Adapt [AArch64 emission](jit-register-allocation-materialization.md#emitter-responsibilities)
-  to explicit copies and occurrence lookup. Check branch ID translation,
-  comparison fusion, side-exit binding and transition generation.
+Keep normal compilation on the legacy path through 5.2. Migrate the
+[emitter](../src/jit/aarch64_cfg_emitter.cpp) one instruction family at
+a time, running the existing emission tests throughout. Template the
+internal implementation over the assignment lookup during migration.
+
+```cpp
+template <typename Assignments>
+void generate_aarch64_assembly(const ControlFlowGraph &original,
+                               const ControlFlowGraph &graph,
+                               const Assignments &assignments,
+                               AArch64MacroAssembler &assembler,
+                               MachineAddress side_exit_thunk);
+```
+
+| Path | Original CFG | Emission CFG | Assignment lookup |
+|---|---|---|---|
+| Legacy | Allocator-rewritten MachineSSA | Same graph | Adapter over `LocationAssignments` |
+| New | Original MachineSSA | Rebuilt Machine | `OccurrenceAssignments` with `InstructionIdOverlay` |
+
+### 5.2a Own the allocation through emission
+
+- [ ] Promote [`allocate_and_materialize`](../tests/test_jit_register_allocator.cpp)
+  into production code. Return `PublishedAllocation` and `MaterializedCFG`
+  together. Keep the publication and overlay alive in the
+  [backend](../src/jit/aarch64_backend.cpp) through emission. The compilation
+  session owns graph storage.
+- [ ] Share one frame layout between schedule publication, occurrence
+  lookup and spill extent. Run the 5.1d.3 fixtures through the production
+  entry point and check that allocation errors propagate.
+
+### 5.2b Share the assignment lookup interface
+
+- [ ] Give both adapters `input(instruction, operand_index)`, `result(id)`
+  and `temporary(id, index)`. Borrow the backing assignments. Use the
+  [overlay](jit-register-allocation-materialization.md#instruction-id-overlay)
+  to translate rebuilt branch IDs before looking up overrides.
+- [ ] Check a rebuilt branch with a sparse override, a fallback to the
+  named definition, two uses of one value in different locations, results
+  and temporaries. Check legacy lookups against `LocationAssignments`.
+
+### 5.2c Emit explicit copies
+
+- [ ] Add `RegisterMove`, `RegisterLoadStack` and `RegisterStoreStack` to
+  shared dispatch. Read location attributes directly. Retain the nine
+  SSA copy cases and enforce the input IR level at each entry point.
+- [ ] Check both register classes, scratch registers and stack offsets.
+  Exercise copies without consulting occurrence assignments.
+
+### 5.2d Migrate ordinary instructions
+
+- [ ] Route ordinary instruction cases and their helpers through the
+  [shared lookup](jit-register-allocation-materialization.md#emitter-responsibilities).
+  Resolve each input by operand index, each result by definition and each
+  temporary by index. Keep fixed clobbers explicit.
+- [ ] Exercise the shared emitter with both adapters. Check an instruction
+  whose input register differs from its definition and a temporary whose
+  register differs from the result.
+
+### 5.2e Emit control flow in reverse postorder
+
+- [ ] Resolve rebuilt branch conditions through the overlay. For comparison
+  fusion, check the original SSA condition and both original edge argument
+  lists. Use the emission graph for adjacency and targets. Check that a
+  copy breaks fusion and that a helper needing the boolean still gets it.
 - [ ] Lay out the rebuilt Machine CFG in reverse postorder using
   [`ordered_blocks(graph, BlockOrder::Forward)`](../src/jit/block_order.cpp).
   Compute fallthrough from the next emitted block. Preserve block IDs and
   CFG storage order. Check that a straight-line source → helper → target
   emits the copies without either jump. Cover conditional arms, loops
   and exception entries.
+
+### 5.2f Resolve side-exit bindings
+
 - [ ] Use the same [binding equality](../src/jit/side_exit_binding.h) for
   side-exit deduplication and adjacent inline tag guard fusion. Compare the
   region ID and ordered recovery locations resolved at each occurrence,
   preserving duplicates. Test fusion of otherwise compatible guards whose
   checked values occupy different registers. Changing the region or one
   recovery location must prevent both fusion and exit sharing.
+- [ ] Pass those same ordered locations to transition generation. Check
+  repeated arguments and two exits with identical SSA arguments but
+  different recovery locations.
+
+### 5.2g Execute spilled F64 recovery
+
 - [ ] Exercise [side-exit transition emission](../src/jit/aarch64_transition.cpp)
   with an F64 defined in a register and spilled at the exit. Resolve the
   source through occurrence lookup, check that `BoxF64` reads the spill
   offset, then execute the transition and verify the boxed value reaches
   the intended interpreter slot. Give the old register a different value.
+
+### 5.2h Observe both graphs
+
 - [ ] Wire [both observer callbacks](jit-register-allocation-materialization.md#compilation-observer)
-  and the dump tool. Verify callback order and resolve two uses of one
-  value in different locations. Exercise the complete path in focused
-  execution tests before switching normal compilation.
+  and the [dump tool](../src/cli/jit_dump.cpp). Observe MachineSSA before
+  allocation and verified Machine before emission. Pass the emitter's
+  effective lookup to `on_machine_ir`.
+- [ ] Check callback order, rebuilt branch lookup, explicit copy attributes
+  and dump annotations for two uses of one value in different locations.
+
+### 5.2i Exercise the complete backend
+
+- [ ] Run focused compilation and execution tests through the new backend
+  path from lowering through code publication. Cover real allocation,
+  helper routing, spills, recovery and observation together. Check the
+  published spill extent and run the legacy backend tests before switching
+  normal compilation in 5.3.
 
 ### 5.3 Switch compilation and retire the old path
 
@@ -540,7 +620,9 @@ all 26 differential tests and `ninja -C build-debug all check` passed.
   through direct JIT compilation and actual tiered execution. Confirm
   `x13 ← x6` preserves `x6` in the focused fixture. An interpreter-only
   result does not cover the original abort.
-- [ ] Remove obsolete materializer rewrites, fixups and lookup plumbing.
+- [ ] Remove the legacy adapter and the migration-only emitter template.
+  Keep the original and emission graphs available for comparison fusion.
+  Remove obsolete materializer rewrites, fixups and lookup plumbing.
   Preserve the [transition emitter's](../src/jit/transition_program_emitter.cpp)
   use of the shared parallel assignment resolver.
 - [ ] Retire the nine SSA copy instructions (`Mov`, `LoadStack` and
