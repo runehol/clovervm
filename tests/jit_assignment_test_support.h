@@ -7,13 +7,13 @@
 
 namespace cl::jit::test_support
 {
-    // Hand-built Machine graphs use their own instruction IDs and have
-    // no occurrence overrides. Keep both tables alive through emission.
+    // Hand-built Machine graphs use their own instruction IDs. Keep the
+    // assignments and empty overlay alive through emission.
     class HandAssignedLocations
     {
     public:
-        explicit HandAssignedLocations(LocationAssignments defaults)
-            : assignments_(std::move(defaults))
+        explicit HandAssignedLocations(OccurrenceAssignments assignments)
+            : assignments_(std::move(assignments))
         {
         }
 

@@ -1798,12 +1798,19 @@ namespace cl::jit
                                                            TaggedValueRef(op));
         builder.finalize();
 
-        LocationAssignmentsBuilder locations;
-        locations.assign(left.id(), PhysicalLocation::reg(x0));
-        locations.assign(right.id(), PhysicalLocation::reg(x1));
-        locations.assign(op.id(), PhysicalLocation::reg(x2));
-        locations.assign(op.id(), 0, PhysicalLocation::reg(x1));
-        const HandAssignedLocations assigned(std::move(locations).finalize());
+        OccurrenceAssignments locations;
+        locations.assign_result(left.id(), PhysicalLocation::reg(x0));
+        locations.assign_result(right.id(), PhysicalLocation::reg(x1));
+        locations.assign_result(op.id(), PhysicalLocation::reg(x2));
+        locations.assign_temporary(op.id(), 0, PhysicalLocation::reg(x1));
+        // The covering bundle is spilled, then a fixed copy puts this
+        // operand back in the register named by its definition.
+        const PhysicalLocation spill =
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -1});
+        locations.assign_input(op, 0, spill);
+        EXPECT_TRUE(locations.input(op, 0).exactly_matches(spill));
+        locations.assign_input(op, 0, PhysicalLocation::reg(x0));
+        const HandAssignedLocations assigned(std::move(locations));
         const EffectiveAssignments assignments = assigned.effective();
         EXPECT_EQ(PhysicalLocation::reg(x0), assignments.input(op, 0));
         EXPECT_EQ(PhysicalLocation::reg(x1), assignments.input(op, 1));

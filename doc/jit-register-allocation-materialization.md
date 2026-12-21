@@ -1074,14 +1074,19 @@ bundle schedule once publication and allocator verification are complete.
 
 ### Occurrence assignments
 
-Keep the [existing definition and temporary assignments](../src/jit/location_assignments.h)
-and add sparse overrides for program-value inputs. The allocator exposes
-a read-only lookup on original instructions.
+[OccurrenceAssignments](../src/jit/allocation_publication.h) owns result
+locations, temporary locations and sparse input overrides. Publication and
+hand-built fixtures populate it directly. Move the finished tables into
+`PublishedAllocation`, which exposes only a const reference.
 
 ```cpp
 class OccurrenceAssignments
 {
 public:
+    void assign_result(InstructionId id, PhysicalLocation location);
+    void assign_temporary(InstructionId id, size_t index, PhysicalLocation location);
+    void assign_input(Instruction instruction, size_t index, PhysicalLocation location);
+
     PhysicalLocation input(Instruction instruction, size_t operand_index) const;
     PhysicalLocation result(InstructionId original_instruction_id) const;
     PhysicalLocation temporary(InstructionId original_instruction_id,
@@ -1089,12 +1094,14 @@ public:
 };
 ```
 
-During publication, compare each input occurrence's effective location
-with the result location of the definition named by the operand. A guard
+Assign all results and temporaries first. Assign ordinary inputs from
+their covering bundles, then assign fixed operands to their required
+registers last. Each call to `assign_input` compares the location with
+the result of the definition named by the operand. An exact match removes
+any earlier override, even when a fixed copy follows a split. A guard
 can forward the same live range while defining a new result in a different
 register after a split. Using the live range's origin here would disagree
-with the fallback lookup. Use the required destination register for a
-fixed operand copy. Store an override keyed by
+with the fallback lookup. Store an override keyed by
 `(original_instruction_id, operand_index)` only when the locations differ
 in register, frame offset or stack kind. Two stack locations at the same
 offset alias for transfers but must keep their own kinds in occurrence lookup.

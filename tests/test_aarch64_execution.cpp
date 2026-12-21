@@ -18,7 +18,6 @@
 #include "jit/jit_code_object.h"
 #include "jit/jit_compiler.h"
 #include "jit/jit_config.h"
-#include "jit/location_assignments.h"
 #include "jit/machine_address_internal.h"
 #include "jit/register_allocator.h"
 #include "jit_assignment_test_support.h"
@@ -218,27 +217,27 @@ namespace cl::jit
                 entry.encoded_code_size(), 0));
         }
 
-        LocationAssignments
+        OccurrenceAssignments
         assign_program_values_to_x0(const ControlFlowGraph &graph)
         {
-            LocationAssignmentsBuilder locations;
+            OccurrenceAssignments locations;
             for(Block *block: graph.blocks())
             {
                 for(Instruction parameter: block->parameters())
                 {
-                    locations.assign(ProgramValueRef(parameter),
-                                     PhysicalLocation::reg(x0));
+                    locations.assign_result(parameter.id(),
+                                            PhysicalLocation::reg(x0));
                 }
                 for(Instruction instruction: block->instructions())
                 {
                     if(instruction.result_class() == ResultClass::ProgramValue)
                     {
-                        locations.assign(ProgramValueRef(instruction),
-                                         PhysicalLocation::reg(x0));
+                        locations.assign_result(instruction.id(),
+                                                PhysicalLocation::reg(x0));
                     }
                 }
             }
-            return std::move(locations).finalize();
+            return locations;
         }
 
         uint64_t
@@ -460,15 +459,13 @@ def delete_equality():
                 entry, TaggedValueRef(result));
             ControlFlowGraph *graph = builder.finalize();
 
-            LocationAssignmentsBuilder location_builder;
-            location_builder.assign(ProgramValueRef(lhs_parameter),
-                                    PhysicalLocation::reg(x0));
-            location_builder.assign(ProgramValueRef(rhs_parameter),
-                                    PhysicalLocation::reg(x1));
-            location_builder.assign(ProgramValueRef(result),
-                                    PhysicalLocation::reg(x0));
-            const HandAssignedLocations locations(
-                std::move(location_builder).finalize());
+            OccurrenceAssignments occurrences;
+            occurrences.assign_result(lhs_parameter.id(),
+                                      PhysicalLocation::reg(x0));
+            occurrences.assign_result(rhs_parameter.id(),
+                                      PhysicalLocation::reg(x1));
+            occurrences.assign_result(result.id(), PhysicalLocation::reg(x0));
+            const HandAssignedLocations locations(std::move(occurrences));
 
             CodeCache cache;
             auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
@@ -506,16 +503,15 @@ def delete_equality():
                 entry, TaggedValueRef(result));
             ControlFlowGraph *graph = builder.finalize();
 
-            LocationAssignmentsBuilder location_builder;
-            location_builder.assign(ProgramValueRef(lhs_parameter),
-                                    PhysicalLocation::reg(v0));
-            location_builder.assign(ProgramValueRef(rhs_parameter),
-                                    PhysicalLocation::reg(v1));
-            location_builder.assign(ProgramValueRef(result),
-                                    PhysicalLocation::reg(x0));
-            location_builder.assign(result, 0, PhysicalLocation::reg(x1));
-            const HandAssignedLocations locations(
-                std::move(location_builder).finalize());
+            OccurrenceAssignments occurrences;
+            occurrences.assign_result(lhs_parameter.id(),
+                                      PhysicalLocation::reg(v0));
+            occurrences.assign_result(rhs_parameter.id(),
+                                      PhysicalLocation::reg(v1));
+            occurrences.assign_result(result.id(), PhysicalLocation::reg(x0));
+            occurrences.assign_temporary(result.id(), 0,
+                                         PhysicalLocation::reg(x1));
+            const HandAssignedLocations locations(std::move(occurrences));
 
             CodeCache cache;
             auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
@@ -591,20 +587,16 @@ def delete_equality():
             entry, TaggedValueRef(result));
         ControlFlowGraph *graph = builder.finalize();
 
-        LocationAssignmentsBuilder location_builder;
-        location_builder.assign(ProgramValueRef(lhs_parameter),
-                                PhysicalLocation::reg(x0));
-        location_builder.assign(ProgramValueRef(rhs_parameter),
-                                PhysicalLocation::reg(x1));
-        location_builder.assign(ProgramValueRef(unboxed_lhs),
-                                PhysicalLocation::reg(v0));
-        location_builder.assign(ProgramValueRef(unboxed_rhs),
-                                PhysicalLocation::reg(v1));
-        location_builder.assign(ProgramValueRef(result),
-                                PhysicalLocation::reg(x0));
-        location_builder.assign(result, 0, PhysicalLocation::reg(x2));
-        const HandAssignedLocations locations(
-            std::move(location_builder).finalize());
+        OccurrenceAssignments occurrences;
+        occurrences.assign_result(lhs_parameter.id(),
+                                  PhysicalLocation::reg(x0));
+        occurrences.assign_result(rhs_parameter.id(),
+                                  PhysicalLocation::reg(x1));
+        occurrences.assign_result(unboxed_lhs.id(), PhysicalLocation::reg(v0));
+        occurrences.assign_result(unboxed_rhs.id(), PhysicalLocation::reg(v1));
+        occurrences.assign_result(result.id(), PhysicalLocation::reg(x0));
+        occurrences.assign_temporary(result.id(), 0, PhysicalLocation::reg(x2));
+        const HandAssignedLocations locations(std::move(occurrences));
 
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
@@ -650,14 +642,12 @@ def delete_equality():
             entry, TaggedValueRef(boxed));
         ControlFlowGraph *graph = builder.finalize();
 
-        LocationAssignmentsBuilder location_builder;
-        location_builder.assign(ProgramValueRef(parameter),
-                                PhysicalLocation::stack(StackLocation(
-                                    StackLocationKind::SpillSlot, -1)));
-        location_builder.assign(ProgramValueRef(boxed),
-                                PhysicalLocation::reg(x0));
-        const HandAssignedLocations locations(
-            std::move(location_builder).finalize());
+        OccurrenceAssignments occurrences;
+        occurrences.assign_result(parameter.id(),
+                                  PhysicalLocation::stack(StackLocation(
+                                      StackLocationKind::SpillSlot, -1)));
+        occurrences.assign_result(boxed.id(), PhysicalLocation::reg(x0));
+        const HandAssignedLocations locations(std::move(occurrences));
 
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
@@ -776,17 +766,12 @@ def delete_equality():
             if_false, TaggedValueRef(false_result));
         ControlFlowGraph *graph = builder.finalize();
 
-        LocationAssignmentsBuilder location_builder;
-        location_builder.assign(ProgramValueRef(lhs),
-                                PhysicalLocation::reg(v0));
-        location_builder.assign(ProgramValueRef(rhs),
-                                PhysicalLocation::reg(v1));
-        location_builder.assign(ProgramValueRef(true_result),
-                                PhysicalLocation::reg(x0));
-        location_builder.assign(ProgramValueRef(false_result),
-                                PhysicalLocation::reg(x0));
-        const HandAssignedLocations locations(
-            std::move(location_builder).finalize());
+        OccurrenceAssignments occurrences;
+        occurrences.assign_result(lhs.id(), PhysicalLocation::reg(v0));
+        occurrences.assign_result(rhs.id(), PhysicalLocation::reg(v1));
+        occurrences.assign_result(true_result.id(), PhysicalLocation::reg(x0));
+        occurrences.assign_result(false_result.id(), PhysicalLocation::reg(x0));
+        const HandAssignedLocations locations(std::move(occurrences));
 
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
@@ -826,7 +811,7 @@ def delete_equality():
             auto condition =
                 builder.emplace_parameter<ParameterInstruction>(test);
 
-            LocationAssignmentsBuilder locations;
+            OccurrenceAssignments locations;
             // DFS visits the bypass first. Only targets not reached by
             // that path can fall through from the block under test.
             Block *other =
@@ -836,7 +821,8 @@ def delete_equality():
                 other = builder.emplace_block();
                 auto constant = builder.emplace_instruction<ConstInstruction>(
                     other, Value::True());
-                locations.assign(constant.id(), PhysicalLocation::reg(x0));
+                locations.assign_result(constant.id(),
+                                        PhysicalLocation::reg(x0));
                 builder.emplace_instruction<ConditionalBranchInstruction>(
                     other, TaggedValueRef(constant),
                     builder.make_block_edge(other, if_true),
@@ -868,14 +854,15 @@ def delete_equality():
             ASSERT_EQ(fallthrough == Fallthrough::FalseArm,
                       layout[2] == if_false);
 
-            locations.assign(input.id(), PhysicalLocation::reg(x0));
-            locations.assign(bypass.id(), PhysicalLocation::reg(x1));
-            locations.assign(condition.id(), PhysicalLocation::reg(x0));
-            locations.assign(true_result.id(), PhysicalLocation::reg(x0));
-            locations.assign(false_result.id(), PhysicalLocation::reg(x0));
+            locations.assign_result(input.id(), PhysicalLocation::reg(x0));
+            locations.assign_result(bypass.id(), PhysicalLocation::reg(x1));
+            locations.assign_result(condition.id(), PhysicalLocation::reg(x0));
+            locations.assign_result(true_result.id(),
+                                    PhysicalLocation::reg(x0));
+            locations.assign_result(false_result.id(),
+                                    PhysicalLocation::reg(x0));
 
-            const HandAssignedLocations assigned(
-                std::move(locations).finalize());
+            const HandAssignedLocations assigned(std::move(locations));
             CodeCache cache;
             Result<PublishedCode, JitCodeError> emission =
                 emit_aarch64_from_cfg(*graph, assigned.effective(), cache,
@@ -1195,15 +1182,12 @@ def delete_equality():
                 entry, TaggedValueRef(move));
             ControlFlowGraph *graph = builder.finalize();
 
-            LocationAssignmentsBuilder assignment_builder;
-            assignment_builder.assign(ProgramValueRef(parameter),
+            OccurrenceAssignments occurrences;
+            occurrences.assign_result(parameter.id(),
                                       PhysicalLocation::reg(x0));
-            assignment_builder.assign(ProgramValueRef(guard),
-                                      PhysicalLocation::reg(x0));
-            assignment_builder.assign(ProgramValueRef(move),
-                                      PhysicalLocation::reg(x0));
-            const HandAssignedLocations locations(
-                std::move(assignment_builder).finalize());
+            occurrences.assign_result(guard.id(), PhysicalLocation::reg(x0));
+            occurrences.assign_result(move.id(), PhysicalLocation::reg(x0));
+            const HandAssignedLocations locations(std::move(occurrences));
 
             CodeCache cache;
             MachineAddress side_exit_thunk =
@@ -1292,15 +1276,12 @@ def delete_equality():
                 entry, TaggedValueRef(move));
             ControlFlowGraph *graph = builder.finalize();
 
-            LocationAssignmentsBuilder assignment_builder;
-            assignment_builder.assign(ProgramValueRef(parameter),
+            OccurrenceAssignments occurrences;
+            occurrences.assign_result(parameter.id(),
                                       PhysicalLocation::reg(x0));
-            assignment_builder.assign(ProgramValueRef(guard),
-                                      PhysicalLocation::reg(x0));
-            assignment_builder.assign(ProgramValueRef(move),
-                                      PhysicalLocation::reg(x0));
-            const HandAssignedLocations locations(
-                std::move(assignment_builder).finalize());
+            occurrences.assign_result(guard.id(), PhysicalLocation::reg(x0));
+            occurrences.assign_result(move.id(), PhysicalLocation::reg(x0));
+            const HandAssignedLocations locations(std::move(occurrences));
 
             CodeCache cache;
             MachineAddress side_exit_thunk =
@@ -1379,15 +1360,11 @@ def delete_equality():
             entry, TaggedValueRef(move));
         ControlFlowGraph *graph = builder.finalize();
 
-        LocationAssignmentsBuilder assignment_builder;
-        assignment_builder.assign(ProgramValueRef(parameter),
-                                  PhysicalLocation::reg(x0));
-        assignment_builder.assign(ProgramValueRef(guard),
-                                  PhysicalLocation::reg(x0));
-        assignment_builder.assign(ProgramValueRef(move),
-                                  PhysicalLocation::reg(x0));
-        const HandAssignedLocations locations(
-            std::move(assignment_builder).finalize());
+        OccurrenceAssignments occurrences;
+        occurrences.assign_result(parameter.id(), PhysicalLocation::reg(x0));
+        occurrences.assign_result(guard.id(), PhysicalLocation::reg(x0));
+        occurrences.assign_result(move.id(), PhysicalLocation::reg(x0));
+        const HandAssignedLocations locations(std::move(occurrences));
 
         CodeCache cache;
         MachineAddress side_exit_thunk =
@@ -1455,17 +1432,14 @@ def delete_equality():
                 entry, TaggedValueRef(lhs_guard));
             ControlFlowGraph *graph = builder.finalize();
 
-            LocationAssignmentsBuilder assignment_builder;
-            assignment_builder.assign(ProgramValueRef(lhs),
+            OccurrenceAssignments occurrences;
+            occurrences.assign_result(lhs.id(), PhysicalLocation::reg(x0));
+            occurrences.assign_result(rhs.id(), PhysicalLocation::reg(x1));
+            occurrences.assign_result(lhs_guard.id(),
                                       PhysicalLocation::reg(x0));
-            assignment_builder.assign(ProgramValueRef(rhs),
+            occurrences.assign_result(rhs_guard.id(),
                                       PhysicalLocation::reg(x1));
-            assignment_builder.assign(ProgramValueRef(lhs_guard),
-                                      PhysicalLocation::reg(x0));
-            assignment_builder.assign(ProgramValueRef(rhs_guard),
-                                      PhysicalLocation::reg(x1));
-            const HandAssignedLocations locations(
-                std::move(assignment_builder).finalize());
+            const HandAssignedLocations locations(std::move(occurrences));
 
             MachineAddress side_exit_thunk =
                 detail::MachineAddressAccess::from_pointer(
@@ -1575,17 +1549,12 @@ def delete_equality():
             entry, TaggedValueRef(move));
         ControlFlowGraph *graph = builder.finalize();
 
-        LocationAssignmentsBuilder assignment_builder;
-        assignment_builder.assign(ProgramValueRef(lhs),
-                                  PhysicalLocation::reg(x0));
-        assignment_builder.assign(ProgramValueRef(rhs),
-                                  PhysicalLocation::reg(x1));
-        assignment_builder.assign(ProgramValueRef(add),
-                                  PhysicalLocation::reg(x2));
-        assignment_builder.assign(ProgramValueRef(move),
-                                  PhysicalLocation::reg(x0));
-        const HandAssignedLocations locations(
-            std::move(assignment_builder).finalize());
+        OccurrenceAssignments occurrences;
+        occurrences.assign_result(lhs.id(), PhysicalLocation::reg(x0));
+        occurrences.assign_result(rhs.id(), PhysicalLocation::reg(x1));
+        occurrences.assign_result(add.id(), PhysicalLocation::reg(x2));
+        occurrences.assign_result(move.id(), PhysicalLocation::reg(x0));
+        const HandAssignedLocations locations(std::move(occurrences));
 
         CodeCache cache;
         MachineAddress side_exit_thunk =
@@ -1647,17 +1616,12 @@ def delete_equality():
             entry, TaggedValueRef(move));
         ControlFlowGraph *graph = builder.finalize();
 
-        LocationAssignmentsBuilder assignment_builder;
-        assignment_builder.assign(ProgramValueRef(lhs),
-                                  PhysicalLocation::reg(x0));
-        assignment_builder.assign(ProgramValueRef(rhs),
-                                  PhysicalLocation::reg(x1));
-        assignment_builder.assign(ProgramValueRef(sub),
-                                  PhysicalLocation::reg(x2));
-        assignment_builder.assign(ProgramValueRef(move),
-                                  PhysicalLocation::reg(x0));
-        const HandAssignedLocations locations(
-            std::move(assignment_builder).finalize());
+        OccurrenceAssignments occurrences;
+        occurrences.assign_result(lhs.id(), PhysicalLocation::reg(x0));
+        occurrences.assign_result(rhs.id(), PhysicalLocation::reg(x1));
+        occurrences.assign_result(sub.id(), PhysicalLocation::reg(x2));
+        occurrences.assign_result(move.id(), PhysicalLocation::reg(x0));
+        const HandAssignedLocations locations(std::move(occurrences));
 
         CodeCache cache;
         MachineAddress side_exit_thunk =
@@ -1719,18 +1683,14 @@ def delete_equality():
             entry, TaggedValueRef(move));
         ControlFlowGraph *graph = builder.finalize();
 
-        LocationAssignmentsBuilder assignment_builder;
-        assignment_builder.assign(ProgramValueRef(lhs),
-                                  PhysicalLocation::reg(x0));
-        assignment_builder.assign(ProgramValueRef(rhs),
-                                  PhysicalLocation::reg(x1));
-        assignment_builder.assign(ProgramValueRef(multiply),
-                                  PhysicalLocation::reg(x2));
-        assignment_builder.assign(multiply, 0, PhysicalLocation::reg(x3));
-        assignment_builder.assign(ProgramValueRef(move),
-                                  PhysicalLocation::reg(x0));
-        const HandAssignedLocations locations(
-            std::move(assignment_builder).finalize());
+        OccurrenceAssignments occurrences;
+        occurrences.assign_result(lhs.id(), PhysicalLocation::reg(x0));
+        occurrences.assign_result(rhs.id(), PhysicalLocation::reg(x1));
+        occurrences.assign_result(multiply.id(), PhysicalLocation::reg(x2));
+        occurrences.assign_temporary(multiply.id(), 0,
+                                     PhysicalLocation::reg(x3));
+        occurrences.assign_result(move.id(), PhysicalLocation::reg(x0));
+        const HandAssignedLocations locations(std::move(occurrences));
 
         CodeCache cache;
         MachineAddress side_exit_thunk =
@@ -3406,10 +3366,9 @@ def replace_equal():
             entry, TaggedValueRef(parameter));
         ControlFlowGraph *graph = builder.finalize();
 
-        LocationAssignmentsBuilder location_builder;
-        location_builder.assign(parameter.id(), PhysicalLocation::reg(x0));
-        const HandAssignedLocations locations(
-            std::move(location_builder).finalize());
+        OccurrenceAssignments occurrences;
+        occurrences.assign_result(parameter.id(), PhysicalLocation::reg(x0));
+        const HandAssignedLocations locations(std::move(occurrences));
         AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
 
         generate_aarch64_assembly(*graph, locations.effective(), assembler,
@@ -3461,23 +3420,15 @@ def replace_equal():
             entry, TaggedValueRef(return_value));
         ControlFlowGraph *graph = builder.finalize();
 
-        LocationAssignmentsBuilder location_builder;
-        location_builder.assign(ProgramValueRef(return_value),
-                                PhysicalLocation::reg(x0));
-        location_builder.assign(ProgramValueRef(parameter),
-                                PhysicalLocation::reg(v1));
-        location_builder.assign(ProgramValueRef(add),
-                                PhysicalLocation::reg(v2));
-        location_builder.assign(ProgramValueRef(subtract),
-                                PhysicalLocation::reg(v3));
-        location_builder.assign(ProgramValueRef(multiply),
-                                PhysicalLocation::reg(v4));
-        location_builder.assign(ProgramValueRef(divide),
-                                PhysicalLocation::reg(v4));
-        location_builder.assign(ProgramValueRef(move),
-                                PhysicalLocation::reg(v5));
-        const HandAssignedLocations locations(
-            std::move(location_builder).finalize());
+        OccurrenceAssignments occurrences;
+        occurrences.assign_result(return_value.id(), PhysicalLocation::reg(x0));
+        occurrences.assign_result(parameter.id(), PhysicalLocation::reg(v1));
+        occurrences.assign_result(add.id(), PhysicalLocation::reg(v2));
+        occurrences.assign_result(subtract.id(), PhysicalLocation::reg(v3));
+        occurrences.assign_result(multiply.id(), PhysicalLocation::reg(v4));
+        occurrences.assign_result(divide.id(), PhysicalLocation::reg(v4));
+        occurrences.assign_result(move.id(), PhysicalLocation::reg(v5));
+        const HandAssignedLocations locations(std::move(occurrences));
         AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
 
         generate_aarch64_assembly(*graph, locations.effective(), assembler,

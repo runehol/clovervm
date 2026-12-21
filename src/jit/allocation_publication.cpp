@@ -141,19 +141,20 @@ namespace cl::jit
 
         const auto bundles = index_occurrence_bundles(problem, allocation);
         const auto &occurrences = problem.occurrences();
-        LocationAssignmentsBuilder defaults;
+        OccurrenceAssignments assignments;
         for(size_t i = 0; i < occurrences.size(); ++i)
         {
             const auto &anchor = occurrences[i].anchor;
             switch(anchor.kind())
             {
                 case OccurrenceAnchor::Kind::InstructionResult:
-                    defaults.assign(anchor.instruction_id(),
-                                    resolve(bundles[i]));
+                    assignments.assign_result(anchor.instruction_id(),
+                                              resolve(bundles[i]));
                     break;
                 case OccurrenceAnchor::Kind::InstructionTemporary:
-                    defaults.assign(anchor.instruction_id(), anchor.index(),
-                                    resolve(bundles[i]));
+                    assignments.assign_temporary(anchor.instruction_id(),
+                                                 anchor.index(),
+                                                 resolve(bundles[i]));
                     break;
                 case OccurrenceAnchor::Kind::InstructionOperand:
                 case OccurrenceAnchor::Kind::BlockEdgeArgument:
@@ -161,13 +162,29 @@ namespace cl::jit
             }
         }
 
-        OccurrenceAssignments assignments(std::move(defaults).finalize());
-        // A fixed copy reads the covering bundle but the instruction reads
-        // the destination register. Seed those inputs before handling splits.
+        auto assign_input = [&](const Occurrence &use,
+                                PhysicalLocation location) {
+            const auto &range = problem.live_ranges()[use.live_range.value()];
+            Instruction instruction = range.block->storage()->instruction(
+                use.anchor.instruction_id());
+            assignments.assign_input(instruction, use.anchor.index(), location);
+        };
+        for(size_t i = 0; i < occurrences.size(); ++i)
+        {
+            const Occurrence &use = occurrences[i];
+            if(use.anchor.kind() == OccurrenceAnchor::Kind::InstructionOperand)
+            {
+                assign_input(use, resolve(bundles[i]));
+            }
+        }
+
+        // A fixed copy reads the covering bundle, but the instruction
+        // reads the destination register. Apply that assignment last.
         for(const FixedOperandCopyFixup &copy:
             allocation.fixed_operand_copies())
         {
-            const auto &anchor = occurrences[copy.source.value()].anchor;
+            const Occurrence &use = occurrences[copy.source.value()];
+            const auto &anchor = use.anchor;
             assert(anchor.kind() == OccurrenceAnchor::Kind::InstructionOperand);
             auto point =
                 TransferPoint::before_instruction(anchor.instruction_id());
@@ -176,40 +193,7 @@ namespace cl::jit
             schedule.points_[point].fixed_operand_copies.push_back(
                 {allocation.bundles()[source.value()].register_class,
                  resolve(source), destination});
-            assignments.input_overrides_.emplace(
-                std::pair{anchor.instruction_id(), anchor.index()},
-                destination);
-        }
-
-        for(size_t i = 0; i < occurrences.size(); ++i)
-        {
-            const Occurrence &use = occurrences[i];
-            if(use.anchor.kind() != OccurrenceAnchor::Kind::InstructionOperand)
-            {
-                continue;
-            }
-            const auto &range = problem.live_ranges()[use.live_range.value()];
-            auto instruction = range.block->storage()->instruction(
-                use.anchor.instruction_id());
-            auto fallback =
-                assignments.default_input(instruction, use.anchor.index());
-            auto key =
-                std::pair{use.anchor.instruction_id(), use.anchor.index()};
-            auto &overrides = assignments.input_overrides_;
-            auto fixed = overrides.find(key);
-            if(fixed != overrides.end())
-            {
-                if(fixed->second.exactly_matches(fallback))
-                {
-                    overrides.erase(fixed);
-                }
-                continue;
-            }
-            auto location = resolve(bundles[i]);
-            if(!location.exactly_matches(fallback))
-            {
-                overrides.emplace(key, location);
-            }
+            assign_input(use, destination);
         }
         return PublishedAllocation(std::move(schedule), std::move(assignments),
                                    layout.managed_frame_spill_extent());

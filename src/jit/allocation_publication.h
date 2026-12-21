@@ -1,7 +1,6 @@
 #ifndef CL_JIT_ALLOCATION_PUBLICATION_H
 #define CL_JIT_ALLOCATION_PUBLICATION_H
 
-#include "jit/location_assignments.h"
 #include "jit/register_allocator.h"
 #include "jit/transfer_schedule.h"
 
@@ -85,9 +84,31 @@ namespace cl::jit
     class OccurrenceAssignments
     {
     public:
-        explicit OccurrenceAssignments(LocationAssignments defaults)
-            : defaults_(std::move(defaults))
+        // Establish all result locations before assigning inputs.
+        void assign_result(InstructionId id, PhysicalLocation location)
         {
+            results_.insert_or_assign(id, location);
+        }
+
+        void assign_temporary(InstructionId id, size_t index,
+                              PhysicalLocation location)
+        {
+            temporaries_.insert_or_assign(Key{id, index}, location);
+        }
+
+        void assign_input(Instruction instruction, size_t operand_index,
+                          PhysicalLocation location)
+        {
+            const Key key{instruction.id(), operand_index};
+            if(location.exactly_matches(
+                   default_input(instruction, operand_index)))
+            {
+                input_overrides_.erase(key);
+            }
+            else
+            {
+                input_overrides_.insert_or_assign(key, location);
+            }
         }
 
         // Only program-value inputs of original instructions have locations.
@@ -99,20 +120,17 @@ namespace cl::jit
 
         PhysicalLocation result(InstructionId id) const
         {
-            return defaults_.location_for(id);
+            return results_.at(id);
         }
 
         PhysicalLocation temporary(InstructionId id, size_t index) const
         {
-            return defaults_.location_for(id, index);
+            return temporaries_.at({id, index});
         }
 
     private:
         friend class EffectiveAssignments;
-        friend PublishedAllocation
-        publish_allocation(const PreparedAllocationProblem &,
-                           const RegisterAllocationResult &,
-                           const AllocationFrameLayout &);
+        using Key = std::pair<InstructionId, size_t>;
 
         PhysicalLocation input_at(InstructionId original_id,
                                   Instruction instruction,
@@ -139,9 +157,9 @@ namespace cl::jit
                 InstructionId(instruction.operand_word(operand_index)));
         }
 
-        LocationAssignments defaults_;
-        absl::flat_hash_map<std::pair<InstructionId, size_t>, PhysicalLocation>
-            input_overrides_;
+        absl::flat_hash_map<InstructionId, PhysicalLocation> results_;
+        absl::flat_hash_map<Key, PhysicalLocation> temporaries_;
+        absl::flat_hash_map<Key, PhysicalLocation> input_overrides_;
     };
 
     class PublishedAllocation

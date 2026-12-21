@@ -100,8 +100,7 @@ namespace cl::jit
     TEST(AArch64Transition, DistinguishesNoExitsFromAnExitWithoutArguments)
     {
         CompilationSession session{test::compiler_thread()};
-        const HandAssignedLocations locations(
-            LocationAssignmentsBuilder{}.finalize());
+        const HandAssignedLocations locations(OccurrenceAssignments{});
         const EffectiveAssignments assignments = locations.effective();
         GraphBuilder plain(session, IRLevel::Machine);
         auto *entry = plain.emplace_block();
@@ -185,12 +184,13 @@ namespace cl::jit
             ResumeInInterpreterWithSideExitInstruction>(entry, ab, region);
         auto *graph = builder.finalize();
 
-        LocationAssignmentsBuilder locations;
-        locations.assign(a.id(), PhysicalLocation::reg(x(3)));
-        locations.assign(tag.id(), PhysicalLocation::reg(x(3)));
-        locations.assign(b.id(), PhysicalLocation::stack(
-                                     {StackLocationKind::SpillSlot, -7}));
-        const HandAssignedLocations assigned(std::move(locations).finalize());
+        OccurrenceAssignments locations;
+        locations.assign_result(a.id(), PhysicalLocation::reg(x(3)));
+        locations.assign_result(tag.id(), PhysicalLocation::reg(x(3)));
+        locations.assign_result(
+            b.id(),
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -7}));
+        const HandAssignedLocations assigned(std::move(locations));
         const SideExitBindings table =
             build_aarch64_side_exit_bindings(*graph, assigned.effective());
         const auto reg = TransitionLocation::register_file(3);
@@ -276,13 +276,12 @@ namespace cl::jit
             builder.emplace_instruction<BareReturnInstruction>(
                 entry, TaggedValueRef(first));
             ControlFlowGraph *graph = builder.finalize();
-            LocationAssignmentsBuilder assignment_builder;
-            assignment_builder.assign(lhs.id(), PhysicalLocation::reg(x(0)));
-            assignment_builder.assign(first.id(), PhysicalLocation::reg(x(0)));
-            assignment_builder.assign(rhs.id(), PhysicalLocation::reg(x(1)));
-            assignment_builder.assign(second.id(), PhysicalLocation::reg(x(1)));
-            const HandAssignedLocations locations(
-                std::move(assignment_builder).finalize());
+            OccurrenceAssignments occurrences;
+            occurrences.assign_result(lhs.id(), PhysicalLocation::reg(x(0)));
+            occurrences.assign_result(first.id(), PhysicalLocation::reg(x(0)));
+            occurrences.assign_result(rhs.id(), PhysicalLocation::reg(x(1)));
+            occurrences.assign_result(second.id(), PhysicalLocation::reg(x(1)));
+            const HandAssignedLocations locations(std::move(occurrences));
 
             CacheAndPlatform fixture(16, slab_size);
             MachineAddress thunk = detail::MachineAddressAccess::from_pointer(

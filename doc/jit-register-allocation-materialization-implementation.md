@@ -933,13 +933,17 @@ composed source of the fixed copy.
 
 ### 6.3 Consolidate occurrence assignment storage
 
-- [ ] Move result and temporary maps into `OccurrenceAssignments` alongside
+- [x] Move result and temporary maps into `OccurrenceAssignments` alongside
   sparse input overrides. Replace `LocationAssignments` and its builder with
-  one construction interface shared by publication and hand-built fixtures.
+  direct assignment methods shared by publication and hand-built fixtures.
   Keep `EffectiveAssignments` as the borrowing view over assignments and the
   rebuilt branch ID overlay.
-- [ ] Check named-definition fallback, split inputs, exact stack kinds,
+- [x] Check named-definition fallback, split inputs, exact stack kinds,
   rebuilt branch inputs and temporaries, IR printing and native emission.
+
+All 180 focused tests and `ninja -C build-debug all check` passed.
+The hand-assigned integration test also checks that a fixed register
+matching the named definition supersedes a prior spill override.
 
 ### 6.4 Make AArch64 copy emission private
 
