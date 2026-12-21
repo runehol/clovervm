@@ -1421,9 +1421,11 @@ fusion and recovery a single source of truth.
 
 ## Compilation observer
 
-The [backend](../src/jit/aarch64_backend.cpp) currently calls
-`on_machine_ssa_ir` after allocation. Expose both stages through the optional
-[`JitCompilationObserver`](../src/jit/jit_compiler.h).
+The [backend](../src/jit/aarch64_backend.cpp) exposes both stages through
+the optional [`JitCompilationObserver`](../src/jit/jit_compiler.h).
+During migration, both paths report MachineSSA before allocation. Only
+the rebuilt path produces Machine IR. Selecting an observer leaves the
+choice of materializer unchanged.
 
 | Callback | When | Read-only inputs |
 |---|---|---|

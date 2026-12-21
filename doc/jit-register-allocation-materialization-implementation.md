@@ -752,14 +752,22 @@ tests and `ninja -C build-debug all check` passed.
 
 ### 5.2g.2 Observe both graphs
 
-- [ ] Wire [both observer callbacks](jit-register-allocation-materialization.md#compilation-observer)
+- [x] Wire [both observer callbacks](jit-register-allocation-materialization.md#compilation-observer)
   and the [dump tool](../src/cli/jit_dump.cpp). Observe MachineSSA before
   allocation and verified Machine before emission. Pass the emitter's
   effective lookup to `on_machine_ir`.
-- [ ] Orchestrate the new backend path through emission, retaining
+- [x] Orchestrate the new backend path through emission, retaining
   `AllocationAndCFG` while both consumers borrow the publication and overlay.
-  Check callback order and both dumps through a real compilation. Keep
-  normal compilation on the legacy path until 5.3.
+  Check callback order and both dumps through a real compilation.
+  Use the temporary `JitCompilerOptions::materializer` selector to opt the
+  dump tool and integration tests into `Materializer::Rebuilt`. Keep
+  `Materializer::Legacy` as the default until 5.3.
+
+The [execution tests](../tests/test_aarch64_execution.cpp) check the
+legacy default with an observer and execute rebuilt guarded addition and
+both arms of an identity comparison. CLI checks for both functions showed
+MachineSSA followed by annotated Machine IR and disassembly. All 92 focused
+tests and `ninja -C build-debug all check` passed.
 
 ### 5.2h Exercise the complete backend
 
@@ -776,7 +784,8 @@ tests and `ninja -C build-debug all check` passed.
   through direct JIT compilation and actual tiered execution. Confirm
   `x13 ← x6` preserves `x6` in the focused fixture. An interpreter-only
   result does not cover the original abort.
-- [ ] Remove the legacy adapter and the migration-only emitter template.
+- [ ] Remove the temporary materializer selector, legacy adapter and
+  migration-only emitter template.
   Remove obsolete materializer rewrites, fixups and lookup plumbing.
   Preserve the [transition emitter's](../src/jit/transition_program_emitter.cpp)
   use of the shared parallel assignment resolver.

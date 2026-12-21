@@ -381,6 +381,14 @@ namespace
             fmt::print("MachineSSA IR:\n{}\n", cl::jit::format_ir(graph));
         }
 
+        void
+        on_machine_ir(const cl::jit::ControlFlowGraph &graph,
+                      const cl::jit::EffectiveAssignments &assignments) override
+        {
+            fmt::print("Machine IR:\n{}\n",
+                       cl::jit::format_ir(graph, assignments));
+        }
+
         void on_machine_code(const cl::jit::PublishedCode &code) override
         {
             std::vector<uint32_t> words = machine_words(code);
@@ -492,7 +500,8 @@ int main(int argc, const char *argv[])
     }
 
     DumpObserver observer(command_line);
-    cl::jit::JitCompilerOptions compiler_options{&observer};
+    cl::jit::JitCompilerOptions compiler_options{
+        &observer, cl::jit::Materializer::Rebuilt};
     auto code_result =
         cl::jit::compile_jit_code(*thread, *function, compiler_options);
     if(!code_result)

@@ -13,7 +13,7 @@ namespace cl::jit
 {
     class CompilationSession;
     class ControlFlowGraph;
-    class JitCompilationObserver;
+    struct JitCompilerOptions;
 
     using AArch64CompilationError =
         std::variant<RegisterAllocationError, JitCodeError>;
@@ -40,7 +40,7 @@ namespace cl::jit
     [[nodiscard]] Result<AArch64CompiledCode, AArch64CompilationError>
     compile_to_aarch64(CompilationSession &session, ControlFlowGraph &graph,
                        CodeCache &cache, MachineAddress side_exit_thunk,
-                       JitCompilationObserver *observer = nullptr);
+                       const JitCompilerOptions &options);
 
 }  // namespace cl::jit
 

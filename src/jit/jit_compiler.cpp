@@ -50,9 +50,9 @@ namespace cl::jit
             options.observer->on_core_ir_optimized(*graph);
         }
 
-        auto code_result = compile_to_aarch64(
-            session, *graph, thread.code_cache(),
-            aarch64_jit_side_exit_target(), options.observer);
+        auto code_result =
+            compile_to_aarch64(session, *graph, thread.code_cache(),
+                               aarch64_jit_side_exit_target(), options);
         if(!code_result)
         {
             return Result<JitCodeObject *, JitCompilationError>::error(

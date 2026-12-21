@@ -14,6 +14,7 @@
 #include "jit/core_bytecode_translator.h"
 #include "jit/emission_assignments.h"
 #include "jit/graph_builder.h"
+#include "jit/ir_print.h"
 #include "jit/jit_code_object.h"
 #include "jit/jit_compiler.h"
 #include "jit/jit_config.h"
@@ -2512,12 +2513,26 @@ def check_errors():
                     graph.blocks().front()->instructions().size();
             }
 
+            void on_machine_ssa_ir(const ControlFlowGraph &graph) override
+            {
+                EXPECT_EQ(IRLevel::MachineSSA, graph.ir_level());
+                saw_machine_ssa = true;
+            }
+
+            void on_machine_ir(const ControlFlowGraph &,
+                               const EffectiveAssignments &) override
+            {
+                FAIL() << "The default legacy path does not rebuild the CFG";
+            }
+
             void on_machine_code(const PublishedCode &) override
             {
+                EXPECT_TRUE(saw_machine_ssa);
                 saw_machine_code = true;
             }
 
             bool saw_bytecode = false;
+            bool saw_machine_ssa = false;
             bool saw_machine_code = false;
             size_t translated_instruction_count = 0;
             size_t optimized_instruction_count = 0;
@@ -2531,6 +2546,7 @@ def check_errors():
         ASSERT_TRUE(
             fixture.jit_compile(L"identity", JitCompilerOptions{&observer}));
         EXPECT_TRUE(observer.saw_bytecode);
+        EXPECT_TRUE(observer.saw_machine_ssa);
         EXPECT_TRUE(observer.saw_machine_code);
         EXPECT_GT(observer.translated_instruction_count,
                   observer.optimized_instruction_count);
@@ -2729,14 +2745,26 @@ def replace_equal():
                 {
                     for(Instruction instruction: block->instructions())
                     {
-                        if(instruction.kind() == InstructionKind::Mov)
-                        {
-                            ++move_count;
-                        }
-                        else if(instruction.kind() ==
-                                InstructionKind::InlineTagGuardWithSideExit)
+                        EXPECT_NE(InstructionKind::Mov, instruction.kind());
+                        if(instruction.kind() ==
+                           InstructionKind::InlineTagGuardWithSideExit)
                         {
                             ++inline_tag_guard_count;
+                        }
+                    }
+                }
+            }
+
+            void on_machine_ir(const ControlFlowGraph &graph,
+                               const EffectiveAssignments &) override
+            {
+                for(const Block *block: graph.blocks())
+                {
+                    for(Instruction instruction: block->instructions())
+                    {
+                        if(instruction.kind() == InstructionKind::RegisterMove)
+                        {
+                            ++move_count;
                         }
                     }
                 }
@@ -2750,7 +2778,8 @@ def replace_equal():
         fixture.execute_module(L"def add(lhs, rhs):\n"
                                L"    return lhs + rhs\n");
         Observer observer;
-        ASSERT_TRUE(fixture.jit_compile(L"add", JitCompilerOptions{&observer}));
+        ASSERT_TRUE(fixture.jit_compile(
+            L"add", JitCompilerOptions{&observer, Materializer::Rebuilt}));
         EXPECT_EQ(2u, observer.inline_tag_guard_count);
         EXPECT_EQ(1u, observer.move_count);
 
@@ -2989,6 +3018,21 @@ def replace_equal():
         public:
             void on_machine_ssa_ir(const ControlFlowGraph &graph) override
             {
+                ASSERT_EQ(IRLevel::MachineSSA, graph.ir_level());
+                ASSERT_TRUE(graph.is_published());
+                EXPECT_EQ(3u, graph.blocks().size());
+                EXPECT_TRUE(machine_ssa.empty());
+                machine_ssa = format_ir(graph);
+            }
+
+            void on_machine_ir(const ControlFlowGraph &graph,
+                               const EffectiveAssignments &assignments) override
+            {
+                ASSERT_EQ(IRLevel::Machine, graph.ir_level());
+                ASSERT_TRUE(graph.is_published());
+                EXPECT_FALSE(machine_ssa.empty());
+                EXPECT_TRUE(machine.empty());
+                machine = format_ir(graph, assignments);
                 block_count = graph.blocks().size();
                 for(const Block *block: graph.blocks())
                 {
@@ -2996,11 +3040,11 @@ def replace_equal():
                     {
                         switch(instruction.kind())
                         {
-                            case InstructionKind::Mov:
+                            case InstructionKind::RegisterMove:
                                 ++move_count;
                                 break;
                             case InstructionKind::UnconditionalBranch:
-                                ++machine_ssa_unconditional_branch_count;
+                                ++machine_unconditional_branch_count;
                                 break;
                             default:
                                 break;
@@ -3011,14 +3055,17 @@ def replace_equal():
 
             void on_machine_code(const PublishedCode &code) override
             {
+                EXPECT_FALSE(machine.empty());
                 first_conditional_branch = first_conditional_branch_index(code);
                 emitted_unconditional_branch_count =
                     unconditional_branch_count(code);
             }
 
+            std::string machine_ssa;
+            std::string machine;
             size_t block_count = 0;
             size_t move_count = 0;
-            size_t machine_ssa_unconditional_branch_count = 0;
+            size_t machine_unconditional_branch_count = 0;
             size_t emitted_unconditional_branch_count = 0;
             size_t first_conditional_branch = 0;
         };
@@ -3029,11 +3076,16 @@ def replace_equal():
                                L"        return c\n"
                                L"    return d\n");
         Observer observer;
-        ASSERT_TRUE(
-            fixture.jit_compile(L"choose", JitCompilerOptions{&observer}));
+        ASSERT_TRUE(fixture.jit_compile(
+            L"choose", JitCompilerOptions{&observer, Materializer::Rebuilt}));
+        EXPECT_EQ(std::string::npos, observer.machine_ssa.find('@'));
+        EXPECT_NE(std::string::npos, observer.machine_ssa.find("cond_br %"));
+        EXPECT_NE(std::string::npos, observer.machine.find(" = mov x"));
+        EXPECT_NE(std::string::npos,
+                  observer.machine.find(" = load local_or_temporary("));
         EXPECT_EQ(5u, observer.block_count);
         EXPECT_EQ(2u, observer.move_count);
-        EXPECT_EQ(2u, observer.machine_ssa_unconditional_branch_count);
+        EXPECT_EQ(2u, observer.machine_unconditional_branch_count);
         EXPECT_EQ(0u, observer.emitted_unconditional_branch_count);
         EXPECT_EQ(1u, observer.first_conditional_branch);
 
