@@ -354,9 +354,11 @@ checks facts lost in serialization before accepting the result.
   per phase. Any changed origin requires a helper. Pair those arms in
   assembly order with the remaining blocks. Require exact coverage and
   fresh, distinct block IDs. Translate **actual** targets through this map.
-- Check retained parameter IDs, empty helper parameter lists, empty edge
-  arguments and preserved branch conditions. Check reused instructions by
-  ID. Require fresh IDs for copies, rebuilt branches and helper branches.
+- Check retained parameter IDs and preserved branch conditions. Compare
+  each rebuilt source edge's arguments with its original arm in order,
+  including duplicates. Helpers have no parameters or outgoing arguments.
+  Check reused instructions by ID. Require fresh IDs for copies, rebuilt
+  branches and helper branches.
   Recover each rebuilt branch's fixture ID through the overlay and check
   it against the source terminator. Reject unresolved references.
 - Decode actual copy opcodes and operands. Reverse scratch bindings by

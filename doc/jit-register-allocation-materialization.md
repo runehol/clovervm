@@ -597,7 +597,7 @@ Attach each of the four [transfer points](../src/jit/allocation_problem.h)
 to the construct that owns it. Each point supplies an ordered sequence
 of zero or more parallel transfers per register class. The Lean input omits
 SSA parameters and edge arguments. The [C++ projection](#assembling-the-emission-cfg)
-retains original parameter definitions for local references.
+retains original parameter definitions and outgoing argument references.
 
 ```lean
 structure Instruction (T : Type) where
@@ -1095,8 +1095,9 @@ fixed operand copy. Store an override keyed by
 in register, frame offset or stack kind. Two stack locations at the same
 offset alias for transfers but must keep their own kinds in occurrence lookup.
 This handles splits and two uses of the same definition in different
-registers at one instruction. Edge arguments belong to the transfer
-schedule. Snapshot operands have no program-value lookup.
+registers at one instruction. Scheduled transfers handle edge arguments,
+so their retained references need no operand lookup. Snapshot operands
+have no program-value lookup.
 
 For an input, skip the override lookup if the table is empty. Return a
 matching override immediately. Otherwise read the defining instruction ID
@@ -1259,8 +1260,12 @@ keeps the lists disjoint.
 | Helper | Use no parameters. Inherit the source block's `loop_depth`, even on loop exits, following [edge splitting](../src/jit/graph_rewriter.cpp). |
 | Inserted copy or helper branch | Create a fresh instruction with no original occurrence. |
 
-Every materialized edge has **empty arguments**, even when the target
-retains parameters. Scheduled transfers implement parameter passing.
+Preserve each arm's outgoing arguments on the edge leaving the rebuilt
+source block, including their order and duplicates. These references
+record uses of local definitions. Scheduled transfers implement parameter
+passing. When an arm routes through a helper, the source → helper edge
+carries the original arguments and the helper → target edge carries none.
+The helper has no local definitions for the original values.
 
 Use the [graph builder](../src/jit/graph_builder.cpp) to copy the optional
 `bytecode_state_order` once per CFG, preserving absence. All blocks share
@@ -1274,9 +1279,9 @@ Map each rebuilt branch ID to its original ID. A miss
 leaves the ID unchanged. Helper branches need no occurrence lookup.
 
 For the [example](#one-branch-through-both-stages), suppose the new
-branch has ID `i93`. Translate `i93` to `i7` for condition lookup and
-access to the original SSA edge arguments. The condition reference and
-operand index stay unchanged. Emit the targets of `i93`.
+branch has ID `i93`. Translate `i93` to `i7` inside occurrence lookup.
+The condition reference and operand index stay unchanged. Read both
+argument lists and branch targets from `i93`.
 
 ### Resolving locations during projection
 
@@ -1322,10 +1327,10 @@ copy kinds belong only in block bodies. Recovery reads the location
 bound at the exit and performs conversions such as `BoxF64` in the
 [transition program](../src/jit/transition_program_emitter.cpp).
 
-Verify the new copy attributes. For `Machine` only, replace edge
-argument count and representation matching against
-target parameters with a requirement that edge arguments be empty.
-Other IR levels retain their existing checks.
+Verify the new copy attributes. Check that each edge argument names an
+available definition in its source block. Only `Machine` skips argument
+count and representation matching against target parameters.
+The projection tests check exact preservation against the source CFG.
 Update [emitter dispatch](../src/jit/aarch64_cfg_emitter.cpp) for the
 new level and copy kinds.
 
@@ -1347,17 +1352,17 @@ carry their own locations.
 
 Resolve each temporary before treating its assigned location as clobbered.
 
-### Emitter use of the two graphs
+### Comparison and branch fusion
 
 The emitter chooses layout independently of storage order and block IDs.
 It can omit an unconditional branch to the next block, including a helper.
 
 For comparison and branch fusion, the [AArch64 emitter](../src/jit/aarch64_cfg_emitter.cpp)
-checks the original SSA condition and both edge argument lists. The
-emission graph determines adjacency and branch targets. Occurrence
-assignments supply operand and result registers. An intervening copy
-prevents fusion. If either arm needs the boolean, the emitter must still
-produce it, including when a helper copies it to another register.
+uses the emission CFG alone. Check adjacency, the condition and both
+outgoing argument lists on the rebuilt graph. Occurrence assignments
+supply operand and result registers. An intervening copy prevents fusion.
+If either arm passes the boolean, materialize it even when coalescing
+eliminates every copy. A successor can read the same register directly.
 
 ### Prepare side-exit bindings before emission
 
@@ -1542,10 +1547,11 @@ remaining boundaries with real allocations and the production emitter.
   terminator-only block. Check ID preservation and absence of helpers
   for `terminal`. Keep the four zero-successor cases in the logical tests.
 - Verify `MachineSSA` still enforces SSA and rejects explicit location copies.
-  Check original parameter IDs and order, parameterless helpers and empty
-  edge arguments. Exercise direct and helper edges into parameterized
-  blocks. Verify `Machine` rejects nonempty edge arguments, missing
-  local definitions, incompatible operands and malformed copy attributes.
+  Check original parameter IDs and order, preserved outgoing arguments
+  and parameterless helpers with empty outgoing argument lists. Exercise
+  direct and helper edges into parameterized blocks. Verify `Machine`
+  rejects missing local definitions, incompatible instruction operands
+  and malformed copy attributes.
   Check scratch bindings, attribute round trips and inline storage.
 
 #### Emission

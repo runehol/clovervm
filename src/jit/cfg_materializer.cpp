@@ -123,7 +123,8 @@ namespace cl::jit::materializer_detail
             current_, builder_.storage()->instruction(original_instruction_id));
     }
 
-    BlockEdge *MaterializedBlockBuilder::make_edge(const Arm &arm)
+    BlockEdge *MaterializedBlockBuilder::make_edge(const Arm &arm,
+                                                   const BlockEdge &original)
     {
         Block *target = rebuilt_.at(arm.original_target);
         if(arm.needs_helper())
@@ -135,7 +136,9 @@ namespace cl::jit::materializer_detail
                 helper, builder_.make_block_edge(helper, target));
             target = helper;
         }
-        return builder_.make_block_edge(current_, target);
+        // The arguments name uses in the source, even when a helper
+        // performs the transfer. The helper itself has no SSA arguments.
+        return builder_.make_block_edge(current_, target, original.arguments());
     }
 
     void MaterializedBlockBuilder::emit_unconditional_branch(
@@ -143,9 +146,13 @@ namespace cl::jit::materializer_detail
         const Arm &edge)
     {
         emit_copies(current_, before);
+        UnconditionalBranchInstruction original =
+            builder_.storage()
+                ->instruction(original_instruction_id)
+                .as<UnconditionalBranchInstruction>();
         auto branch =
             builder_.emplace_instruction<UnconditionalBranchInstruction>(
-                current_, make_edge(edge));
+                current_, make_edge(edge, *original.edge()));
         overlay_.originals_.emplace(branch.id(), original_instruction_id);
     }
 
@@ -154,12 +161,13 @@ namespace cl::jit::materializer_detail
         const Arm &true_edge, const Arm &false_edge)
     {
         emit_copies(current_, before);
-        auto original = builder_.storage()
-                            ->instruction(original_instruction_id)
-                            .as<ConditionalBranchInstruction>();
+        ConditionalBranchInstruction original =
+            builder_.storage()
+                ->instruction(original_instruction_id)
+                .as<ConditionalBranchInstruction>();
         // Helper order must be independent of argument evaluation order.
-        auto *taken = make_edge(true_edge);
-        auto *other = make_edge(false_edge);
+        auto *taken = make_edge(true_edge, *original.true_edge());
+        auto *other = make_edge(false_edge, *original.false_edge());
         auto branch =
             builder_.emplace_instruction<ConditionalBranchInstruction>(
                 current_, original.condition(), taken, other);

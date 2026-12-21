@@ -226,9 +226,10 @@ namespace cl::jit
         Block *target = builder.emplace_block();
         Block *helper = builder.emplace_block();
         auto condition = emplace_constant(builder, entry, Value::True());
+        std::array arguments{ProgramValueRef(condition)};
         builder.emplace_instruction<ConditionalBranchInstruction>(
-            entry, condition, builder.make_block_edge(entry, target),
-            builder.make_block_edge(entry, helper));
+            entry, condition, builder.make_block_edge(entry, target, arguments),
+            builder.make_block_edge(entry, helper, arguments));
         builder.emplace_instruction<UnconditionalBranchInstruction>(
             helper, builder.make_block_edge(helper, target));
         auto parameter =
@@ -242,22 +243,21 @@ namespace cl::jit
         EXPECT_EQ(2u, target->predecessor_edges().size());
     }
 
-    TEST(JitCfgVerifier, MachineRejectsEvenMatchingEdgeArguments)
+    TEST(JitCfgVerifier, MachineRejectsEdgeArgumentOutsideSourceBlock)
     {
         CompilationSession session{test::compiler_thread()};
         GraphBuilder builder(session, IRLevel::Machine);
         Block *entry = builder.emplace_block();
         Block *target = builder.emplace_block();
-        std::array arguments{
-            ProgramValueRef(emplace_constant(builder, entry, Value::True()))};
-        builder.emplace_instruction<UnconditionalBranchInstruction>(
-            entry, builder.make_block_edge(entry, target, arguments));
         auto parameter =
             builder.emplace_parameter<ParameterInstruction>(target);
+        std::array arguments{ProgramValueRef(parameter)};
+        builder.emplace_instruction<UnconditionalBranchInstruction>(
+            entry, builder.make_block_edge(entry, target, arguments));
         builder.emplace_instruction<BareReturnInstruction>(
             target, TaggedValueRef(parameter));
 
-        expect_invalid_with(builder, "must have no arguments in Machine IR");
+        expect_invalid_with(builder, "outside its source block");
     }
 
     TEST(JitCfgVerifier, MachineSSAStillRequiresArgumentsForParameters)

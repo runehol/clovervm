@@ -19,8 +19,6 @@ namespace cl::jit
         {
         }
 
-        InstructionId original_id(InstructionId id) const { return id; }
-
         PhysicalLocation input(Instruction instruction,
                                size_t operand_index) const
         {
@@ -52,11 +50,6 @@ namespace cl::jit
         {
         }
 
-        InstructionId original_id(InstructionId id) const
-        {
-            return overlay_.original_id(id);
-        }
-
         PhysicalLocation input(Instruction instruction,
                                size_t operand_index) const
         {
@@ -64,8 +57,9 @@ namespace cl::jit
             // program-value input. The condition operand itself is unchanged.
             if(instruction.kind() == InstructionKind::ConditionalBranch)
             {
-                return assignments_.input_at(original_id(instruction.id()),
-                                             instruction, operand_index);
+                return assignments_.input_at(
+                    overlay_.original_id(instruction.id()), instruction,
+                    operand_index);
             }
             return assignments_.input(instruction, operand_index);
         }
@@ -77,7 +71,7 @@ namespace cl::jit
 
         PhysicalLocation temporary(InstructionId id, size_t index) const
         {
-            return assignments_.temporary(original_id(id), index);
+            return assignments_.temporary(overlay_.original_id(id), index);
         }
 
     private:

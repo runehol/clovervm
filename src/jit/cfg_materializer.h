@@ -100,7 +100,7 @@ namespace cl::jit
 
         private:
             void emit_copies(Block *block, const Copies &copies);
-            BlockEdge *make_edge(const Arm &arm);
+            BlockEdge *make_edge(const Arm &arm, const BlockEdge &original);
 
             GraphBuilder builder_;
             MaterializationScratch scratch_;

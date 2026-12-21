@@ -187,13 +187,16 @@ namespace cl::jit
         builder.set_loop_depth(entry, 2);
         builder.set_loop_depth(loop, 1);
         auto condition = builder.emplace_parameter<ParameterInstruction>(entry);
-        auto param = builder.emplace_parameter<ParameterInstruction>(loop);
-        std::array args{ProgramValueRef(condition)};
-        auto *yes = builder.make_block_edge(entry, loop, args);
-        auto *no = builder.make_block_edge(entry, loop, args);
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto first = builder.emplace_parameter<ParameterInstruction>(loop);
+        auto second = builder.emplace_parameter<ParameterInstruction>(loop);
+        std::array yes_args{ProgramValueRef(condition), ProgramValueRef(value)};
+        std::array no_args{ProgramValueRef(value), ProgramValueRef(condition)};
+        auto *yes = builder.make_block_edge(entry, loop, yes_args);
+        auto *no = builder.make_block_edge(entry, loop, no_args);
         auto branch = builder.emplace_instruction<ConditionalBranchInstruction>(
             entry, TaggedValueRef(condition), yes, no);
-        std::array back_args{ProgramValueRef(param)};
+        std::array back_args{ProgramValueRef(first), ProgramValueRef(second)};
         auto *back = builder.make_block_edge(loop, loop, back_args);
         auto jump = builder.emplace_instruction<UnconditionalBranchInstruction>(
             loop, back);
@@ -226,13 +229,14 @@ namespace cl::jit
         auto jump_id = blocks[1]->instruction_ids().back();
         EXPECT_NE(jump.id(), jump_id);
         EXPECT_EQ(jump.id(), overlay.original_id(jump_id));
+        std::array originals{yes, no, back};
         for(size_t i = 0; i < 3; ++i)
         {
             auto *parent = blocks[i == 2 ? 1 : 0];
             auto *helper = blocks[2 + i];
             auto *edge = parent->block_successor_edges()[i == 1 ? 1 : 0];
             EXPECT_EQ(helper, edge->target());
-            EXPECT_TRUE(edge->arguments().empty());
+            EXPECT_EQ(originals[i]->arguments(), edge->arguments());
             EXPECT_EQ(parent->loop_depth(), helper->loop_depth());
             EXPECT_TRUE(helper->parameter_ids().empty());
             ASSERT_EQ(1u, helper->block_successor_edges().size());
@@ -254,7 +258,7 @@ namespace cl::jit
         EXPECT_EQ(yes, entry->block_successor_edges()[0]);
         EXPECT_EQ(no, entry->block_successor_edges()[1]);
         EXPECT_EQ(back, loop->block_successor_edges()[0]);
-        EXPECT_EQ(1u, back->arguments().size());
+        EXPECT_EQ(2u, back->arguments().size());
 
         const std::array swap{move(x(1), x(0)), move(x(0), x(1))};
         Schedule cancelled;
@@ -267,7 +271,7 @@ namespace cl::jit
         EXPECT_EQ(1u, new_loop->instruction_ids().size());
         auto *direct_edge = new_loop->block_successor_edges()[0];
         EXPECT_NE(back, direct_edge);
-        EXPECT_TRUE(direct_edge->arguments().empty());
+        EXPECT_EQ(back->arguments(), direct_edge->arguments());
         EXPECT_EQ(new_loop, direct_edge->target());
         EXPECT_EQ(jump.id(), direct.overlay.original_id(
                                  new_loop->instruction_ids().back()));

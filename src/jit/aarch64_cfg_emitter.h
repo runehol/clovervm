@@ -31,8 +31,7 @@ namespace cl::jit
                           CodeCache &cache, MachineAddress side_exit_thunk);
 
     [[nodiscard]] Result<PublishedCode, JitCodeError>
-    emit_aarch64_from_cfg(const ControlFlowGraph &original,
-                          const ControlFlowGraph &graph,
+    emit_aarch64_from_cfg(const ControlFlowGraph &graph,
                           const EffectiveAssignments &assignments,
                           CodeCache &cache, MachineAddress side_exit_thunk);
 

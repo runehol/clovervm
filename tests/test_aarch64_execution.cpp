@@ -3268,12 +3268,13 @@ def replace_equal():
         enum class Use
         {
             BranchOnly,
+            Coalesced,
             TrueEdge,
             FalseEdge,
             MovedCondition
         };
-        for(Use use: {Use::BranchOnly, Use::TrueEdge, Use::FalseEdge,
-                      Use::MovedCondition})
+        for(Use use: {Use::BranchOnly, Use::Coalesced, Use::TrueEdge,
+                      Use::FalseEdge, Use::MovedCondition})
         {
             SCOPED_TRACE(static_cast<int>(use));
             CompilationSession session{test::compiler_thread()};
@@ -3284,15 +3285,16 @@ def replace_equal():
             auto comparison = builder.emplace_instruction<IsInstruction>(
                 entry, TaggedValueRef(lhs), TaggedValueRef(rhs));
 
-            // Put the boolean in x2. An arm returning it must copy it to
-            // x0 in a helper, even though the rebuilt edge has no arguments.
+            // The successor returns the boolean in x0. Defining it there
+            // coalesces the edge, while defining it in x2 forces a helper.
+            bool coalesced = use == Use::Coalesced;
             auto fixed = [](PhysicalRegister reg) {
                 return LocationRequirement::fixed(PhysicalLocation::reg(reg));
             };
             std::vector<InstructionAllocationConstraints> overrides;
             auto make_arm = [&](Use arm, Value fallback) -> BlockEdge * {
                 Block *target = builder.emplace_block();
-                if(use == arm)
+                if(use == arm || (coalesced && arm == Use::TrueEdge))
                 {
                     auto parameter =
                         builder.emplace_parameter<ParameterInstruction>(target);
@@ -3325,7 +3327,8 @@ def replace_equal():
                 {
                     overrides.emplace_back(
                         comparison, std::vector<ProgramValueUseConstraint>{},
-                        ResultConstraint{AccessTiming::Late, fixed(x2)},
+                        ResultConstraint{AccessTiming::Late,
+                                         fixed(coalesced ? x0 : x2)},
                         constraint.temporaries());
                 }
                 else
@@ -3352,7 +3355,14 @@ def replace_equal():
             auto terminal =
                 rebuilt->instruction_at(rebuilt->instructions().size() - 1)
                     .as<ConditionalBranchInstruction>();
-            ASSERT_EQ(branch.id(), assignments.original_id(terminal.id()));
+            ASSERT_EQ(branch.id(), output.overlay.original_id(terminal.id()));
+            if(coalesced)
+            {
+                ASSERT_EQ(3u, output.graph->blocks().size());
+                ASSERT_EQ(PhysicalLocation::reg(x0),
+                          assignments.result(comparison.id()));
+                ASSERT_EQ(yes->arguments(), terminal.true_edge()->arguments());
+            }
             if(use == Use::TrueEdge || use == Use::FalseEdge)
             {
                 const Block *helper =
@@ -3365,7 +3375,7 @@ def replace_equal():
 
             CodeCache cache;
             Result<PublishedCode, JitCodeError> emission =
-                emit_aarch64_from_cfg(*graph, *output.graph, assignments, cache,
+                emit_aarch64_from_cfg(*output.graph, assignments, cache,
                                       no_side_exit_thunk());
             ASSERT_TRUE(emission);
             const PublishedCode &code = emission.value();
@@ -3391,8 +3401,9 @@ def replace_equal():
             }
             uint64_t a = static_cast<uint64_t>(Value::from_smi(7).as.integer);
             uint64_t b = static_cast<uint64_t>(Value::from_smi(8).as.integer);
-            Value expected_true =
-                use == Use::TrueEdge ? Value::True() : Value::from_smi(19);
+            Value expected_true = (coalesced || use == Use::TrueEdge)
+                                      ? Value::True()
+                                      : Value::from_smi(19);
             Value expected_false =
                 use == Use::FalseEdge ? Value::False() : Value::from_smi(23);
             EXPECT_EQ(static_cast<uint64_t>(expected_true.as.integer),
@@ -3454,7 +3465,7 @@ def replace_equal():
 
         CodeCache cache;
         Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
-            *graph, *output.graph, assignments, cache, no_side_exit_thunk());
+            *output.graph, assignments, cache, no_side_exit_thunk());
         ASSERT_TRUE(emission);
         uint64_t a = static_cast<uint64_t>(Value::from_smi(7).as.integer);
         uint64_t b = static_cast<uint64_t>(Value::from_smi(8).as.integer);
@@ -3505,7 +3516,7 @@ def replace_equal():
         ASSERT_TRUE(loaded);
         CodeCache cache;
         Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
-            *graph, *output.graph, assignments, cache, no_side_exit_thunk());
+            *output.graph, assignments, cache, no_side_exit_thunk());
         ASSERT_TRUE(emission);
         Value boxed_result;
         boxed_result.as.integer = static_cast<int64_t>(

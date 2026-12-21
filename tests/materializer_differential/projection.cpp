@@ -257,9 +257,6 @@ namespace cl::jit::differential
 
             Json target(const BlockEdge *edge) const
             {
-                if(!edge->arguments().empty())
-                    throw std::runtime_error(
-                        "unexpected Machine edge arguments");
                 return block_id(ids_.at(edge->target()));
             }
 
@@ -274,6 +271,8 @@ namespace cl::jit::differential
                     if(inst.kind() != InstructionKind::UnconditionalBranch)
                         throw std::runtime_error(
                             "expected unconditional helper branch");
+                    if(!edges[0]->arguments().empty())
+                        throw std::runtime_error("unexpected helper arguments");
                     return {{"kind", "unconditional_branch"},
                             {"target", target(edges[0])}};
                 }
@@ -298,6 +297,12 @@ namespace cl::jit::differential
                            .condition()
                            .instruction_id())
                     throw std::runtime_error("changed branch condition");
+                auto original_edges = source->block_successor_edges();
+                for(size_t i = 0; i < edges.size(); ++i)
+                {
+                    if(edges[i]->arguments() != original_edges[i]->arguments())
+                        throw std::runtime_error("changed edge arguments");
+                }
                 auto original_id = output_.overlay.original_id(inst.id());
                 if(original_id != original.id())
                     throw std::runtime_error("incorrect branch overlay");

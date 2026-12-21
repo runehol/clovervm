@@ -5,7 +5,6 @@
 #include "jit/aarch64_assembler.h"
 #include "jit/aarch64_jit_registers.h"
 #include "jit/aarch64_transition.h"
-#include "jit/compilation_storage.h"
 #include "jit/control_flow_graph.h"
 #include "jit/emission_assignments.h"
 #include "jit/instruction.h"
@@ -472,14 +471,12 @@ namespace cl::jit
     }
 
     template <typename Assignments>
-    static void generate_assembly(const ControlFlowGraph &original,
-                                  const ControlFlowGraph &graph,
+    static void generate_assembly(const ControlFlowGraph &graph,
                                   const Assignments &assignments,
                                   const SideExitBindings &bindings,
                                   AArch64MacroAssembler &assembler,
                                   MachineAddress side_exit_thunk)
     {
-        assert(original.storage() == graph.storage());
         const Block *entry = graph.normal_entry_block();
         assert(entry != nullptr);
         assert(graph.blocks()[0] == entry);
@@ -1029,16 +1026,7 @@ namespace cl::jit
             {
                 ConditionalBranchInstruction branch =
                     next_instruction->as<ConditionalBranchInstruction>();
-                // The rebuilt branch has the actual targets, but only the
-                // original edges record uses of the comparison result.
-                InstructionId original_id =
-                    assignments.original_id(branch.id());
-                ConditionalBranchInstruction original_branch =
-                    original.storage()
-                        ->instruction(original_id)
-                        .as<ConditionalBranchInstruction>();
-                if(original_branch.condition().instruction_id() ==
-                   instruction.id())
+                if(branch.condition().instruction_id() == instruction.id())
                 {
                     std::optional<AArch64Condition> true_condition;
                     if(IsComparisonInstruction::accepts_kind(
@@ -1068,8 +1056,7 @@ namespace cl::jit
 
                     if(true_condition.has_value())
                     {
-                        if(branch_edges_use_value(original_branch,
-                                                  instruction.id()))
+                        if(branch_edges_use_value(branch, instruction.id()))
                         {
                             emit_tagged_boolean_from_flags(
                                 assembler, assignments, *true_condition,
@@ -1175,7 +1162,7 @@ namespace cl::jit
         const LegacyAssignments assignments(locations);
         const SideExitBindings bindings =
             build_aarch64_side_exit_bindings(graph, assignments);
-        generate_assembly(graph, graph, assignments, bindings, assembler,
+        generate_assembly(graph, assignments, bindings, assembler,
                           side_exit_thunk);
     }
 
@@ -1183,13 +1170,12 @@ namespace cl::jit
     {
         template <typename Assignments>
         Result<PublishedCode, JitCodeError> generate_code(
-            const ControlFlowGraph &original, const ControlFlowGraph &graph,
-            CodeCache &cache, const Assignments &assignments,
-            const SideExitBindings &bindings, AArch64ValuePoolMode pool_mode,
-            MachineAddress side_exit_thunk)
+            const ControlFlowGraph &graph, CodeCache &cache,
+            const Assignments &assignments, const SideExitBindings &bindings,
+            AArch64ValuePoolMode pool_mode, MachineAddress side_exit_thunk)
         {
             AArch64MacroAssembler assembler(pool_mode);
-            generate_assembly(original, graph, assignments, bindings, assembler,
+            generate_assembly(graph, assignments, bindings, assembler,
                               side_exit_thunk);
             CodeAllocation allocation =
                 CL_TRY(assembler.emitter().finalize(cache));
@@ -1204,21 +1190,20 @@ namespace cl::jit
 
         template <typename Assignments>
         Result<PublishedCode, JitCodeError>
-        emit_with_pool_retry(const ControlFlowGraph &original,
-                             const ControlFlowGraph &graph,
+        emit_with_pool_retry(const ControlFlowGraph &graph,
                              const Assignments &assignments, CodeCache &cache,
                              MachineAddress side_exit_thunk)
         {
             const SideExitBindings bindings =
                 build_aarch64_side_exit_bindings(graph, assignments);
             Result<PublishedCode, JitCodeError> near = generate_code(
-                original, graph, cache, assignments, bindings,
+                graph, cache, assignments, bindings,
                 AArch64ValuePoolMode::NearLiteral, side_exit_thunk);
             if(near || near.error() != JitCodeError::PoolOutOfRange)
             {
                 return near;
             }
-            return generate_code(original, graph, cache, assignments, bindings,
+            return generate_code(graph, cache, assignments, bindings,
                                  AArch64ValuePoolMode::FarPageRelative,
                                  side_exit_thunk);
         }
@@ -1232,22 +1217,17 @@ namespace cl::jit
         assert(graph.is_published());
         assert(graph.ir_level() == IRLevel::MachineSSA);
         const LegacyAssignments assignments(locations);
-        return emit_with_pool_retry(graph, graph, assignments, cache,
-                                    side_exit_thunk);
+        return emit_with_pool_retry(graph, assignments, cache, side_exit_thunk);
     }
 
     Result<PublishedCode, JitCodeError>
-    emit_aarch64_from_cfg(const ControlFlowGraph &original,
-                          const ControlFlowGraph &graph,
+    emit_aarch64_from_cfg(const ControlFlowGraph &graph,
                           const EffectiveAssignments &assignments,
                           CodeCache &cache, MachineAddress side_exit_thunk)
     {
-        assert(original.is_published());
-        assert(original.ir_level() == IRLevel::MachineSSA);
         assert(graph.is_published());
         assert(graph.ir_level() == IRLevel::Machine);
-        return emit_with_pool_retry(original, graph, assignments, cache,
-                                    side_exit_thunk);
+        return emit_with_pool_retry(graph, assignments, cache, side_exit_thunk);
     }
 
 }  // namespace cl::jit

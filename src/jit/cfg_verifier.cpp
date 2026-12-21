@@ -635,19 +635,14 @@ namespace cl::jit
         {
             for(const BlockEdge *edge: block->block_successor_edges())
             {
-                const std::vector<ProgramValueRef> &arguments =
-                    edge->arguments();
                 if(graph.ir_level() == IRLevel::Machine)
                 {
-                    // Transfers implement parameter passing. The target
-                    // retains its parameters as local definitions.
-                    if(!arguments.empty())
-                    {
-                        return invalid(edge_name(edge) +
-                                       " must have no arguments in Machine IR");
-                    }
+                    // Copies implement parameter passing. Outgoing arguments
+                    // still name source-local uses, checked below.
                     continue;
                 }
+                const std::vector<ProgramValueRef> &arguments =
+                    edge->arguments();
                 InstructionRange parameters = edge->target()->parameters();
                 if(arguments.size() != parameters.size())
                 {

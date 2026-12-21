@@ -209,8 +209,8 @@ Debug checks recompute readiness after each step. The full
 - [x] Add [`IRLevel::Machine`](jit-register-allocation-materialization.md#machine-instructions-and-verification)
   and its generated instruction kinds. Check that every MachineSSA instruction
   remains legal and that existing levels keep their instruction sets.
-- [x] Extend [CFG verification](../src/jit/cfg_verifier.cpp). Require empty
-  edge arguments at Machine, including edges to retained parameters.
+- [x] Extend [CFG verification](../src/jit/cfg_verifier.cpp). Initially require
+  empty Machine edge arguments. Step 5.2e.2 revises this rule.
   Test parameterless helpers, unavailable definitions and incompatible
   operands. Keep existing SSA edge checks at other levels.
 - [x] Verify reused side-exit regions against MachineSSA legality. Exercise a
@@ -331,7 +331,7 @@ self-edge. All 34 focused tests and `ninja -C build-debug all check` passed.
 The [projection tests](../tests/materializer_differential/test_runner.cpp)
 and [CLI checks](../tests/materializer_differential/check_cli.cmake) passed,
 along with all 37 focused tests and `ninja -C build-debug all check`.
-The CFG verifier rejects nonempty Machine edge arguments at publication.
+At this stage the CFG verifier rejected nonempty Machine edge arguments.
 A direct comparison of both executables matched on the shared example
 and six temporary variants covering cancellation, helper routing and cycles.
 
@@ -509,21 +509,21 @@ Keep normal compilation on the legacy path through 5.2. Migrate the
 [emitter](../src/jit/aarch64_cfg_emitter.cpp) one instruction family at
 a time, running the existing emission tests throughout. Template the
 internal implementation over the assignment lookup during migration.
+After 5.2e.2 each path passes only its emission CFG.
 
 ```cpp
 template <typename Assignments>
-void generate_aarch64_assembly(const ControlFlowGraph &original,
-                               const ControlFlowGraph &graph,
+void generate_aarch64_assembly(const ControlFlowGraph &graph,
                                const Assignments &assignments,
                                const SideExitBindings &bindings,
                                AArch64MacroAssembler &assembler,
                                MachineAddress side_exit_thunk);
 ```
 
-| Path | Original CFG | Emission CFG | Assignment lookup |
-|---|---|---|---|
-| Legacy | Allocator-rewritten MachineSSA | Same graph | Adapter over `LocationAssignments` |
-| New | Original MachineSSA | Rebuilt Machine | `OccurrenceAssignments` with `InstructionIdOverlay` |
+| Path | Emission CFG | Assignment lookup |
+|---|---|---|
+| Legacy | Allocator-rewritten MachineSSA | Adapter over `LocationAssignments` |
+| New | Rebuilt Machine | `OccurrenceAssignments` with `InstructionIdOverlay` |
 
 ### 5.2a Own the allocation through emission
 
@@ -674,7 +674,34 @@ moved condition. It checks the register encoded in the truthiness test
 because the old register can still hold the same boolean. All 86 focused
 tests and `ninja -C build-debug all check` passed.
 
-### 5.2e.2 Emit the rebuilt CFG in reverse postorder
+### 5.2e.2 Preserve outgoing edge arguments
+
+- [x] In the [CFG verifier](../src/jit/cfg_verifier.cpp), check that Machine
+  arguments refer to available source definitions. Skip target parameter
+  count and representation matching only at Machine. Keep SSA checks intact.
+- [x] In the [projection adapter](../src/jit/cfg_materializer.cpp), copy each
+  original arm's arguments onto the edge leaving the rebuilt source, in
+  order with duplicates. Keep helper parameters and outgoing arguments
+  empty. Test direct and routed arms, including two arms to one target.
+- [x] In the [differential projection](../tests/materializer_differential/projection.cpp),
+  compare each argument vector with the corresponding original arm before
+  serialization. Reject missing, changed or extra arguments and arguments
+  on helper exits. Run the differential suite with unchanged Lean and JSON.
+- [x] Use the rebuilt branch alone for [fusion](jit-register-allocation-materialization.md#comparison-and-branch-fusion).
+  Remove the original CFG from emission and retry calls. Keep ID translation
+  internal to occurrence lookup. Update both paths and their callers.
+- [x] Add a coalesced edge test where the successor consumes the boolean
+  without a copy. Retain both helper arms, the branch-only case and the
+  moved condition. Run focused tests and `ninja -C build-debug all check`.
+
+The [projection tests](../tests/test_jit_cfg_materializer.cpp) exercise
+opposite argument orders on two arms to one target. The [execution
+test](../tests/test_aarch64_execution.cpp) returns the coalesced boolean
+directly in `x0`. All 129 focused tests, 26 differential tests and
+`ninja -C build-debug all check` passed. The seed 4200 campaign matched
+all 100 cases, including 53 with helpers.
+
+### 5.2e.3 Emit the rebuilt CFG in reverse postorder
 
 - [ ] Lay out the rebuilt Machine CFG in reverse postorder using
   [`ordered_blocks(graph, BlockOrder::Forward)`](../src/jit/block_order.cpp).
@@ -718,7 +745,6 @@ tests and `ninja -C build-debug all check` passed.
   `x13 ← x6` preserves `x6` in the focused fixture. An interpreter-only
   result does not cover the original abort.
 - [ ] Remove the legacy adapter and the migration-only emitter template.
-  Keep the original and emission graphs available for comparison fusion.
   Remove obsolete materializer rewrites, fixups and lookup plumbing.
   Preserve the [transition emitter's](../src/jit/transition_program_emitter.cpp)
   use of the shared parallel assignment resolver.

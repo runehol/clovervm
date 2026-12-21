@@ -397,7 +397,7 @@ namespace cl::jit
         MachineAddress thunk = detail::MachineAddressAccess::from_pointer(
             reinterpret_cast<const void *>(&unused_side_exit_thunk));
         Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
-            *graph, *output.graph, assignments, *fixture.cache, thunk);
+            *output.graph, assignments, *fixture.cache, thunk);
         ASSERT_TRUE(emission);
         std::span<const std::byte> bytes = emission.value().constant_pool();
         ASSERT_GE(bytes.size(), sizeof(TransitionInstruction));

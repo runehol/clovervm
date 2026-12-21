@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace cl::jit::differential
 {
@@ -260,6 +261,34 @@ namespace cl::jit::differential
         EXPECT_EQ(blocks[0]["terminator"]["false"], 9);
         expect_rejection(branch_fixture(), input, output,
                          "unexpected block count");
+    }
+
+    TEST(JitMaterializerRunner, RejectsMissingChangedAndExtraArguments)
+    {
+        Fixture fixture = branch_fixture();
+        for(auto &arm: fixture.blocks[0].terminator.edges)
+            arm.transfers.clear();
+        CompilationSession session{test::compiler_thread()};
+        FixtureInput input = build_input(session, fixture);
+        const Block *source = input.graph->blocks()[0];
+        auto parameter = source->parameter_at(0).as<ParameterInstruction>();
+        auto constant = source->instruction_at(0).as<ConstInstruction>();
+        auto check = [&](std::vector<ProgramValueRef> arguments) {
+            GraphBuilder builder(session, IRLevel::Machine);
+            Block *block = builder.emplace_block();
+            builder.append_parameter(block, parameter);
+            builder.append_instruction(block, constant);
+            BlockEdge *yes = builder.make_block_edge(
+                block, block, source->block_successor_edges()[0]->arguments());
+            BlockEdge *no = builder.make_block_edge(block, block, arguments);
+            builder.emplace_instruction<ConditionalBranchInstruction>(
+                block, TaggedValueRef(parameter), yes, no);
+            expect_rejection(fixture, input, {builder.finalize(), {}},
+                             "changed edge arguments");
+        };
+        check({});
+        check({ProgramValueRef(constant)});
+        check({ProgramValueRef(parameter), ProgramValueRef(parameter)});
     }
 
     TEST(JitMaterializerRunner, RejectsIncorrectOverlayParametersAndCondition)

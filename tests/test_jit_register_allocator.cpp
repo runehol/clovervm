@@ -1693,7 +1693,7 @@ namespace cl::jit
                                  blocks[0]->instruction_ids().front()));
         ASSERT_EQ(1u, blocks[0]->block_successor_edges().size());
         auto *incoming = blocks[0]->block_successor_edges()[0];
-        EXPECT_TRUE(incoming->arguments().empty());
+        EXPECT_EQ(edge->arguments(), incoming->arguments());
         auto *helper = incoming->target();
         ASSERT_EQ(blocks[2], helper);
         EXPECT_TRUE(helper->parameter_ids().empty());
@@ -1818,6 +1818,8 @@ namespace cl::jit
                   assignments.input(
                       rebuilt,
                       ConditionalBranchInstruction::condition_operand_index));
+        EXPECT_EQ(yes->arguments(), rebuilt.true_edge()->arguments());
+        EXPECT_EQ(no->arguments(), rebuilt.false_edge()->arguments());
         EXPECT_EQ(blocks[1], rebuilt.true_edge()->target());
         EXPECT_EQ(blocks[2], rebuilt.false_edge()->target());
         ASSERT_EQ(2u, blocks[2]->instruction_ids().size());
