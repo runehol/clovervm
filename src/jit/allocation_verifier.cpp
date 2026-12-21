@@ -952,8 +952,13 @@ namespace cl::jit
             const OccurrenceAssignments &assignments,
             std::span<const std::optional<PhysicalLocation>> carriers)
         {
+            struct ExpectedFixedCopy
+            {
+                PhysicalRegister destination;
+                bool requested = false;
+            };
             absl::flat_hash_map<std::pair<InstructionId, size_t>,
-                                PhysicalRegister>
+                                ExpectedFixedCopy>
                 fixed;
             for(const auto &instruction: constraints.instruction_overrides())
             {
@@ -962,12 +967,35 @@ namespace cl::jit
                     if(input.requirement.kind() ==
                        LocationRequirement::Kind::FixedOperandCopy)
                     {
-                        fixed.emplace(
-                            std::pair{instruction.instruction_id(),
-                                      input.operand_index},
-                            input.requirement.fixed_operand_copy_register());
+                        fixed.emplace(std::pair{instruction.instruction_id(),
+                                                input.operand_index},
+                                      ExpectedFixedCopy{
+                                          input.requirement
+                                              .fixed_operand_copy_register()});
                     }
                 }
+            }
+            // Effective input lookup alone cannot detect a missing identity
+            // copy. Only composition may discard a requested copy.
+            for(const auto &request: problem.fixed_operand_copies())
+            {
+                const auto &anchor =
+                    problem.occurrences()[request.source.value()].anchor;
+                auto copy =
+                    fixed.find({anchor.instruction_id(), anchor.index()});
+                if(copy == fixed.end())
+                {
+                    fatal("unexpected JIT fixed operand copy request");
+                }
+                if(copy->second.requested)
+                {
+                    fatal("duplicate JIT fixed operand copy request");
+                }
+                if(copy->second.destination != request.destination)
+                {
+                    fatal("incorrect JIT fixed operand copy destination");
+                }
+                copy->second.requested = true;
             }
             for(size_t i = 0; i < carriers.size(); ++i)
             {
@@ -1000,7 +1028,13 @@ namespace cl::jit
                                 fixed.find({instruction.id(), anchor.index()});
                             if(copy != fixed.end())
                             {
-                                expected = PhysicalLocation::reg(copy->second);
+                                if(!copy->second.requested)
+                                {
+                                    fatal("missing JIT fixed operand copy "
+                                          "request");
+                                }
+                                expected = PhysicalLocation::reg(
+                                    copy->second.destination);
                                 fixed.erase(copy);
                             }
                             if(!same_location(assignments.input(instruction,

@@ -1889,6 +1889,13 @@ namespace cl::jit
         EXPECT_EQ(PhysicalLocation::reg(x0), assignments.input(op, 0));
         EXPECT_EQ(PhysicalLocation::reg(x1), assignments.input(op, 1));
 
+        auto unconstrained =
+            gpr_constraints(default_gprs, {fixed_result(parameter, x2)});
+        EXPECT_DEATH(verify_published_allocation(*graph, problem.value(),
+                                                 allocation.value(),
+                                                 unconstrained, published),
+                     "unexpected JIT fixed operand copy request");
+
         // Swapping the two fixed copies leaves both covering bundles intact.
         auto swapped = gpr_constraints(
             default_gprs, {InstructionAllocationConstraints(
@@ -1904,7 +1911,77 @@ namespace cl::jit
         EXPECT_DEATH(verify_published_allocation(*graph, problem.value(),
                                                  allocation.value(), swapped,
                                                  published),
+                     "incorrect JIT fixed operand copy destination");
+
+        auto swapped_problem = prepare_register_allocation(*graph, swapped);
+        ASSERT_TRUE(swapped_problem);
+        auto swapped_allocation =
+            assign_bundles(swapped_problem.value(), swapped);
+        ASSERT_TRUE(swapped_allocation);
+        auto swapped_publication =
+            publish_allocation(swapped_problem.value(),
+                               swapped_allocation.value(), layout.value());
+        EXPECT_DEATH(verify_published_allocation(
+                         *graph, problem.value(), allocation.value(),
+                         constraints, swapped_publication),
                      "incorrect published JIT input location");
+    }
+
+    TEST(JitAllocationPublication, RequiresExactlyOneFixedIdentityCopy)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto *entry = builder.emplace_block();
+        auto parameter = builder.emplace_parameter<ParameterInstruction>(entry);
+        std::array arguments{TaggedValueRef(parameter)};
+        auto call = builder.emplace_instruction<TrustedHandlerCallInstruction>(
+            entry, arguments, allocator_test_trusted_target());
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(call));
+        auto *graph = builder.finalize();
+        auto constraints =
+            gpr_constraints(default_gprs, {fixed_result(parameter, x1),
+                                           trusted_call_constraints(call)});
+        auto prepared = prepare_register_allocation(*graph, constraints);
+        ASSERT_TRUE(prepared);
+        const auto &original = prepared.value();
+        ASSERT_EQ(1u, original.fixed_operand_copies().size());
+        auto request = original.fixed_operand_copies().front();
+
+        // Carry each altered request list through assignment and publication.
+        // The effective register is x1 even when the request is missing.
+        auto verify = [&](std::vector<FixedOperandCopyConstraint> requests) {
+            PreparedAllocationProblem problem(
+                original.block_ranges(), original.occurrences(),
+                original.fixed_constraints(), std::move(requests),
+                original.live_ranges(), original.bundles(), original.clobbers(),
+                original.bundle_affinities());
+            auto allocation = assign_bundles(problem, constraints);
+            ASSERT_TRUE(allocation);
+            auto layout = AllocationFrameLayout::create(
+                *graph, allocation.value().spill_slot_count());
+            ASSERT_TRUE(layout);
+            auto published =
+                publish_allocation(problem, allocation.value(), layout.value());
+            ASSERT_EQ(
+                PhysicalLocation::reg(x1),
+                published.assignments().input(
+                    call,
+                    TrustedHandlerCallInstruction::arguments_operand_index));
+            verify_published_allocation(*graph, problem, allocation.value(),
+                                        constraints, published);
+            auto phases = published.transfers().before(call.id());
+            ASSERT_EQ(1u, phases.size());
+            ASSERT_EQ(1u, phases.front().size());
+            EXPECT_EQ((Transfer{RegisterClass::GPR, PhysicalLocation::reg(x1),
+                                PhysicalLocation::reg(x1)}),
+                      phases.front().front());
+            EXPECT_TRUE(compose_transfers(RegisterClass::GPR, phases).empty());
+        };
+        verify({request});
+        EXPECT_DEATH(verify({}), "missing JIT fixed operand copy request");
+        EXPECT_DEATH(verify({request, request}),
+                     "duplicate JIT fixed operand copy request");
     }
 
     TEST(JitAllocationPublication, FixedCopyWithoutRegularTransfers)

@@ -480,10 +480,16 @@ All 104 focused tests and `ninja -C build-debug all check` passed.
 
 ### 5.1e.3 Check fixed-copy request coverage
 
-- [ ] Cross-check fixed-copy requests against the original constraints
+- [x] Cross-check fixed-copy requests against the original constraints
   by instruction, operand index and destination register. Reject missing
   or duplicate requests even when the carrier already holds the value
   in the required register. Composition may still eliminate identities.
+
+The [identity-copy regression](../tests/test_jit_register_allocator.cpp)
+reproduced the missing request before the fix. The verifier now rejects
+missing, duplicate, unexpected and misdirected requests. Publication
+retains the valid identity until composition. All 105 focused tests and
+`ninja -C build-debug all check` passed.
 
 ### 5.1e.4 Align differential fixture ID bounds
 
