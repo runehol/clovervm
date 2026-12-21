@@ -74,7 +74,6 @@ target_sources(test_clovervm PRIVATE
 	test_transition_executor.cpp
 	test_jit_bytecode_state.cpp
 	test_jit_block_fixed_point.cpp
-	test_jit_block_materializer.cpp
 	test_jit_block_order.cpp
 	test_jit_block_parameter_join.cpp
 	test_jit_cfg.cpp

@@ -1,14 +1,11 @@
 #ifndef CL_JIT_CFG_MATERIALIZER_H
 #define CL_JIT_CFG_MATERIALIZER_H
 
-#include "jit/block_materializer.h"
 #include "jit/graph_builder.h"
 #include "jit/physical_register.h"
+#include "jit/transfer_resolver.h"
 
 #include <absl/container/flat_hash_map.h>
-#include <absl/container/inlined_vector.h>
-
-#include <span>
 
 namespace cl::jit
 {
@@ -39,74 +36,80 @@ namespace cl::jit
 
     namespace materializer_detail
     {
-        template <TransferSchedule Schedule> struct AllocatedBlockView
-        {
-            const Block &block;
-            const Schedule &schedule;
-
-            TransferSequence entry() const { return schedule.entry(&block); }
-            std::span<const InstructionId> body() const
-            {
-                return std::span(block.instruction_ids())
-                    .first(block.instruction_ids().size() - 1);
-            }
-            TransferSequence before(InstructionId id) const
-            {
-                return schedule.before(id);
-            }
-            InstructionId terminator() const
-            {
-                return block.instruction_ids().back();
-            }
-            TransferSequence exit() const { return schedule.exit(&block); }
-            auto edges() const
-            {
-                absl::InlinedVector<AllocatedEdge<const Block *>, 2> result;
-                for(auto *edge: block.block_successor_edges())
-                {
-                    result.push_back({edge->target(), schedule.edge(edge)});
-                }
-                return result;
-            }
-        };
-
         class MaterializedBlockBuilder
         {
-            using Arm = LoweredArm<const Block *>;
-
         public:
             MaterializedBlockBuilder(CompilationSession &session,
                                      const ControlFlowGraph &source,
                                      MaterializationScratch scratch);
-            void begin_block(const Block *original)
+
+            template <TransferSchedule Schedule>
+            void materialize_block(const Block &original,
+                                   const Schedule &schedule)
             {
-                current_ = rebuilt_.at(original);
+                Block *block = rebuilt_.at(&original);
+                TransferSequence entry = schedule.entry(&original);
+                for(Instruction instruction: original.instructions())
+                {
+                    // The first instruction can itself be the terminator.
+                    emit_copies(block,
+                                lower_combined(
+                                    entry, schedule.before(instruction.id())));
+                    entry.clear();
+                    const InstructionKind kind = instruction.kind();
+                    if(kind != InstructionKind::UnconditionalBranch &&
+                       kind != InstructionKind::ConditionalBranch)
+                    {
+                        builder_.append_instruction(block, instruction);
+                        continue;
+                    }
+
+                    const TransferSequence exit = schedule.exit(&original);
+                    auto lower_edge = [&](const BlockEdge *edge) {
+                        return make_edge(
+                            block, *edge,
+                            lower_combined(exit, schedule.edge(edge)));
+                    };
+                    if(kind == InstructionKind::UnconditionalBranch)
+                    {
+                        auto branch =
+                            instruction.as<UnconditionalBranchInstruction>();
+                        auto rebuilt = builder_.emplace_instruction<
+                            UnconditionalBranchInstruction>(
+                            block, lower_edge(branch.edge()));
+                        overlay_.originals_.emplace(rebuilt.id(),
+                                                    instruction.id());
+                    }
+                    else
+                    {
+                        auto branch =
+                            instruction.as<ConditionalBranchInstruction>();
+                        // Helper order must be independent of argument
+                        // evaluation order.
+                        BlockEdge *taken = lower_edge(branch.true_edge());
+                        BlockEdge *other = lower_edge(branch.false_edge());
+                        auto rebuilt = builder_.emplace_instruction<
+                            ConditionalBranchInstruction>(
+                            block, branch.condition(), taken, other);
+                        overlay_.originals_.emplace(rebuilt.id(),
+                                                    instruction.id());
+                    }
+                }
             }
-            void emit_original(InstructionId original_instruction_id,
-                               const Copies &before);
-            void emit_terminal(InstructionId original_instruction_id,
-                               const Copies &before)
-            {
-                emit_original(original_instruction_id, before);
-            }
-            void
-            emit_unconditional_branch(InstructionId original_instruction_id,
-                                      const Copies &before, const Arm &edge);
-            void emit_conditional_branch(InstructionId original_instruction_id,
-                                         const Copies &before,
-                                         const Arm &true_edge,
-                                         const Arm &false_edge);
+
             MaterializedCFG finalize();
 
         private:
+            static Copies lower_combined(const TransferSequence &first,
+                                         const TransferSequence &second);
             void emit_copies(Block *block, const Copies &copies);
-            BlockEdge *make_edge(const Arm &arm, const BlockEdge &original);
+            BlockEdge *make_edge(Block *block, const BlockEdge &original,
+                                 const Copies &copies);
 
             GraphBuilder builder_;
             MaterializationScratch scratch_;
             absl::flat_hash_map<const Block *, Block *> rebuilt_;
             InstructionIdOverlay overlay_;
-            Block *current_ = nullptr;
         };
     }  // namespace materializer_detail
 
@@ -121,10 +124,7 @@ namespace cl::jit
                                                              scratch);
         for(const Block *block: source.blocks())
         {
-            output.begin_block(block);
-            materialize_block(
-                materializer_detail::AllocatedBlockView{*block, schedule},
-                output);
+            output.materialize_block(*block, schedule);
         }
         return output.finalize();
     }

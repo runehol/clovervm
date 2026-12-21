@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
 namespace cl::jit
 {
@@ -36,6 +37,11 @@ namespace cl::jit
             absl::flat_hash_map<const Block *, TransferSequence> exits;
             absl::flat_hash_map<const BlockEdge *, TransferSequence> edges;
 
+            mutable std::vector<const Block *> entry_queries;
+            mutable std::vector<InstructionId> before_queries;
+            mutable std::vector<const Block *> exit_queries;
+            mutable std::vector<const BlockEdge *> edge_queries;
+
             static TransferSequence lookup(const auto &map, auto key)
             {
                 auto it = map.find(key);
@@ -43,18 +49,22 @@ namespace cl::jit
             }
             TransferSequence entry(const Block *b) const
             {
+                entry_queries.push_back(b);
                 return lookup(entries, b);
             }
             TransferSequence before(InstructionId id) const
             {
+                before_queries.push_back(id);
                 return lookup(instructions, id);
             }
             TransferSequence exit(const Block *b) const
             {
+                exit_queries.push_back(b);
                 return lookup(exits, b);
             }
             TransferSequence edge(const BlockEdge *e) const
             {
+                edge_queries.push_back(e);
                 return lookup(edges, e);
             }
         };
@@ -127,6 +137,49 @@ namespace cl::jit
                               owner.side_exit_region()));
     }
 
+    TEST(JitCfgMaterializer, TerminalOnlyCombinesEntryAndBefore)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        auto parameter = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto ret = builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(parameter));
+        ControlFlowGraph *original = builder.finalize();
+
+        const PhysicalLocation source =
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -1});
+        const PhysicalLocation destination =
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -2});
+        const std::array reload{
+            Transfer{RegisterClass::GPR, source, PhysicalLocation::reg(x(1))}};
+        const std::array copy{move(x(2), x(1))};
+        const std::array store{Transfer{
+            RegisterClass::GPR, PhysicalLocation::reg(x(2)), destination}};
+        Schedule schedule;
+        schedule.entries[entry] = {reload, reload};
+        schedule.instructions[ret.id()] = {copy, store};
+        MaterializedCFG output =
+            materialize_cfg(session, *original, schedule, scratch);
+
+        EXPECT_EQ((std::vector<const Block *>{entry}), schedule.entry_queries);
+        EXPECT_EQ(entry->instruction_ids(), schedule.before_queries);
+        EXPECT_TRUE(schedule.exit_queries.empty());
+        EXPECT_TRUE(schedule.edge_queries.empty());
+        const Block *block = output.graph->normal_entry_block();
+        ASSERT_EQ(4u, block->instruction_ids().size());
+        auto load = block->instruction_at(0).as<RegisterLoadStackInstruction>();
+        EXPECT_EQ(-1, load.source().frame_offset());
+        EXPECT_EQ(x(1), load.destination());
+        expect_move(block->instruction_at(1), x(2), x(1));
+        // Composition lets the store reuse the first load across phases.
+        auto saved =
+            block->instruction_at(2).as<RegisterStoreStackInstruction>();
+        EXPECT_EQ(-2, saved.destination().frame_offset());
+        EXPECT_EQ(x(1), saved.source());
+        EXPECT_EQ(ret.id(), block->instruction_ids().back());
+    }
+
     TEST(JitCfgMaterializer, ProjectsBothScratchPairsBeforeOriginals)
     {
         CompilationSession session{test::compiler_thread()};
@@ -152,6 +205,7 @@ namespace cl::jit
         auto [graph, overlay] =
             materialize_cfg(session, *original, schedule, scratch);
         auto *block = graph->normal_entry_block();
+        EXPECT_EQ(entry->instruction_ids(), schedule.before_queries);
         ASSERT_EQ(10u, block->instruction_ids().size());
         for(size_t i = 0; i < 2; ++i)
         {
@@ -214,6 +268,13 @@ namespace cl::jit
         schedule.edges[back] = {repeat};
         auto [graph, overlay] =
             materialize_cfg(session, *original, schedule, scratch);
+        const std::vector<const Block *> sources{entry, loop};
+        EXPECT_EQ(sources, schedule.entry_queries);
+        EXPECT_EQ(sources, schedule.exit_queries);
+        EXPECT_EQ((std::vector<InstructionId>{branch.id(), jump.id()}),
+                  schedule.before_queries);
+        EXPECT_EQ((std::vector<const BlockEdge *>{yes, no, back}),
+                  schedule.edge_queries);
         auto blocks = graph->blocks();
         ASSERT_EQ(5u, blocks.size());
         EXPECT_FALSE(graph->bytecode_state_order());
@@ -290,5 +351,43 @@ namespace cl::jit
         ASSERT_EQ(1u, routed[2]->block_successor_edges().size());
         EXPECT_EQ(routed[1], routed[2]->block_successor_edges()[0]->target());
         EXPECT_EQ(4u, routed[2]->instructions().size());
+    }
+
+    TEST(JitCfgMaterializer, JumpSeparatesBeforeFromBothEdgeClasses)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        Block *target = builder.emplace_block();
+        BlockEdge *edge = builder.make_block_edge(entry, target);
+        auto jump = builder.emplace_instruction<UnconditionalBranchInstruction>(
+            entry, edge);
+        auto value = builder.emplace_instruction<ConstInstruction>(
+            target, Value::True());
+        builder.emplace_instruction<BareReturnInstruction>(
+            target, TaggedValueRef(value));
+        ControlFlowGraph *original = builder.finalize();
+
+        const std::array swap{move(x(1), x(0)), move(x(0), x(1))};
+        const std::array before{move(x(4), x(3))};
+        const std::array exit{move(x(1), x(0))};
+        const std::array taken{move(x(2), x(1))};
+        const std::array repeat{move(v(5), v(4))};
+        Schedule mixed;
+        mixed.entries[entry] = {swap};
+        mixed.instructions[jump.id()] = {swap, before};
+        mixed.exits[entry] = {exit};
+        mixed.edges[edge] = {taken, repeat};
+        MaterializedCFG output =
+            materialize_cfg(session, *original, mixed, scratch);
+        const auto &result = output.graph->blocks();
+        ASSERT_EQ(3u, result.size());
+        ASSERT_EQ(2u, result[0]->instruction_ids().size());
+        expect_move(result[0]->instruction_at(0), x(4), x(3));
+        EXPECT_EQ(result[2], result[0]->block_successor_edges()[0]->target());
+        ASSERT_EQ(4u, result[2]->instruction_ids().size());
+        expect_move(result[2]->instruction_at(0), x(1), x(0));
+        expect_move(result[2]->instruction_at(1), x(2), x(0));
+        expect_move(result[2]->instruction_at(2), v(5), v(4));
     }
 }  // namespace cl::jit

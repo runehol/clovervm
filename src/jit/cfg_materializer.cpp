@@ -1,6 +1,7 @@
 #include "jit/cfg_materializer.h"
 
 #include <cassert>
+#include <span>
 #include <utility>
 #include <variant>
 
@@ -115,63 +116,42 @@ namespace cl::jit::materializer_detail
         emit_class(builder_, block, copies.simd, scratch_.simd);
     }
 
-    void MaterializedBlockBuilder::emit_original(
-        InstructionId original_instruction_id, const Copies &before)
+    // No original instruction separates these phases. Compose them
+    // together so cancellation and load reuse can cross the boundary.
+    Copies
+    MaterializedBlockBuilder::lower_combined(const TransferSequence &first,
+                                             const TransferSequence &second)
     {
-        emit_copies(current_, before);
-        builder_.append_instruction(
-            current_, builder_.storage()->instruction(original_instruction_id));
+        if(first.empty())
+        {
+            return lower_transfers(second);
+        }
+        if(second.empty())
+        {
+            return lower_transfers(first);
+        }
+        auto combined = first;
+        combined.insert(combined.end(), second.begin(), second.end());
+        return lower_transfers(combined);
     }
 
-    BlockEdge *MaterializedBlockBuilder::make_edge(const Arm &arm,
-                                                   const BlockEdge &original)
+    BlockEdge *MaterializedBlockBuilder::make_edge(Block *block,
+                                                   const BlockEdge &original,
+                                                   const Copies &copies)
     {
-        Block *target = rebuilt_.at(arm.original_target);
-        if(arm.needs_helper())
+        Block *target = rebuilt_.at(original.target());
+        if(!copies.empty())
         {
             Block *helper = builder_.emplace_block();
-            builder_.set_loop_depth(helper, current_->loop_depth());
-            emit_copies(helper, arm.copies);
+            builder_.set_loop_depth(helper, block->loop_depth());
+            emit_copies(helper, copies);
             builder_.emplace_instruction<UnconditionalBranchInstruction>(
                 helper, builder_.make_block_edge(helper, target));
             target = helper;
         }
         // The arguments name uses in the source, even when a helper
         // performs the transfer. The helper itself has no SSA arguments.
-        return builder_.make_block_edge(current_, target, original.arguments());
-    }
-
-    void MaterializedBlockBuilder::emit_unconditional_branch(
-        InstructionId original_instruction_id, const Copies &before,
-        const Arm &edge)
-    {
-        emit_copies(current_, before);
-        UnconditionalBranchInstruction original =
-            builder_.storage()
-                ->instruction(original_instruction_id)
-                .as<UnconditionalBranchInstruction>();
-        auto branch =
-            builder_.emplace_instruction<UnconditionalBranchInstruction>(
-                current_, make_edge(edge, *original.edge()));
-        overlay_.originals_.emplace(branch.id(), original_instruction_id);
-    }
-
-    void MaterializedBlockBuilder::emit_conditional_branch(
-        InstructionId original_instruction_id, const Copies &before,
-        const Arm &true_edge, const Arm &false_edge)
-    {
-        emit_copies(current_, before);
-        ConditionalBranchInstruction original =
-            builder_.storage()
-                ->instruction(original_instruction_id)
-                .as<ConditionalBranchInstruction>();
-        // Helper order must be independent of argument evaluation order.
-        auto *taken = make_edge(true_edge, *original.true_edge());
-        auto *other = make_edge(false_edge, *original.false_edge());
-        auto branch =
-            builder_.emplace_instruction<ConditionalBranchInstruction>(
-                current_, original.condition(), taken, other);
-        overlay_.originals_.emplace(branch.id(), original_instruction_id);
+        return builder_.make_block_edge(block, target, original.arguments());
     }
 
     MaterializedCFG MaterializedBlockBuilder::finalize()

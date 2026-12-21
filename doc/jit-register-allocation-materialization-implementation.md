@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Document type | Implementation plan |
-| Status | Complete |
-| Implementation | All five stages complete. The AArch64 backend uses the rebuilt Machine CFG. |
+| Status | VM integration complete. Stage 6 simplifications planned. |
+| Implementation | Stages 1–5 complete. The AArch64 backend uses the rebuilt Machine CFG. |
 | Scope | Prove the executable Lean algorithm, reproduce it in C++, then switch the VM to the new materializer |
 | Owning layers | Lean owns the model and proofs. The JIT owns allocation, materialization, projection and emission. The differential harness checks correspondence. |
 | Validated against | Production code at `2e54ee2c` with the [final integration tests](#53e-verify-the-final-implementation) |
@@ -22,6 +22,7 @@ open and record what remains beside it.
 | [3. C++ materializer](#stage-3-c-materializer) | Build a verified emission CFG from supplied schedules without switching the backend |
 | [4. Differential testing](#stage-4-differential-testing) | Compare complete C++ and Lean results, including helper routing |
 | [5. VM integration](#stage-5-vm-integration) | Publish real allocations, emit and execute the rebuilt CFG, then retire the old path |
+| [6. C++ simplification](#stage-6-c-simplification) | Remove redundant adapters and interfaces from the integrated path |
 
 The proof starts at the **published schedule**. Preserve its effects for
 arbitrary incoming contents, even if the allocation is wrong. Proving SSA
@@ -260,7 +261,7 @@ All 19 focused transfer tests and `ninja -C build-debug all check` passed.
   instruction and arm order with a recording output adapter.
 
 All 24 focused tests and `ninja -C build-debug all check` passed.
-The [block tests](../tests/test_jit_block_materializer.cpp) check query
+The original block tests checked query
 counts, copy placement and independent helper decisions for each arm.
 
 ### 3.4b CFG projection
@@ -893,3 +894,53 @@ The final integration pass added checks at three boundaries.
 All 472 focused tests and `ninja -C build-debug all check` passed. The Lean
 proof starts at the published schedule. Allocator correctness, automatic
 tiering and large-frame addressing remain separate work.
+
+## Stage 6. C++ simplification
+
+Keep the Lean algorithm, proof boundary and differential format unchanged.
+Update the corresponding C++ design sections with each slice. Run focused
+tests and `ninja -C build-debug all check` before checking off each slice.
+
+### 6.1 Materialize real CFG blocks directly
+
+- [x] Keep the `TransferSchedule` template for production and differential
+  fixtures. Pass the original `Block` and concrete builder directly through
+  [CFG materialization](../src/jit/cfg_materializer.h). Remove the generic
+  input and output protocol, `AllocatedBlockView` and both C++ edge wrappers.
+  Use each original edge for its transfers, target and arguments.
+- [x] Migrate distinct mock block tests
+  to [real CFG tests](../tests/test_jit_cfg_materializer.cpp) before removing
+  the mocks. Check query counts, terminal-only entry composition, equal targets,
+  cancellation on one arm and SIMD-only helpers. Repeat the exact Lean/C++
+  comparisons from 5.3e, including helper order and the branch ID overlay.
+
+All 35 focused tests, the directed C++ CLI check, 26 Python harness tests
+and `ninja -C build-debug all check` passed. All 1,100 comparisons across
+seeds 4200–4204 matched exactly and reproduced the recorded coverage counts.
+
+### 6.2 Keep transfer phases at publication
+
+- [ ] Key native bundle transfers solely by `TransferPoint`. Remove
+  `TransferPhase` from the allocator and keep fixed operand fixups separate.
+  Give [publication](../src/jit/allocation_publication.cpp) named regular and
+  fixed-copy groups and return nonempty groups in that order.
+- [ ] Preserve independent verification of the published sequence. Check
+  regular-only, fixed-only and spill-then-fixed-copy schedules.
+
+### 6.3 Consolidate occurrence assignment storage
+
+- [ ] Move result and temporary maps into `OccurrenceAssignments` alongside
+  sparse input overrides. Replace `LocationAssignments` and its builder with
+  one construction interface shared by publication and hand-built fixtures.
+  Keep `EffectiveAssignments` as the borrowing view over assignments and the
+  rebuilt branch ID overlay.
+- [ ] Check named-definition fallback, split inputs, exact stack kinds,
+  rebuilt branch inputs and temporaries, IR printing and native emission.
+
+### 6.4 Make AArch64 copy emission private
+
+- [ ] Move the three `emit_aarch64_copy` overloads into the emitter's private
+  implementation. Exercise them through `generate_aarch64_assembly` with a
+  Machine block and empty assignments in the [encoding test](../tests/test_aarch64_execution.cpp).
+- [ ] Retain exact GPR and SIMD instruction checks for loads, moves, identity
+  moves and stores at the existing frame offsets.

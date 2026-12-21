@@ -1151,92 +1151,29 @@ point, including those the builder would never query.
 
 ## C++ projection
 
-### Input and output adapters
+### Block-local lowering on the source CFG
 
-The block algorithm takes two adapters. It treats original instruction
-IDs and targets as opaque identities. Only the output adapter sees the
-identities allocated for the new CFG.
-
-```cpp
-template<typename Input, typename Output>
-void materialize_block(const Input &input, Output &output);
-
-template<typename Target>
-struct AllocatedEdge
-{
-    Target original_target;
-    TransferSequence transfers;
-};
-
-template<typename Target>
-struct LoweredArm
-{
-    Target original_target;
-    Copies copies;
-
-    bool needs_helper() const;
-};
-```
-
-Production can use `const Block *` for `Target`. Focused tests can use
-integers and a recording output adapter. Differential tests exercise
-the production builder.
-
-#### Input view
+Production and differential fixtures both use real CFGs. They supply
+different schedules to the same [builder](../src/jit/cfg_materializer.h).
 
 ```cpp
 template<TransferSchedule Schedule>
-class AllocatedBlockView
-{
-public:
-    AllocatedBlockView(const Block &block, const Schedule &schedule);
-
-    TransferSequence entry() const;
-    std::span<const InstructionId> body() const;
-    TransferSequence before(InstructionId original_instruction_id) const;
-    InstructionId terminator() const;
-    TransferSequence exit() const;
-    auto edges() const;
-};
+void MaterializedBlockBuilder::materialize_block(
+    const Block &original, const Schedule &schedule);
 ```
 
-Borrow the block and schedule. Split the [original ID list](../src/jit/control_flow_graph.h)
-at its last instruction, the terminator guaranteed by the
-[CFG verifier](../src/jit/cfg_verifier.cpp). Return zero, one or two
-`AllocatedEdge` values in [successor order](../src/jit/instruction.cpp),
-looking up transfers by the original edge even when targets coincide.
+Allocate all rebuilt original blocks first. Visit each source block in
+order and query only original identities. Combine entry with the first
+`before`, querying each instruction once, including the terminator.
+Emit the lowered copies before the instruction. Reuse every original
+instruction except branches, including terminals with no successors.
 
-The algorithm combines entry with the first `before`, querying each
-instruction exactly once including the terminator. For a branch, read
-exit once and combine it separately with each arm's transfers. Lower
-each combined sequence per class. A lowered arm needs a helper exactly
-when either copy list is nonempty.
-
-#### Output builder
-
-The driver binds the builder to one rebuilt block at a time in source
-order. Its interface for a given `Target` is
-
-```cpp
-void emit_original(InstructionId original_instruction_id,
-                   const Copies &before);
-void emit_terminal(InstructionId original_instruction_id,
-                   const Copies &before);
-void emit_unconditional_branch(InstructionId original_instruction_id,
-                               const Copies &before,
-                               const LoweredArm<Target> &edge);
-void emit_conditional_branch(InstructionId original_instruction_id,
-                             const Copies &before,
-                             const LoweredArm<Target> &true_edge,
-                             const LoweredArm<Target> &false_edge);
-```
-
-The driver creates all rebuilt original blocks before lowering any
-body. The builder looks up each `original_target` in that mapping,
-routing through a fresh helper if needed. It uses
-`original_instruction_id` to reuse an instruction or recover the branch
-and record its replacement in the [overlay](#instruction-id-overlay).
-The algorithm never receives a rebuilt ID or constructs an intermediate CFG.
+For a branch, query exit once and combine it separately with each
+original edge's transfers, true before false. Use that same edge for
+the rebuilt target lookup and the source arguments. This keeps arms
+distinct even when they share a target. Route through a helper exactly
+when either class has surviving copies. Record the rebuilt branch in
+the [overlay](#instruction-id-overlay). No intermediate CFG is needed.
 
 ### Assembling the emission CFG
 
