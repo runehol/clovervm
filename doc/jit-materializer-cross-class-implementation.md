@@ -217,9 +217,13 @@ and cycles without partitioning the sequence by register class.
   Verified all four in [JointVerificationProofs](../proofs/jit/CloverJIT/JointVerificationProofs.lean).
   For an identity effect, optimality admits the empty typing, which rules
   out even a first copy into scratch.
-- [ ] **4.3 Block scheduling.** Port the [block interface](jit-register-allocation-materialization.md#block-interface)
+- [x] **4.3 Block scheduling.** Port the [block interface](jit-register-allocation-materialization.md#block-interface)
   and coverage proof. Validate complete positions, including entry plus
-  before and exit plus each arm. Preserve repeated arguments and arm order.
+  before and exit plus each arm. Preserve repeated phases and arm order.
+  Verified [coverage and validity](../proofs/jit/CloverJIT/BlockProofs.lean)
+  against the original attachments. [Block examples](../proofs/jit/CloverJIT/BlockExamples.lean)
+  cover cross-attachment conflicts, partial overlap and independent arms.
+  The C++ projection retains repeated SSA arguments.
 - [ ] **4.4 Block refinement.** Lift sequence results through the block
   map. Derive description equality, instruction preservation and location
   containment. Test terminal-only blocks and equal targets with different moves.
