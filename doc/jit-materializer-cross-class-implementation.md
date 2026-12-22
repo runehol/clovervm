@@ -318,10 +318,10 @@ and the v2 format unchanged.
   resolution. Preserve the existing public statements and audit guards.
   Verified `origin_of_not_written` and `TracePhase.lookup_of_mem` with
   the full build, unchanged audit and all three runner tests.
-- [ ] **4.8b Write counts.** Try the standard list lemmas `countP_map`,
-  `count_eq_countP` and `count_filterMap` in `countWrites_eq` and
-  `count_program`. Keep only changes that simplify the proofs. Preserve
-  the independent write counter and permutation argument.
+- [x] **4.8b Write counts.** Replaced the list inductions in `countWrites_eq`
+  and `count_program` with standard list rewrites and `List.countP_congr`.
+  The independent write counter and permutation argument are unchanged.
+  The full build, audit and all three runner tests passed.
 - [ ] **4.8c Emptiness.** Extract `correct_optimal_empty_iff` using only
   correctness and optimality. Derive `verifyJoint_empty_iff` and
   `lowerSequence_empty_iff` independently. Check the transitive axioms

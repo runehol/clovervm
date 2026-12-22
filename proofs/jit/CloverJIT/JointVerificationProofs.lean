@@ -133,11 +133,8 @@ private theorem mem_keys (hs : SparseState.summarize (ofSchedule s) = some input
 private theorem count_program (scratch : Scratch T) (cs : Copies T) (d : T.ProgramStorage) :
     ((programWrites scratch cs).map AnyStorage.program).count (.program d) =
       countWrites scratch cs d := by
-  rw [countWrites_eq]
-  induction programWrites scratch cs with
-  | nil => rfl
-  | cons x xs ih =>
-    by_cases eq : x = d <;> simp [ih, eq]
+  simp only [countWrites_eq, List.count_eq_countP, List.countP_map]
+  exact List.countP_congr fun _ _ => by simp
 
 private theorem minimal_iff_perm (hs : SparseState.summarize (ofSchedule s) = some input) :
     MinimalWrites scratch s cs ↔

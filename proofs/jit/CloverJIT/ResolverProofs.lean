@@ -309,14 +309,10 @@ def programWrites (scratch : Scratch T) (cs : Copies T) : List T.ProgramStorage 
 theorem countWrites_eq (scratch : Scratch T) (cs : Copies T) (d : T.ProgramStorage) :
     countWrites scratch cs d = (programWrites scratch cs).count d := by
   unfold countWrites programWrites
-  generalize (ofCopies scratch cs).flatMap _ = dsts
-  induction dsts with
-  | nil => rfl
-  | cons x xs ih =>
-    cases x with
-    | scratch => simp [List.filterMap_cons, programDst, ih]
-    | program p =>
-      by_cases eq : p = d <;> simp [programDst, ih, eq]
+  rw [List.count_filterMap, List.count_eq_countP]
+  apply List.countP_congr
+  intro loc _
+  cases loc <;> simp [programDst]
 
 theorem programWrites_append (scratch : Scratch T) (xs ys : Copies T) :
     programWrites scratch (xs ++ ys) = programWrites scratch xs ++ programWrites scratch ys := by
