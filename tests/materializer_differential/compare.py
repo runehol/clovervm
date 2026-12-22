@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 import difflib
 import json
 import math
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -15,7 +16,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = Path(__file__).with_name("fixtures")
-CPP = ROOT / "build-debug/tests/materializer_differential/materializer_cpp"
+CPP = Path(os.environ.get("MATERIALIZER_CPP",
+                          ROOT / "build-debug/tests/materializer_differential/materializer_cpp"))
 LEAN = ROOT / "proofs/jit/.lake/build/bin/materializer_lean"
 FAILURES = "materializer-differential-failures"
 
@@ -58,8 +60,8 @@ def _block_id(value):
     return tuple(value)
 
 
-REGISTER = re.compile(r"[xv](?:saved|temporary|[0-9]|[1-5][0-9]|6[0-3])")
-STACK = re.compile(r"[xv]stack(?:0|[1-9][0-9]*)")
+REGISTER = re.compile(r"[xd](?:saved|temporary|[0-9]|[1-5][0-9]|6[0-3])")
+STACK = re.compile(r"[xd]stack(?:0|[1-9][0-9]*)")
 OPERANDS = {"mov": (REGISTER, REGISTER), "load": (REGISTER, STACK), "store": (STACK, REGISTER)}
 TARGETS = {"terminal": (), "unconditional_branch": ("target",), "conditional_branch": ("true", "false")}
 

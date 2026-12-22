@@ -9,8 +9,8 @@
 #include "jit/compilation_session.h"
 #include "jit/emission_assignments.h"
 #include "jit/graph_builder.h"
+#include "jit/materializer_composition.h"
 #include "jit/side_exit_lowering.h"
-#include "jit/transfer_composition.h"
 #include "runtime/trusted_handler.h"
 
 #include <gtest/gtest.h>
@@ -171,12 +171,12 @@ namespace cl::jit
             std::optional<int32_t> store;
             for(const Transfer &transfer: phases.front())
             {
-                if(transfer.register_class == reload_class &&
+                if(register_class(transfer.type) == reload_class &&
                    transfer.source.is_stack())
                 {
                     reload = transfer.source.stack().frame_offset();
                 }
-                if(transfer.register_class == RegisterClass::GPR &&
+                if(register_class(transfer.type) == RegisterClass::GPR &&
                    transfer.destination.is_stack())
                 {
                     store = transfer.destination.stack().frame_offset();
@@ -204,7 +204,8 @@ namespace cl::jit
                 auto source = BundleId(bundles.size());
                 for(auto location: {transfer.source, transfer.destination})
                 {
-                    bundles.push_back({transfer.register_class, {}, {}, 0, 0});
+                    bundles.push_back(
+                        {register_class(transfer.type), {}, {}, 0, 0});
                     locations.push_back(ProgramLocation::physical(location));
                 }
                 native.add(point, {source, BundleId(bundles.size() - 1)});
@@ -1473,7 +1474,7 @@ namespace cl::jit
                         PhysicalLocation destination) {
             ASSERT_EQ(1u, sequence.size());
             ASSERT_EQ(1u, sequence.front().size());
-            EXPECT_EQ((Transfer{RegisterClass::SIMD, source, destination}),
+            EXPECT_EQ((Transfer{AllocationType::SIMD64, source, destination}),
                       sequence.front().front());
         };
         const auto &schedule = published.transfers();
@@ -1511,8 +1512,8 @@ namespace cl::jit
             PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -1});
         auto spill =
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -1});
-        constexpr auto gpr = RegisterClass::GPR;
-        constexpr auto simd = RegisterClass::SIMD;
+        constexpr auto gpr = AllocationType::GPR64;
+        constexpr auto simd = AllocationType::SIMD64;
         auto scratch = gpr_constraints(default_gprs).materialization_scratch();
 
         // Identities and overwrites in successive phases are legal.
@@ -1540,13 +1541,13 @@ namespace cl::jit
                 {{before,
                   {simd, v, PhysicalLocation::reg(scratch.simd.temporary)}}}),
             "reserved scratch register");
-        EXPECT_DEATH(verify_transfers(*graph, {{before, {gpr, x, local}},
-                                               {before, {simd, spill, v}}}),
-                     "stack slot changes class");
+        // In one phase the SIMD read sees the slot before the GPR write.
+        verify_transfers(
+            *graph, {{before, {gpr, x, local}}, {before, {simd, spill, v}}});
         // The terminator is the first instruction, so entry and before combine.
         EXPECT_DEATH(verify_transfers(*graph, {{entry, {gpr, x, local}},
                                                {before, {simd, spill, v}}}),
-                     "stack slot changes class");
+                     "inconsistent JIT transfer read type");
     }
 
     TEST(JitAllocationPublication,
@@ -1576,21 +1577,21 @@ namespace cl::jit
         auto b = TransferPoint::block_edge(right);
         auto slot =
             PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -1});
-        Transfer store{RegisterClass::GPR, PhysicalLocation::reg(x0), slot};
-        Transfer load{RegisterClass::SIMD, slot, PhysicalLocation::reg(v0)};
+        Transfer store{AllocationType::GPR64, PhysicalLocation::reg(x0), slot};
+        Transfer load{AllocationType::SIMD64, slot, PhysicalLocation::reg(v0)};
         Transfer other{
-            RegisterClass::GPR, PhysicalLocation::reg(x1),
+            AllocationType::GPR64, PhysicalLocation::reg(x1),
             PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -2})};
 
         verify_transfers(*graph,
                          {{start, store}, {before, load}, {exit, store}});
         verify_transfers(*graph, {{exit, other}, {a, store}, {b, load}});
         EXPECT_DEATH(verify_transfers(*graph, {{start, store}, {first, load}}),
-                     "stack slot changes class");
+                     "inconsistent JIT transfer read type");
         EXPECT_DEATH(verify_transfers(*graph, {{exit, store}, {a, load}}),
-                     "stack slot changes class");
+                     "inconsistent JIT transfer read type");
         EXPECT_DEATH(verify_transfers(*graph, {{exit, store}, {b, load}}),
-                     "stack slot changes class");
+                     "inconsistent JIT transfer read type");
     }
 
     TEST(JitAllocationPublication, RejectsOrphanedAndChangedTransfers)
@@ -2198,10 +2199,11 @@ namespace cl::jit
             auto phases = published.transfers().before(call.id());
             ASSERT_EQ(1u, phases.size());
             ASSERT_EQ(1u, phases.front().size());
-            EXPECT_EQ((Transfer{RegisterClass::GPR, PhysicalLocation::reg(x1),
-                                PhysicalLocation::reg(x1)}),
-                      phases.front().front());
-            EXPECT_TRUE(compose_transfers(RegisterClass::GPR, phases).empty());
+            EXPECT_EQ(
+                (Transfer{AllocationType::GPR64, PhysicalLocation::reg(x1),
+                          PhysicalLocation::reg(x1)}),
+                phases.front().front());
+            EXPECT_TRUE(materializer::compose_transfers(phases).empty());
         };
         verify({request});
         EXPECT_DEATH(verify({}), "missing JIT fixed operand copy request");
@@ -2259,7 +2261,7 @@ namespace cl::jit
         auto phases = published->transfers().before(call.id());
         ASSERT_EQ(1u, phases.size());
         ASSERT_EQ(1u, phases[0].size());
-        EXPECT_EQ((Transfer{RegisterClass::GPR, PhysicalLocation::reg(x2),
+        EXPECT_EQ((Transfer{AllocationType::GPR64, PhysicalLocation::reg(x2),
                             PhysicalLocation::reg(x1)}),
                   phases[0][0]);
     }
@@ -2345,14 +2347,15 @@ namespace cl::jit
         auto spill =
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -5});
         auto source = allocation.locations().physical_location_for(BundleId(0));
-        EXPECT_EQ((Transfer{RegisterClass::GPR, source, spill}), phases[0][0]);
+        EXPECT_EQ((Transfer{AllocationType::GPR64, source, spill}),
+                  phases[0][0]);
         ASSERT_TRUE(phases[0][0].destination.is_stack());
         EXPECT_EQ(StackLocationKind::SpillSlot,
                   phases[0][0].destination.stack().kind());
         EXPECT_EQ(
-            (Transfer{RegisterClass::GPR, spill, PhysicalLocation::reg(x1)}),
+            (Transfer{AllocationType::GPR64, spill, PhysicalLocation::reg(x1)}),
             phases[1][0]);
-        auto composed = compose_transfers(RegisterClass::GPR, phases);
+        auto composed = materializer::compose_transfers(phases);
         ASSERT_FALSE(composed.empty());
         for(const Transfer &transfer: composed)
         {
@@ -2362,7 +2365,7 @@ namespace cl::jit
         ASSERT_EQ(1u, reload.size());
         ASSERT_EQ(1u, reload[0].size());
         EXPECT_EQ(
-            (Transfer{RegisterClass::GPR, spill, PhysicalLocation::reg(x0)}),
+            (Transfer{AllocationType::GPR64, spill, PhysicalLocation::reg(x0)}),
             reload[0][0]);
 
         auto *rebuilt = output.graph->normal_entry_block();

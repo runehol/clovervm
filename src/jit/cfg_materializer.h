@@ -2,8 +2,9 @@
 #define CL_JIT_CFG_MATERIALIZER_H
 
 #include "jit/graph_builder.h"
+#include "jit/materializer_resolver.h"
 #include "jit/physical_register.h"
-#include "jit/transfer_resolver.h"
+#include "runtime/fatal.h"
 
 #include <absl/container/flat_hash_map.h>
 
@@ -12,7 +13,7 @@ namespace cl::jit
     namespace materializer_detail
     {
         class MaterializedBlockBuilder;
-    }
+    }  // namespace materializer_detail
 
     class InstructionIdOverlay
     {
@@ -100,11 +101,58 @@ namespace cl::jit
             MaterializedCFG finalize();
 
         private:
-            static Copies lower_combined(const TransferSequence &first,
-                                         const TransferSequence &second);
-            void emit_copies(Block *block, const Copies &copies);
+            static void verify_machine_widths(const TransferSequence &sequence)
+            {
+                for(ParallelTransfer phase: sequence)
+                {
+                    for(const Transfer &transfer: phase)
+                    {
+                        if(byte_width(transfer.type) != 8)
+                            fatal("unsupported Machine copy width");
+                    }
+                }
+            }
+
+            // No original instruction separates these phases. Compose
+            // across the boundary before resolving either part.
+            static materializer::Copies
+            lower_combined(const TransferSequence &first,
+                           const TransferSequence &second)
+            {
+                // Composition can erase even a whole unsupported phase.
+                verify_machine_widths(first);
+                verify_machine_widths(second);
+                if(first.empty())
+                    return materializer::lower_transfers(second);
+                if(second.empty())
+                    return materializer::lower_transfers(first);
+                TransferSequence combined = first;
+                combined.insert(combined.end(), second.begin(), second.end());
+                return materializer::lower_transfers(combined);
+            }
+
+            void emit_copies(Block *block, const materializer::Copies &copies);
+
             BlockEdge *make_edge(Block *block, const BlockEdge &original,
-                                 const Copies &copies);
+                                 const materializer::Copies &copies)
+            {
+                Block *target = rebuilt_.at(original.target());
+                if(!copies.empty())
+                {
+                    Block *helper = builder_.emplace_block();
+                    builder_.set_loop_depth(helper, block->loop_depth());
+                    emit_copies(helper, copies);
+                    builder_
+                        .emplace_instruction<UnconditionalBranchInstruction>(
+                            helper, builder_.make_block_edge(helper, target));
+                    target = helper;
+                }
+                // The arguments name uses in the source, even when a helper
+                // performs the transfer. The helper itself has no SSA
+                // arguments.
+                return builder_.make_block_edge(block, target,
+                                                original.arguments());
+            }
 
             GraphBuilder builder_;
             MaterializationScratch scratch_;

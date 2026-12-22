@@ -59,11 +59,23 @@ class MutationTests(unittest.TestCase):
 
     def test_change_scratch_role(self):
         with self.mutate("stack_swap") as blocks:
-            blocks[0]["body"][0][1] = "vtemporary"
+            blocks[0]["body"][0][1] = "dtemporary"
 
     def test_change_stack_slot(self):
         with self.mutate("blocked_register") as blocks:
             blocks[0]["body"][1][2] = "xstack1"
+
+    def test_substitute_same_offset_alias(self):
+        with self.mutate("alias_reuse") as blocks:
+            blocks[0]["body"][1][1] = "dstack0"
+
+    def test_regroup_mixed_cycle_by_class(self):
+        with self.mutate("mixed_cycle") as blocks:
+            blocks[1]["body"].sort(key=lambda copy: copy[1][0])
+
+    def test_save_with_writer_type(self):
+        with self.mutate("mixed_cycle") as blocks:
+            blocks[1]["body"][0] = ["load", "xsaved", "xstack0"]
 
     def test_move_store_across_original(self):
         with self.mutate("slot_reuse") as blocks:
@@ -73,7 +85,7 @@ class MutationTests(unittest.TestCase):
     def test_drop_simd_copies(self):
         with self.mutate("mixed_classes") as blocks:
             helper = blocks[2]
-            helper["body"] = [copy for copy in helper["body"] if not copy[1].startswith("v")]
+            helper["body"] = [copy for copy in helper["body"] if not copy[1].startswith("d")]
 
     def test_substitute_branch_identity(self):
         with self.mutate("self_edge") as blocks:

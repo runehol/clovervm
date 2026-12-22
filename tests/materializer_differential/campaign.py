@@ -24,6 +24,86 @@ def _swap(sequence):
     return None
 
 
+def _sequences(block):
+    term = block["terminator"]
+    entry = block["entry"]
+    for instruction in [*block["body"], term]:
+        yield entry + instruction["before"]
+        entry = []
+    if "exit" in term:
+        arms = [term] if "target" in term else [term["true"], term["false"]]
+        for arm in arms:
+            yield term["exit"] + arm["transfers"]
+
+
+def _mixed_cycle(writes):
+    # Follow destination -> source. Ignore any path leading into the cycle.
+    for start in writes:
+        path = {}
+        key = start
+        while key in writes and key not in path:
+            path[key] = len(path)
+            key = writes[key][0]
+        if key in path:
+            cycle = list(path)[path[key]:]
+            if len({writes[cell][1] for cell in cycle}) > 1:
+                return True
+    return False
+
+
+def _input_features(slots, phases):
+    types = {}
+    indices = {}
+    features = set()
+
+    def storage(name):
+        if not name[1:].startswith("stack"):
+            return name
+        index = int(name[6:])
+        offset = slots[index]["offset"]
+        if indices.setdefault(offset, index) != index:
+            features.add("slot_alias")
+        return offset
+
+    for phase in phases:
+        writes = {storage(dst): (storage(src), dst[0]) for dst, src in phase}
+        if _mixed_cycle(writes):
+            features.add("mixed_cycle")
+        # A reader must run before a different class writes its source.
+        readers = set()
+        for src, cls in writes.values():
+            types.setdefault(src, cls)
+            if src in writes and writes[src][1] != cls:
+                readers.add(cls)
+        if len(readers) > 1:
+            features.add("opposing_dependencies")
+        for dst, (_, cls) in writes.items():
+            if dst in types and types[dst] != cls:
+                features.add("slot_retyped")
+            types[dst] = cls
+    return features
+
+
+def _mixed_scratch(body):
+    saved = None
+    used_other_temp = False
+    for item in body:
+        if item[0] == "original":
+            saved = None
+            continue
+        _, dst, src = item
+        if dst.endswith("saved"):
+            saved = dst
+            used_other_temp = False
+        elif saved and dst.endswith("temporary") and dst[0] != saved[0]:
+            used_other_temp = True
+        elif src == saved:
+            if used_other_temp:
+                return True
+            saved = None
+    return False
+
+
 def coverage(fixture, result):
     """Each flag counts a fixture at most once, after both outputs agree."""
     helpers = {tuple(b["id"]) for b in result["blocks"] if isinstance(b["id"], list)}
@@ -31,7 +111,10 @@ def coverage(fixture, result):
     # A direct arm alone could just have been empty. Require two inverse
     # nontrivial swaps across the exit/edge boundary as well.
     cancelled = False
+    features = set()
     for block in fixture["blocks"]:
+        for phases in _sequences(block):
+            features.update(_input_features(fixture["stack_slots"], phases))
         term = block["terminator"]
         swap = _swap(term.get("exit", []))
         if swap:
@@ -41,11 +124,16 @@ def coverage(fixture, result):
                 if _swap(edge["transfers"]) == swap and (block["id"], arm) not in helpers:
                     cancelled = True
     return {
+        "slot_retyped": "slot_retyped" in features,
+        "slot_alias": "slot_alias" in features,
+        "mixed_cycle": "mixed_cycle" in features,
+        "opposing_dependencies": "opposing_dependencies" in features,
+        "mixed_scratch": any(_mixed_scratch(b["body"]) for b in result["blocks"]),
         "cycle_save": any(dst.endswith("saved") for _, dst, _ in copies),
         "helper": bool(helpers),
         "stack_copy": any(op in ("load", "store") for op, _, _ in copies),
         "cancelled_swap": cancelled,
-        "both_classes": {dst[0] for _, dst, _ in copies} == {"x", "v"},
+        "both_classes": {dst[0] for _, dst, _ in copies} == {"x", "d"},
     }
 
 

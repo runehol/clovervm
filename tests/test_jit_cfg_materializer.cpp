@@ -1,5 +1,6 @@
 #include "jit/cfg_materializer.h"
 
+#include "jit/cfg_verifier.h"
 #include "test_helpers.h"
 
 #include <absl/container/flat_hash_map.h>
@@ -26,8 +27,8 @@ namespace cl::jit
 
         Transfer move(PhysicalRegister dst, PhysicalRegister src)
         {
-            return {dst.register_class(), PhysicalLocation::reg(src),
-                    PhysicalLocation::reg(dst)};
+            return {allocation_type_64(dst.register_class()),
+                    PhysicalLocation::reg(src), PhysicalLocation::reg(dst)};
         }
 
         struct Schedule
@@ -68,6 +69,28 @@ namespace cl::jit
                 return lookup(edges, e);
             }
         };
+
+        void expect_load(Instruction instruction, PhysicalRegister dst,
+                         StackLocation src)
+        {
+            ASSERT_EQ(InstructionKind::RegisterLoadStack, instruction.kind());
+            const RegisterLoadStackInstruction load =
+                instruction.as<RegisterLoadStackInstruction>();
+            EXPECT_EQ(dst, load.destination());
+            EXPECT_EQ(src.kind(), load.source().kind());
+            EXPECT_EQ(src.frame_offset(), load.source().frame_offset());
+        }
+
+        void expect_store(Instruction instruction, StackLocation dst,
+                          PhysicalRegister src)
+        {
+            ASSERT_EQ(InstructionKind::RegisterStoreStack, instruction.kind());
+            const RegisterStoreStackInstruction store =
+                instruction.as<RegisterStoreStackInstruction>();
+            EXPECT_EQ(src, store.source());
+            EXPECT_EQ(dst.kind(), store.destination().kind());
+            EXPECT_EQ(dst.frame_offset(), store.destination().frame_offset());
+        }
 
         void expect_move(Instruction instruction, PhysicalRegister dst,
                          PhysicalRegister src)
@@ -151,11 +174,11 @@ namespace cl::jit
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -1});
         const PhysicalLocation destination =
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -2});
-        const std::array reload{
-            Transfer{RegisterClass::GPR, source, PhysicalLocation::reg(x(1))}};
+        const std::array reload{Transfer{AllocationType::GPR64, source,
+                                         PhysicalLocation::reg(x(1))}};
         const std::array copy{move(x(2), x(1))};
         const std::array store{Transfer{
-            RegisterClass::GPR, PhysicalLocation::reg(x(2)), destination}};
+            AllocationType::GPR64, PhysicalLocation::reg(x(2)), destination}};
         Schedule schedule;
         schedule.entries[entry] = {reload, reload};
         schedule.instructions[ret.id()] = {copy, store};
@@ -195,8 +218,8 @@ namespace cl::jit
         auto b =
             PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -2});
         const std::array simd{move(v(1), v(2)), move(v(2), v(1))};
-        const std::array gpr{Transfer{RegisterClass::GPR, b, a},
-                             Transfer{RegisterClass::GPR, a, b}};
+        const std::array gpr{Transfer{AllocationType::GPR64, b, a},
+                             Transfer{AllocationType::GPR64, a, b}};
         const std::array last{move(x(3), x(0))};
         Schedule schedule;
         schedule.entries[entry] = {simd};
@@ -207,11 +230,14 @@ namespace cl::jit
         auto *block = graph->normal_entry_block();
         EXPECT_EQ(entry->instruction_ids(), schedule.before_queries);
         ASSERT_EQ(10u, block->instruction_ids().size());
+        expect_move(block->instruction_at(0), v(30), v(1));
+        expect_move(block->instruction_at(1), v(1), v(2));
+        expect_move(block->instruction_at(2), v(2), v(30));
         for(size_t i = 0; i < 2; ++i)
         {
             auto load =
-                block->instruction_at(i).as<RegisterLoadStackInstruction>();
-            auto store = block->instruction_at(i + 2)
+                block->instruction_at(i + 3).as<RegisterLoadStackInstruction>();
+            auto store = block->instruction_at(i + 5)
                              .as<RegisterStoreStackInstruction>();
             auto cell = i == 0 ? a.stack() : b.stack();
             EXPECT_EQ(cell.frame_offset(), load.source().frame_offset());
@@ -221,9 +247,6 @@ namespace cl::jit
             EXPECT_EQ(i == 0 ? x(16) : x(17), load.destination());
             EXPECT_EQ(i == 0 ? x(17) : x(16), store.source());
         }
-        expect_move(block->instruction_at(4), v(30), v(1));
-        expect_move(block->instruction_at(5), v(1), v(2));
-        expect_move(block->instruction_at(6), v(2), v(30));
         EXPECT_EQ(value.id(), block->instruction_ids()[7]);
         expect_move(block->instruction_at(8), x(3), x(0));
         EXPECT_EQ(ret.id(), block->instruction_ids().back());
@@ -377,7 +400,7 @@ namespace cl::jit
         mixed.entries[entry] = {swap};
         mixed.instructions[jump.id()] = {swap, before};
         mixed.exits[entry] = {exit};
-        mixed.edges[edge] = {taken, repeat};
+        mixed.edges[edge] = {repeat, taken};
         MaterializedCFG output =
             materialize_cfg(session, *original, mixed, scratch);
         const auto &result = output.graph->blocks();
@@ -386,8 +409,191 @@ namespace cl::jit
         expect_move(result[0]->instruction_at(0), x(4), x(3));
         EXPECT_EQ(result[2], result[0]->block_successor_edges()[0]->target());
         ASSERT_EQ(4u, result[2]->instruction_ids().size());
+        // Preserve first-destination order across register classes.
         expect_move(result[2]->instruction_at(0), x(1), x(0));
-        expect_move(result[2]->instruction_at(1), x(2), x(0));
-        expect_move(result[2]->instruction_at(2), v(5), v(4));
+        expect_move(result[2]->instruction_at(1), v(5), v(4));
+        expect_move(result[2]->instruction_at(2), x(2), x(0));
+    }
+
+    TEST(JitCfgMaterializer, MixedEntryAndBeforeComposeInResolverOrder)
+    {
+        using enum AllocationType;
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        const ConstInstruction value =
+            builder.emplace_instruction<ConstInstruction>(entry, Value::True());
+        const BareReturnInstruction ret =
+            builder.emplace_instruction<BareReturnInstruction>(
+                entry, TaggedValueRef(value));
+        ControlFlowGraph *original = builder.finalize();
+
+        const PhysicalLocation a =
+            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -1});
+        const PhysicalLocation b =
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -2});
+        const std::array incoming{
+            Transfer{GPR64, PhysicalLocation::reg(x(1)), a},
+            Transfer{SIMD64, a, PhysicalLocation::reg(v(0))},
+            Transfer{SIMD64, PhysicalLocation::reg(v(1)), b},
+            Transfer{GPR64, b, PhysicalLocation::reg(x(2))}};
+        const std::array before{Transfer{SIMD64, PhysicalLocation::reg(v(0)),
+                                         PhysicalLocation::reg(v(2))}};
+        Schedule schedule;
+        schedule.entries[entry] = {incoming};
+        schedule.instructions[value.id()] = {before};
+        const MaterializedCFG output =
+            materialize_cfg(session, *original, schedule, scratch);
+        const CfgVerificationResult verified = verify_cfg(*output.graph);
+        ASSERT_TRUE(verified.valid) << verified.message;
+        EXPECT_EQ(IRLevel::Machine, output.graph->ir_level());
+        const Block *block = output.graph->normal_entry_block();
+        ASSERT_EQ(7u, block->instruction_ids().size());
+        expect_load(block->instruction_at(0), v(0), a.stack());
+        expect_load(block->instruction_at(1), x(2), b.stack());
+        // The composed second read of a reuses the load into v0.
+        expect_move(block->instruction_at(2), v(2), v(0));
+        expect_store(block->instruction_at(3), a.stack(), x(1));
+        expect_store(block->instruction_at(4), b.stack(), v(1));
+        EXPECT_EQ(value.id(), block->instruction_ids()[5]);
+        EXPECT_EQ(ret.id(), block->instruction_ids()[6]);
+        EXPECT_EQ(value.id(), output.overlay.original_id(value.id()));
+    }
+
+    TEST(JitCfgMaterializer, MixedExitCycleCancelsOnlyOnOneArm)
+    {
+        using enum AllocationType;
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        Block *target = builder.emplace_block();
+        const ParameterInstruction condition =
+            builder.emplace_parameter<ParameterInstruction>(entry);
+        const ParameterInstruction result =
+            builder.emplace_parameter<ParameterInstruction>(target);
+        builder.emplace_parameter<ParameterInstruction>(target);
+        const std::array args{ProgramValueRef(condition),
+                              ProgramValueRef(condition)};
+        BlockEdge *yes = builder.make_block_edge(entry, target, args);
+        BlockEdge *no = builder.make_block_edge(entry, target, args);
+        const ConditionalBranchInstruction branch =
+            builder.emplace_instruction<ConditionalBranchInstruction>(
+                entry, TaggedValueRef(condition), yes, no);
+        builder.emplace_instruction<BareReturnInstruction>(
+            target, TaggedValueRef(result));
+        ControlFlowGraph *original = builder.finalize();
+
+        const PhysicalLocation a =
+            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -7});
+        const PhysicalLocation alias =
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -7});
+        const PhysicalLocation b =
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -8});
+        const std::array swap{Transfer{GPR64, b, alias},
+                              Transfer{SIMD64, a, b}};
+        const std::array undo{Transfer{SIMD64, b, a},
+                              Transfer{GPR64, alias, b}};
+        Schedule schedule;
+        schedule.exits[entry] = {swap};
+        schedule.edges[yes] = {undo};
+        const MaterializedCFG output =
+            materialize_cfg(session, *original, schedule, scratch);
+        const CfgVerificationResult verified = verify_cfg(*output.graph);
+        ASSERT_TRUE(verified.valid) << verified.message;
+        const auto &blocks = output.graph->blocks();
+        ASSERT_EQ(3u, blocks.size());
+        const Block *helper = blocks[2];
+        const ConditionalBranchInstruction rebuilt =
+            blocks[0]->instruction_at(0).as<ConditionalBranchInstruction>();
+        EXPECT_NE(branch.id(), rebuilt.id());
+        EXPECT_EQ(branch.id(), output.overlay.original_id(rebuilt.id()));
+        EXPECT_EQ(condition.id(), rebuilt.condition().instruction_id());
+        EXPECT_EQ(blocks[1], rebuilt.true_edge()->target());
+        EXPECT_EQ(helper, rebuilt.false_edge()->target());
+        EXPECT_EQ(yes->arguments(), rebuilt.true_edge()->arguments());
+        EXPECT_EQ(no->arguments(), rebuilt.false_edge()->arguments());
+        EXPECT_EQ(target->parameter_ids(), blocks[1]->parameter_ids());
+        EXPECT_TRUE(helper->parameter_ids().empty());
+        ASSERT_EQ(5u, helper->instruction_ids().size());
+        expect_load(helper->instruction_at(0), v(30), a.stack());
+        expect_load(helper->instruction_at(1), x(17), b.stack());
+        expect_store(helper->instruction_at(2), alias.stack(), x(17));
+        expect_store(helper->instruction_at(3), b.stack(), v(30));
+        ASSERT_EQ(1u, helper->block_successor_edges().size());
+        EXPECT_EQ(blocks[1], helper->block_successor_edges()[0]->target());
+        EXPECT_TRUE(helper->block_successor_edges()[0]->arguments().empty());
+        const InstructionId jump = helper->instruction_ids().back();
+        EXPECT_EQ(jump, output.overlay.original_id(jump));
+    }
+
+    TEST(JitCfgMaterializer, RejectsUnrepresentableMachineCopyWidths)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        const ParameterInstruction value =
+            builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        ControlFlowGraph *original = builder.finalize();
+        for(AllocationType type:
+            {AllocationType::GPR32, AllocationType::SIMD128})
+        {
+            const std::array phase{
+                Transfer{type, PhysicalLocation::reg({register_class(type), 0}),
+                         PhysicalLocation::reg({register_class(type), 1})}};
+            Schedule schedule;
+            schedule.entries[entry] = {phase};
+            EXPECT_DEATH(
+                (void)materialize_cfg(session, *original, schedule, scratch),
+                "unsupported Machine copy width");
+        }
+    }
+
+    TEST(JitCfgMaterializer, RejectsUnsupportedWidthsBeforeCancellation)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        Block *target = builder.emplace_block();
+        BlockEdge *edge = builder.make_block_edge(entry, target);
+        const UnconditionalBranchInstruction jump =
+            builder.emplace_instruction<UnconditionalBranchInstruction>(entry,
+                                                                        edge);
+        const ConstInstruction value =
+            builder.emplace_instruction<ConstInstruction>(target,
+                                                          Value::True());
+        builder.emplace_instruction<BareReturnInstruction>(
+            target, TaggedValueRef(value));
+        ControlFlowGraph *original = builder.finalize();
+
+        auto reject = [&](const Schedule &schedule) {
+            EXPECT_DEATH(
+                (void)materialize_cfg(session, *original, schedule, scratch),
+                "unsupported Machine copy width");
+        };
+        for(AllocationType type:
+            {AllocationType::GPR32, AllocationType::SIMD128})
+        {
+            const PhysicalLocation a =
+                PhysicalLocation::reg({register_class(type), 0});
+            const PhysicalLocation b =
+                PhysicalLocation::reg({register_class(type), 1});
+            const std::array swap{Transfer{type, a, b}, Transfer{type, b, a}};
+
+            Schedule before;
+            before.instructions[jump.id()] = {swap, swap};
+            reject(before);
+
+            Schedule at_entry;
+            at_entry.entries[entry] = {swap};
+            at_entry.instructions[jump.id()] = {swap};
+            reject(at_entry);
+
+            Schedule on_edge;
+            on_edge.exits[entry] = {swap};
+            on_edge.edges[edge] = {swap};
+            reject(on_edge);
+        }
     }
 }  // namespace cl::jit

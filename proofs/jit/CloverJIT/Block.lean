@@ -19,16 +19,16 @@ structure Edge (T : Type) where
   target : BlockId
   moves  : T
 
-inductive AllocatedTerminator where
-  | unconditionalBranch (id : InstructionId) (exit : Sequence) (edge : Edge Sequence)
-  | conditionalBranch (id : InstructionId) (exit : Sequence) (trueEdge falseEdge : Edge Sequence)
+inductive AllocatedTerminator (T : Target) where
+  | unconditionalBranch (id : InstructionId) (exit : Sequence T) (edge : Edge (Sequence T))
+  | conditionalBranch (id : InstructionId) (exit : Sequence T) (trueEdge falseEdge : Edge (Sequence T))
   | terminal (id : InstructionId)
 
-structure AllocatedBlock where
-  entry            : Sequence
-  body             : List (Instruction Sequence)
-  beforeTerminator : Sequence
-  terminator       : AllocatedTerminator
+structure AllocatedBlock (T : Target) where
+  entry            : Sequence T
+  body             : List (Instruction (Sequence T))
+  beforeTerminator : Sequence T
+  terminator       : AllocatedTerminator T
 
 inductive Arm where
   | unconditional
@@ -60,9 +60,9 @@ structure Block (T E : Type) where
   terminator       : Terminator E
 
 abbrev TransferBlock (T : Type) := Block T (Edge T)
-abbrev ScheduledBlock := TransferBlock Sequence
-abbrev MaterializedBlock := TransferBlock Copies
-abbrev DescribedBlock := TransferBlock TransferEffect
+abbrev ScheduledBlock (T : Target) := TransferBlock (Sequence T)
+abbrev MaterializedBlock (T : Target) := TransferBlock (Copies T)
+abbrev DescribedBlock (T : Target) := TransferBlock (TransferEffect T)
 
 def Block.map {T U : Type} (f : T → U) (b : TransferBlock T) : TransferBlock U where
   body := b.body.map fun i => ⟨i.id, f i.before⟩
@@ -81,36 +81,26 @@ def Block.atPosition {T : Type} (b : TransferBlock T) : Position → Option T
   | .beforeTerminator => some b.beforeTerminator
   | .edge arm => (b.terminator.atArm arm).map Edge.moves
 
-def appendSequences (a b : Sequence) : Sequence :=
-  fun cls => a cls ++ b cls
+variable {T : Target}
 
-private def scheduleEdge (exit : Sequence) (edge : Edge Sequence) : Edge Sequence :=
-  { edge with moves := appendSequences exit edge.moves }
+private def scheduleEdge (exit : Sequence T) (edge : Edge (Sequence T)) : Edge (Sequence T) :=
+  { edge with moves := exit ++ edge.moves }
 
-private def scheduleTerminator : AllocatedTerminator → Terminator (Edge Sequence)
+private def scheduleTerminator : AllocatedTerminator T → Terminator (Edge (Sequence T))
   | .unconditionalBranch id exit e => .unconditionalBranch id (scheduleEdge exit e)
   | .conditionalBranch id exit t e =>
     .conditionalBranch id (scheduleEdge exit t) (scheduleEdge exit e)
   | .terminal id => .terminal id
 
 /-- Entry precedes the first original instruction, which may itself be the terminator. -/
-def schedule (b : AllocatedBlock) : ScheduledBlock :=
+def schedule (b : AllocatedBlock T) : ScheduledBlock T :=
   let term := scheduleTerminator b.terminator
   match b.body with
-  | [] => ⟨[], appendSequences b.entry b.beforeTerminator, term⟩
+  | [] => ⟨[], b.entry ++ b.beforeTerminator, term⟩
   | i :: rest =>
-    ⟨{ i with before := appendSequences b.entry i.before } :: rest, b.beforeTerminator, term⟩
+    ⟨{ i with before := b.entry ++ i.before } :: rest, b.beforeTerminator, term⟩
 
-def lower (s : Sequence) : Copies :=
-  fun cls => lowerSequence (s cls)
-
-def materialize (b : AllocatedBlock) : MaterializedBlock :=
-  Block.map lower (schedule b)
-
-def describeSequence (s : Sequence) : TransferEffect :=
-  fun cls => scheduledEffect (s cls)
-
-def describeCopies (ops : Copies) : TransferEffect :=
-  fun cls => copyEffect (ops cls)
+def materialize (b : AllocatedBlock T) : MaterializedBlock T :=
+  Block.map lowerSequence (schedule b)
 
 end CloverJIT

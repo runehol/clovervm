@@ -1,0 +1,40 @@
+{
+  "blocks": [
+    {
+      "id": 0,
+      "body": [
+        ["load", "x0", "xstack0"],
+        ["load", "d0", "dstack1"],
+        ["original", 0],
+        ["mov", "x2", "x0"],
+        ["mov", "x3", "x0"],
+        ["original", 1]
+      ],
+      "terminator": {
+        "kind": "conditional_branch",
+        "id": 2,
+        "true": [0, "true"],
+        "false": 1
+      }
+    },
+    {
+      "id": 1,
+      "body": [],
+      "terminator": { "kind": "unconditional_branch", "id": 3, "target": 2 }
+    },
+    {
+      "id": 2,
+      "body": [],
+      "terminator": { "kind": "terminal", "id": 4 }
+    },
+    {
+      "id": [0, "true"],
+      "body": [
+        ["mov", "xsaved", "x0"],
+        ["mov", "x0", "x1"],
+        ["mov", "x1", "xsaved"]
+      ],
+      "terminator": { "kind": "unconditional_branch", "target": 1 }
+    }
+  ]
+}

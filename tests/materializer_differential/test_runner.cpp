@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <stdexcept>
 #include <string>
@@ -125,7 +126,7 @@ namespace cl::jit::differential
     TEST(JitMaterializerRunner, SparseIdsAndCancelledSelfEdge)
     {
         const auto fixture = parse_fixture(R"({
-          "version":1,
+          "version":2,
           "scratch":{"gpr":{"saved":16,"temporary":17},"simd":{"saved":30,"temporary":31}},
           "stack_slots":[],
           "blocks":[
@@ -135,8 +136,8 @@ namespace cl::jit::differential
             {"id":15,"entry":[[["x1","x0"]]],"body":[],
              "terminator":{"kind":"unconditional_branch","id":13,
                "before":[[],[["x2","x1"]],[]],
-               "exit":[[["v1","v2"],["v2","v1"]]],
-               "target":15,"transfers":[[["v1","v2"],["v2","v1"]]]}}
+               "exit":[[["d1","d2"],["d2","d1"]]],
+               "target":15,"transfers":[[["d1","d2"],["d2","d1"]]]}}
           ]})");
         CompilationSession session{test::compiler_thread()};
         const auto input = build_input(session, fixture);
@@ -177,17 +178,31 @@ namespace cl::jit::differential
     {
         using Json = nlohmann::json;
 
-        Fixture branch_fixture()
+        Json branch_input()
         {
-            return parse_fixture(R"({
-              "version":1,
+            return Json::parse(R"({
+              "version":2,
               "scratch":{"gpr":{"saved":16,"temporary":17},"simd":{"saved":30,"temporary":31}},
               "stack_slots":[{"kind":"spill_slot","offset":-3},{"kind":"local_or_temporary","offset":-9}],
               "blocks":[{"id":9,"entry":[],"body":[{"id":13,"before":[]}],
                 "terminator":{"id":7,"kind":"conditional_branch","before":[],"exit":[],
                   "true":{"target":9,"transfers":[[["xstack0","xstack1"],["xstack1","xstack0"]]]},
-                  "false":{"target":9,"transfers":[[["vstack0","vstack1"],["vstack1","vstack0"]]]}}}]
+                  "false":{"target":9,"transfers":[[["dstack0","dstack1"],["dstack1","dstack0"]]]}}}]
             })");
+        }
+
+        Fixture branch_fixture()
+        {
+            return parse_fixture(branch_input().dump());
+        }
+
+        Fixture direct_branch_fixture()
+        {
+            Json fixture = branch_input();
+            Json &term = fixture["blocks"][0]["terminator"];
+            term["true"]["transfers"] = Json::array();
+            term["false"]["transfers"] = Json::array();
+            return parse_fixture(fixture.dump());
         }
 
         void expect_rejection(const Fixture &fixture, const FixtureInput &input,
@@ -222,8 +237,8 @@ namespace cl::jit::differential
           ["load","xsaved","xstack0"],["load","xtemporary","xstack1"],
           ["store","xstack0","xtemporary"],["store","xstack1","xsaved"]])"));
         EXPECT_EQ(blocks[2]["body"], Json::parse(R"([
-          ["load","vsaved","vstack0"],["load","vtemporary","vstack1"],
-          ["store","vstack0","vtemporary"],["store","vstack1","vsaved"]])"));
+          ["load","dsaved","dstack0"],["load","dtemporary","dstack1"],
+          ["store","dstack0","dtemporary"],["store","dstack1","dsaved"]])"));
 
         // Decode the same physical copies with different bindings. The
         // serializer must expose the difference even if every name resolves.
@@ -239,16 +254,92 @@ namespace cl::jit::differential
         expect_rejection(other, input, output, "unmapped stack location");
     }
 
+    TEST(JitMaterializerRunner, VerifiesEachRunIncludingEmptyRuns)
+    {
+        const Fixture fixture = parse_fixture(R"({
+          "version":2,
+          "scratch":{"gpr":{"saved":16,"temporary":17},"simd":{"saved":30,"temporary":31}},
+          "stack_slots":[],
+          "blocks":[{"id":9,"entry":[[["x1","x2"]]],"body":[{"id":13,"before":[]}],
+            "terminator":{"id":7,"kind":"terminal","before":[[["x3","x2"]]]}}]
+        })");
+        CompilationSession session{test::compiler_thread()};
+        const FixtureInput input = build_input(session, fixture);
+        const Block *source = input.graph->blocks()[0];
+        struct Move
+        {
+            PhysicalRegister dst;
+            PhysicalRegister src;
+        };
+        auto build = [&](std::initializer_list<Move> before,
+                         std::initializer_list<Move> terminal) {
+            GraphBuilder builder(session, IRLevel::Machine);
+            Block *block = builder.emplace_block();
+            builder.append_parameter(
+                block, source->parameter_at(0).as<ParameterInstruction>());
+            auto emit = [&](Move move) {
+                builder.emplace_instruction<RegisterMoveInstruction>(
+                    block, move.dst, move.src);
+            };
+            for(Move move: before)
+                emit(move);
+            builder.append_instruction(block, source->instruction_at(0));
+            for(Move move: terminal)
+                emit(move);
+            builder.append_instruction(block, source->instruction_at(1));
+            return MaterializedCFG{builder.finalize(), {}};
+        };
+
+        const PhysicalRegister x1(RegisterClass::GPR, 1);
+        const PhysicalRegister x2(RegisterClass::GPR, 2);
+        const PhysicalRegister x3(RegisterClass::GPR, 3);
+        const PhysicalRegister saved = fixture.scratch.gpr.saved;
+        EXPECT_NO_THROW(
+            serialize_result(fixture, input, build({{x1, x2}}, {{x3, x2}})));
+        expect_rejection(fixture, input, build({}, {{x3, x2}}),
+                         "incorrect copy origin");
+        expect_rejection(fixture, input, build({{x1, x2}}, {}),
+                         "incorrect copy origin");
+        expect_rejection(fixture, input,
+                         build({{x1, x2}, {x1, x2}}, {{x3, x2}}),
+                         "extra program writes");
+        expect_rejection(fixture, input, build({{x3, x2}}, {{x1, x2}}),
+                         "incorrect copy origin");
+
+        // Even when both runs need x2, its saved copy cannot cross the
+        // original.
+        expect_rejection(fixture, input,
+                         build({{saved, x2}, {x1, saved}}, {{x3, saved}}),
+                         "copy reads an unnecessary or undefined input");
+    }
+
+    TEST(JitMaterializerRunner, RejectsHelperCopiesForWrongArm)
+    {
+        const Fixture expected = branch_fixture();
+        Json fixture = branch_input();
+        Json &term = fixture["blocks"][0]["terminator"];
+        std::swap(term["true"], term["false"]);
+        const Fixture actual = parse_fixture(fixture.dump());
+        CompilationSession session{test::compiler_thread()};
+        const FixtureInput input = build_input(session, actual);
+        const MaterializedCFG output = materialize_cfg(
+            session, *input.graph, input.schedule, actual.scratch);
+        // Both helpers still swap the same slots, but each uses the wrong
+        // class.
+        expect_rejection(expected, input, output,
+                         "copy reads an incompatible allocation type");
+    }
+
     TEST(JitMaterializerRunner, PreservesWrongArmRoutingForComparison)
     {
-        auto expected = branch_fixture();
-        auto &term = expected.blocks[0].terminator;
-        term.exit = term.edges[0].transfers;
-        term.edges[1].transfers.clear();
+        Json fixture = branch_input();
+        Json &term = fixture["blocks"][0]["terminator"];
+        term["exit"] = term["true"]["transfers"];
+        term["false"]["transfers"] = Json::array();
         // Exit and true cancel. Only false should have a helper.
-        auto actual = expected;
-        auto &edges = actual.blocks[0].terminator.edges;
-        std::swap(edges[0], edges[1]);
+        const Fixture expected = parse_fixture(fixture.dump());
+        std::swap(term["true"], term["false"]);
+        const Fixture actual = parse_fixture(fixture.dump());
         CompilationSession session{test::compiler_thread()};
         auto input = build_input(session, actual);
         auto output = materialize_cfg(session, *input.graph, input.schedule,
@@ -265,9 +356,7 @@ namespace cl::jit::differential
 
     TEST(JitMaterializerRunner, RejectsMissingChangedAndExtraArguments)
     {
-        Fixture fixture = branch_fixture();
-        for(auto &arm: fixture.blocks[0].terminator.edges)
-            arm.transfers.clear();
+        const Fixture fixture = direct_branch_fixture();
         CompilationSession session{test::compiler_thread()};
         FixtureInput input = build_input(session, fixture);
         const Block *source = input.graph->blocks()[0];
@@ -293,9 +382,7 @@ namespace cl::jit::differential
 
     TEST(JitMaterializerRunner, RejectsIncorrectOverlayParametersAndCondition)
     {
-        auto fixture = branch_fixture();
-        for(auto &arm: fixture.blocks[0].terminator.edges)
-            arm.transfers.clear();
+        const Fixture fixture = direct_branch_fixture();
         CompilationSession session{test::compiler_thread()};
         auto input = build_input(session, fixture);
         auto output = materialize_cfg(session, *input.graph, input.schedule,

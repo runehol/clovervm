@@ -2,7 +2,7 @@ import Lean.Data.Json
 
 def main : IO Unit := IO.FS.withTempDir fun temp => do
   let runner := (← IO.appPath).withFileName "materializer_lean"
-  let fixtures : System.FilePath := "../../tests/materializer_differential/fixtures"
+  let fixtures : System.FilePath := "fixtures"
   let file := temp / "input fixture.json"
   let run := fun args => IO.Process.output { cmd := runner.toString, args := args }
   let reject := fun args => do
@@ -15,7 +15,11 @@ def main : IO Unit := IO.FS.withTempDir fun temp => do
   for text in ["{", "{}", "null"] do
     IO.FS.writeFile file text
     reject #[file.toString]
-  IO.FS.writeBinFile file (← IO.FS.readBinFile (fixtures / "example.json"))
+  let input ← IO.FS.readFile (fixtures / "example.json")
+  let .ok fixture := Lean.Json.parse input | throw (IO.userError "invalid input fixture")
+  IO.FS.writeFile file (fixture.setObjVal! "version" (Lean.toJson 1)).compress
+  reject #[file.toString]
+  IO.FS.writeFile file input
   reject #[file.toString, file.toString]
   let output ← run #[file.toString]
   let .ok expected := Lean.Json.parse (← IO.FS.readFile (fixtures / "example.expected.json"))

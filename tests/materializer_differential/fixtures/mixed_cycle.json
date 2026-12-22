@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "scratch": {
+    "gpr":  { "saved": 16, "temporary": 17 },
+    "simd": { "saved": 30, "temporary": 31 }
+  },
+  "stack_slots": [
+    { "kind": "local_or_temporary", "offset": -7 },
+    { "kind": "spill_slot", "offset": -7 },
+    { "kind": "spill_slot", "offset": -8 }
+  ],
+  "blocks": [
+    {
+      "id": 5,
+      "entry": [
+        [["xstack1", "x1"], ["d0", "dstack0"]]
+      ],
+      "body": [{ "id": 1, "before": [] }],
+      "terminator": {
+        "kind": "unconditional_branch",
+        "id": 2,
+        "before": [],
+        "exit": [],
+        "target": 5,
+        "transfers": [
+          [["xstack1", "xstack2"], ["dstack2", "dstack0"]]
+        ]
+      }
+    }
+  ]
+}

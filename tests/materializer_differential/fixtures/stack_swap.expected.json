@@ -3,10 +3,10 @@
     {
       "id": 0,
       "body": [
-        ["load", "vsaved", "vstack0"],
-        ["load", "vtemporary", "vstack1"],
-        ["store", "vstack0", "vtemporary"],
-        ["store", "vstack1", "vsaved"]
+        ["load", "dsaved", "dstack0"],
+        ["load", "dtemporary", "dstack1"],
+        ["store", "dstack0", "dtemporary"],
+        ["store", "dstack1", "dsaved"]
       ],
       "terminator": {"kind": "terminal", "id": 0}
     }

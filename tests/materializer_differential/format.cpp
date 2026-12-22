@@ -1,12 +1,13 @@
 #include "format.h"
 
-#include <absl/container/flat_hash_set.h>
+#include "jit/transfer_storage.h"
+
+#include <algorithm>
 #include <nlohmann/json.hpp>
 
 #include <charconv>
 #include <cstddef>
 #include <initializer_list>
-#include <map>
 #include <set>
 #include <string>
 #include <system_error>
@@ -77,7 +78,7 @@ namespace cl::jit::differential
         std::vector<StackLocation> stack_slots(const Json &value)
         {
             std::vector<StackLocation> slots;
-            std::set<int32_t> offsets;
+            std::set<std::pair<StackLocationKind, int32_t>> bindings;
             for(const auto &slot: array(value))
             {
                 fields(slot, {"kind", "offset"});
@@ -88,16 +89,17 @@ namespace cl::jit::differential
                         : !std::in_range<int32_t>(offset.get<int64_t>())))
                     throw FormatError("stack offset outside int32");
                 const auto n = offset.get<int32_t>();
-                if(!offsets.insert(n).second)
-                    throw FormatError("duplicate stack offset");
-                slots.emplace_back(stack_kind(slot.at("kind")), n);
+                const StackLocationKind kind = stack_kind(slot.at("kind"));
+                if(!bindings.emplace(kind, n).second)
+                    throw FormatError("duplicate stack slot");
+                slots.emplace_back(kind, n);
             }
             return slots;
         }
 
         struct Endpoint
         {
-            RegisterClass cls;
+            AllocationType type;
             PhysicalLocation location;
         };
 
@@ -106,10 +108,13 @@ namespace cl::jit::differential
             if(!value.is_string())
                 throw FormatError("expected location string");
             std::string_view name = value.get_ref<const std::string &>();
-            if(name.empty() || (name.front() != 'x' && name.front() != 'v'))
+            if(name.starts_with('w') || name.starts_with('q'))
+                throw FormatError("unsupported Machine copy width");
+            if(!name.starts_with('x') && !name.starts_with('d'))
                 throw FormatError("invalid location class");
-            auto cls =
-                name.front() == 'x' ? RegisterClass::GPR : RegisterClass::SIMD;
+            const AllocationType type = name.front() == 'x'
+                                            ? AllocationType::GPR64
+                                            : AllocationType::SIMD64;
             name.remove_prefix(1);
             bool stack = name.starts_with("stack");
             if(stack)
@@ -124,31 +129,32 @@ namespace cl::jit::differential
             {
                 if(n >= fixture.slots.size())
                     throw FormatError("unknown stack slot");
-                return {cls, PhysicalLocation::stack(fixture.slots[n])};
+                return {type, PhysicalLocation::stack(fixture.slots[n])};
             }
-            auto r = reg(cls, n);
-            const auto &pair = cls == RegisterClass::GPR ? fixture.scratch.gpr
-                                                         : fixture.scratch.simd;
+            const PhysicalRegister r = reg(register_class(type), n);
+            const ScratchPair pair = scratch_for(fixture.scratch, type);
             if(r == pair.saved || r == pair.temporary)
                 throw FormatError("reserved scratch register");
-            return {cls, PhysicalLocation::reg(r)};
+            return {type, PhysicalLocation::reg(r)};
         }
 
         Phase phase(const Json &value, const Fixture &fixture)
         {
             Phase result;
-            absl::flat_hash_set<PhysicalLocation> destinations;
+            std::vector<Storage> destinations;
             for(const auto &assignment: array(value))
             {
                 if(!assignment.is_array() || assignment.size() != 2)
                     throw FormatError("expected [destination, source]");
-                auto dst = endpoint(assignment[0], fixture);
-                auto src = endpoint(assignment[1], fixture);
-                if(dst.cls != src.cls)
+                const Endpoint dst = endpoint(assignment[0], fixture);
+                const Endpoint src = endpoint(assignment[1], fixture);
+                if(dst.type != src.type)
                     throw FormatError("cross-class transfer");
-                if(!destinations.insert(dst.location).second)
+                const Storage key = storage(dst.type, dst.location);
+                if(std::ranges::find(destinations, key) != destinations.end())
                     throw FormatError("duplicate destination");
-                result.push_back({dst.cls, src.location, dst.location});
+                destinations.push_back(key);
+                result.push_back({dst.type, src.location, dst.location});
             }
             return result;
         }
@@ -226,31 +232,7 @@ namespace cl::jit::differential
             return result;
         }
 
-        void check_classes(const Sequence &first, const Sequence &second)
-        {
-            std::map<int32_t, RegisterClass> classes;
-            auto check = [&](PhysicalLocation loc, RegisterClass cls) {
-                if(!loc.is_stack())
-                    return;
-                auto [it, inserted] =
-                    classes.emplace(loc.stack().frame_offset(), cls);
-                if(!inserted && it->second != cls)
-                    throw FormatError("conflicting stack slot classes");
-            };
-            for(auto *part: {&first, &second})
-            {
-                for(const auto &p: *part)
-                {
-                    for(const auto &t: p)
-                    {
-                        check(t.source, t.register_class);
-                        check(t.destination, t.register_class);
-                    }
-                }
-            }
-        }
-
-        void validate(const Fixture &fixture)
+        void validate(Fixture &fixture)
         {
             if(fixture.blocks.empty())
                 throw FormatError("expected at least one block");
@@ -260,28 +242,28 @@ namespace cl::jit::differential
                 if(!blocks.insert(b.id).second)
                     throw FormatError("duplicate block ID");
 
-            for(const auto &b: fixture.blocks)
+            for(FixtureBlock &b: fixture.blocks)
             {
                 // Entry combines only with the first original, which can
                 // be the terminator. Exit combines separately with each arm.
                 const Sequence empty;
                 const Sequence *entry = &b.entry;
-                for(const auto &i: b.body)
+                for(FixtureInstruction &i: b.body)
                 {
                     if(!instructions.insert(i.id).second)
                         throw FormatError("duplicate instruction ID");
-                    check_classes(*entry, i.before);
+                    i.summary = summarize(*entry, i.before);
                     entry = &empty;
                 }
-                const auto &term = b.terminator;
+                FixtureTerminator &term = b.terminator;
                 if(!instructions.insert(term.id).second)
                     throw FormatError("duplicate instruction ID");
-                check_classes(*entry, term.before);
-                for(const auto &arm: term.edges)
+                term.summary = summarize(*entry, term.before);
+                for(FixtureEdge &arm: term.edges)
                 {
                     if(!blocks.contains(arm.target))
                         throw FormatError("unknown branch target");
-                    check_classes(term.exit, arm.transfers);
+                    arm.summary = summarize(term.exit, arm.transfers);
                 }
             }
         }
@@ -293,7 +275,7 @@ namespace cl::jit::differential
         {
             auto input = Json::parse(text);
             fields(input, {"version", "scratch", "stack_slots", "blocks"});
-            if(natural(input.at("version")) != 1)
+            if(natural(input.at("version")) != 2)
                 throw FormatError("unsupported version");
             const auto &scratch = input.at("scratch");
             fields(scratch, {"gpr", "simd"});

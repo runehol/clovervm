@@ -66,6 +66,7 @@ target_sources(test_clovervm PRIVATE
 	test_aarch64_transition.cpp
 	test_code_cache.cpp
 	test_jit_allocation_constraints.cpp
+	test_jit_allocation_type.cpp
 	test_jit_parallel_assignment_resolver.cpp
 	test_jit_storage.cpp
 	test_jit_tagged_value_facts.cpp
@@ -89,8 +90,9 @@ target_sources(test_clovervm PRIVATE
 	test_jit_ir_print.cpp
 	test_jit_register_allocator.cpp
 	test_jit_side_exit_lowering.cpp
-	test_jit_transfer_composition.cpp
-	test_jit_transfer_resolver.cpp
+	test_jit_materializer_composition.cpp
+	test_jit_materializer_resolver.cpp
+	test_jit_transfer_schedule.cpp
 	test_machine_address.cpp
 	test_machine_code_emitter.cpp
 	test_native_module_build.cpp

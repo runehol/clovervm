@@ -206,6 +206,11 @@ namespace cl::jit
                        const RegisterAllocationResult &allocation,
                        const AllocationFrameLayout &layout);
 
+    // Check the storage and type preconditions for one uninterrupted
+    // position, including the boundary between its two schedule points.
+    void verify_transfer_sequence(const TransferSequence &first,
+                                  const TransferSequence &second);
+
     // Check a publication against a verified native allocation and its original
     // CFG.
     void verify_published_allocation(const ControlFlowGraph &graph,

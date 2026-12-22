@@ -85,6 +85,28 @@ jobs:
         "$python" tests/gc_differential/campaign.py "${runners[@]}" \
           --algorithm evacuate --collection young --examples 20 --max-objects 12 --seed 132
 
+    - name: Build Lean JIT proofs and run materializer tests
+      if: matrix.build_type == 'Debug'
+      working-directory: proofs/jit
+      shell: bash
+      run: |
+        lake build
+        lake exe materializer_format_tests
+        lake exe materializer_runner_tests
+        lake exe materializer_cli_tests
+
+    - name: Run JIT materializer differential checks
+      if: matrix.build_type == 'Debug'
+      shell: bash
+      env:
+        MATERIALIZER_CPP: ${{ steps.strings.outputs.build-output-dir }}/tests/materializer_differential/materializer_cpp
+      run: |
+        python3 -m venv "$RUNNER_TEMP/materializer-venv"
+        python="$RUNNER_TEMP/materializer-venv/bin/python"
+        "$python" -m pip install -r tests/materializer_differential/requirements.txt
+        "$python" -m unittest discover -s tests/materializer_differential
+        "$python" tests/materializer_differential/campaign.py --examples 100 --seed 4200
+
     - name: Test
       working-directory: ${{ steps.strings.outputs.build-output-dir }}
       env:

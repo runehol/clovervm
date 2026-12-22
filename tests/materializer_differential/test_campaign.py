@@ -15,44 +15,51 @@ except ModuleNotFoundError as exc:
         raise unittest.SkipTest("install tests/materializer_differential/requirements.txt for campaigns")
     raise
 
-from campaign import coverage, main, run_campaign
+from campaign import _input_features, _mixed_scratch, coverage, main, run_campaign
 from compare import FIXTURES
 from strategies import Locations, valid_fixtures
 
 
 class CampaignTests(unittest.TestCase):
     def check_sequence(self, fixture, *parts):
-        classes = {}
+        def cell(location):
+            cls = location[0]
+            self.assertIn(cls, ("x", "d"))
+            if location[1:].startswith("stack"):
+                slot = int(location[6:])
+                self.assertIn(slot, range(len(fixture["stack_slots"])))
+                return fixture["stack_slots"][slot]["offset"]
+            pair = fixture["scratch"]["gpr" if cls == "x" else "simd"]
+            index = int(location[1:])
+            self.assertIn(index, range(64))
+            self.assertNotIn(index, pair.values())
+            return location
+
+        types = {}
         for phases in parts:
             self.assertLessEqual(len(phases), 3)
             for phase in phases:
                 self.assertLessEqual(len(phase), 6)
-                self.assertEqual(len(phase), len({dst for dst, _ in phase}))
+                writes = {}
                 for dst, src in phase:
                     self.assertEqual(dst[0], src[0])
-                    for location in (dst, src):
-                        cls = location[0]
-                        self.assertIn(cls, ("x", "v"))
-                        if location[1:].startswith("stack"):
-                            slot = int(location[6:])
-                            self.assertIn(slot, range(len(fixture["stack_slots"])))
-                            self.assertEqual(classes.setdefault(slot, cls), cls)
-                        else:
-                            pair = fixture["scratch"]["gpr" if cls == "x" else "simd"]
-                            index = int(location[1:])
-                            self.assertIn(index, range(64))
-                            self.assertNotIn(index, pair.values())
+                    self.assertEqual(types.setdefault(cell(src), src[0]), src[0])
+                    key = cell(dst)
+                    self.assertNotIn(key, writes)
+                    writes[key] = dst[0]
+                types.update(writes)
 
     @settings(max_examples=100, deadline=None)
     @given(fixture=valid_fixtures())
     def test_generation_invariants(self, fixture):
+        self.assertEqual(fixture["version"], 2)
         for pair in fixture["scratch"].values():
             self.assertEqual(len(set(pair.values())), 2)
             for register in pair.values():
                 self.assertIn(register, range(64))
         slots = fixture["stack_slots"]
         self.assertLessEqual(len(slots), 6)
-        self.assertEqual(len(slots), len({slot["offset"] for slot in slots}))
+        self.assertEqual(len(slots), len({(slot["kind"], slot["offset"]) for slot in slots}))
         blocks = fixture["blocks"]
         ids = {block["id"] for block in blocks}
         self.assertEqual(len(ids), len(blocks))
@@ -75,16 +82,16 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(len(instructions), len(set(instructions)))
 
     def test_arm_classes_fork_after_exit(self):
-        common = Locations({"x": [], "v": []}, 2)
-        common.bind(0, "x")
+        common = Locations({"x": [], "d": []}, {0: [0, 2], 1: [1]})
+        common.types[0] = "x"
         taken, other = common.fork(), common.fork()
-        self.assertEqual(taken.available("v"), [1])
-        taken.bind(1, "x")
-        self.assertEqual(other.available("v"), [1])
-        other.bind(1, "v")
-        self.assertEqual(taken.available("v"), [])
+        self.assertEqual(taken.available("d"), [1])
+        taken.types[1] = "x"
+        self.assertEqual(other.available("d"), [1])
+        other.types[1] = "d"
+        self.assertEqual(taken.available("d"), [])
         self.assertEqual(other.available("x"), [0])
-        self.assertEqual(common.available("v"), [1])
+        self.assertEqual(common.available("d"), [1])
 
     def test_seed_replay_and_empty_bounds(self):
         def collect():
@@ -123,6 +130,41 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(flags("mixed_classes"), {"helper", "stack_copy", "both_classes"})
         self.assertEqual(flags("stack_swap"), {"cycle_save", "stack_copy"})
         self.assertEqual(flags("first_appearance"), set())
+
+        self.assertEqual(flags("alias_reuse"), {"slot_alias", "slot_retyped", "stack_copy", "both_classes"})
+        self.assertEqual(flags("opposing_dependencies"), {
+            "stack_copy", "both_classes", "slot_retyped", "slot_alias", "opposing_dependencies",
+        })
+        self.assertEqual(flags("mixed_cycle"), {
+            "helper", "stack_copy", "cycle_save", "both_classes", "slot_retyped",
+            "slot_alias", "mixed_cycle", "mixed_scratch", "opposing_dependencies",
+        })
+        self.assertNotIn("slot_retyped", flags("slot_reuse"))
+
+    def test_dependencies_require_opposite_directions_in_one_phase(self):
+        slots = [{"offset": -1}, {"offset": -2}]
+        left = [["x0", "xstack0"], ["dstack0", "d1"]]
+        right = [["d0", "dstack1"], ["xstack1", "x1"]]
+        self.assertEqual(_input_features(slots, [left, right]), {"slot_retyped"})
+        self.assertEqual(_input_features(slots, [left + right]),
+                         {"slot_retyped", "opposing_dependencies"})
+
+    def test_cycle_excludes_incoming_path_and_includes_registers(self):
+        slots = [{"offset": -1}, {"offset": -2}]
+        tail = [["x0", "xstack0"]]
+        cycle = [["dstack0", "d1"], ["d1", "dstack1"], ["xstack1", "xstack0"]]
+        self.assertIn("mixed_cycle", _input_features(slots, [tail + cycle]))
+        separate = [["x0", "xstack0"], ["xstack0", "x0"],
+                    ["d0", "dstack1"], ["dstack1", "d0"]]
+        self.assertNotIn("mixed_cycle", _input_features(slots, [separate]))
+
+    def test_mixed_scratch_requires_a_live_save(self):
+        save = ["load", "dsaved", "dstack0"]
+        temp = ["load", "xtemporary", "xstack1"]
+        use = ["store", "dstack1", "dsaved"]
+        self.assertTrue(_mixed_scratch([save, temp, use]))
+        self.assertFalse(_mixed_scratch([save, use, temp]))
+        self.assertFalse(_mixed_scratch([save, ["original", 1], temp, use]))
 
     def test_campaign_failure_metadata(self):
         with tempfile.TemporaryDirectory() as directory:

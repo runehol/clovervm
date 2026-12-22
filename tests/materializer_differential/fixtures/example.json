@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "scratch": {
     "gpr":  { "saved": 16, "temporary": 17 },
     "simd": { "saved": 30, "temporary": 31 }
@@ -12,7 +12,7 @@
     {
       "id": 0,
       "entry": [
-        [["x0", "xstack0"], ["v0", "vstack1"]]
+        [["x0", "xstack0"], ["d0", "dstack1"]]
       ],
       "body": [
         { "id": 0, "before": [] },

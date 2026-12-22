@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "scratch": {
+    "gpr":  { "saved": 16, "temporary": 17 },
+    "simd": { "saved": 30, "temporary": 31 }
+  },
+  "stack_slots": [
+    { "kind": "spill_slot", "offset": -4 },
+    { "kind": "spill_slot", "offset": -2 }
+  ],
+  "blocks": [
+    {
+      "id": 0,
+      "entry": [
+        [["x1", "x2"], ["w2", "w1"]]
+      ],
+      "body": [
+        { "id": 0, "before": [] },
+        { "id": 1, "before": [[["d1", "d2"], ["q2", "q1"]]] }
+      ],
+      "terminator": {
+        "kind": "terminal",
+        "id": 2,
+        "before": [
+          [["qstack0", "qstack1"], ["qstack1", "qstack0"]]
+        ]
+      }
+    }
+  ]
+}

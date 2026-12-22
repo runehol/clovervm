@@ -1,20 +1,28 @@
-# Materializer Differential Format v1
+# Materializer Differential Format v2
 
 | Field | Value |
 |---|---|
-| Document type | Design |
-| Status | Proposed |
+| Document type | Architecture contract |
+| Status | Accepted |
 | Implementation | Implemented |
-| Scope | Allocated CFG fixtures and symbolic emission CFG results before layout |
+| Scope | Differential fixtures for JIT materialization before layout and fallthrough elimination |
 | Owning layers | Lean and C++ validate fixtures and serialize results. C++ checks projection invariants. Python compares the two results. |
-| Validated against | N/A |
-| Supersedes | N/A |
+| Validated against | `e6bd52e3`, 2026-12-22 |
+| Supersedes | [Version 1](#historical-version-1-results) |
 
-Both runners read the same **input** file and write the same **output**
-format. Input attaches parallel transfers to original instructions and
-edges. Output lists the actual sequential instructions and helper blocks.
-The comparator checks exact JSON structure, including array order. Object
-member order and whitespace have no significance.
+The [materializer](../../doc/jit-register-allocation-materialization.md)
+takes an allocated CFG with parallel transfers and produces a CFG with
+sequential copies and helper blocks. This test format describes just that
+boundary. Original instructions are opaque IDs. The comparison covers
+transfer lowering and CFG structure. Instruction semantics and allocation
+decisions are outside its scope.
+
+The [shared fixtures](../../tests/materializer_differential/fixtures/)
+use `x` and `d` for eight-byte accesses. The [Lean width fixture](fixtures/widths.json)
+also exercises `w` and `q`. The C++ runner and Python comparator support
+only the shared subset. Both runners reject version 1 input.
+
+## Running the materializers
 
 Follow the [GC runner convention](../gc/differential-format.md#run-configuration).
 On success, write one complete JSON result to stdout and exit zero. On
@@ -39,7 +47,14 @@ for the shared example and failure handling.
 Run the [comparator](../../tests/materializer_differential/compare.py) from
 the repository root with host CPython 3.10 or newer. It uses only the
 standard library. Build both runners first. The defaults use the paths above.
-Use `--cpp` and `--lean` to select other executables.
+Use `--cpp` and `--lean` to select other executables. Set `MATERIALIZER_CPP`
+to override the default C++ executable for the Python tests, comparator
+and campaign. An explicit `--cpp` takes precedence.
+
+[Clang Debug CI](../../.github/workflows/cmake-multi-platform.yml) sets
+`MATERIALIZER_CPP` to the runner in the workflow’s `build` directory.
+After the GC checks, it builds the JIT proofs, runs the Lean and Python
+suites and runs the 100-example campaign at seed 4200.
 
 ```sh
 python3 tests/materializer_differential/compare.py \
@@ -54,7 +69,13 @@ runs every directed fixture with its paired hand-written expectation and
 tests the comparator's failure handling. The [mutation tests](../../tests/materializer_differential/test_mutations.py)
 first confirm that both runners agree, then change only the captured C++
 result. Each change must pass output validation and produce a graph
-mismatch against the unchanged Lean result.
+mismatch against the unchanged Lean result. Mutations cover branch targets,
+helper routing and coverage, branch identity, copy order and placement,
+missing saves, scratch roles, slot indices, dropped SIMD copies, grouping
+by class and using the writer’s type for a cycle save. The
+[alias case](../../tests/materializer_differential/fixtures/alias_reuse.json)
+also checks that replacing a slot with another at the same offset changes
+the result even when it preserves the storage effect.
 
 Exit 0 means all requested comparisons matched. Exit 1 means valid symbolic
 graphs differed. Exit 2 indicates a runner, output format or invocation
@@ -87,16 +108,20 @@ done
 The [generator](../../tests/materializer_differential/strategies.py) chooses
 all block IDs before drawing targets, allowing loops, equal targets and
 unreachable blocks. Each class gets four program registers and two distinct
-scratch registers. Up to six slots have distinct signed frame offsets.
-Slot classes bind on first use within each uninterrupted sequence. An arm
-inherits the exit bindings and can independently assign any remaining slots.
+scratch registers. The slot table has at most six entries. The generator
+can deliberately give two different kinds the same offset. It chooses
+destinations by physical storage and operands by slot index. Incoming
+reads constrain the type at that offset until the phase commits its writes.
+Each arm inherits a private copy of the state after the common exit.
 
 The default limits are five blocks, four body instructions per block,
 three phases per transfer point and six assignments per phase. Adjust them
 with `--max-blocks`, `--max-body`, `--max-phases` and `--max-assignments`.
 Arbitrary sequences vary the phase count independently at each point.
 Targeted cases exercise cycles, blocked loads, fan-out and swaps cancelled
-across an exit and one arm.
+across an exit and one arm. Other cases change slot types, mix classes
+in a cycle, force opposing dependencies or rewrite a destination through
+an alias in a later phase.
 
 The [campaign](../../tests/materializer_differential/campaign.py) uses
 Hypothesis reuse and generation phases with shrinking disabled. The
@@ -105,18 +130,57 @@ database. For replay use the recorded versions, bounds, seed and generator
 revision, or pass the preserved input directly to the comparator. Failures
 add the campaign settings, comparison count and coverage so far to `run.json`.
 
-Coverage counts successful comparisons with each observed feature. Each
-fixture contributes at most once per column. Columns overlap. Cycle saves
-write a `saved` register, helpers are emitted blocks with symbolic arm IDs,
-stack copies are loads or stores, and both classes means the graph contains
-both GPR and SIMD copies. Cancellation counts only a single nonidentity swap
-at exit repeated on an arm without an emitted helper.
-
 ### Recorded campaign results
 
-CPython 3.15.2 and Hypothesis 6.170.15 ran the commands above with default
-bounds. All comparisons matched. The total excludes the smoke seed and
-counts comparison calls, which can include repeated inputs.
+**Version 2 results.** At `e6bd52e3`, after removal of the per-class
+resolver, the C++ joint verifier accepted every generated output and
+all 1,100 assembled graphs matched Lean exactly. All ten counters matched
+the earlier run at `6bbc7159` for each seed. Both runners also matched
+the hand-written results for all 13 directed fixtures, counted separately.
+
+The run used CPython 3.15.2, Hypothesis 6.170.15 and the default limits
+of five blocks, four body instructions per block, three phases per schedule
+field and six assignments per phase. Seed 4200 contributed 100 comparisons and
+each subsequent seed contributed 250.
+
+The [campaign](../../tests/materializer_differential/campaign.py) counts a
+feature at most once per successful comparison. Counts overlap and inputs
+can repeat. Input features describe the phases before composition. Output
+features describe the agreed graph, so a cancelled cycle can contribute
+to input coverage without emitting a save.
+
+| Counter | 4200 | 4201 | 4202 | 4203 | 4204 | Total |
+|---|---:|---:|---:|---:|---:|---:|
+| `slot_retyped` | 44 | 121 | 124 | 120 | 138 | 547 |
+| `slot_alias` | 16 | 34 | 37 | 55 | 55 | 197 |
+| `mixed_cycle` | 22 | 51 | 46 | 61 | 74 | 254 |
+| `opposing_dependencies` | 23 | 88 | 68 | 90 | 104 | 373 |
+| `mixed_scratch` | 22 | 39 | 37 | 48 | 36 | 182 |
+| `cycle_save` | 48 | 171 | 128 | 162 | 166 | 675 |
+| `helper` | 52 | 134 | 94 | 125 | 117 | 522 |
+| `stack_copy` | 55 | 146 | 152 | 134 | 144 | 631 |
+| `both_classes` | 58 | 185 | 165 | 156 | 165 | 729 |
+| `cancelled_swap` | 42 | 90 | 51 | 76 | 87 | 346 |
+
+| Counter | Evidence |
+|---|---|
+| `slot_retyped` | A write changes a known stack type, including one inferred from a read in that phase. |
+| `slot_alias` | One uninterrupted sequence uses distinct slot indices at the same offset. |
+| `mixed_cycle` | A dependency cycle within one input phase contains multiple allocation types. |
+| `opposing_dependencies` | A phase has cross-class read-before-write dependencies in each direction. A cycle is optional. |
+| `mixed_scratch` | A copy writes a different class’s temporary between saving and consuming a value in one output sequence. |
+| `cycle_save` | An emitted copy writes a saved register. |
+| `helper` | The output contains a helper block. |
+| `stack_copy` | The output contains a load or store. |
+| `both_classes` | The output contains GPR and SIMD copies. |
+| `cancelled_swap` | A single nonidentity exit swap repeats on an arm that has no helper. |
+
+#### Historical version 1 results
+
+Version 1 used `v` for SIMD, required distinct frame offsets and emitted
+GPR copies before SIMD copies. The previous generator used the same bounds
+and tool versions but fixed each slot’s class throughout a sequence.
+All comparisons matched. The total excludes the smoke run.
 
 | Seed | Comparisons | Cycle save | Helper | Stack copy | Cancelled swap | Both classes |
 |---|---:|---:|---:|---:|---:|---:|
@@ -134,7 +198,7 @@ The two phases before instruction 1 execute in order.
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "scratch": {
     "gpr":  { "saved": 16, "temporary": 17 },
     "simd": { "saved": 30, "temporary": 31 }
@@ -147,7 +211,7 @@ The two phases before instruction 1 execute in order.
     {
       "id": 0,
       "entry": [
-        [["x0", "xstack0"], ["v0", "vstack1"]]
+        [["x0", "xstack0"], ["d0", "dstack1"]]
       ],
       "body": [
         { "id": 0, "before": [] },
@@ -196,26 +260,40 @@ The two phases before instruction 1 execute in order.
 }
 ```
 
+### Integer spelling
+
+Write every integer field as plain decimal digits with no leading zeros
+except `0` itself. Only a negative stack offset takes a minus sign.
+Use `0` for zero and `2` for the version. Fractions, exponent notation and
+negative zero are outside the shared format. The JSON parsers can disagree
+on these spellings. For example, Lean accepts `-0` as an ID and `2e0` as the
+version, while C++ rejects them.
+
 ### Locations and configuration
 
-| Location | Meaning |
-|---|---|
-| `x3`, `v3` | GPR 3, SIMD register 3 |
-| `xstack0`, `vstack0` | Slot 0 accessed as GPR or SIMD |
-| `xsaved`, `xtemporary` | GPR scratch roles, output only |
-| `vsaved`, `vtemporary` | SIMD scratch roles, output only |
+| Allocation type | Register | Stack | Saved | Temporary | Runners |
+|---|---|---|---|---|---|
+| GPR64 | `x3` | `xstack0` | `xsaved` | `xtemporary` | Lean and C++ |
+| SIMD64 | `d3` | `dstack0` | `dsaved` | `dtemporary` | Lean and C++ |
+| GPR32 | `w3` | `wstack0` | `wsaved` | `wtemporary` | Lean only |
+| SIMD128 | `q3` | `qstack0` | `qsaved` | `qtemporary` | Lean only |
 
 Use lowercase names and unsigned decimal indices without leading zeros
 except `0`. Register numbers are in 0–63, following [PhysicalRegister](../../src/jit/physical_register.h).
-Each class reserves two distinct numbers. Neither may appear as a program
-register of that class. Program register numbers pass through unchanged.
+The `scratch` object requires `gpr` and `simd`, each with distinct `saved`
+and `temporary` numbers. A role is output-only. All widths of a class
+share the same register numbers and reservations. For example, `w3` and
+`x3` interfere, while `x3` and `d3` are independent. A fixture cannot
+name a reserved register as a program operand.
 
 Stack indices select entries in the zero-based `stack_slots` array.
-Each entry gives a [stack kind](../../src/jit/physical_location.h)
+Each entry pairs a [kind](../../src/jit/physical_location.h)
 (`incoming_parameter`, `local_or_temporary`, `outgoing_call_argument` or
-`spill_slot`) and a signed 32-bit frame offset. Require distinct offsets
-across the fixture so the C++ runner can reverse the mapping unambiguously.
-This restriction applies to fixtures only.
+`spill_slot`) with a signed 32-bit frame offset in eight-byte units.
+Require unique `(kind, offset)` pairs. Storage is the half-open byte range
+starting at `8 * offset` with the access width. Within one uninterrupted
+sequence all stack ranges must be identical or disjoint. Aliases share
+dependencies, but the output preserves each actual access’s slot index.
 
 ### Transfer sequences
 
@@ -228,20 +306,37 @@ Every `entry`, `before`, `exit` and `transfers` uses the same nesting.
 | `[[["x0", "x1"]], [["x2", "x0"]]]` | Two phases in execution order |
 | `[]` | Empty sequence when used at a transfer point |
 
-Both operands must have the same class, including for stack-to-stack
-copies. Within a phase all reads precede all writes. Destinations must be
-unique. Repeated sources, identity assignments and empty phases are legal.
-Preserve assignment order when partitioning by class.
+Each assignment uses the same allocation type for both operands, including
+stack-to-stack copies. A phase may mix types. Destinations must be unique
+by storage, even across aliases and register widths. Repeated sources,
+identity assignments and empty phases are legal.
 
-A slot has one class within each [uninterrupted sequence](../../doc/jit-register-allocation-materialization.md#uninterrupted-transfer-sequences).
-Check entry together with the first `before` (the terminator's for an
-empty body), each subsequent `before` separately, and exit together with
-each arm separately. Thus `xstack0` and `vstack0` can occur on opposite
-arms if the common exit does not use slot 0.
+Infer types over each [uninterrupted sequence](../../doc/jit-register-allocation-materialization.md#uninterrupted-transfer-sequences)
+independently. Join `entry` to the first `before`, including the terminator’s
+when the body is empty. Check each later `before` separately. Join `exit`
+to each arm’s `transfers` independently, even when targets coincide.
+
+1. Read every source from the incoming state. A first read of unknown
+   storage establishes its type. All reads must agree with the current
+   type, even if a later phase discards the result.
+2. Apply all destination types simultaneously. A write may change the
+   occupant’s type. A transfer cannot convert a value between types.
+
+In [mixed_cycle.json](../../tests/materializer_differential/fixtures/mixed_cycle.json),
+slots 0 and 1 alias. The entry phase lists `xstack1 ← x1` before
+`d0 ← dstack0`. The load must read the incoming SIMD value before the
+store replaces it. A later phase can then read the GPR value via either
+`xstack0` or `xstack1`.
+
+[Opposing dependencies](../../tests/materializer_differential/fixtures/opposing_dependencies.json)
+isolates the acyclic case. A SIMD load must precede a GPR store at offset
+−7, while a GPR load must precede a SIMD store at offset −8. Neither class
+can run first in its entirety. The [expected graph](../../tests/materializer_differential/fixtures/opposing_dependencies.expected.json)
+loads both values before either store and needs no cycle save.
 
 ### Blocks and terminators
 
-Require version 1 and a nonempty array of blocks in source order. The first
+Require integer `version` 2 and a nonempty array of blocks in source order. The first
 is the normal entry. Block IDs and instruction IDs are unsigned 64-bit
 integers in separate namespaces. The same bound applies to branch targets
 and the source block ID in helper IDs. Each ID is unique within its
@@ -259,8 +354,9 @@ Each block has `id`, `entry`, an ordered `body` of objects with `id` and
 | `unconditional_branch` | `exit`, `target`, `transfers` |
 | `conditional_branch` | `exit`, `true`, `false`. Each arm has `target` and `transfers`. |
 
-Both runners reject malformed inputs before lowering, including missing,
-unexpected or mistyped fields and violations of the constraints above.
+For inputs using [canonical integer spelling](#integer-spelling), both
+runners reject missing, unexpected or mistyped fields and violations of
+the structural constraints above before lowering.
 
 ## Output
 
@@ -274,7 +370,7 @@ The true arm now targets a helper. The false arm still goes directly to 1.
       "id": 0,
       "body": [
         ["load", "x0", "xstack0"],
-        ["load", "v0", "vstack1"],
+        ["load", "d0", "dstack1"],
         ["original", 0],
         ["mov", "x2", "x0"],
         ["mov", "x3", "x0"],
@@ -316,8 +412,18 @@ for block IDs and targets. An original has its input ID. A helper has
 `[source_id, arm]` with arm `"unconditional"`, `"true"` or `"false"`.
 Only arms with surviving copies have helpers.
 
-A block has `id`, a flat `body` and a `terminator`. At each position emit
-GPR copies then SIMD copies. Preserve the resulting instruction order.
+A block has `id`, a flat `body` and a `terminator`. Emit copies in one
+resolver order across allocation types. Composition keeps the first
+destination position and the last writer’s type and destination metadata.
+Trace each source backwards by type and storage, at most once per phase.
+Drop identities. Prefer ready register destinations, then stores from
+registers, then stack-to-stack copies. Break ties by first position.
+
+When all destinations are blocked, save the value read from the selected
+destination using the reader’s type and access. In the
+[mixed cycle result](../../tests/materializer_differential/fixtures/mixed_cycle.expected.json)
+the helper loads `dsaved` from `dstack0`, uses `xtemporary` to copy
+`xstack2` to `xstack1`, then stores `dsaved` to `dstack2`.
 
 | Body item | Operand types |
 |---|---|
@@ -326,7 +432,7 @@ GPR copies then SIMD copies. Preserve the resulting instruction order.
 | `["load", dst, src]` | Register, stack |
 | `["store", dst, src]` | Stack, register |
 
-Copy operands share a class. Register operands may use scratch names.
+Copy operands share an allocation type. Register operands may use scratch names.
 Original terminators retain their kind and fixture instruction ID.
 An unconditional branch has `target`, a conditional branch has `true`
 and `false` targets, and a terminal has no targets. Helper terminators
@@ -334,14 +440,16 @@ are unconditional branches to originals and omit `id`.
 
 ## Producing comparable results
 
-**Lean** supplies the input blocks as a lookup to
-[`transformCFG`](CloverJIT/Assembly.lean). Enumerate `lookupOriginal` and
-all three `lookupHelper` arms per source. Emit only present helpers.
+**Lean** [materializes and assembles](CloverJIT/MaterializerDifferential/Runner.lean)
+each input block once. It uses the [CFG projections](CloverJIT/Assembly.lean)
+`projectOriginal` and `projectHelper` to recover the original block and
+any helpers. Scratch roles stay symbolic.
 
 **C++** builds a real `MachineSSA` graph and records the correspondence
 between fixture IDs and allocated IDs. Use one tagged parameter per block,
 opaque constants for body instructions and the parameter for conditions,
-returns and outgoing arguments. Resolve slots from the fixture and call
+returns and outgoing arguments. Resolve slots from the fixture and pass the
+[typed schedule](../../tests/materializer_differential/runner.cpp) to
 [`materialize_cfg`](../../src/jit/cfg_materializer.h). Serialize the
 published `Machine` graph before layout.
 
@@ -349,9 +457,11 @@ The [C++ projection](../../tests/materializer_differential/projection.cpp)
 checks facts lost in serialization before accepting the result.
 
 - Match rebuilt originals by source order. Determine which arms need
-  helpers independently of observed targets. For each arm, trace each
-  written destination backwards through exit and arm phases, one lookup
-  per phase. Any changed origin requires a helper. Pair those arms in
+  helpers independently of observed targets. During validation, the
+  [forward pass](../../tests/materializer_differential/verification.cpp)
+  summarizes exit followed by each arm separately. Each phase reads all
+  origins before updating any. An arm needs a helper exactly when its
+  summary retains at least one changed origin. Pair those arms in
   assembly order with the remaining blocks. Require exact coverage and
   fresh, distinct block IDs. Translate **actual** targets through this map.
 - Check retained parameter IDs and preserved branch conditions. Compare
@@ -365,6 +475,14 @@ checks facts lost in serialization before accepting the result.
   class and number and stack bindings by kind and signed offset. Derive
   the stack class from the register operand. Reject unmapped locations.
   Never substitute expected operands or targets for observed ones.
+- Stream the same operands through a fresh
+  [joint verifier](../../tests/materializer_differential/verification.cpp)
+  for each run before an original instruction or terminator and for each
+  helper body. Check reads against the incoming values needed by changed
+  destinations. At the end of each run, including empty runs, check final
+  origins and the number of program writes. Scratch contents never carry
+  across runs. Verify each helper against its predicted arm so incorrect
+  routing remains visible in the serialized targets.
 
 **Python** validates the shared result shape and compares the two parsed
 results exactly. No ID renumbering, phase reconstruction or instruction
