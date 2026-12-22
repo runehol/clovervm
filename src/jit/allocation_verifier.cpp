@@ -3,12 +3,14 @@
 #include "bytecode/code_object.h"
 #include "jit/allocation_publication.h"
 #include "jit/compilation_storage.h"
+#include "jit/transfer_storage.h"
 #include "runtime/fatal.h"
 
 #include <absl/container/flat_hash_map.h>
-#include <absl/container/flat_hash_set.h>
+#include <absl/container/inlined_vector.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <unordered_set>
@@ -1056,20 +1058,12 @@ namespace cl::jit
             }
         }
 
-        void verify_transfer_phase(ParallelTransfer phase,
-                                   const AllocationConstraints &constraints)
+        void verify_transfer_registers(ParallelTransfer phase,
+                                       const AllocationConstraints &constraints)
         {
-            absl::flat_hash_set<PhysicalLocation> destinations;
             for(const Transfer &transfer: phase)
             {
                 const RegisterClass cls = register_class(transfer.type);
-                // PhysicalLocation equality compares stack offsets across
-                // kinds.
-                if(!destinations.insert(transfer.destination).second)
-                {
-                    fatal(
-                        "duplicate JIT transfer destination in parallel phase");
-                }
                 for(auto location: {transfer.source, transfer.destination})
                 {
                     if(location.is_stack())
@@ -1150,6 +1144,58 @@ namespace cl::jit
         }
     }  // namespace
 
+    void verify_transfer_sequence(const TransferSequence &first,
+                                  const TransferSequence &second)
+    {
+        struct Binding
+        {
+            Storage key;
+            AllocationType type;
+            size_t last_write = 0;
+        };
+
+        // Keep every accessed extent, even after its value is overwritten.
+        absl::InlinedVector<Binding, 4> bindings;
+        auto bind = [&](Storage key, AllocationType type) -> Binding & {
+            for(Binding &binding: bindings)
+            {
+                if(binding.key == key)
+                    return binding;
+                if(interferes(binding.key, key))
+                    fatal("overlapping JIT transfer extents");
+            }
+            return bindings.emplace_back(Binding{key, type});
+        };
+
+        size_t phase_id = 0;
+        for(const TransferSequence *part: {&first, &second})
+        {
+            for(ParallelTransfer phase: *part)
+            {
+                ++phase_id;
+                // The first read infers the incoming type. All other reads
+                // in this phase must still see the pre-write type.
+                for(const Transfer &transfer: phase)
+                {
+                    const Storage src = storage(transfer.type, transfer.source);
+                    if(bind(src, transfer.type).type != transfer.type)
+                        fatal("inconsistent JIT transfer read type");
+                }
+                for(const Transfer &transfer: phase)
+                {
+                    const Storage dst =
+                        storage(transfer.type, transfer.destination);
+                    Binding &binding = bind(dst, transfer.type);
+                    if(binding.last_write == phase_id)
+                        fatal("duplicate JIT transfer destination in parallel "
+                              "phase");
+                    binding.last_write = phase_id;
+                    binding.type = transfer.type;
+                }
+            }
+        }
+    }
+
     void verify_published_allocation(const ControlFlowGraph &graph,
                                      const PreparedAllocationProblem &problem,
                                      const RegisterAllocationResult &allocation,
@@ -1210,7 +1256,7 @@ namespace cl::jit
             }
             for(ParallelTransfer phase: actual)
             {
-                verify_transfer_phase(phase, constraints);
+                verify_transfer_registers(phase, constraints);
             }
         };
         for(const Block *block: graph.blocks())
@@ -1221,6 +1267,7 @@ namespace cl::jit
             {
                 auto before = schedule.before(id);
                 check(TransferPoint::before_instruction(id), before);
+                verify_transfer_sequence(entry, before);
                 verify_slot_classes(entry, before);
                 entry.clear();
             }
@@ -1232,6 +1279,7 @@ namespace cl::jit
                 {
                     auto moves = schedule.edge(edge);
                     check(TransferPoint::block_edge(edge), moves);
+                    verify_transfer_sequence(exit, moves);
                     verify_slot_classes(exit, moves);
                 }
             }

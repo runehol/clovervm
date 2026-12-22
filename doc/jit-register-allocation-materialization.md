@@ -2321,13 +2321,22 @@ instruction constraints. It checks the following invariants.
 - Check [live-through values](#storage-and-interference) against transfer
   writes using allocation liveness and physical interference. Checking
   only the published transfer endpoints cannot establish this property.
-- Replace `verify_slot_classes` with the allocator’s
-  [interference query](#storage-and-interference) on distinct program locations
-  and [forward type inference](#inferring-allocation-types) over all register
-  and stack accesses at each [scheduled position](#uninterrupted-transfer-sequences).
-  Infer once over the complete position, including all original phases
-  before composition. The materializer receives
-  neither an interference callback nor a type map.
+- [`verify_transfer_sequence`](../src/jit/allocation_verifier.cpp) checks
+  every original phase at one [scheduled position](#uninterrupted-transfer-sequences)
+  before composition. It keeps the current allocation type and last writing
+  phase for each storage identity. A first read of unknown storage establishes
+  its type. All reads must agree with the current types before writes replace
+  them. A second write to the same storage in one phase fails.
+- Every accessed identity stays in the table for the whole position, so
+  even discarded accesses participate in [interference checks](#storage-and-interference).
+  The allocator only needs to decide type consistency. Tracking origins and
+  minimum incoming requirements remains the [differential verifier's](#differential-tests-for-the-materializer)
+  responsibility. The materializer receives neither a type map nor an
+  interference callback.
+
+Production also runs `verify_slot_classes` until the per-class resolver
+is replaced. This temporary restriction excludes legal retyping across
+a transfer boundary.
 
 ## C++ projection
 

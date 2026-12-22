@@ -1,5 +1,7 @@
 #include "jit/transfer_storage.h"
 
+#include "jit/allocation_publication.h"
+
 #include <gtest/gtest.h>
 
 #include <array>
@@ -74,6 +76,75 @@ namespace cl::jit
         EXPECT_TRUE(interferes(q, next));
         EXPECT_TRUE(interferes(next, q));
         EXPECT_FALSE(interferes(q, storage(GPR32, spill(1))));
+    }
+
+    TEST(JitTransferSequence, MixedCycleReadsBeforeRetypingAliasedSlots)
+    {
+        const PhysicalLocation alias =
+            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -1});
+        const std::array swap{Transfer{GPR64, spill(-1), spill(-2)},
+                              Transfer{SIMD64, spill(-2), alias}};
+        const std::array undo{Transfer{SIMD64, spill(-1), spill(-2)},
+                              Transfer{GPR64, spill(-2), alias}};
+        verify_transfer_sequence({swap}, {undo});
+        verify_transfer_sequence({}, {swap, undo});
+        EXPECT_DEATH(verify_transfer_sequence({swap}, {swap}),
+                     "inconsistent JIT transfer read type");
+    }
+
+    TEST(JitTransferSequence, ConflictingFirstReadsIncludeIdentities)
+    {
+        const std::array reads{
+            Transfer{GPR64, spill(0), spill(0)},
+            Transfer{SIMD64, spill(0), PhysicalLocation::reg(d0)}};
+        EXPECT_DEATH(verify_transfer_sequence({}, {reads}),
+                     "inconsistent JIT transfer read type");
+    }
+
+    TEST(JitTransferSequence, RegisterWidthChangesOnlyOnWrite)
+    {
+        const PhysicalLocation a = PhysicalLocation::reg(x0);
+        const PhysicalLocation b = PhysicalLocation::reg(x1);
+        const std::array narrow{Transfer{GPR32, spill(0), a}};
+        const std::array widen{Transfer{GPR64, spill(1), a}};
+        const std::array read{Transfer{GPR64, a, b}};
+        const std::array discard{Transfer{GPR64, spill(2), b}};
+        verify_transfer_sequence({narrow}, {widen, read});
+        EXPECT_DEATH(verify_transfer_sequence({narrow}, {read, discard}),
+                     "inconsistent JIT transfer read type");
+    }
+
+    TEST(JitTransferSequence, DuplicateDestinationsUseStorageIdentity)
+    {
+        const PhysicalLocation alias =
+            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -1});
+        const std::array writes{
+            Transfer{GPR64, PhysicalLocation::reg(x0), spill(-1)},
+            Transfer{SIMD64, PhysicalLocation::reg(d0), alias}};
+        EXPECT_DEATH(verify_transfer_sequence({writes}, {}),
+                     "duplicate JIT transfer destination");
+        const PhysicalLocation reg = PhysicalLocation::reg(x0);
+        const std::array widths{Transfer{GPR32, spill(0), reg},
+                                Transfer{GPR64, spill(1), reg}};
+        EXPECT_DEATH(verify_transfer_sequence({}, {widths}),
+                     "duplicate JIT transfer destination");
+    }
+
+    TEST(JitTransferSequence, OverlapIncludesCancelledAndDiscardedAccesses)
+    {
+        const std::array swap{Transfer{SIMD128, spill(0), spill(2)},
+                              Transfer{SIMD128, spill(2), spill(0)}};
+        const std::array adjacent{
+            Transfer{GPR64, spill(4), PhysicalLocation::reg(x0)}};
+        verify_transfer_sequence({swap, swap}, {adjacent});
+        const std::array partial{
+            Transfer{SIMD128, PhysicalLocation::reg(d0), spill(1)}};
+        EXPECT_DEATH(verify_transfer_sequence({swap, swap}, {partial}),
+                     "overlapping JIT transfer extents");
+        const std::array narrow{
+            Transfer{GPR32, spill(0), PhysicalLocation::reg(x0)}};
+        EXPECT_DEATH(verify_transfer_sequence({narrow, adjacent}, {swap}),
+                     "overlapping JIT transfer extents");
     }
 
     TEST(JitAllocationType, FrameOffsetScalingWidensBeforeMultiplication)

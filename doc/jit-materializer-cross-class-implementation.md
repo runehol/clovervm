@@ -2,8 +2,8 @@
 
 [Design](jit-register-allocation-materialization.md) · [Design PR #323](https://github.com/runehol/clovervm/pull/323)
 
-**Status** — Typed publication and Machine width validation are complete.
-Allocator verification in 6.2 is next.
+**Status** — Transfer sequence verification is complete. Live-through
+interference in 6.2b is next.
 Each checkbox is a separately reviewable slice. Mark it complete after its
 checks pass. Revisit the next slice against the actual proofs and interfaces
 as they land.
@@ -482,13 +482,18 @@ eight-byte accesses and cannot observe unrelated live-through values.
   entry/before and exit/edge. All 130 focused C++ tests, 32 Python tests,
   the CLI check and `ninja -C build-debug all check` passed. All 100
   comparisons at seed 4200 matched with unchanged coverage.
-- [ ] **6.2 Allocator verification.** Implement complete-position inference
-  and interference checks alongside the existing restriction. Require
-  unique destinations by storage per phase. Reject distinct interfering
-  extents across all reads and writes of a position, even discarded ones.
-  Test invalid intermediate reads. Use allocation liveness separately to
-  protect live-through values from writes and keep reserved scratch out of
-  all program assignments, including values absent from the schedule.
+- [x] **6.2a Transfer sequence validity.** Track the current allocation
+  type at each storage identity over a complete position. Check all reads
+  before applying phase writes. Require unique destinations per phase and
+  reject distinct interfering extents across all accesses, including
+  discarded ones. Test mixed sequences independently and retain the legacy
+  slot-class restriction in production through 6.2.
+  All 135 focused C++ tests, 32 Python tests, the CLI check and
+  `ninja -C build-debug all check` passed.
+- [ ] **6.2b Live-through interference.** Use allocation liveness to
+  protect values that survive a position from interfering writes. Check
+  that reserved scratch registers stay out of all program assignments,
+  including values absent from the transfer schedule.
 - [ ] **6.3 Switch production.** Connect [CFG materialization](../src/jit/cfg_materializer.cpp)
   to the tested mixed resolver and retire the single-class slot restriction
   together. Keep the existing allocation policy and supported widths.

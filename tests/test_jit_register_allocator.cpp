@@ -1547,7 +1547,7 @@ namespace cl::jit
         // The terminator is the first instruction, so entry and before combine.
         EXPECT_DEATH(verify_transfers(*graph, {{entry, {gpr, x, local}},
                                                {before, {simd, spill, v}}}),
-                     "stack slot changes class");
+                     "inconsistent JIT transfer read type");
     }
 
     TEST(JitAllocationPublication,
@@ -1587,11 +1587,11 @@ namespace cl::jit
                          {{start, store}, {before, load}, {exit, store}});
         verify_transfers(*graph, {{exit, other}, {a, store}, {b, load}});
         EXPECT_DEATH(verify_transfers(*graph, {{start, store}, {first, load}}),
-                     "stack slot changes class");
+                     "inconsistent JIT transfer read type");
         EXPECT_DEATH(verify_transfers(*graph, {{exit, store}, {a, load}}),
-                     "stack slot changes class");
+                     "inconsistent JIT transfer read type");
         EXPECT_DEATH(verify_transfers(*graph, {{exit, store}, {b, load}}),
-                     "stack slot changes class");
+                     "inconsistent JIT transfer read type");
     }
 
     TEST(JitAllocationPublication, RejectsOrphanedAndChangedTransfers)
