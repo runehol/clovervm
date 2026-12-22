@@ -121,10 +121,15 @@ and [proof obligations](jit-register-allocation-materialization.md#proof-of-tran
   consistency of the normalized phase.
   Verified `CloverJIT.CompositionProofs` and all migrated modules.
   The slot that changes type twice exercises `Refines.consistent` in
-  `CloverJIT.CompositionExamples`. Optimality and the resolver remain pending.
-- [ ] **3.3 Optimality.** Prove `compose_optimal`, exact requirements
+  `CloverJIT.CompositionExamples`.
+- [x] **3.3 Optimality.** Prove `compose_optimal`, exact requirements
   for normalized transfers and `compose_requirements`. Distinguish a
   discarded input read from an origin needed by multiple destinations.
+  Verified all migrated modules. `NormalizedTransfer.optimal` gives both
+  `compose_optimal` and `NormalizedTransfer.requirements_eq` constructively.
+  `compose_requirements` uses classical choice through the noncomputable
+  `optimalRequirements` specification. Resolver and downstream modules
+  await migration.
 - [ ] **3.4 Pending assignments.** Implement pending sources, typed
   substitutions and cached readiness. Prove reader agreement, stable
   priority selection and correctness of readiness updates after redirection.

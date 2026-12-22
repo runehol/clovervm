@@ -99,4 +99,30 @@ private def aliasIdentity : ParallelTransfer aliasTarget :=
 example : (compose [aliasIdentity]).val.assignments = [] := rfl
 example : verified [aliasIdentity] = true := rfl
 
+-- The discarded read of x2 disappears. Two surviving destinations share x3.
+private def overwrittenThenShared : Sequence target :=
+  [⟨[gpr x1 x2], by decide⟩, ⟨[gpr x1 x3, gpr x4 x3], by decide⟩]
+
+private def shared := compose overwrittenThenShared
+
+example : shared.val.assignments = [gpr x1 x3, gpr x4 x3] := rfl
+example : verified overwrittenThenShared = true := rfl
+
+private def demands (s : Sequence target) :=
+  (inferTypes (ofSchedule s)).map fun r => (r (.program x2.storage), r (.program x3.storage))
+
+example : demands overwrittenThenShared = some (some .gpr64, some .gpr64) := rfl
+example : demands [shared.val] = some (none, some .gpr64) := rfl
+
+-- Reversing the two independent copies still requires exactly the same input.
+private def reversedCopies : Trace target :=
+  ofCopies scratch [.mov (.program ⟨4⟩) (.program ⟨3⟩) (ty := .gpr64),
+                    .mov (.program ⟨1⟩) (.program ⟨3⟩) (ty := .gpr64)]
+
+example : Refines reversedCopies (ofSchedule [shared.val]) :=
+  compose_optimal (s := overwrittenThenShared) ((verifyRefinement_correct _ _).mp rfl)
+
+example : inferTypes reversedCopies = inferTypes (ofSchedule [shared.val]) :=
+  shared.requirements_eq ((verifyRefinement_correct _ _).mp rfl)
+
 end CloverJIT.CompositionExamples
