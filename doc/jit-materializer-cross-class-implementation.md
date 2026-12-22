@@ -224,9 +224,13 @@ and cycles without partitioning the sequence by register class.
   against the original attachments. [Block examples](../proofs/jit/CloverJIT/BlockExamples.lean)
   cover cross-attachment conflicts, partial overlap and independent arms.
   The C++ projection retains repeated SSA arguments.
-- [ ] **4.4 Block refinement.** Lift sequence results through the block
+- [x] **4.4 Block refinement.** Lift sequence results through the block
   map. Derive description equality, instruction preservation and location
   containment. Test terminal-only blocks and equal targets with different moves.
+  Verified [block refinement](../proofs/jit/CloverJIT/BlockProofs.lean) using
+  `Option.Rel`, including transitivity and typing preservation. Instruction
+  and terminator preservation hold unconditionally. [Block examples](../proofs/jit/CloverJIT/BlockExamples.lean)
+  reject swapped arm transfers and a misplaced scratch load.
 - [ ] **4.5 Assembly.** Prove direct and helper routing and the
   [CFG lookup theorem](jit-register-allocation-materialization.md#cfg-theorem).
   Predict helpers from input map nonemptiness. Include a self-edge and

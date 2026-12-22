@@ -108,7 +108,7 @@ private def independent : AllocatedBlock target where
   beforeTerminator := [simdLoad]
   terminator := .conditionalBranch ⟨9⟩ [] ⟨⟨3⟩, [store]⟩ ⟨⟨3⟩, [simdLoad]⟩
 
-example : ValidSchedule interferes independent := by
+private theorem validIndependent : ValidSchedule interferes independent := by
   rw [validSchedule_iff]
   intro pos s present
   cases pos with
@@ -143,11 +143,47 @@ example : ¬ ValidSchedule interferes
 -- Slot 0 occurs elsewhere in the block, but never before the terminator.
 private def misplaced : Copies target := [.loadStack (ty := .gpr64) .saved ⟨0⟩]
 
-example : ¬ Refines (ofSchedule (schedule branch).beforeTerminator) (ofCopies scratch misplaced) := by
+example : ¬ Block.Refines (Block.map ofSchedule (schedule branch))
+    (Block.map (ofCopies scratch) { materialize branch with beforeTerminator := misplaced }) := by
   intro h
   have used : Mentions (ofCopies scratch misplaced) (.stack 0 8) :=
     ⟨_, .head _, _, .head _, Or.inl rfl⟩
-  have mentioned : Mentions (ofSchedule (T := target) []) (.stack 0 8) := h.locations _ used
+  have localOnly := Option.rel_some_some.mp (h.locations .beforeTerminator)
+  have mentioned : Mentions (ofSchedule (T := target) []) (.stack 0 8) := localOnly _ used
   simp [Mentions, MentionsStorage, ofSchedule] at mentioned
+
+private def terminalOnly : AllocatedBlock target :=
+  { lone with entry := [store], beforeTerminator := [] }
+
+private theorem validTerminal : ValidSchedule interferes terminalOnly := by
+  rw [validSchedule_iff]
+  intro pos s present
+  cases pos with
+  | body i => cases present
+  | beforeTerminator => cases present; exact validStore
+  | edge arm => cases arm <;> cases present
+
+example : PreservesTypingAtPositions (Block.map ofSchedule (schedule terminalOnly))
+    (Block.map (ofCopies scratch) (materialize terminalOnly)) :=
+  (materialize_sound scratch_safe interferes_refl terminalOnly validTerminal).types
+
+example : Block.map scheduledEffect (schedule independent) =
+    Block.map (copyEffect scratch) (materialize independent) :=
+  materialize_effects scratch_safe interferes_refl independent validIndependent
+
+-- Erasure cannot detect a swap between edges to the same target.
+private def swapped : MaterializedBlock target :=
+  { materialize independent with
+    terminator :=
+      .conditionalBranch ⟨9⟩ ⟨⟨3⟩, lowerSequence [simdLoad]⟩ ⟨⟨3⟩, lowerSequence [store]⟩ }
+
+example : Block.map (fun _ => ()) (schedule independent) = Block.map (fun _ => ()) swapped := rfl
+
+example : ¬ Block.Refines (Block.map ofSchedule (schedule independent))
+    (Block.map (ofCopies scratch) swapped) := by
+  intro h
+  have edge := Option.rel_some_some.mp (h.2 (.edge .trueEdge))
+  have eq := congrFun edge.1 (.stack 8 8)
+  exact absurd eq (by decide +kernel)
 
 end CloverJIT.BlockExamples

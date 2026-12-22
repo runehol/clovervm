@@ -1857,15 +1857,15 @@ position and [refinement](#sequence-refinement) of each present trace.
 ```lean
 def Block.Refines (a b : TransferBlock Trace) : Prop :=
   Block.map (fun _ => ()) a = Block.map (fun _ => ()) b ∧
-  ∀ pos, match a.atPosition pos, b.atPosition pos with
-    | none, none => True
-    | some t, some u => Refines t u
-    | _, _ => False
+  ∀ pos, Option.Rel CloverJIT.Refines (a.atPosition pos) (b.atPosition pos)
 
 theorem Block.Refines.trans {a b c : TransferBlock Trace} :
     Block.Refines a b → Block.Refines b c → Block.Refines a c
 ```
 
+Lean's `Option.Rel.none` covers two absent positions. `Option.Rel.some`
+requires a refinement proof for the two present traces, including empty
+traces. A missing arm cannot match a present arm with no transfers.
 Chain structural equalities and apply `Refines.trans` at corresponding
 positions. A later optimization of the copies can use `ofCopies` on
 each side and chain its proof directly with materialization.
