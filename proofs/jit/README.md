@@ -20,7 +20,9 @@ lake build CloverJIT.Audit
 
 The default target checks the model, examples, proofs and axiom audit
 with warnings treated as errors. The project uses only the bundled Lean libraries and builds
-independently of the VM.
+independently of the VM. The [Lean JIT proofs job](../../.github/workflows/cmake-multi-platform.yml)
+runs the default build and the three suites below. The C++ comparison
+and seeded campaigns run separately.
 
 ## Materializer differential runner
 

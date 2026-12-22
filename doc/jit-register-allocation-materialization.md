@@ -13,9 +13,9 @@
 The [AArch64 backend](../src/jit/aarch64_backend.cpp) and the C++
 [differential runner](../tests/materializer_differential/runner.cpp)
 use the same [mixed resolver](../src/jit/materializer_resolver.cpp).
-The [implementation plan](jit-materializer-cross-class-implementation.md)
-records how the mixed resolver replaced the per-class path
-shipped in [#317](https://github.com/runehol/clovervm/pull/317).
+The [verification record](#verification-record) covers the proof and
+production checks. The [completed plan](jit-materializer-cross-class-implementation.md)
+records the migration from the per-class implementation.
 
 ## Why resolve transfers across register classes?
 
@@ -1814,8 +1814,11 @@ and exit with each arm independently. A GPR exit store followed by a
 SIMD edge read of the same cell fails even though each list alone passes.
 No agreement is required across original instructions or between arms.
 
-The allocator proves type consistency from typed slices and correct
-transfer construction. Half-open live ranges `[a, P)` and `[P, b)` can
+The [publication verifier](#allocator-verification) checks type consistency
+on the actual scheduled transfers. Proving that these transfers implement
+the allocator’s live ranges remains separate work.
+
+Half-open live ranges `[a, P)` and `[P, b)` can
 share a whole cell. The read uses the incoming slice and the write uses
 the outgoing slice. Lifetime nonoverlap alone would also allow partial
 reuse of a larger cell. Check storage compatibility across the complete
@@ -2222,9 +2225,8 @@ FixedOperandCopy   { x1 ← stack[0] }
 Composed           { stack[0] ← x2, x1 ← x2 }
 ```
 
-Ordinary [composition](#composition) recovers the incoming source. This
-eliminates the legacy materializer's special search for a regular transfer
-feeding a fixed copy.
+Ordinary [composition](#composition) traces both destinations back to
+`x2`, so the fixed copy needs no reload.
 
 [Publication](../src/jit/allocation_publication.cpp) builds
 [`ResolvedTransferSchedule`](../src/jit/allocation_publication.h) eagerly.
@@ -2586,7 +2588,8 @@ instruction order and access metadata that the semantic checks omit.
 
 ### AArch64 differential notation
 
-Instantiate the generic Lean model for AArch64 in the differential runner.
+The [fixture target](../proofs/jit/CloverJIT/MaterializerDifferential/Target.lean)
+instantiates the generic Lean model for AArch64.
 The [version 2 format](../proofs/jit/materializer-differential-format.md#locations-and-configuration)
 gives each allocation type its own prefix.
 
@@ -2603,10 +2606,11 @@ bytes. `wstack0` and `xstack0` partially overlap and cannot appear in one
 uninterrupted sequence. Scratch names appear only in output. `wsaved` and
 `xsaved` access the same GPR scratch binding at different widths.
 
-Keep the flat output body. Preserve input order across classes, check
-destination uniqueness globally and validate complete scheduled sequences
-before lowering. Compare exact resolver order and every operand prefix,
-including the reader’s width on a cycle save. For example, the cycle
+A phase has one destination set across all types. The runners validate
+each complete scheduled sequence before lowering. The flat output body
+records execution order, which can differ from input order when a reader
+must run before a writer. Exact comparison checks this order and every
+operand prefix. For example, the Lean-only cycle
 `{x1 ← x2, w2 ← w1}` produces the following copies.
 
 ```json
@@ -2617,10 +2621,10 @@ including the reader’s width on a cycle save. For example, the cycle
 ]
 ```
 
-The shared differential cases cover GPR64 and SIMD64, the widths the
-backend supports today. Exercise GPR32 and SIMD128 in Lean until C++
-can preserve those widths through projection and emission. The generic
-proofs remain independent of the AArch64 names and supported types.
+The shared fixtures cover GPR64 and SIMD64. The [Lean width fixture](../proofs/jit/fixtures/widths.json)
+and [C++ resolver tests](../tests/test_jit_materializer_resolver.cpp)
+exercise other widths before Machine projection. The generic proofs
+remain independent of AArch64 names and supported types.
 
 ### Aliased stack slots in fixtures
 
@@ -2717,10 +2721,10 @@ the comparator can see it.
 The differential harness supplies a schedule. These tests cover the real
 producer and consumers on either side of that boundary.
 
-Keep the existing allocator's `SeparatesTouchingSimdAndGprSpills` and
-`SeparatesTouchingGprSpills` expectations. Exercise shared slots at
-touching boundaries with explicit materializer schedules. Test reuse
-through the replacement allocator when it starts producing those schedules.
+`SeparatesTouchingSimdAndGprSpills` and `SeparatesTouchingGprSpills`
+pin the current allocator’s spill policy. Explicit materializer schedules
+exercise shared slots at touching boundaries. A future allocator that
+reuses these slots needs end-to-end tests of the schedules it produces.
 
 | Boundary | Evidence |
 |---|---|

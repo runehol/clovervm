@@ -1236,10 +1236,11 @@ existing scheduled-transfer graph simple. Before assigning memory, the
 allocator gives the candidate one final ordinary register probe. If no register
 fits, it receives an abstract `SpillSlotId`. A deterministic first-fit pass
 reuses a slot only when the previous carrier ends strictly before the next
-one starts. Liveness remains half-open, but touching carriers reload and
-store at the same transfer point. Keeping their slots distinct lets the
-materializer lower register classes independently. The rule applies even
-when both carriers have the same class.
+one starts. This allocator keeps touching carriers in separate slots,
+even within one class. The [mixed resolver](jit-register-allocation-materialization.md#shared-frame-layout)
+permits whole-slot reuse at a boundary. In a parallel phase the reload
+reads the incoming value before the store replaces it. The allocator
+must still protect unrelated live values across the transfer.
 
 A temporary spill carrier may contain only source fragments with no ordinary
 register-required use and, optionally, one trusted-handler `FixedOperandCopy` when the
@@ -1466,13 +1467,15 @@ operand copies, omitting empty phases. All copies within a phase have parallel
 semantics. This lets a fixed copy read a newly spilled value while preserving
 argument-register permutations.
 
-A transfer contains only source and destination `BundleId`s. After bundle
-assignment, publication maps those endpoints to locations. Materialization
-composes the ordered phases, removes identities and resolves the result.
-The [resolver](../src/jit/materializer_resolver.cpp) emits sequential moves,
-loads and stores in one order across classes. These instructions carry
-explicit locations.
-No new SSA definition is needed for a copy. The [transition program emitter](../src/jit/transition_program_emitter.cpp)
+A [`BundleTransfer`](../src/jit/allocation_problem.h) connects two bundle
+IDs. [Publication](../src/jit/allocation_publication.cpp) resolves them
+to physical locations and adds the allocation type, including for
+stack-to-stack copies. The [resolver](../src/jit/materializer_resolver.cpp)
+composes the ordered phases, removes identities and emits one sequence of
+moves, loads and stores across register classes. Each copy names its
+locations explicitly and needs no SSA definition.
+
+The [transition program emitter](../src/jit/transition_program_emitter.cpp)
 uses its own ordering of saved-state assignments for recovery, which can
 also involve constants, boxing and other reification operations.
 

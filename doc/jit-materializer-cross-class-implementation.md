@@ -8,28 +8,23 @@ part of the allocator proof.
 
 ## Scope and sequencing
 
-Prove one mixed-type lowering algorithm in Lean, port it to C++, compare
-the assembled CFGs, then switch production. Keep the current allocator’s
-spill policy. Exercise touching lifetimes with explicit schedules so the
-work does not depend on the replacement allocator.
+This is the implementation history. For the current interfaces, see the
+[allocation contract](jit-register-allocation-materialization.md#c-allocation-contract)
+and [CFG projection](jit-register-allocation-materialization.md#c-projection).
 
-- **Lean migrates in place.** Update existing modules, proofs and examples
-  in dependency order within `CloverJIT`. Add modules for new responsibilities
-  such as inference. Replace superseded claims as their modules migrate.
-  Downstream modules may temporarily fail to build.
-- **C++ switched in 6.3.** Production and the differential runner use
-  the same mixed resolver. 6.5a removed the remaining per-class test path.
-- Start differential and production coverage with GPR64 and SIMD64.
-  Exercise GPR32 and SIMD128 in Lean. Defer wider backend support, partial
-  stack overlap, new frame addressing and changes to allocation policy.
-- From `proofs/jit`, build migrated modules and their examples by name,
-  starting with `lake build CloverJIT.Transfer`. Record which downstream
-  targets remain pending. Keep warnings fatal and retain the [default
-  targets](../proofs/jit/lakefile.toml). Restore the full build and runner
-  tests by the end of stage 4. Lean-only slices need no VM build.
-- For C++ slices format touched sources, run focused tests and finish with
-  `ninja -C build-debug all check`. Keep the full differential campaign
-  as a separate gate. Record results against the revision tested.
+- **Stages 1–4** migrated Lean in place and established the mixed resolver,
+  its proofs, the independent verifier and CFG assembly.
+- **Stage 5** ran the new C++ implementation alongside the per-class path
+  and compared the assembled graphs with Lean.
+- **Stage 6** switched production to the mixed resolver, removed the old
+  path and added standalone Lean CI. The [verification record](jit-register-allocation-materialization.md#verification-record)
+  gives the final results. Counts below describe each slice at the time
+  it landed.
+
+Production supports GPR64 and SIMD64. Wider Machine support, partial stack
+overlap, large-frame addressing and changes to spill policy remain outside
+this work. [Slice 6.2b](#stage-6--production-integration-and-retirement)
+records the live-through obligation for the allocator proof.
 
 ## Stage 1 — Lean storage and execution
 
@@ -525,8 +520,3 @@ eight-byte accesses and cannot observe unrelated live-through values.
   builds the project with the pinned toolchain, including the axiom audit,
   and runs the format, runner and CLI suites independently of the VM build.
   A clean local build and all three suites passed with Lean 4.35.0.
-
-**Done** — Production uses one resolver for the supported allocation types.
-The proof audit, exact differential results and integration tests refer to
-the same implementation. Future allocator policy and wider machine
-accesses remain independent work.
