@@ -392,9 +392,14 @@ and the v2 format unchanged.
   All 61 focused C++ tests, the CLI check, 26 Python tests and
   `ninja -C build-debug all check` passed. Independent backwards helper
   prediction remains until 5.6.
-- [ ] **5.5b Generation and coverage.** Generate type changes, mixed cycles,
-  opposing dependencies and aliases. Update generation invariants, coverage
-  statistics and comparator mutation tests.
+- [x] **5.5b Generation and coverage.** The [generator](../tests/materializer_differential/strategies.py)
+  tracks types by offset and applies writes after all phase reads. All 32
+  Python tests passed, including independent generation checks and mutations
+  of slot metadata, copy order and cycle save type. All 100 comparisons
+  matched at seed 4200 with default bounds (Python 3.15.2, Hypothesis 6.170.15).
+  Input coverage counted 44 fixtures with slot type changes, 22 with mixed
+  cycles, 23 with opposing dependencies and 16 with aliases. In 22 outputs
+  a temporary was used while a different class's save was live. Counts overlap.
 - [ ] **5.5c Differential contract and verification.** Update the
   [fixture contract](../proofs/jit/materializer-differential-format.md)
   for version 2. Run the Lean runner suites, Python harness and all directed

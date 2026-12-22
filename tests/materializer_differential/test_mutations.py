@@ -65,6 +65,18 @@ class MutationTests(unittest.TestCase):
         with self.mutate("blocked_register") as blocks:
             blocks[0]["body"][1][2] = "xstack1"
 
+    def test_substitute_same_offset_alias(self):
+        with self.mutate("alias_reuse") as blocks:
+            blocks[0]["body"][1][1] = "dstack0"
+
+    def test_regroup_mixed_cycle_by_class(self):
+        with self.mutate("mixed_cycle") as blocks:
+            blocks[1]["body"].sort(key=lambda copy: copy[1][0])
+
+    def test_save_with_writer_type(self):
+        with self.mutate("mixed_cycle") as blocks:
+            blocks[1]["body"][0] = ["load", "xsaved", "xstack0"]
+
     def test_move_store_across_original(self):
         with self.mutate("slot_reuse") as blocks:
             body = blocks[0]["body"]
