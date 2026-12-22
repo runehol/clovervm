@@ -1,42 +1,46 @@
-import CloverJIT.Resolver
+import CloverJIT.ResolverStep
 
 namespace CloverJIT
 
-variable {cls : RegisterClass} {ps : List (PendingAssignment cls)}
+variable {T : Target} {scratch : Scratch T} {ps : List (PendingAssignment T)}
 
-namespace Resolver
+theorem PendingAssignment.readySubstitution_fits (scratch : Scratch T) (a : PendingAssignment T) :
+    ∀ r ∈ a.readySubstitution, r.Fits scratch a := by
+  unfold readySubstitution
+  split
+  next dst slot hd hs =>
+    simp only [Option.mem_def, Option.some.injEq, forall_eq', Substitution.Fits, hd, hs]
+    exact ⟨rfl, rfl⟩
+  · simp
 
-variable {a : PendingAssignment cls} {rest : List (PendingAssignment cls)}
+/-- Valid steps have only two cases. The missing-reader fallback is unreachable. -/
+theorem ValidPending.step_cases (valid : ValidPending scratch ps) (h : ps ≠ []) :
+    let a := ps.get (select ps h)
+    let rest := ps.eraseIdx (select ps h).val
+    (a.ready = true ∧ step ps h = emitReady a rest) ∨
+      ((∀ b ∈ ps, b.ready = false) ∧ ∃ src,
+        findReader rest a.dst.storage = some src ∧ step ps h = breakCycle a rest src) := by
+  dsimp only
+  cases ready : (ps.get (select ps h)).ready with
+  | true => exact .inl ⟨rfl, by simp only [step, ready, ↓reduceIte]⟩
+  | false =>
+    obtain ⟨src, found⟩ := valid.selected_reader h ready
+    refine .inr ⟨select_blocked h ready, src, found, ?_⟩
+    simp only [step, ready, Bool.false_eq_true, ↓reduceIte, found]
 
-theorem remaining_valid (v : ValidPending (a :: rest)) : ValidPending (remaining a rest) := by
-  constructor
-  · rw [remaining_dsts]
-    exact (List.nodup_cons.mp v.unique).2
-  · rw [remaining_eq]
-    simp only [List.forall_mem_map]
-    intro b hb
-    rcases redirected_cases a b.src with eq | ⟨_, eq⟩ | ⟨_, eq⟩
-    · rw [eq]; exact v.noIdentity b (List.mem_cons_of_mem _ hb)
-    · rw [eq]; exact surviving_dst v hb
-    · rw [eq]; exact (embed_ne_scratch _ _).symm
-  · rw [remaining_eq]
-    simp only [List.forall_mem_map]
-    intro b hb
-    exact redirected_noTemporary a (v.noTemporary b (List.mem_cons_of_mem _ hb))
-  · rw [remaining_eq]
-    simp only [List.forall_mem_map, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq,
-      Bool.not_eq_true', List.any_eq_false, survivors_eq]
-    intro b hb
-    rw [v.readiness b (List.mem_cons_of_mem _ hb)]
-    by_cases same : a.src = b.dst.embed
-    · simp [same]
-    · rw [readers_unchanged v hb same]
-      simp [Ne.symm same]
-
-end Resolver
-
-theorem step_preserves_valid (h : ps ≠ []) (valid : ValidPending ps) :
-    ValidPending (step ps h).remaining :=
-  Resolver.remaining_valid (valid.perm (selected_perm ps (select ps h)))
+theorem step_structure (h : ps ≠ []) (valid : ValidPending scratch ps) :
+    let qs := (step ps h).remaining
+    (∀ b ∈ qs, b.src.storage scratch ≠ .program b.dst.storage) ∧
+    (∀ b ∈ qs, b.ready = true ↔ ∀ c ∈ qs, c.src.storage scratch ≠ .program b.dst.storage) := by
+  have v := valid.perm (selected_perm ps (select ps h))
+  dsimp only
+  rcases valid.step_cases h with ⟨_, ready⟩ | ⟨_, src, found, cycle⟩
+  · rw [ready]
+    have fits := (ps.get (select ps h)).readySubstitution_fits scratch
+    exact ⟨remaining_noIdentity v fits, remaining_readiness v fits⟩
+  · rw [cycle]
+    have fits : ∀ r ∈ some src.substitution, r.Fits scratch (ps.get (select ps h)) := by
+      simpa using (CycleSource.fits (scratch := scratch) found)
+    exact ⟨remaining_noIdentity v fits, remaining_readiness v fits⟩
 
 end CloverJIT

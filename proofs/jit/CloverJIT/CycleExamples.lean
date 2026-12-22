@@ -1,4 +1,4 @@
-import CloverJIT.Cycle
+import CloverJIT.ResolverStep
 import CloverJIT.TransferExamples
 import CloverJIT.Verification
 
@@ -9,13 +9,13 @@ open TransferExamples
 -- Exercise a two-way cycle through reader lookup, the save, the first
 -- write and the final write from the redirected source.
 private def swapCopies (p : ParallelTransfer target) : Option (Copies target) := do
-  let [a, b] := initializePending (compose [p]) | none
-  guard (!a.ready && !b.ready)
-  let src ← findReader [b] a.dst.storage
-  let result := breakCycle a [b] src
-  let [last] := result.remaining | none
-  guard last.ready
-  return result.copies ++ last.emit
+  let ps := initializePending (compose [p])
+  if h : ps = [] then none
+  else
+    let result := step ps h
+    let [last] := result.remaining | none
+    guard last.ready
+    return result.copies ++ last.emit
 
 private def widths : ParallelTransfer target :=
   ⟨[⟨.gpr64, .reg ⟨1⟩, .reg ⟨2⟩⟩,

@@ -201,4 +201,26 @@ theorem remaining_readiness (v : ValidPending scratch (a :: rest))
       fun eq => (List.nodup_cons.mp v.unique).1 (List.mem_map.mpr ⟨b, hb, eq.symm⟩)
     simp [same, readers_unchanged fits _ ne same]
 
+theorem remaining_noIdentity (v : ValidPending scratch (a :: rest))
+    (fits : ∀ r ∈ sub, r.Fits scratch a) :
+    ∀ b ∈ remaining a rest sub, b.src.storage scratch ≠ .program b.dst.storage := by
+  rw [remaining_eq scratch]
+  simp only [List.forall_mem_map, redirected_dst]
+  intro b hb
+  have old := v.noIdentity b (List.mem_cons_of_mem _ hb)
+  have ne : a.dst.storage ≠ b.dst.storage :=
+    fun eq => (List.nodup_cons.mp v.unique).1 (List.mem_map.mpr ⟨b, hb, eq.symm⟩)
+  cases sub with
+  | none => exact old
+  | some r =>
+    rw [redirected, PendingAssignment.redirect_src]
+    split
+    · have fit := fits r rfl
+      cases r with
+      | save => simp [Substitution.replacement, PendingSource.storage]
+      | reuseLoad slot dst =>
+        simp only [Substitution.Fits] at fit
+        exact fun eq => ne (fit.2.symm.trans (AnyStorage.program.inj eq))
+    · exact old
+
 end CloverJIT

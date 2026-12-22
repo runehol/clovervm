@@ -21,6 +21,8 @@ import CloverJIT.Substitution
 import CloverJIT.SubstitutionExamples
 import CloverJIT.Cycle
 import CloverJIT.CycleExamples
+import CloverJIT.ResolverStep
+import CloverJIT.ResolverStepExamples
 import CloverJIT.Resolver
 import CloverJIT.ResolverInvariants
 import CloverJIT.ResolverProofs

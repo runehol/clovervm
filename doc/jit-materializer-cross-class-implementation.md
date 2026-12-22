@@ -149,11 +149,23 @@ and [proof obligations](jit-register-allocation-materialization.md#proof-of-tran
   Verified [Cycle](../proofs/jit/CloverJIT/Cycle.lean) and
   [CycleExamples](../proofs/jit/CloverJIT/CycleExamples.lean).
   Both swaps pass exact copy and refinement checks. The verifier rejects
-  the stack swap when the temporary aliases the save. General step
-  refinement and downstream modules await migration.
-- [ ] **3.6 Resolver step.** Prove each choice preserves pending invariants
-  and refines the pending phase into copies plus the remaining phase.
-  Cover load reuse, fan-out and the single substitution on a cycle break.
+  the stack swap when the temporary aliases the save.
+- [x] **3.6a Executable step and pending semantics.** Project pending
+  assignments with `ofPending`. Implement ready writes and cycle breaks.
+  Use `emitReady` on a missing reader to keep the step total and prove
+  this branch unreachable for valid inputs. Prove length, destination
+  order, uniqueness, absence of identities and exact readiness.
+  Verified [ResolverStep](../proofs/jit/CloverJIT/ResolverStep.lean),
+  [ResolverInvariants](../proofs/jit/CloverJIT/ResolverInvariants.lean)
+  and [ResolverStepExamples](../proofs/jit/CloverJIT/ResolverStepExamples.lean).
+  The cycle examples now use `step`. Copy semantics, step refinement and
+  recursive resolution await migration.
+- [ ] **3.6b Copy semantics and surviving reads.** Prove the selected
+  assignment receives its value and each surviving reader retains its
+  origin. Cover load reuse, fan-out, cycle saves and stack temporaries.
+- [ ] **3.6c Step refinement.** Prove read legality for every admissible
+  typing. Combine it with effect equality to prove `step_refines` and
+  full preservation of `ValidPending`.
 - [ ] **3.7 Total resolution.** Recurse on pending length. Prove
   `resolve_refines` using `Refines.continue` and count program writes
   separately from scratch operations.
