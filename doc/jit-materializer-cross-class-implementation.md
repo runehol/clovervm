@@ -225,8 +225,31 @@ and cycles without partitioning the sequence by register class.
   [runner test executables](../proofs/jit/README.md#materializer-differential-runner).
 
 **Exit** — The full Lean project builds again, including the proof audit
-and runner. Cross-language comparisons resume in 5.5 when C++ and Python
-understand the revised fixtures.
+and runner. Complete the review below before starting Stage 5.
+
+## Review gate before Stage 5
+
+Review the complete Lean implementation after 4.7. Record findings and
+agree on any restructuring before porting the algorithm to C++.
+
+- [ ] **Correctness.** Challenge theorem statements, assumptions and
+  coverage. Trace mixed-type cycles, scratch lifetimes and helper routing
+  from input through the claims proved about the output.
+- [ ] **Plan adherence.** Compare the implementation with the design and
+  completed slices. Reconcile deviations and identify obligations left
+  to the allocator, adapters and emitter.
+- [ ] **Simplification.** Look for redundant definitions, duplicated
+  proofs and opportunities to reuse more general lemmas.
+- [ ] **Structure.** Review module ownership, imports, names and proof
+  organization. Revisit the placement of ordinary copy emission and
+  `StepResult` in `Cycle`. Check that executable verification remains
+  independent of composition and resolution.
+- [ ] **C++ readiness.** Check deterministic ordering, data structures,
+  traversal costs and fixture coverage against the intended C++ port.
+- [ ] **Close the review.** Resolve blockers, record deferred work and
+  rerun the full Lean build, audit and runner tests after any changes.
+  Cross-language comparisons resume in 5.5 once C++ and Python understand
+  the revised fixtures.
 
 ## Stage 5 — C++ core and differential comparison
 
