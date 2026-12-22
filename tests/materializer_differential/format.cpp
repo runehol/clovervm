@@ -232,48 +232,7 @@ namespace cl::jit::differential
             return result;
         }
 
-        void check_types(const Sequence &first, const Sequence &second)
-        {
-            // All supported stack accesses are eight bytes at slot boundaries.
-            // Aliases have equal storage and distinct extents are disjoint.
-            struct Binding
-            {
-                Storage key;
-                AllocationType type;
-            };
-            std::vector<Binding> types;
-            for(const Sequence *part: {&first, &second})
-            {
-                for(const Phase &phase: *part)
-                {
-                    // Infer an incoming type on first read. A write can change
-                    // that type only after every read of the phase has agreed.
-                    for(const materializer::Transfer &transfer: phase)
-                    {
-                        const Storage key =
-                            storage(transfer.type, transfer.source);
-                        auto it = std::ranges::find(types, key, &Binding::key);
-                        if(it == types.end())
-                            types.push_back({key, transfer.type});
-                        else if(it->type != transfer.type)
-                            throw FormatError(
-                                "inconsistent allocation types in sequence");
-                    }
-                    for(const materializer::Transfer &transfer: phase)
-                    {
-                        const Storage key =
-                            storage(transfer.type, transfer.destination);
-                        auto it = std::ranges::find(types, key, &Binding::key);
-                        if(it == types.end())
-                            types.push_back({key, transfer.type});
-                        else
-                            it->type = transfer.type;
-                    }
-                }
-            }
-        }
-
-        void validate(const Fixture &fixture)
+        void validate(Fixture &fixture)
         {
             if(fixture.blocks.empty())
                 throw FormatError("expected at least one block");
@@ -283,28 +242,28 @@ namespace cl::jit::differential
                 if(!blocks.insert(b.id).second)
                     throw FormatError("duplicate block ID");
 
-            for(const auto &b: fixture.blocks)
+            for(FixtureBlock &b: fixture.blocks)
             {
                 // Entry combines only with the first original, which can
                 // be the terminator. Exit combines separately with each arm.
                 const Sequence empty;
                 const Sequence *entry = &b.entry;
-                for(const auto &i: b.body)
+                for(FixtureInstruction &i: b.body)
                 {
                     if(!instructions.insert(i.id).second)
                         throw FormatError("duplicate instruction ID");
-                    check_types(*entry, i.before);
+                    i.summary = summarize(*entry, i.before);
                     entry = &empty;
                 }
-                const auto &term = b.terminator;
+                FixtureTerminator &term = b.terminator;
                 if(!instructions.insert(term.id).second)
                     throw FormatError("duplicate instruction ID");
-                check_types(*entry, term.before);
-                for(const auto &arm: term.edges)
+                term.summary = summarize(*entry, term.before);
+                for(FixtureEdge &arm: term.edges)
                 {
                     if(!blocks.contains(arm.target))
                         throw FormatError("unknown branch target");
-                    check_types(term.exit, arm.transfers);
+                    arm.summary = summarize(term.exit, arm.transfers);
                 }
             }
         }

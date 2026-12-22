@@ -177,9 +177,9 @@ namespace cl::jit::differential
     {
         using Json = nlohmann::json;
 
-        Fixture branch_fixture()
+        Json branch_input()
         {
-            return parse_fixture(R"({
+            return Json::parse(R"({
               "version":2,
               "scratch":{"gpr":{"saved":16,"temporary":17},"simd":{"saved":30,"temporary":31}},
               "stack_slots":[{"kind":"spill_slot","offset":-3},{"kind":"local_or_temporary","offset":-9}],
@@ -188,6 +188,20 @@ namespace cl::jit::differential
                   "true":{"target":9,"transfers":[[["xstack0","xstack1"],["xstack1","xstack0"]]]},
                   "false":{"target":9,"transfers":[[["dstack0","dstack1"],["dstack1","dstack0"]]]}}}]
             })");
+        }
+
+        Fixture branch_fixture()
+        {
+            return parse_fixture(branch_input().dump());
+        }
+
+        Fixture direct_branch_fixture()
+        {
+            Json fixture = branch_input();
+            Json &term = fixture["blocks"][0]["terminator"];
+            term["true"]["transfers"] = Json::array();
+            term["false"]["transfers"] = Json::array();
+            return parse_fixture(fixture.dump());
         }
 
         void expect_rejection(const Fixture &fixture, const FixtureInput &input,
@@ -241,14 +255,14 @@ namespace cl::jit::differential
 
     TEST(JitMaterializerRunner, PreservesWrongArmRoutingForComparison)
     {
-        auto expected = branch_fixture();
-        auto &term = expected.blocks[0].terminator;
-        term.exit = term.edges[0].transfers;
-        term.edges[1].transfers.clear();
+        Json fixture = branch_input();
+        Json &term = fixture["blocks"][0]["terminator"];
+        term["exit"] = term["true"]["transfers"];
+        term["false"]["transfers"] = Json::array();
         // Exit and true cancel. Only false should have a helper.
-        auto actual = expected;
-        auto &edges = actual.blocks[0].terminator.edges;
-        std::swap(edges[0], edges[1]);
+        const Fixture expected = parse_fixture(fixture.dump());
+        std::swap(term["true"], term["false"]);
+        const Fixture actual = parse_fixture(fixture.dump());
         CompilationSession session{test::compiler_thread()};
         auto input = build_input(session, actual);
         auto output = materialize_cfg(session, *input.graph, input.schedule,
@@ -265,9 +279,7 @@ namespace cl::jit::differential
 
     TEST(JitMaterializerRunner, RejectsMissingChangedAndExtraArguments)
     {
-        Fixture fixture = branch_fixture();
-        for(auto &arm: fixture.blocks[0].terminator.edges)
-            arm.transfers.clear();
+        const Fixture fixture = direct_branch_fixture();
         CompilationSession session{test::compiler_thread()};
         FixtureInput input = build_input(session, fixture);
         const Block *source = input.graph->blocks()[0];
@@ -293,9 +305,7 @@ namespace cl::jit::differential
 
     TEST(JitMaterializerRunner, RejectsIncorrectOverlayParametersAndCondition)
     {
-        auto fixture = branch_fixture();
-        for(auto &arm: fixture.blocks[0].terminator.edges)
-            arm.transfers.clear();
+        const Fixture fixture = direct_branch_fixture();
         CompilationSession session{test::compiler_thread()};
         auto input = build_input(session, fixture);
         auto output = materialize_cfg(session, *input.graph, input.schedule,

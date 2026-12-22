@@ -2,7 +2,8 @@
 
 [Design](jit-register-allocation-materialization.md) · [Design PR #323](https://github.com/runehol/clovervm/pull/323)
 
-**Status** — The version 2 migration is complete. Independent C++ checks are next.
+**Status** — The C++ runner validates inputs and predicts helpers from forward
+summaries. Independent verification of emitted copies is next.
 Each checkbox is a separately reviewable slice. Mark it complete after its
 checks pass. Revisit the next slice against the actual proofs and interfaces
 as they land.
@@ -390,8 +391,7 @@ and the v2 format unchanged.
   at each complete position. The runners and Python harness matched all
   12 shared fixtures, including exact copy order and alias indices.
   All 61 focused C++ tests, the CLI check, 26 Python tests and
-  `ninja -C build-debug all check` passed. Independent backwards helper
-  prediction remains until 5.6.
+  `ninja -C build-debug all check` passed.
 - [x] **5.5b Generation and coverage.** The [generator](../tests/materializer_differential/strategies.py)
   tracks types by offset and applies writes after all phase reads. All 32
   Python tests passed, including independent generation checks and mutations
@@ -405,10 +405,20 @@ and the v2 format unchanged.
   build, audit and three runner suites passed, as did the C++ CLI check,
   12 focused C++ tests and 32 Python tests. All 12 directed comparisons
   matched. Both runners reproduced the embedded example exactly.
-- [ ] **5.6 Independent C++ checks.** Implement forward summaries and
-  joint checks in [projection](../tests/materializer_differential/projection.cpp).
-  Predict helpers before matching actual blocks. Test bad copies and bad
-  routing separately from [comparator mutations](jit-register-allocation-materialization.md#negative-tests-for-the-differential-comparator).
+- [x] **5.6a Forward summaries and helper prediction.** In test-only
+  [verification.cpp](../tests/materializer_differential/verification.cpp),
+  infer incoming type requirements and sparse origins once per complete
+  position. Reject inconsistent reads and predict helpers from changed
+  origins independently of production composition and observed targets.
+  All 65 focused C++ tests, the CLI check, 32 Python tests and
+  `ninja -C build-debug all check` passed.
+- [ ] **5.6b Joint verification.** Check sequential copies against a position's
+  summary. Check reads against the minimum incoming typing, compare final
+  program origins and count program writes. Test malformed copies directly.
+- [ ] **5.6c Projection integration.** Verify each position in the
+  [projection](../tests/materializer_differential/projection.cpp), resetting
+  execution state between positions. Test corrupt copies and routing separately
+  from [comparator mutations](jit-register-allocation-materialization.md#negative-tests-for-the-differential-comparator).
 - [ ] **5.7 Campaign.** Run the Python harness and the [seeded campaign](../proofs/jit/materializer-differential-format.md#recorded-campaign-results).
   Record mixed cycles, opposing dependencies, aliases, scratch use and
   cancellations. Add directed fixtures for gaps and preserve failing inputs.

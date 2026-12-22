@@ -415,9 +415,11 @@ The [C++ projection](../../tests/materializer_differential/projection.cpp)
 checks facts lost in serialization before accepting the result.
 
 - Match rebuilt originals by source order. Determine which arms need
-  helpers independently of observed targets. For each arm, trace each
-  written destination backwards through exit and arm phases, one lookup
-  per phase. Any changed origin requires a helper. Pair those arms in
+  helpers independently of observed targets. During validation, the
+  [forward pass](../../tests/materializer_differential/verification.cpp)
+  summarizes exit followed by each arm separately. Each phase reads all
+  origins before updating any. An arm needs a helper exactly when its
+  summary retains at least one changed origin. Pair those arms in
   assembly order with the remaining blocks. Require exact coverage and
   fresh, distinct block IDs. Translate **actual** targets through this map.
 - Check retained parameter IDs and preserved branch conditions. Compare

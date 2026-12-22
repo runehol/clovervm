@@ -2,6 +2,7 @@
 #define CL_MATERIALIZER_DIFFERENTIAL_FORMAT_H
 
 #include "jit/cfg_materializer.h"
+#include "verification.h"
 
 #include <cstdint>
 #include <stdexcept>
@@ -10,20 +11,21 @@
 
 namespace cl::jit::differential
 {
-    // A schedule borrows spans into these phases while the fixture stays alive.
-    using Phase = std::vector<materializer::Transfer>;
-    using Sequence = std::vector<Phase>;
-
+    // After parsing, keep the phases unchanged. The schedule borrows them
+    // and each summary describes a complete position, including any entry
+    // prefix on the first instruction or exit prefix on each outgoing arm.
     struct FixtureInstruction
     {
         uint64_t id;
         Sequence before;
+        Summary summary{};
     };
 
     struct FixtureEdge
     {
         uint64_t target;
         Sequence transfers;
+        Summary summary{};
     };
 
     struct FixtureTerminator
@@ -34,6 +36,7 @@ namespace cl::jit::differential
         // Zero for a terminal, one for an unconditional branch, otherwise
         // the true and false arms in that order, even for equal targets.
         std::vector<FixtureEdge> edges;
+        Summary summary{};
     };
 
     struct FixtureBlock

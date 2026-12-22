@@ -41,41 +41,6 @@ namespace cl::jit::differential
             return Json::array({helper.source, name});
         }
 
-        // Independent of production composition. A parallel phase can change
-        // the origin once, even when the source is also a destination.
-        PhysicalLocation origin(const Sequence &phases, PhysicalLocation loc)
-        {
-            for(auto it = phases.rbegin(); it != phases.rend(); ++it)
-            {
-                for(const auto &transfer: *it)
-                {
-                    if(transfer.destination == loc)
-                    {
-                        loc = transfer.source;
-                        break;
-                    }
-                }
-            }
-            return loc;
-        }
-
-        bool needs_helper(const Sequence &exit, const Sequence &edge)
-        {
-            for(auto *part: {&exit, &edge})
-            {
-                for(const auto &phase: *part)
-                {
-                    for(const auto &transfer: phase)
-                    {
-                        auto dst = transfer.destination;
-                        if(origin(exit, origin(edge, dst)) != dst)
-                            return true;
-                    }
-                }
-            }
-            return false;
-        }
-
         std::vector<SymbolicBlockId> block_order(const Fixture &fixture)
         {
             std::vector<SymbolicBlockId> order;
@@ -86,7 +51,7 @@ namespace cl::jit::differential
                 const auto &term = source.terminator;
                 for(size_t i = 0; i < term.edges.size(); ++i)
                 {
-                    if(!needs_helper(term.exit, term.edges[i].transfers))
+                    if(term.edges[i].summary.origins.empty())
                         continue;
                     Arm arm = term.edges.size() == 1 ? Arm::Unconditional
                               : i == 0               ? Arm::True
