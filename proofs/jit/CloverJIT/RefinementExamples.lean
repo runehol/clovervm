@@ -48,7 +48,7 @@ private def onlyX2 : Typing target
   | _ => none
 
 -- The save makes the suffix readable even with untyped scratch at entry.
-example : TraceReads onlyX2 (save ++ restore) := by
+private theorem savedReads : TraceReads onlyX2 (save ++ restore) := by
   simp [save, restore, ofCopies, ofCopy, TraceReads, PhaseReads, executePhase]
   rfl
 
@@ -81,7 +81,7 @@ private def lowered := ofCopies scratch
   [.loadStack (ty := .simd64) (.program ⟨1⟩) ⟨0⟩,
    .storeStack (ty := .gpr64) ⟨0⟩ (.program ⟨2⟩)]
 
-example : Refines (ofSchedule mixed) lowered := by
+private theorem mixedRefines : Refines (ofSchedule mixed) lowered := by
   refine ⟨?_, ?_, ?_⟩
   · funext dst
     unfold effect
@@ -98,5 +98,41 @@ example : Refines (ofSchedule mixed) lowered := by
     simp [mixed, ofSchedule, ofPhase, TraceReads, PhaseReads] at reads
     simp [lowered, ofCopies, ofCopy, TraceReads, PhaseReads, executePhase]
     exact ⟨reads.2, reads.1⟩
+
+example : ScratchIndependent lowered :=
+  mixedRefines.scratchIndependent (TypeConsistent.scratchIndependent mixedRefines.2.1)
+
+-- Removing a save preserves program state until a later read observes it.
+private theorem dropSave : Refines save [] := by
+  refine ⟨?_, ⟨onlyX2, ((TraceReads.append_iff ..).mp savedReads).1⟩, fun _ _ => trivial⟩
+  funext dst
+  have disjoint : scratch.saved .gpr64 ≠ target.embed dst := by
+    cases dst <;> simp [scratch, target, embed, AllocationType.registerClass] <;> omega
+  simp [effect, origin, save, ofCopies, ofCopy, lookup, RegisterAccess.storage, disjoint]
+
+private theorem cannotDropSave : ¬ Refines (save ++ restore) ([] ++ restore) := by
+  intro h
+  have bad := h.2.2 _ savedReads
+  simp [restore, ofCopies, ofCopy, TraceReads, PhaseReads] at bad
+  exact (by decide : (none : Option AllocationType) ≠ some .gpr64) bad
+
+example : ¬ ScratchIndependent restore :=
+  fun independent => cannotDropSave (dropSave.append independent ⟨onlyX2, savedReads⟩)
+
+-- A continuation that supplies its own save can follow either prefix.
+private theorem selfContained : ScratchIndependent (save ++ restore) := by
+  refine ⟨onlyX2, ?_, savedReads⟩
+  intro loc outside
+  have ne := outside (.reg .gpr 2)
+  unfold onlyX2
+  split
+  · exact (ne rfl).elim
+  · rfl
+
+example : Refines (save ++ (save ++ restore)) ([] ++ (save ++ restore)) := by
+  apply dropSave.append selfContained
+  refine ⟨onlyX2, ?_⟩
+  simp [save, restore, ofCopies, ofCopy, TraceReads, PhaseReads, executePhase]
+  rfl
 
 end CloverJIT.RefinementExamples

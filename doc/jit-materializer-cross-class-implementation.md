@@ -62,8 +62,10 @@ Use [CloverJIT](../proofs/jit/CloverJIT) and the [transfer model](jit-register-a
   reading a live save and a wrong-width first read with identical origins.
   Verified `CloverJIT.Refinement` and `CloverJIT.RefinementExamples`,
   including the mixed-class load-before-store refinement.
-- [ ] **1.5 Continuations.** Prove scratch independence and `Refines.append`.
+- [x] **1.5 Continuations.** Prove scratch independence and `Refines.append`.
   Show why appending a read of incoming scratch would be unsound.
+  Verified all six migrated modules. The examples reject dropping a save
+  before a dependent restore and allow it before a self-contained continuation.
 
 **Exit** — The semantics compare schedules and copies without a resolver,
 an allocator solution or target instruction semantics.
