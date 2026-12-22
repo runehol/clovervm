@@ -20,9 +20,14 @@ lake build CloverJIT.Audit
 
 The default target checks the model, examples, proofs and axiom audit
 with warnings treated as errors. The project uses only the bundled Lean libraries and builds
-independently of the VM. The [Lean JIT proofs job](../../.github/workflows/cmake-multi-platform.yml)
-runs the default build and the three suites below. The C++ comparison
-and seeded campaigns run separately.
+independently of the VM.
+
+In [Clang Debug CI](../../.github/workflows/cmake-multi-platform.yml),
+the JIT checks follow the GC checks. The job runs the default Lean build
+and the three suites below, then compares Lean with the C++ runner from
+the same build. It runs the Python suite and 100 generated comparisons
+at seed 4200. The [full campaign](materializer-differential-format.md#bounded-hypothesis-campaigns)
+uses five seeds and runs separately.
 
 ## Materializer differential runner
 

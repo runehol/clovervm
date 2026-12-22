@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 import difflib
 import json
 import math
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -15,7 +16,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = Path(__file__).with_name("fixtures")
-CPP = ROOT / "build-debug/tests/materializer_differential/materializer_cpp"
+CPP = Path(os.environ.get("MATERIALIZER_CPP",
+                          ROOT / "build-debug/tests/materializer_differential/materializer_cpp"))
 LEAN = ROOT / "proofs/jit/.lake/build/bin/materializer_lean"
 FAILURES = "materializer-differential-failures"
 

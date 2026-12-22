@@ -3,8 +3,8 @@
 [Design](jit-register-allocation-materialization.md) · [Design PR #323](https://github.com/runehol/clovervm/pull/323)
 
 **Status** — Complete. Final materializer verification passed at `e6bd52e3`.
-The standalone Lean CI job is in place. Live-through interference remains
-part of the allocator proof.
+Clang Debug runs the JIT proof and differential checks alongside GC.
+Live-through interference remains part of the allocator proof.
 
 ## Scope and sequencing
 
@@ -17,7 +17,7 @@ and [CFG projection](jit-register-allocation-materialization.md#c-projection).
 - **Stage 5** ran the new C++ implementation alongside the per-class path
   and compared the assembled graphs with Lean.
 - **Stage 6** switched production to the mixed resolver, removed the old
-  path and added standalone Lean CI. The [verification record](jit-register-allocation-materialization.md#verification-record)
+  path and added JIT checks to Clang Debug CI. The [verification record](jit-register-allocation-materialization.md#verification-record)
   gives the final results. Counts below describe each slice at the time
   it landed.
 
@@ -516,7 +516,9 @@ eight-byte accesses and cannot observe unrelated live-through values.
   matched the previous run for every seed. The [verification record](jit-register-allocation-materialization.md#verification-record)
   and [README](../proofs/jit/README.md#checking-the-c-implementation)
   describe the eight-byte comparison boundary.
-- [x] **6.6 JIT Lean CI.** The standalone [Lean JIT proofs job](../.github/workflows/cmake-multi-platform.yml)
-  builds the project with the pinned toolchain, including the axiom audit,
-  and runs the format, runner and CLI suites independently of the VM build.
-  A clean local build and all three suites passed with Lean 4.35.0.
+- [x] **6.6 JIT proofs and differential CI.** The [Clang Debug job](../.github/workflows/cmake-multi-platform.yml)
+  runs the JIT checks after the GC checks. It builds the pinned Lean project,
+  including the axiom audit, and runs the format, runner and CLI suites.
+  The Python suite compares the shared fixtures against hand-written results
+  and tests the comparator and generator. CI also runs 100 generated
+  comparisons at seed 4200 using the C++ runner built by the job.

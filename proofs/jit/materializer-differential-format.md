@@ -47,7 +47,14 @@ for the shared example and failure handling.
 Run the [comparator](../../tests/materializer_differential/compare.py) from
 the repository root with host CPython 3.10 or newer. It uses only the
 standard library. Build both runners first. The defaults use the paths above.
-Use `--cpp` and `--lean` to select other executables.
+Use `--cpp` and `--lean` to select other executables. Set `MATERIALIZER_CPP`
+to override the default C++ executable for the Python tests, comparator
+and campaign. An explicit `--cpp` takes precedence.
+
+[Clang Debug CI](../../.github/workflows/cmake-multi-platform.yml) sets
+`MATERIALIZER_CPP` to the runner in the workflow’s `build` directory.
+After the GC checks, it builds the JIT proofs, runs the Lean and Python
+suites and runs the 100-example campaign at seed 4200.
 
 ```sh
 python3 tests/materializer_differential/compare.py \
