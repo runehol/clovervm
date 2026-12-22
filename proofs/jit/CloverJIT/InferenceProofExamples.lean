@@ -3,7 +3,7 @@ import CloverJIT.TransferExamples
 
 namespace CloverJIT.InferenceProofExamples
 
-open TransferExamples
+open AArch64 TransferExamples
 
 private def x1 : RegisterAccess target .gpr64 := .program ⟨1⟩
 private def x2 : RegisterAccess target .gpr64 := .program ⟨2⟩

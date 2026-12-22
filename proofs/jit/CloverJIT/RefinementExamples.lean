@@ -3,7 +3,7 @@ import CloverJIT.TransferExamples
 
 namespace CloverJIT.RefinementExamples
 
-open TransferExamples
+open AArch64 TransferExamples
 
 private def wide := ofCopies scratch [.mov (ty := .gpr64) (.program ⟨1⟩) (.program ⟨2⟩)]
 private def narrow := ofCopies scratch [.mov (ty := .gpr32) (.program ⟨1⟩) (.program ⟨2⟩)]

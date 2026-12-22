@@ -243,10 +243,19 @@ and cycles without partitioning the sequence by register class.
   in place and run `lake build CloverJIT.Audit`. Inspect dependencies and
   account for each retained, replaced or retired claim. The audit and
   `lake build CloverJIT` passed. See the [claim mapping](#proof-audit-migration).
-- [ ] **4.7 Restore the Lean runner.** Adapt the existing decoder,
-  serializer and runner tests to the [revised notation](jit-register-allocation-materialization.md#aarch64-differential-notation).
-  Pin representative inputs and expected outputs for stage 5. Run the
-  [full standalone build](../proofs/jit/README.md#build) and all three
+- [x] **4.7a Version 2 target and decoder.** Instantiate the AArch64 target
+  for the [revised notation](jit-register-allocation-materialization.md#aarch64-differential-notation).
+  Reject version 1. Keep the original slot index alongside the resolved byte
+  offset. Preserve mixed transfer order and check destination uniqueness by
+  storage. Test typing and extent compatibility at complete scheduled positions.
+  Verified the [decoder](../proofs/jit/CloverJIT/MaterializerDifferential/Format.lean)
+  with [format tests](../proofs/jit/MaterializerFormatTests.lean), including
+  alias identity, mixed-width cycles and cross-attachment conflicts.
+- [ ] **4.7b Version 2 serialization and runner.** Serialize the unified
+  copy list in order. Pin Lean inputs and exact outputs for mixed cycles,
+  aliased slots and width-sensitive scratch saves. Restore the CLI tests
+  using version 2 inputs. Leave shared version 1 fixtures intact until 5.5.
+  Run the [full standalone build](../proofs/jit/README.md#build) and all three
   [runner test executables](../proofs/jit/README.md#materializer-differential-runner).
 
 **Exit** — The full Lean project builds again, including the proof audit
@@ -316,7 +325,8 @@ agree on any restructuring before porting the algorithm to C++.
   check original instruction IDs, overlays, arguments and helper targets.
 - [ ] **5.5 Differential format.** Bring the C++ runner, Python generator,
   comparator and [fixture contract](../proofs/jit/materializer-differential-format.md)
-  into agreement with 4.7. Route the C++ runner through the new core.
+  into agreement with version 2 and migrate the shared fixtures together.
+  Route the C++ runner through the new core.
   Retain flat copy order and distinct slot indices for aliases. Run the
   Lean runner tests and directed comparisons against the same fixtures.
 - [ ] **5.6 Independent C++ checks.** Implement forward summaries and

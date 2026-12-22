@@ -4,7 +4,7 @@ import CloverJIT.TransferExamples
 
 namespace CloverJIT.PendingExamples
 
-open TransferExamples
+open AArch64 TransferExamples
 
 -- The GPR write waits for both SIMD loads. Tied loads keep their input order.
 private def sharedSlot : ParallelTransfer target :=
