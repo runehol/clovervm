@@ -1086,7 +1086,7 @@ Remove the selected writer, redirect surviving reads of the same type
 and [update readiness](#cached-readiness). [Reader agreement](#reader-agreement)
 ensures every matching read is redirected. Repeat until empty.
 
-[Lean](../proofs/jit/CloverJIT/Resolver.lean) selects a bounded index
+[Lean](../proofs/jit/CloverJIT/Pending.lean) selects a bounded index
 (`Fin ps.length`). [C++](../src/jit/transfer_resolver.cpp) uses
 `std::ranges::min_element`. First-minimum selection and stable removal
 preserve the same tie order, including cycle starts.
@@ -1320,7 +1320,7 @@ Refines [ofPending ps h]
   (ofCopies r.copies ++ [ofPending r.remaining h'])
 ```
 
-The [pending invariants](../proofs/jit/CloverJIT/ResolverInvariants.lean)
+The [pending invariants](../proofs/jit/CloverJIT/Pending.lean)
 require unique destinations, no identities, exact readiness and
 a witness for `Readable σ ps`. This witness establishes input consistency.
 Prove effect equality and read legality for **every** typing

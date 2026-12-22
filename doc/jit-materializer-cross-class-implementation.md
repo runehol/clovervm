@@ -128,11 +128,18 @@ and [proof obligations](jit-register-allocation-materialization.md#proof-of-tran
   Verified all migrated modules. `NormalizedTransfer.optimal` gives both
   `compose_optimal` and `NormalizedTransfer.requirements_eq` constructively.
   `compose_requirements` uses classical choice through the noncomputable
-  `optimalRequirements` specification. Resolver and downstream modules
-  await migration.
-- [ ] **3.4 Pending assignments.** Implement pending sources, typed
-  substitutions and cached readiness. Prove reader agreement, stable
-  priority selection and correctness of readiness updates after redirection.
+  `optimalRequirements` specification.
+- [x] **3.4a Initialization and selection.** Introduce typed pending
+  sources and assignments. Initialize readiness by storage identity.
+  Prove the initial invariants, reader agreement and stable priority selection.
+  Verified [Pending](../proofs/jit/CloverJIT/Pending.lean) and
+  [PendingExamples](../proofs/jit/CloverJIT/PendingExamples.lean).
+  `select_spec` proves the first minimum wins. Substitution, resolver
+  steps and downstream modules await migration.
+- [ ] **3.4b Substitution and readiness updates.** Redirect matching
+  readers with typed saves and load reuse. Prove that only the consumed
+  source's writer can become newly ready and that the update preserves
+  destination order and uniqueness.
 - [ ] **3.5 Cycle breaking.** Prove the no-ready counting argument.
   Save using the reader’s type. Exercise a mixed-width register swap and
   a mixed-class stack cycle needing a temporary while a save is live.

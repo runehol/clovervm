@@ -15,6 +15,8 @@ import CloverJIT.VerificationExamples
 import CloverJIT.Composition
 import CloverJIT.CompositionExamples
 import CloverJIT.CompositionProofs
+import CloverJIT.Pending
+import CloverJIT.PendingExamples
 import CloverJIT.Resolver
 import CloverJIT.ResolverInvariants
 import CloverJIT.ResolverProofs

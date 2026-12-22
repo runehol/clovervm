@@ -4,29 +4,6 @@ namespace CloverJIT
 
 variable {cls : RegisterClass} {ps : List (PendingAssignment cls)}
 
-@[simp] theorem embed_inj {x y : ProgramLocation cls} :
-    x.embed = y.embed ↔ x = y := by
-  cases x <;> cases y <;> simp [ProgramLocation.embed]
-
-@[simp] theorem embed_ne_scratch (x : ProgramLocation cls) (s : ScratchRegister cls) :
-    x.embed ≠ .reg (.inr s) := by
-  cases x <;> simp [ProgramLocation.embed]
-
-structure ValidPending (ps : List (PendingAssignment cls)) : Prop where
-  unique : (ps.map PendingAssignment.dst).Nodup
-  noIdentity : ∀ a ∈ ps, a.src ≠ a.dst.embed
-  noTemporary : ∀ a ∈ ps, a.src ≠ .reg (.inr .temporary)
-  readiness : ∀ a ∈ ps, a.ready = true ↔ ∀ b ∈ ps, b.src ≠ a.dst.embed
-
-theorem initializePending_valid (t : NormalizedTransfer cls) :
-    ValidPending (initializePending t) := by
-  constructor
-  · simpa [initializePending, Function.comp_def] using t.val.unique
-  · simp only [initializePending, List.forall_mem_map, ne_eq, embed_inj]
-    exact fun a ha => Ne.symm (t.property a ha)
-  · simp [initializePending]
-  · simp [initializePending, List.any_eq_false]
-
 theorem selected_perm {α : Type} (ps : List α) (i : Fin ps.length) :
     ps.Perm (ps.get i :: ps.eraseIdx i.val) := by
   induction ps with
