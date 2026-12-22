@@ -20,13 +20,31 @@ theorem ofPending_initialize (scratch : Scratch T) (n : NormalizedTransfer T)
     ofPending scratch (initializePending n) unique = ofPhase n.val := by
   simp [ofPending, initializePending, ofPhase, Function.comp_def, PendingSource.storage]
 
+def PendingAssignment.emit (a : PendingAssignment T) : Copies T :=
+  match a.dst, a.src with
+  | .reg dst, .program (.reg src) => [.mov (.program dst) (.program src)]
+  | .reg dst, .saved => [.mov (.program dst) .saved]
+  | .reg dst, .program (.stack slot) => [.loadStack (.program dst) slot]
+  | .stack dst, .program (.reg src) => [.storeStack dst (.program src)]
+  | .stack dst, .saved => [.storeStack dst .saved]
+  | .stack dst, .program (.stack src) =>
+    [.loadStack .temporary src, .storeStack dst .temporary]
+
 def PendingAssignment.readySubstitution (a : PendingAssignment T) : Option (Substitution T a.ty) :=
   match a.dst, a.src with
   | .reg dst, .program (.stack slot) => some (.reuseLoad slot dst)
   | _, _ => none
 
+structure StepResult (T : Target) where
+  copies : Copies T
+  remaining : List (PendingAssignment T)
+
 def emitReady (a : PendingAssignment T) (rest : List (PendingAssignment T)) : StepResult T :=
   ⟨a.emit, remaining a rest a.readySubstitution⟩
+
+def breakCycle (a : PendingAssignment T) (rest : List (PendingAssignment T))
+    (src : CycleSource T) : StepResult T :=
+  ⟨src.save :: a.emit, remaining a rest (some src.substitution)⟩
 
 def step (ps : List (PendingAssignment T)) (h : ps ≠ []) : StepResult T :=
   let i := select ps h

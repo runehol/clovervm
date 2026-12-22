@@ -162,22 +162,4 @@ theorem ValidPending.redirect_save (v : ValidPending scratch (a :: rest))
     (by rw [same, read]) (List.mem_cons_of_mem a hb), same]
   rfl
 
-def PendingAssignment.emit (a : PendingAssignment T) : Copies T :=
-  match a.dst, a.src with
-  | .reg dst, .program (.reg src) => [.mov (.program dst) (.program src)]
-  | .reg dst, .saved => [.mov (.program dst) .saved]
-  | .reg dst, .program (.stack slot) => [.loadStack (.program dst) slot]
-  | .stack dst, .program (.reg src) => [.storeStack dst (.program src)]
-  | .stack dst, .saved => [.storeStack dst .saved]
-  | .stack dst, .program (.stack src) =>
-    [.loadStack .temporary src, .storeStack dst .temporary]
-
-structure StepResult (T : Target) where
-  copies : Copies T
-  remaining : List (PendingAssignment T)
-
-def breakCycle (a : PendingAssignment T) (rest : List (PendingAssignment T))
-    (src : CycleSource T) : StepResult T :=
-  ⟨src.save :: a.emit, remaining a rest (some src.substitution)⟩
-
 end CloverJIT
