@@ -1,49 +1,77 @@
 import CloverJIT.TransferEffect
+import CloverJIT.TransferExamples
 
 namespace CloverJIT.TransferEffectExamples
 
-private def x1 : ProgramLocation .gpr := .reg ⟨1⟩
-private def x2 : ProgramLocation .gpr := .reg ⟨2⟩
-private def x3 : ProgramLocation .gpr := .reg ⟨3⟩
+open TransferExamples
 
-example : scheduledEffect [] x1 = x1.embed := by decide
-example : copyEffect [] x1 = x1.embed := by decide
+private def x1 : ProgramLocation target .gpr64 := .reg ⟨1⟩
+private def x2 : ProgramLocation target .gpr64 := .reg ⟨2⟩
+private def x3 : ProgramLocation target .gpr64 := .reg ⟨3⟩
+private def r1 : RegisterAccess target .gpr64 := .program ⟨1⟩
+private def r2 : RegisterAccess target .gpr64 := .program ⟨2⟩
 
--- The same two assignments give different answers across a phase boundary.
-private def first : ParallelTransfer .gpr := ⟨[⟨x2, x1⟩], by decide⟩
-private def second : ParallelTransfer .gpr := ⟨[⟨x3, x2⟩], by decide⟩
-private def together : ParallelTransfer .gpr := ⟨[⟨x2, x1⟩, ⟨x3, x2⟩], by decide⟩
+example : scheduledEffect (T := target) [] x1.storage = target.embed x1.storage := by decide
+example : copyEffect scratch [] x1.storage = target.embed x1.storage := by decide
 
-example : scheduledOrigin [together] x3 = x2 := by decide
-example : scheduledOrigin [first, second] x3 = x1 := by decide
+-- A later phase reads the previous phase's result.
+private def first : ParallelTransfer target := ⟨[⟨.gpr64, x2, x1⟩], by decide⟩
+private def second : ParallelTransfer target := ⟨[⟨.gpr64, x3, x2⟩], by decide⟩
+private def together : ParallelTransfer target :=
+  ⟨[⟨.gpr64, x2, x1⟩, ⟨.gpr64, x3, x2⟩], by decide⟩
 
-private def swap : ParallelTransfer .gpr := ⟨[⟨x1, x2⟩, ⟨x2, x1⟩], by decide⟩
-private def r1 : AnyRegister .gpr := .inl ⟨1⟩
-private def r2 : AnyRegister .gpr := .inl ⟨2⟩
-private def saved : AnyRegister .gpr := .inr .saved
-private def swapCopies : List (InsertedCopy .gpr) :=
-  [.mov saved r1, .mov r1 r2, .mov r2 saved]
+example : scheduledEffect [together] x3.storage = target.embed x2.storage := by decide
+example : scheduledEffect [first, second] x3.storage = target.embed x1.storage := by decide
 
-example : scheduledEffect [swap] x1 = x2.embed := by decide
-example : scheduledEffect [swap] x2 = x1.embed := by decide
-example : copyEffect swapCopies x1 = scheduledEffect [swap] x1 := by decide
-example : copyEffect swapCopies x2 = scheduledEffect [swap] x2 := by decide
-example : copyEffect swapCopies x3 = x3.embed := by decide
+-- The second read sees the original x1 only when the writes are simultaneous.
+private def swap : ParallelTransfer target :=
+  ⟨[⟨.gpr64, x1, x2⟩, ⟨.gpr64, x2, x1⟩], by decide⟩
+private def serialized : Copies target := [.mov r1 r2, .mov r2 r1]
+private def throughSave : Copies target := [.mov .saved r1, .mov r1 r2, .mov r2 .saved]
 
--- Dropping the save makes x2 depend on the incoming scratch contents.
-example : copyEffect swapCopies.tail x2 = .reg saved := by decide
-example : copyEffect swapCopies.tail x2 ≠ scheduledEffect [swap] x2 := by decide
+example : scheduledEffect [swap] x1.storage = target.embed x2.storage := by decide
+example : scheduledEffect [swap] x2.storage = target.embed x1.storage := by decide
+example : copyEffect scratch serialized x2.storage = target.embed x2.storage := by decide
+example : copyEffect scratch throughSave x1.storage = scheduledEffect [swap] x1.storage := by decide
+example : copyEffect scratch throughSave x2.storage = scheduledEffect [swap] x2.storage := by decide
 
--- Here the second move overwrites the scratch read before it can escape.
-example : copyEffect [.mov r1 saved, .mov r1 r2] x1 = x2.embed := by decide
+-- Execution also agrees for arbitrary values, without deciding equality on them.
+example {V : Type} (before : target.AnyStorage → V) :
+    execute before (ofSchedule [swap]) (target.embed x2.storage) =
+      before (target.embed x1.storage) := by
+  rw [execute_eq_origin]
+  rfl
 
-private def stackCopy : ParallelTransfer .simd :=
-  ⟨[⟨.stack ⟨1⟩, .stack ⟨0⟩⟩], by decide⟩
-private def throughTemporary : List (InsertedCopy .simd) :=
-  [.loadStack (.inr .temporary) ⟨0⟩, .storeStack ⟨1⟩ (.inr .temporary)]
+example {V : Type} (before : target.AnyStorage → V) :
+    execute before (ofCopies scratch throughSave) (target.embed x3.storage) =
+      before (target.embed x3.storage) := by
+  rw [execute_eq_origin]
+  rfl
 
-example : copyEffect throughTemporary (.stack ⟨1⟩) = .stack ⟨0⟩ := by decide
-example : copyEffect throughTemporary (.stack ⟨1⟩) =
-    scheduledEffect [stackCopy] (.stack ⟨1⟩) := by decide
+-- A missing save leaves a scratch origin. An overwritten read is invisible to provenance.
+example : copyEffect scratch throughSave.tail x2.storage = scratch.saved .gpr64 := by decide
+example : copyEffect scratch [.mov r1 .saved, .mov r1 r2] x1.storage =
+    target.embed x2.storage := by decide
+
+private def d1 : ProgramLocation target .simd64 := .reg ⟨1⟩
+private def slot : ProgramLocation target .gpr64 := .stack ⟨0⟩
+private def replaceSlot : ParallelTransfer target :=
+  ⟨[⟨.gpr64, slot, x1⟩, ⟨.simd64, d1, .stack ⟨0⟩⟩], by decide⟩
+private def loadFirst : Copies target :=
+  [.loadStack (ty := .simd64) (.program ⟨1⟩) ⟨0⟩, .storeStack ⟨0⟩ r1]
+
+-- The load must precede the store even though they use different allocation types.
+example : scheduledEffect [replaceSlot] d1.storage = target.embed slot.storage := by decide
+example : copyEffect scratch loadFirst d1.storage = scheduledEffect [replaceSlot] d1.storage := by decide
+example : copyEffect scratch loadFirst slot.storage = target.embed x1.storage := by decide
+example : copyEffect scratch loadFirst.reverse d1.storage = target.embed x1.storage := by decide
+
+private def stackCopy : ParallelTransfer target :=
+  ⟨[⟨.simd64, .stack ⟨8⟩, .stack ⟨0⟩⟩], by decide⟩
+private def throughTemporary : Copies target :=
+  [.loadStack (ty := .simd64) .temporary ⟨0⟩, .storeStack (ty := .simd64) ⟨8⟩ .temporary]
+
+example : copyEffect scratch throughTemporary (.stack 8 8) =
+    scheduledEffect [stackCopy] (.stack 8 8) := by decide
 
 end CloverJIT.TransferEffectExamples

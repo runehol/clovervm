@@ -52,9 +52,11 @@ Use [CloverJIT](../proofs/jit/CloverJIT) and the [transfer model](jit-register-a
   destinations even when their allocation types differ.
   Verified `CloverJIT.Transfer` and `CloverJIT.TransferExamples`, including
   six checked type errors for invalid transfers and copies.
-- [ ] **1.3 Trace execution.** Project schedules and copies into one
+- [x] **1.3 Trace execution.** Project schedules and copies into one
   `Trace`. Prove `execute_eq_origin` for arbitrary values. Contrast a
   simultaneous swap with the same writes executed sequentially.
+  Verified `CloverJIT.TransferEffect` and `CloverJIT.TransferEffectExamples`,
+  including scratch origins and mixed-class stack replacement.
 - [ ] **1.4 Refinement.** Define read legality, consistency and `Refines`.
   Prove values, types, transitivity, prepend and continue. Check a suffix
   reading a live save and a wrong-width first read with identical origins.
