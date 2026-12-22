@@ -22,7 +22,7 @@ dependencies and emits the two loads before the stores.
 
 **A transfer preserves the value’s type. Storage can change occupants.**
 On AArch64, the target derives the register class and copy width from
-`TransferType`. The allocator [defines interference](#storage-and-interference)
+`AllocationType`. The allocator [defines interference](#storage-and-interference)
 and guarantees that distinct program storage identities in each
 uninterrupted sequence have disjoint footprints. The resolver can
 therefore use equality for all dependencies.
@@ -145,12 +145,14 @@ are shown.
 
 ### Registers and locations
 
-A transfer preserves its type. A conversion requires an opaque compute
-instruction that starts a new live range. The generic materializer needs
-only equality on transfer types. The [AArch64 target](#aarch64-instantiation)
+A bundle’s `AllocationType` determines the register class and data width
+of its value. Splitting a live range and transferring the value preserve
+that type. A conversion requires an opaque compute instruction that starts
+a new live range. The generic materializer needs only equality on
+allocation types. The [AArch64 target](#aarch64-instantiation)
 interprets them for allocation and emission.
 
-[Target](../proofs/jit/CloverJIT/Transfer.lean) bundles the transfer type,
+[Target](../proofs/jit/CloverJIT/Transfer.lean) bundles the allocation type,
 opaque access families, storage types, decidable equalities and storage
 projections. Scratch bindings and interference remain separate. The
 sketches below leave the target parameter implicit.
@@ -160,13 +162,13 @@ scratch role at the copy’s type. No constructor converts a storage identity
 back into a program access or changes the type of an existing access.
 
 ```lean
-variable {TransferType : Type} [DecidableEq TransferType]
+variable {AllocationType : Type} [DecidableEq AllocationType]
 
-inductive ProgramLocation (ty : TransferType) where
+inductive ProgramLocation (ty : AllocationType) where
   | reg (access : ProgramRegisterAccess ty)
   | stack (access : StackAccess ty)
 
-inductive RegisterAccess (ty : TransferType) where
+inductive RegisterAccess (ty : AllocationType) where
   | program (r : ProgramRegisterAccess ty)
   | saved
   | temporary
@@ -180,7 +182,7 @@ equality. `ProgramStorage` covers program registers and stack cells.
 injective. Wrapping a program register in `.program` preserves its
 storage identity by construction.
 
-Within a transfer type, lookup and substitution match accesses by storage
+Within an allocation type, lookup and substitution match accesses by storage
 identity. Target metadata such as stack kind can travel with an operand
 without affecting the match. A storage match alone never authorizes
 retyping.
@@ -222,15 +224,15 @@ in the transfer schedule.
 ### Scratch contract
 
 The target binds each scratch role to a register storage identity for
-each transfer type. The allocator checks these bindings across all types,
+each allocation type. The allocator checks these bindings across all types,
 including types absent from the current sequence.
 
 ```lean
 structure Scratch where
-  saved     : TransferType → AnyStorage
-  temporary : TransferType → AnyStorage
+  saved     : AllocationType → AnyStorage
+  temporary : AllocationType → AnyStorage
 
-def RegisterAccess.storage (scratch : Scratch) {ty : TransferType} :
+def RegisterAccess.storage (scratch : Scratch) {ty : AllocationType} :
     RegisterAccess ty → AnyStorage
   | .program r => r.storage.embed
   | .saved     => scratch.saved ty
@@ -267,14 +269,14 @@ The trace projection resolves roles through `scratch`. The proof assumes
 `ScratchSafe` once for the target. Subsequent sketches leave the target
 parameters implicit.
 
-### Transfer types
+### Parallel transfers
 
 Each parallel phase reads its sources simultaneously. Omitted destinations
 retain their contents. An ordered list of phases forms one sequence.
 
 ```lean
 structure Transfer where
-  ty  : TransferType
+  ty  : AllocationType
   dst : ProgramLocation ty
   src : ProgramLocation ty
 
@@ -293,14 +295,14 @@ self-copies. A later phase may write that storage again.
 
 ### Inserted copies
 
-The operands determine the transfer type of each inserted copy.
+The operands determine the allocation type of each inserted copy.
 
 ```lean
 inductive InsertedCopy where
-  | mov {ty : TransferType} (dst src : RegisterAccess ty)
-  | loadStack {ty : TransferType}
+  | mov {ty : AllocationType} (dst src : RegisterAccess ty)
+  | loadStack {ty : AllocationType}
       (dst : RegisterAccess ty) (src : StackAccess ty)
-  | storeStack {ty : TransferType}
+  | storeStack {ty : AllocationType}
       (dst : StackAccess ty) (src : RegisterAccess ty)
 
 abbrev Copies := List InsertedCopy
@@ -324,12 +326,12 @@ scheduled phases  →  one normalized phase  →  singleton phases
 
 Keep the specialized types for construction. Project them into `Trace`
 for all semantic reasoning. Storage identity determines dependencies,
-and the transfer type determines legal reads. The trace needs no register
+and the allocation type determines legal reads. The trace needs no register
 or stack constructors, addressing metadata or readiness flags.
 
 ```lean
 structure TraceAssignment where
-  ty  : TransferType
+  ty  : AllocationType
   dst : AnyStorage
   src : AnyStorage
 
@@ -352,7 +354,7 @@ produces a singleton phase and retains scratch accesses. The resolver’s
 sources can include a live save. Lowering need never construct a trace.
 
 [Backwards lookup](#tracing-a-destination-back-to-its-origin) specifies
-the origin of one final destination. [Forward symbolic execution](#inferring-transfer-types)
+the origin of one final destination. [Forward symbolic execution](#inferring-allocation-types)
 computes all origins and the minimum incoming typing in one pass.
 
 ### Tracing a destination back to its origin
@@ -408,7 +410,7 @@ Only program destinations are observable. A pending suffix can trace one
 back to an incoming scratch register. A complete schedule can only have
 program origins, so its lowering must have program origins too.
 
-Keep the backwards fold independent of transfer types. In isolation,
+Keep the backwards fold independent of allocation types. In isolation,
 it would accept `mov w1, w2` for a requested `x1 ← x2`. The
 [type-preservation theorem](#type-preservation) rejects that substitution
 because the incoming value in register 2 has type GPR64.
@@ -441,14 +443,14 @@ equality on values and allows distinct origins to hold equal values.
 
 ### Typing the schedule
 
-Use the same `execute` function with `V := Option TransferType`.
+Use the same `execute` function with `V := Option AllocationType`.
 A legal read sees `some ty` matching its declared type. The transfer
 copies that entry to its destination. `none` means the cell cannot be
 read yet. The proof and verifier track types. The resolver needs no
 typing state.
 
 ```lean
-abbrev Typing := AnyStorage → Option TransferType
+abbrev Typing := AnyStorage → Option AllocationType
 
 def PhaseReads (σ : Typing) (p : TracePhase) : Prop :=
   ∀ a ∈ p.assignments, σ a.src = some a.ty
@@ -540,7 +542,7 @@ theorem Refines.types {input output : Trace} (h : Refines input output)
 
 The last clause of `Refines` gives read legality, including reads whose
 results are overwritten. Final type equality follows from
-`h.values (V := Option TransferType) σ p`. Final scratch types remain
+`h.values (V := Option AllocationType) σ p`. Final scratch types remain
 unobserved.
 
 ### Refining a suffix
@@ -618,7 +620,7 @@ this same witness, so scratch independence carries through lowering.
 
 ## Checking refinement by inference
 
-### Inferring transfer types
+### Inferring allocation types
 
 One forward pass computes the final origins and the minimum incoming
 typing. Both maps use storage identities as keys.
@@ -954,17 +956,17 @@ the frame. Its extra incoming demand violates refinement.
 Collect distinct destination **storage identities globally**, keeping
 first appearance for stable order. For each identity, take its typed
 destination from its **last writer**. Follow that destination through
-the existing backwards fold, matching only locations of that transfer type.
+the existing backwards fold, matching only locations of that allocation type.
 
 ```lean
-def typedLookup {ty : TransferType} (p : ParallelTransfer)
+def typedLookup {ty : AllocationType} (p : ParallelTransfer)
     (dst : ProgramLocation ty) : ProgramLocation ty :=
   (p.assignments.findSome? fun t =>
     if h : t.ty = ty then
       if t.dst.storage = dst.storage then some (h ▸ t.src) else none
     else none).getD dst
 
-def typedOrigin {ty : TransferType} (s : Sequence)
+def typedOrigin {ty : AllocationType} (s : Sequence)
     (dst : ProgramLocation ty) : ProgramLocation ty :=
   s.foldr typedLookup dst
 
@@ -977,7 +979,7 @@ def lowerSequence (s : Sequence) : Copies := resolve (compose s)
 ```
 
 The scan returns the original typed source on a match and skips all
-other transfer types. Omit final storage identities. Collecting destinations
+other allocation types. Omit final storage identities. Collecting destinations
 separately by type would retain obsolete writes.
 
 ```text
@@ -1012,21 +1014,21 @@ saved value can survive into another step. A temporary lives entirely
 within the load and store of a single stack copy.
 
 ```lean
-inductive PendingSource (ty : TransferType) where
+inductive PendingSource (ty : AllocationType) where
   | program (loc : ProgramLocation ty)
   | saved
 
-def PendingSource.storage {ty : TransferType} : PendingSource ty → AnyStorage
+def PendingSource.storage {ty : AllocationType} : PendingSource ty → AnyStorage
   | .program loc => loc.storage.embed
   | .saved       => scratch.saved ty
 
 structure PendingAssignment where
-  ty    : TransferType
+  ty    : AllocationType
   dst   : ProgramLocation ty
   src   : PendingSource ty
   ready : Bool
 
-inductive Substitution (ty : TransferType) where
+inductive Substitution (ty : AllocationType) where
   | save (src : ProgramLocation ty)
   | reuseLoad (slot : StackAccess ty) (dst : ProgramRegisterAccess ty)
 
@@ -1039,7 +1041,7 @@ def Substitution.apply (sub : Substitution ty) (src : PendingSource ty) :
   | .program loc, .reuseLoad slot dst =>
       if loc.storage = slot.storage then .program (.reg dst) else src
 
-def PendingAssignment.redirect {ty : TransferType}
+def PendingAssignment.redirect {ty : AllocationType}
     (a : PendingAssignment) (sub : Substitution ty) : PendingAssignment :=
   if h : ty = a.ty then
     { a with src := Substitution.apply (h ▸ sub) a.src }
@@ -2013,22 +2015,22 @@ check the C++ builder against these projected results.
 
 ## AArch64 instantiation
 
-The AArch64 target defines the transfer types it supports. The generic
-Lean model takes that type as its `TransferType` parameter. The
+The AArch64 target defines the allocation types it supports. The generic
+Lean model takes that type as its `AllocationType` parameter. The
 target uses the following projections for allocation, layout, scratch
 binding and emission.
 
 ```lean
-AArch64.TransferType.cls   : AArch64.TransferType → RegisterClass
-AArch64.TransferType.width : AArch64.TransferType → TransferWidth
+AArch64.AllocationType.registerClass : AArch64.AllocationType → RegisterClass
+AArch64.AllocationType.width         : AArch64.AllocationType → TransferWidth
 ```
 
 `TransferWidth` measures a positive number of bytes. A spill, reload or
 register move copies the actual value width. An instruction’s implicit
-extension never authorizes a change of transfer type. The table includes
+extension never authorizes a change of allocation type. The table includes
 the wider set of examples in the [differential design](#aarch64-differential-notation).
 
-| Access | Transfer type | Interference |
+| Access | Allocation type | Interference |
 |---|---|---|
 | `w1` or `x1` | GPR32 or GPR64 | Same register `(GPR, 1)` |
 | `d2` or `q2` | SIMD64 or SIMD128 | Same register `(SIMD, 2)` |
@@ -2057,7 +2059,7 @@ reserves `x16` and `x17` for GPRs and `v30` and `v31` for SIMD.
 pair per class. Its [register definitions](../src/jit/physical_register.cpp)
 check the class, distinctness and exclusion from the allocation order.
 
-Resolve each symbolic role by looking up `ty.cls` and applying the
+Resolve each symbolic role by looking up `ty.registerClass` and applying the
 requested width in the target adapter. For example, `w16` and `x16`
 can serve as saved accesses to the same register. Validate the
 [scratch contract](#scratch-contract) across types. Reject any overlap
@@ -2095,14 +2097,14 @@ survives. Bundle IDs, fragments and abstract spill slots stay private.
 The [`TransferSchedule` concept](../src/jit/transfer_schedule.h) pairs the
 [existing transfer points](../src/jit/allocation_problem.h) with the
 original CFG to obtain an [allocated block](#allocated-block). In the
-revised interface each transfer carries the bundle’s `TransferType`.
+revised interface each transfer carries the bundle’s `AllocationType`.
 The shipped `register_class` field suffices only while all supported
 copies have a known eight-byte width.
 
 ```cpp
 struct Transfer
 {
-    TransferType type;
+    AllocationType type;
     PhysicalLocation source;
     PhysicalLocation destination;
 };
@@ -2135,7 +2137,7 @@ the final bundle partition and the CFG metadata needed for frame layout.
   [`PhysicalLocation`](../src/jit/physical_location.h). Keep registers
   and fixed stack locations unchanged. Resolve each `SpillSlotId` using
   the [shared frame layout](#shared-frame-layout). Carry the full
-  transfer type even for stack-to-stack transfers.
+  allocation type even for stack-to-stack transfers.
 - Group native bundle transfers by `TransferPoint` alone. Publication
   resolves each set into the point's `regular` group. Fixed operand
   fixups remain separate until publication because their destinations
@@ -2250,7 +2252,7 @@ instruction constraints. It checks the following invariants.
   orphaned entries, including transfers before missing instructions and
   exits on terminals.
 - Destinations are unique within each phase after resolving aliases.
-  Transfer types agree with the bundles and register operands match the
+  Allocation types agree with the bundles and register operands match the
   declared class. Reserved scratch registers stay out of
   program assignments and transfer endpoints.
 - Published results, temporaries and effective inputs agree with the
@@ -2260,7 +2262,7 @@ instruction constraints. It checks the following invariants.
   only the published transfer endpoints cannot establish this property.
 - Replace `verify_slot_classes` with the allocator’s
   [interference query](#storage-and-interference) on distinct program locations
-  and [forward type inference](#inferring-transfer-types) over all register
+  and [forward type inference](#inferring-allocation-types) over all register
   and stack accesses at each [scheduled position](#uninterrupted-transfer-sequences).
   Infer once over the complete position, including all original phases
   before composition. The materializer receives
@@ -2334,7 +2336,7 @@ argument lists and branch targets from `i93`.
 
 The [resolver](../src/jit/transfer_resolver.h) produces one ordered
 vector of copies. A pending source holds a program location or a saved
-marker. Each emitted copy carries its transfer type once. Its register
+marker. Each emitted copy carries its allocation type once. Its register
 operands use the same alternatives as `RegisterAccess`. Projection maps
 `.saved` and `.temporary` to the [target bindings](#target-configuration)
 at that type. It preserves program register numbers, stack
@@ -2505,9 +2507,9 @@ instruction order and access metadata that the semantic checks omit.
 Instantiate the generic Lean model for AArch64 in the differential runner.
 The [shipped format](../proofs/jit/materializer-differential-format.md)
 uses `v` for eight-byte SIMD accesses. The revised format uses `d` for
-these accesses and gives each transfer type its own prefix.
+these accesses and gives each allocation type its own prefix.
 
-| Transfer type | Register | Stack | Saved | Temporary |
+| Allocation type | Register | Stack | Saved | Temporary |
 |---|---|---|---|---|
 | GPR32 | `w0` | `wstack0` | `wsaved` | `wtemporary` |
 | GPR64 | `x0` | `xstack0` | `xsaved` | `xtemporary` |
@@ -2556,7 +2558,7 @@ requires distinct offsets. The revised format requires unique
 | Purpose | Identity | Consequence |
 |---|---|---|
 | Dependency and uniqueness checks | Resolved extent | `dstack0` and `xstack1` occupy the same eight bytes. Writing both in a phase is invalid. |
-| Typed lookup | Extent and transfer type | `dstack0` and `dstack1` match. `xstack1` has a different type. |
+| Typed lookup | Extent and allocation type | `dstack0` and `dstack1` match. `xstack1` has a different type. |
 | Exact comparison | Prefix and original slot index | `{xstack1 ← x1, d0 ← dstack0}` must load from `dstack0` before storing to `xstack1`. |
 
 Lean retains the index on the access. The [C++ projection](../tests/materializer_differential/projection.cpp)

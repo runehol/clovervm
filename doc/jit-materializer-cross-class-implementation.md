@@ -38,9 +38,10 @@ work does not depend on the replacement allocator.
 
 Use [CloverJIT](../proofs/jit/CloverJIT) and the [transfer model](jit-register-allocation-materialization.md#transfer-model).
 
-- [x] **1.1 Typed accesses and storage.** Define abstract transfer types,
-  program register and stack accesses, storage projections, interference
-  and the scratch contract. Instantiate a small AArch64 example. Check
+- [x] **1.1 Typed accesses and storage.** Bundle the abstract
+  `AllocationType` in `Target` with program register and stack accesses
+  and storage projections. Define interference and the scratch contract.
+  Instantiate a small AArch64 example. Check
   shared register identities across widths, equal stack extents across
   classes, partial overlap and forbidden scratch aliases.
   Verified `CloverJIT.Transfer` and `CloverJIT.TransferExamples`. Downstream
@@ -48,7 +49,7 @@ Use [CloverJIT](../proofs/jit/CloverJIT) and the [transfer model](jit-register-a
 - [ ] **1.2 Transfers and copies.** Define mixed parallel phases, sequences
   and typed moves, loads and stores. Require unique destinations by
   storage. Accept fan-out and identity assignments. Reject aliased
-  destinations even when their transfer types differ.
+  destinations even when their allocation types differ.
 - [ ] **1.3 Trace execution.** Project schedules and copies into one
   `Trace`. Prove `execute_eq_origin` for arbitrary values. Contrast a
   simultaneous swap with the same writes executed sequentially.
@@ -151,7 +152,7 @@ understand the revised fixtures.
 
 ## Stage 5 — C++ core and differential comparison
 
-- [ ] **5.1 Target and storage.** Implement the transfer type, storage
+- [ ] **5.1 Target and storage.** Implement the allocation type, storage
   identity and scratch bindings for supported widths. Use byte extents
   for stack identity while retaining kind and offset for projection.
   Test reserved roles, aliases across kinds and invalid configurations.
@@ -204,7 +205,7 @@ switching the production path. Explain every mismatch.
   and Debug suite. Update the design, README and verification record with
   measured results and remaining limitations.
 
-**Done** — Production uses one resolver for the supported transfer types.
+**Done** — Production uses one resolver for the supported allocation types.
 The proof audit, exact differential results and integration tests refer to
 the same implementation. Future allocator policy and wider machine
 accesses remain independent work.

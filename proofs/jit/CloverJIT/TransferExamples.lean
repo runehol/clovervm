@@ -7,23 +7,23 @@ inductive RegisterClass where
   | gpr | simd
   deriving DecidableEq
 
-inductive TransferType where
+inductive AllocationType where
   | gpr32 | gpr64 | simd64 | simd128
   deriving DecidableEq
 
-def TransferType.cls : TransferType → RegisterClass
+def AllocationType.registerClass : AllocationType → RegisterClass
   | .gpr32 | .gpr64 => .gpr
   | .simd64 | .simd128 => .simd
 
-def TransferType.width : TransferType → Nat
+def AllocationType.width : AllocationType → Nat
   | .gpr32 => 4
   | .gpr64 | .simd64 => 8
   | .simd128 => 16
 
-structure RegisterRef (ty : TransferType) where
+structure RegisterRef (ty : AllocationType) where
   index : Fin 8
 
-structure StackRef (ty : TransferType) where
+structure StackRef (ty : AllocationType) where
   byteOffset : Int
 
 inductive Storage (Index : Type) where
@@ -36,15 +36,15 @@ def embed : Storage (Fin 8) → Storage Nat
   | .stack start size => .stack start size
 
 abbrev target : Target where
-  TransferType := TransferType
+  AllocationType := AllocationType
   ProgramStorage := Storage (Fin 8)
   AnyStorage := Storage Nat
-  transferTypeEq := inferInstance
+  allocationTypeEq := inferInstance
   programStorageEq := inferInstance
   anyStorageEq := inferInstance
   ProgramRegisterAccess := RegisterRef
   StackAccess := StackRef
-  registerStorage := fun {ty} r => .reg ty.cls r.index
+  registerStorage := fun {ty} r => .reg ty.registerClass r.index
   stackStorage := fun {ty} s => .stack s.byteOffset ty.width
   embed := embed
   embed_injective := by
@@ -59,19 +59,19 @@ example (a : target.AnyStorage) : interferes a a := by
   cases a <;> simp [interferes]
 
 def scratch : Scratch target where
-  saved t := .reg t.cls (if t.cls = .gpr then 16 else 30)
-  temporary t := .reg t.cls (if t.cls = .gpr then 17 else 31)
+  saved t := .reg t.registerClass (if t.registerClass = .gpr then 16 else 30)
+  temporary t := .reg t.registerClass (if t.registerClass = .gpr then 17 else 31)
 
 example : ScratchSafe interferes scratch where
   savedProgram := by
     intro t p
-    cases p <;> cases t <;> simp [scratch, embed, interferes, TransferType.cls] <;> omega
+    cases p <;> cases t <;> simp [scratch, embed, interferes, AllocationType.registerClass] <;> omega
   temporaryProgram := by
     intro t p
-    cases p <;> cases t <;> simp [scratch, embed, interferes, TransferType.cls] <;> omega
+    cases p <;> cases t <;> simp [scratch, embed, interferes, AllocationType.registerClass] <;> omega
   savedTemporary := by
     intro t u
-    cases t <;> cases u <;> simp [scratch, interferes, TransferType.cls]
+    cases t <;> cases u <;> simp [scratch, interferes, AllocationType.registerClass]
   savedCompatible := fun _ _ _ _ h => h
   temporaryCompatible := fun _ _ _ _ h => h
 
@@ -86,7 +86,7 @@ example : x1.storage ≠ d1.storage := by decide
 example : (RegisterAccess.program (T := target) (ty := .gpr64) ⟨1⟩).storage scratch =
     target.embed x1.storage := rfl
 
-private def slot (ty : TransferType) (offset : Int) : ProgramLocation target ty :=
+private def slot (ty : AllocationType) (offset : Int) : ProgramLocation target ty :=
   .stack ⟨offset⟩
 
 example : (slot .gpr64 0).storage = (slot .simd64 0).storage := rfl
@@ -97,13 +97,13 @@ private def pairCompatible (a b : target.ProgramStorage) : Prop :=
 example : ¬ pairCompatible (slot .gpr32 0).storage (slot .gpr64 0).storage := by
   intro h
   have same := h _ _ (.inl rfl) (.inr rfl) (by simp [slot, ProgramLocation.storage,
-    target, embed, interferes, TransferType.width])
+    target, embed, interferes, AllocationType.width])
   exact (by decide : target.embed (slot .gpr32 0).storage ≠
     target.embed (slot .gpr64 0).storage) same
 
 example : pairCompatible (slot .gpr64 0).storage (slot .simd64 8).storage := by
   rintro a b (rfl | rfl) (rfl | rfl) <;>
-    simp [slot, ProgramLocation.storage, target, embed, interferes, TransferType.width]
+    simp [slot, ProgramLocation.storage, target, embed, interferes, AllocationType.width]
 
 example : (RegisterAccess.saved (T := target) (ty := .gpr32)).storage scratch =
     (RegisterAccess.saved (T := target) (ty := .gpr64)).storage scratch := rfl

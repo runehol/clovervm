@@ -5,37 +5,37 @@ namespace CloverJIT
 /-- Only the target knows how to construct an access or interpret its type.
     Storage identity forgets the access type and any addressing metadata. -/
 structure Target where
-  TransferType : Type
+  AllocationType : Type
   ProgramStorage : Type
   AnyStorage : Type
-  transferTypeEq : DecidableEq TransferType
+  allocationTypeEq : DecidableEq AllocationType
   programStorageEq : DecidableEq ProgramStorage
   anyStorageEq : DecidableEq AnyStorage
-  ProgramRegisterAccess : TransferType → Type
-  StackAccess : TransferType → Type
+  ProgramRegisterAccess : AllocationType → Type
+  StackAccess : AllocationType → Type
   registerStorage : ∀ {ty}, ProgramRegisterAccess ty → ProgramStorage
   stackStorage : ∀ {ty}, StackAccess ty → ProgramStorage
   embed : ProgramStorage → AnyStorage
   embed_injective : ∀ {a b}, embed a = embed b → a = b
 
-attribute [instance] Target.transferTypeEq Target.programStorageEq Target.anyStorageEq
+attribute [instance] Target.allocationTypeEq Target.programStorageEq Target.anyStorageEq
 
-inductive ProgramLocation (T : Target) (ty : T.TransferType) where
+inductive ProgramLocation (T : Target) (ty : T.AllocationType) where
   | reg (access : T.ProgramRegisterAccess ty)
   | stack (access : T.StackAccess ty)
 
-inductive RegisterAccess (T : Target) (ty : T.TransferType) where
+inductive RegisterAccess (T : Target) (ty : T.AllocationType) where
   | program (r : T.ProgramRegisterAccess ty)
   | saved
   | temporary
 
 structure Scratch (T : Target) where
-  saved : T.TransferType → T.AnyStorage
-  temporary : T.TransferType → T.AnyStorage
+  saved : T.AllocationType → T.AnyStorage
+  temporary : T.AllocationType → T.AnyStorage
 
 abbrev Interference (T : Target) := T.AnyStorage → T.AnyStorage → Prop
 
-variable {T : Target} {ty : T.TransferType}
+variable {T : Target} {ty : T.AllocationType}
 
 def ProgramLocation.storage : ProgramLocation T ty → T.ProgramStorage
   | .reg r => T.registerStorage r
