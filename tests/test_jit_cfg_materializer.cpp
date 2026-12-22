@@ -1,5 +1,6 @@
 #include "jit/cfg_materializer.h"
 
+#include "jit/cfg_verifier.h"
 #include "test_helpers.h"
 
 #include <absl/container/flat_hash_map.h>
@@ -30,44 +31,69 @@ namespace cl::jit
                     PhysicalLocation::reg(dst)};
         }
 
-        struct Schedule
+        template <typename Sequence> struct TestSchedule
         {
-            absl::flat_hash_map<const Block *, TransferSequence> entries;
-            absl::flat_hash_map<InstructionId, TransferSequence> instructions;
-            absl::flat_hash_map<const Block *, TransferSequence> exits;
-            absl::flat_hash_map<const BlockEdge *, TransferSequence> edges;
+            absl::flat_hash_map<const Block *, Sequence> entries;
+            absl::flat_hash_map<InstructionId, Sequence> instructions;
+            absl::flat_hash_map<const Block *, Sequence> exits;
+            absl::flat_hash_map<const BlockEdge *, Sequence> edges;
 
             mutable std::vector<const Block *> entry_queries;
             mutable std::vector<InstructionId> before_queries;
             mutable std::vector<const Block *> exit_queries;
             mutable std::vector<const BlockEdge *> edge_queries;
 
-            static TransferSequence lookup(const auto &map, auto key)
+            static Sequence lookup(const auto &map, auto key)
             {
                 auto it = map.find(key);
-                return it == map.end() ? TransferSequence{} : it->second;
+                return it == map.end() ? Sequence{} : it->second;
             }
-            TransferSequence entry(const Block *b) const
+            Sequence entry(const Block *b) const
             {
                 entry_queries.push_back(b);
                 return lookup(entries, b);
             }
-            TransferSequence before(InstructionId id) const
+            Sequence before(InstructionId id) const
             {
                 before_queries.push_back(id);
                 return lookup(instructions, id);
             }
-            TransferSequence exit(const Block *b) const
+            Sequence exit(const Block *b) const
             {
                 exit_queries.push_back(b);
                 return lookup(exits, b);
             }
-            TransferSequence edge(const BlockEdge *e) const
+            Sequence edge(const BlockEdge *e) const
             {
                 edge_queries.push_back(e);
                 return lookup(edges, e);
             }
         };
+
+        using Schedule = TestSchedule<TransferSequence>;
+        using MixedSchedule = TestSchedule<materializer::TransferSequence>;
+
+        void expect_load(Instruction instruction, PhysicalRegister dst,
+                         StackLocation src)
+        {
+            ASSERT_EQ(InstructionKind::RegisterLoadStack, instruction.kind());
+            const RegisterLoadStackInstruction load =
+                instruction.as<RegisterLoadStackInstruction>();
+            EXPECT_EQ(dst, load.destination());
+            EXPECT_EQ(src.kind(), load.source().kind());
+            EXPECT_EQ(src.frame_offset(), load.source().frame_offset());
+        }
+
+        void expect_store(Instruction instruction, StackLocation dst,
+                          PhysicalRegister src)
+        {
+            ASSERT_EQ(InstructionKind::RegisterStoreStack, instruction.kind());
+            const RegisterStoreStackInstruction store =
+                instruction.as<RegisterStoreStackInstruction>();
+            EXPECT_EQ(src, store.source());
+            EXPECT_EQ(dst.kind(), store.destination().kind());
+            EXPECT_EQ(dst.frame_offset(), store.destination().frame_offset());
+        }
 
         void expect_move(Instruction instruction, PhysicalRegister dst,
                          PhysicalRegister src)
@@ -389,5 +415,140 @@ namespace cl::jit
         expect_move(result[2]->instruction_at(0), x(1), x(0));
         expect_move(result[2]->instruction_at(1), x(2), x(0));
         expect_move(result[2]->instruction_at(2), v(5), v(4));
+    }
+
+    TEST(JitCfgMaterializer, MixedEntryAndBeforeComposeInResolverOrder)
+    {
+        using enum AllocationType;
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        const ConstInstruction value =
+            builder.emplace_instruction<ConstInstruction>(entry, Value::True());
+        const BareReturnInstruction ret =
+            builder.emplace_instruction<BareReturnInstruction>(
+                entry, TaggedValueRef(value));
+        ControlFlowGraph *original = builder.finalize();
+
+        const PhysicalLocation a =
+            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -1});
+        const PhysicalLocation b =
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -2});
+        const std::array incoming{
+            materializer::Transfer{GPR64, PhysicalLocation::reg(x(1)), a},
+            materializer::Transfer{SIMD64, a, PhysicalLocation::reg(v(0))},
+            materializer::Transfer{SIMD64, PhysicalLocation::reg(v(1)), b},
+            materializer::Transfer{GPR64, b, PhysicalLocation::reg(x(2))}};
+        const std::array before{materializer::Transfer{
+            SIMD64, PhysicalLocation::reg(v(0)), PhysicalLocation::reg(v(2))}};
+        MixedSchedule schedule;
+        schedule.entries[entry] = {incoming};
+        schedule.instructions[value.id()] = {before};
+        const MaterializedCFG output =
+            materialize_cfg(session, *original, schedule, scratch);
+        const CfgVerificationResult verified = verify_cfg(*output.graph);
+        ASSERT_TRUE(verified.valid) << verified.message;
+        EXPECT_EQ(IRLevel::Machine, output.graph->ir_level());
+        const Block *block = output.graph->normal_entry_block();
+        ASSERT_EQ(7u, block->instruction_ids().size());
+        expect_load(block->instruction_at(0), v(0), a.stack());
+        expect_load(block->instruction_at(1), x(2), b.stack());
+        // The composed second read of a reuses the load into v0.
+        expect_move(block->instruction_at(2), v(2), v(0));
+        expect_store(block->instruction_at(3), a.stack(), x(1));
+        expect_store(block->instruction_at(4), b.stack(), v(1));
+        EXPECT_EQ(value.id(), block->instruction_ids()[5]);
+        EXPECT_EQ(ret.id(), block->instruction_ids()[6]);
+        EXPECT_EQ(value.id(), output.overlay.original_id(value.id()));
+    }
+
+    TEST(JitCfgMaterializer, MixedExitCycleCancelsOnlyOnOneArm)
+    {
+        using enum AllocationType;
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        Block *target = builder.emplace_block();
+        const ParameterInstruction condition =
+            builder.emplace_parameter<ParameterInstruction>(entry);
+        const ParameterInstruction result =
+            builder.emplace_parameter<ParameterInstruction>(target);
+        builder.emplace_parameter<ParameterInstruction>(target);
+        const std::array args{ProgramValueRef(condition),
+                              ProgramValueRef(condition)};
+        BlockEdge *yes = builder.make_block_edge(entry, target, args);
+        BlockEdge *no = builder.make_block_edge(entry, target, args);
+        const ConditionalBranchInstruction branch =
+            builder.emplace_instruction<ConditionalBranchInstruction>(
+                entry, TaggedValueRef(condition), yes, no);
+        builder.emplace_instruction<BareReturnInstruction>(
+            target, TaggedValueRef(result));
+        ControlFlowGraph *original = builder.finalize();
+
+        const PhysicalLocation a =
+            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -7});
+        const PhysicalLocation alias =
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -7});
+        const PhysicalLocation b =
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -8});
+        const std::array swap{materializer::Transfer{GPR64, b, alias},
+                              materializer::Transfer{SIMD64, a, b}};
+        const std::array undo{materializer::Transfer{SIMD64, b, a},
+                              materializer::Transfer{GPR64, alias, b}};
+        MixedSchedule schedule;
+        schedule.exits[entry] = {swap};
+        schedule.edges[yes] = {undo};
+        const MaterializedCFG output =
+            materialize_cfg(session, *original, schedule, scratch);
+        const CfgVerificationResult verified = verify_cfg(*output.graph);
+        ASSERT_TRUE(verified.valid) << verified.message;
+        const auto &blocks = output.graph->blocks();
+        ASSERT_EQ(3u, blocks.size());
+        const Block *helper = blocks[2];
+        const ConditionalBranchInstruction rebuilt =
+            blocks[0]->instruction_at(0).as<ConditionalBranchInstruction>();
+        EXPECT_NE(branch.id(), rebuilt.id());
+        EXPECT_EQ(branch.id(), output.overlay.original_id(rebuilt.id()));
+        EXPECT_EQ(condition.id(), rebuilt.condition().instruction_id());
+        EXPECT_EQ(blocks[1], rebuilt.true_edge()->target());
+        EXPECT_EQ(helper, rebuilt.false_edge()->target());
+        EXPECT_EQ(yes->arguments(), rebuilt.true_edge()->arguments());
+        EXPECT_EQ(no->arguments(), rebuilt.false_edge()->arguments());
+        EXPECT_EQ(target->parameter_ids(), blocks[1]->parameter_ids());
+        EXPECT_TRUE(helper->parameter_ids().empty());
+        ASSERT_EQ(5u, helper->instruction_ids().size());
+        expect_load(helper->instruction_at(0), v(30), a.stack());
+        expect_load(helper->instruction_at(1), x(17), b.stack());
+        expect_store(helper->instruction_at(2), alias.stack(), x(17));
+        expect_store(helper->instruction_at(3), b.stack(), v(30));
+        ASSERT_EQ(1u, helper->block_successor_edges().size());
+        EXPECT_EQ(blocks[1], helper->block_successor_edges()[0]->target());
+        EXPECT_TRUE(helper->block_successor_edges()[0]->arguments().empty());
+        const InstructionId jump = helper->instruction_ids().back();
+        EXPECT_EQ(jump, output.overlay.original_id(jump));
+    }
+
+    TEST(JitCfgMaterializer, RejectsUnrepresentableMachineCopyWidths)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        const ParameterInstruction value =
+            builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        ControlFlowGraph *original = builder.finalize();
+        for(AllocationType type:
+            {AllocationType::GPR32, AllocationType::SIMD128})
+        {
+            const std::array phase{materializer::Transfer{
+                type, PhysicalLocation::reg({register_class(type), 0}),
+                PhysicalLocation::reg({register_class(type), 1})}};
+            MixedSchedule schedule;
+            schedule.entries[entry] = {phase};
+            EXPECT_DEATH(
+                (void)materialize_cfg(session, *original, schedule, scratch),
+                "unsupported Machine copy width");
+        }
     }
 }  // namespace cl::jit

@@ -1,7 +1,6 @@
 #include "jit/cfg_materializer.h"
 
 #include <cassert>
-#include <span>
 #include <utility>
 #include <variant>
 
@@ -43,32 +42,18 @@ namespace cl::jit::materializer_detail
                        : scratch.temporary;
         }
 
-        void emit_class(GraphBuilder &builder, Block *block,
-                        std::span<const InsertedCopy> copies,
-                        ScratchPair scratch)
+        // No original instruction separates the phases. Composition can
+        // cancel copies or reuse loads across the boundary.
+        template <typename Sequence, typename Lower>
+        auto combine(const Sequence &first, const Sequence &second, Lower lower)
         {
-            for(const auto &copy: copies)
-            {
-                if(auto *mov = std::get_if<Mov>(&copy))
-                {
-                    builder.emplace_instruction<RegisterMoveInstruction>(
-                        block, resolve(mov->destination, scratch),
-                        resolve(mov->source, scratch));
-                }
-                else if(auto *load = std::get_if<LoadStack>(&copy))
-                {
-                    builder.emplace_instruction<RegisterLoadStackInstruction>(
-                        block, load->source,
-                        resolve(load->destination, scratch));
-                }
-                else
-                {
-                    auto &store = std::get<StoreStack>(copy);
-                    builder.emplace_instruction<RegisterStoreStackInstruction>(
-                        block, store.destination,
-                        resolve(store.source, scratch));
-                }
-            }
+            if(first.empty())
+                return lower(second);
+            if(second.empty())
+                return lower(first);
+            Sequence combined = first;
+            combined.insert(combined.end(), second.begin(), second.end());
+            return lower(combined);
         }
     }  // namespace
 
@@ -109,49 +94,65 @@ namespace cl::jit::materializer_detail
         }
     }
 
+    void MaterializedBlockBuilder::emit_copy(Block *block,
+                                             const CopyOperation &copy,
+                                             ScratchPair scratch)
+    {
+        if(auto *mov = std::get_if<Mov>(&copy))
+        {
+            builder_.emplace_instruction<RegisterMoveInstruction>(
+                block, resolve(mov->destination, scratch),
+                resolve(mov->source, scratch));
+        }
+        else if(auto *load = std::get_if<LoadStack>(&copy))
+        {
+            builder_.emplace_instruction<RegisterLoadStackInstruction>(
+                block, load->source, resolve(load->destination, scratch));
+        }
+        else
+        {
+            const StoreStack &store = std::get<StoreStack>(copy);
+            builder_.emplace_instruction<RegisterStoreStackInstruction>(
+                block, store.destination, resolve(store.source, scratch));
+        }
+    }
+
     void MaterializedBlockBuilder::emit_copies(Block *block,
                                                const Copies &copies)
     {
-        emit_class(builder_, block, copies.gpr, scratch_.gpr);
-        emit_class(builder_, block, copies.simd, scratch_.simd);
+        for(const InsertedCopy &copy: copies.gpr)
+            emit_copy(block, copy, scratch_.gpr);
+        for(const InsertedCopy &copy: copies.simd)
+            emit_copy(block, copy, scratch_.simd);
     }
 
-    // No original instruction separates these phases. Compose them
-    // together so cancellation and load reuse can cross the boundary.
+    void
+    MaterializedBlockBuilder::emit_copies(Block *block,
+                                          const materializer::Copies &copies)
+    {
+        for(const materializer::InsertedCopy &copy: copies)
+        {
+            // Machine copy opcodes currently encode only eight-byte accesses.
+            if(byte_width(copy.type) != 8)
+            {
+                fatal("unsupported Machine copy width");
+            }
+            emit_copy(block, copy.operation, scratch_for(scratch_, copy.type));
+        }
+    }
+
     Copies
     MaterializedBlockBuilder::lower_combined(const TransferSequence &first,
                                              const TransferSequence &second)
     {
-        if(first.empty())
-        {
-            return lower_transfers(second);
-        }
-        if(second.empty())
-        {
-            return lower_transfers(first);
-        }
-        auto combined = first;
-        combined.insert(combined.end(), second.begin(), second.end());
-        return lower_transfers(combined);
+        return combine(first, second, lower_transfers);
     }
 
-    BlockEdge *MaterializedBlockBuilder::make_edge(Block *block,
-                                                   const BlockEdge &original,
-                                                   const Copies &copies)
+    materializer::Copies MaterializedBlockBuilder::lower_combined(
+        const materializer::TransferSequence &first,
+        const materializer::TransferSequence &second)
     {
-        Block *target = rebuilt_.at(original.target());
-        if(!copies.empty())
-        {
-            Block *helper = builder_.emplace_block();
-            builder_.set_loop_depth(helper, block->loop_depth());
-            emit_copies(helper, copies);
-            builder_.emplace_instruction<UnconditionalBranchInstruction>(
-                helper, builder_.make_block_edge(helper, target));
-            target = helper;
-        }
-        // The arguments name uses in the source, even when a helper
-        // performs the transfer. The helper itself has no SSA arguments.
-        return builder_.make_block_edge(block, target, original.arguments());
+        return combine(first, second, materializer::lower_transfers);
     }
 
     MaterializedCFG MaterializedBlockBuilder::finalize()

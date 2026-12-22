@@ -379,9 +379,12 @@ and the v2 format unchanged.
   passed. The Lean runner matched the expected copies for all ten
   [directed scenarios](../tests/test_jit_materializer_resolver.cpp)
   transcribed by hand. Automated comparison resumes in 5.5.
-- [ ] **5.4 CFG projection.** Exercise the new core on real CFGs through
-  the test adapter. Resolve scratch roles, preserve stack metadata and
-  check original instruction IDs, overlays, arguments and helper targets.
+- [x] **5.4 CFG projection.** The [shared builder](../src/jit/cfg_materializer.h)
+  accepts either schedule. Mixed copies retain resolver order and bind
+  scratch by allocation type. Machine projection rejects non-eight-byte
+  copies. [CFG tests](../tests/test_jit_cfg_materializer.cpp) verify stack
+  aliases, IDs, overlays, duplicate arguments and selective helper routing.
+  All 55 focused tests and `ninja -C build-debug all check` passed.
 - [ ] **5.5 Differential format.** Bring the C++ runner, Python generator,
   comparator and [fixture contract](../proofs/jit/materializer-differential-format.md)
   into agreement with version 2 and migrate the shared fixtures together.

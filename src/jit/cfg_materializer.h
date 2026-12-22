@@ -2,6 +2,7 @@
 #define CL_JIT_CFG_MATERIALIZER_H
 
 #include "jit/graph_builder.h"
+#include "jit/materializer_resolver.h"
 #include "jit/physical_register.h"
 #include "jit/transfer_resolver.h"
 
@@ -11,8 +12,13 @@ namespace cl::jit
 {
     namespace materializer_detail
     {
+        template <typename Schedule>
+        concept SupportedSchedule =
+            TransferSchedule<Schedule> ||
+            TransferScheduleFor<Schedule, materializer::TransferSequence>;
+
         class MaterializedBlockBuilder;
-    }
+    }  // namespace materializer_detail
 
     class InstructionIdOverlay
     {
@@ -43,12 +49,13 @@ namespace cl::jit
                                      const ControlFlowGraph &source,
                                      MaterializationScratch scratch);
 
-            template <TransferSchedule Schedule>
+            template <SupportedSchedule Schedule>
             void materialize_block(const Block &original,
                                    const Schedule &schedule)
             {
                 Block *block = rebuilt_.at(&original);
-                TransferSequence entry = schedule.entry(&original);
+                using Sequence = decltype(schedule.entry(&original));
+                Sequence entry = schedule.entry(&original);
                 for(Instruction instruction: original.instructions())
                 {
                     // The first instruction can itself be the terminator.
@@ -64,7 +71,7 @@ namespace cl::jit
                         continue;
                     }
 
-                    const TransferSequence exit = schedule.exit(&original);
+                    const Sequence exit = schedule.exit(&original);
                     auto lower_edge = [&](const BlockEdge *edge) {
                         return make_edge(
                             block, *edge,
@@ -102,9 +109,35 @@ namespace cl::jit
         private:
             static Copies lower_combined(const TransferSequence &first,
                                          const TransferSequence &second);
+            static materializer::Copies
+            lower_combined(const materializer::TransferSequence &first,
+                           const materializer::TransferSequence &second);
+            void emit_copy(Block *block, const CopyOperation &copy,
+                           ScratchPair scratch);
             void emit_copies(Block *block, const Copies &copies);
+            void emit_copies(Block *block, const materializer::Copies &copies);
+
+            template <typename CopyList>
             BlockEdge *make_edge(Block *block, const BlockEdge &original,
-                                 const Copies &copies);
+                                 const CopyList &copies)
+            {
+                Block *target = rebuilt_.at(original.target());
+                if(!copies.empty())
+                {
+                    Block *helper = builder_.emplace_block();
+                    builder_.set_loop_depth(helper, block->loop_depth());
+                    emit_copies(helper, copies);
+                    builder_
+                        .emplace_instruction<UnconditionalBranchInstruction>(
+                            helper, builder_.make_block_edge(helper, target));
+                    target = helper;
+                }
+                // The arguments name uses in the source, even when a helper
+                // performs the transfer. The helper itself has no SSA
+                // arguments.
+                return builder_.make_block_edge(block, target,
+                                                original.arguments());
+            }
 
             GraphBuilder builder_;
             MaterializationScratch scratch_;
@@ -115,7 +148,7 @@ namespace cl::jit
 
     // Both graphs live in the same session. The schedule is queried only
     // with identities from the published MachineSSA graph.
-    template <TransferSchedule Schedule>
+    template <materializer_detail::SupportedSchedule Schedule>
     MaterializedCFG
     materialize_cfg(CompilationSession &session, const ControlFlowGraph &source,
                     const Schedule &schedule, MaterializationScratch scratch)

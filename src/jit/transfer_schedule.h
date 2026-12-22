@@ -30,15 +30,18 @@ namespace cl::jit
     // Queries return owned phase descriptors. The provider keeps the transfers
     // they reference alive and stable throughout materialization.
     // An absent point returns an empty sequence.
-    template <typename Schedule>
-    concept TransferSchedule =
+    template <typename Schedule, typename Sequence>
+    concept TransferScheduleFor =
         requires(const Schedule &schedule, const Block *block, InstructionId id,
                  const BlockEdge *edge) {
-            { schedule.entry(block) } -> std::same_as<TransferSequence>;
-            { schedule.before(id) } -> std::same_as<TransferSequence>;
-            { schedule.exit(block) } -> std::same_as<TransferSequence>;
-            { schedule.edge(edge) } -> std::same_as<TransferSequence>;
+            { schedule.entry(block) } -> std::same_as<Sequence>;
+            { schedule.before(id) } -> std::same_as<Sequence>;
+            { schedule.exit(block) } -> std::same_as<Sequence>;
+            { schedule.edge(edge) } -> std::same_as<Sequence>;
         };
+
+    template <typename Schedule>
+    concept TransferSchedule = TransferScheduleFor<Schedule, TransferSequence>;
 }  // namespace cl::jit
 
 #endif  // CL_JIT_TRANSFER_SCHEDULE_H
