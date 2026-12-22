@@ -17,6 +17,8 @@ import CloverJIT.CompositionExamples
 import CloverJIT.CompositionProofs
 import CloverJIT.Pending
 import CloverJIT.PendingExamples
+import CloverJIT.Substitution
+import CloverJIT.SubstitutionExamples
 import CloverJIT.Resolver
 import CloverJIT.ResolverInvariants
 import CloverJIT.ResolverProofs

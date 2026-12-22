@@ -1186,10 +1186,11 @@ The new source is either `saved` or a register whose write is complete.
 For `[x1 ← x2, x2 ← x3, x4 ← x2]`, removing `x1 ← x2` leaves `x2`
 blocked because `x4` still reads it. Removing `x4 ← x2` releases `x2`.
 
-Both implementations redirect surviving reads before checking readiness.
-Lean's `updateReady` tests for remaining readers and maps over the survivors
-if there are none. C++ skips the check for a consumed scratch source.
-For a program source, it calls `has_reader` and, if no reader remains,
+Both implementations redirect surviving reads before checking readiness
+and skip the check for a consumed scratch source. For a program source,
+Lean's [`updateReady`](../proofs/jit/CloverJIT/Substitution.lean) tests for
+remaining readers and maps over the survivors if there are none.
+C++ calls `has_reader` and, if no reader remains,
 finds the unique pending writer, if any, and sets its flag.
 
 ### Termination and cost

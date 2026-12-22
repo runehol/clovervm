@@ -1,20 +1,8 @@
-import CloverJIT.Pending
+import CloverJIT.Substitution
 
 namespace CloverJIT
 
 variable {cls : RegisterClass}
-
-inductive Substitution (cls : RegisterClass) where
-  | save (src : ProgramLocation cls)
-  | reuseLoad (slot : StackSlot cls) (dst : ProgramRegister cls)
-  deriving DecidableEq, Repr
-
-def Substitution.apply (sub : Substitution cls) (src : AnyLocation cls) : AnyLocation cls :=
-  match sub with
-  | .save old =>
-      if src = old.embed then .reg (.inr .saved) else src
-  | .reuseLoad slot dst =>
-      if src = .stack slot then .reg (.inl dst) else src
 
 def PendingAssignment.emit (a : PendingAssignment cls) : List (InsertedCopy cls) :=
   match a.dst, a.src with
@@ -35,18 +23,6 @@ def PendingAssignment.substitution (a : PendingAssignment cls) : Option (Substit
     | .reg dst, .stack slot => some (.reuseLoad slot dst)
     | _, _ => none
   else some (.save a.dst)
-
-def redirect (ps : List (PendingAssignment cls)) (sub : Option (Substitution cls)) :
-    List (PendingAssignment cls) :=
-  match sub with
-  | none => ps
-  | some r => ps.map fun a => { a with src := r.apply a.src }
-
-/-- After redirection only the writer of the consumed source can become ready. -/
-def updateReady (ps : List (PendingAssignment cls)) (src : AnyLocation cls) :
-    List (PendingAssignment cls) :=
-  if ps.any (fun a => a.src == src) then ps
-  else ps.map fun a => { a with ready := a.ready || a.dst.embed == src }
 
 structure StepResult (cls : RegisterClass) where
   copies    : List (InsertedCopy cls)
