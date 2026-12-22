@@ -14,7 +14,7 @@ The [AArch64 backend](../src/jit/aarch64_backend.cpp) and the C++
 [differential runner](../tests/materializer_differential/runner.cpp)
 use the same [mixed resolver](../src/jit/materializer_resolver.cpp).
 The [implementation plan](jit-materializer-cross-class-implementation.md)
-tracks integration regressions and retirement of the per-class path
+records how the mixed resolver replaced the per-class path
 shipped in [#317](https://github.com/runehol/clovervm/pull/317).
 
 ## Why resolve transfers across register classes?
@@ -2135,7 +2135,7 @@ verifies it against the original CFG. It returns a `PublishedAllocation`
 or a `RegisterAllocationError`.
 
 The [backend](../src/jit/aarch64_backend.cpp) passes the original CFG,
-schedule and scratch pairs to `materialize_cfg<materializer::lower_transfers>`.
+schedule and scratch pairs to `materialize_cfg`.
 Both graphs live in one compilation session. [`AllocationAndCFG`](../src/jit/aarch64_backend.h)
 owns the publication and [branch overlay](#instruction-id-overlay) through
 observation and emission.
@@ -2344,12 +2344,12 @@ allocator still assigns separate spill slots to touching lifetimes.
 ### Block-local lowering on the source CFG
 
 Production and differential fixtures both use real CFGs. The
-[builder](../src/jit/cfg_materializer.h) takes the lowering function as a
-compile-time argument. Only tests still select the
-[per-class resolver](../src/jit/transfer_resolver.cpp).
+[builder](../src/jit/cfg_materializer.h) accepts any transfer schedule
+and calls [`materializer::lower_transfers`](../src/jit/materializer_resolver.cpp)
+for each uninterrupted sequence.
 
 ```cpp
-template<auto lower, TransferSchedule Schedule>
+template<TransferSchedule Schedule>
 void MaterializedBlockBuilder::materialize_block(
     const Block &original, const Schedule &schedule);
 ```

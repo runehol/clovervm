@@ -100,6 +100,13 @@ namespace cl::jit::materializer
               {{GPR64, x3, x1}, {GPR64, x4, x2}});
     }
 
+    TEST(JitMaterializerComposition, FixedOperandReadsSpill)
+    {
+        const std::array spill{Transfer{GPR64, x2, slot}};
+        const std::array fixed{Transfer{GPR64, slot, x1}};
+        check({spill, fixed}, {{GPR64, x2, slot}, {GPR64, x2, x1}});
+    }
+
     TEST(JitMaterializerComposition, KeepsLastTypeAndAliasAtFirstPosition)
     {
         const std::array stores{Transfer{GPR64, x1, local},

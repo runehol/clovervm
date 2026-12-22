@@ -114,6 +114,27 @@ namespace cl::jit::materializer
                         {GPR64, Mov{x3, saved}}});
     }
 
+    TEST(JitMaterializerResolver, InterleavedCyclesUseTheirOwnScratchClass)
+    {
+        const std::array phase{write(SIMD64, d0, d1), write(GPR64, x1, x2),
+                               write(GPR64, x2, x1), write(SIMD64, d1, d0)};
+        check({phase}, {{SIMD64, Mov{saved, d0}},
+                        {SIMD64, Mov{d0, d1}},
+                        {SIMD64, Mov{d1, saved}},
+                        {GPR64, Mov{saved, x1}},
+                        {GPR64, Mov{x1, x2}},
+                        {GPR64, Mov{x2, saved}}});
+    }
+
+    TEST(JitMaterializerResolver, StackSwapKeepsSavedLiveAcrossTemporary)
+    {
+        const std::array phase{write(GPR64, a, b), write(GPR64, b, a)};
+        check({phase}, {{GPR64, LoadStack{saved, a}},
+                        {GPR64, LoadStack{temp, b}},
+                        {GPR64, StoreStack{a, temp}},
+                        {GPR64, StoreStack{b, saved}}});
+    }
+
     TEST(JitMaterializerResolver, ReadyRegisterTiesAndLastReader)
     {
         const std::array phase{write(GPR64, x0, x1), write(GPR64, x1, x2),

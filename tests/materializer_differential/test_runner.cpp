@@ -95,7 +95,7 @@ namespace cl::jit::differential
         EXPECT_EQ(originals[2]->parameter_ids()[0],
                   terminal.return_value().instruction_id());
 
-        auto [graph, overlay] = materialize_cfg<materializer::lower_transfers>(
+        auto [graph, overlay] = materialize_cfg(
             session, *input.graph, input.schedule, fixture.scratch);
         ASSERT_TRUE(graph->is_published());
         EXPECT_EQ(IRLevel::Machine, graph->ir_level());
@@ -158,7 +158,7 @@ namespace cl::jit::differential
         expect_borrowed(source.terminator.edges[0].transfers,
                         input.schedule.edge(back));
 
-        auto [graph, overlay] = materialize_cfg<materializer::lower_transfers>(
+        auto [graph, overlay] = materialize_cfg(
             session, *input.graph, input.schedule, fixture.scratch);
         ASSERT_EQ(2u, graph->blocks().size());
         auto *rebuilt = graph->blocks()[1];
@@ -226,8 +226,8 @@ namespace cl::jit::differential
         const auto fixture = branch_fixture();
         CompilationSession session{test::compiler_thread()};
         auto input = build_input(session, fixture);
-        auto output = materialize_cfg<materializer::lower_transfers>(
-            session, *input.graph, input.schedule, fixture.scratch);
+        auto output = materialize_cfg(session, *input.graph, input.schedule,
+                                      fixture.scratch);
         auto blocks =
             Json::parse(serialize_result(fixture, input, output)).at("blocks");
         ASSERT_EQ(3u, blocks.size());
@@ -322,9 +322,8 @@ namespace cl::jit::differential
         const Fixture actual = parse_fixture(fixture.dump());
         CompilationSession session{test::compiler_thread()};
         const FixtureInput input = build_input(session, actual);
-        const MaterializedCFG output =
-            materialize_cfg<materializer::lower_transfers>(
-                session, *input.graph, input.schedule, actual.scratch);
+        const MaterializedCFG output = materialize_cfg(
+            session, *input.graph, input.schedule, actual.scratch);
         // Both helpers still swap the same slots, but each uses the wrong
         // class.
         expect_rejection(expected, input, output,
@@ -343,8 +342,8 @@ namespace cl::jit::differential
         const Fixture actual = parse_fixture(fixture.dump());
         CompilationSession session{test::compiler_thread()};
         auto input = build_input(session, actual);
-        auto output = materialize_cfg<materializer::lower_transfers>(
-            session, *input.graph, input.schedule, actual.scratch);
+        auto output = materialize_cfg(session, *input.graph, input.schedule,
+                                      actual.scratch);
         auto blocks =
             Json::parse(serialize_result(expected, input, output)).at("blocks");
         ASSERT_EQ(2u, blocks.size());
@@ -386,8 +385,8 @@ namespace cl::jit::differential
         const Fixture fixture = direct_branch_fixture();
         CompilationSession session{test::compiler_thread()};
         auto input = build_input(session, fixture);
-        auto output = materialize_cfg<materializer::lower_transfers>(
-            session, *input.graph, input.schedule, fixture.scratch);
+        auto output = materialize_cfg(session, *input.graph, input.schedule,
+                                      fixture.scratch);
         output.overlay = {};
         expect_rejection(fixture, input, output, "incorrect branch overlay");
 
@@ -406,8 +405,8 @@ namespace cl::jit::differential
                          "changed branch condition");
 
         auto other = build_input(session, fixture);
-        auto wrong = materialize_cfg<materializer::lower_transfers>(
-            session, *other.graph, other.schedule, fixture.scratch);
+        auto wrong = materialize_cfg(session, *other.graph, other.schedule,
+                                     fixture.scratch);
         expect_rejection(fixture, input, wrong, "incorrect block parameters");
     }
 }  // namespace cl::jit::differential

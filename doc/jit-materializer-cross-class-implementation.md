@@ -2,8 +2,8 @@
 
 [Design](jit-register-allocation-materialization.md) · [Design PR #323](https://github.com/runehol/clovervm/pull/323)
 
-**Status** — Production integration checks passed. Retire the per-class
-resolver in 6.5. Live-through interference moves to the allocator proof.
+**Status** — The mixed resolver is the only C++ path. Final verification
+and documentation are next in 6.5b. Live-through interference moves to the allocator proof.
 Each checkbox is a separately reviewable slice. Mark it complete after its
 checks pass. Revisit the next slice against the actual proofs and interfaces
 as they land.
@@ -20,7 +20,7 @@ work does not depend on the replacement allocator.
   such as inference. Replace superseded claims as their modules migrate.
   Downstream modules may temporarily fail to build.
 - **C++ switched in 6.3.** Production and the differential runner use
-  the same mixed resolver. Keep the per-class path for tests until 6.5.
+  the same mixed resolver. 6.5a removed the remaining per-class test path.
 - Start differential and production coverage with GPR64 and SIMD64.
   Exercise GPR32 and SIMD128 in Lean. Defer wider backend support, partial
   stack overlap, new frame addressing and changes to allocation policy.
@@ -363,7 +363,7 @@ and the v2 format unchanged.
   offset limits and invalid scratch bindings without transfer operands.
   All 11 focused tests and `ninja -C build-debug all check` passed.
 - [x] **5.2 Composition.** The [mixed composer](../src/jit/materializer_composition.cpp)
-  runs alongside [per-class composition](../src/jit/transfer_composition.cpp).
+  initially ran alongside per-class composition.
   A forward scan by storage key keeps each destination's first position
   and last writer's type and access. Typed backward lookup traces sources
   through the original phases before dropping identities.
@@ -510,11 +510,15 @@ eight-byte accesses and cannot observe unrelated live-through values.
   and cancellation on one arm. It preserves distinct argument order on
   the two arms. All 271 focused C++ tests, the CLI check and
   `ninja -C build-debug all check` passed.
-- [ ] **6.5 Retire the old C++ path.** Remove obsolete per-class C++
-  lowering and temporary test plumbing once all consumers use the new path.
-  Repeat the Lean audit, runner tests, exact comparisons, seeded campaign
-  and Debug suite. Update the design, README and verification record with
-  measured results and remaining limitations.
+- [x] **6.5a Retire the old C++ path.** Removed per-class composition,
+  resolution and the lowering template argument. Kept the schedule
+  interface and shared copy types. Migrated distinct schedule, composition,
+  resolver and projection tests. All 257 focused C++ tests, the CLI check
+  and `ninja -C build-debug all check` passed.
+- [ ] **6.5b Final verification and documentation.** Repeat the Lean audit,
+  runner tests, exact comparisons, seeded campaign and Debug suite. Update
+  the design, README and verification record with measured results and
+  remaining limitations.
 - [ ] **6.6 JIT Lean CI.** Add a standalone job to the
   [workflow](../.github/workflows/cmake-multi-platform.yml) using the
   pinned JIT toolchain. Build the Lean project, check the axiom audit

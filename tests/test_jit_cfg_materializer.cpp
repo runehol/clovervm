@@ -134,8 +134,8 @@ namespace cl::jit
                                                         region->id());
         auto *original = builder.finalize();
 
-        auto [graph, overlay] = materialize_cfg<lower_per_class>(
-            session, *original, Schedule{}, scratch);
+        auto [graph, overlay] =
+            materialize_cfg(session, *original, Schedule{}, scratch);
         EXPECT_NE(original, graph);
         EXPECT_TRUE(graph->is_published());
         EXPECT_EQ(IRLevel::Machine, graph->ir_level());
@@ -182,8 +182,8 @@ namespace cl::jit
         Schedule schedule;
         schedule.entries[entry] = {reload, reload};
         schedule.instructions[ret.id()] = {copy, store};
-        MaterializedCFG output = materialize_cfg<lower_per_class>(
-            session, *original, schedule, scratch);
+        MaterializedCFG output =
+            materialize_cfg(session, *original, schedule, scratch);
 
         EXPECT_EQ((std::vector<const Block *>{entry}), schedule.entry_queries);
         EXPECT_EQ(entry->instruction_ids(), schedule.before_queries);
@@ -225,16 +225,19 @@ namespace cl::jit
         schedule.entries[entry] = {simd};
         schedule.instructions[value.id()] = {gpr};
         schedule.instructions[ret.id()] = {last};
-        auto [graph, overlay] = materialize_cfg<lower_per_class>(
-            session, *original, schedule, scratch);
+        auto [graph, overlay] =
+            materialize_cfg(session, *original, schedule, scratch);
         auto *block = graph->normal_entry_block();
         EXPECT_EQ(entry->instruction_ids(), schedule.before_queries);
         ASSERT_EQ(10u, block->instruction_ids().size());
+        expect_move(block->instruction_at(0), v(30), v(1));
+        expect_move(block->instruction_at(1), v(1), v(2));
+        expect_move(block->instruction_at(2), v(2), v(30));
         for(size_t i = 0; i < 2; ++i)
         {
             auto load =
-                block->instruction_at(i).as<RegisterLoadStackInstruction>();
-            auto store = block->instruction_at(i + 2)
+                block->instruction_at(i + 3).as<RegisterLoadStackInstruction>();
+            auto store = block->instruction_at(i + 5)
                              .as<RegisterStoreStackInstruction>();
             auto cell = i == 0 ? a.stack() : b.stack();
             EXPECT_EQ(cell.frame_offset(), load.source().frame_offset());
@@ -244,9 +247,6 @@ namespace cl::jit
             EXPECT_EQ(i == 0 ? x(16) : x(17), load.destination());
             EXPECT_EQ(i == 0 ? x(17) : x(16), store.source());
         }
-        expect_move(block->instruction_at(4), v(30), v(1));
-        expect_move(block->instruction_at(5), v(1), v(2));
-        expect_move(block->instruction_at(6), v(2), v(30));
         EXPECT_EQ(value.id(), block->instruction_ids()[7]);
         expect_move(block->instruction_at(8), x(3), x(0));
         EXPECT_EQ(ret.id(), block->instruction_ids().back());
@@ -289,8 +289,8 @@ namespace cl::jit
         schedule.edges[yes] = {taken};
         schedule.edges[no] = {other};
         schedule.edges[back] = {repeat};
-        auto [graph, overlay] = materialize_cfg<materializer::lower_transfers>(
-            session, *original, schedule, scratch);
+        auto [graph, overlay] =
+            materialize_cfg(session, *original, schedule, scratch);
         const std::vector<const Block *> sources{entry, loop};
         EXPECT_EQ(sources, schedule.entry_queries);
         EXPECT_EQ(sources, schedule.exit_queries);
@@ -348,8 +348,7 @@ namespace cl::jit
         Schedule cancelled;
         cancelled.exits[loop] = {swap};
         cancelled.edges[back] = {swap};
-        auto direct = materialize_cfg<materializer::lower_transfers>(
-            session, *original, cancelled, scratch);
+        auto direct = materialize_cfg(session, *original, cancelled, scratch);
         ASSERT_EQ(2u, direct.graph->blocks().size());
         auto *new_loop = direct.graph->blocks()[1];
         EXPECT_NE(loop, new_loop);
@@ -365,8 +364,7 @@ namespace cl::jit
         // cancels it. The other arm still has to execute the swap.
         cancelled.exits[entry] = {swap};
         cancelled.edges[yes] = {swap};
-        auto partial = materialize_cfg<materializer::lower_transfers>(
-            session, *original, cancelled, scratch);
+        auto partial = materialize_cfg(session, *original, cancelled, scratch);
         const auto &routed = partial.graph->blocks();
         ASSERT_EQ(3u, routed.size());
         auto split =
@@ -403,29 +401,18 @@ namespace cl::jit
         mixed.instructions[jump.id()] = {swap, before};
         mixed.exits[entry] = {exit};
         mixed.edges[edge] = {repeat, taken};
-        MaterializedCFG output = materialize_cfg<lower_per_class>(
-            session, *original, mixed, scratch);
+        MaterializedCFG output =
+            materialize_cfg(session, *original, mixed, scratch);
         const auto &result = output.graph->blocks();
         ASSERT_EQ(3u, result.size());
         ASSERT_EQ(2u, result[0]->instruction_ids().size());
         expect_move(result[0]->instruction_at(0), x(4), x(3));
         EXPECT_EQ(result[2], result[0]->block_successor_edges()[0]->target());
         ASSERT_EQ(4u, result[2]->instruction_ids().size());
+        // Preserve first-destination order across register classes.
         expect_move(result[2]->instruction_at(0), x(1), x(0));
-        expect_move(result[2]->instruction_at(1), x(2), x(0));
-        expect_move(result[2]->instruction_at(2), v(5), v(4));
-
-        // The same typed schedule selects either algorithm. Mixed lowering
-        // preserves first-destination order across register classes.
-        const MaterializedCFG ordered =
-            materialize_cfg<materializer::lower_transfers>(session, *original,
-                                                           mixed, scratch);
-        const auto &blocks = ordered.graph->blocks();
-        ASSERT_EQ(3u, blocks.size());
-        ASSERT_EQ(4u, blocks[2]->instruction_ids().size());
-        expect_move(blocks[2]->instruction_at(0), x(1), x(0));
-        expect_move(blocks[2]->instruction_at(1), v(5), v(4));
-        expect_move(blocks[2]->instruction_at(2), x(2), x(0));
+        expect_move(result[2]->instruction_at(1), v(5), v(4));
+        expect_move(result[2]->instruction_at(2), x(2), x(0));
     }
 
     TEST(JitCfgMaterializer, MixedEntryAndBeforeComposeInResolverOrder)
@@ -456,8 +443,7 @@ namespace cl::jit
         schedule.entries[entry] = {incoming};
         schedule.instructions[value.id()] = {before};
         const MaterializedCFG output =
-            materialize_cfg<materializer::lower_transfers>(session, *original,
-                                                           schedule, scratch);
+            materialize_cfg(session, *original, schedule, scratch);
         const CfgVerificationResult verified = verify_cfg(*output.graph);
         ASSERT_TRUE(verified.valid) << verified.message;
         EXPECT_EQ(IRLevel::Machine, output.graph->ir_level());
@@ -511,8 +497,7 @@ namespace cl::jit
         schedule.exits[entry] = {swap};
         schedule.edges[yes] = {undo};
         const MaterializedCFG output =
-            materialize_cfg<materializer::lower_transfers>(session, *original,
-                                                           schedule, scratch);
+            materialize_cfg(session, *original, schedule, scratch);
         const CfgVerificationResult verified = verify_cfg(*output.graph);
         ASSERT_TRUE(verified.valid) << verified.message;
         const auto &blocks = output.graph->blocks();
@@ -559,9 +544,9 @@ namespace cl::jit
                          PhysicalLocation::reg({register_class(type), 1})}};
             Schedule schedule;
             schedule.entries[entry] = {phase};
-            EXPECT_DEATH((void)materialize_cfg<materializer::lower_transfers>(
-                             session, *original, schedule, scratch),
-                         "unsupported Machine copy width");
+            EXPECT_DEATH(
+                (void)materialize_cfg(session, *original, schedule, scratch),
+                "unsupported Machine copy width");
         }
     }
 
@@ -583,12 +568,9 @@ namespace cl::jit
         ControlFlowGraph *original = builder.finalize();
 
         auto reject = [&](const Schedule &schedule) {
-            EXPECT_DEATH((void)materialize_cfg<lower_per_class>(
-                             session, *original, schedule, scratch),
-                         "unsupported Machine copy width");
-            EXPECT_DEATH((void)materialize_cfg<materializer::lower_transfers>(
-                             session, *original, schedule, scratch),
-                         "unsupported Machine copy width");
+            EXPECT_DEATH(
+                (void)materialize_cfg(session, *original, schedule, scratch),
+                "unsupported Machine copy width");
         };
         for(AllocationType type:
             {AllocationType::GPR32, AllocationType::SIMD128})

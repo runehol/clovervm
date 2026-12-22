@@ -9,8 +9,8 @@
 #include "jit/compilation_session.h"
 #include "jit/emission_assignments.h"
 #include "jit/graph_builder.h"
+#include "jit/materializer_composition.h"
 #include "jit/side_exit_lowering.h"
-#include "jit/transfer_composition.h"
 #include "runtime/trusted_handler.h"
 
 #include <gtest/gtest.h>
@@ -2203,7 +2203,7 @@ namespace cl::jit
                 (Transfer{AllocationType::GPR64, PhysicalLocation::reg(x1),
                           PhysicalLocation::reg(x1)}),
                 phases.front().front());
-            EXPECT_TRUE(compose_transfers(RegisterClass::GPR, phases).empty());
+            EXPECT_TRUE(materializer::compose_transfers(phases).empty());
         };
         verify({request});
         EXPECT_DEATH(verify({}), "missing JIT fixed operand copy request");
@@ -2355,7 +2355,7 @@ namespace cl::jit
         EXPECT_EQ(
             (Transfer{AllocationType::GPR64, spill, PhysicalLocation::reg(x1)}),
             phases[1][0]);
-        auto composed = compose_transfers(RegisterClass::GPR, phases);
+        auto composed = materializer::compose_transfers(phases);
         ASSERT_FALSE(composed.empty());
         for(const Transfer &transfer: composed)
         {

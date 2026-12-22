@@ -4,7 +4,6 @@
 #include "jit/graph_builder.h"
 #include "jit/materializer_resolver.h"
 #include "jit/physical_register.h"
-#include "jit/transfer_resolver.h"
 #include "runtime/fatal.h"
 
 #include <absl/container/flat_hash_map.h>
@@ -45,7 +44,7 @@ namespace cl::jit
                                      const ControlFlowGraph &source,
                                      MaterializationScratch scratch);
 
-            template <auto lower, TransferSchedule Schedule>
+            template <TransferSchedule Schedule>
             void materialize_block(const Block &original,
                                    const Schedule &schedule)
             {
@@ -55,7 +54,7 @@ namespace cl::jit
                 {
                     // The first instruction can itself be the terminator.
                     emit_copies(block,
-                                lower_combined<lower>(
+                                lower_combined(
                                     entry, schedule.before(instruction.id())));
                     entry.clear();
                     const InstructionKind kind = instruction.kind();
@@ -70,7 +69,7 @@ namespace cl::jit
                     auto lower_edge = [&](const BlockEdge *edge) {
                         return make_edge(
                             block, *edge,
-                            lower_combined<lower>(exit, schedule.edge(edge)));
+                            lower_combined(exit, schedule.edge(edge)));
                     };
                     if(kind == InstructionKind::UnconditionalBranch)
                     {
@@ -116,30 +115,28 @@ namespace cl::jit
 
             // No original instruction separates these phases. Compose
             // across the boundary before resolving either part.
-            template <auto lower>
-            static auto lower_combined(const TransferSequence &first,
-                                       const TransferSequence &second)
+            static materializer::Copies
+            lower_combined(const TransferSequence &first,
+                           const TransferSequence &second)
             {
                 // Composition can erase even a whole unsupported phase.
                 verify_machine_widths(first);
                 verify_machine_widths(second);
                 if(first.empty())
-                    return lower(second);
+                    return materializer::lower_transfers(second);
                 if(second.empty())
-                    return lower(first);
+                    return materializer::lower_transfers(first);
                 TransferSequence combined = first;
                 combined.insert(combined.end(), second.begin(), second.end());
-                return lower(combined);
+                return materializer::lower_transfers(combined);
             }
 
             void emit_copy(Block *block, const CopyOperation &copy,
                            ScratchPair scratch);
-            void emit_copies(Block *block, const Copies &copies);
             void emit_copies(Block *block, const materializer::Copies &copies);
 
-            template <typename CopyList>
             BlockEdge *make_edge(Block *block, const BlockEdge &original,
-                                 const CopyList &copies)
+                                 const materializer::Copies &copies)
             {
                 Block *target = rebuilt_.at(original.target());
                 if(!copies.empty())
@@ -168,7 +165,7 @@ namespace cl::jit
 
     // Both graphs live in the same session. The schedule is queried only
     // with identities from the published MachineSSA graph.
-    template <auto lower, TransferSchedule Schedule>
+    template <TransferSchedule Schedule>
     MaterializedCFG
     materialize_cfg(CompilationSession &session, const ControlFlowGraph &source,
                     const Schedule &schedule, MaterializationScratch scratch)
@@ -177,7 +174,7 @@ namespace cl::jit
                                                              scratch);
         for(const Block *block: source.blocks())
         {
-            output.materialize_block<lower>(*block, schedule);
+            output.materialize_block(*block, schedule);
         }
         return output.finalize();
     }

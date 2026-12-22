@@ -1469,8 +1469,9 @@ argument-register permutations.
 A transfer contains only source and destination `BundleId`s. After bundle
 assignment, publication maps those endpoints to locations. Materialization
 composes the ordered phases, removes identities and resolves the result.
-The [resolver](../src/jit/transfer_resolver.cpp) emits sequential moves,
-loads and stores for each class. These instructions carry explicit locations.
+The [resolver](../src/jit/materializer_resolver.cpp) emits sequential moves,
+loads and stores in one order across classes. These instructions carry
+explicit locations.
 No new SSA definition is needed for a copy. The [transition program emitter](../src/jit/transition_program_emitter.cpp)
 uses its own ordering of saved-state assignments for recovery, which can
 also involve constants, boxing and other reification operations.

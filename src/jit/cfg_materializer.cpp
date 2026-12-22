@@ -104,15 +104,6 @@ namespace cl::jit::materializer_detail
         }
     }
 
-    void MaterializedBlockBuilder::emit_copies(Block *block,
-                                               const Copies &copies)
-    {
-        for(const InsertedCopy &copy: copies.gpr)
-            emit_copy(block, copy, scratch_.gpr);
-        for(const InsertedCopy &copy: copies.simd)
-            emit_copy(block, copy, scratch_.simd);
-    }
-
     void
     MaterializedBlockBuilder::emit_copies(Block *block,
                                           const materializer::Copies &copies)
