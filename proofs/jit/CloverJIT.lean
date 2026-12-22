@@ -4,6 +4,8 @@ import CloverJIT.TransferEffect
 import CloverJIT.TransferEffectExamples
 import CloverJIT.Refinement
 import CloverJIT.RefinementExamples
+import CloverJIT.Inference
+import CloverJIT.InferenceExamples
 import CloverJIT.Composition
 import CloverJIT.CompositionExamples
 import CloverJIT.CompositionProofs

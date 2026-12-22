@@ -74,10 +74,12 @@ an allocator solution or target instruction semantics.
 
 Follow [checking refinement by inference](jit-register-allocation-materialization.md#checking-refinement-by-inference).
 
-- [ ] **2.1 Functional summary.** Implement forward origin and demand
+- [x] **2.1 Functional summary.** Implement forward origin and demand
   tracking. Prove inference decides consistency and yields the least
   incoming typing. Include conflicting discarded reads and simultaneous
   replacement of a slot by another type.
+  Verified `CloverJIT.Inference` and `CloverJIT.InferenceExamples`,
+  including conflicts within a phase and scratch demands in a suffix.
 - [ ] **2.2 Sparse origins.** Prove lookup after update, unique keys,
   removal of identities and agreement with functional execution on every
   prefix. Two swaps restore the empty map but retain the input demands.
