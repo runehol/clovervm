@@ -53,6 +53,9 @@ example : verifyRefinement (ofSchedule [slots]) (ofCopies scratch slotCopies) = 
 
 private def stackCycle := initializePending (compose [slots])
 private theorem nonempty : stackCycle ≠ [] := by intro h; cases h
+private theorem valid : ValidPending scratch stackCycle :=
+  initializePending_valid scratch _
+    (compose_refines [slots] ((inferTypes_isSome_iff _).mp rfl)).consistent
 
 -- After the GPR stack copy, the remaining SIMD store still sees the old A.
 example :
@@ -60,9 +63,15 @@ example :
     r.remaining.map (fun c =>
       (c.ty, c.dst.storage, origin (ofCopies scratch r.copies) (c.src.storage scratch))) =
       [(.simd64, .stack 8 8, .program (.stack 0 8))] :=
-  Resolver.step_survivor_origins scratch_safe interferes_refl nonempty
-    (initializePending_valid scratch _
-      (compose_refines [slots] ((inferTypes_isSome_iff _).mp rfl)).consistent)
+  Resolver.step_survivor_origins scratch_safe interferes_refl nonempty valid
+
+-- The second step consumes the live save left by the first.
+example : Refines [ofPending scratch stackCycle valid.unique]
+    (ofCopies scratch slotCopies ++ [ofPending scratch [] (by simp)]) := by
+  have first := step_refines scratch_safe interferes_refl nonempty valid
+  have next := step_preserves_valid scratch_safe interferes_refl nonempty valid
+  have more : (step stackCycle nonempty).remaining ≠ [] := by intro h; cases h
+  exact first.continue (step_refines scratch_safe interferes_refl more next)
 
 -- Deliberately violate scratch separation. The temporary destroys the saved origin.
 private def overlapping : Scratch target :=

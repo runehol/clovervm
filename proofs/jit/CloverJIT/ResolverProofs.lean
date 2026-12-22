@@ -145,5 +145,139 @@ theorem step_survivor_origins (safe : ScratchSafe interferes scratch)
     exact surviving_reads _ (some src.substitution) _
       (fun _ hb => saved_origin safe refl v blocked found hb)
 
+variable {σ : Typing T}
+
+/-- A stack-to-stack store reads the temporary just established by its load. -/
+theorem emit_reads (read : σ (a.src.storage scratch) = some a.ty) :
+    TraceReads σ (ofCopies scratch a.emit) := by
+  rcases a with ⟨ty, dst, src, ready⟩
+  cases src with
+  | saved =>
+    cases dst <;> simpa [TraceReads, PhaseReads, ofCopies, PendingAssignment.emit, ofCopy,
+      RegisterAccess.storage, PendingSource.storage] using read
+  | program src =>
+    cases dst <;> cases src <;>
+      simpa [TraceReads, PhaseReads, ofCopies, PendingAssignment.emit, ofCopy, executePhase,
+        RegisterAccess.storage, PendingSource.storage, ProgramLocation.storage] using read
+
+theorem step_reads (h : ps ≠ []) (valid : ValidPending scratch ps)
+    (reads : Readable scratch σ ps) :
+    TraceReads σ (ofCopies scratch (step ps h).copies) := by
+  have selected := reads _ (List.get_mem ps (select ps h))
+  rcases valid.step_cases h with ⟨_, ready⟩ | ⟨stuck, src, found, cycle⟩
+  · rw [ready]
+    exact emit_reads selected
+  · obtain ⟨eq, b, hb, type, source⟩ := findReader_spec (scratch := scratch) found
+    have mem := (selected_perm ps (select ps h)).mem_iff.mpr (List.mem_cons_of_mem _ hb)
+    have free := valid.saved_free stuck _ (List.get_mem ps (select ps h)) (scratch.saved src.1)
+    rw [cycle]
+    refine ⟨?_, emit_reads (a := ps.get (select ps h)) ?_⟩
+    · change PhaseReads σ (ofCopy scratch src.save)
+      have read := reads b mem
+      rw [source, type] at read
+      simpa [PhaseReads, src.save_phase, eq] using read
+    · rw [executePhase_eq_lookup, save_origin, ite_eq_right free]
+      exact selected
+
+/-- Recover the original assignment for any surviving read, including fan-out. -/
+private theorem survivor (safe : ScratchSafe interferes scratch)
+    (refl : ∀ loc, interferes loc loc) (h : ps ≠ []) (valid : ValidPending scratch ps)
+    (hb : b ∈ (step ps h).remaining) :
+    ∃ c ∈ ps, c.ty = b.ty ∧ c.dst.storage = b.dst.storage ∧
+      c.src.storage scratch = origin (ofCopies scratch (step ps h).copies) (b.src.storage scratch) := by
+  have origins := step_survivor_origins safe refl h valid
+  dsimp only at origins
+  have mem := List.mem_map_of_mem (f := fun c : PendingAssignment T =>
+    (c.ty, c.dst.storage, origin (ofCopies scratch (step ps h).copies) (c.src.storage scratch))) hb
+  rw [origins] at mem
+  obtain ⟨c, hc, eq⟩ := List.mem_map.mp mem
+  exact ⟨c, List.mem_of_mem_eraseIdx hc, by simpa using eq⟩
+
+theorem remaining_reads (safe : ScratchSafe interferes scratch)
+    (refl : ∀ loc, interferes loc loc) (h : ps ≠ []) (valid : ValidPending scratch ps)
+    (reads : Readable scratch σ ps) :
+    Readable scratch (execute σ (ofCopies scratch (step ps h).copies)) (step ps h).remaining := by
+  intro b hb
+  obtain ⟨c, hc, type, _, src⟩ := survivor safe refl h valid hb
+  rw [execute_eq_origin, ← src, ← type]
+  exact reads c hc
+
+private theorem pending_written (scratch : Scratch T) (unique : (ps.map (·.dst.storage)).Nodup)
+    (hb : b ∈ ps) :
+    lookup (ofPending scratch ps unique) (.program b.dst.storage) = b.src.storage scratch := by
+  simp only [lookup, ofPending, List.find?_map, Function.comp_def, AnyStorage.program.injEq]
+  induction ps with
+  | nil => contradiction
+  | cons c ps ih =>
+    obtain ⟨fresh, tail⟩ := List.nodup_cons.mp unique
+    rcases List.mem_cons.mp hb with rfl | mem
+    · simp
+    · have ne : c.dst.storage ≠ b.dst.storage :=
+        fun eq => fresh (List.mem_map.mpr ⟨b, mem, eq.symm⟩)
+      simp [ne]
+      exact ih tail mem
+
+private theorem pending_absent (scratch : Scratch T) (unique : (ps.map (·.dst.storage)).Nodup)
+    {d : T.ProgramStorage} (absent : d ∉ ps.map (·.dst.storage)) :
+    lookup (ofPending scratch ps unique) (.program d) = .program d := by
+  have miss : ps.find? (fun b => decide (b.dst.storage = d)) = none := by
+    simp [List.mem_map] at absent ⊢
+    exact absent
+  simp [lookup, ofPending, List.find?_map, Function.comp_def, miss]
+
+theorem step_effect (safe : ScratchSafe interferes scratch)
+    (refl : ∀ loc, interferes loc loc) (h : ps ≠ []) (valid : ValidPending scratch ps) :
+    let r := step ps h
+    effect [ofPending scratch ps valid.unique] =
+      effect (ofCopies scratch r.copies ++ [ofPending scratch r.remaining
+        (step_unique h valid.unique)]) := by
+  dsimp only
+  funext d
+  simp only [effect, origin_append]
+  change lookup _ (.program d) = origin (ofCopies scratch (step ps h).copies)
+    (lookup _ (.program d))
+  by_cases written : d ∈ (step ps h).remaining.map (·.dst.storage)
+  · obtain ⟨b, hb, rfl⟩ := List.mem_map.mp written
+    obtain ⟨c, hc, _, dst, src⟩ := survivor safe refl h valid hb
+    rw [pending_written scratch _ hb, ← dst, pending_written scratch _ hc]
+    exact src
+  · rw [pending_absent scratch _ written, step_program_origin h valid]
+    split
+    next eq =>
+      rw [eq]
+      exact pending_written scratch _ (List.get_mem ps (select ps h))
+    next ne =>
+      apply pending_absent
+      rw [step_dsts] at written
+      rw [((selected_perm ps (select ps h)).map _).mem_iff, List.map_cons, List.mem_cons]
+      exact fun mem => mem.elim ne written
+
 end Resolver
+
+/-- A step expands one pending phase into sequential copies followed by
+    the residual parallel phase. The incoming typing may include a live save. -/
+theorem step_refines (safe : ScratchSafe interferes scratch)
+    (refl : ∀ loc, interferes loc loc) (h : ps ≠ []) (valid : ValidPending scratch ps) :
+    let r := step ps h
+    Refines [ofPending scratch ps valid.unique]
+      (ofCopies scratch r.copies ++
+        [ofPending scratch r.remaining (step_unique h valid.unique)]) := by
+  refine ⟨Resolver.step_effect safe refl h valid, ?_, ?_⟩
+  · obtain ⟨σ, reads⟩ := valid.readable
+    exact ⟨σ, (ofPending_reads _).mpr reads, trivial⟩
+  · intro σ legal
+    have reads := (ofPending_reads _).mp legal.1
+    apply (TraceReads.append_iff _ _ _).mpr
+    exact ⟨Resolver.step_reads h valid reads,
+      (ofPending_reads _).mpr (Resolver.remaining_reads safe refl h valid reads), trivial⟩
+
+theorem step_preserves_valid (safe : ScratchSafe interferes scratch)
+    (refl : ∀ loc, interferes loc loc) (h : ps ≠ []) (valid : ValidPending scratch ps) :
+    ValidPending scratch (step ps h).remaining := by
+  obtain ⟨noIdentity, readiness⟩ := step_structure h valid
+  refine ⟨step_unique h valid.unique, noIdentity, readiness, ?_⟩
+  obtain ⟨σ, legal⟩ := (step_refines safe refl h valid).consistent
+  have suffix := ((TraceReads.append_iff _ _ _).mp legal).2
+  exact ⟨_, (ofPending_reads _).mp suffix.1⟩
+
 end CloverJIT

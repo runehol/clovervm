@@ -166,10 +166,14 @@ and [proof obligations](jit-register-allocation-materialization.md#proof-of-tran
   and all migrated modules. `step_program_origin` covers the selected
   write and untouched program storage. `step_survivor_origins` preserves
   the ordered list of surviving types, destinations and incoming origins.
-  Step refinement and recursive resolution await migration.
-- [ ] **3.6c Step refinement.** Prove read legality for every admissible
+- [x] **3.6c Step refinement.** Prove read legality for every admissible
   typing. Combine it with effect equality to prove `step_refines` and
   full preservation of `ValidPending`.
+  Verified `step_refines` and `step_preserves_valid` in
+  [ResolverProofs](../proofs/jit/CloverJIT/ResolverProofs.lean).
+  The stack swap chains two steps with `Refines.continue`, carrying a
+  live SIMD save into the second step. Recursive resolution and
+  downstream modules await migration.
 - [ ] **3.7 Total resolution.** Recurse on pending length. Prove
   `resolve_refines` using `Refines.continue` and count program writes
   separately from scratch operations.

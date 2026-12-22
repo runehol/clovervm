@@ -31,6 +31,11 @@ private theorem valid : ValidPending scratch ps :=
   initializePending_valid scratch _
     (compose_refines [shared] ((inferTypes_isSome_iff _).mp rfl)).consistent
 
+example : Refines [ofPending scratch ps valid.unique]
+    (ofCopies scratch result.copies ++ [ofPending scratch result.remaining
+      (step_unique nonempty valid.unique)]) :=
+  step_refines scratch_safe interferes_refl nonempty valid
+
 -- The emitted load and the redirected register reader both see the incoming slot.
 example : origin (ofCopies scratch result.copies) (.program (.reg .gpr 1)) =
     .program (.stack 0 8) :=
