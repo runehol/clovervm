@@ -265,7 +265,7 @@ and runner. Complete the review below before starting Stage 5.
 
 ### Proof audit migration
 
-The audit guards 81 claims individually. Of the previous 29, 23 keep their
+The audit guards 82 claims individually. Of the previous 29, 23 keep their
 names and exact axiom dependencies. These include destination uniqueness,
 selection and pending invariants, cycle safety, sequence containment,
 block coverage and mapping, instruction preservation, routing and CFG
@@ -281,7 +281,7 @@ target scratch contract. The other six guards changed as follows.
 | `step_correct` | `step_refines` covers the emitted prefix and residual phase, including live scratch. |
 | `lowerSequence_correct` | `lowerSequence_refines` gives effect equality and legal reads. Separate guards cover optimality, write counts and scratch independence. |
 
-Nine guards use `Classical.choice` through the minimum-requirements
+Eight guards use `Classical.choice` through the minimum-requirements
 specification, the permutation/count equivalence or helper prediction.
 The lowering and CFG refinement theorems use only `propext` and `Quot.sound`.
 
@@ -322,10 +322,12 @@ and the v2 format unchanged.
   and `count_program` with standard list rewrites and `List.countP_congr`.
   The independent write counter and permutation argument are unchanged.
   The full build, audit and all three runner tests passed.
-- [ ] **4.8c Emptiness.** Extract `correct_optimal_empty_iff` using only
-  correctness and optimality. Derive `verifyJoint_empty_iff` and
-  `lowerSequence_empty_iff` independently. Check the transitive axioms
-  and tighten the audit guards where dependencies disappear.
+- [x] **4.8c Emptiness.** Moved `Correct`, `Optimal` and `MinimalWrites`
+  into [SequenceProofs](../proofs/jit/CloverJIT/SequenceProofs.lean).
+  Derived `verifyJoint_empty_iff` and `lowerSequence_empty_iff` independently
+  from `correct_optimal_empty_iff`. The shared theorem and the lowering
+  corollary now have audit guards excluding `Classical.choice`. The full
+  build, audit and all three runner tests passed.
 - [ ] **4.8d Resolver ownership.** Move `PendingAssignment.emit`,
   `StepResult` and `breakCycle` from [Cycle](../proofs/jit/CloverJIT/Cycle.lean)
   to [ResolverStep](../proofs/jit/CloverJIT/ResolverStep.lean) beside

@@ -6,6 +6,34 @@ namespace CloverJIT
 variable {T : Target} {scratch : Scratch T} {interferes : Interference T}
   {s : Sequence T} {t : Trace T}
 
+def Correct (scratch : Scratch T) (s : Sequence T) (cs : Copies T) : Prop :=
+  Refines (ofSchedule s) (ofCopies scratch cs)
+
+def Optimal (scratch : Scratch T) (s : Sequence T) (cs : Copies T) : Prop :=
+  ∀ t : Trace T, Refines (ofSchedule s) t → Refines t (ofCopies scratch cs)
+
+def MinimalWrites (scratch : Scratch T) (s : Sequence T) (cs : Copies T) : Prop :=
+  ∀ d, countWrites scratch cs d =
+    if effect (ofSchedule s) d = .program d then 0 else 1
+
+/-- An identity effect admits the empty trace as a refinement. Optimality
+    therefore forbids even a first copy that writes only scratch. -/
+theorem correct_optimal_empty_iff {cs : Copies T}
+    (correct : Correct scratch s cs) (optimal : Optimal scratch s cs) :
+    cs = [] ↔ ∀ p, effect (ofSchedule s) p = .program p := by
+  constructor
+  · rintro rfl p
+    exact congrFun correct.1 p
+  · intro identity
+    have empty : Refines (ofSchedule s) [] :=
+      ⟨funext identity, correct.2.1, fun _ _ => trivial⟩
+    have reads := (optimal [] empty).2.2 (fun _ => none) (by trivial)
+    cases cs with
+    | nil => rfl
+    | cons c cs =>
+      have impossible := reads.1 _ List.mem_cons_self
+      contradiction
+
 /-- Composition retains exactly the cells whose final origin changed. -/
 theorem mem_compose_iff (h : TypeConsistent s) (d : T.ProgramStorage) :
     d ∈ (compose s).val.assignments.map (·.dst.storage) ↔
@@ -40,6 +68,11 @@ theorem lowerSequence_optimal (h : Refines (ofSchedule s) t) :
     Refines t (ofCopies scratch (lowerSequence s)) :=
   let opt := compose_optimal h
   opt.trans (resolve_refines safe refl _ opt.consistent)
+
+theorem lowerSequence_empty_iff (h : TypeConsistent s) :
+    lowerSequence s = [] ↔ ∀ p, effect (ofSchedule s) p = .program p :=
+  correct_optimal_empty_iff (lowerSequence_refines safe refl s h)
+    (fun _ ht => lowerSequence_optimal safe refl ht)
 
 theorem lowerSequence_locations (h : TypeConsistent s) (d : T.ProgramStorage) :
     Mentions (ofCopies scratch (lowerSequence s)) d → Mentions (ofSchedule s) d :=

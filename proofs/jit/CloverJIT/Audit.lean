@@ -187,6 +187,10 @@ import CloverJIT.AssemblyProofs
 
 /- Sequence lowering and partitioning -/
 
+/-- info: 'CloverJIT.correct_optimal_empty_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.correct_optimal_empty_iff
+
 /-- info: 'CloverJIT.lowerSequence_refines' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.lowerSequence_refines
@@ -194,6 +198,10 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.lowerSequence_optimal' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.lowerSequence_optimal
+
+/-- info: 'CloverJIT.lowerSequence_empty_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.lowerSequence_empty_iff
 
 /-- info: 'CloverJIT.lowerSequence_locations' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -240,10 +248,6 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.verifyJoint_empty_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.verifyJoint_empty_iff
-
-/-- info: 'CloverJIT.lowerSequence_empty_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms CloverJIT.lowerSequence_empty_iff
 
 /- Scheduling and block refinement -/
 

@@ -5,16 +5,6 @@ namespace CloverJIT
 
 variable {T : Target} {s : Sequence T} {input : SparseState T}
 
-def Correct (scratch : Scratch T) (s : Sequence T) (cs : Copies T) : Prop :=
-  Refines (ofSchedule s) (ofCopies scratch cs)
-
-def Optimal (scratch : Scratch T) (s : Sequence T) (cs : Copies T) : Prop :=
-  ∀ t : Trace T, Refines (ofSchedule s) t → Refines t (ofCopies scratch cs)
-
-def MinimalWrites (scratch : Scratch T) (s : Sequence T) (cs : Copies T) : Prop :=
-  ∀ d, countWrites scratch cs d =
-    if effect (ofSchedule s) d = .program d then 0 else 1
-
 theorem correct_optimal_iff (scratch : Scratch T) (s : Sequence T) (cs : Copies T)
     (h : TypeConsistent s) :
     Correct scratch s cs ∧ Optimal scratch s cs ↔
@@ -213,24 +203,11 @@ theorem verifyJoint_correct (scratch : Scratch T) (s : Sequence T) (cs : Copies 
       rw [JointVerification.write_checks_iff hs]
       simp only [legal, and_true]
 
-/-- An identity effect admits the empty trace as a refinement. Optimality
-    therefore forbids even a first copy that writes only scratch. -/
 theorem verifyJoint_empty_iff {scratch : Scratch T} {cs : Copies T}
     (h : verifyJoint scratch s cs = true) :
     cs = [] ↔ ∀ p, effect (ofSchedule s) p = .program p := by
   obtain ⟨correct, optimal, _⟩ := (verifyJoint_correct ..).mp h
-  constructor
-  · rintro rfl p
-    exact congrFun correct.1 p
-  · intro identity
-    have empty : Refines (ofSchedule s) [] :=
-      ⟨funext identity, correct.2.1, fun _ _ => trivial⟩
-    have reads := (optimal [] empty).2.2 (fun _ => none) (by trivial)
-    cases cs with
-    | nil => rfl
-    | cons c cs =>
-      have impossible := reads.1 _ List.mem_cons_self
-      contradiction
+  exact correct_optimal_empty_iff correct optimal
 
 variable {scratch : Scratch T} {interferes : Interference T}
 variable (safe : ScratchSafe interferes scratch) (refl : ∀ loc, interferes loc loc)
@@ -241,9 +218,5 @@ theorem verifyJoint_lowerSequence (s : Sequence T) (h : TypeConsistent s) :
   (verifyJoint_correct ..).mpr
     ⟨lowerSequence_refines safe refl s h, fun _ ht => lowerSequence_optimal safe refl ht,
      lowerSequence_writes scratch h⟩
-
-theorem lowerSequence_empty_iff (h : TypeConsistent s) :
-    lowerSequence s = [] ↔ ∀ p, effect (ofSchedule s) p = .program p :=
-  verifyJoint_empty_iff (verifyJoint_lowerSequence safe refl s h)
 
 end CloverJIT
