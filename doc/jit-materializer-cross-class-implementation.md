@@ -111,9 +111,11 @@ of the lowering algorithm.
 Follow the [lowering algorithm](jit-register-allocation-materialization.md#lowering-transfers)
 and [proof obligations](jit-register-allocation-materialization.md#proof-of-transfer-lowering).
 
-- [ ] **3.1 Composition.** Collect destination identities in first-write
+- [x] **3.1 Composition.** Collect destination identities in first-write
   order, retain the last typed writer, trace sources backwards and omit
   identities. Check cancellation, alias metadata and a slot changing type twice.
+  Verified `CloverJIT.Composition` and `CloverJIT.CompositionExamples`.
+  All nine examples check exact assignments and `verifyRefinement`.
 - [ ] **3.2 Composition correctness.** Relate typed lookup to storage
   origins under a legal typing. Prove `compose_refines` and derive
   consistency of the normalized phase.

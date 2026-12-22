@@ -1,50 +1,98 @@
 import CloverJIT.Composition
+import CloverJIT.TransferExamples
+import CloverJIT.Verification
 
 namespace CloverJIT.CompositionExamples
 
-private def x1 : ProgramLocation .gpr := .reg ⟨1⟩
-private def x2 : ProgramLocation .gpr := .reg ⟨2⟩
-private def x3 : ProgramLocation .gpr := .reg ⟨3⟩
-private def x4 : ProgramLocation .gpr := .reg ⟨4⟩
-private def slot : ProgramLocation .gpr := .stack ⟨0⟩
+open TransferExamples
 
--- Compare every location in the fixtures, including untouched inputs.
-private def effects (phases : TransferSequence .gpr) :=
-  [x1, x2, x3, x4, slot].map (scheduledEffect phases)
+private def verified {T : Target} (s : Sequence T) :=
+  verifyRefinement (ofSchedule s) (ofSchedule [(compose s).val])
 
-private def identities : ParallelTransfer .gpr :=
-  ⟨[⟨x1, x1⟩, ⟨slot, slot⟩], by decide⟩
+private def x1 : ProgramLocation target .gpr64 := .reg ⟨1⟩
+private def x2 : ProgramLocation target .gpr64 := .reg ⟨2⟩
+private def x3 : ProgramLocation target .gpr64 := .reg ⟨3⟩
+private def x4 : ProgramLocation target .gpr64 := .reg ⟨4⟩
+private def slot : ProgramLocation target .gpr64 := .stack ⟨0⟩
 
-example : (compose (cls := .gpr) []).val.assignments = [] := by decide
-example : effects [(compose []).val] = effects [] := by decide
-example : (compose [identities]).val.assignments = [] := by decide
-example : effects [(compose [identities]).val] = effects [identities] := by decide
+private def gpr (dst src : ProgramLocation target .gpr64) : Transfer target :=
+  ⟨.gpr64, dst, src⟩
 
-private def swap : ParallelTransfer .gpr :=
-  ⟨[⟨x1, x2⟩, ⟨x2, x1⟩], by decide⟩
+private def identities : ParallelTransfer target :=
+  ⟨[gpr x1 x1, gpr slot slot], by decide⟩
 
-example : (compose [swap, swap]).val.assignments = [] := by decide
-example : effects [(compose [swap, swap]).val] = effects [swap, swap] := by decide
+example : (compose (T := target) []).val.assignments = [] := rfl
+example : verified (T := target) [] = true := rfl
+example : (compose [identities]).val.assignments = [] := rfl
+example : verified [identities] = true := rfl
+
+private def swap : ParallelTransfer target :=
+  ⟨[gpr x1 x2, gpr x2 x1], by decide⟩
+
+example : (compose [swap, swap]).val.assignments = [] := rfl
+example : verified [swap, swap] = true := rfl
 
 -- Restoring x1 cancels its write. Both remaining destinations read the initial x1.
-private def fanOut : TransferSequence .gpr :=
-  [swap, ⟨[⟨x3, x2⟩, ⟨x1, x2⟩], by decide⟩]
+private def fanOut : Sequence target :=
+  [swap, ⟨[gpr x3 x2, gpr x1 x2], by decide⟩]
 
-example : (compose fanOut).val.assignments = [⟨x2, x1⟩, ⟨x3, x1⟩] := by decide
-example : effects [(compose fanOut).val] = effects fanOut := by decide
+example : (compose fanOut).val.assignments = [gpr x2 x1, gpr x3 x1] := rfl
+example : verified fanOut = true := rfl
 
 -- Even though x1 is restored in phase two, its first write precedes x2's.
-private def reinsert : TransferSequence .gpr :=
-  [swap, ⟨[⟨x1, x2⟩], by decide⟩, ⟨[⟨x2, x4⟩, ⟨x1, x3⟩], by decide⟩]
+private def reinsert : Sequence target :=
+  [swap, ⟨[gpr x1 x2], by decide⟩, ⟨[gpr x2 x4, gpr x1 x3], by decide⟩]
 
-example : (compose reinsert).val.assignments = [⟨x1, x3⟩, ⟨x2, x4⟩] := by decide
-example : effects [(compose reinsert).val] = effects reinsert := by decide
+example : (compose reinsert).val.assignments = [gpr x1 x3, gpr x2 x4] := rfl
+example : verified reinsert = true := rfl
 
--- The fixed operand reads the spilled value, never the incoming stack contents.
-private def spillThenFixed : TransferSequence .gpr :=
-  [⟨[⟨slot, x2⟩], by decide⟩, ⟨[⟨x1, slot⟩], by decide⟩]
+private def spillThenFixed : Sequence target :=
+  [⟨[gpr slot x2], by decide⟩, ⟨[gpr x1 slot], by decide⟩]
 
-example : (compose spillThenFixed).val.assignments = [⟨slot, x2⟩, ⟨x1, x2⟩] := by decide
-example : effects [(compose spillThenFixed).val] = effects spillThenFixed := by decide
+example : (compose spillThenFixed).val.assignments = [gpr slot x2, gpr x1 x2] := rfl
+example : verified spillThenFixed = true := rfl
+
+-- Each read sees the value at phase entry, including the original SIMD value.
+private def retypedSlot : Sequence target :=
+  [⟨[⟨.simd64, .reg ⟨0⟩, .stack ⟨0⟩⟩, gpr slot x1], by decide⟩,
+   ⟨[gpr x2 slot, ⟨.simd64, .stack ⟨0⟩, .reg ⟨3⟩⟩], by decide⟩,
+   ⟨[⟨.simd64, .reg ⟨4⟩, .stack ⟨0⟩⟩], by decide⟩]
+
+example : (compose retypedSlot).val.assignments =
+    [⟨.simd64, .reg ⟨0⟩, .stack ⟨0⟩⟩, ⟨.simd64, .stack ⟨0⟩, .reg ⟨3⟩⟩,
+     gpr x2 x1, ⟨.simd64, .reg ⟨4⟩, .reg ⟨3⟩⟩] := rfl
+example : verified retypedSlot = true := rfl
+
+-- w1 and x1 denote one destination. The final writer determines its width.
+private def widenedDestination : Sequence target :=
+  [⟨[⟨.gpr32, .reg ⟨1⟩, .reg ⟨2⟩⟩], by decide⟩, ⟨[gpr x1 x3], by decide⟩]
+
+example : (compose widenedDestination).val.assignments = [gpr x1 x3] := rfl
+example : verified widenedDestination = true := rfl
+
+private inductive SlotKind where
+  | localSlot | spill
+
+private abbrev aliasTarget : Target :=
+  { target with
+    StackAccess := fun ty => StackRef ty × SlotKind
+    stackStorage := fun {ty} s => .stack s.1.byteOffset ty.width }
+
+-- The source keeps its original access metadata across an aliased read.
+private def aliases : Sequence aliasTarget :=
+  [⟨[⟨.gpr64, .stack (⟨0⟩, .localSlot), .stack (⟨8⟩, .spill)⟩], by decide⟩,
+   ⟨[⟨.gpr64, .reg ⟨3⟩, .stack (⟨0⟩, .spill)⟩,
+     ⟨.gpr64, .stack (⟨0⟩, .spill), .reg ⟨1⟩⟩], by decide⟩]
+
+example : (compose aliases).val.assignments =
+    [⟨.gpr64, .stack (⟨0⟩, .spill), .reg ⟨1⟩⟩,
+     ⟨.gpr64, .reg ⟨3⟩, .stack (⟨8⟩, .spill)⟩] := rfl
+example : verified aliases = true := rfl
+
+private def aliasIdentity : ParallelTransfer aliasTarget :=
+  ⟨[⟨.gpr64, .stack (⟨0⟩, .localSlot), .stack (⟨0⟩, .spill)⟩], by decide⟩
+
+example : (compose [aliasIdentity]).val.assignments = [] := rfl
+example : verified [aliasIdentity] = true := rfl
 
 end CloverJIT.CompositionExamples
