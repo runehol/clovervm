@@ -18,7 +18,7 @@ namespace cl::jit
                              const AllocationConstraints &constraints)
     {
         auto published = CL_TRY(allocate_registers(graph, constraints));
-        auto output = materialize_cfg<lower_per_class>(
+        auto output = materialize_cfg<materializer::lower_transfers>(
             session, graph, published.transfers(),
             constraints.materialization_scratch());
         return Result<AllocationAndCFG, RegisterAllocationError>::ok(

@@ -1084,38 +1084,6 @@ namespace cl::jit
             }
         }
 
-        // A slot has one class until the next original instruction, even
-        // when composition would eliminate one of the reads or writes.
-        void verify_slot_classes(const TransferSequence &first,
-                                 const TransferSequence &second)
-        {
-            absl::flat_hash_map<int32_t, RegisterClass> classes;
-            auto check = [&](PhysicalLocation location, RegisterClass cls) {
-                if(location.is_stack())
-                {
-                    auto [it, inserted] =
-                        classes.emplace(location.stack().frame_offset(), cls);
-                    if(!inserted && it->second != cls)
-                    {
-                        fatal("JIT stack slot changes class within a transfer "
-                              "sequence");
-                    }
-                }
-            };
-            for(const auto *sequence: {&first, &second})
-            {
-                for(ParallelTransfer phase: *sequence)
-                {
-                    for(const Transfer &transfer: phase)
-                    {
-                        check(transfer.source, register_class(transfer.type));
-                        check(transfer.destination,
-                              register_class(transfer.type));
-                    }
-                }
-            }
-        }
-
         struct ExpectedTransfers
         {
             std::vector<Transfer> regular;
@@ -1268,7 +1236,6 @@ namespace cl::jit
                 auto before = schedule.before(id);
                 check(TransferPoint::before_instruction(id), before);
                 verify_transfer_sequence(entry, before);
-                verify_slot_classes(entry, before);
                 entry.clear();
             }
             if(block->block_successor_edges().size() != 0)
@@ -1280,7 +1247,6 @@ namespace cl::jit
                     auto moves = schedule.edge(edge);
                     check(TransferPoint::block_edge(edge), moves);
                     verify_transfer_sequence(exit, moves);
-                    verify_slot_classes(exit, moves);
                 }
             }
         }

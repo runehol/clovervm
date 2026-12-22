@@ -2,8 +2,8 @@
 
 [Design](jit-register-allocation-materialization.md) · [Design PR #323](https://github.com/runehol/clovervm/pull/323)
 
-**Status** — Transfer sequence verification is complete. Live-through
-interference in 6.2b is next.
+**Status** — Production uses the mixed resolver. Integration regressions in
+6.4 are next. Live-through interference moves to the allocator proof.
 Each checkbox is a separately reviewable slice. Mark it complete after its
 checks pass. Revisit the next slice against the actual proofs and interfaces
 as they land.
@@ -19,10 +19,8 @@ work does not depend on the replacement allocator.
   in dependency order within `CloverJIT`. Add modules for new responsibilities
   such as inference. Replace superseded claims as their modules migrate.
   Downstream modules may temporarily fail to build.
-- **C++ runs the existing path until 6.3.** Build mixed composition and
-  resolution alongside the per-class implementation. Exercise the new
-  path through tests and the differential runner first. Keep production
-  on the existing path through allocation publication and verification.
+- **C++ switched in 6.3.** Production and the differential runner use
+  the same mixed resolver. Keep the per-class path for tests until 6.5.
 - Start differential and production coverage with GPR64 and SIMD64.
   Exercise GPR32 and SIMD128 in Lean. Defer wider backend support, partial
   stack overlap, new frame addressing and changes to allocation policy.
@@ -352,8 +350,8 @@ and the v2 format unchanged.
   mixed-cycle and widths fixtures matched their expected v2 CFGs.
   The executable verifier still imports neither composition nor resolution.
   Stage 5.1 checks physical scratch reservation. Cross-language comparisons
-  resume in 5.5 with the v2 adapters. Stage 6.2 checks live-through values
-  that the symbolic fixtures cannot observe.
+  resume in 5.5 with the v2 adapters. The allocator proof will cover
+  live-through values that the symbolic fixtures cannot observe.
 
 ## Stage 5 — C++ core and differential comparison
 
@@ -487,17 +485,22 @@ eight-byte accesses and cannot observe unrelated live-through values.
   before applying phase writes. Require unique destinations per phase and
   reject distinct interfering extents across all accesses, including
   discarded ones. Test mixed sequences independently and retain the legacy
-  slot-class restriction in production through 6.2.
+  slot-class restriction in production until the 6.3 switch.
   All 135 focused C++ tests, 32 Python tests, the CLI check and
   `ninja -C build-debug all check` passed.
-- [ ] **6.2b Live-through interference.** Use allocation liveness to
-  protect values that survive a position from interfering writes. Check
-  that reserved scratch registers stay out of all program assignments,
-  including values absent from the transfer schedule.
-- [ ] **6.3 Switch production.** Connect [CFG materialization](../src/jit/cfg_materializer.cpp)
-  to the tested mixed resolver and retire the single-class slot restriction
-  together. Keep the existing allocation policy and supported widths.
-  Recheck frame offsets, machine verification and emission.
+- **6.2b Live-through interference — deferred to the register allocator proof.**
+  Establish that the chosen schedule preserves unrelated live values,
+  including those absent from the transfers. Check split positions against
+  fragment boundaries, edge arguments against successor parameters and
+  fixed operand writes against liveness. Include scratch exclusion for
+  all program assignments. Keep existing bundle interference and scratch
+  checks in place. The materializer proof assumes a valid input schedule.
+- [x] **6.3 Switch production.** The [backend](../src/jit/aarch64_backend.cpp)
+  selects the mixed resolver. Publication accepts same-phase slot retyping
+  and rejects inconsistent later reads. Allocation policy and Machine widths
+  are unchanged. All 211 focused C++ tests (including 76 AArch64 execution
+  tests), 32 Python tests, the CLI check and `ninja -C build-debug all check`
+  passed. All 100 comparisons at seed 4200 matched with unchanged coverage.
 - [ ] **6.4 Integration regressions.** Run [production adapter cases](jit-register-allocation-materialization.md#integration-tests-for-production-adapters)
   including branch fusion, side-exit recovery, spills, fallthrough and
   unencodable stack accesses. Exercise explicit mixed schedules even

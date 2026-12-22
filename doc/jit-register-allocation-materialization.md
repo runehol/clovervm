@@ -10,11 +10,12 @@
 | Validated against | `0f8e3b9f`, 2026-12-22. See the [verification record](#verification-record). |
 | Supersedes | [Allocation materialization script](jit-allocation-materialization-script.md) and the post-allocation rewrite in [JIT register allocation](jit-register-allocation.md) |
 
-Production uses the per-class implementation shipped in [#317](https://github.com/runehol/clovervm/pull/317).
-The [version 2 runners](../proofs/jit/materializer-differential-format.md)
-exercise the proved Lean algorithm and the parallel C++ implementation.
+The [AArch64 backend](../src/jit/aarch64_backend.cpp) and the C++
+[differential runner](../tests/materializer_differential/runner.cpp)
+use the same [mixed resolver](../src/jit/materializer_resolver.cpp).
 The [implementation plan](jit-materializer-cross-class-implementation.md)
-tracks the production switch and retirement of the per-class path.
+tracks integration regressions and retirement of the per-class path
+shipped in [#317](https://github.com/runehol/clovervm/pull/317).
 
 ## Why resolve transfers across register classes?
 
@@ -2134,8 +2135,8 @@ verifies it against the original CFG. It returns a `PublishedAllocation`
 or a `RegisterAllocationError`.
 
 The [backend](../src/jit/aarch64_backend.cpp) passes the original CFG,
-schedule and scratch pairs to `materialize_cfg<lower_per_class>`. Both graphs live in one
-compilation session. [`AllocationAndCFG`](../src/jit/aarch64_backend.h)
+schedule and scratch pairs to `materialize_cfg<materializer::lower_transfers>`.
+Both graphs live in one compilation session. [`AllocationAndCFG`](../src/jit/aarch64_backend.h)
 owns the publication and [branch overlay](#instruction-id-overlay) through
 observation and emission.
 
@@ -2334,9 +2335,9 @@ instruction constraints. It checks the following invariants.
   responsibility. The materializer receives neither a type map nor an
   interference callback.
 
-Production also runs `verify_slot_classes` until the per-class resolver
-is replaced. This temporary restriction excludes legal retyping across
-a transfer boundary.
+A parallel phase may read a slot at one type and replace it with a
+different type. Subsequent phases must read the new type. The current
+allocator still assigns separate spill slots to touching lifetimes.
 
 ## C++ projection
 
@@ -2344,10 +2345,8 @@ a transfer boundary.
 
 Production and differential fixtures both use real CFGs. The
 [builder](../src/jit/cfg_materializer.h) takes the lowering function as a
-compile-time argument. During migration the backend selects
-[`lower_per_class`](../src/jit/transfer_resolver.cpp) and the differential
-runner selects [`materializer::lower_transfers`](../src/jit/materializer_resolver.cpp).
-The schedule interface and placement rules are identical.
+compile-time argument. Only tests still select the
+[per-class resolver](../src/jit/transfer_resolver.cpp).
 
 ```cpp
 template<auto lower, TransferSchedule Schedule>
@@ -2374,7 +2373,6 @@ Rebuilt originals retain source order, including the mapping of normal
 and exception entries. Helpers follow in source and arm order. At each
 position the mixed resolver produces a single ordered copy list. The
 builder preserves interleaving, including across scratch saves and restores.
-The legacy resolver still emits GPR copies followed by SIMD copies.
 
 | Construct | Projection |
 |---|---|

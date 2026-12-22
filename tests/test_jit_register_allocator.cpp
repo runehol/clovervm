@@ -1541,9 +1541,9 @@ namespace cl::jit
                 {{before,
                   {simd, v, PhysicalLocation::reg(scratch.simd.temporary)}}}),
             "reserved scratch register");
-        EXPECT_DEATH(verify_transfers(*graph, {{before, {gpr, x, local}},
-                                               {before, {simd, spill, v}}}),
-                     "stack slot changes class");
+        // In one phase the SIMD read sees the slot before the GPR write.
+        verify_transfers(
+            *graph, {{before, {gpr, x, local}}, {before, {simd, spill, v}}});
         // The terminator is the first instruction, so entry and before combine.
         EXPECT_DEATH(verify_transfers(*graph, {{entry, {gpr, x, local}},
                                                {before, {simd, spill, v}}}),
