@@ -870,6 +870,9 @@ Sources may repeat.
 
 [Helper prediction](#arm-routing-theorem) tests this map for nonemptiness.
 The joint verifier starts a separate empty output map and a zero counter.
+The [Lean checker](../proofs/jit/CloverJIT/JointVerification.lean) reuses
+`checkReads` with the restricted incoming typing. It counts program writes
+in a separate pass over the candidate trace. C++ can count during execution.
 
 | When | Check |
 |---|---|

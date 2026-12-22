@@ -29,6 +29,8 @@ import CloverJIT.ResolverProofs
 import CloverJIT.ResolverExamples
 import CloverJIT.SequenceProofs
 import CloverJIT.SequenceExamples
+import CloverJIT.JointVerification
+import CloverJIT.JointVerificationExamples
 import CloverJIT.Block
 import CloverJIT.BlockProofs
 import CloverJIT.BlockExamples

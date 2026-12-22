@@ -188,19 +188,21 @@ and [proof obligations](jit-register-allocation-materialization.md#proof-of-tran
   and [SequenceExamples](../proofs/jit/CloverJIT/SequenceExamples.lean).
   Joint lowering refines every partition between phases. The opposing
   stack dependencies reject either class order within a phase. All
-  modules through Stage 3 build. The joint checker, CFG and runner remain
-  for Stage 4.
+  modules through Stage 3 build.
 
 **Exit** — The algorithm and its proofs cover opposing cross-class dependencies
 and cycles without partitioning the sequence by register class.
 
 ## Stage 4 — Lean verification and CFG assembly
 
-- [ ] **4.1 Joint checker.** Implement the [three checks](jit-register-allocation-materialization.md#checking-joint-lowering-for-optimality)
+- [x] **4.1 Joint checker.** Implement the [three checks](jit-register-allocation-materialization.md#checking-joint-lowering-for-optimality)
   using the sparse input map, fresh output origins and one program write
   counter. Count only `.program` destinations. Test each rejection
-  independently, including a redundant load
-  into scratch and a duplicate program write.
+  independently, including a redundant load into scratch and a duplicate
+  program write. Verified [JointVerification](../proofs/jit/CloverJIT/JointVerification.lean)
+  and [JointVerificationExamples](../proofs/jit/CloverJIT/JointVerificationExamples.lean).
+  Lean reuses `checkReads` and counts writes in a separate traversal.
+  The verifier proof, CFG and runner remain pending.
 - [ ] **4.2 Verifier proof.** Prove `correct_optimal_iff`,
   `verifyJoint_correct`, acceptance of `lowerSequence` and
   `verifyJoint_empty_iff`. Reject inconsistent inputs. Keep composition
