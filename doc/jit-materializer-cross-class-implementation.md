@@ -180,11 +180,16 @@ and [proof obligations](jit-register-allocation-materialization.md#proof-of-tran
   Verified [Resolver](../proofs/jit/CloverJIT/Resolver.lean),
   [ResolverProofs](../proofs/jit/CloverJIT/ResolverProofs.lean) and
   [ResolverExamples](../proofs/jit/CloverJIT/ResolverExamples.lean).
-  `resolvePending_writes` requires no validity hypothesis. Sequence
-  proofs and downstream modules await migration.
-- [ ] **3.8 Complete sequences.** Derive joint correctness, optimality
+  `resolvePending_writes` requires no validity hypothesis.
+- [x] **3.8 Complete sequences.** Derive joint correctness, optimality
   and minimal program writes. Prove independent lowering of partitions
   and show where it retains unnecessary reads or copies.
+  Verified [SequenceProofs](../proofs/jit/CloverJIT/SequenceProofs.lean)
+  and [SequenceExamples](../proofs/jit/CloverJIT/SequenceExamples.lean).
+  Joint lowering refines every partition between phases. The opposing
+  stack dependencies reject either class order within a phase. All
+  modules through Stage 3 build. The joint checker, CFG and runner remain
+  for Stage 4.
 
 **Exit** — The algorithm and its proofs cover opposing cross-class dependencies
 and cycles without partitioning the sequence by register class.
