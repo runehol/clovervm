@@ -1,32 +1,8 @@
-import CloverJIT.Substitution
+import CloverJIT.Cycle
 
 namespace CloverJIT
 
 variable {cls : RegisterClass}
-
-def PendingAssignment.emit (a : PendingAssignment cls) : List (InsertedCopy cls) :=
-  match a.dst, a.src with
-  | .reg dst, .reg src => [.mov (.inl dst) src]
-  | .reg dst, .stack slot => [.loadStack (.inl dst) slot]
-  | .stack dst, .reg src => [.storeStack dst src]
-  | .stack dst, .stack src =>
-    [.loadStack (.inr .temporary) src, .storeStack dst (.inr .temporary)]
-
-def saveDestination (dst : ProgramLocation cls) : InsertedCopy cls :=
-  match dst with
-  | .reg r => .mov (.inr .saved) (.inl r)
-  | .stack slot => .loadStack (.inr .saved) slot
-
-def PendingAssignment.substitution (a : PendingAssignment cls) : Option (Substitution cls) :=
-  if a.ready then
-    match a.dst, a.src with
-    | .reg dst, .stack slot => some (.reuseLoad slot dst)
-    | _, _ => none
-  else some (.save a.dst)
-
-structure StepResult (cls : RegisterClass) where
-  copies    : List (InsertedCopy cls)
-  remaining : List (PendingAssignment cls)
 
 def step (ps : List (PendingAssignment cls)) (h : ps ≠ []) : StepResult cls :=
   let i := select ps h

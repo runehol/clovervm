@@ -19,6 +19,8 @@ import CloverJIT.Pending
 import CloverJIT.PendingExamples
 import CloverJIT.Substitution
 import CloverJIT.SubstitutionExamples
+import CloverJIT.Cycle
+import CloverJIT.CycleExamples
 import CloverJIT.Resolver
 import CloverJIT.ResolverInvariants
 import CloverJIT.ResolverProofs

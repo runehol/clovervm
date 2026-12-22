@@ -143,10 +143,14 @@ and [proof obligations](jit-register-allocation-materialization.md#proof-of-tran
   [SubstitutionExamples](../proofs/jit/CloverJIT/SubstitutionExamples.lean).
   `ReadersAgree.redirect` covers substitutions supplied by a reader.
   `remaining_readiness` proves the cached flags agree with a full scan.
-  Cycle discovery, resolver steps and downstream modules await migration.
-- [ ] **3.5 Cycle breaking.** Prove the no-ready counting argument.
+- [x] **3.5 Cycle breaking.** Prove the no-ready counting argument.
   Save using the reader’s type. Exercise a mixed-width register swap and
   a mixed-class stack cycle needing a temporary while a save is live.
+  Verified [Cycle](../proofs/jit/CloverJIT/Cycle.lean) and
+  [CycleExamples](../proofs/jit/CloverJIT/CycleExamples.lean).
+  Both swaps pass exact copy and refinement checks. The verifier rejects
+  the stack swap when the temporary aliases the save. General step
+  refinement and downstream modules await migration.
 - [ ] **3.6 Resolver step.** Prove each choice preserves pending invariants
   and refines the pending phase into copies plus the remaining phase.
   Cover load reuse, fan-out and the single substitution on a cycle break.
