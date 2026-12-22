@@ -364,8 +364,8 @@ and the v2 format unchanged.
   metadata and independently execute each phase from a snapshot.
   All 20 focused tests and `ninja -C build-debug all check` passed.
 - [x] **5.3 Resolution.** The [mixed resolver](../src/jit/materializer_resolver.cpp)
-  shares [copy operations](../src/jit/transfer_copy.h) with the existing
-  resolver. One pending list uses stable priorities, typed substitutions
+  initially shared [copy operations](../src/jit/materializer_resolver.h) with
+  the per-class resolver. One pending list uses stable priorities, typed substitutions
   and reader-typed cycle saves. Debug builds recompute readiness after
   every step. All 41 focused tests and `ninja -C build-debug all check`
   passed. The Lean runner matched the expected copies for all ten

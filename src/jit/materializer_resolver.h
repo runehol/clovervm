@@ -2,12 +2,43 @@
 #define CL_JIT_MATERIALIZER_RESOLVER_H
 
 #include "jit/materializer_composition.h"
-#include "jit/transfer_copy.h"
+#include "jit/physical_location.h"
 
+#include <cstdint>
+#include <variant>
 #include <vector>
 
 namespace cl::jit::materializer
 {
+    // The enclosing copy supplies the register class for each symbolic role.
+    enum class ScratchRegister : uint8_t
+    {
+        Saved,
+        Temporary,
+    };
+
+    using AnyRegister = std::variant<PhysicalRegister, ScratchRegister>;
+
+    struct Mov
+    {
+        AnyRegister destination;
+        AnyRegister source;
+    };
+
+    struct LoadStack
+    {
+        AnyRegister destination;
+        StackLocation source;
+    };
+
+    struct StoreStack
+    {
+        StackLocation destination;
+        AnyRegister source;
+    };
+
+    using CopyOperation = std::variant<Mov, LoadStack, StoreStack>;
+
     struct InsertedCopy
     {
         AllocationType type;

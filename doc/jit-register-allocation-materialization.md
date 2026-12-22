@@ -2421,7 +2421,7 @@ kinds and offsets. Frame layout has already resolved spill slots.
 
 The [instruction definitions](../src/jit/instruction.def) admit the reused
 `MachineSSA` instructions at `Machine`. Three `Machine`-only instructions
-correspond to the alternatives of [`CopyOperation`](../src/jit/transfer_copy.h).
+correspond to the alternatives of [`CopyOperation`](../src/jit/materializer_resolver.h).
 
 | Instruction | Destination attribute | Source attribute |
 |---|---|---|

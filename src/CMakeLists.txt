@@ -279,7 +279,6 @@ add_library(libclovervm_objects OBJECT
     jit/materializer_composition.h
     jit/materializer_resolver.cpp
     jit/materializer_resolver.h
-    jit/transfer_copy.h
     jit/transfer_schedule.h
     jit/transition_executor.cpp
     jit/transition_executor.h

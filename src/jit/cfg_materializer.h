@@ -131,8 +131,6 @@ namespace cl::jit
                 return materializer::lower_transfers(combined);
             }
 
-            void emit_copy(Block *block, const CopyOperation &copy,
-                           ScratchPair scratch);
             void emit_copies(Block *block, const materializer::Copies &copies);
 
             BlockEdge *make_edge(Block *block, const BlockEdge &original,

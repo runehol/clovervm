@@ -31,9 +31,11 @@ namespace cl::jit::materializer_detail
             }
         }
 
-        PhysicalRegister resolve(AnyRegister reg, ScratchPair scratch)
+        PhysicalRegister resolve(const materializer::AnyRegister &reg,
+                                 ScratchPair scratch)
         {
-            if(auto *program = std::get_if<PhysicalRegister>(&reg))
+            using materializer::ScratchRegister;
+            if(const auto *program = std::get_if<PhysicalRegister>(&reg))
             {
                 return *program;
             }
@@ -81,29 +83,6 @@ namespace cl::jit::materializer_detail
         }
     }
 
-    void MaterializedBlockBuilder::emit_copy(Block *block,
-                                             const CopyOperation &copy,
-                                             ScratchPair scratch)
-    {
-        if(auto *mov = std::get_if<Mov>(&copy))
-        {
-            builder_.emplace_instruction<RegisterMoveInstruction>(
-                block, resolve(mov->destination, scratch),
-                resolve(mov->source, scratch));
-        }
-        else if(auto *load = std::get_if<LoadStack>(&copy))
-        {
-            builder_.emplace_instruction<RegisterLoadStackInstruction>(
-                block, load->source, resolve(load->destination, scratch));
-        }
-        else
-        {
-            const StoreStack &store = std::get<StoreStack>(copy);
-            builder_.emplace_instruction<RegisterStoreStackInstruction>(
-                block, store.destination, resolve(store.source, scratch));
-        }
-    }
-
     void
     MaterializedBlockBuilder::emit_copies(Block *block,
                                           const materializer::Copies &copies)
@@ -115,7 +94,27 @@ namespace cl::jit::materializer_detail
             {
                 fatal("unsupported Machine copy width");
             }
-            emit_copy(block, copy.operation, scratch_for(scratch_, copy.type));
+            const ScratchPair scratch = scratch_for(scratch_, copy.type);
+            if(const auto *mov =
+                   std::get_if<materializer::Mov>(&copy.operation))
+            {
+                builder_.emplace_instruction<RegisterMoveInstruction>(
+                    block, resolve(mov->destination, scratch),
+                    resolve(mov->source, scratch));
+            }
+            else if(const auto *load =
+                        std::get_if<materializer::LoadStack>(&copy.operation))
+            {
+                builder_.emplace_instruction<RegisterLoadStackInstruction>(
+                    block, load->source, resolve(load->destination, scratch));
+            }
+            else
+            {
+                const materializer::StoreStack &store =
+                    std::get<materializer::StoreStack>(copy.operation);
+                builder_.emplace_instruction<RegisterStoreStackInstruction>(
+                    block, store.destination, resolve(store.source, scratch));
+            }
         }
     }
 
