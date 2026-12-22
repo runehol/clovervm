@@ -2,8 +2,8 @@
 
 [Design](jit-register-allocation-materialization.md) · [Design PR #323](https://github.com/runehol/clovervm/pull/323)
 
-**Status** — The standalone C++ joint verifier is complete. Connecting it
-to CFG projection is next.
+**Status** — The C++ differential runner verifies copies during CFG projection.
+The seeded campaign is next.
 Each checkbox is a separately reviewable slice. Mark it complete after its
 checks pass. Revisit the next slice against the actual proofs and interfaces
 as they land.
@@ -417,10 +417,13 @@ and the v2 format unchanged.
   and counts program writes. Direct tests cover alternative valid copies,
   mixed cycles and failures of each check. All 72 focused C++ tests, the
   CLI check, 32 Python tests and `ninja -C build-debug all check` passed.
-- [ ] **5.6c Projection integration.** Verify each position in the
+- [x] **5.6c Projection integration.** Verify each position in the
   [projection](../tests/materializer_differential/projection.cpp), resetting
   execution state between positions. Test corrupt copies and routing separately
   from [comparator mutations](jit-register-allocation-materialization.md#negative-tests-for-the-differential-comparator).
+  All 74 focused C++ tests, the CLI check, 32 Python tests and
+  `ninja -C build-debug all check` passed. Both runners reproduced the
+  documented example exactly.
 - [ ] **5.7 Campaign.** Run the Python harness and the [seeded campaign](../proofs/jit/materializer-differential-format.md#recorded-campaign-results).
   Record mixed cycles, opposing dependencies, aliases, scratch use and
   cancellations. Add directed fixtures for gaps and preserve failing inputs.

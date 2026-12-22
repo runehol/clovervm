@@ -1,5 +1,7 @@
 #include "runner.h"
 
+#include "verification.h"
+
 #include <absl/container/flat_hash_set.h>
 #include <nlohmann/json.hpp>
 
@@ -27,6 +29,7 @@ namespace cl::jit::differential
         {
             uint64_t source;
             Arm arm;
+            const Summary *summary;  // Borrowed from the predicted fixture arm.
         };
         using SymbolicBlockId = std::variant<uint64_t, HelperId>;
 
@@ -56,7 +59,8 @@ namespace cl::jit::differential
                     Arm arm = term.edges.size() == 1 ? Arm::Unconditional
                               : i == 0               ? Arm::True
                                                      : Arm::False;
-                    order.emplace_back(HelperId{source.id, arm});
+                    order.emplace_back(
+                        HelperId{source.id, arm, &term.edges[i].summary});
                 }
             }
             return order;
@@ -90,13 +94,15 @@ namespace cl::jit::differential
             throw std::runtime_error("unmapped stack location");
         }
 
-        Json copy(const Fixture &fixture, Instruction instruction)
+        Json copy(const Fixture &fixture, Instruction instruction,
+                  JointVerifier &verifier)
         {
             switch(instruction.kind())
             {
                 case InstructionKind::RegisterMove:
                     {
                         auto move = instruction.as<RegisterMoveInstruction>();
+                        verifier.move(move.destination(), move.source());
                         return Json::array(
                             {"mov", register_name(fixture, move.destination()),
                              register_name(fixture, move.source())});
@@ -105,6 +111,7 @@ namespace cl::jit::differential
                     {
                         auto load =
                             instruction.as<RegisterLoadStackInstruction>();
+                        verifier.load(load.destination(), load.source());
                         return Json::array(
                             {"load", register_name(fixture, load.destination()),
                              stack_name(fixture, load.source(),
@@ -114,6 +121,7 @@ namespace cl::jit::differential
                     {
                         auto store =
                             instruction.as<RegisterStoreStackInstruction>();
+                        verifier.store(store.destination(), store.source());
                         return Json::array(
                             {"store",
                              stack_name(fixture, store.destination(),
@@ -180,29 +188,40 @@ namespace cl::jit::differential
                            : !block->parameter_ids().empty())
                         throw std::runtime_error("incorrect block parameters");
                     auto body = Json::array();
-                    size_t next = 0;
-                    for(size_t i = 0; i + 1 < block->instruction_ids().size();
-                        ++i)
+                    size_t cursor = 0;
+                    if(source)
                     {
-                        auto inst = block->instruction_at(i);
-                        if(source &&
-                           next + 1 < source->instruction_ids().size() &&
-                           inst.id() == source->instruction_ids()[next])
+                        const FixtureBlock &original = fixture_.blocks[index];
+                        if(source->instruction_ids().size() !=
+                           original.body.size() + 1)
+                            throw std::runtime_error(
+                                "unexpected source instruction count");
+                        for(size_t i = 0; i < original.body.size(); ++i)
                         {
+                            project_copies(block, cursor,
+                                           original.body[i].summary, body);
+                            const InstructionId id =
+                                source->instruction_ids()[i];
+                            if(cursor + 1 >= block->instruction_ids().size() ||
+                               block->instruction_ids()[cursor] != id)
+                                throw std::runtime_error(
+                                    "missing original instruction");
                             body.push_back(Json::array(
-                                {"original",
-                                 input_.instruction_ids.at(inst.id())}));
-                            ++next;
+                                {"original", input_.instruction_ids.at(id)}));
+                            ++cursor;
                         }
-                        else
-                        {
-                            fresh(inst.id());
-                            body.push_back(copy(fixture_, inst));
-                        }
+                        project_copies(block, cursor,
+                                       original.terminator.summary, body);
                     }
-                    if(source && next + 1 != source->instruction_ids().size())
+                    else
+                    {
+                        const HelperId &helper =
+                            std::get<HelperId>(ids_.at(block));
+                        project_copies(block, cursor, *helper.summary, body);
+                    }
+                    if(cursor + 1 != block->instruction_ids().size())
                         throw std::runtime_error(
-                            "missing original instruction");
+                            "expected terminator after copies");
                     blocks.push_back(
                         {{"id", block_id(ids_.at(block))},
                          {"body", std::move(body)},
@@ -213,6 +232,23 @@ namespace cl::jit::differential
             }
 
         private:
+            void project_copies(const Block *block, size_t &cursor,
+                                const Summary &summary, Json &body)
+            {
+                JointVerifier verifier(summary, fixture_.scratch);
+                while(cursor + 1 < block->instruction_ids().size())
+                {
+                    Instruction inst = block->instruction_at(cursor);
+                    if(input_.instruction_ids.contains(inst.id()))
+                        break;
+                    fresh(inst.id());
+                    body.push_back(copy(fixture_, inst, verifier));
+                    ++cursor;
+                }
+                // Even an empty run must account for all changed destinations.
+                verifier.finish();
+            }
+
             void fresh(InstructionId id)
             {
                 if(!used_.insert(id).second)

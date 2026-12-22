@@ -2544,7 +2544,7 @@ and emit complete symbolic results before layout or fallthrough elimination.
 Lean assembles each block once and projects its original and possible
 helpers from that result. The C++ runner uses an independent
 [forward pass](../tests/materializer_differential/verification.cpp) for
-input validation and helper prediction. Production composition keeps its
+input validation, helper prediction and copy verification. Production composition keeps its
 [typed backwards lookup](#composition).
 
 1. Summarize each complete input position once using
@@ -2554,9 +2554,12 @@ input validation and helper prediction. Production composition keeps its
    them in assembly order to the remaining C++ blocks and require exact
    coverage. Translate actual targets through that mapping so swapped
    arms remain visible.
-3. Planned for 5.6b–c. Run the C++ counterpart of the [joint verifier](#correctness-of-the-joint-verifier)
-   on each position’s copies using its input summary. Reset origins
-   and the write counter between positions. The [projection checks](../proofs/jit/materializer-differential-format.md#producing-comparable-results)
+3. During [projection](../tests/materializer_differential/projection.cpp),
+   stream actual copies through a fresh [joint verifier](#correctness-of-the-joint-verifier)
+   before each original instruction and terminator and for each helper body.
+   Finish even empty runs to detect missing writes. A helper uses the summary
+   of its predicted arm, independently of observed branch targets.
+   The [projection checks](../proofs/jit/materializer-differential-format.md#producing-comparable-results)
    also cover branch overlays, concrete stack attributes and parameter
    preservation before serialization.
 

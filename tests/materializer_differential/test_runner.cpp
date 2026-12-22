@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <stdexcept>
 #include <string>
@@ -251,6 +252,82 @@ namespace cl::jit::differential
         expect_rejection(other, input, output, "unmapped stack location");
         other.slots[1] = {StackLocationKind::SpillSlot, -4};
         expect_rejection(other, input, output, "unmapped stack location");
+    }
+
+    TEST(JitMaterializerRunner, VerifiesEachRunIncludingEmptyRuns)
+    {
+        const Fixture fixture = parse_fixture(R"({
+          "version":2,
+          "scratch":{"gpr":{"saved":16,"temporary":17},"simd":{"saved":30,"temporary":31}},
+          "stack_slots":[],
+          "blocks":[{"id":9,"entry":[[["x1","x2"]]],"body":[{"id":13,"before":[]}],
+            "terminator":{"id":7,"kind":"terminal","before":[[["x3","x2"]]]}}]
+        })");
+        CompilationSession session{test::compiler_thread()};
+        const FixtureInput input = build_input(session, fixture);
+        const Block *source = input.graph->blocks()[0];
+        struct Move
+        {
+            PhysicalRegister dst;
+            PhysicalRegister src;
+        };
+        auto build = [&](std::initializer_list<Move> before,
+                         std::initializer_list<Move> terminal) {
+            GraphBuilder builder(session, IRLevel::Machine);
+            Block *block = builder.emplace_block();
+            builder.append_parameter(
+                block, source->parameter_at(0).as<ParameterInstruction>());
+            auto emit = [&](Move move) {
+                builder.emplace_instruction<RegisterMoveInstruction>(
+                    block, move.dst, move.src);
+            };
+            for(Move move: before)
+                emit(move);
+            builder.append_instruction(block, source->instruction_at(0));
+            for(Move move: terminal)
+                emit(move);
+            builder.append_instruction(block, source->instruction_at(1));
+            return MaterializedCFG{builder.finalize(), {}};
+        };
+
+        const PhysicalRegister x1(RegisterClass::GPR, 1);
+        const PhysicalRegister x2(RegisterClass::GPR, 2);
+        const PhysicalRegister x3(RegisterClass::GPR, 3);
+        const PhysicalRegister saved = fixture.scratch.gpr.saved;
+        EXPECT_NO_THROW(
+            serialize_result(fixture, input, build({{x1, x2}}, {{x3, x2}})));
+        expect_rejection(fixture, input, build({}, {{x3, x2}}),
+                         "incorrect copy origin");
+        expect_rejection(fixture, input, build({{x1, x2}}, {}),
+                         "incorrect copy origin");
+        expect_rejection(fixture, input,
+                         build({{x1, x2}, {x1, x2}}, {{x3, x2}}),
+                         "extra program writes");
+        expect_rejection(fixture, input, build({{x3, x2}}, {{x1, x2}}),
+                         "incorrect copy origin");
+
+        // Even when both runs need x2, its saved copy cannot cross the
+        // original.
+        expect_rejection(fixture, input,
+                         build({{saved, x2}, {x1, saved}}, {{x3, saved}}),
+                         "copy reads an unnecessary or undefined input");
+    }
+
+    TEST(JitMaterializerRunner, RejectsHelperCopiesForWrongArm)
+    {
+        const Fixture expected = branch_fixture();
+        Json fixture = branch_input();
+        Json &term = fixture["blocks"][0]["terminator"];
+        std::swap(term["true"], term["false"]);
+        const Fixture actual = parse_fixture(fixture.dump());
+        CompilationSession session{test::compiler_thread()};
+        const FixtureInput input = build_input(session, actual);
+        const MaterializedCFG output = materialize_cfg(
+            session, *input.graph, input.schedule, actual.scratch);
+        // Both helpers still swap the same slots, but each uses the wrong
+        // class.
+        expect_rejection(expected, input, output,
+                         "copy reads an incompatible allocation type");
     }
 
     TEST(JitMaterializerRunner, PreservesWrongArmRoutingForComparison)

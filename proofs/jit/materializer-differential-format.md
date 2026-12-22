@@ -433,6 +433,14 @@ checks facts lost in serialization before accepting the result.
   class and number and stack bindings by kind and signed offset. Derive
   the stack class from the register operand. Reject unmapped locations.
   Never substitute expected operands or targets for observed ones.
+- Stream the same operands through a fresh
+  [joint verifier](../../tests/materializer_differential/verification.cpp)
+  for each run before an original instruction or terminator and for each
+  helper body. Check reads against the incoming values needed by changed
+  destinations. At the end of each run, including empty runs, check final
+  origins and the number of program writes. Scratch contents never carry
+  across runs. Verify each helper against its predicted arm so incorrect
+  routing remains visible in the serialized targets.
 
 **Python** validates the shared result shape and compares the two parsed
 results exactly. No ID renumbering, phase reconstruction or instruction
