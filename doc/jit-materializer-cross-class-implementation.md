@@ -202,11 +202,16 @@ and cycles without partitioning the sequence by register class.
   program write. Verified [JointVerification](../proofs/jit/CloverJIT/JointVerification.lean)
   and [JointVerificationExamples](../proofs/jit/CloverJIT/JointVerificationExamples.lean).
   Lean reuses `checkReads` and counts writes in a separate traversal.
-  The verifier proof, CFG and runner remain pending.
-- [ ] **4.2 Verifier proof.** Prove `correct_optimal_iff`,
-  `verifyJoint_correct`, acceptance of `lowerSequence` and
-  `verifyJoint_empty_iff`. Reject inconsistent inputs. Keep composition
-  and resolution out of executable verification.
+- [x] **4.2a Input requirements.** Prove `correct_optimal_iff` and show
+  that `requiredInputs` computes the minimum typing of the composed phase.
+  Keep composition and resolution out of executable verification.
+  Verified [JointVerificationProofs](../proofs/jit/CloverJIT/JointVerificationProofs.lean).
+- [ ] **4.2b Origin agreement and write counts.** Prove that matching
+  changed origins and the total write count makes the program writes a
+  permutation of the changed destinations. Derive the per-location counts.
+- [ ] **4.2c Joint verifier correctness.** Prove `verifyJoint_correct`,
+  including rejection of inconsistent inputs, and `verifyJoint_lowerSequence`.
+  Prove `verifyJoint_empty_iff` and `lowerSequence_empty_iff` for helper prediction.
 - [ ] **4.3 Block scheduling.** Port the [block interface](jit-register-allocation-materialization.md#block-interface)
   and coverage proof. Validate complete positions, including entry plus
   before and exit plus each arm. Preserve repeated arguments and arm order.

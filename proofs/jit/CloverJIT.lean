@@ -31,6 +31,7 @@ import CloverJIT.SequenceProofs
 import CloverJIT.SequenceExamples
 import CloverJIT.JointVerification
 import CloverJIT.JointVerificationExamples
+import CloverJIT.JointVerificationProofs
 import CloverJIT.Block
 import CloverJIT.BlockProofs
 import CloverJIT.BlockExamples

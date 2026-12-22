@@ -109,7 +109,7 @@ def verifyRefinement (input output : Trace T) : Bool :=
     | none => false
     | some m => s.origins.agreesOnProgram m && m.agreesOnProgram s.origins
 
-private theorem refines_iff_minimum {a : Trace T} {r : Typing T}
+theorem refines_iff_minimum {a : Trace T} {r : Typing T}
     (h : inferTypes a = some r) (b : Trace T) :
     Refines a b ↔ effect a = effect b ∧ TraceReads r b := by
   rw [refines_iff_requirements, ← inferTypes_correct]
