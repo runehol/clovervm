@@ -251,12 +251,14 @@ and cycles without partitioning the sequence by register class.
   Verified the [decoder](../proofs/jit/CloverJIT/MaterializerDifferential/Format.lean)
   with [format tests](../proofs/jit/MaterializerFormatTests.lean), including
   alias identity, mixed-width cycles and cross-attachment conflicts.
-- [ ] **4.7b Version 2 serialization and runner.** Serialize the unified
+- [x] **4.7b Version 2 serialization and runner.** Serialize the unified
   copy list in order. Pin Lean inputs and exact outputs for mixed cycles,
   aliased slots and width-sensitive scratch saves. Restore the CLI tests
   using version 2 inputs. Leave shared version 1 fixtures intact until 5.5.
   Run the [full standalone build](../proofs/jit/README.md#build) and all three
   [runner test executables](../proofs/jit/README.md#materializer-differential-runner).
+  All passed with the [v2 fixtures](../proofs/jit/fixtures/). The CLI also
+  rejects version 1 with a diagnostic and empty stdout.
 
 **Exit** — The full Lean project builds again, including the proof audit
 and runner. Complete the review below before starting Stage 5.

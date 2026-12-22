@@ -4,8 +4,9 @@ This standalone Lean project models [JIT register allocation materialization](..
 The [verification record](../../doc/jit-register-allocation-materialization.md#verification-record)
 summarizes the proof audit, differential comparisons and production checks.
 
-The [materializer differential format](materializer-differential-format.md)
-specifies the shared JSON fixtures and symbolic output for Lean and C++.
+The Lean runner uses [version 2](../../doc/jit-register-allocation-materialization.md#aarch64-differential-notation).
+The C++ runner and shared fixtures still use [version 1](materializer-differential-format.md)
+until the [stage 5 migration](../../doc/jit-materializer-cross-class-implementation.md#stage-5--c-core-and-differential-comparison).
 
 ## Build
 
@@ -22,11 +23,11 @@ independently of the VM.
 
 ## Materializer differential runner
 
-From `proofs/jit`, run the [example](../../tests/materializer_differential/fixtures/example.json)
-or any fixture in the [v1 format](materializer-differential-format.md).
+From `proofs/jit`, run the [v2 example](fixtures/example.json) and compare
+the result with its [expected CFG](fixtures/example.expected.json).
 
 ```sh
-lake exe materializer_lean ../../tests/materializer_differential/fixtures/example.json
+lake exe materializer_lean fixtures/example.json
 ```
 
 The runner writes a single symbolic CFG to stdout. On failure it writes
@@ -39,10 +40,15 @@ lake exe materializer_runner_tests
 lake exe materializer_cli_tests
 ```
 
-The [decoder](CloverJIT/MaterializerDifferential/Format.lean) checks the
-fixture configuration, constructs typed transfers, and uses `schedule`
-to validate stack classes. The [runner](CloverJIT/MaterializerDifferential/Runner.lean)
-calls `transformCFG` and serializes the original and helper lookups.
+The [decoder](CloverJIT/MaterializerDifferential/Format.lean) checks typing
+and stack extents for each complete scheduled sequence. The
+[runner](CloverJIT/MaterializerDifferential/Runner.lean) calls `transformCFG`
+and serializes original blocks and helpers in resolver copy order.
+The [mixed cycle](fixtures/mixed-cycle.json) uses two slot indices for
+the same bytes. Its [expected copies](fixtures/mixed-cycle.expected.json)
+retain the exact indices. The [widths fixture](fixtures/widths.json)
+checks that scratch saves use the incoming value's width in the
+[expected output](fixtures/widths.expected.json).
 The JSON adapters are outside the proof and axiom audit.
 
 ## Transfer model

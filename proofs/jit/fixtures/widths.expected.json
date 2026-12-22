@@ -1,0 +1,22 @@
+{
+  "blocks": [
+    {
+      "id": 0,
+      "body": [
+        ["mov", "wsaved", "w1"],
+        ["mov", "x1", "x2"],
+        ["mov", "w2", "wsaved"],
+        ["original", 0],
+        ["mov", "qsaved", "q1"],
+        ["mov", "d1", "d2"],
+        ["mov", "q2", "qsaved"],
+        ["original", 1],
+        ["load", "qsaved", "qstack0"],
+        ["load", "qtemporary", "qstack1"],
+        ["store", "qstack0", "qtemporary"],
+        ["store", "qstack1", "qsaved"]
+      ],
+      "terminator": { "kind": "terminal", "id": 2 }
+    }
+  ]
+}
