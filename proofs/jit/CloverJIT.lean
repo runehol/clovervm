@@ -6,6 +6,8 @@ import CloverJIT.Refinement
 import CloverJIT.RefinementExamples
 import CloverJIT.Inference
 import CloverJIT.InferenceExamples
+import CloverJIT.SparseOrigins
+import CloverJIT.SparseOriginsExamples
 import CloverJIT.Composition
 import CloverJIT.CompositionExamples
 import CloverJIT.CompositionProofs

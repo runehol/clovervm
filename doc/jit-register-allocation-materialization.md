@@ -673,14 +673,17 @@ and output copies with a sparse list keyed by storage identity. Start
 with the empty list. Keys are unique and no entry maps a cell to itself.
 
 ```lean
-abbrev Origins := List (AnyStorage × AnyStorage)
+structure Origins where
+  entries : List (AnyStorage × AnyStorage)
+  unique  : (entries.map Prod.fst).Nodup
+  changed : ∀ e ∈ entries, e.1 ≠ e.2
+
+def Origins.empty : Origins := ⟨[], by simp, by simp⟩
 
 def Origins.lookup (m : Origins) (p : AnyStorage) : AnyStorage :=
-  (m.findSome? fun e => if e.1 = p then some e.2 else none).getD p
+  (m.entries.findSome? fun e => if e.1 = p then some e.2 else none).getD p
 
-def Origins.set (m : Origins) (dst src : AnyStorage) : Origins :=
-  let rest := m.filter (fun e => decide (e.1 ≠ dst))
-  if dst = src then rest else (dst, src) :: rest
+def Origins.set (m : Origins) (dst src : AnyStorage) : Origins
 
 theorem Origins.lookup_set (m : Origins) (dst src p : AnyStorage) :
     (m.set dst src).lookup p =
@@ -692,11 +695,15 @@ For each phase, start the outgoing map at `before`. For each assignment
 Every source uses the same snapshot. Store the incoming origin directly,
 so a lookup follows just one entry even when the origin is also a key.
 
-Prove `set` preserves the two invariants. Lift `lookup_set` over the
-assignments and then the phases. Looking up any cell in the resulting
-map agrees with `execute id`. The same argument on every prefix shows
-that sparse execution checks the same reads and infers the same input
-requirements as the functional specification.
+`set` removes the old entry for `dst` and prepends `(dst, src)` only
+when the two differ. It proves uniqueness and absence of identities
+when constructing the result. Consumers can use these proofs directly.
+Lift `lookup_set` over assignments and phases to recover `execute id`.
+
+`SparseState` pairs `Origins` with the same `Typing` of incoming requirements
+as `SymbolicState`. Pass `origins.lookup` to `collectRequirements`. Projecting
+a sparse summary to functional origins gives exactly `summarize` for every
+trace, including every prefix and failures due to conflicting demands.
 
 ```text
 Phase                      Origins                 Input demands

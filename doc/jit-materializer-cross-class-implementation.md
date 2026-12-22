@@ -80,9 +80,11 @@ Follow [checking refinement by inference](jit-register-allocation-materializatio
   replacement of a slot by another type.
   Verified `CloverJIT.Inference` and `CloverJIT.InferenceExamples`,
   including conflicts within a phase and scratch demands in a suffix.
-- [ ] **2.2 Sparse origins.** Prove lookup after update, unique keys,
-  removal of identities and agreement with functional execution on every
-  prefix. Two swaps restore the empty map but retain the input demands.
+- [x] **2.2 Sparse origins.** Carry unique keys and absence of identities
+  in `Origins`. Prove lookup after update and agreement with functional
+  execution on every prefix. Two swaps restore the empty map but retain
+  the input demands. Verified `CloverJIT.SparseOrigins` and
+  `CloverJIT.SparseOriginsExamples`, including inference failures.
 - [ ] **2.3 Refinement consequences.** Prove the minimum-requirements
   characterization, scratch independence criterion, mention lemmas and
   program location containment. Derive storage compatibility for outputs.
