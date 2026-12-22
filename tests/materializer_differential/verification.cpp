@@ -3,17 +3,29 @@
 #include "format.h"
 
 #include <algorithm>
+#include <stdexcept>
+#include <variant>
 
 namespace cl::jit::differential
 {
-    Storage Summary::origin(const Storage &location) const
-    {
-        auto it = std::ranges::find(origins, location, &Origin::destination);
-        return it == origins.end() ? location : it->source;
-    }
-
     namespace
     {
+        Storage lookup(const std::vector<Origin> &origins,
+                       const Storage &location)
+        {
+            auto it =
+                std::ranges::find(origins, location, &Origin::destination);
+            return it == origins.end() ? location : it->source;
+        }
+
+        // The shared differential format only supports 64-bit copies.
+        AllocationType copy_type(PhysicalRegister reg)
+        {
+            return reg.register_class() == RegisterClass::GPR
+                       ? AllocationType::GPR64
+                       : AllocationType::SIMD64;
+        }
+
         void require(Summary &summary, const Storage &source,
                      AllocationType type)
         {
@@ -42,6 +54,11 @@ namespace cl::jit::differential
         }
     }  // namespace
 
+    Storage Summary::origin(const Storage &location) const
+    {
+        return lookup(origins, location);
+    }
+
     Summary summarize(const Sequence &first, const Sequence &second)
     {
         Summary summary;
@@ -66,5 +83,60 @@ namespace cl::jit::differential
             }
         }
         return summary;
+    }
+
+    void JointVerifier::move(PhysicalRegister dst, PhysicalRegister src)
+    {
+        if(dst.register_class() != src.register_class())
+            throw std::runtime_error("cross-class register move");
+        copy(copy_type(src), dst, src);
+    }
+
+    void JointVerifier::load(PhysicalRegister dst, StackLocation src)
+    {
+        const AllocationType type = copy_type(dst);
+        copy(type, dst, storage(type, PhysicalLocation::stack(src)));
+    }
+
+    void JointVerifier::store(StackLocation dst, PhysicalRegister src)
+    {
+        const AllocationType type = copy_type(src);
+        copy(type, storage(type, PhysicalLocation::stack(dst)), src);
+    }
+
+    void JointVerifier::copy(AllocationType type, const Storage &dst,
+                             const Storage &src)
+    {
+        // Lean's requiredInputs restricts reads to incoming values that
+        // supply a changed destination. Scratch has no incoming value.
+        const Storage origin = lookup(origins_, src);
+        if(std::ranges::find(input_.origins, origin, &Origin::source) ==
+           input_.origins.end())
+            throw std::runtime_error(
+                "copy reads an unnecessary or undefined input");
+        auto requirement = std::ranges::find(input_.requirements, origin,
+                                             &Requirement::source);
+        if(requirement == input_.requirements.end() ||
+           requirement->type != type)
+            throw std::runtime_error(
+                "copy reads an incompatible allocation type");
+
+        const ScratchPair pair = scratch_for(scratch_, type);
+        const PhysicalRegister *reg = std::get_if<PhysicalRegister>(&dst);
+        if(!reg || (*reg != pair.saved && *reg != pair.temporary))
+            ++program_writes_;
+        write(origins_, {dst, origin});
+    }
+
+    void JointVerifier::finish() const
+    {
+        for(const Origin &expected: input_.origins)
+            if(lookup(origins_, expected.destination) != expected.source)
+                throw std::runtime_error("incorrect copy origin");
+
+        // Each changed destination already accounts for at least one write.
+        // Equality excludes additional writes, even if they cancel.
+        if(program_writes_ != input_.origins.size())
+            throw std::runtime_error("extra program writes");
     }
 }  // namespace cl::jit::differential

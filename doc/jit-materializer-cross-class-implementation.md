@@ -2,8 +2,8 @@
 
 [Design](jit-register-allocation-materialization.md) · [Design PR #323](https://github.com/runehol/clovervm/pull/323)
 
-**Status** — The C++ runner validates inputs and predicts helpers from forward
-summaries. Independent verification of emitted copies is next.
+**Status** — The standalone C++ joint verifier is complete. Connecting it
+to CFG projection is next.
 Each checkbox is a separately reviewable slice. Mark it complete after its
 checks pass. Revisit the next slice against the actual proofs and interfaces
 as they land.
@@ -412,9 +412,11 @@ and the v2 format unchanged.
   origins independently of production composition and observed targets.
   All 65 focused C++ tests, the CLI check, 32 Python tests and
   `ninja -C build-debug all check` passed.
-- [ ] **5.6b Joint verification.** Check sequential copies against a position's
-  summary. Check reads against the minimum incoming typing, compare final
-  program origins and count program writes. Test malformed copies directly.
+- [x] **5.6b Joint verification.** The streaming `JointVerifier` checks each
+  read against the minimum incoming typing, compares final program origins
+  and counts program writes. Direct tests cover alternative valid copies,
+  mixed cycles and failures of each check. All 72 focused C++ tests, the
+  CLI check, 32 Python tests and `ninja -C build-debug all check` passed.
 - [ ] **5.6c Projection integration.** Verify each position in the
   [projection](../tests/materializer_differential/projection.cpp), resetting
   execution state between positions. Test corrupt copies and routing separately
