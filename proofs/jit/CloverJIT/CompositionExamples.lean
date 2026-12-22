@@ -1,4 +1,4 @@
-import CloverJIT.Composition
+import CloverJIT.CompositionProofs
 import CloverJIT.TransferExamples
 import CloverJIT.Verification
 
@@ -62,6 +62,10 @@ example : (compose retypedSlot).val.assignments =
     [⟨.simd64, .reg ⟨0⟩, .stack ⟨0⟩⟩, ⟨.simd64, .stack ⟨0⟩, .reg ⟨3⟩⟩,
      gpr x2 x1, ⟨.simd64, .reg ⟨4⟩, .reg ⟨3⟩⟩] := rfl
 example : verified retypedSlot = true := rfl
+
+example : TypeConsistent [(compose retypedSlot).val] := by
+  apply (compose_refines retypedSlot ?_).consistent
+  exact (inferTypes_isSome_iff (ofSchedule retypedSlot)).mp rfl
 
 -- w1 and x1 denote one destination. The final writer determines its width.
 private def widenedDestination : Sequence target :=

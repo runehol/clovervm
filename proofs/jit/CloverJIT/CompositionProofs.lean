@@ -1,108 +1,166 @@
 import CloverJIT.Composition
+import CloverJIT.Refinement
 
 namespace CloverJIT
 
-variable {L : Type} [DecidableEq L] {cls : RegisterClass}
+variable {T : Target} {ty : T.AllocationType} {σ : Typing T}
+  {p : ParallelTransfer T} {s : Sequence T} {dst : T.ProgramStorage}
 
-theorem lookup_of_not_mem {phase : Provenance L} {dst : L}
-    (h : dst ∉ phase.map Assignment.dst) : lookup phase dst = dst := by
-  have miss : phase.find? (fun a => decide (a.dst = dst)) = none := by
-    rw [List.find?_eq_none]
-    intro a ha eq
-    exact h (List.mem_map.mpr ⟨a, ha, of_decide_eq_true eq⟩)
-  simp [lookup, miss]
+private theorem lookup_program (p : ParallelTransfer T) (dst : T.ProgramStorage) :
+    lookup (ofPhase p) (.program dst) =
+      match p.assignments.find? (fun a => decide (a.dst.storage = dst)) with
+      | some a => .program a.src.storage
+      | none => .program dst := by
+  simp only [lookup, ofPhase, List.find?_map, Function.comp_def, AnyStorage.program.injEq]
+  cases p.assignments.find? (fun a => decide (a.dst.storage = dst)) <;> rfl
 
-theorem lookup_of_mem {phase : Provenance L} {dst : L}
-    (h : dst ∈ phase.map Assignment.dst) :
-    ∃ a ∈ phase, a.dst = dst ∧ a.src = lookup phase dst := by
-  unfold lookup
-  split
-  next a found =>
-    have matchesDst := List.find?_some found
-    exact ⟨a, List.mem_of_find?_eq_some found, of_decide_eq_true matchesDst, rfl⟩
-  next miss =>
-    obtain ⟨a, ha, rfl⟩ := List.mem_map.mp h
-    exact False.elim (List.find?_eq_none.mp miss a ha (by simp))
+private theorem phase_reads_iff :
+    PhaseReads σ (ofPhase p) ↔ ∀ a ∈ p.assignments, σ (.program a.src.storage) = some a.ty := by
+  simp [PhaseReads, ofPhase]
 
-theorem mem_distinctDestinations (phases : TransferSequence cls) (dst : ProgramLocation cls) :
-    dst ∈ distinctDestinations phases ↔ ∃ p ∈ phases, dst ∈ p.assignments.map Assignment.dst := by
-  rw [distinctDestinations, List.mem_eraseDups, List.mem_flatMap]
-
-theorem scheduledOrigin_of_not_written {phases : TransferSequence cls}
-    {dst : ProgramLocation cls} (h : dst ∉ distinctDestinations phases) :
-    scheduledOrigin phases dst = dst := by
-  induction phases with
+/-- When a typed query agrees with the outgoing state, the first storage
+    match must also have the queried type. -/
+theorem typedLookup_storage (reads : PhaseReads σ (ofPhase p)) (d : ProgramLocation T ty)
+    (typed : executePhase σ (ofPhase p) (.program d.storage) = some ty) :
+    AnyStorage.program (typedLookup p d).storage = lookup (ofPhase p) (.program d.storage) := by
+  rw [executePhase_eq_lookup, lookup_program] at typed
+  rw [lookup_program]
+  replace reads := phase_reads_iff.mp reads
+  unfold typedLookup
+  generalize p.assignments = as at *
+  induction as with
   | nil => rfl
-  | cons p ps ih =>
-    have missing : dst ∉ p.assignments.map Assignment.dst ∧ dst ∉ distinctDestinations ps := by
-      simpa only [distinctDestinations, List.mem_eraseDups, List.flatMap_cons,
-        List.mem_append, not_or] using h
-    change lookup p.assignments (scheduledOrigin ps dst) = dst
-    rw [ih missing.2, lookup_of_not_mem missing.1]
+  | cons a as ih =>
+    by_cases hit : a.dst.storage = d.storage
+    · simp [hit, reads a (by simp)] at typed
+      subst ty
+      simp [hit]
+    · simp [hit] at typed ⊢
+      exact ih typed (fun b hb => reads b (by simp [hb]))
 
-theorem composedAssignment_spec {phases : TransferSequence cls}
-    {a : Assignment (ProgramLocation cls)} (h : a ∈ composedAssignments phases) :
-    a.dst ∈ distinctDestinations phases ∧ a.src = scheduledOrigin phases a.dst := by
-  obtain ⟨dst, written, eq⟩ := List.mem_filterMap.mp h
-  dsimp only at eq
-  split at eq
+theorem typedOrigin_storage (reads : TraceReads σ (ofSchedule s)) (d : ProgramLocation T ty)
+    (typed : execute σ (ofSchedule s) (.program d.storage) = some ty) :
+    AnyStorage.program (typedOrigin s d).storage = origin (ofSchedule s) (.program d.storage) := by
+  induction s generalizing σ with
+  | nil => rfl
+  | cons p s ih =>
+    obtain ⟨first, rest⟩ := reads
+    have tail := ih rest typed
+    change AnyStorage.program (typedLookup p (typedOrigin s d)).storage =
+      lookup (ofPhase p) (origin (ofSchedule s) (.program d.storage))
+    rw [← tail]
+    apply typedLookup_storage first
+    rw [tail, ← execute_eq_origin (executePhase σ (ofPhase p))]
+    exact typed
+
+private theorem lastWriter_cons :
+    lastWriter (p :: s) dst = (lastWriter s dst).or
+      (p.assignments.find? fun a => decide (a.dst.storage = dst)) := by
+  simp [lastWriter, List.findSomeRev?_eq_findSome?_reverse, List.findSome?_append]
+
+theorem origin_of_unwritten (miss : lastWriter s dst = none) :
+    origin (ofSchedule s) (.program dst) = .program dst := by
+  induction s with
+  | nil => rfl
+  | cons p s ih =>
+    rw [lastWriter_cons] at miss
+    cases h : lastWriter s dst with
+    | some a => simp [h] at miss
+    | none =>
+      rw [h] at miss
+      change (p.assignments.find? fun a => decide (a.dst.storage = dst)) = none at miss
+      change lookup (ofPhase p) (origin (ofSchedule s) (.program dst)) = _
+      rw [ih h, lookup_program, miss]
+
+theorem lastWriter_typed {a : Transfer T} (reads : TraceReads σ (ofSchedule s))
+    (found : lastWriter s dst = some a) :
+    execute σ (ofSchedule s) (.program dst) = some a.ty := by
+  induction s generalizing σ with
+  | nil => contradiction
+  | cons p s ih =>
+    obtain ⟨first, rest⟩ := reads
+    rw [lastWriter_cons] at found
+    cases h : lastWriter s dst with
+    | some b =>
+      simp [h] at found
+      subst b
+      exact ih rest h
+    | none =>
+      rw [h] at found
+      change (p.assignments.find? fun b => decide (b.dst.storage = dst)) = some a at found
+      change execute (executePhase σ (ofPhase p)) (ofSchedule s) (.program dst) = _
+      rw [execute_eq_origin, origin_of_unwritten h, executePhase_eq_lookup, lookup_program, found]
+      exact phase_reads_iff.mp first a (List.mem_of_find?_eq_some found)
+
+private theorem writer_origin {a : Transfer T} (reads : TraceReads σ (ofSchedule s))
+    (found : lastWriter s dst = some a) :
+    AnyStorage.program (typedOrigin s a.dst).storage = scheduledEffect s dst ∧
+    σ (.program (typedOrigin s a.dst).storage) = some a.ty := by
+  have typed := lastWriter_typed reads found
+  have eq := lastWriter_storage found
+  have agree := typedOrigin_storage reads a.dst (by rw [eq]; exact typed)
+  rw [eq] at agree
+  exact ⟨agree, by rw [agree, ← execute_eq_origin σ]; exact typed⟩
+
+/-- Every retained transfer reads its scheduled origin at the required type. -/
+theorem composedAssignment_spec (reads : TraceReads σ (ofSchedule s))
+    {a : Transfer T} (mem : a ∈ composedAssignments s) :
+    AnyStorage.program a.src.storage = scheduledEffect s a.dst.storage ∧
+    σ (.program a.src.storage) = some a.ty := by
+  obtain ⟨d, _, hit⟩ := List.mem_filterMap.mp mem
+  rw [(composeAt_storage hit).1]
+  obtain ⟨writer, found, result⟩ := Option.bind_eq_some_iff.mp hit
+  dsimp only at result
+  split at result
   · contradiction
-  · cases eq
-    exact ⟨written, rfl⟩
+  · cases result
+    exact writer_origin reads found
 
-/-- Composition preserves the origin of every program destination, including
-    locations whose writes cancel and locations never written at all. -/
-theorem compose_correct (phases : TransferSequence cls) (dst : ProgramLocation cls) :
-    lookup (compose phases).val.assignments dst = scheduledOrigin phases dst := by
-  change lookup (composedAssignments phases) dst = _
-  by_cases h : dst = scheduledOrigin phases dst
-  · have absent : dst ∉ (composedAssignments phases).map Assignment.dst := by
-      rw [composedAssignments_destinations, List.mem_filter]
-      exact fun hm => of_decide_eq_true hm.2 h
-    exact (lookup_of_not_mem absent).trans h
-  · have written : dst ∈ distinctDestinations phases := by
-      apply Decidable.byContradiction
-      intro missing
-      exact h (scheduledOrigin_of_not_written missing).symm
-    have retained : dst ∈ (composedAssignments phases).map Assignment.dst := by
-      rw [composedAssignments_destinations]
-      exact List.mem_filter.mpr ⟨written, decide_eq_true h⟩
-    obtain ⟨a, ha, rfl, eq⟩ := lookup_of_mem retained
-    exact eq.symm.trans (composedAssignment_spec ha).2
+private theorem mem_distinctDestinations {a : Transfer T} (found : lastWriter s dst = some a) :
+    dst ∈ distinctDestinations s := by
+  have eq := lastWriter_storage found
+  rw [lastWriter, List.findSomeRev?_eq_findSome?_reverse] at found
+  obtain ⟨pre, p, post, split, hit, _⟩ := List.findSome?_eq_some_iff.mp found
+  have mem : p ∈ s := List.mem_reverse.mp (by rw [split]; simp)
+  rw [distinctDestinations, List.mem_eraseDups]
+  exact List.mem_flatMap.mpr ⟨p, mem, List.mem_map.mpr ⟨a, List.mem_of_find?_eq_some hit, eq⟩⟩
 
-/-- A program location used as either endpoint in the scheduled sequence. -/
-def MentionsLocation (phases : TransferSequence cls) (loc : ProgramLocation cls) : Prop :=
-  ∃ p ∈ phases, ∃ a ∈ p.assignments, a.dst = loc ∨ a.src = loc
+/-- A missing destination was either untouched or restored to its initial value. -/
+theorem composed_miss (reads : TraceReads σ (ofSchedule s))
+    (miss : ∀ a ∈ composedAssignments s, a.dst.storage ≠ dst) :
+    scheduledEffect s dst = .program dst := by
+  cases found : lastWriter s dst with
+  | none => exact origin_of_unwritten found
+  | some a =>
+    have eq := lastWriter_storage found
+    by_cases id : a.dst.storage = (typedOrigin s a.dst).storage
+    · rw [← (writer_origin reads found).1, ← id, eq]
+    · have hit : composeAt s dst = some ⟨a.ty, a.dst, typedOrigin s a.dst⟩ := by
+        simp [composeAt, found, id]
+      exact False.elim (miss _ (List.mem_filterMap.mpr
+        ⟨dst, mem_distinctDestinations found, hit⟩) eq)
 
-/-- A changed origin must come from a source read by some phase. -/
-theorem scheduledOrigin_source (phases : TransferSequence cls) (dst : ProgramLocation cls) :
-    scheduledOrigin phases dst = dst ∨
-      ∃ p ∈ phases, ∃ a ∈ p.assignments, a.src = scheduledOrigin phases dst := by
-  induction phases with
-  | nil => exact Or.inl rfl
-  | cons p ps ih =>
-    change lookup p.assignments (scheduledOrigin ps dst) = dst ∨
-      ∃ q ∈ p :: ps, ∃ a ∈ q.assignments, a.src = lookup p.assignments (scheduledOrigin ps dst)
-    by_cases h : scheduledOrigin ps dst ∈ p.assignments.map Assignment.dst
-    · obtain ⟨a, ha, _, eq⟩ := lookup_of_mem h
-      exact Or.inr ⟨p, by simp, a, ha, eq⟩
-    · rw [lookup_of_not_mem h]
-      rcases ih with unchanged | ⟨q, hq, ha⟩
-      · exact Or.inl unchanged
-      · exact Or.inr ⟨q, List.mem_cons_of_mem _ hq, ha⟩
+theorem compose_effect (s : Sequence T) (h : TypeConsistent s) :
+    scheduledEffect s = scheduledEffect [(compose s).val] := by
+  obtain ⟨σ, reads⟩ := h
+  funext d
+  change scheduledEffect s d = lookup (ofPhase (compose s).val) (.program d)
+  rw [lookup_program]
+  cases hit : (compose s).val.assignments.find? (fun a => decide (a.dst.storage = d)) with
+  | none =>
+    apply composed_miss reads
+    intro a mem eq
+    exact List.find?_eq_none.mp hit a mem (decide_eq_true eq)
+  | some a =>
+    have eq := List.find?_some hit
+    have spec := (composedAssignment_spec reads (List.mem_of_find?_eq_some hit)).1
+    rw [of_decide_eq_true eq] at spec
+    exact spec.symm
 
-theorem compose_locations (phases : TransferSequence cls)
-    (a : Assignment (ProgramLocation cls)) (h : a ∈ (compose phases).val.assignments) :
-    MentionsLocation phases a.dst ∧ MentionsLocation phases a.src := by
-  obtain ⟨written, originEq⟩ := composedAssignment_spec (phases := phases) h
-  obtain ⟨p, hp, hd⟩ := (mem_distinctDestinations _ _).mp written
-  obtain ⟨b, hb, eq⟩ := List.mem_map.mp hd
-  have dest : MentionsLocation phases a.dst := ⟨p, hp, b, hb, Or.inl eq⟩
-  refine ⟨dest, ?_⟩
-  rw [originEq]
-  rcases scheduledOrigin_source phases a.dst with unchanged | ⟨q, hq, c, hc, src⟩
-  · rw [unchanged]
-    exact dest
-  · exact ⟨q, hq, c, hc, Or.inr src⟩
+theorem compose_refines (s : Sequence T) (h : TypeConsistent s) :
+    Refines (ofSchedule s) (ofSchedule [(compose s).val]) := by
+  refine ⟨compose_effect s h, h, ?_⟩
+  intro σ reads
+  exact ⟨phase_reads_iff.mpr (fun _ mem => (composedAssignment_spec reads mem).2), trivial⟩
 
 end CloverJIT

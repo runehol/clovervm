@@ -115,10 +115,13 @@ and [proof obligations](jit-register-allocation-materialization.md#proof-of-tran
   order, retain the last typed writer, trace sources backwards and omit
   identities. Check cancellation, alias metadata and a slot changing type twice.
   Verified `CloverJIT.Composition` and `CloverJIT.CompositionExamples`.
-  All nine examples check exact assignments and `verifyRefinement`.
-- [ ] **3.2 Composition correctness.** Relate typed lookup to storage
+  All ten examples check exact assignments and `verifyRefinement`.
+- [x] **3.2 Composition correctness.** Relate typed lookup to storage
   origins under a legal typing. Prove `compose_refines` and derive
   consistency of the normalized phase.
+  Verified `CloverJIT.CompositionProofs` and all migrated modules.
+  The slot that changes type twice exercises `Refines.consistent` in
+  `CloverJIT.CompositionExamples`. Optimality and the resolver remain pending.
 - [ ] **3.3 Optimality.** Prove `compose_optimal`, exact requirements
   for normalized transfers and `compose_requirements`. Distinguish a
   discarded input read from an origin needed by multiple destinations.
