@@ -2,8 +2,8 @@
 
 [Design](jit-register-allocation-materialization.md) · [Design PR #323](https://github.com/runehol/clovervm/pull/323)
 
-**Status** — The resolvers share one transfer representation. Publication
-validation in 6.1b is next.
+**Status** — Typed publication and Machine width validation are complete.
+Allocator verification in 6.2 is next.
 Each checkbox is a separately reviewable slice. Mark it complete after its
 checks pass. Revisit the next slice against the actual proofs and interfaces
 as they land.
@@ -473,11 +473,15 @@ eight-byte accesses and cannot observe unrelated live-through values.
   their distinct copy orders on the same schedule. All 121 focused C++
   tests, 32 Python tests, the CLI check and `ninja -C build-debug all check`
   passed. All 100 comparisons at seed 4200 matched with unchanged coverage.
-- [ ] **6.1b Publication validation.** Verify typed regular and fixed
+- [x] **6.1b Publication validation.** Verify typed regular and fixed
   transfers and resolved stack extents. Preserve occurrence assignments
   and distinct exit and arm sequences. Check fixed copies and termination
   positions. Reject unsupported widths before composition, including a
   narrow or wide transfer that would disappear through cancellation.
+  Both resolvers rejected cancelling swaps within one point and across
+  entry/before and exit/edge. All 130 focused C++ tests, 32 Python tests,
+  the CLI check and `ninja -C build-debug all check` passed. All 100
+  comparisons at seed 4200 matched with unchanged coverage.
 - [ ] **6.2 Allocator verification.** Implement complete-position inference
   and interference checks alongside the existing restriction. Require
   unique destinations by storage per phase. Reject distinct interfering

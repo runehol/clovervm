@@ -5,6 +5,7 @@
 #include "jit/materializer_resolver.h"
 #include "jit/physical_register.h"
 #include "jit/transfer_resolver.h"
+#include "runtime/fatal.h"
 
 #include <absl/container/flat_hash_map.h>
 
@@ -101,12 +102,27 @@ namespace cl::jit
             MaterializedCFG finalize();
 
         private:
+            static void verify_machine_widths(const TransferSequence &sequence)
+            {
+                for(ParallelTransfer phase: sequence)
+                {
+                    for(const Transfer &transfer: phase)
+                    {
+                        if(byte_width(transfer.type) != 8)
+                            fatal("unsupported Machine copy width");
+                    }
+                }
+            }
+
             // No original instruction separates these phases. Compose
             // across the boundary before resolving either part.
             template <auto lower>
             static auto lower_combined(const TransferSequence &first,
                                        const TransferSequence &second)
             {
+                // Composition can erase even a whole unsupported phase.
+                verify_machine_widths(first);
+                verify_machine_widths(second);
                 if(first.empty())
                     return lower(second);
                 if(second.empty())

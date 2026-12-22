@@ -2428,6 +2428,11 @@ shows dataflow direction independently of storage order.
 
 The [AArch64 instruction switch](../src/jit/aarch64_cfg_emitter.cpp)
 currently encodes the eight-byte operation for each register class.
+The [CFG materializer](../src/jit/cfg_materializer.h) checks every input
+transfer before either resolver composes the phases. An unsupported width
+violates the Machine contract even if consecutive swaps cancel. The
+generic mixed resolver can still operate on other widths in isolation.
+
 Before enabling another width in a class, preserve the copy width through
 Machine projection, verification and encoding. Register attributes alone
 cannot distinguish `w1` from `x1`. The present layout and addressing

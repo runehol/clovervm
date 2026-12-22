@@ -564,4 +564,54 @@ namespace cl::jit
                          "unsupported Machine copy width");
         }
     }
+
+    TEST(JitCfgMaterializer, RejectsUnsupportedWidthsBeforeCancellation)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        Block *target = builder.emplace_block();
+        BlockEdge *edge = builder.make_block_edge(entry, target);
+        const UnconditionalBranchInstruction jump =
+            builder.emplace_instruction<UnconditionalBranchInstruction>(entry,
+                                                                        edge);
+        const ConstInstruction value =
+            builder.emplace_instruction<ConstInstruction>(target,
+                                                          Value::True());
+        builder.emplace_instruction<BareReturnInstruction>(
+            target, TaggedValueRef(value));
+        ControlFlowGraph *original = builder.finalize();
+
+        auto reject = [&](const Schedule &schedule) {
+            EXPECT_DEATH((void)materialize_cfg<lower_per_class>(
+                             session, *original, schedule, scratch),
+                         "unsupported Machine copy width");
+            EXPECT_DEATH((void)materialize_cfg<materializer::lower_transfers>(
+                             session, *original, schedule, scratch),
+                         "unsupported Machine copy width");
+        };
+        for(AllocationType type:
+            {AllocationType::GPR32, AllocationType::SIMD128})
+        {
+            const PhysicalLocation a =
+                PhysicalLocation::reg({register_class(type), 0});
+            const PhysicalLocation b =
+                PhysicalLocation::reg({register_class(type), 1});
+            const std::array swap{Transfer{type, a, b}, Transfer{type, b, a}};
+
+            Schedule before;
+            before.instructions[jump.id()] = {swap, swap};
+            reject(before);
+
+            Schedule at_entry;
+            at_entry.entries[entry] = {swap};
+            at_entry.instructions[jump.id()] = {swap};
+            reject(at_entry);
+
+            Schedule on_edge;
+            on_edge.exits[entry] = {swap};
+            on_edge.edges[edge] = {swap};
+            reject(on_edge);
+        }
+    }
 }  // namespace cl::jit
