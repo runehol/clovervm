@@ -3,9 +3,18 @@
 | Field | Value |
 |---|---|
 | Document type | Design |
-| Status | Per-class lowering shipped in [#317](https://github.com/runehol/clovervm/pull/317). Width-aware transfer lowering is accepted and awaits implementation and proof. |
-| Evidence | The source links and [verification record](#verification-record) cover the shipped implementation. The sketches below describe the revised contract. |
+| Status | Accepted |
+| Implementation | Partial |
+| Scope | Lowering scheduled transfers to Machine CFGs for JIT emission |
+| Owning layers | The allocator supplies assignments and transfers. The materializer lowers transfers and projects the CFG. The emitter consumes the result. |
+| Validated against | `fcc1d95a`, 2026-12-22. See the [verification record](#verification-record). |
 | Supersedes | [Allocation materialization script](jit-allocation-materialization-script.md) and the post-allocation rewrite in [JIT register allocation](jit-register-allocation.md) |
+
+Production uses the per-class implementation shipped in [#317](https://github.com/runehol/clovervm/pull/317).
+The [version 2 runners](../proofs/jit/materializer-differential-format.md)
+exercise the proved Lean algorithm and the parallel C++ implementation.
+The [implementation plan](jit-materializer-cross-class-implementation.md)
+tracks the remaining verification and production switch.
 
 ## Why resolve transfers across register classes?
 
@@ -2533,10 +2542,10 @@ same [version 2 fixtures](../tests/materializer_differential/fixtures/)
 and emit complete symbolic results before layout or fallthrough elimination.
 
 Lean assembles each block once and projects its original and possible
-helpers from that result. In the revised
-[C++ projection](../tests/materializer_differential/projection.cpp),
-replace the separate backwards origin scan with the verifier’s forward
-summaries. Production composition keeps its [typed backwards lookup](#composition).
+helpers from that result. The [current C++ projection](../tests/materializer_differential/projection.cpp)
+predicts helpers with a backwards origin scan. Stage 5.6 will replace
+that scan with the verifier’s forward summaries. Production composition keeps its
+[typed backwards lookup](#composition). The planned checks are below.
 
 1. Summarize each complete input position once using
    [sparse origins](#sparse-origins-for-execution).
@@ -2557,9 +2566,8 @@ instruction order and access metadata that the semantic checks omit.
 ### AArch64 differential notation
 
 Instantiate the generic Lean model for AArch64 in the differential runner.
-The [previous format](../proofs/jit/materializer-differential-format.md)
-used `v` for eight-byte SIMD accesses. The revised format uses `d` for
-these accesses and gives each allocation type its own prefix.
+The [version 2 format](../proofs/jit/materializer-differential-format.md#locations-and-configuration)
+gives each allocation type its own prefix.
 
 | Allocation type | Register | Stack | Saved | Temporary |
 |---|---|---|---|---|
@@ -2595,8 +2603,7 @@ proofs remain independent of the AArch64 names and supported types.
 
 ### Aliased stack slots in fixtures
 
-The [previous format](../proofs/jit/materializer-differential-format.md#input)
-required distinct offsets. The revised format requires unique
+The [slot table](../proofs/jit/materializer-differential-format.md#locations-and-configuration) requires unique
 `(kind, offset)` pairs. For example,
 
 ```json
@@ -2710,14 +2717,16 @@ guards 82 claims. Two use no axioms, six use only `propext`, 66 use
 The latter occurs in optimal requirements, write verification and helper
 prediction. The audit excludes the JSON adapters. The C++ and Lean runners matched
 all 12 directed [shared fixtures](../tests/materializer_differential/fixtures/)
-at the supported eight-byte widths. The seeded mixed campaign remains
+at the supported eight-byte widths and all 100 comparisons in the
+[version 2 smoke run](../proofs/jit/materializer-differential-format.md#recorded-campaign-results).
+The full mixed campaign remains
 part of [Stage 5](jit-materializer-cross-class-implementation.md#stage-5--c-core-and-differential-comparison).
 
 **Historical per-class implementation (version 1).** The earlier Lean
 audit guarded 29 claims. The following results cover that implementation.
 
 - The directed comparison, 26 Python harness tests and all 1,100 exact
-  comparisons across [seeds 4200–4204](../proofs/jit/materializer-differential-format.md#recorded-campaign-results)
+  comparisons across [seeds 4200–4204](../proofs/jit/materializer-differential-format.md#historical-version-1-results)
   passed. Repeating the campaigns after switching to direct CFG block
   traversal reproduced the coverage counts. These are comparisons,
   including the smoke seed. Inputs can repeat.

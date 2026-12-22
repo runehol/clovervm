@@ -2,7 +2,7 @@
 
 [Design](jit-register-allocation-materialization.md) · [Design PR #323](https://github.com/runehol/clovervm/pull/323)
 
-**Status** — The mixed C++ core and CFG projection are complete. Stage 5 continues with differential comparison.
+**Status** — The version 2 migration is complete. Independent C++ checks are next.
 Each checkbox is a separately reviewable slice. Mark it complete after its
 checks pass. Revisit the next slice against the actual proofs and interfaces
 as they land.
@@ -400,10 +400,11 @@ and the v2 format unchanged.
   Input coverage counted 44 fixtures with slot type changes, 22 with mixed
   cycles, 23 with opposing dependencies and 16 with aliases. In 22 outputs
   a temporary was used while a different class's save was live. Counts overlap.
-- [ ] **5.5c Differential contract and verification.** Update the
-  [fixture contract](../proofs/jit/materializer-differential-format.md)
-  for version 2. Run the Lean runner suites, Python harness and all directed
-  comparisons against the shared fixtures.
+- [x] **5.5c Differential contract and verification.** The [version 2 contract](../proofs/jit/materializer-differential-format.md)
+  documents the shared subset and Lean-only widths. At `fcc1d95a` the Lean
+  build, audit and three runner suites passed, as did the C++ CLI check,
+  12 focused C++ tests and 32 Python tests. All 12 directed comparisons
+  matched. Both runners reproduced the embedded example exactly.
 - [ ] **5.6 Independent C++ checks.** Implement forward summaries and
   joint checks in [projection](../tests/materializer_differential/projection.cpp).
   Predict helpers before matching actual blocks. Test bad copies and bad
