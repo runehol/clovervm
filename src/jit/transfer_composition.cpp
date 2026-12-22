@@ -6,7 +6,7 @@ namespace cl::jit
 {
     namespace
     {
-        PhysicalLocation scheduled_origin(RegisterClass register_class,
+        PhysicalLocation scheduled_origin(RegisterClass cls,
                                           const TransferSequence &phases,
                                           PhysicalLocation location)
         {
@@ -14,7 +14,7 @@ namespace cl::jit
             {
                 for(const Transfer &transfer: *phase)
                 {
-                    if(transfer.register_class == register_class &&
+                    if(register_class(transfer.type) == cls &&
                        transfer.destination == location)
                     {
                         location = transfer.source;
@@ -27,7 +27,7 @@ namespace cl::jit
         }
     }  // namespace
 
-    std::vector<Transfer> compose_transfers(RegisterClass register_class,
+    std::vector<Transfer> compose_transfers(RegisterClass cls,
                                             const TransferSequence &phases)
     {
         std::vector<Transfer> result;
@@ -35,7 +35,7 @@ namespace cl::jit
         {
             for(const Transfer &transfer: phase)
             {
-                if(transfer.register_class == register_class &&
+                if(register_class(transfer.type) == cls &&
                    std::ranges::find(result, transfer.destination,
                                      &Transfer::destination) == result.end())
                 {
@@ -49,7 +49,7 @@ namespace cl::jit
         for(Transfer &transfer: result)
         {
             transfer.source =
-                scheduled_origin(register_class, phases, transfer.destination);
+                scheduled_origin(cls, phases, transfer.destination);
         }
         std::erase_if(result, [](const Transfer &transfer) {
             return transfer.source == transfer.destination;

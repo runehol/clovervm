@@ -9,9 +9,9 @@ namespace cl::jit::differential
 {
     namespace
     {
-        materializer::TransferSequence borrow(const Sequence &sequence)
+        TransferSequence borrow(const Sequence &sequence)
         {
-            materializer::TransferSequence result;
+            TransferSequence result;
             result.reserve(sequence.size());
             for(const auto &phase: sequence)
                 result.emplace_back(phase);
@@ -19,36 +19,30 @@ namespace cl::jit::differential
         }
     }  // namespace
 
-    materializer::TransferSequence
-    FixtureSchedule::entry(const Block *block) const
+    TransferSequence FixtureSchedule::entry(const Block *block) const
     {
         auto it = blocks_.find(block);
-        return it == blocks_.end() ? materializer::TransferSequence{}
+        return it == blocks_.end() ? TransferSequence{}
                                    : borrow(it->second->entry);
     }
 
-    materializer::TransferSequence
-    FixtureSchedule::before(InstructionId id) const
+    TransferSequence FixtureSchedule::before(InstructionId id) const
     {
         auto it = before_.find(id);
-        return it == before_.end() ? materializer::TransferSequence{}
-                                   : borrow(*it->second);
+        return it == before_.end() ? TransferSequence{} : borrow(*it->second);
     }
 
-    materializer::TransferSequence
-    FixtureSchedule::exit(const Block *block) const
+    TransferSequence FixtureSchedule::exit(const Block *block) const
     {
         auto it = blocks_.find(block);
-        return it == blocks_.end() ? materializer::TransferSequence{}
+        return it == blocks_.end() ? TransferSequence{}
                                    : borrow(it->second->terminator.exit);
     }
 
-    materializer::TransferSequence
-    FixtureSchedule::edge(const BlockEdge *edge) const
+    TransferSequence FixtureSchedule::edge(const BlockEdge *edge) const
     {
         auto it = edges_.find(edge);
-        return it == edges_.end() ? materializer::TransferSequence{}
-                                  : borrow(*it->second);
+        return it == edges_.end() ? TransferSequence{} : borrow(*it->second);
     }
 
     FixtureInput build_input(CompilationSession &session,
@@ -122,8 +116,8 @@ namespace cl::jit::differential
     {
         CompilationSession session(thread);
         auto input = build_input(session, fixture);
-        auto output = materialize_cfg(session, *input.graph, input.schedule,
-                                      fixture.scratch);
+        auto output = materialize_cfg<materializer::lower_transfers>(
+            session, *input.graph, input.schedule, fixture.scratch);
         return serialize_result(fixture, input, output);
     }
 }  // namespace cl::jit::differential

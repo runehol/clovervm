@@ -40,7 +40,7 @@ namespace cl::jit
                 const auto before = values;
                 for(const Transfer &transfer: phase)
                 {
-                    if(transfer.register_class == cls)
+                    if(register_class(transfer.type) == cls)
                     {
                         values.at(index(transfer.destination)) =
                             before.at(index(transfer.source));
@@ -59,16 +59,17 @@ namespace cl::jit
             EXPECT_EQ(effects(cls, phases), effects(cls, composed));
         }
 
-        const std::array swap_phase{Transfer{gpr, x2, x1},
-                                    Transfer{gpr, x1, x2}};
-        const std::array spill{Transfer{gpr, x2, slot}};
-        const std::array fixed_copy{Transfer{gpr, slot, x1}};
+        const std::array swap_phase{Transfer{AllocationType::GPR64, x2, x1},
+                                    Transfer{AllocationType::GPR64, x1, x2}};
+        const std::array spill{Transfer{AllocationType::GPR64, x2, slot}};
+        const std::array fixed_copy{Transfer{AllocationType::GPR64, slot, x1}};
     }  // namespace
 
     TEST(JitTransferComposition, RemovesIdentitiesAndCancellingSwaps)
     {
-        const std::array identities{Transfer{gpr, x1, x1},
-                                    Transfer{gpr, slot, slot}};
+        const std::array identities{
+            Transfer{AllocationType::GPR64, x1, x1},
+            Transfer{AllocationType::GPR64, slot, slot}};
         check(gpr, {}, {});
         check(gpr, {identities}, {});
         check(gpr, {swap_phase, swap_phase}, {});
@@ -76,35 +77,45 @@ namespace cl::jit
 
     TEST(JitTransferComposition, FansOutAfterSimultaneousSwap)
     {
-        const std::array fan_out{Transfer{gpr, x2, x3}, Transfer{gpr, x2, x1}};
-        check(gpr, {swap_phase, fan_out}, {{gpr, x1, x2}, {gpr, x1, x3}});
+        const std::array fan_out{Transfer{AllocationType::GPR64, x2, x3},
+                                 Transfer{AllocationType::GPR64, x2, x1}};
+        check(
+            gpr, {swap_phase, fan_out},
+            {{AllocationType::GPR64, x1, x2}, {AllocationType::GPR64, x1, x3}});
     }
 
     TEST(JitTransferComposition, KeepsFirstPositionAfterRestore)
     {
-        const std::array restore{Transfer{gpr, x2, x1}};
-        const std::array rewrite{Transfer{gpr, x4, x2}, Transfer{gpr, x3, x1}};
-        check(gpr, {swap_phase, restore, rewrite},
-              {{gpr, x3, x1}, {gpr, x4, x2}});
+        const std::array restore{Transfer{AllocationType::GPR64, x2, x1}};
+        const std::array rewrite{Transfer{AllocationType::GPR64, x4, x2},
+                                 Transfer{AllocationType::GPR64, x3, x1}};
+        check(
+            gpr, {swap_phase, restore, rewrite},
+            {{AllocationType::GPR64, x3, x1}, {AllocationType::GPR64, x4, x2}});
     }
 
     TEST(JitTransferComposition, FixedOperandReadsSpill)
     {
-        check(gpr, {spill, fixed_copy}, {{gpr, x2, slot}, {gpr, x2, x1}});
+        check(gpr, {spill, fixed_copy},
+              {{AllocationType::GPR64, x2, slot},
+               {AllocationType::GPR64, x2, x1}});
     }
 
     TEST(JitTransferComposition, SeparatesClassesAndUsesFrameOffsetIdentity)
     {
         const auto alias = PhysicalLocation::stack(
             {StackLocationKind::OutgoingCallArgument, -1});
-        const std::array first{Transfer{simd, slot, v1},
-                               Transfer{gpr, x1, local}};
-        const std::array second{Transfer{gpr, alias, x2},
-                                Transfer{simd, v1, slot}};
-        check(gpr, {first, {}, second}, {{gpr, x1, local}, {gpr, x1, x2}});
-        check(simd, {first, {}, second}, {{simd, slot, v1}});
-        const std::array stack_copy{Transfer{simd, slot, local}};
-        check(simd, {stack_copy}, {{simd, slot, local}});
+        const std::array first{Transfer{AllocationType::SIMD64, slot, v1},
+                               Transfer{AllocationType::GPR64, x1, local}};
+        const std::array second{Transfer{AllocationType::GPR64, alias, x2},
+                                Transfer{AllocationType::SIMD64, v1, slot}};
+        check(gpr, {first, {}, second},
+              {{AllocationType::GPR64, x1, local},
+               {AllocationType::GPR64, x1, x2}});
+        check(simd, {first, {}, second}, {{AllocationType::SIMD64, slot, v1}});
+        const std::array stack_copy{
+            Transfer{AllocationType::SIMD64, slot, local}};
+        check(simd, {stack_copy}, {{AllocationType::SIMD64, slot, local}});
         check(gpr, {stack_copy}, {});
     }
 
@@ -158,7 +169,7 @@ namespace cl::jit
         };
 
         const auto before = query();
-        const std::array forward{Transfer{gpr, x1, x3}};
+        const std::array forward{Transfer{AllocationType::GPR64, x1, x3}};
         auto combined = before;
         {
             const TransferSequence suffix{forward};
@@ -170,8 +181,13 @@ namespace cl::jit
         EXPECT_EQ(spill.data(), combined[0].data());
         EXPECT_EQ(fixed_copy.data(), combined[1].data());
         EXPECT_EQ(forward.data(), combined[2].data());
-        check(gpr, before, {{gpr, x2, slot}, {gpr, x2, x1}});
-        check(gpr, combined, {{gpr, x2, slot}, {gpr, x2, x1}, {gpr, x2, x3}});
+        check(gpr, before,
+              {{AllocationType::GPR64, x2, slot},
+               {AllocationType::GPR64, x2, x1}});
+        check(gpr, combined,
+              {{AllocationType::GPR64, x2, slot},
+               {AllocationType::GPR64, x2, x1},
+               {AllocationType::GPR64, x2, x3}});
     }
 
     TEST(JitTransferComposition,
@@ -202,7 +218,8 @@ namespace cl::jit
         EXPECT_EQ(fixed_copy.data(), schedule.exit(source).front().data());
         EXPECT_EQ(spill.data(), schedule.edge(taken).front().data());
         EXPECT_EQ(fixed_copy.data(), schedule.edge(other).front().data());
-        EXPECT_EQ((std::vector<Transfer>{{gpr, x2, slot}, {gpr, x2, x1}}),
+        EXPECT_EQ((std::vector<Transfer>{{AllocationType::GPR64, x2, slot},
+                                         {AllocationType::GPR64, x2, x1}}),
                   compose_transfers(gpr, schedule.before(branch.id())));
         EXPECT_TRUE(schedule.entry(target).empty());
         EXPECT_TRUE(schedule.exit(target).empty());

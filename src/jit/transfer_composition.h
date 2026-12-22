@@ -8,7 +8,7 @@
 namespace cl::jit
 {
     // One simultaneous phase in first-destination order, omitting identities.
-    std::vector<Transfer> compose_transfers(RegisterClass register_class,
+    std::vector<Transfer> compose_transfers(RegisterClass cls,
                                             const TransferSequence &phases);
 }  // namespace cl::jit
 

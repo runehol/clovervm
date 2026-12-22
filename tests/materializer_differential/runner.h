@@ -15,10 +15,10 @@ namespace cl::jit::differential
     class FixtureSchedule
     {
     public:
-        materializer::TransferSequence entry(const Block *block) const;
-        materializer::TransferSequence before(InstructionId id) const;
-        materializer::TransferSequence exit(const Block *block) const;
-        materializer::TransferSequence edge(const BlockEdge *edge) const;
+        TransferSequence entry(const Block *block) const;
+        TransferSequence before(InstructionId id) const;
+        TransferSequence exit(const Block *block) const;
+        TransferSequence edge(const BlockEdge *edge) const;
 
     private:
         friend FixtureInput build_input(CompilationSession &, const Fixture &);
@@ -28,8 +28,7 @@ namespace cl::jit::differential
         absl::flat_hash_map<const BlockEdge *, const Sequence *> edges_;
     };
 
-    static_assert(
-        TransferScheduleFor<FixtureSchedule, materializer::TransferSequence>);
+    static_assert(TransferSchedule<FixtureSchedule>);
 
     struct FixtureInput
     {

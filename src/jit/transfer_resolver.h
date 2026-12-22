@@ -18,7 +18,9 @@ namespace cl::jit
         bool empty() const { return gpr.empty() && simd.empty(); }
     };
 
-    Copies lower_transfers(const TransferSequence &phases);
+    // Requires eight-byte transfers and a single class per stack slot
+    // throughout the complete sequence.
+    Copies lower_per_class(const TransferSequence &phases);
 }  // namespace cl::jit
 
 #endif  // CL_JIT_TRANSFER_RESOLVER_H

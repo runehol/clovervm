@@ -39,9 +39,9 @@ namespace cl::jit
 
         // Spell the fixtures in Lean's destination-first order.
         Transfer write(auto destination, auto source,
-                       RegisterClass cls = RegisterClass::GPR)
+                       AllocationType type = AllocationType::GPR64)
         {
-            return {cls, location(source), location(destination)};
+            return {type, location(source), location(destination)};
         }
 
         // Each fixture cell initially contains its own index. Scratch cells
@@ -125,7 +125,7 @@ namespace cl::jit
                         before.at(cell(transfer.source));
                 }
             }
-            auto copies = lower_transfers(phases);
+            auto copies = lower_per_class(phases);
             EXPECT_EQ(gpr.empty() && simd.empty(), copies.empty());
             execute(sequential, RegisterClass::GPR, copies.gpr, gpr);
             execute(sequential, RegisterClass::SIMD, copies.simd, simd);
@@ -220,7 +220,7 @@ namespace cl::jit
 
     TEST(JitTransferResolver, ComposedSIMDLoadFeedsBothReaders)
     {
-        constexpr auto simd = RegisterClass::SIMD;
+        constexpr auto simd = AllocationType::SIMD64;
         const std::array first{write(v(1), slot(0), simd)};
         const std::array second{write(v(2), v(1), simd),
                                 write(slot(1), v(1), simd)};
@@ -231,7 +231,7 @@ namespace cl::jit
 
     TEST(JitTransferResolver, SeparateScratchRolesForBothClasses)
     {
-        constexpr auto simd = RegisterClass::SIMD;
+        constexpr auto simd = AllocationType::SIMD64;
         const std::array phase{write(v(1), v(2), simd), write(x(1), x(2)),
                                write(x(2), x(1)), write(v(2), v(1), simd)};
         check({phase}, {Mov{saved, x(1)}, Mov{x(1), x(2)}, Mov{x(2), saved}},

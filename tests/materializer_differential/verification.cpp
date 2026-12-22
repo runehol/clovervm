@@ -70,7 +70,7 @@ namespace cl::jit::differential
                 // All reads see the same pre-phase origins. Every copy of an
                 // incoming value must agree on its allocation type.
                 writes.clear();
-                for(const materializer::Transfer &transfer: phase)
+                for(const Transfer &transfer: phase)
                 {
                     const Storage source =
                         summary.origin(storage(transfer.type, transfer.source));

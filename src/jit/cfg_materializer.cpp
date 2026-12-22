@@ -42,19 +42,6 @@ namespace cl::jit::materializer_detail
                        : scratch.temporary;
         }
 
-        // No original instruction separates the phases. Composition can
-        // cancel copies or reuse loads across the boundary.
-        template <typename Sequence, typename Lower>
-        auto combine(const Sequence &first, const Sequence &second, Lower lower)
-        {
-            if(first.empty())
-                return lower(second);
-            if(second.empty())
-                return lower(first);
-            Sequence combined = first;
-            combined.insert(combined.end(), second.begin(), second.end());
-            return lower(combined);
-        }
     }  // namespace
 
     MaterializedBlockBuilder::MaterializedBlockBuilder(
@@ -139,20 +126,6 @@ namespace cl::jit::materializer_detail
             }
             emit_copy(block, copy.operation, scratch_for(scratch_, copy.type));
         }
-    }
-
-    Copies
-    MaterializedBlockBuilder::lower_combined(const TransferSequence &first,
-                                             const TransferSequence &second)
-    {
-        return combine(first, second, lower_transfers);
-    }
-
-    materializer::Copies MaterializedBlockBuilder::lower_combined(
-        const materializer::TransferSequence &first,
-        const materializer::TransferSequence &second)
-    {
-        return combine(first, second, materializer::lower_transfers);
     }
 
     MaterializedCFG MaterializedBlockBuilder::finalize()

@@ -16,6 +16,21 @@ namespace cl::jit
         SIMD128,
     };
 
+    // The current allocator has one eight-byte value type per class.
+    constexpr AllocationType allocation_type_64(RegisterClass cls)
+    {
+        switch(cls)
+        {
+            case RegisterClass::GPR:
+                return AllocationType::GPR64;
+            case RegisterClass::SIMD:
+                return AllocationType::SIMD64;
+            case RegisterClass::Count:
+                break;
+        }
+        fatal("invalid JIT register class");
+    }
+
     constexpr RegisterClass register_class(AllocationType type)
     {
         switch(type)

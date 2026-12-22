@@ -2,8 +2,8 @@
 
 [Design](jit-register-allocation-materialization.md) · [Design PR #323](https://github.com/runehol/clovervm/pull/323)
 
-**Status** — Stage 5 and its review gate are complete. Allocation publication
-in 6.1 is next.
+**Status** — The resolvers share one transfer representation. Publication
+validation in 6.1b is next.
 Each checkbox is a separately reviewable slice. Mark it complete after its
 checks pass. Revisit the next slice against the actual proofs and interfaces
 as they land.
@@ -465,11 +465,19 @@ eight-byte accesses and cannot observe unrelated live-through values.
 
 ## Stage 6 — Production integration and retirement
 
-- [ ] **6.1 Allocation publication.** Publish typed transfers and resolved
-  stack extents. Preserve occurrence assignments and distinct exit and
-  arm sequences. Check fixed copies and termination positions. Reject
-  unsupported widths before composition, including a narrow or wide
-  transfer that would disappear through cancellation.
+- [x] **6.1a Shared transfer representation.** Use one typed transfer,
+  phase, sequence and schedule concept. Map the current bundle classes to
+  GPR64 and SIMD64 when constructing transfers. Select the resolver
+  explicitly, keeping production on the per-class algorithm and the
+  differential runner on the mixed algorithm. A shared CFG test checks
+  their distinct copy orders on the same schedule. All 121 focused C++
+  tests, 32 Python tests, the CLI check and `ninja -C build-debug all check`
+  passed. All 100 comparisons at seed 4200 matched with unchanged coverage.
+- [ ] **6.1b Publication validation.** Verify typed regular and fixed
+  transfers and resolved stack extents. Preserve occurrence assignments
+  and distinct exit and arm sequences. Check fixed copies and termination
+  positions. Reject unsupported widths before composition, including a
+  narrow or wide transfer that would disappear through cancellation.
 - [ ] **6.2 Allocator verification.** Implement complete-position inference
   and interference checks alongside the existing restriction. Require
   unique destinations by storage per phase. Reject distinct interfering

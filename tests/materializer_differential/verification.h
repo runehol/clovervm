@@ -1,7 +1,7 @@
 #ifndef CL_MATERIALIZER_DIFFERENTIAL_VERIFICATION_H
 #define CL_MATERIALIZER_DIFFERENTIAL_VERIFICATION_H
 
-#include "jit/materializer_composition.h"
+#include "jit/transfer_schedule.h"
 #include "jit/transfer_storage.h"
 
 #include <cstddef>
@@ -9,7 +9,7 @@
 
 namespace cl::jit::differential
 {
-    using Phase = std::vector<materializer::Transfer>;
+    using Phase = std::vector<Transfer>;
     using Sequence = std::vector<Phase>;
 
     struct Origin

@@ -2134,7 +2134,7 @@ verifies it against the original CFG. It returns a `PublishedAllocation`
 or a `RegisterAllocationError`.
 
 The [backend](../src/jit/aarch64_backend.cpp) passes the original CFG,
-schedule and scratch pairs to `materialize_cfg`. Both graphs live in one
+schedule and scratch pairs to `materialize_cfg<lower_per_class>`. Both graphs live in one
 compilation session. [`AllocationAndCFG`](../src/jit/aarch64_backend.h)
 owns the publication and [branch overlay](#instruction-id-overlay) through
 observation and emission.
@@ -2154,12 +2154,13 @@ assignment construction share a temporary index from occurrences to final
 bundles and one frame layout. Only the [published result](../src/jit/allocation_publication.h)
 survives. Bundle IDs, fragments and abstract spill slots stay private.
 
-The [`TransferScheduleFor` concept](../src/jit/transfer_schedule.h) pairs the
+The [`TransferSchedule` concept](../src/jit/transfer_schedule.h) pairs the
 [existing transfer points](../src/jit/allocation_problem.h) with the
 original CFG to obtain an [allocated block](#allocated-block). Production
-still uses `TransferSchedule` with a `register_class` field. The differential
-runner uses the [mixed schedule](../src/jit/materializer_composition.h)
-in `cl::jit::materializer`, where each transfer carries its `AllocationType`.
+and the differential runner share one transfer representation. The current
+allocator stores a register class on each bundle. Publication maps that
+class to [GPR64 or SIMD64](../src/jit/allocation_type.h) for regular
+transfers and fixed operand copies, including stack-to-stack transfers.
 
 ```cpp
 struct Transfer
@@ -2332,11 +2333,15 @@ instruction constraints. It checks the following invariants.
 
 ### Block-local lowering on the source CFG
 
-Production and differential fixtures both use real CFGs. They supply
-different schedules to the same [builder](../src/jit/cfg_materializer.h).
+Production and differential fixtures both use real CFGs. The
+[builder](../src/jit/cfg_materializer.h) takes the lowering function as a
+compile-time argument. During migration the backend selects
+[`lower_per_class`](../src/jit/transfer_resolver.cpp) and the differential
+runner selects [`materializer::lower_transfers`](../src/jit/materializer_resolver.cpp).
+The schedule interface and placement rules are identical.
 
 ```cpp
-template<SupportedSchedule Schedule>
+template<auto lower, TransferSchedule Schedule>
 void MaterializedBlockBuilder::materialize_block(
     const Block &original, const Schedule &schedule);
 ```
@@ -2358,8 +2363,9 @@ The original `MachineSSA` graph remains intact. Both graphs share
 
 Rebuilt originals retain source order, including the mapping of normal
 and exception entries. Helpers follow in source and arm order. At each
-position the builder consumes the resolver's single ordered copy list.
-Preserve interleaving, including across scratch saves and restores.
+position the mixed resolver produces a single ordered copy list. The
+builder preserves interleaving, including across scratch saves and restores.
+The legacy resolver still emits GPR copies followed by SIMD copies.
 
 | Construct | Projection |
 |---|---|

@@ -213,20 +213,20 @@ namespace cl::jit
         }
     }  // namespace
 
-    Copies lower_transfers(const TransferSequence &phases)
+    Copies lower_per_class(const TransferSequence &phases)
     {
 #ifndef NDEBUG
         for(ParallelTransfer phase: phases)
         {
             for(const Transfer &transfer: phase)
             {
-                assert(transfer.register_class < RegisterClass::Count);
+                assert(byte_width(transfer.type) == 8);
                 assert(transfer.source.is_stack() ||
                        transfer.source.reg().register_class() ==
-                           transfer.register_class);
+                           register_class(transfer.type));
                 assert(transfer.destination.is_stack() ||
                        transfer.destination.reg().register_class() ==
-                           transfer.register_class);
+                           register_class(transfer.type));
             }
         }
 #endif

@@ -134,7 +134,8 @@ namespace cl::jit
                         .register_class;
                 assert(cls == allocation.bundles()[transfer.destination.value()]
                                   .register_class);
-                regular.push_back({cls, resolve(transfer.source),
+                regular.push_back({allocation_type_64(cls),
+                                   resolve(transfer.source),
                                    resolve(transfer.destination)});
             }
         }
@@ -191,7 +192,8 @@ namespace cl::jit
             BundleId source = bundles[copy.source.value()];
             auto destination = PhysicalLocation::reg(copy.destination);
             schedule.points_[point].fixed_operand_copies.push_back(
-                {allocation.bundles()[source.value()].register_class,
+                {allocation_type_64(
+                     allocation.bundles()[source.value()].register_class),
                  resolve(source), destination});
             assign_input(use, destination);
         }

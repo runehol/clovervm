@@ -27,51 +27,48 @@ namespace cl::jit
 
         Transfer move(PhysicalRegister dst, PhysicalRegister src)
         {
-            return {dst.register_class(), PhysicalLocation::reg(src),
-                    PhysicalLocation::reg(dst)};
+            return {allocation_type_64(dst.register_class()),
+                    PhysicalLocation::reg(src), PhysicalLocation::reg(dst)};
         }
 
-        template <typename Sequence> struct TestSchedule
+        struct Schedule
         {
-            absl::flat_hash_map<const Block *, Sequence> entries;
-            absl::flat_hash_map<InstructionId, Sequence> instructions;
-            absl::flat_hash_map<const Block *, Sequence> exits;
-            absl::flat_hash_map<const BlockEdge *, Sequence> edges;
+            absl::flat_hash_map<const Block *, TransferSequence> entries;
+            absl::flat_hash_map<InstructionId, TransferSequence> instructions;
+            absl::flat_hash_map<const Block *, TransferSequence> exits;
+            absl::flat_hash_map<const BlockEdge *, TransferSequence> edges;
 
             mutable std::vector<const Block *> entry_queries;
             mutable std::vector<InstructionId> before_queries;
             mutable std::vector<const Block *> exit_queries;
             mutable std::vector<const BlockEdge *> edge_queries;
 
-            static Sequence lookup(const auto &map, auto key)
+            static TransferSequence lookup(const auto &map, auto key)
             {
                 auto it = map.find(key);
-                return it == map.end() ? Sequence{} : it->second;
+                return it == map.end() ? TransferSequence{} : it->second;
             }
-            Sequence entry(const Block *b) const
+            TransferSequence entry(const Block *b) const
             {
                 entry_queries.push_back(b);
                 return lookup(entries, b);
             }
-            Sequence before(InstructionId id) const
+            TransferSequence before(InstructionId id) const
             {
                 before_queries.push_back(id);
                 return lookup(instructions, id);
             }
-            Sequence exit(const Block *b) const
+            TransferSequence exit(const Block *b) const
             {
                 exit_queries.push_back(b);
                 return lookup(exits, b);
             }
-            Sequence edge(const BlockEdge *e) const
+            TransferSequence edge(const BlockEdge *e) const
             {
                 edge_queries.push_back(e);
                 return lookup(edges, e);
             }
         };
-
-        using Schedule = TestSchedule<TransferSequence>;
-        using MixedSchedule = TestSchedule<materializer::TransferSequence>;
 
         void expect_load(Instruction instruction, PhysicalRegister dst,
                          StackLocation src)
@@ -137,8 +134,8 @@ namespace cl::jit
                                                         region->id());
         auto *original = builder.finalize();
 
-        auto [graph, overlay] =
-            materialize_cfg(session, *original, Schedule{}, scratch);
+        auto [graph, overlay] = materialize_cfg<lower_per_class>(
+            session, *original, Schedule{}, scratch);
         EXPECT_NE(original, graph);
         EXPECT_TRUE(graph->is_published());
         EXPECT_EQ(IRLevel::Machine, graph->ir_level());
@@ -177,16 +174,16 @@ namespace cl::jit
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -1});
         const PhysicalLocation destination =
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -2});
-        const std::array reload{
-            Transfer{RegisterClass::GPR, source, PhysicalLocation::reg(x(1))}};
+        const std::array reload{Transfer{AllocationType::GPR64, source,
+                                         PhysicalLocation::reg(x(1))}};
         const std::array copy{move(x(2), x(1))};
         const std::array store{Transfer{
-            RegisterClass::GPR, PhysicalLocation::reg(x(2)), destination}};
+            AllocationType::GPR64, PhysicalLocation::reg(x(2)), destination}};
         Schedule schedule;
         schedule.entries[entry] = {reload, reload};
         schedule.instructions[ret.id()] = {copy, store};
-        MaterializedCFG output =
-            materialize_cfg(session, *original, schedule, scratch);
+        MaterializedCFG output = materialize_cfg<lower_per_class>(
+            session, *original, schedule, scratch);
 
         EXPECT_EQ((std::vector<const Block *>{entry}), schedule.entry_queries);
         EXPECT_EQ(entry->instruction_ids(), schedule.before_queries);
@@ -221,15 +218,15 @@ namespace cl::jit
         auto b =
             PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -2});
         const std::array simd{move(v(1), v(2)), move(v(2), v(1))};
-        const std::array gpr{Transfer{RegisterClass::GPR, b, a},
-                             Transfer{RegisterClass::GPR, a, b}};
+        const std::array gpr{Transfer{AllocationType::GPR64, b, a},
+                             Transfer{AllocationType::GPR64, a, b}};
         const std::array last{move(x(3), x(0))};
         Schedule schedule;
         schedule.entries[entry] = {simd};
         schedule.instructions[value.id()] = {gpr};
         schedule.instructions[ret.id()] = {last};
-        auto [graph, overlay] =
-            materialize_cfg(session, *original, schedule, scratch);
+        auto [graph, overlay] = materialize_cfg<lower_per_class>(
+            session, *original, schedule, scratch);
         auto *block = graph->normal_entry_block();
         EXPECT_EQ(entry->instruction_ids(), schedule.before_queries);
         ASSERT_EQ(10u, block->instruction_ids().size());
@@ -292,8 +289,8 @@ namespace cl::jit
         schedule.edges[yes] = {taken};
         schedule.edges[no] = {other};
         schedule.edges[back] = {repeat};
-        auto [graph, overlay] =
-            materialize_cfg(session, *original, schedule, scratch);
+        auto [graph, overlay] = materialize_cfg<lower_per_class>(
+            session, *original, schedule, scratch);
         const std::vector<const Block *> sources{entry, loop};
         EXPECT_EQ(sources, schedule.entry_queries);
         EXPECT_EQ(sources, schedule.exit_queries);
@@ -351,7 +348,8 @@ namespace cl::jit
         Schedule cancelled;
         cancelled.exits[loop] = {swap};
         cancelled.edges[back] = {swap};
-        auto direct = materialize_cfg(session, *original, cancelled, scratch);
+        auto direct = materialize_cfg<lower_per_class>(session, *original,
+                                                       cancelled, scratch);
         ASSERT_EQ(2u, direct.graph->blocks().size());
         auto *new_loop = direct.graph->blocks()[1];
         EXPECT_NE(loop, new_loop);
@@ -367,7 +365,8 @@ namespace cl::jit
         // cancels it. The other arm still has to execute the swap.
         cancelled.exits[entry] = {swap};
         cancelled.edges[yes] = {swap};
-        auto partial = materialize_cfg(session, *original, cancelled, scratch);
+        auto partial = materialize_cfg<lower_per_class>(session, *original,
+                                                        cancelled, scratch);
         const auto &routed = partial.graph->blocks();
         ASSERT_EQ(3u, routed.size());
         auto split =
@@ -403,9 +402,9 @@ namespace cl::jit
         mixed.entries[entry] = {swap};
         mixed.instructions[jump.id()] = {swap, before};
         mixed.exits[entry] = {exit};
-        mixed.edges[edge] = {taken, repeat};
-        MaterializedCFG output =
-            materialize_cfg(session, *original, mixed, scratch);
+        mixed.edges[edge] = {repeat, taken};
+        MaterializedCFG output = materialize_cfg<lower_per_class>(
+            session, *original, mixed, scratch);
         const auto &result = output.graph->blocks();
         ASSERT_EQ(3u, result.size());
         ASSERT_EQ(2u, result[0]->instruction_ids().size());
@@ -415,6 +414,18 @@ namespace cl::jit
         expect_move(result[2]->instruction_at(0), x(1), x(0));
         expect_move(result[2]->instruction_at(1), x(2), x(0));
         expect_move(result[2]->instruction_at(2), v(5), v(4));
+
+        // The same typed schedule selects either algorithm. Mixed lowering
+        // preserves first-destination order across register classes.
+        const MaterializedCFG ordered =
+            materialize_cfg<materializer::lower_transfers>(session, *original,
+                                                           mixed, scratch);
+        const auto &blocks = ordered.graph->blocks();
+        ASSERT_EQ(3u, blocks.size());
+        ASSERT_EQ(4u, blocks[2]->instruction_ids().size());
+        expect_move(blocks[2]->instruction_at(0), x(1), x(0));
+        expect_move(blocks[2]->instruction_at(1), v(5), v(4));
+        expect_move(blocks[2]->instruction_at(2), x(2), x(0));
     }
 
     TEST(JitCfgMaterializer, MixedEntryAndBeforeComposeInResolverOrder)
@@ -435,17 +446,18 @@ namespace cl::jit
         const PhysicalLocation b =
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -2});
         const std::array incoming{
-            materializer::Transfer{GPR64, PhysicalLocation::reg(x(1)), a},
-            materializer::Transfer{SIMD64, a, PhysicalLocation::reg(v(0))},
-            materializer::Transfer{SIMD64, PhysicalLocation::reg(v(1)), b},
-            materializer::Transfer{GPR64, b, PhysicalLocation::reg(x(2))}};
-        const std::array before{materializer::Transfer{
-            SIMD64, PhysicalLocation::reg(v(0)), PhysicalLocation::reg(v(2))}};
-        MixedSchedule schedule;
+            Transfer{GPR64, PhysicalLocation::reg(x(1)), a},
+            Transfer{SIMD64, a, PhysicalLocation::reg(v(0))},
+            Transfer{SIMD64, PhysicalLocation::reg(v(1)), b},
+            Transfer{GPR64, b, PhysicalLocation::reg(x(2))}};
+        const std::array before{Transfer{SIMD64, PhysicalLocation::reg(v(0)),
+                                         PhysicalLocation::reg(v(2))}};
+        Schedule schedule;
         schedule.entries[entry] = {incoming};
         schedule.instructions[value.id()] = {before};
         const MaterializedCFG output =
-            materialize_cfg(session, *original, schedule, scratch);
+            materialize_cfg<materializer::lower_transfers>(session, *original,
+                                                           schedule, scratch);
         const CfgVerificationResult verified = verify_cfg(*output.graph);
         ASSERT_TRUE(verified.valid) << verified.message;
         EXPECT_EQ(IRLevel::Machine, output.graph->ir_level());
@@ -491,15 +503,16 @@ namespace cl::jit
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -7});
         const PhysicalLocation b =
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -8});
-        const std::array swap{materializer::Transfer{GPR64, b, alias},
-                              materializer::Transfer{SIMD64, a, b}};
-        const std::array undo{materializer::Transfer{SIMD64, b, a},
-                              materializer::Transfer{GPR64, alias, b}};
-        MixedSchedule schedule;
+        const std::array swap{Transfer{GPR64, b, alias},
+                              Transfer{SIMD64, a, b}};
+        const std::array undo{Transfer{SIMD64, b, a},
+                              Transfer{GPR64, alias, b}};
+        Schedule schedule;
         schedule.exits[entry] = {swap};
         schedule.edges[yes] = {undo};
         const MaterializedCFG output =
-            materialize_cfg(session, *original, schedule, scratch);
+            materialize_cfg<materializer::lower_transfers>(session, *original,
+                                                           schedule, scratch);
         const CfgVerificationResult verified = verify_cfg(*output.graph);
         ASSERT_TRUE(verified.valid) << verified.message;
         const auto &blocks = output.graph->blocks();
@@ -541,14 +554,14 @@ namespace cl::jit
         for(AllocationType type:
             {AllocationType::GPR32, AllocationType::SIMD128})
         {
-            const std::array phase{materializer::Transfer{
-                type, PhysicalLocation::reg({register_class(type), 0}),
-                PhysicalLocation::reg({register_class(type), 1})}};
-            MixedSchedule schedule;
+            const std::array phase{
+                Transfer{type, PhysicalLocation::reg({register_class(type), 0}),
+                         PhysicalLocation::reg({register_class(type), 1})}};
+            Schedule schedule;
             schedule.entries[entry] = {phase};
-            EXPECT_DEATH(
-                (void)materialize_cfg(session, *original, schedule, scratch),
-                "unsupported Machine copy width");
+            EXPECT_DEATH((void)materialize_cfg<materializer::lower_transfers>(
+                             session, *original, schedule, scratch),
+                         "unsupported Machine copy width");
         }
     }
 }  // namespace cl::jit

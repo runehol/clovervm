@@ -437,8 +437,8 @@ any helpers. Scratch roles stay symbolic.
 between fixture IDs and allocated IDs. Use one tagged parameter per block,
 opaque constants for body instructions and the parameter for conditions,
 returns and outgoing arguments. Resolve slots from the fixture and pass the
-[mixed schedule](../../tests/materializer_differential/runner.cpp) to
-[`materialize_cfg`](../../src/jit/cfg_materializer.h). Serialize the
+[typed schedule](../../tests/materializer_differential/runner.cpp) to
+[`materialize_cfg<materializer::lower_transfers>`](../../src/jit/cfg_materializer.h). Serialize the
 published `Machine` graph before layout.
 
 The [C++ projection](../../tests/materializer_differential/projection.cpp)

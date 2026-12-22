@@ -1062,10 +1062,7 @@ namespace cl::jit
             absl::flat_hash_set<PhysicalLocation> destinations;
             for(const Transfer &transfer: phase)
             {
-                if(transfer.register_class >= RegisterClass::Count)
-                {
-                    fatal("invalid JIT transfer register class");
-                }
+                const RegisterClass cls = register_class(transfer.type);
                 // PhysicalLocation equality compares stack offsets across
                 // kinds.
                 if(!destinations.insert(transfer.destination).second)
@@ -1080,13 +1077,11 @@ namespace cl::jit
                         continue;
                     }
                     auto reg = location.reg();
-                    if(reg.register_class() != transfer.register_class)
+                    if(reg.register_class() != cls)
                     {
                         fatal("JIT transfer register class mismatch");
                     }
-                    auto scratch =
-                        constraints.register_class(transfer.register_class)
-                            .scratch();
+                    auto scratch = constraints.register_class(cls).scratch();
                     if(reg == scratch.saved || reg == scratch.temporary)
                     {
                         fatal("JIT transfer uses a reserved scratch register");
@@ -1119,8 +1114,9 @@ namespace cl::jit
                 {
                     for(const Transfer &transfer: phase)
                     {
-                        check(transfer.source, transfer.register_class);
-                        check(transfer.destination, transfer.register_class);
+                        check(transfer.source, register_class(transfer.type));
+                        check(transfer.destination,
+                              register_class(transfer.type));
                     }
                 }
             }
@@ -1143,7 +1139,7 @@ namespace cl::jit
                !std::ranges::equal(
                    expected, actual[index],
                    [](const Transfer &a, const Transfer &b) {
-                       return a.register_class == b.register_class &&
+                       return a.type == b.type &&
                               same_location(a.source, b.source) &&
                               same_location(a.destination, b.destination);
                    }))
@@ -1179,7 +1175,8 @@ namespace cl::jit
                 auto cls = allocation.bundles()[transfer.destination.value()]
                                .register_class;
                 pending[set.point].regular.push_back(
-                    {cls, locations[transfer.source.value()],
+                    {allocation_type_64(cls),
+                     locations[transfer.source.value()],
                      locations[transfer.destination.value()]});
             }
         }
@@ -1190,7 +1187,7 @@ namespace cl::jit
             auto point =
                 TransferPoint::before_instruction(anchor.instruction_id());
             pending[point].fixed.push_back(
-                {copy.destination.register_class(),
+                {allocation_type_64(copy.destination.register_class()),
                  *carriers[copy.source.value()],
                  PhysicalLocation::reg(copy.destination)});
         }
