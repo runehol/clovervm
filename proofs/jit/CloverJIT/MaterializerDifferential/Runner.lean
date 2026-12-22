@@ -54,14 +54,13 @@ private def helper (id : BlockId) (arm : Arm) (b : HelperBlock target) : Json :=
     (Json.mkObj [("kind", .str "unconditional_branch"), ("target", toJson b.target.index)])
 
 def run (fixture : Fixture) : Json := Id.run do
-  let cfg := transformCFG fixture.lookup
   let mut originals := #[]
   let mut helpers := #[]
-  for (id, _) in fixture.blocks do
-    if let some b := lookupOriginal cfg id then
-      originals := originals.push (original id b)
+  for (id, input) in fixture.blocks do
+    let assembled := assembleBlock (materialize input)
+    originals := originals.push (original id (projectOriginal id assembled))
     for arm in [Arm.unconditional, .trueEdge, .falseEdge] do
-      if let some b := lookupHelper cfg id arm then
+      if let some b := projectHelper arm assembled then
         helpers := helpers.push (helper id arm b)
   return Json.mkObj [("blocks", .arr (originals ++ helpers))]
 

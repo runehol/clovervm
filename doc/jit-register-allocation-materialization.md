@@ -2072,10 +2072,11 @@ binding and emission.
 
 ```lean
 AArch64.AllocationType.registerClass : AArch64.AllocationType → RegisterClass
-AArch64.AllocationType.width         : AArch64.AllocationType → TransferWidth
+AArch64.AllocationType.width         : AArch64.AllocationType → Nat
 ```
 
-`TransferWidth` measures a positive number of bytes. A spill, reload or
+Each [AArch64 case](../proofs/jit/CloverJIT/AArch64.lean) returns a positive
+byte count (4, 8 or 16). A spill, reload or
 register move copies the actual value width. An instruction’s implicit
 extension never authorizes a change of allocation type. The table includes
 the wider set of examples in the [differential design](#aarch64-differential-notation).
@@ -2525,13 +2526,18 @@ with the location for that occurrence. It prints explicit copies as
 
 ### Differential tests for the materializer
 
-Following the [GC verification approach](../proofs/gc/README.md), the
-[Lean](../proofs/jit/CloverJIT/MaterializerDifferential/Runner.lean) and
-[C++](../tests/materializer_differential/runner.cpp) runners read the same [allocated CFG fixture](../proofs/jit/materializer-differential-format.md#input)
-and emit the same [symbolic result](../proofs/jit/materializer-differential-format.md#output)
-for the complete assembled CFG before layout or fallthrough elimination.
+The [Lean runner](../proofs/jit/CloverJIT/MaterializerDifferential/Runner.lean)
+uses [version 2](#aarch64-differential-notation). The
+[C++ runner](../tests/materializer_differential/runner.cpp) and shared
+fixtures still use [version 1](../proofs/jit/materializer-differential-format.md).
+[Stage 5.5](jit-materializer-cross-class-implementation.md#stage-5--c-core-and-differential-comparison)
+will bring the runners and Python harness onto version 2. Following the
+[GC verification approach](../proofs/gc/README.md), the runners will read
+the same allocated CFG and emit complete symbolic results before
+layout or fallthrough elimination.
 
-Lean enumerates original blocks and possible helpers. In the revised
+Lean assembles each block once and projects its original and possible
+helpers from that result. In the revised
 [C++ projection](../tests/materializer_differential/projection.cpp),
 replace the separate backwards origin scan with the verifier’s forward
 summaries. Production composition keeps its [typed backwards lookup](#composition).
@@ -2549,7 +2555,7 @@ summaries. Production composition keeps its [typed backwards lookup](#compositio
    also cover branch overlays, concrete stack attributes and parameter
    preservation before serialization.
 
-Python also compares the assembled CFGs exactly. This checks routing,
+Python will compare the assembled CFGs exactly. This checks routing,
 instruction order and access metadata that the semantic checks omit.
 
 ### AArch64 differential notation

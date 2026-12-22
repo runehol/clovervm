@@ -43,15 +43,21 @@ abbrev EmissionCFG (T : Target) := BlockId → Option (Block (Copies T) (Lowered
 def transformCFG (cfg : AllocatedCFG T) : EmissionCFG T :=
   fun id => (cfg id).map (assembleBlock ∘ materialize)
 
+def projectOriginal (source : BlockId) (b : Block (Copies T) (LoweredArm T)) :
+    Block (Copies T) EmissionBlockId where
+  body := b.body
+  beforeTerminator := b.beforeTerminator
+  terminator := b.terminator.map (LoweredArm.next source)
+
+def projectHelper (arm : Arm) (b : Block (Copies T) (LoweredArm T)) : Option (HelperBlock T) :=
+  (b.terminator.atArm arm).bind LoweredArm.helper
+
 def lookupOriginal (cfg : EmissionCFG T) (source : BlockId) :
     Option (Block (Copies T) EmissionBlockId) :=
-  (cfg source).map fun b =>
-    { body := b.body
-      beforeTerminator := b.beforeTerminator
-      terminator := b.terminator.map (LoweredArm.next source) }
+  (cfg source).map (projectOriginal source)
 
 def lookupHelper (cfg : EmissionCFG T) (source : BlockId) (arm : Arm) : Option (HelperBlock T) :=
-  (cfg source).bind fun b => (b.terminator.atArm arm).bind LoweredArm.helper
+  (cfg source).bind (projectHelper arm)
 
 /-- The immediate successor in the projected terminator. -/
 def nextAt (cfg : EmissionCFG T) (source : BlockId) (arm : Arm) : Option EmissionBlockId :=

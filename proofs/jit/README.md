@@ -43,8 +43,10 @@ lake exe materializer_cli_tests
 
 The [decoder](CloverJIT/MaterializerDifferential/Format.lean) checks typing
 and stack extents for each complete scheduled sequence. The
-[runner](CloverJIT/MaterializerDifferential/Runner.lean) calls `transformCFG`
-and serializes original blocks and helpers in resolver copy order.
+[runner](CloverJIT/MaterializerDifferential/Runner.lean) materializes and
+assembles each input block once. It uses the same `projectOriginal` and
+`projectHelper` functions as the CFG lookups, emitting originals before
+helpers and preserving resolver copy order.
 The [mixed cycle](fixtures/mixed-cycle.json) uses two slot indices for
 the same bytes. Its [expected copies](fixtures/mixed-cycle.expected.json)
 retain the exact indices. The [widths fixture](fixtures/widths.json)

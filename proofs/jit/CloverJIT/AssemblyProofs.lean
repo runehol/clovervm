@@ -18,7 +18,7 @@ theorem original_structure (present : cfg source = some b) :
         beforeTerminator := (materialize b).beforeTerminator
         terminator := (materialize b).terminator.map fun arm e =>
           (lowerArm e).next source arm } := by
-  simp only [lookupOriginal, transformCFG, present, Option.map_some,
+  simp only [lookupOriginal, projectOriginal, transformCFG, present, Option.map_some,
     Function.comp_apply, assembleBlock]
   cases (materialize b).terminator <;> rfl
 
@@ -33,7 +33,7 @@ theorem helper_correspondence (out : EmissionCFG T) (source owner : BlockId) (ar
     cases out source with
     | none => simp
     | some block =>
-      simp only [Option.map_some, Option.bind_some, Terminator.atArm_map]
+      simp only [Option.map_some, Option.bind_some, projectOriginal, projectHelper, Terminator.atArm_map]
       cases block.terminator.atArm arm with
       | none => simp
       | some e => cases e <;> simp [LoweredArm.next, LoweredArm.helper]
@@ -56,7 +56,7 @@ theorem arm_routing (present : cfg source = some b) (arm : Arm) :
           (some (.original e.target), none)
         else
           (some (.helper source arm), some ⟨e.moves, e.target⟩) := by
-  simp only [nextAt, original_structure present, lookupHelper, transformCFG, present,
+  simp only [nextAt, original_structure present, lookupHelper, projectHelper, transformCFG, present,
     Option.map_some, Option.bind_some, Function.comp_apply, assembleBlock, Terminator.atArm_map]
   cases (materialize b).terminator.atArm arm with
   | none => rfl

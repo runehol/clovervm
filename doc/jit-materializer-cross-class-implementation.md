@@ -2,7 +2,7 @@
 
 [Design](jit-register-allocation-materialization.md) · [Design PR #323](https://github.com/runehol/clovervm/pull/323)
 
-**Status** — The Lean build and v2 runner pass. Review cleanup precedes the C++ port.
+**Status** — The Lean review gate is closed. Stage 5 starts with C++ target and storage.
 Each checkbox is a separately reviewable slice. Mark it complete after its
 checks pass. Revisit the next slice against the actual proofs and interfaces
 as they land.
@@ -345,10 +345,14 @@ and the v2 format unchanged.
   [verification record](jit-register-allocation-materialization.md#verification-record)
   with the final audit and Lean results, separating them from the
   historical per-class C++ campaign.
-- [ ] **Close the review.** Resolve blockers, record deferred work and
-  rerun the full Lean build, audit and runner tests after any changes.
-  Cross-language comparisons resume in 5.5 once C++ and Python understand
-  the revised fixtures.
+- [x] **Close the review.** No Lean blockers remain at `2847a50e`.
+  A clean standalone build passed all 77 jobs, the audit guarded 82
+  distinct claims and all three runner suites passed. The example,
+  mixed-cycle and widths fixtures matched their expected v2 CFGs.
+  The executable verifier still imports neither composition nor resolution.
+  Stage 5.1 checks physical scratch reservation. Cross-language comparisons
+  resume in 5.5 with the v2 adapters. Stage 6.2 checks live-through values
+  that the symbolic fixtures cannot observe.
 
 ## Stage 5 — C++ core and differential comparison
 
@@ -357,9 +361,15 @@ and the v2 format unchanged.
   for stack identity while retaining kind and offset for projection.
   Check scratch exclusion from the entire allocatable register set.
   Test reserved roles, aliases across kinds and invalid configurations.
+  Reject saved and temporary bindings that alias across widths even
+  when no explicit transfer operand names the reserved register.
 - [ ] **5.2 Composition.** Implement typed backward lookup and stable global
   destination selection alongside [per-class composition](../src/jit/transfer_composition.cpp).
-  Pin order, restored identities and last-writer metadata in focused tests.
+  Scan forward by storage key. Append on first sight and replace the
+  entry in place on later writes. Trace sources through the original
+  phases before dropping identities. Test a destination rewritten through
+  another slot index and allocation type after a second destination.
+  Its first position and last writer's metadata must both survive.
 - [ ] **5.3 Resolution.** Port the unified pending list, priorities,
   substitutions and scratch policy alongside [the existing resolver](../src/jit/transfer_resolver.cpp).
   Check the exact [directed copy sequences](jit-register-allocation-materialization.md#differential-cases)
@@ -406,6 +416,10 @@ switching the production path. Explain every mismatch.
   Repeat the Lean audit, runner tests, exact comparisons, seeded campaign
   and Debug suite. Update the design, README and verification record with
   measured results and remaining limitations.
+- [ ] **6.6 JIT Lean CI.** Add a standalone job to the
+  [workflow](../.github/workflows/cmake-multi-platform.yml) using the
+  pinned JIT toolchain. Build the Lean project, check the axiom audit
+  and run the format, runner and CLI suites independently of the VM build.
 
 **Done** — Production uses one resolver for the supported allocation types.
 The proof audit, exact differential results and integration tests refer to
