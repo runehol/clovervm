@@ -10,6 +10,8 @@ import CloverJIT.SparseOrigins
 import CloverJIT.SparseOriginsExamples
 import CloverJIT.InferenceProofs
 import CloverJIT.InferenceProofExamples
+import CloverJIT.Verification
+import CloverJIT.VerificationExamples
 import CloverJIT.Composition
 import CloverJIT.CompositionExamples
 import CloverJIT.CompositionProofs

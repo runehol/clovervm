@@ -95,10 +95,13 @@ Follow [checking refinement by inference](jit-register-allocation-materializatio
   scratch bindings to `ScratchStorage` and simplify scratch independence.
   Rebuilt all twelve migrated modules. The target examples reject physical
   aliases even across distinct constructors.
-- [ ] **2.4 Candidate reads.** Check reads under a fixed input typing
+- [x] **2.4 Candidate reads.** Check reads under a fixed input typing
   using sparse origins. Prove agreement with `TraceReads`. Check ordinary
   refinement over the union of `.program` keys. Reject an uninitialized
   scratch read even when its result is overwritten.
+  Verified `CloverJIT.Verification` and `CloverJIT.VerificationExamples`.
+  `verifyRefinement_correct` proves acceptance exactly characterizes
+  `Refines`, including rejection of inconsistent inputs.
 
 **Exit** — A forward checker can compare hand-written traces independently
 of the lowering algorithm.
