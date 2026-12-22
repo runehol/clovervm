@@ -46,10 +46,12 @@ Use [CloverJIT](../proofs/jit/CloverJIT) and the [transfer model](jit-register-a
   classes, partial overlap and forbidden scratch aliases.
   Verified `CloverJIT.Transfer` and `CloverJIT.TransferExamples`. Downstream
   modules, the audit and the runner await migration.
-- [ ] **1.2 Transfers and copies.** Define mixed parallel phases, sequences
+- [x] **1.2 Transfers and copies.** Define mixed parallel phases, sequences
   and typed moves, loads and stores. Require unique destinations by
   storage. Accept fan-out and identity assignments. Reject aliased
   destinations even when their allocation types differ.
+  Verified `CloverJIT.Transfer` and `CloverJIT.TransferExamples`, including
+  six checked type errors for invalid transfers and copies.
 - [ ] **1.3 Trace execution.** Project schedules and copies into one
   `Trace`. Prove `execute_eq_origin` for arbitrary values. Contrast a
   simultaneous swap with the same writes executed sequentially.

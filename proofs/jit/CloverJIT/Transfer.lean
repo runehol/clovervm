@@ -66,4 +66,26 @@ structure ScratchSafe (interferes : Interference T) (scratch : Scratch T) : Prop
   savedCompatible : CompatibleOn interferes scratch.saved (fun _ => True)
   temporaryCompatible : CompatibleOn interferes scratch.temporary (fun _ => True)
 
+/-- The allocation type belongs to one assignment, even for a stack-to-stack transfer. -/
+structure Transfer (T : Target) where
+  ty : T.AllocationType
+  dst : ProgramLocation T ty
+  src : ProgramLocation T ty
+
+/-- All sources are read before any write. Destination uniqueness is by
+    storage across all allocation types. Fan-out and identities are legal. -/
+structure ParallelTransfer (T : Target) where
+  assignments : List (Transfer T)
+  unique : (assignments.map (·.dst.storage)).Nodup
+
+/-- Ordered phases may write the same storage again. -/
+abbrev Sequence (T : Target) := List (ParallelTransfer T)
+
+inductive InsertedCopy (T : Target) where
+  | mov {ty : T.AllocationType} (dst src : RegisterAccess T ty)
+  | loadStack {ty : T.AllocationType} (dst : RegisterAccess T ty) (src : T.StackAccess ty)
+  | storeStack {ty : T.AllocationType} (dst : T.StackAccess ty) (src : RegisterAccess T ty)
+
+abbrev Copies (T : Target) := List (InsertedCopy T)
+
 end CloverJIT
