@@ -7,18 +7,22 @@ namespace CloverJIT
 structure Target where
   AllocationType : Type
   ProgramStorage : Type
-  AnyStorage : Type
+  ScratchStorage : Type
   allocationTypeEq : DecidableEq AllocationType
   programStorageEq : DecidableEq ProgramStorage
-  anyStorageEq : DecidableEq AnyStorage
+  scratchStorageEq : DecidableEq ScratchStorage
   ProgramRegisterAccess : AllocationType → Type
   StackAccess : AllocationType → Type
   registerStorage : ∀ {ty}, ProgramRegisterAccess ty → ProgramStorage
   stackStorage : ∀ {ty}, StackAccess ty → ProgramStorage
-  embed : ProgramStorage → AnyStorage
-  embed_injective : ∀ {a b}, embed a = embed b → a = b
 
-attribute [instance] Target.allocationTypeEq Target.programStorageEq Target.anyStorageEq
+attribute [instance] Target.allocationTypeEq Target.programStorageEq Target.scratchStorageEq
+
+/-- Logical storage identity. The target still checks physical interference. -/
+inductive AnyStorage (T : Target) where
+  | program (p : T.ProgramStorage)
+  | scratch (s : T.ScratchStorage)
+  deriving DecidableEq
 
 inductive ProgramLocation (T : Target) (ty : T.AllocationType) where
   | reg (access : T.ProgramRegisterAccess ty)
@@ -30,10 +34,10 @@ inductive RegisterAccess (T : Target) (ty : T.AllocationType) where
   | temporary
 
 structure Scratch (T : Target) where
-  saved : T.AllocationType → T.AnyStorage
-  temporary : T.AllocationType → T.AnyStorage
+  saved : T.AllocationType → T.ScratchStorage
+  temporary : T.AllocationType → T.ScratchStorage
 
-abbrev Interference (T : Target) := T.AnyStorage → T.AnyStorage → Prop
+abbrev Interference (T : Target) := AnyStorage T → AnyStorage T → Prop
 
 variable {T : Target} {ty : T.AllocationType}
 
@@ -41,30 +45,30 @@ def ProgramLocation.storage : ProgramLocation T ty → T.ProgramStorage
   | .reg r => T.registerStorage r
   | .stack s => T.stackStorage s
 
-def RegisterAccess.storage (scratch : Scratch T) : RegisterAccess T ty → T.AnyStorage
-  | .program r => T.embed (T.registerStorage r)
-  | .saved => scratch.saved ty
-  | .temporary => scratch.temporary ty
+def RegisterAccess.storage (scratch : Scratch T) : RegisterAccess T ty → AnyStorage T
+  | .program r => .program (T.registerStorage r)
+  | .saved => .scratch (scratch.saved ty)
+  | .temporary => .scratch (scratch.temporary ty)
 
 /-- On the selected accesses, storage equality captures every interference.
     The allocator supplies a reflexive interference predicate. -/
 def CompatibleOn {L : Type} (interferes : Interference T)
-    (storage : L → T.AnyStorage) (uses : L → Prop) : Prop :=
+    (storage : L → AnyStorage T) (uses : L → Prop) : Prop :=
   ∀ a b, uses a → uses b → interferes (storage a) (storage b) →
     storage a = storage b
 
 def CompatibleStorage (interferes : Interference T)
     (uses : T.ProgramStorage → Prop) : Prop :=
-  CompatibleOn interferes T.embed uses
+  CompatibleOn interferes .program uses
 
 /-- A temporary may be used while a save of another type is live. Within
     one role, different types may share the same storage identity. -/
 structure ScratchSafe (interferes : Interference T) (scratch : Scratch T) : Prop where
-  savedProgram : ∀ t p, ¬ interferes (scratch.saved t) (T.embed p)
-  temporaryProgram : ∀ t p, ¬ interferes (scratch.temporary t) (T.embed p)
-  savedTemporary : ∀ t u, ¬ interferes (scratch.saved t) (scratch.temporary u)
-  savedCompatible : CompatibleOn interferes scratch.saved (fun _ => True)
-  temporaryCompatible : CompatibleOn interferes scratch.temporary (fun _ => True)
+  savedProgram : ∀ t p, ¬ interferes (.scratch (scratch.saved t)) (.program p)
+  temporaryProgram : ∀ t p, ¬ interferes (.scratch (scratch.temporary t)) (.program p)
+  savedTemporary : ∀ t u, ¬ interferes (.scratch (scratch.saved t)) (.scratch (scratch.temporary u))
+  savedCompatible : CompatibleOn interferes (fun t => .scratch (scratch.saved t)) (fun _ => True)
+  temporaryCompatible : CompatibleOn interferes (fun t => .scratch (scratch.temporary t)) (fun _ => True)
 
 /-- The allocation type belongs to one assignment, even for a stack-to-stack transfer. -/
 structure Transfer (T : Target) where

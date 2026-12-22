@@ -3,7 +3,7 @@ import CloverJIT.TransferEffect
 namespace CloverJIT
 
 /-- An untyped cell cannot be read until a write supplies a value. -/
-abbrev Typing (T : Target) := T.AnyStorage → Option T.AllocationType
+abbrev Typing (T : Target) := AnyStorage T → Option T.AllocationType
 
 variable {T : Target}
 
@@ -35,7 +35,7 @@ theorem TraceReads.append_iff (σ : Typing T) (a b : Trace T) :
     simp only [List.cons_append, TraceReads, ih, and_assoc]
     rfl
 
-theorem origin_append (a b : Trace T) (loc : T.AnyStorage) :
+theorem origin_append (a b : Trace T) (loc : AnyStorage T) :
     origin (a ++ b) loc = origin a (origin b loc) :=
   List.foldr_append
 
@@ -47,14 +47,14 @@ theorem consistent (h : Refines a b) : TypeConsistentTrace b := by
   obtain ⟨σ, reads⟩ := h.2.1
   exact ⟨σ, h.2.2 σ reads⟩
 
-theorem values (h : Refines a b) {V : Type} (before : T.AnyStorage → V)
+theorem values (h : Refines a b) {V : Type} (before : AnyStorage T → V)
     (dst : T.ProgramStorage) :
-    execute before a (T.embed dst) = execute before b (T.embed dst) := by
+    execute before a (.program dst) = execute before b (.program dst) := by
   rw [execute_eq_origin, execute_eq_origin]
   exact congrArg before (congrFun h.1 dst)
 
 theorem types (h : Refines a b) (σ : Typing T) (reads : TraceReads σ a) :
-    TraceReads σ b ∧ ∀ p : T.ProgramStorage, execute σ a (T.embed p) = execute σ b (T.embed p) :=
+    TraceReads σ b ∧ ∀ p : T.ProgramStorage, execute σ a (.program p) = execute σ b (.program p) :=
   ⟨h.2.2 σ reads, h.values σ⟩
 
 theorem trans (h : Refines a b) (next : Refines b c) : Refines a c :=
@@ -80,7 +80,7 @@ theorem «continue» {pre : Trace T} (step : Refines a (pre ++ b))
 end Refines
 
 def ScratchUntyped (σ : Typing T) : Prop :=
-  ∀ loc, (∀ p : T.ProgramStorage, loc ≠ T.embed p) → σ loc = none
+  ∀ s, σ (.scratch s) = none
 
 /-- The continuation can run without any incoming scratch contents. -/
 def ScratchIndependent (c : Trace T) : Prop :=
@@ -106,26 +106,23 @@ private theorem reads_of_agree {ρ σ τ : Typing T} (witness : TraceReads ρ c)
       simp only [executePhase_eq_lookup]
       exact agree _
 
--- The embedding need not have a computable inverse. A disagreement
--- would put the cell outside program storage, where the witness is untyped.
 private theorem ScratchUntyped.agree {ρ : Typing T} (empty : ScratchUntyped ρ)
-    {V : Type} [DecidableEq V] {f g : T.AnyStorage → V}
-    (same : ∀ p, f (T.embed p) = g (T.embed p)) (loc : T.AnyStorage)
+    {V : Type} {f g : AnyStorage T → V}
+    (same : ∀ p, f (.program p) = g (.program p)) (loc : AnyStorage T)
     (typed : ρ loc ≠ none) : f loc = g loc := by
-  apply Decidable.byContradiction
-  intro ne
-  apply typed
-  exact empty loc fun p eq => ne (eq ▸ same p)
+  cases loc with
+  | program p => exact same p
+  | scratch s => exact (typed (empty s)).elim
 
 theorem ScratchIndependent.reads (h : ScratchIndependent c) {σ τ : Typing T}
-    (reads : TraceReads σ c) (agree : ∀ p, σ (T.embed p) = τ (T.embed p)) :
+    (reads : TraceReads σ c) (agree : ∀ p, σ (.program p) = τ (.program p)) :
     TraceReads τ c := by
   obtain ⟨_, empty, witness⟩ := h
   exact reads_of_agree witness reads (empty.agree agree)
 
 /-- A changed origin must have supplied a legal read. -/
 theorem TraceReads.origin_typed {σ : Typing T} (reads : TraceReads σ c)
-    (loc : T.AnyStorage) (changed : origin c loc ≠ loc) : σ (origin c loc) ≠ none := by
+    (loc : AnyStorage T) (changed : origin c loc ≠ loc) : σ (origin c loc) ≠ none := by
   induction c generalizing σ with
   | nil => exact (changed rfl).elim
   | cons p rest ih =>
@@ -143,11 +140,11 @@ theorem TraceReads.origin_typed {σ : Typing T} (reads : TraceReads σ c)
       exact ih later same
 
 theorem ScratchIndependent.origin_agree (h : ScratchIndependent c)
-    {f g : T.AnyStorage → T.AnyStorage}
-    (agree : ∀ p, f (T.embed p) = g (T.embed p)) (dst : T.ProgramStorage) :
+    {f g : AnyStorage T → AnyStorage T}
+    (agree : ∀ p, f (.program p) = g (.program p)) (dst : T.ProgramStorage) :
     f (effect c dst) = g (effect c dst) := by
   obtain ⟨_, empty, witness⟩ := h
-  by_cases same : effect c dst = T.embed dst
+  by_cases same : effect c dst = .program dst
   · rw [same, agree]
   · exact empty.agree agree _ (witness.origin_typed _ same)
 
@@ -191,14 +188,13 @@ theorem TraceReads.of_sources {σ τ : Typing T} (reads : TraceReads σ c)
 theorem TypeConsistent.scratchIndependent {s : Sequence T} (valid : TypeConsistent s) :
     ScratchIndependent (ofSchedule s) := by
   obtain ⟨σ, reads⟩ := valid
-  let sources := s.flatMap fun p => p.assignments.map fun a => T.embed a.src.storage
-  refine ⟨fun loc => if loc ∈ sources then σ loc else none, ?_, ?_⟩
-  · intro loc outside
-    simp [sources, List.mem_flatMap, List.mem_map, Ne.symm (outside _)]
-  · apply reads.of_sources
-    intro p hp x hx
-    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
-    obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
-    exact (ite_eq_left (List.mem_flatMap.mpr ⟨q, hq, List.mem_map.mpr ⟨y, hy, rfl⟩⟩)).symm
+  let cleared : Typing T := fun
+    | .program p => σ (.program p)
+    | .scratch _ => none
+  refine ⟨cleared, fun _ => rfl, reads.of_sources ?_⟩
+  intro p hp x hx
+  obtain ⟨q, _, rfl⟩ := List.mem_map.mp hp
+  obtain ⟨y, _, rfl⟩ := List.mem_map.mp hx
+  rfl
 
 end CloverJIT

@@ -28,24 +28,24 @@ theorem scratchIndependent_iff :
   · rintro ⟨τ, empty, reads⟩
     obtain ⟨req, h, ext⟩ := (inferTypes_correct t τ).mpr reads
     refine ⟨req, h, ?_⟩
-    intro loc outside
-    cases hit : req loc with
+    intro loc
+    cases hit : req (.scratch loc) with
     | none => rfl
-    | some ty => exact (ext loc ty hit).symm.trans (empty loc outside)
+    | some ty => exact (ext _ ty hit).symm.trans (empty loc)
   · rintro ⟨req, h, empty⟩
     exact ⟨req, empty, (inferTypes_minimum h).1⟩
 
-def MentionsStorage (t : Trace T) (loc : T.AnyStorage) : Prop :=
+def MentionsStorage (t : Trace T) (loc : AnyStorage T) : Prop :=
   ∃ p ∈ t, ∃ x ∈ p.assignments, x.src = loc ∨ x.dst = loc
 
-def Mentions (t : Trace T) (p : T.ProgramStorage) := MentionsStorage t (T.embed p)
+def Mentions (t : Trace T) (p : T.ProgramStorage) := MentionsStorage t (.program p)
 
 def ValidSequence (interferes : Interference T) (s : Sequence T) : Prop :=
   TypeConsistent s ∧ CompatibleStorage interferes (Mentions (ofSchedule s))
 
 -- If a cell ends untyped, the last phase could neither have written nor
 -- read it. Peel off phases to recover the same fact at entry.
-private theorem untyped_untouched (reads : TraceReads σ t) (loc : T.AnyStorage)
+private theorem untyped_untouched (reads : TraceReads σ t) (loc : AnyStorage T)
     (empty : execute σ t loc = none) : σ loc = none ∧ ¬ MentionsStorage t loc := by
   induction t generalizing σ with
   | nil => exact ⟨empty, by simp [MentionsStorage]⟩
@@ -69,13 +69,13 @@ private theorem untyped_untouched (reads : TraceReads σ t) (loc : T.AnyStorage)
           exact miss x hx write
       · exact untouched ⟨q, mem, x, hx, use⟩
 
-theorem TraceReads.mentions_typed (reads : TraceReads σ t) {loc : T.AnyStorage}
+theorem TraceReads.mentions_typed (reads : TraceReads σ t) {loc : AnyStorage T}
     (used : MentionsStorage t loc) : (execute σ t loc).isSome = true := by
   cases h : execute σ t loc with
   | none => exact ((untyped_untouched reads loc h).2 used).elim
   | some => rfl
 
-private theorem execute_untouched (loc : T.AnyStorage) (unused : ¬ MentionsStorage t loc) :
+private theorem execute_untouched (loc : AnyStorage T) (unused : ¬ MentionsStorage t loc) :
     execute σ t loc = σ loc := by
   induction t generalizing σ with
   | nil => rfl
@@ -92,7 +92,7 @@ private theorem execute_untouched (loc : T.AnyStorage) (unused : ¬ MentionsStor
 
 -- Minimality is needed only for the reverse implication. Erasing the
 -- type of an unused cell still permits all reads, so it had no demand.
-theorem mentions_iff_typed (h : inferTypes t = some r) (loc : T.AnyStorage) :
+theorem mentions_iff_typed (h : inferTypes t = some r) (loc : AnyStorage T) :
     MentionsStorage t loc ↔ (execute r t loc).isSome = true := by
   obtain ⟨reads, least⟩ := inferTypes_minimum h
   refine ⟨reads.mentions_typed, ?_⟩
@@ -111,7 +111,7 @@ theorem mentions_iff_typed (h : inferTypes t = some r) (loc : T.AnyStorage) :
   have bad := least cleared legal loc ty hit
   simp [cleared] at bad
 
-theorem mentions_iff_origin_typed (h : inferTypes t = some r) (loc : T.AnyStorage) :
+theorem mentions_iff_origin_typed (h : inferTypes t = some r) (loc : AnyStorage T) :
     MentionsStorage t loc ↔ (r (origin t loc)).isSome = true := by
   rw [mentions_iff_typed h, execute_eq_origin]
 

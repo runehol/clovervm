@@ -176,11 +176,22 @@ inductive RegisterAccess (ty : AllocationType) where
 
 ### Storage and interference
 
-The target projects typed accesses onto storage identities with decidable
-equality. `ProgramStorage` covers program registers and stack cells.
-`AnyStorage` also covers scratch registers. Embedding program storage is
-injective. Wrapping a program register in `.program` preserves its
-storage identity by construction.
+The target supplies `ProgramStorage` for program registers and stack
+cells, and `ScratchStorage` for reserved registers. Each has decidable
+equality. Lean combines them in a sum type.
+
+```lean
+inductive AnyStorage (T : Target) where
+  | program (p : T.ProgramStorage)
+  | scratch (s : T.ScratchStorage)
+  deriving DecidableEq
+```
+
+Pattern matching identifies program destinations and recovers their
+keys directly. The verifier ignores scratch destinations when comparing
+final effects and counting program writes. It keeps scratch origins
+visible. The constructors distinguish logical identities. The target
+must still rule out physical aliases between the two categories.
 
 Within an allocation type, lookup and substitution match accesses by storage
 identity. Target metadata such as stack kind can travel with an operand
@@ -203,7 +214,7 @@ def CompatibleOn {L : Type} (interferes : Interference)
 
 def CompatibleStorage (interferes : Interference)
     (uses : ProgramStorage → Prop) : Prop :=
-  CompatibleOn interferes ProgramStorage.embed uses
+  CompatibleOn interferes .program uses
 ```
 
 This gives the resolver a single dependency test, storage equality.
@@ -229,26 +240,26 @@ including types absent from the current sequence.
 
 ```lean
 structure Scratch where
-  saved     : AllocationType → AnyStorage
-  temporary : AllocationType → AnyStorage
+  saved     : AllocationType → ScratchStorage
+  temporary : AllocationType → ScratchStorage
 
 def RegisterAccess.storage (scratch : Scratch) {ty : AllocationType} :
     RegisterAccess ty → AnyStorage
-  | .program r => r.storage.embed
-  | .saved     => scratch.saved ty
-  | .temporary => scratch.temporary ty
+  | .program r => .program r.storage
+  | .saved     => .scratch (scratch.saved ty)
+  | .temporary => .scratch (scratch.temporary ty)
 
 structure ScratchSafe (interferes : Interference) (scratch : Scratch) : Prop where
   savedProgram : ∀ ty (p : ProgramStorage),
-    ¬ interferes (scratch.saved ty) p.embed
+    ¬ interferes (.scratch (scratch.saved ty)) (.program p)
   temporaryProgram : ∀ ty (p : ProgramStorage),
-    ¬ interferes (scratch.temporary ty) p.embed
+    ¬ interferes (.scratch (scratch.temporary ty)) (.program p)
   savedTemporary : ∀ t u,
-    ¬ interferes (scratch.saved t) (scratch.temporary u)
+    ¬ interferes (.scratch (scratch.saved t)) (.scratch (scratch.temporary u))
   savedCompatible : CompatibleOn interferes
-    scratch.saved (fun _ => True)
+    (fun t => .scratch (scratch.saved t)) (fun _ => True)
   temporaryCompatible : CompatibleOn interferes
-    scratch.temporary (fun _ => True)
+    (fun t => .scratch (scratch.temporary t)) (fun _ => True)
 ```
 
 The program domain excludes reserved registers and includes program
@@ -347,8 +358,8 @@ def ofCopy (c : InsertedCopy) : TracePhase
 def ofCopies (cs : Copies) : Trace := cs.map ofCopy
 ```
 
-`ofPhase` embeds program storage and preserves simultaneous assignments.
-Injectivity of the embedding preserves destination uniqueness. `ofCopy`
+`ofPhase` preserves simultaneous assignments. Injectivity of the
+`.program` constructor preserves destination uniqueness. `ofCopy`
 produces a singleton phase and retains scratch accesses. The resolver’s
 [pending list](#one-resolver-step) projects to one parallel phase whose
 sources can include a live save. Lowering need never construct a trace.
@@ -400,7 +411,7 @@ Provenance follows storage identities directly, ignoring the type field.
 abbrev TransferEffect := ProgramStorage → AnyStorage
 
 def effect (t : Trace) : TransferEffect :=
-  fun dst => origin t dst.embed
+  fun dst => origin t (.program dst)
 
 def scheduledEffect (s : Sequence) := effect (ofSchedule s)
 def copyEffect (copies : Copies) := effect (ofCopies copies)
@@ -472,7 +483,7 @@ def TypeConsistentTrace (t : Trace) : Prop :=
 def MentionsStorage (t : Trace) (loc : AnyStorage) : Prop :=
   ∃ p ∈ t, ∃ a ∈ p.assignments, a.src = loc ∨ a.dst = loc
 
-def Mentions (t : Trace) (p : ProgramStorage) := MentionsStorage t p.embed
+def Mentions (t : Trace) (p : ProgramStorage) := MentionsStorage t (.program p)
 
 def TypeConsistent (phases : Sequence) : Prop :=
   TypeConsistentTrace (ofSchedule phases)
@@ -525,7 +536,7 @@ vary independently because every observed origin is program storage.
 ```lean
 theorem Refines.values {input output : Trace} (h : Refines input output)
     {V : Type} (before : AnyStorage → V) (dst : ProgramStorage) :
-    execute before input dst.embed = execute before output dst.embed
+    execute before input (.program dst) = execute before output (.program dst)
 ```
 
 ### Type preservation
@@ -537,7 +548,7 @@ read. Refinement checks the output under the same incoming typing.
 theorem Refines.types {input output : Trace} (h : Refines input output)
     (σ : Typing) (reads : TraceReads σ input) :
     TraceReads σ output ∧
-      ∀ p : ProgramStorage, execute σ input p.embed = execute σ output p.embed
+      ∀ p : ProgramStorage, execute σ input (.program p) = execute σ output (.program p)
 ```
 
 The last clause of `Refines` gives read legality, including reads whose
@@ -586,14 +597,14 @@ it initializes itself.
 
 ```lean
 def ScratchUntyped (σ : Typing) : Prop :=
-  ∀ loc, (∀ p : ProgramStorage, loc ≠ p.embed) → σ loc = none
+  ∀ s : ScratchStorage, σ (.scratch s) = none
 
 def ScratchIndependent (c : Trace) : Prop :=
   ∃ σ : Typing, ScratchUntyped σ ∧ TraceReads σ c
 
 theorem ScratchIndependent.reads {c : Trace} (h : ScratchIndependent c)
     {σ τ : Typing} (reads : TraceReads σ c)
-    (agree : ∀ p : ProgramStorage, σ p.embed = τ p.embed) :
+    (agree : ∀ p : ProgramStorage, σ (.program p) = τ (.program p)) :
     TraceReads τ c
 ```
 
@@ -839,8 +850,8 @@ the incoming requirements that survive normalization.
 
 ```lean
 def changes (s : SymbolicState) (p : ProgramStorage) : Option AnyStorage :=
-  let src := s.origins p.embed
-  if src = p.embed then none else some src
+  let src := s.origins (.program p)
+  if src = (.program p) then none else some src
 
 def NeededOrigin (s : SymbolicState) (loc : AnyStorage) : Prop :=
   ∃ p, changes s p = some loc
@@ -852,8 +863,8 @@ noncomputable def optimalRequirements (s : SymbolicState) : Typing := by
 
 The [sparse input origins](#sparse-origins-for-execution) already
 enumerate `changes`. A schedule writes only program cells, so every key
-is an embedded program destination. By lookup agreement and the absence
-of identity entries, `(p.embed, src)` occurs exactly when
+has the form `.program p`. By lookup agreement and the absence
+of identity entries, `(.program p, src)` occurs exactly when
 `changes input p = some src`. Keys are unique even across typed aliases.
 Sources may repeat.
 
@@ -1026,8 +1037,8 @@ inductive PendingSource (ty : AllocationType) where
   | saved
 
 def PendingSource.storage {ty : AllocationType} : PendingSource ty → AnyStorage
-  | .program loc => loc.storage.embed
-  | .saved       => scratch.saved ty
+  | .program loc => (.program loc.storage)
+  | .saved       => .scratch (scratch.saved ty)
 
 structure PendingAssignment where
   ty    : AllocationType
@@ -1163,7 +1174,7 @@ assignments whose own destinations are ready.
 
 ```lean
 ∀ a ∈ pending, a.ready = true ↔
-  ∀ b ∈ pending, b.src.storage ≠ a.dst.storage.embed
+  ∀ b ∈ pending, b.src.storage ≠ (.program a.dst.storage)
 ```
 
 After `d ← s`, **only the assignment writing `s` can become newly ready**.
@@ -1219,7 +1230,7 @@ recognize arms whose transfers cancel.
 For each last writer's typed destination `dst`, prove
 
 ```lean
-(typedOrigin phases dst).storage.embed = origin (ofSchedule phases) dst.storage.embed
+AnyStorage.program (typedOrigin phases dst).storage = origin (ofSchedule phases) (.program dst.storage)
 ```
 
 Take any incoming typing `σ` witnessing [`TypeConsistent`](#typing-the-schedule).
@@ -1294,7 +1305,7 @@ structure StepResult where
 
 def ofPending (ps : List PendingAssignment)
     (unique : UniqueDestinations ps) : TracePhase :=
-  { assignments := ps.map fun a => ⟨a.ty, a.dst.storage.embed, a.src.storage⟩
+  { assignments := ps.map fun a => ⟨a.ty, (.program a.dst.storage), a.src.storage⟩
     unique := by ... }
 ```
 
@@ -1458,12 +1469,12 @@ destinations are disjoint by the [scratch contract](#scratch-contract).
 ```lean
 def countWrites (cs : Copies) (p : ProgramStorage) : Nat :=
   ((ofCopies cs).flatMap (fun phase =>
-    phase.assignments.map (·.dst))).count p.embed
+    phase.assignments.map (·.dst))).count (.program p)
 
 theorem lowerSequence_writes {s : Sequence} (h : TypeConsistent s)
     (p : ProgramStorage) :
     countWrites (lowerSequence s) p =
-      if effect (ofSchedule s) p = p.embed then 0 else 1
+      if effect (ofSchedule s) p = (.program p) then 0 else 1
 ```
 
 Each changed origin forces a write. Normalization gives exactly one
@@ -1495,7 +1506,7 @@ def Optimal (s : Sequence) (cs : Copies) : Prop :=
 
 def MinimalWrites (s : Sequence) (cs : Copies) : Prop :=
   ∀ p : ProgramStorage, countWrites cs p =
-    if effect (ofSchedule s) p = p.embed then 0 else 1
+    if effect (ofSchedule s) p = (.program p) then 0 else 1
 
 theorem correct_optimal_iff (s : Sequence) (cs : Copies) (h : TypeConsistent s) :
     (Correct s cs ∧ Optimal s cs) ↔
@@ -1592,7 +1603,7 @@ strategy.
 ```lean
 theorem verifyJoint_empty_iff {s : Sequence} {cs : Copies}
     (h : verifyJoint s cs = true) :
-    cs = [] ↔ ∀ p, effect (ofSchedule s) p = p.embed
+    cs = [] ↔ ∀ p, effect (ofSchedule s) p = (.program p)
 ```
 
 If the candidate is empty, `verifyJoint_correct` gives equality with the
@@ -1606,7 +1617,7 @@ The materializer’s result follows directly from acceptance.
 ```lean
 theorem lowerSequence_empty_iff {s : Sequence} (h : TypeConsistent s) :
     lowerSequence s = [] ↔
-      ∀ p, effect (ofSchedule s) p = p.embed :=
+      ∀ p, effect (ofSchedule s) p = (.program p) :=
   verifyJoint_empty_iff (verifyJoint_lowerSequence s h)
 ```
 

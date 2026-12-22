@@ -14,11 +14,11 @@ private def retype : Sequence target :=
    ⟨[⟨.gpr64, .reg ⟨4⟩, .reg ⟨1⟩⟩], by decide⟩]
 
 example : inferTypes (ofSchedule retype) = some (fun loc =>
-    if loc = .reg .gpr 1 then some .gpr32
-    else if loc = .reg .gpr 2 then some .gpr64 else none) := rfl
+    if loc = .program (.reg .gpr 1) then some .gpr32
+    else if loc = .program (.reg .gpr 2) then some .gpr64 else none) := rfl
 
-example : (summarize (ofSchedule retype)).map (fun s => s.origins (.reg .gpr 4)) =
-    some (.reg .gpr 2) := rfl
+example : (summarize (ofSchedule retype)).map (fun s => s.origins (.program (.reg .gpr 4))) =
+    some (.program (.reg .gpr 2)) := rfl
 
 -- A wide read after a narrow move traces back to register 2 at the wrong width.
 private def wrongWidth := ofCopies scratch
@@ -47,14 +47,14 @@ private def restore := ofCopies scratch [.mov (ty := .gpr64) (.program ⟨1⟩) 
 private def save := ofCopies scratch [.mov (ty := .gpr64) .saved (.program ⟨2⟩)]
 
 example : inferTypes restore =
-    some (fun loc => if loc = scratch.saved .gpr64 then some .gpr64 else none) := rfl
+    some (fun loc => if loc = .scratch (scratch.saved .gpr64) then some .gpr64 else none) := rfl
 
 example : inferTypes (save ++ restore) =
-    some (fun loc => if loc = .reg .gpr 2 then some .gpr64 else none) := rfl
+    some (fun loc => if loc = .program (.reg .gpr 2) then some .gpr64 else none) := rfl
 
 -- Even a self-copy demands an incoming value.
 example : inferTypes (ofCopies scratch [.mov (ty := .gpr64) (.program ⟨1⟩) (.program ⟨1⟩)]) =
-    some (fun loc => if loc = .reg .gpr 1 then some .gpr64 else none) := rfl
+    some (fun loc => if loc = .program (.reg .gpr 1) then some .gpr64 else none) := rfl
 
 -- The old stack occupant is SIMD. The new GPR occupant comes from x2.
 private def replaceSlot : Sequence target :=
@@ -62,7 +62,7 @@ private def replaceSlot : Sequence target :=
    ⟨[⟨.gpr64, .reg ⟨3⟩, .stack ⟨0⟩⟩], by decide⟩]
 
 example : inferTypes (ofSchedule replaceSlot) = some (fun loc =>
-    if loc = .stack 0 8 then some .simd64
-    else if loc = .reg .gpr 2 then some .gpr64 else none) := rfl
+    if loc = .program (.stack 0 8) then some .simd64
+    else if loc = .program (.reg .gpr 2) then some .gpr64 else none) := rfl
 
 end CloverJIT.InferenceExamples

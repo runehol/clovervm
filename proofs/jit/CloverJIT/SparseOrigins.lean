@@ -4,7 +4,7 @@ namespace CloverJIT
 
 /-- Missing keys denote identity. Sources may repeat and can themselves be keys. -/
 structure Origins (T : Target) where
-  entries : List (T.AnyStorage × T.AnyStorage)
+  entries : List (AnyStorage T × AnyStorage T)
   unique : (entries.map Prod.fst).Nodup
   changed : ∀ e ∈ entries, e.1 ≠ e.2
 
@@ -14,11 +14,11 @@ namespace Origins
 
 def empty : Origins T := ⟨[], by simp, by simp⟩
 
-def lookup (m : Origins T) (p : T.AnyStorage) : T.AnyStorage :=
+def lookup (m : Origins T) (p : AnyStorage T) : AnyStorage T :=
   (m.entries.findSome? fun e => if e.1 = p then some e.2 else none).getD p
 
 /-- Remove a previous write even when the new assignment restores the entry value. -/
-def set (m : Origins T) (dst src : T.AnyStorage) : Origins T :=
+def set (m : Origins T) (dst src : AnyStorage T) : Origins T :=
   let rest := m.entries.filter (fun e => decide (e.1 ≠ dst))
   have unique : (rest.map Prod.fst).Nodup :=
     (List.filter_sublist.map Prod.fst).nodup m.unique
@@ -36,8 +36,8 @@ def set (m : Origins T) (dst src : T.AnyStorage) : Origins T :=
       · exact same
       · exact changed e mem⟩
 
-private theorem find_filter (es : List (T.AnyStorage × T.AnyStorage)) (dst p : T.AnyStorage) :
-    let read := fun e : T.AnyStorage × T.AnyStorage => if e.1 = p then some e.2 else none
+private theorem find_filter (es : List (AnyStorage T × AnyStorage T)) (dst p : AnyStorage T) :
+    let read := fun e : AnyStorage T × AnyStorage T => if e.1 = p then some e.2 else none
     (es.filter (fun e => decide (e.1 ≠ dst))).findSome? read =
       if p = dst then none else es.findSome? read := by
   intro read
@@ -54,7 +54,7 @@ private theorem find_filter (es : List (T.AnyStorage × T.AnyStorage)) (dst p : 
     · rw [List.filter_cons_of_pos (by simp [hit]), List.findSome?_cons,
         List.findSome?_cons, ih]
 
-theorem lookup_set (m : Origins T) (dst src p : T.AnyStorage) :
+theorem lookup_set (m : Origins T) (dst src p : AnyStorage T) :
     (m.set dst src).lookup p = if p = dst then src else m.lookup p := by
   simp only [set, lookup]
   split

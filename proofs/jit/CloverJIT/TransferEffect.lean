@@ -4,8 +4,8 @@ namespace CloverJIT
 
 structure TraceAssignment (T : Target) where
   ty : T.AllocationType
-  dst : T.AnyStorage
-  src : T.AnyStorage
+  dst : AnyStorage T
+  src : AnyStorage T
 
 structure TracePhase (T : Target) where
   assignments : List (TraceAssignment T)
@@ -17,10 +17,10 @@ variable {T : Target}
 
 def ofPhase (p : ParallelTransfer T) : TracePhase T where
   assignments := p.assignments.map fun a =>
-    ⟨a.ty, T.embed a.dst.storage, T.embed a.src.storage⟩
+    ⟨a.ty, .program a.dst.storage, .program a.src.storage⟩
   unique := by
-    have lifted : ((p.assignments.map (·.dst.storage)).map T.embed).Nodup :=
-      p.unique.map T.embed (fun _ _ ne eq => ne (T.embed_injective eq))
+    have lifted : ((p.assignments.map (·.dst.storage)).map (AnyStorage.program (T := T))).Nodup :=
+      p.unique.map (AnyStorage.program (T := T)) (fun _ _ ne eq => ne (AnyStorage.program.inj eq))
     simpa [List.map_map, Function.comp_def] using lifted
 
 def ofSchedule (s : Sequence T) : Trace T := s.map ofPhase
@@ -29,27 +29,27 @@ def ofSchedule (s : Sequence T) : Trace T := s.map ofPhase
 def ofCopy (scratch : Scratch T) (c : InsertedCopy T) : TracePhase T :=
   let a : TraceAssignment T := match c with
     | @InsertedCopy.mov _ ty dst src => ⟨ty, dst.storage scratch, src.storage scratch⟩
-    | @InsertedCopy.loadStack _ ty dst src => ⟨ty, dst.storage scratch, T.embed (T.stackStorage src)⟩
-    | @InsertedCopy.storeStack _ ty dst src => ⟨ty, T.embed (T.stackStorage dst), src.storage scratch⟩
+    | @InsertedCopy.loadStack _ ty dst src => ⟨ty, dst.storage scratch, .program (T.stackStorage src)⟩
+    | @InsertedCopy.storeStack _ ty dst src => ⟨ty, .program (T.stackStorage dst), src.storage scratch⟩
   ⟨[a], by simp⟩
 
 def ofCopies (scratch : Scratch T) (cs : Copies T) : Trace T :=
   cs.map (ofCopy scratch)
 
 /-- Follow at most one assignment per phase. -/
-def lookup (phase : TracePhase T) (loc : T.AnyStorage) : T.AnyStorage :=
+def lookup (phase : TracePhase T) (loc : AnyStorage T) : AnyStorage T :=
   match phase.assignments.find? (fun a => decide (a.dst = loc)) with
   | some a => a.src
   | none => loc
 
-def origin (t : Trace T) (dst : T.AnyStorage) : T.AnyStorage :=
+def origin (t : Trace T) (dst : AnyStorage T) : AnyStorage T :=
   t.foldr lookup dst
 
 /-- Ignore final scratch contents, but retain incoming scratch origins. -/
-abbrev TransferEffect (T : Target) := T.ProgramStorage → T.AnyStorage
+abbrev TransferEffect (T : Target) := T.ProgramStorage → AnyStorage T
 
 def effect (t : Trace T) : TransferEffect T :=
-  fun dst => origin t (T.embed dst)
+  fun dst => origin t (.program dst)
 
 def scheduledEffect (s : Sequence T) := effect (ofSchedule s)
 
@@ -58,17 +58,17 @@ def copyEffect (scratch : Scratch T) (cs : Copies T) := effect (ofCopies scratch
 variable {V : Type}
 
 /-- Every assignment reads the same incoming snapshot. -/
-def executePhase (before : T.AnyStorage → V) (p : TracePhase T) : T.AnyStorage → V :=
+def executePhase (before : AnyStorage T → V) (p : TracePhase T) : AnyStorage T → V :=
   p.assignments.foldl (fun after a loc =>
     if loc = a.dst then before a.src else after loc) before
 
-def execute (before : T.AnyStorage → V) (t : Trace T) : T.AnyStorage → V :=
+def execute (before : AnyStorage T → V) (t : Trace T) : AnyStorage T → V :=
   t.foldl executePhase before
 
 -- The prefix has already updated `after`. A miss keeps that result, while
 -- the unique writer on a hit still reads the original `before`.
-private theorem executeAssignments (before after : T.AnyStorage → V)
-    (as : List (TraceAssignment T)) (unique : (as.map (·.dst)).Nodup) (loc : T.AnyStorage) :
+private theorem executeAssignments (before after : AnyStorage T → V)
+    (as : List (TraceAssignment T)) (unique : (as.map (·.dst)).Nodup) (loc : AnyStorage T) :
     as.foldl (fun state a x => if x = a.dst then before a.src else state x) after loc =
       match as.find? (fun a => decide (a.dst = loc)) with
       | some a => before a.src
@@ -86,14 +86,14 @@ private theorem executeAssignments (before after : T.AnyStorage → V)
       simp [miss]
     · simp [hit, Ne.symm hit]
 
-theorem executePhase_eq_lookup (before : T.AnyStorage → V) (p : TracePhase T)
-    (loc : T.AnyStorage) :
+theorem executePhase_eq_lookup (before : AnyStorage T → V) (p : TracePhase T)
+    (loc : AnyStorage T) :
     executePhase before p loc = before (lookup p loc) := by
   unfold executePhase lookup
   rw [executeAssignments before before p.assignments p.unique]
   split <;> rfl
 
-theorem execute_eq_origin (before : T.AnyStorage → V) (t : Trace T) (dst : T.AnyStorage) :
+theorem execute_eq_origin (before : AnyStorage T → V) (t : Trace T) (dst : AnyStorage T) :
     execute before t dst = before (origin t dst) := by
   induction t generalizing before with
   | nil => rfl

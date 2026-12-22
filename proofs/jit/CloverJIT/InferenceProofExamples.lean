@@ -18,19 +18,19 @@ example : Refines both lastMove := by
   constructor
   · funext dst
     unfold effect
-    generalize target.embed dst = loc
-    by_cases h : Storage.reg .gpr (1 : Nat) = loc
+    generalize AnyStorage.program (T := target) dst = loc
+    by_cases h : AnyStorage.program (T := target) (.reg .gpr 1) = loc
     · subst loc
       rfl
-    · simp [both, lastMove, ofCopies, ofCopy, origin, lookup, x1, RegisterAccess.storage,
-        target, AllocationType.registerClass, embed, h]
+    · simp [both, lastMove, ofCopies, ofCopy, origin, lookup, x1, RegisterAccess.storage]
+      simp +instances [AllocationType.registerClass, h] <;> rfl
   · refine ⟨_, _, rfl, rfl, ?_⟩
     change Extends (T := target)
-      (fun loc => if loc = .reg .gpr 3 then some .gpr64
-        else if loc = .reg .gpr 2 then some .gpr64 else none)
-      (fun loc => if loc = .reg .gpr 3 then some .gpr64 else none)
+      (fun loc => if loc = .program (.reg .gpr 3) then some .gpr64
+        else if loc = .program (.reg .gpr 2) then some .gpr64 else none)
+      (fun loc => if loc = .program (.reg .gpr 3) then some .gpr64 else none)
     intro loc ty
-    by_cases h : loc = .reg .gpr 3 <;> simp [h]
+    by_cases h : loc = .program (.reg .gpr 3) <;> simp [h]
 
 example : ¬ Refines lastMove both := by
   intro h
@@ -45,9 +45,7 @@ private def extraLoad := ofCopies scratch [.loadStack (ty := .gpr64) .saved ⟨8
 
 example : effect extraLoad = effect [] := by
   funext dst
-  have ne : scratch.saved .gpr64 ≠ target.embed dst := by
-    cases dst <;> simp [scratch, target, embed, AllocationType.registerClass] <;> omega
-  simp [effect, origin, extraLoad, ofCopies, ofCopy, lookup, RegisterAccess.storage, ne]
+  simp [effect, origin, extraLoad, ofCopies, ofCopy, lookup, RegisterAccess.storage]
 
 example : ¬ Refines [] extraLoad := by
   intro h
@@ -63,10 +61,8 @@ private def save := ofCopies scratch [.mov .saved x3]
 example : Refines lastMove (lastMove ++ save) := by
   refine ⟨?_, ⟨fun _ => some AllocationType.gpr64, ?_⟩, ?_⟩
   · funext dst
-    have ne : scratch.saved .gpr64 ≠ target.embed dst := by
-      cases dst <;> simp [scratch, target, embed, AllocationType.registerClass] <;> omega
-    have untouched : origin save (target.embed dst) = target.embed dst := by
-      simp [origin, save, ofCopies, ofCopy, lookup, RegisterAccess.storage, ne]
+    have untouched : origin save (.program dst) = .program dst := by
+      simp [origin, save, ofCopies, ofCopy, lookup, RegisterAccess.storage]
     unfold effect
     rw [origin_append, untouched]
   · simp [lastMove, ofCopies, ofCopy, TraceReads, PhaseReads]

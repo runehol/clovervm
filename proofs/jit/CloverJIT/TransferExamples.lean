@@ -26,49 +26,47 @@ structure RegisterRef (ty : AllocationType) where
 structure StackRef (ty : AllocationType) where
   byteOffset : Int
 
-inductive Storage (Index : Type) where
-  | reg (cls : RegisterClass) (index : Index)
+inductive Storage where
+  | reg (cls : RegisterClass) (index : Fin 8)
   | stack (start : Int) (size : Nat)
   deriving DecidableEq
 
-def embed : Storage (Fin 8) → Storage Nat
-  | .reg cls i => .reg cls i.val
-  | .stack start size => .stack start size
-
 abbrev target : Target where
   AllocationType := AllocationType
-  ProgramStorage := Storage (Fin 8)
-  AnyStorage := Storage Nat
+  ProgramStorage := Storage
+  ScratchStorage := RegisterClass × Nat
   allocationTypeEq := inferInstance
   programStorageEq := inferInstance
-  anyStorageEq := inferInstance
+  scratchStorageEq := inferInstance
   ProgramRegisterAccess := RegisterRef
   StackAccess := StackRef
   registerStorage := fun {ty} r => .reg ty.registerClass r.index
   stackStorage := fun {ty} s => .stack s.byteOffset ty.width
-  embed := embed
-  embed_injective := by
-    intro a b
-    cases a <;> cases b <;> simp [embed, Fin.ext_iff]
 
+-- Compare physical register numbers even across the two logical categories.
 def interferes : Interference target
-  | .stack a n, .stack b m => a = b ∧ n = m ∨ (a < b + m ∧ b < a + n)
+  | .scratch r, .program (.reg cls i)
+  | .program (.reg cls i), .scratch r => r = (cls, i.val)
+  | .program (.stack a n), .program (.stack b m) =>
+    a = b ∧ n = m ∨ (a < b + m ∧ b < a + n)
   | a, b => a = b
 
-example (a : target.AnyStorage) : interferes a a := by
-  cases a <;> simp [interferes]
+example (a : AnyStorage target) : interferes a a := by
+  cases a with
+  | scratch => rfl
+  | program p => cases p <;> simp [interferes]
 
 def scratch : Scratch target where
-  saved t := .reg t.registerClass (if t.registerClass = .gpr then 16 else 30)
-  temporary t := .reg t.registerClass (if t.registerClass = .gpr then 17 else 31)
+  saved t := (t.registerClass, if t.registerClass = .gpr then 16 else 30)
+  temporary t := (t.registerClass, if t.registerClass = .gpr then 17 else 31)
 
 example : ScratchSafe interferes scratch where
   savedProgram := by
     intro t p
-    cases p <;> cases t <;> simp [scratch, embed, interferes, AllocationType.registerClass] <;> omega
+    cases p <;> cases t <;> simp [scratch, interferes, AllocationType.registerClass] <;> omega
   temporaryProgram := by
     intro t p
-    cases p <;> cases t <;> simp [scratch, embed, interferes, AllocationType.registerClass] <;> omega
+    cases p <;> cases t <;> simp [scratch, interferes, AllocationType.registerClass] <;> omega
   savedTemporary := by
     intro t u
     cases t <;> cases u <;> simp [scratch, interferes, AllocationType.registerClass]
@@ -84,7 +82,7 @@ example : x1.storage = w1.storage := rfl
 example : d1.storage = q1.storage := rfl
 example : x1.storage ≠ d1.storage := by decide
 example : (RegisterAccess.program (T := target) (ty := .gpr64) ⟨1⟩).storage scratch =
-    target.embed x1.storage := rfl
+    AnyStorage.program (T := target) x1.storage := rfl
 
 private def slot (ty : AllocationType) (offset : Int) : ProgramLocation target ty :=
   .stack ⟨offset⟩
@@ -97,23 +95,31 @@ private def pairCompatible (a b : target.ProgramStorage) : Prop :=
 example : ¬ pairCompatible (slot .gpr32 0).storage (slot .gpr64 0).storage := by
   intro h
   have same := h _ _ (.inl rfl) (.inr rfl) (by simp [slot, ProgramLocation.storage,
-    target, embed, interferes, AllocationType.width])
-  exact (by decide : target.embed (slot .gpr32 0).storage ≠
-    target.embed (slot .gpr64 0).storage) same
+    target, interferes, AllocationType.width])
+  exact (by decide : AnyStorage.program (T := target) (slot .gpr32 0).storage ≠
+    AnyStorage.program (T := target) (slot .gpr64 0).storage) same
 
 example : pairCompatible (slot .gpr64 0).storage (slot .simd64 8).storage := by
   rintro a b (rfl | rfl) (rfl | rfl) <;>
-    simp [slot, ProgramLocation.storage, target, embed, interferes, AllocationType.width]
+    simp [slot, ProgramLocation.storage, target, interferes, AllocationType.width]
 
 example : (RegisterAccess.saved (T := target) (ty := .gpr32)).storage scratch =
     (RegisterAccess.saved (T := target) (ty := .gpr64)).storage scratch := rfl
 
 private def badScratch : Scratch target :=
-  { scratch with temporary := fun t => if t = .gpr32 then .reg .gpr 16 else scratch.temporary t }
+  { scratch with temporary := fun t => if t = .gpr32 then (.gpr, 16) else scratch.temporary t }
 
 example : ¬ ScratchSafe interferes badScratch := by
   intro h
   exact h.savedTemporary .gpr64 .gpr32 rfl
+
+-- Different constructors alone do not rule out a bad physical binding.
+private def aliasesProgram : Scratch target :=
+  { scratch with saved := fun _ => (.gpr, 1) }
+
+example : ¬ ScratchSafe interferes aliasesProgram := by
+  intro h
+  exact h.savedProgram .gpr64 (.reg .gpr 1) rfl
 
 -- Read the old SIMD value while replacing it with a GPR value.
 private def replaceSlot : ParallelTransfer target :=

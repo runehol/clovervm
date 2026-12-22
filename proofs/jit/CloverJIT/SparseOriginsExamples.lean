@@ -5,11 +5,11 @@ namespace CloverJIT.SparseOriginsExamples
 
 open TransferExamples
 
-private def x1 : target.AnyStorage := .reg .gpr 1
-private def x2 : target.AnyStorage := .reg .gpr 2
-private def x3 : target.AnyStorage := .reg .gpr 3
+private def x1 : AnyStorage target := .program (.reg .gpr 1)
+private def x2 : AnyStorage target := .program (.reg .gpr 2)
+private def x3 : AnyStorage target := .program (.reg .gpr 3)
 
-example (loc : target.AnyStorage) : (Origins.empty (T := target)).lookup loc = loc := rfl
+example (loc : AnyStorage target) : (Origins.empty (T := target)).lookup loc = loc := rfl
 
 private def initial : Origins target := .empty
 private def overwritten := (initial.set x1 x2).set x1 x3
@@ -46,9 +46,9 @@ private def replaceSlot : ParallelTransfer target :=
 
 private def mixed := SparseState.summarize (ofSchedule [replaceSlot])
 
-example : mixed.map (fun s => s.origins.lookup (.reg .simd 1)) = some (.stack 0 8) := rfl
-example : mixed.map (fun s => s.origins.lookup (.stack 0 8)) = some x2 := rfl
-example : mixed.map (fun s => s.requirements (.stack 0 8)) = some (some .simd64) := rfl
+example : mixed.map (fun s => s.origins.lookup (.program (.reg .simd 1))) = some (.program (.stack 0 8)) := rfl
+example : mixed.map (fun s => s.origins.lookup (.program (.stack 0 8))) = some x2 := rfl
+example : mixed.map (fun s => s.requirements (.program (.stack 0 8))) = some (some .simd64) := rfl
 
 -- A wide read through a narrow save conflicts at the original program register.
 private def wrongWidth := ofCopies scratch

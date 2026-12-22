@@ -12,10 +12,12 @@ private def narrow := ofCopies scratch [.mov (ty := .gpr32) (.program ⟨1⟩) (
 example : effect wide = effect narrow := by
   funext dst
   unfold effect
-  generalize target.embed dst = loc
-  by_cases h : Storage.reg .gpr (1 : Nat) = loc <;>
-    simp [origin, wide, narrow, ofCopies, ofCopy, lookup, RegisterAccess.storage,
-      target, embed, AllocationType.registerClass, h]
+  generalize AnyStorage.program (T := target) dst = loc
+  by_cases h : AnyStorage.program (T := target) (.reg .gpr 1) = loc
+  · subst loc
+    rfl
+  · simp [origin, wide, narrow, ofCopies, ofCopy, lookup, RegisterAccess.storage]
+    simp +instances [AllocationType.registerClass, h] <;> rfl
 
 private theorem wideReads : TraceReads (T := target) (fun _ => some .gpr64) wide := by
   simp [wide, ofCopies, ofCopy, TraceReads, PhaseReads]
@@ -44,7 +46,7 @@ private def save := ofCopies scratch [.mov (ty := .gpr64) .saved (.program ⟨2�
 private def restore := ofCopies scratch [.mov (ty := .gpr64) (.program ⟨1⟩) .saved]
 
 private def onlyX2 : Typing target
-  | .reg .gpr 2 => some .gpr64
+  | .program (.reg .gpr 2) => some .gpr64
   | _ => none
 
 -- The save makes the suffix readable even with untyped scratch at entry.
@@ -56,13 +58,13 @@ private theorem savedReads : TraceReads onlyX2 (save ++ restore) := by
 example : effect wide = effect (restore ++ wide) := by
   funext dst
   unfold effect
-  generalize target.embed dst = loc
+  generalize AnyStorage.program (T := target) dst = loc
   rw [origin_append]
-  by_cases h : Storage.reg .gpr (1 : Nat) = loc <;>
-    simp [origin, wide, restore, ofCopies, ofCopy, lookup, RegisterAccess.storage,
-      target, embed, AllocationType.registerClass, h]
-  subst loc
-  rfl
+  by_cases h : AnyStorage.program (T := target) (.reg .gpr 1) = loc
+  · subst loc
+    rfl
+  · simp [origin, wide, restore, ofCopies, ofCopy, lookup, RegisterAccess.storage]
+    simp +instances [AllocationType.registerClass, h] <;> rfl
 
 example : ¬ Refines wide (restore ++ wide) := by
   intro h
@@ -85,13 +87,15 @@ private theorem mixedRefines : Refines (ofSchedule mixed) lowered := by
   refine ⟨?_, ?_, ?_⟩
   · funext dst
     unfold effect
-    generalize target.embed dst = loc
-    by_cases h : Storage.stack (Index := Nat) 0 8 = loc <;>
-      simp [mixed, lowered, origin, ofSchedule, ofPhase, ofCopies, ofCopy, lookup,
-        ProgramLocation.storage, RegisterAccess.storage, target, AllocationType.registerClass,
-        AllocationType.width, List.find?_cons, embed, h]
-    rfl
-  · refine ⟨fun | .stack .. => some .simd64 | _ => some .gpr64, ?_⟩
+    generalize AnyStorage.program (T := target) dst = loc
+    by_cases h : AnyStorage.program (T := target) (.stack 0 8) = loc
+    · subst loc
+      rfl
+    · simp [mixed, lowered, origin, ofSchedule, ofPhase, ofCopies, ofCopy, lookup,
+        ProgramLocation.storage, RegisterAccess.storage, List.find?_cons]
+      simp +instances [AllocationType.width, h]
+      rfl
+  · refine ⟨fun | .program (.stack ..) => some .simd64 | _ => some .gpr64, ?_⟩
     simp [mixed, ofSchedule, ofPhase, TraceReads, PhaseReads]
     exact ⟨rfl, rfl⟩
   · intro σ reads
@@ -106,9 +110,7 @@ example : ScratchIndependent lowered :=
 private theorem dropSave : Refines save [] := by
   refine ⟨?_, ⟨onlyX2, ((TraceReads.append_iff ..).mp savedReads).1⟩, fun _ _ => trivial⟩
   funext dst
-  have disjoint : scratch.saved .gpr64 ≠ target.embed dst := by
-    cases dst <;> simp [scratch, target, embed, AllocationType.registerClass] <;> omega
-  simp [effect, origin, save, ofCopies, ofCopy, lookup, RegisterAccess.storage, disjoint]
+  simp [effect, origin, save, ofCopies, ofCopy, lookup, RegisterAccess.storage]
 
 private theorem cannotDropSave : ¬ Refines (save ++ restore) ([] ++ restore) := by
   intro h
@@ -122,12 +124,8 @@ example : ¬ ScratchIndependent restore :=
 -- A continuation that supplies its own save can follow either prefix.
 private theorem selfContained : ScratchIndependent (save ++ restore) := by
   refine ⟨onlyX2, ?_, savedReads⟩
-  intro loc outside
-  have ne := outside (.reg .gpr 2)
-  unfold onlyX2
-  split
-  · exact (ne rfl).elim
-  · rfl
+  intro s
+  rfl
 
 example : Refines (save ++ (save ++ restore)) ([] ++ (save ++ restore)) := by
   apply dropSave.append selfContained

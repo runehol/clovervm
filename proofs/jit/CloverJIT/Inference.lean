@@ -11,10 +11,10 @@ def Satisfies (σ : Typing T) (result : Option (Typing T)) : Prop :=
   ∃ req, result = some req ∧ Extends σ req
 
 structure SymbolicState (T : Target) where
-  origins : T.AnyStorage → T.AnyStorage
+  origins : AnyStorage T → AnyStorage T
   requirements : Typing T
 
-private def demand (r : Typing T) (loc : T.AnyStorage) (ty : T.AllocationType) :
+private def demand (r : Typing T) (loc : AnyStorage T) (ty : T.AllocationType) :
     Option (Typing T) :=
   match r loc with
   | none => some fun x => if x = loc then some ty else r x
@@ -22,7 +22,7 @@ private def demand (r : Typing T) (loc : T.AnyStorage) (ty : T.AllocationType) :
 
 /-- Accumulate every read, including identities and discarded reads.
     The origin map is fixed for the entire parallel phase. -/
-def collectRequirements (r : Typing T) (origins : T.AnyStorage → T.AnyStorage)
+def collectRequirements (r : Typing T) (origins : AnyStorage T → AnyStorage T)
     (p : TracePhase T) : Option (Typing T) :=
   p.assignments.foldlM (fun acc a => demand acc (origins a.src) a.ty) r
 
@@ -36,7 +36,7 @@ def summarize (t : Trace T) : Option (SymbolicState T) :=
 def inferTypes (t : Trace T) : Option (Typing T) :=
   (summarize t).map (·.requirements)
 
-private theorem demand_correct (r σ : Typing T) (loc : T.AnyStorage) (ty : T.AllocationType) :
+private theorem demand_correct (r σ : Typing T) (loc : AnyStorage T) (ty : T.AllocationType) :
     Satisfies σ (demand r loc ty) ↔ Extends σ r ∧ σ loc = some ty := by
   unfold demand
   cases old : r loc with
@@ -68,7 +68,7 @@ private theorem demand_correct (r σ : Typing T) (loc : T.AnyStorage) (ty : T.Al
       · rintro ⟨ext, read⟩
         exact (same (Option.some.inj ((ext loc prev old).symm.trans read))).elim
 
-theorem collectRequirements_correct (r σ : Typing T) (origins : T.AnyStorage → T.AnyStorage)
+theorem collectRequirements_correct (r σ : Typing T) (origins : AnyStorage T → AnyStorage T)
     (p : TracePhase T) :
     Satisfies σ (collectRequirements r origins p) ↔
       Extends σ r ∧ PhaseReads (σ ∘ origins) p := by

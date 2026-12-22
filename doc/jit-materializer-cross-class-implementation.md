@@ -90,9 +90,14 @@ Follow [checking refinement by inference](jit-register-allocation-materializatio
   program location containment. Derive storage compatibility for outputs.
   Verified `CloverJIT.InferenceProofs` and `CloverJIT.InferenceProofExamples`.
   Containment uses the input minimum typing and `Refines.types`.
+- [x] **2.3a Program and scratch storage.** Define [`AnyStorage`](jit-register-allocation-materialization.md#storage-and-interference)
+  as a sum of target-supplied program and scratch identities. Restrict
+  scratch bindings to `ScratchStorage` and simplify scratch independence.
+  Rebuilt all twelve migrated modules. The target examples reject physical
+  aliases even across distinct constructors.
 - [ ] **2.4 Candidate reads.** Check reads under a fixed input typing
   using sparse origins. Prove agreement with `TraceReads`. Check ordinary
-  refinement over the union of program keys. Reject an uninitialized
+  refinement over the union of `.program` keys. Reject an uninitialized
   scratch read even when its result is overwritten.
 
 **Exit** — A forward checker can compare hand-written traces independently
@@ -135,7 +140,8 @@ and cycles without partitioning the sequence by register class.
 
 - [ ] **4.1 Joint checker.** Implement the [three checks](jit-register-allocation-materialization.md#checking-joint-lowering-for-optimality)
   using the sparse input map, fresh output origins and one program write
-  counter. Test each rejection independently, including a redundant load
+  counter. Count only `.program` destinations. Test each rejection
+  independently, including a redundant load
   into scratch and a duplicate program write.
 - [ ] **4.2 Verifier proof.** Prove `correct_optimal_iff`,
   `verifyJoint_correct`, acceptance of `lowerSequence` and
