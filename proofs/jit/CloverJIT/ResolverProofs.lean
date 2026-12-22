@@ -205,18 +205,8 @@ theorem remaining_reads (safe : ScratchSafe interferes scratch)
 
 private theorem pending_written (scratch : Scratch T) (unique : (ps.map (·.dst.storage)).Nodup)
     (hb : b ∈ ps) :
-    lookup (ofPending scratch ps unique) (.program b.dst.storage) = b.src.storage scratch := by
-  simp only [lookup, ofPending, List.find?_map, Function.comp_def, AnyStorage.program.injEq]
-  induction ps with
-  | nil => contradiction
-  | cons c ps ih =>
-    obtain ⟨fresh, tail⟩ := List.nodup_cons.mp unique
-    rcases List.mem_cons.mp hb with rfl | mem
-    · simp
-    · have ne : c.dst.storage ≠ b.dst.storage :=
-        fun eq => fresh (List.mem_map.mpr ⟨b, mem, eq.symm⟩)
-      simp [ne]
-      exact ih tail mem
+    lookup (ofPending scratch ps unique) (.program b.dst.storage) = b.src.storage scratch :=
+  (ofPending scratch ps unique).lookup_of_mem (List.mem_map_of_mem hb)
 
 private theorem pending_absent (scratch : Scratch T) (unique : (ps.map (·.dst.storage)).Nodup)
     {d : T.ProgramStorage} (absent : d ∉ ps.map (·.dst.storage)) :

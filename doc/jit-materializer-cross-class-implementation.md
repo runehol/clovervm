@@ -2,7 +2,7 @@
 
 [Design](jit-register-allocation-materialization.md) · [Design PR #323](https://github.com/runehol/clovervm/pull/323)
 
-**Status** — Lean migration in progress. The existing per-class implementation is the baseline.
+**Status** — The Lean build and v2 runner pass. Review cleanup precedes the C++ port.
 Each checkbox is a separately reviewable slice. Mark it complete after its
 checks pass. Revisit the next slice against the actual proofs and interfaces
 as they land.
@@ -287,23 +287,60 @@ The lowering and CFG refinement theorems use only `propext` and `Quot.sound`.
 
 ## Review gate before Stage 5
 
-Review the complete Lean implementation after 4.7. Record findings and
-agree on any restructuring before porting the algorithm to C++.
+The review of `3fcdb2b0` found no incorrect lowering under the stated
+assumptions. An independent execution check passed on 500 generated
+positions, including 487 helpers. The cleanup below keeps the algorithm
+and the v2 format unchanged.
 
-- [ ] **Correctness.** Challenge theorem statements, assumptions and
+- [x] **Correctness.** Challenge theorem statements, assumptions and
   coverage. Trace mixed-type cycles, scratch lifetimes and helper routing
   from input through the claims proved about the output.
-- [ ] **Plan adherence.** Compare the implementation with the design and
+- [x] **Plan adherence.** Compare the implementation with the design and
   completed slices. Reconcile deviations and identify obligations left
   to the allocator, adapters and emitter.
-- [ ] **Simplification.** Look for redundant definitions, duplicated
+- [x] **Simplification.** Look for redundant definitions, duplicated
   proofs and opportunities to reuse more general lemmas.
-- [ ] **Structure.** Review module ownership, imports, names and proof
+- [x] **Structure.** Review module ownership, imports, names and proof
   organization. Revisit the placement of ordinary copy emission and
   `StepResult` in `Cycle`. Check that executable verification remains
   independent of composition and resolution.
-- [ ] **C++ readiness.** Check deterministic ordering, data structures,
+- [x] **C++ readiness.** Check deterministic ordering, data structures,
   traversal costs and fixture coverage against the intended C++ port.
+  Preserve first-destination order, last-writer metadata, reader-typed
+  cycle saves and stable priority ties.
+
+### 4.8 Review cleanup
+
+- [x] **4.8a Shared lookup proofs.** In [TransferEffect](../proofs/jit/CloverJIT/TransferEffect.lean),
+  prove that an unwritten location keeps its origin even if read, and
+  that lookup returns the source of a phase member at its destination.
+  Reuse these facts in inference, joint verification, composition and
+  resolution. Preserve the existing public statements and audit guards.
+  Verified `origin_of_not_written` and `TracePhase.lookup_of_mem` with
+  the full build, unchanged audit and all three runner tests.
+- [ ] **4.8b Write counts.** Try the standard list lemmas `countP_map`,
+  `count_eq_countP` and `count_filterMap` in `countWrites_eq` and
+  `count_program`. Keep only changes that simplify the proofs. Preserve
+  the independent write counter and permutation argument.
+- [ ] **4.8c Emptiness.** Extract `correct_optimal_empty_iff` using only
+  correctness and optimality. Derive `verifyJoint_empty_iff` and
+  `lowerSequence_empty_iff` independently. Check the transitive axioms
+  and tighten the audit guards where dependencies disappear.
+- [ ] **4.8d Resolver ownership.** Move `PendingAssignment.emit`,
+  `StepResult` and `breakCycle` from [Cycle](../proofs/jit/CloverJIT/Cycle.lean)
+  to [ResolverStep](../proofs/jit/CloverJIT/ResolverStep.lean) beside
+  `emitReady` and `step`. Keep reader discovery, save construction and
+  cycle-specific proofs in `Cycle`. Recheck verifier import independence.
+- [ ] **4.8e Proof documentation.** Rewrite the [Lean guide](../proofs/jit/README.md)
+  around the current modules, hypotheses and verifier entry points.
+  Align the [design](jit-register-allocation-materialization.md#optimality-of-joint-lowering)
+  with the direct `NormalizedTransfer.optimal` proof and document scratch
+  reservation. The fixture target stays symbolic. The decoder checks
+  explicit operands and the allocator reserves scratch across the entire
+  program, including untouched live values. Refresh the
+  [verification record](jit-register-allocation-materialization.md#verification-record)
+  with the final audit and Lean results, separating them from the
+  historical per-class C++ campaign.
 - [ ] **Close the review.** Resolve blockers, record deferred work and
   rerun the full Lean build, audit and runner tests after any changes.
   Cross-language comparisons resume in 5.5 once C++ and Python understand
@@ -314,6 +351,7 @@ agree on any restructuring before porting the algorithm to C++.
 - [ ] **5.1 Target and storage.** Implement the allocation type, storage
   identity and scratch bindings for supported widths. Use byte extents
   for stack identity while retaining kind and offset for projection.
+  Check scratch exclusion from the entire allocatable register set.
   Test reserved roles, aliases across kinds and invalid configurations.
 - [ ] **5.2 Composition.** Implement typed backward lookup and stable global
   destination selection alongside [per-class composition](../src/jit/transfer_composition.cpp).

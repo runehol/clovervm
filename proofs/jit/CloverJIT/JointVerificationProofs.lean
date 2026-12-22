@@ -37,14 +37,8 @@ theorem lookup_eq (hs : SparseState.summarize (ofSchedule s) = some input)
 
 private theorem scratch_unchanged (s : Sequence T) (r : T.ScratchStorage) :
     origin (ofSchedule s) (.scratch r) = .scratch r := by
-  induction s with
-  | nil => rfl
-  | cons p s ih =>
-    change lookup (ofPhase p) (origin (ofSchedule s) (.scratch r)) = _
-    rw [ih]
-    have miss : (ofPhase p).assignments.find? (fun a => decide (a.dst = .scratch r)) = none := by
-      simp [List.find?_eq_none, ofPhase]
-    simp [lookup, miss]
+  apply origin_of_not_written
+  simp [ofSchedule, ofPhase]
 
 theorem no_scratch_entry (hs : SparseState.summarize (ofSchedule s) = some input)
     (r : T.ScratchStorage) (loc : AnyStorage T) : (.scratch r, loc) ∉ input.origins.entries := by
@@ -121,23 +115,10 @@ theorem programWriteCount_eq (scratch : Scratch T) (cs : Copies T) :
   simp only [List.foldl_map]
   rfl
 
-private theorem unwritten (t : Trace T) (d : T.ProgramStorage)
-    (miss : AnyStorage.program d ∉ t.flatMap (fun p => p.assignments.map (·.dst))) :
-    effect t d = .program d := by
-  unfold effect
-  induction t with
-  | nil => rfl
-  | cons p t ih =>
-    simp only [List.flatMap_cons, List.mem_append, not_or] at miss
-    change lookup p (origin t (.program d)) = _
-    rw [ih miss.2]
-    have absent : p.assignments.find? (fun a => decide (a.dst = .program d)) = none :=
-      List.find?_eq_none.mpr fun a ha eq => miss.1 (List.mem_map.mpr ⟨a, ha, of_decide_eq_true eq⟩)
-    simp [lookup, absent]
-
 private theorem unchanged_of_zero {d : T.ProgramStorage} (h : countWrites scratch cs d = 0) :
     effect (ofCopies scratch cs) d = .program d :=
-  unwritten _ _ (List.count_eq_zero.mp h)
+  origin_of_not_written _ _ fun p hp a ha eq =>
+    List.count_eq_zero.mp h (List.mem_flatMap.mpr ⟨p, hp, List.mem_map.mpr ⟨a, ha, eq⟩⟩)
 
 private theorem no_scratch_key (hs : SparseState.summarize (ofSchedule s) = some input)
     (r : T.ScratchStorage) :

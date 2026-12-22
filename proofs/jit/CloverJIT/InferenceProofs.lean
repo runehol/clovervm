@@ -77,18 +77,8 @@ theorem TraceReads.mentions_typed (reads : TraceReads σ t) {loc : AnyStorage T}
 
 private theorem execute_untouched (loc : AnyStorage T) (unused : ¬ MentionsStorage t loc) :
     execute σ t loc = σ loc := by
-  induction t generalizing σ with
-  | nil => rfl
-  | cons p rest ih =>
-    have tail : ¬ MentionsStorage rest loc := by
-      rintro ⟨q, hq, x, hx, use⟩
-      exact unused ⟨q, List.mem_cons_of_mem _ hq, x, hx, use⟩
-    have miss : p.assignments.find? (fun x => decide (x.dst = loc)) = none := by
-      simp
-      exact fun x hx eq => unused ⟨p, by simp, x, hx, .inr eq⟩
-    change execute (executePhase σ p) rest loc = σ loc
-    rw [ih tail, executePhase_eq_lookup]
-    simp [lookup, miss]
+  rw [execute_eq_origin, origin_of_not_written t loc]
+  exact fun p hp a ha eq => unused ⟨p, hp, a, ha, .inr eq⟩
 
 -- Minimality is needed only for the reverse implication. Erasing the
 -- type of an unused cell still permits all reads, so it had no demand.

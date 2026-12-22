@@ -173,21 +173,8 @@ theorem Extends.antisymm {τ : Typing T} (h : Extends σ τ) (rev : Extends τ �
     | some ty => exact hs.symm.trans (h loc ty ht)
 
 theorem scheduledEffect_of_mem {a : Transfer T} (mem : a ∈ p.assignments) :
-    scheduledEffect [p] a.dst.storage = .program a.src.storage := by
-  change lookup (ofPhase p) (.program a.dst.storage) = _
-  rw [lookup_program]
-  have unique := p.unique
-  generalize p.assignments = as at *
-  induction as with
-  | nil => contradiction
-  | cons b as ih =>
-    obtain ⟨fresh, rest⟩ := List.nodup_cons.mp unique
-    rcases List.mem_cons.mp mem with rfl | tail
-    · simp
-    · have ne : b.dst.storage ≠ a.dst.storage :=
-        fun eq => fresh (List.mem_map.mpr ⟨a, tail, eq.symm⟩)
-      simp [ne]
-      exact ih tail rest
+    scheduledEffect [p] a.dst.storage = .program a.src.storage :=
+  (ofPhase p).lookup_of_mem (List.mem_map_of_mem mem)
 
 /-- Each normalized read supplies a changed destination. -/
 theorem NormalizedTransfer.changed (n : NormalizedTransfer T)
