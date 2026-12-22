@@ -105,23 +105,25 @@ private theorem redirect_eq (ps : List (PendingAssignment T)) (sub : Option (Sub
   | none => exact (List.map_id _).symm
   | some _ => rfl
 
-@[simp] private theorem redirected_dst (sub : Option (Substitution T ty)) (b : PendingAssignment T) :
-    (redirected sub b).dst.storage = b.dst.storage := by
+private theorem redirected_fields (sub : Option (Substitution T ty)) (b : PendingAssignment T) :
+    (redirected sub b).ty = b.ty ∧ (redirected sub b).dst.storage = b.dst.storage ∧
+      (redirected sub b).ready = b.ready := by
   cases sub with
-  | none => rfl
+  | none => exact ⟨rfl, rfl, rfl⟩
   | some r =>
+    rw [redirected, PendingAssignment.redirect]
     by_cases h : ty = b.ty
-    · rw [redirected, PendingAssignment.redirect, dite_eq_left h]
-    · rw [redirected, PendingAssignment.redirect, dite_eq_right h]
+    · rw [dite_eq_left h]; exact ⟨rfl, rfl, rfl⟩
+    · rw [dite_eq_right h]; exact ⟨rfl, rfl, rfl⟩
+
+theorem redirected_type (sub : Option (Substitution T ty)) (b : PendingAssignment T) :
+    (redirected sub b).ty = b.ty := (redirected_fields sub b).1
+
+theorem redirected_dst (sub : Option (Substitution T ty)) (b : PendingAssignment T) :
+    (redirected sub b).dst.storage = b.dst.storage := (redirected_fields sub b).2.1
 
 @[simp] private theorem redirected_ready (sub : Option (Substitution T ty)) (b : PendingAssignment T) :
-    (redirected sub b).ready = b.ready := by
-  cases sub with
-  | none => rfl
-  | some r =>
-    by_cases h : ty = b.ty
-    · rw [redirected, PendingAssignment.redirect, dite_eq_left h]
-    · rw [redirected, PendingAssignment.redirect, dite_eq_right h]
+    (redirected sub b).ready = b.ready := (redirected_fields sub b).2.2
 
 private theorem readers_unchanged (fits : ∀ r ∈ sub, r.Fits scratch a)
     (d : T.ProgramStorage) (ne : a.dst.storage ≠ d) (other : a.src.storage scratch ≠ .program d)
@@ -170,15 +172,15 @@ theorem remaining_eq (scratch : Scratch T) (a : PendingAssignment T)
         (decide (a.src.storage scratch = .program b.dst.storage) &&
           !rest.any (fun c => decide ((redirected sub c).src.storage scratch =
             a.src.storage scratch))) } := by
-  simp [remaining, updateReady_eq scratch, redirect_eq, Function.comp_def]
+  simp [remaining, updateReady_eq scratch, redirect_eq, redirected_dst, Function.comp_def]
 
 theorem remaining_dsts (a : PendingAssignment T) (rest : List (PendingAssignment T))
     (sub : Option (Substitution T ty)) :
     (remaining a rest sub).map (·.dst.storage) = rest.map (·.dst.storage) := by
   unfold remaining updateReady
   split
-  · simp [redirect_eq, Function.comp_def]
-  · split <;> simp [redirect_eq, Function.comp_def]
+  · simp [redirect_eq, redirected_dst, Function.comp_def]
+  · split <;> simp [redirect_eq, redirected_dst, Function.comp_def]
 
 theorem remaining_unique (v : ValidPending scratch (a :: rest)) (sub : Option (Substitution T ty)) :
     ((remaining a rest sub).map (·.dst.storage)).Nodup := by

@@ -1,4 +1,5 @@
-import CloverJIT.ResolverStep
+import CloverJIT.ResolverProofs
+import CloverJIT.CompositionProofs
 import CloverJIT.TransferExamples
 import CloverJIT.Verification
 
@@ -49,6 +50,19 @@ private def slotCopies : Copies target :=
 
 example : swapCopies slots = some slotCopies := rfl
 example : verifyRefinement (ofSchedule [slots]) (ofCopies scratch slotCopies) = true := rfl
+
+private def stackCycle := initializePending (compose [slots])
+private theorem nonempty : stackCycle ≠ [] := by intro h; cases h
+
+-- After the GPR stack copy, the remaining SIMD store still sees the old A.
+example :
+    let r := step stackCycle nonempty
+    r.remaining.map (fun c =>
+      (c.ty, c.dst.storage, origin (ofCopies scratch r.copies) (c.src.storage scratch))) =
+      [(.simd64, .stack 8 8, .program (.stack 0 8))] :=
+  Resolver.step_survivor_origins scratch_safe interferes_refl nonempty
+    (initializePending_valid scratch _
+      (compose_refines [slots] ((inferTypes_isSome_iff _).mp rfl)).consistent)
 
 -- Deliberately violate scratch separation. The temporary destroys the saved origin.
 private def overlapping : Scratch target :=

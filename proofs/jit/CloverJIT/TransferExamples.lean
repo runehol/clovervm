@@ -51,7 +51,7 @@ def interferes : Interference target
     a = b ∧ n = m ∨ (a < b + m ∧ b < a + n)
   | a, b => a = b
 
-example (a : AnyStorage target) : interferes a a := by
+theorem interferes_refl (a : AnyStorage target) : interferes a a := by
   cases a with
   | scratch => rfl
   | program p => cases p <;> simp [interferes]
@@ -60,7 +60,7 @@ def scratch : Scratch target where
   saved t := (t.registerClass, if t.registerClass = .gpr then 16 else 30)
   temporary t := (t.registerClass, if t.registerClass = .gpr then 17 else 31)
 
-example : ScratchSafe interferes scratch where
+theorem scratch_safe : ScratchSafe interferes scratch where
   savedProgram := by
     intro t p
     cases p <;> cases t <;> simp [scratch, interferes, AllocationType.registerClass] <;> omega

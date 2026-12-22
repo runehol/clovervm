@@ -1,4 +1,5 @@
-import CloverJIT.ResolverInvariants
+import CloverJIT.ResolverProofs
+import CloverJIT.CompositionProofs
 import CloverJIT.TransferExamples
 import CloverJIT.Verification
 
@@ -25,6 +26,32 @@ example : result.remaining =
 example : verifyRefinement [ofPending scratch ps (by decide)]
     (ofCopies scratch result.copies ++ [ofPending scratch result.remaining
       (step_unique nonempty (by decide))]) = true := rfl
+
+private theorem valid : ValidPending scratch ps :=
+  initializePending_valid scratch _
+    (compose_refines [shared] ((inferTypes_isSome_iff _).mp rfl)).consistent
+
+-- The emitted load and the redirected register reader both see the incoming slot.
+example : origin (ofCopies scratch result.copies) (.program (.reg .gpr 1)) =
+    .program (.stack 0 8) :=
+  Resolver.step_program_origin nonempty valid (.reg .gpr 1)
+
+example : result.remaining.map (fun c =>
+    (c.ty, c.dst.storage, origin (ofCopies scratch result.copies) (c.src.storage scratch))) =
+    [(.simd64, .stack 0 8, .program (.reg .simd 3)),
+     (.gpr64, .reg .gpr 2, .program (.stack 0 8))] :=
+  Resolver.step_survivor_origins scratch_safe interferes_refl nonempty valid
+
+-- An ordinary move from a live save leaves a separate program reader alone.
+private def fromSave : PendingAssignment target := ⟨.gpr32, .reg ⟨2⟩, .saved, true⟩
+
+example : origin (ofCopies scratch fromSave.emit) (.program (.reg .gpr 2)) =
+    .scratch (scratch.saved .gpr32) :=
+  Resolver.emit_origin scratch fromSave _ (by simp)
+
+example : origin (ofCopies scratch fromSave.emit) (.program (.reg .gpr 3)) =
+    .program (.reg .gpr 3) :=
+  Resolver.emit_origin scratch fromSave _ (by simp)
 
 -- A pending save remains a scratch read even when its ready flag is false.
 private def saved : PendingAssignment target := ⟨.gpr32, .reg ⟨2⟩, .saved, false⟩

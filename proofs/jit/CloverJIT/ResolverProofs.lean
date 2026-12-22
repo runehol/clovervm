@@ -1,151 +1,149 @@
 import CloverJIT.ResolverInvariants
-import CloverJIT.CompositionProofs
 
 namespace CloverJIT
 
-variable {cls : RegisterClass} {ps : List (PendingAssignment cls)}
+variable {T : Target} {scratch : Scratch T} {interferes : Interference T}
+  {ps rest : List (PendingAssignment T)} {a b : PendingAssignment T}
 
-def pendingPhase (ps : List (PendingAssignment cls)) : CopyProvenance cls :=
-  ps.map fun a => ⟨a.dst.embed, a.src⟩
-
-def pendingEffect (ps : List (PendingAssignment cls)) : ClassEffect cls :=
-  fun dst => lookup (pendingPhase ps) dst.embed
-
-theorem pendingEffect_absent {dst : ProgramLocation cls}
-    (absent : dst ∉ ps.map PendingAssignment.dst) : pendingEffect ps dst = dst.embed := by
-  apply lookup_of_not_mem
-  simpa [pendingPhase, Function.comp_def] using absent
-
-theorem pendingEffect_written (unique : (ps.map PendingAssignment.dst).Nodup)
-    {a : PendingAssignment cls} (ha : a ∈ ps) : pendingEffect ps a.dst = a.src := by
-  induction ps with
-  | nil => contradiction
-  | cons b tail ih =>
-    obtain ⟨absent, nd⟩ := List.nodup_cons.mp unique
-    rcases List.mem_cons.mp ha with rfl | hm
-    · simp [pendingEffect, pendingPhase, lookup]
-    · have ne : b.dst ≠ a.dst := fun eq => absent (List.mem_map.mpr ⟨a, hm, eq.symm⟩)
-      simpa [pendingEffect, pendingPhase, lookup, ne] using ih nd hm
+theorem ScratchSafe.saved_ne_temporary (safe : ScratchSafe interferes scratch)
+    (refl : ∀ loc, interferes loc loc) (t u : T.AllocationType) :
+    scratch.saved t ≠ scratch.temporary u := by
+  intro eq
+  apply safe.savedTemporary t u
+  rw [eq]
+  exact refl _
 
 namespace Resolver
 
-variable {a : PendingAssignment cls} {rest : List (PendingAssignment cls)}
-
-private theorem lookup_singleton (dst src loc : AnyLocation cls) :
-    lookup [⟨dst, src⟩] loc = if loc = dst then src else loc := by
-  by_cases eq : dst = loc
+private theorem lookup_singleton (x : TraceAssignment T) (loc : AnyStorage T) :
+    lookup ⟨[x], by simp⟩ loc = if loc = x.dst then x.src else loc := by
+  by_cases eq : x.dst = loc
   · subst loc; simp [lookup]
   · simp [lookup, eq, Ne.symm eq]
 
-/-- Even a stack-to-stack pair behaves as one assignment for any query
-    other than the local temporary. -/
-theorem emit_origin (a : PendingAssignment cls) (loc : AnyLocation cls)
-    (safe : loc ≠ .reg (.inr .temporary)) :
-    origin (a.emit.map copyPhase) loc = if loc = a.dst.embed then a.src else loc := by
-  rcases a with ⟨dst, src, ready⟩
-  cases dst <;> cases src <;>
-    simp [PendingAssignment.emit, ProgramLocation.embed, origin, copyPhase, lookup_singleton,
-      safe] <;> try rfl
-  rename_i dstSlot srcSlot
-  by_cases hit : loc = .stack dstSlot <;> simp [hit]
+/-- Even a load/store pair behaves as one assignment away from its temporary. -/
+theorem emit_origin (scratch : Scratch T) (a : PendingAssignment T) (loc : AnyStorage T)
+    (away : loc ≠ .scratch (scratch.temporary a.ty)) :
+    origin (ofCopies scratch a.emit) loc =
+      if loc = .program a.dst.storage then a.src.storage scratch else loc := by
+  rcases a with ⟨ty, dst, src, ready⟩
+  cases src with
+  | saved =>
+    cases dst <;> simp [PendingAssignment.emit, origin, ofCopies, ofCopy, lookup_singleton,
+      ProgramLocation.storage, PendingSource.storage, RegisterAccess.storage] <;> try rfl
+  | program src =>
+    cases dst <;> cases src <;> simp [PendingAssignment.emit, origin, ofCopies, ofCopy, lookup_singleton,
+      ProgramLocation.storage, PendingSource.storage, RegisterAccess.storage] <;> try rfl
+    split <;> simp_all
 
-theorem save_origin (dst : ProgramLocation cls) (loc : AnyLocation cls) :
-    lookup (copyPhase (saveDestination dst)) loc =
-      if loc = .reg (.inr .saved) then dst.embed else loc := by
-  cases dst <;> simp [saveDestination, copyPhase, lookup_singleton, ProgramLocation.embed]
+theorem save_origin (scratch : Scratch T) (src : CycleSource T) (loc : AnyStorage T) :
+    lookup (ofCopy scratch src.save) loc =
+      if loc = .scratch (scratch.saved src.1) then .program src.2.storage else loc := by
+  obtain ⟨ty, access⟩ := src
+  cases access <;> simp [CycleSource.save, ofCopy, lookup_singleton, RegisterAccess.storage,
+    ProgramLocation.storage] <;> rfl
 
-def emitted (a : PendingAssignment cls) :=
-  if a.ready then a.emit else saveDestination a.dst :: a.emit
+private theorem cycle_origin (scratch : Scratch T) (a : PendingAssignment T)
+    (src : CycleSource T) (rest : List (PendingAssignment T)) (loc : AnyStorage T)
+    (away : loc ≠ .scratch (scratch.temporary a.ty)) :
+    origin (ofCopies scratch (breakCycle a rest src).copies) loc =
+      lookup (ofCopy scratch src.save)
+        (if loc = .program a.dst.storage then a.src.storage scratch else loc) := by
+  change lookup _ (origin (ofCopies scratch a.emit) loc) = _
+  rw [emit_origin scratch _ _ away]
 
-theorem emitted_origin (a : PendingAssignment cls) (loc : AnyLocation cls)
-    (safe : loc ≠ .reg (.inr .temporary)) :
-    origin ((emitted a).map copyPhase) loc =
-      let beforeSave := if loc = a.dst.embed then a.src else loc
-      if a.ready then beforeSave
-      else if beforeSave = .reg (.inr .saved) then a.dst.embed else beforeSave := by
-  cases h : a.ready with
-  | true => simpa [emitted, h] using emit_origin a loc safe
-  | false =>
-    simp only [emitted, h, Bool.false_eq_true, ↓reduceIte, List.map_cons]
-    change lookup (copyPhase (saveDestination a.dst)) (origin (a.emit.map copyPhase) loc) = _
-    rw [save_origin, emit_origin a loc safe]
+/-- On program storage the step writes exactly the selected assignment. -/
+theorem step_program_origin (h : ps ≠ []) (valid : ValidPending scratch ps)
+    (d : T.ProgramStorage) :
+    let a := ps.get (select ps h)
+    origin (ofCopies scratch (step ps h).copies) (.program d) =
+      if d = a.dst.storage then a.src.storage scratch else .program d := by
+  dsimp only
+  rcases valid.step_cases h with ⟨_, ready⟩ | ⟨stuck, src, _, cycle⟩
+  · rw [ready]
+    have eq := emit_origin scratch (ps.get (select ps h)) (.program d) (by simp)
+    simp only [AnyStorage.program.injEq] at eq
+    exact eq
+  · have free := valid.saved_free stuck _ (List.get_mem ps (select ps h)) (scratch.saved src.1)
+    rw [cycle, cycle_origin scratch _ _ _ _ (by simp), save_origin]
+    simp only [AnyStorage.program.injEq]
+    split <;> simp_all
 
--- The chosen write has disappeared from the residual phase. Tracing it
--- through this step must therefore give its original source.
-theorem selected_origin (free : a.ready = false → a.src ≠ .reg (.inr .saved)) :
-    origin ((emitted a).map copyPhase) a.dst.embed = a.src := by
-  rw [emitted_origin a _ (embed_ne_scratch _ _)]
-  cases h : a.ready with
-  | true => simp
-  | false => simp [free h]
+private theorem away_temporary (safe : ScratchSafe interferes scratch)
+    (refl : ∀ loc, interferes loc loc) (b : PendingAssignment T) (ty : T.AllocationType) :
+    b.src.storage scratch ≠ .scratch (scratch.temporary ty) := by
+  cases b.src <;> simp [PendingSource.storage, safe.saved_ne_temporary refl]
 
-/-- Trace a surviving source through the copies that justified its redirection. -/
-theorem survivor_origin (v : ValidPending (a :: rest))
-    (blocked : a.ready = false → ∀ b ∈ a :: rest, b.ready = false)
-    {b : PendingAssignment cls} (hb : b ∈ rest) :
-    origin ((emitted a).map copyPhase) (redirected a b.src) = b.src := by
-  have mem := List.mem_cons_of_mem a hb
-  rw [emitted_origin a _ (redirected_noTemporary a (v.noTemporary b mem))]
-  cases h : a.ready with
-  | true =>
-    have absent := (v.readiness a (by simp)).mp h b mem
-    rcases redirected_ready h b.src with eq | ⟨src, eq⟩
-    · simp [eq, absent]
-    · rw [eq]; simp [src]
-  | false =>
-    have free := v.saved_free (blocked h) b mem
-    rw [redirected_blocked h]
-    by_cases eq : b.src = a.dst.embed
-    · simp [eq, (embed_ne_scratch a.dst .saved).symm]
-    · simp [eq, free]
+private theorem ready_origin (safe : ScratchSafe interferes scratch)
+    (refl : ∀ loc, interferes loc loc) (valid : ValidPending scratch (a :: rest))
+    (ready : a.ready = true) (hb : b ∈ rest) :
+    origin (ofCopies scratch a.emit) ((redirected a.readySubstitution b).src.storage scratch) =
+      b.src.storage scratch := by
+  have absent := (valid.readiness a List.mem_cons_self).mp ready b (List.mem_cons_of_mem a hb)
+  rw [emit_origin scratch _ _ (away_temporary safe refl _ _)]
+  cases sub : a.readySubstitution with
+  | none => exact ite_eq_right absent
+  | some r =>
+    have fits := a.readySubstitution_fits scratch r sub
+    cases r with
+    | save old =>
+      unfold PendingAssignment.readySubstitution at sub
+      split at sub <;> cases sub
+    | reuseLoad slot dst =>
+      simp only [Substitution.Fits] at fits
+      rw [redirected, PendingAssignment.redirect_src]
+      split
+      next hit =>
+        have eq : (Substitution.reuseLoad slot dst).replacement.storage scratch =
+            .program a.dst.storage := congrArg AnyStorage.program fits.2
+        rw [eq, ite_eq_left rfl]
+        exact fits.1.symm.trans hit.2.symm
+      · simp
 
-theorem remaining_written (v : ValidPending (a :: rest)) {b : PendingAssignment cls}
-    (hb : b ∈ rest) :
-    pendingEffect (remaining a rest) b.dst = redirected a b.src := by
-  have nd := (remaining_valid v).unique
-  rw [remaining_eq] at nd ⊢
-  exact pendingEffect_written nd (List.mem_map_of_mem hb)
+private theorem saved_origin (safe : ScratchSafe interferes scratch)
+    (refl : ∀ loc, interferes loc loc) (valid : ValidPending scratch (a :: rest))
+    (stuck : ∀ c ∈ a :: rest, c.ready = false) {src : CycleSource T}
+    (found : findReader rest a.dst.storage = some src) (hb : b ∈ rest) :
+    origin (ofCopies scratch (breakCycle a rest src).copies)
+      ((b.redirect src.substitution).src.storage scratch) = b.src.storage scratch := by
+  have free := valid.saved_free stuck b (List.mem_cons_of_mem _ hb) (scratch.saved src.1)
+  have eq := (findReader_spec (scratch := scratch) found).1
+  rw [cycle_origin scratch _ _ _ _ (away_temporary safe refl _ _),
+    valid.redirect_save found hb, save_origin, eq]
+  by_cases hit : b.src.storage scratch = .program a.dst.storage
+  · simp [hit]
+  · simp [hit, free]
 
-theorem one_step
-    (perm : ps.Perm (a :: rest)) (valid : ValidPending ps)
-    (blocked : a.ready = false → ∀ b ∈ a :: rest, b.ready = false)
-    (dst : ProgramLocation cls) :
-    pendingEffect ps dst =
-      origin ((emitted a).map copyPhase) (pendingEffect (remaining a rest) dst) := by
+private theorem surviving_reads {ty : T.AllocationType} (copies : Copies T)
+    (sub : Option (Substitution T ty)) (a : PendingAssignment T)
+    (agree : ∀ b ∈ rest, origin (ofCopies scratch copies)
+      ((redirected sub b).src.storage scratch) = b.src.storage scratch) :
+    (remaining a rest sub).map (fun c =>
+      (c.ty, c.dst.storage, origin (ofCopies scratch copies) (c.src.storage scratch))) =
+    rest.map (fun b => (b.ty, b.dst.storage, b.src.storage scratch)) := by
+  rw [remaining_eq scratch, List.map_map]
+  apply List.map_congr_left
+  intro b hb
+  simp only [Function.comp_apply, redirected_type, redirected_dst, agree b hb]
+
+/-- Trace remaining reads back through the step. Their types, destinations
+    and incoming origins match the survivors in their original order. -/
+theorem step_survivor_origins (safe : ScratchSafe interferes scratch)
+    (refl : ∀ loc, interferes loc loc) (h : ps ≠ []) (valid : ValidPending scratch ps) :
+    let r := step ps h
+    r.remaining.map (fun c =>
+      (c.ty, c.dst.storage, origin (ofCopies scratch r.copies) (c.src.storage scratch))) =
+    (ps.eraseIdx (select ps h).val).map (fun b => (b.ty, b.dst.storage, b.src.storage scratch)) := by
+  have perm := selected_perm ps (select ps h)
   have v := valid.perm perm
-  have head : a ∈ a :: rest := by simp
-  by_cases chosen : dst = a.dst
-  · subst dst
-    have gone : a.dst ∉ (remaining a rest).map PendingAssignment.dst := by
-      rw [remaining_dsts]
-      exact (List.nodup_cons.mp v.unique).1
-    rw [pendingEffect_written valid.unique (perm.mem_iff.mpr head), pendingEffect_absent gone]
-    exact (selected_origin fun h => v.saved_free (blocked h) a head).symm
-  by_cases survives : dst ∈ rest.map PendingAssignment.dst
-  · obtain ⟨b, hb, rfl⟩ := List.mem_map.mp survives
-    have mem := perm.mem_iff.mpr (List.mem_cons_of_mem a hb)
-    rw [pendingEffect_written valid.unique mem, remaining_written v hb]
-    exact (survivor_origin v blocked hb).symm
-  · have unwritten : dst ∉ ps.map PendingAssignment.dst := by
-      rw [(perm.map _).mem_iff, List.map_cons, List.mem_cons]
-      exact fun h => h.elim chosen survives
-    have absent : dst ∉ (remaining a rest).map PendingAssignment.dst := by
-      rw [remaining_dsts]; exact survives
-    rw [pendingEffect_absent unwritten, pendingEffect_absent absent,
-        emitted_origin a _ (embed_ne_scratch _ _)]
-    simp [chosen]
+  dsimp only
+  rcases valid.step_cases h with ⟨ready, eq⟩ | ⟨stuck, src, found, eq⟩
+  · rw [eq]
+    exact surviving_reads _ _ _ (fun _ hb => ready_origin safe refl v ready hb)
+  · rw [eq]
+    have blocked := fun b hb => stuck b (perm.mem_iff.mpr hb)
+    exact surviving_reads _ (some src.substitution) _
+      (fun _ hb => saved_origin safe refl v blocked found hb)
 
 end Resolver
-
-/-- The step's sequential copies followed by the residual parallel phase
-    have the same program origins as the initial parallel phase. -/
-theorem step_correct (h : ps ≠ []) (valid : ValidPending ps) (dst : ProgramLocation cls) :
-    let r := step ps h
-    pendingEffect ps dst =
-      origin (r.copies.map copyPhase ++ [pendingPhase r.remaining]) dst.embed := by
-  simp only [origin, List.foldr_append, List.foldr_cons, List.foldr_nil]
-  apply Resolver.one_step (selected_perm ps (select ps h)) valid _ dst
-  intro blocked b hb
-  exact select_blocked h blocked b ((selected_perm ps (select ps h)).mem_iff.mpr hb)
-
 end CloverJIT

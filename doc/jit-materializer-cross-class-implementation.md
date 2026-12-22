@@ -158,11 +158,15 @@ and [proof obligations](jit-register-allocation-materialization.md#proof-of-tran
   Verified [ResolverStep](../proofs/jit/CloverJIT/ResolverStep.lean),
   [ResolverInvariants](../proofs/jit/CloverJIT/ResolverInvariants.lean)
   and [ResolverStepExamples](../proofs/jit/CloverJIT/ResolverStepExamples.lean).
-  The cycle examples now use `step`. Copy semantics, step refinement and
-  recursive resolution await migration.
-- [ ] **3.6b Copy semantics and surviving reads.** Prove the selected
+  The cycle examples now use `step`.
+- [x] **3.6b Copy semantics and surviving reads.** Prove the selected
   assignment receives its value and each surviving reader retains its
   origin. Cover load reuse, fan-out, cycle saves and stack temporaries.
+  Verified [ResolverProofs](../proofs/jit/CloverJIT/ResolverProofs.lean)
+  and all migrated modules. `step_program_origin` covers the selected
+  write and untouched program storage. `step_survivor_origins` preserves
+  the ordered list of surviving types, destinations and incoming origins.
+  Step refinement and recursive resolution await migration.
 - [ ] **3.6c Step refinement.** Prove read legality for every admissible
   typing. Combine it with effect equality to prove `step_refines` and
   full preservation of `ValidPending`.
