@@ -363,13 +363,14 @@ and the v2 format unchanged.
   [Tests](../tests/test_jit_allocation_type.cpp) cover aliases, overlap,
   offset limits and invalid scratch bindings without transfer operands.
   All 11 focused tests and `ninja -C build-debug all check` passed.
-- [ ] **5.2 Composition.** Implement typed backward lookup and stable global
-  destination selection alongside [per-class composition](../src/jit/transfer_composition.cpp).
-  Scan forward by storage key. Append on first sight and replace the
-  entry in place on later writes. Trace sources through the original
-  phases before dropping identities. Test a destination rewritten through
-  another slot index and allocation type after a second destination.
-  Its first position and last writer's metadata must both survive.
+- [x] **5.2 Composition.** The [mixed composer](../src/jit/materializer_composition.cpp)
+  runs alongside [per-class composition](../src/jit/transfer_composition.cpp).
+  A forward scan by storage key keeps each destination's first position
+  and last writer's type and access. Typed backward lookup traces sources
+  through the original phases before dropping identities.
+  [Tests](../tests/test_jit_materializer_composition.cpp) compare exact
+  metadata and independently execute each phase from a snapshot.
+  All 20 focused tests and `ninja -C build-debug all check` passed.
 - [ ] **5.3 Resolution.** Port the unified pending list, priorities,
   substitutions and scratch policy alongside [the existing resolver](../src/jit/transfer_resolver.cpp).
   Check the exact [directed copy sequences](jit-register-allocation-materialization.md#differential-cases)

@@ -275,6 +275,8 @@ add_library(libclovervm_objects OBJECT
     jit/side_exit_lowering.h
     jit/standard_code_memory.cpp
     jit/standard_code_memory.h
+    jit/materializer_composition.cpp
+    jit/materializer_composition.h
     jit/transfer_composition.cpp
     jit/transfer_composition.h
     jit/transfer_resolver.cpp
