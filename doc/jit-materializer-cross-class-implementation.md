@@ -335,7 +335,7 @@ and the v2 format unchanged.
   cycle-specific proofs in `Cycle`. All three declarations moved unchanged.
   The full Lean build, audit and runner tests passed. The executable verifier
   still imports neither composition nor resolution, even transitively.
-- [ ] **4.8e Proof documentation.** Rewrite the [Lean guide](../proofs/jit/README.md)
+- [x] **4.8e Proof documentation.** Rewrite the [Lean guide](../proofs/jit/README.md)
   around the current modules, hypotheses and verifier entry points.
   Align the [design](jit-register-allocation-materialization.md#optimality-of-joint-lowering)
   with the direct `NormalizedTransfer.optimal` proof and document scratch

@@ -277,8 +277,18 @@ several saves live at once.
 The resolver emits symbolic roles and compares program storage for
 dependencies. Only the allocator and its verifier compute interference.
 The trace projection resolves roles through `scratch`. The proof assumes
-`ScratchSafe` once for the target. Subsequent sketches leave the target
-parameters implicit.
+`ScratchSafe` and reflexive interference. The allocator must reserve
+scratch across the whole program, including values live through a
+sequence without appearing in it.
+
+The [fixture target](../proofs/jit/CloverJIT/MaterializerDifferential/Target.lean)
+keeps scratch symbolic. Its program register domain includes every
+`Fin 64` index, including the configured scratch indices. The
+[decoder](../proofs/jit/CloverJIT/MaterializerDifferential/Format.lean)
+rejects reserved registers in explicit operands. That check cannot
+establish physical `ScratchSafe` over the full fixture domain or account
+for untouched live values. Subsequent sketches leave target parameters
+implicit.
 
 ### Parallel transfers
 
@@ -1405,23 +1415,32 @@ theorem compose_optimal {s : Sequence} {t : Trace}
     Refines t (ofSchedule [(compose s).val])
 ```
 
-Write `N` for the normalized trace. By `h` and
-[`compose_refines`](#composition-correctness), `t` and `N` have the same
-effect. Both draw their demands from the schedule, so they agree on
-the type of every common demand.
+The [composition proof](../proofs/jit/CloverJIT/CompositionProofs.lean)
+uses a stronger fact. Any normalized phase that refines the same input
+as `t` also refines `t`.
 
-Every source of `N` supplies a changed destination. Hence `t` must write
-that destination too. By [`mentions_iff_origin_typed`](#which-locations-does-a-trace-touch),
-`t` requires its incoming origin, exactly the source in `N`. This proves
-[requirement inclusion](#refinement-and-minimum-requirements) and thus
-`Refines t N`. Optimality concerns incoming demands. Instruction count
-and copy order can still vary.
+```lean
+theorem NormalizedTransfer.optimal (n : NormalizedTransfer) {input t : Trace}
+    (norm : Refines input (ofSchedule [n.val])) (h : Refines input t) :
+    Refines t (ofSchedule [n.val])
+```
 
-**Exact requirements after normalization.** Composing one normalized
-phase preserves its trace. Destinations are unique and in first-write
-order, sources already name incoming values, and no identity remains.
-Apply `compose_optimal` to `[p.val]` to get the reverse refinement.
-Mutual refinement gives equal minimum typings by antisymmetry of `Extends`.
+Every assignment in `n` changes a destination. Since the effects agree,
+`t` must obtain that destination's value from the same incoming origin.
+`TraceReads.origin_typed` forces that origin to have a type in the
+minimum typing of `t`. By `Extends.origin_eq`, every legal typing of `t`
+agrees there with the minimum. One such typing comes from the common
+input and admits `n`, so the type is exactly what the assignment reads.
+This covers every read of `n`. Optimality concerns incoming demands.
+Instruction count and copy order can still vary.
+
+Apply this lemma to [`compose_refines`](#composition-correctness) to get
+`compose_optimal`.
+
+**Exact requirements after normalization.** A normalized phase refines
+itself whenever it is type-consistent. Taking the phase itself as the
+common input gives the reverse refinement directly. Mutual refinement
+then gives equal minimum typings by antisymmetry of `Extends`.
 
 ```lean
 theorem NormalizedTransfer.requirements_eq (p : NormalizedTransfer)
@@ -1611,30 +1630,28 @@ require Lean and C++ to choose the same strategy.
 
 ### When joint lowering emits no copies
 
-Every candidate accepted by the [joint verifier](#correctness-of-the-joint-verifier)
-obeys the same emptiness criterion, regardless of copy order or resolver
-strategy.
+[SequenceProofs](../proofs/jit/CloverJIT/SequenceProofs.lean) derives
+emptiness from correctness and optimality alone.
 
 ```lean
-theorem verifyJoint_empty_iff {s : Sequence} {cs : Copies}
-    (h : verifyJoint s cs = true) :
-    cs = [] ↔ ∀ p, effect (ofSchedule s) p = (.program p)
+theorem correct_optimal_empty_iff {s : Sequence} {cs : Copies}
+    (correct : Correct s cs) (optimal : Optimal s cs) :
+    cs = [] ↔ ∀ p, effect (ofSchedule s) p = .program p
 ```
 
-If the candidate is empty, `verifyJoint_correct` gives equality with the
-empty trace’s identity effect. Conversely, an identity effect leaves the
-[sparse input origin map](#checking-joint-lowering-for-optimality) empty.
-No incoming origin can pass the read check. Every move, load or store
-reads a source, so even a first copy writing only scratch is impossible.
+If the copies are empty, correctness gives the identity effect.
+Conversely, an identity effect makes the empty trace a refinement of
+the schedule. By optimality, the copies must refine that empty trace.
+They must therefore run with every cell initially untyped. Even a first
+copy writing only scratch would need a typed source.
 
-The materializer’s result follows directly from acceptance.
+Two corollaries use this result independently.
 
-```lean
-theorem lowerSequence_empty_iff {s : Sequence} (h : TypeConsistent s) :
-    lowerSequence s = [] ↔
-      ∀ p, effect (ofSchedule s) p = (.program p) :=
-  verifyJoint_empty_iff (verifyJoint_lowerSequence s h)
-```
+- `lowerSequence_empty_iff` follows from `lowerSequence_refines` and
+  `lowerSequence_optimal`.
+- `verifyJoint_empty_iff` applies to any accepted candidate via
+  [`verifyJoint_correct`](#correctness-of-the-joint-verifier), regardless
+  of copy order or resolver strategy.
 
 Acceptance must cover the whole position. [Independent lowering](#independently-lowering-subsequences)
 can retain copies for phases that cancel across a partition boundary,
@@ -2684,12 +2701,18 @@ through the replacement allocator when it starts producing those schedules.
 
 ### Verification record
 
-These results cover the original per-class implementation. The revised
-width-aware proof obligations and differential cases above remain open.
+**Width-aware Lean model (version 2).** The standalone Lean 4.35.0
+[build and runner tests](../proofs/jit/README.md#build) passed, including
+the format, runner and CLI suites. The [audit](../proofs/jit/CloverJIT/Audit.lean)
+guards 82 claims. Two use no axioms, six use only `propext`, 66 use
+`propext` and `Quot.sound`, and eight additionally use `Classical.choice`.
+The latter occurs in optimal requirements, write verification and helper
+prediction. The audit excludes the JSON adapters. Width-aware comparisons
+with C++ await the [stage 5 migration](jit-materializer-cross-class-implementation.md#stage-5--c-core-and-differential-comparison).
 
-- The clean [Lean 4.35.0 build and runner tests](../proofs/jit/README.md#build)
-  passed. The [audit](../proofs/jit/CloverJIT/Audit.lean) guards 29 claims.
-  All use `propext` and 25 also use `Quot.sound`.
+**Historical per-class implementation (version 1).** The earlier Lean
+audit guarded 29 claims. The following results cover that implementation.
+
 - The directed comparison, 26 Python harness tests and all 1,100 exact
   comparisons across [seeds 4200–4204](../proofs/jit/materializer-differential-format.md#recorded-campaign-results)
   passed. Repeating the campaigns after switching to direct CFG block

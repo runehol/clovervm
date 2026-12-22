@@ -15,6 +15,7 @@ Run from the repository root with the pinned Lean 4.35.0 toolchain.
 ```sh
 cd proofs/jit
 lake build
+lake build CloverJIT.Audit
 ```
 
 The default target checks the model, examples, proofs and axiom audit
@@ -53,132 +54,125 @@ The JSON adapters are outside the proof and axiom audit.
 
 ## Transfer model
 
-[Transfer.lean](CloverJIT/Transfer.lean) defines a parallel phase as a
-list of assignments between program locations of one register class.
-Each destination occurs at most once per phase. A later phase may write
-the same destination again.
+[Transfer](CloverJIT/Transfer.lean) gives each `Transfer` one
+`AllocationType` shared by its source and destination. A `ParallelTransfer`
+can mix types. Its destinations must have distinct program storage keys.
+All sources read the incoming state. A `Sequence` runs these phases in order.
 
-Inserted copies can also use the reserved scratch registers. A move
-takes two registers of the same class. Loads and stores connect one
-register to one abstract stack slot.
+For example, one phase can read an eight-byte stack slot as SIMD and
+replace its contents with a GPR value.
 
-[TransferExamples.lean](CloverJIT/TransferExamples.lean) constructs legal
-phases and copies, proves that two writes to one destination cannot form
-a phase, and checks the expected Lean diagnostics for ill-typed operands.
+```text
+{ d0 ← slot, slot ← x1 }
+```
 
-## Transfer effects
+The load must precede the store. A later phase can read the slot as a
+64-bit GPR value. Reading it as SIMD again would require another write.
+The same rule applies to registers. Writing `w1` and then reading `x1`
+requires a width conversion outside the transfer sequence.
 
-[TransferEffect.lean](CloverJIT/TransferEffect.lean) traces a program
-destination back to its origin using one lookup per phase in reverse
-execution order. Each inserted copy forms a singleton phase. The result
-can name a scratch register if its initial contents reach a program
-destination.
+### Target and allocator obligations
 
-[TransferEffectExamples.lean](CloverJIT/TransferEffectExamples.lean)
-compares simultaneous and sequential reads, checks a swap with and
-without its save, and follows a stack copy through SIMD scratch.
+The generic `Target` supplies typed accesses and their storage projections.
+The [AArch64 types](CloverJIT/AArch64.lean) and
+[fixture target](CloverJIT/MaterializerDifferential/Target.lean) illustrate
+the distinction. Register storage uses class and index. Stack storage uses
+byte offset and extent. Two slot indices can identify the same storage.
 
-## Composition
+- `ValidSequence` requires a legal incoming typing and compatible storage.
+  Interfering program locations mentioned anywhere in the sequence must
+  have equal storage keys. Stack extents must be identical or disjoint.
+  `ValidSchedule` checks this at each complete block position.
+- The CFG soundness proof assumes reflexive interference and `ScratchSafe`.
+  Saved and temporary registers must be separate across all types and
+  disjoint from all program storage. Within each role, interfering accesses
+  must share a storage key.
 
-[Composition.lean](CloverJIT/Composition.lean) collects destinations in
-first-appearance order and traces each through the full sequence.
-`compose` returns one parallel transfer with proofs of unique destinations
-and no identity writes.
+The allocator must reserve scratch registers even for live values absent
+from the transfers. The JSON decoder rejects explicit uses of reserved
+registers. Its symbolic program register domain still contains every
+`Fin 64` index, so decoding cannot establish physical separation for that
+whole domain.
 
-[CompositionExamples.lean](CloverJIT/CompositionExamples.lean) checks
-ordered assignments and effects for cancellation, reinsertion, fan-out
-and a spill followed by a fixed operand copy.
+## Semantics and refinement
 
-[CompositionProofs.lean](CloverJIT/CompositionProofs.lean) proves
-`compose_correct` for every sequence and destination. Cancelled
-writes and absent destinations share the identity case. The separate
-`compose_locations` theorem shows that both endpoints of each retained
-assignment occur in the input. [Audit.lean](CloverJIT/Audit.lean) checks
-the transitive axiom dependencies of these claims in the default build.
+[TransferEffect](CloverJIT/TransferEffect.lean) projects the schedule
+(`ofSchedule`) and emitted copies (`ofCopies`) into a common `Trace`.
+Each copy becomes a singleton phase. `execute_eq_origin` connects forward
+execution to looking up a final cell's incoming origin backwards.
 
-## Resolution
+[Inference](CloverJIT/Inference.lean) tracks types forward, collecting the
+incoming requirements of reads before writes. The
+[proofs](CloverJIT/InferenceProofs.lean) show that inference accepts
+exactly the type-consistent traces and returns the least sufficient typing
+(`inferTypes_correct`, `inferTypes_minimum`).
 
-[Resolver.lean](CloverJIT/Resolver.lean) defines `lowerSequence` as
-composition followed by resolution. Each step selects a bounded index,
-emits copies, removes one assignment and updates the surviving sources
-and readiness flags. The proof of `step_length` justifies recursion on
-the pending list length, including steps that break cycles.
+[Refines](CloverJIT/Refinement.lean) requires equal final program origins,
+a type-consistent input and legal output reads for every legal input
+typing. Scratch destinations are unobserved, but a scratch origin reaching
+a program destination remains visible. `Refines.values` and `Refines.types`
+give final value and type agreement. `Refines.locations` limits output
+program storage to locations mentioned by the input.
 
-[ResolverExamples.lean](CloverJIT/ResolverExamples.lean) checks exact
-copy order, compares origins at every input endpoint and recomputes
-readiness throughout each example. These checks cover both register
-classes and include the intermediate swap state where the remaining
-assignment reads `saved`.
+## From phases to copies
 
-### One resolver step
+1. [Composition](CloverJIT/Composition.lean) collects destinations in
+   first-write order, takes each last writer's type and traces its source
+   backwards through earlier phases. It drops identities. The
+   [composition proofs](CloverJIT/CompositionProofs.lean) connect typed
+   lookup to storage origins and prove `compose_refines` and `compose_optimal`.
+2. [Pending](CloverJIT/Pending.lean) tracks whether each destination still
+   has readers. [ResolverStep](CloverJIT/ResolverStep.lean) emits a ready
+   assignment or breaks a cycle. [Cycle](CloverJIT/Cycle.lean) finds the
+   reader that supplies the type of the old value to save. A stack-to-stack
+   copy can still use the temporary while the save is live.
+   [Substitution](CloverJIT/Substitution.lean) redirects reads to a save
+   or reuses a load into a program register.
+3. [Resolver](CloverJIT/Resolver.lean) removes one pending assignment per
+   step. The [invariants](CloverJIT/ResolverInvariants.lean) and
+   [resolver proofs](CloverJIT/ResolverProofs.lean) establish that each
+   emitted prefix followed by the remaining parallel work refines the
+   previous work. `resolve_writes` gives a permutation of the normalized
+   program destinations.
 
-[ResolverInvariants.lean](CloverJIT/ResolverInvariants.lean) proves that
-initialization establishes `ValidPending` and every step preserves it.
-When selection finds no ready assignment, the pending sources form a
-permutation of the destinations. This leaves `saved` free to break a cycle.
+[SequenceProofs](CloverJIT/SequenceProofs.lean) combines these results.
+`lowerSequence_refines` proves correctness. `lowerSequence_optimal` means
+the result requires no more incoming values than any other refinement.
+`lowerSequence_writes` counts one program write per changed destination
+and zero elsewhere. Scratch operations can add instructions.
+`correct_optimal_empty_iff` derives emptiness from correctness and
+optimality alone. Independently lowering phase groups is sound
+(`lowerParts_refines`), though joint lowering can remove work across groups.
 
-[ResolverProofs.lean](CloverJIT/ResolverProofs.lean) proves `step_correct`.
-For every program destination, tracing through the remaining parallel
-phase and then the emitted copies recovers the original pending source
-or the untouched location.
+## Independent verification
 
-## Whole-sequence correctness
+The executable verifiers share [sparse symbolic execution](CloverJIT/SparseOrigins.lean).
+Neither imports composition or resolution. The proofs relate the sparse
+entries to functional origins. Missing entries denote unchanged storage.
 
-[SequenceProofs.lean](CloverJIT/SequenceProofs.lean) proves two properties
-for every uninterrupted transfer sequence in either register class.
+| Entry point | Acceptance criterion |
+| --- | --- |
+| [`verifyRefinement input output`](CloverJIT/Verification.lean) | `verifyRefinement_correct` characterizes `Refines` for arbitrary traces. Check the output under the input's minimum typing and compare program origins. |
+| [`verifyJoint scratch s cs`](CloverJIT/JointVerification.lean) | [`verifyJoint_correct`](CloverJIT/JointVerificationProofs.lean) characterizes `Correct ∧ Optimal ∧ MinimalWrites`. Restrict reads to incoming origins needed by changed destinations, compare program origins and count program writes before cancellation. |
 
-- `lowerSequence_correct` proves that every program destination has the
-  same origin after the sequential copies as after the scheduled phases.
-  The proof follows the resolver's recursion and then applies composition
-  correctness.
-- `lowerSequence_locations` proves that every program register or stack slot
-  read or written by the copies occurs in the input sequence. Only scratch
-  registers are exempt.
+## Blocks and CFG assembly
 
-[SequenceExamples.lean](CloverJIT/SequenceExamples.lean) shows why both
-properties matter. Loading an unrelated stack slot into scratch preserves
-the empty schedule's effect while violating the location requirement.
+[Block](CloverJIT/Block.lean) joins entry transfers to the first instruction
+or terminator and prepends exit transfers to each outgoing arm.
+`materialize` applies `Block.map lowerSequence` to that schedule.
+[BlockProofs](CloverJIT/BlockProofs.lean) checks coverage against the
+independent `phasesAt` traversal. `materialize_sound` establishes
+`Block.Refines` with the original instruction IDs and targets intact.
 
-## Block lowering
+[Assembly](CloverJIT/Assembly.lean) maps over CFG lookup. Each nonempty
+arm gets a helper identified by source block and arm. Empty arms go
+directly to their targets. In [AssemblyProofs](CloverJIT/AssemblyProofs.lean),
+`transformCFG_sound` relates input phases to copies recovered through
+the emitted CFG at each position. `Option.Rel` requires matching absence
+as well as refinement at present positions. `transformCFG_targets`
+separately assumes that all input targets resolve.
 
-[Block.lean](CloverJIT/Block.lean) schedules the transfers attached to an
-allocated block, then maps sequence lowering over each position. An edge
-position identifies a terminator arm, so two arms can share a target and
-still carry different transfers.
-
-[BlockProofs.lean](CloverJIT/BlockProofs.lean) checks exact phase coverage
-against the original attachments independently of effect equality.
-`materialize_sound` establishes equal block descriptions and confines each
-copy's program locations to the same position and register class. The
-structural theorems preserve body instruction order, the terminator kind
-and ID, and all targets.
-
-[BlockExamples.lean](CloverJIT/BlockExamples.lean) includes a lone terminal,
-a branch with equal targets, both classes on an unconditional edge and a
-misplaced load from a slot used elsewhere in the block.
-
-## Assembly and CFG lookup
-
-[Assembly.lean](CloverJIT/Assembly.lean) maps each allocated block to an
-original with lowered arms. A nonempty arm owns one helper identified by
-the source block and arm. `followArm` reads the projected terminator and
-looks up the helper it names, recovering the copies and final target.
-
-[AssemblyProofs.lean](CloverJIT/AssemblyProofs.lean) connects those lookups
-to the input CFG.
-
-- `helper_correspondence` pairs each helper with exactly one referring arm.
-- `followArm_correct` recovers the exact materialized edge, including both
-  classes of copies. `followArm_target` recovers the allocated target.
-- `transformCFG_sound` proves effect equality and location preservation
-  against the input phases at each position of each present source block.
-- `transformCFG_targets` proves that if every input target exists, every
-  emitted branch resolves, including the final branch of each helper.
-
-[AssemblyExamples.lean](CloverJIT/AssemblyExamples.lean) exercises a
-self-edge with SIMD copies, equal targets with distinct helpers and a
-common exit swap cancelled on only one arm.
-
-The proofs start at the allocated CFG and end at the projected Lean CFG.
-Allocator correctness, physical register and frame mappings, C++ algorithm
-correspondence and machine code emission remain outside these theorems.
+The [audit](CloverJIT/Audit.lean) guards the exact axiom dependencies of
+the public claims. The model takes the allocation schedule as given and
+leaves instruction semantics, physical register reservation and native
+emission to the surrounding compiler.
