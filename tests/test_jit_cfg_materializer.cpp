@@ -289,7 +289,7 @@ namespace cl::jit
         schedule.edges[yes] = {taken};
         schedule.edges[no] = {other};
         schedule.edges[back] = {repeat};
-        auto [graph, overlay] = materialize_cfg<lower_per_class>(
+        auto [graph, overlay] = materialize_cfg<materializer::lower_transfers>(
             session, *original, schedule, scratch);
         const std::vector<const Block *> sources{entry, loop};
         EXPECT_EQ(sources, schedule.entry_queries);
@@ -348,8 +348,8 @@ namespace cl::jit
         Schedule cancelled;
         cancelled.exits[loop] = {swap};
         cancelled.edges[back] = {swap};
-        auto direct = materialize_cfg<lower_per_class>(session, *original,
-                                                       cancelled, scratch);
+        auto direct = materialize_cfg<materializer::lower_transfers>(
+            session, *original, cancelled, scratch);
         ASSERT_EQ(2u, direct.graph->blocks().size());
         auto *new_loop = direct.graph->blocks()[1];
         EXPECT_NE(loop, new_loop);
@@ -365,8 +365,8 @@ namespace cl::jit
         // cancels it. The other arm still has to execute the swap.
         cancelled.exits[entry] = {swap};
         cancelled.edges[yes] = {swap};
-        auto partial = materialize_cfg<lower_per_class>(session, *original,
-                                                        cancelled, scratch);
+        auto partial = materialize_cfg<materializer::lower_transfers>(
+            session, *original, cancelled, scratch);
         const auto &routed = partial.graph->blocks();
         ASSERT_EQ(3u, routed.size());
         auto split =

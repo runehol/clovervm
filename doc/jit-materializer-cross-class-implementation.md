@@ -2,8 +2,8 @@
 
 [Design](jit-register-allocation-materialization.md) · [Design PR #323](https://github.com/runehol/clovervm/pull/323)
 
-**Status** — Production uses the mixed resolver. Integration regressions in
-6.4 are next. Live-through interference moves to the allocator proof.
+**Status** — Production integration checks passed. Retire the per-class
+resolver in 6.5. Live-through interference moves to the allocator proof.
 Each checkbox is a separately reviewable slice. Mark it complete after its
 checks pass. Revisit the next slice against the actual proofs and interfaces
 as they land.
@@ -501,14 +501,15 @@ eight-byte accesses and cannot observe unrelated live-through values.
   are unchanged. All 211 focused C++ tests (including 76 AArch64 execution
   tests), 32 Python tests, the CLI check and `ninja -C build-debug all check`
   passed. All 100 comparisons at seed 4200 matched with unchanged coverage.
-- [ ] **6.4 Integration regressions.** Run [production adapter cases](jit-register-allocation-materialization.md#integration-tests-for-production-adapters)
-  including branch fusion, side-exit recovery, spills, fallthrough and
-  unencodable stack accesses. Exercise explicit mixed schedules even
-  when the current allocator cannot generate them. Migrate the
+- [x] **6.4 Integration regressions.** The [production adapter cases](jit-register-allocation-materialization.md#integration-tests-for-production-adapters)
+  passed, including branch fusion, side-exit recovery, spills, fallthrough
+  and unencodable stack accesses. Explicit schedules cover mixed-slot
+  reuse that the current allocator avoids.
   [`RoutesEqualTargetsAndBackedgeInSourceArmOrder`](../tests/test_jit_cfg_materializer.cpp)
-  to the mixed schedule before retiring the legacy path. Preserve distinct
-  argument order on the two arms, which the single-parameter fixtures
-  cannot distinguish.
+  now uses the mixed resolver for helper routing, backedge cancellation
+  and cancellation on one arm. It preserves distinct argument order on
+  the two arms. All 271 focused C++ tests, the CLI check and
+  `ninja -C build-debug all check` passed.
 - [ ] **6.5 Retire the old C++ path.** Remove obsolete per-class C++
   lowering and temporary test plumbing once all consumers use the new path.
   Repeat the Lean audit, runner tests, exact comparisons, seeded campaign
