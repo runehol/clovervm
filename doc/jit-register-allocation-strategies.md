@@ -56,8 +56,18 @@ assignment valid. [Termination](#termination-independent-of-cost) rules
 out infinite runs. [Progress](#progress-for-any-unassigned-slice) rules
 out blocked slices on feasible inputs.
 
-A separate [publication theorem](#publishing-the-result) must connect
-the assigned locations and parallel transfers to MachineSSA value flow.
+**Allocation correctness is relative to the scanned allocation problem.**
+Instructions remain opaque. For a complete valid assignment, the
+[publication theorem](#publishing-the-result) must show that occurrence
+locations and parallel transfers preserve the value flow specified by
+the scan, including recovery uses and edge arguments.
+
+The scanner must separately connect that specification to MachineSSA.
+The backend has two independent obligations. [Feasibility](#backend-feasibility-contract)
+ensures allocation can succeed. [Fidelity](#backend-fidelity-contract)
+ensures emitted instructions respect the declared effects for every
+legal assignment.
+
 The existing [Lean block theorem](../proofs/jit/CloverJIT/BlockProofs.lean)
 takes a supplied schedule and proves that lowering preserves its effect.
 
@@ -223,8 +233,8 @@ structure Feasible (p : Problem) : Prop where
   storage      : FreshSpillStorageAvailable p
 ```
 
-Each backend has two obligations for every supported instruction form
-and calling convention.
+For each supported instruction form and calling convention, check two
+properties to establish feasibility.
 
 1. **Constraint compatibility.** The backend must never generate mutually
    incompatible constraints. Check fixed locations, physical aliases,
@@ -334,6 +344,25 @@ location across the call. Only a mandatory full-instruction register
 requirement contributes to `f`. Publication must still deliver the
 preserved value to every later use, including recovery.
 
+## Backend fidelity contract
+
+For every legal assignment, the backend must show that the emitted
+instruction sequence implements the declared effects. This includes
+any [move for a destructive input](#emitting-a-destructive-instruction).
+
+- Read the assigned inputs according to their Early and Late timings.
+- On normal continuation, produce the specified results in the assigned
+  locations. On a side exit, keep each recovery input readable until
+  its declared use.
+- Restrict writes to allocator-visible storage to the declared results,
+  temporaries and clobbers at their permitted times.
+
+For example, omitting a scratch register from the clobber set can leave
+the capacity bounds satisfied while allowing the instruction to destroy
+a live value. The allocator assumes fidelity when relating its abstract
+execution to target code. Its progress proof uses feasibility alone
+on well-formed inputs.
+
 ## A valid partial assignment
 
 Packing fixes the order of each bundle's occurrences. Definitions
@@ -371,9 +400,25 @@ boundary. It becomes active when a cut connects slices there.
 - `incoming = P` identifies a **destination slice** that receives the value at `P`.
 - `outgoing = P` identifies the **source slice** that supplies the value at `P`.
 
-Neither endpoint occupies an occurrence index.
-An [empty slice](#empty-slices) can receive a value at one point and
-supply it at another without containing any occurrences.
+### Slice grammar
+
+Read the incoming field, the selected occurrences and the outgoing field
+in that order. The following grammar describes the complete structural
+invariant of one slice.
+
+```text
+Slice = Incoming Outgoing
+      | (Incoming Use+ | Def Use*) (Def Use*)* Outgoing?
+```
+
+`Incoming` and `Outgoing` denote present endpoints. Only `Def` and `Use`
+occupy occurrence indices. The first alternative is an [empty slice](#empty-slices)
+carrying a value between two split points. The second requires at least
+one occurrence. Each group starts with the origin of one interval, and
+only the final group can supply an outgoing transfer.
+
+The grammar describes slice structure. The [state invariants](#state-invariants)
+also constrain timing and how endpoints connect across slices.
 
 ### Physical coverage
 
@@ -399,11 +444,15 @@ retaining that use still covers it even when its outgoing point is `E`.
 1. Each bundle's slices partition its occurrence list in order. The
    first index is zero, adjacent indices meet and the final index is
    the list length. Each slice satisfies `beginIdx ≤ endIdx`.
-2. A nonempty slice begins with a use exactly when it has an incoming
-   point. An empty slice requires both points, strictly ordered in the
-   same block. Each point respects the timing of the value it carries.
-3. Each definition and its uses are in program order within a block.
-   A temporary has no uses. The physical intervals in one slice have
+2. Each slice satisfies the [slice grammar](#slice-grammar). Each endpoint
+   respects the timing of the value it carries. An empty slice's incoming
+   point strictly precedes its outgoing point in the same block.
+3. **Every physical interval in a slice has exactly one origin**, either
+   a definition or an incoming transfer, followed by zero or more uses.
+   The origin precedes all its uses in execution order within one block.
+   Only the first interval can start with an incoming transfer. Only the
+   final interval can supply an outgoing transfer, which must also follow
+   its origin. A temporary has no uses. Intervals in one slice have
    compatible register classes and are pairwise disjoint.
 4. Each assigned slice satisfies its location requirements and reservations.
 5. Assigned slices whose coverage overlaps cannot occupy aliasing
@@ -547,9 +596,9 @@ is absent, the cut there is illegal.
 
 `Early(U)` is instruction entry even for a Late use, or
 [block exit](#splitting-after-the-terminator) for an edge argument.
-`Next(D)` is the first boundary after the defining instruction, or
-entry to the first instruction for a block parameter. No transfer
-executes between Early and Late.
+`Next(D)` is the first boundary after the defining instruction. For a
+block parameter, `Next(D)` is the [Early boundary of the first instruction](#transfer-placement),
+which may be the terminator. No transfer executes between Early and Late.
 
 ### Updating split points
 
@@ -696,6 +745,10 @@ theorem preservation (valid : Valid p s) (step : PermittedStep p s sl)
 ```
 
 The scanner supplies disjoint occurrence sets, one per live range.
+Each range starts with a definition followed by zero or more uses.
+Packing concatenates these groups in program order because the ranges
+being merged do not overlap. Each definition remains the sole origin
+of its interval.
 Each accepted merge preserves compatible classes and disjoint physical
 coverage. The initial slices inherit these properties. No slice has an
 assignment or split transfer yet.
@@ -714,11 +767,15 @@ requirements. This is the injection used in the placement proof.
 
 ### Endpoint compatibility
 
-A split point can appear only at a slice boundary by construction.
-For a cut before an independent definition, neither child is empty.
-The right child starts with that definition and needs no incoming point.
-For a transfer cut, the right child receives `R` and starts with a use
-or is empty. Check the latter case and its mirror explicitly.
+A cut before an independent definition leaves every interval with its
+original origin. Both children are nonempty and the right child starts
+with that definition.
+
+A transfer cut divides one interval. The left part keeps its origin.
+The incoming transfer at `R` is the sole origin of the right part,
+even when the cut reuses an existing point. All later definitions
+still start their own intervals. The endpoint bounds also cover the
+cases with no occurrences on one side.
 
 - At `k = i`, the left child is empty. The strict lower bound requires
   an incoming `P < R`, so its endpoints are `P` and `R`.
@@ -802,6 +859,112 @@ final interval. All existing destinations remain after their source.
 
 This source invariant supports both the [split budget](#bounding-splits-per-bundle)
 and the [publication scan](#reconstructing-split-transfers-in-one-pass).
+
+### Value flow through a split
+
+**Every legal split preserves value flow at every occurrence, independently
+of the physical locations assigned to the slices.** To state this claim,
+give each slice its own abstract storage. A definition writes a value,
+a use reads without changing it, and a split point copies the source's
+value to all destinations simultaneously. These copies execute at the
+transfer boundary, even when a use retained by the source executes later
+in the same instruction.
+
+Compare the parent and children on the same execution, supplying the
+same arbitrary values at definitions and incoming block parameters.
+Show that every use reads the same value and every existing split point
+supplies the same value to its destinations. The second property lets
+the proof leave all other slices unchanged. Within a slice, it suffices
+to follow a copied value until the next definition, which overwrites it.
+
+#### Cut before an independent definition
+
+```text
+Before
+A = incoming P [use a, use a, def b, use b] outgoing Q
+
+After
+B = incoming P [use a, use a]
+C =            [def b, use b]               outgoing Q
+```
+
+B receives the same value at `P` and preserves both reads of `a`.
+The first occurrence in C writes `b` before any read, so C needs no
+transfer from B. The use of `b` and the destinations at `Q` receive
+the same value as before. For a [destructive input](#destructive-inputs),
+the Early read remains in B and the Late definition starts C. Emission
+must still implement the instruction using those two locations.
+
+#### Cut introducing a new split point
+
+```text
+Before
+A = incoming P [use a, use a, use a] outgoing Q
+
+After
+B = incoming P [use a]               outgoing R
+C = incoming R [use a, use a]        outgoing Q
+
+At R    { C ← B }
+```
+
+The [cut bounds](#linear-splits) put `R` after the definition or
+incoming transfer that supplied the value. Uses retained by B cannot
+change it. C receives that value before its first use. Even if the cut
+separates two uses in one instruction, the copy executes before both
+and leaves B available for its own use.
+
+The same argument covers empty children. An empty prefix receives at
+`P < R`. An empty suffix supplies the copied value at `Q > R`.
+
+#### Cut reusing the incoming point
+
+```text
+Before
+A =            [def a]               outgoing P
+B = incoming P [use a, use a, use a] outgoing Q
+
+After
+A =            [def a]               outgoing P
+C = incoming P [use a]
+D = incoming P [use a, use a]        outgoing Q
+
+At P    { B ← A }  becomes  { C ← A, D ← A }
+```
+
+Both children receive the value B received. No definition in the
+prefix could have changed the value needed by D. A cut after such a
+definition would have to wait until at least its next instruction
+boundary, strictly later than `P`. The source A stays unchanged, and
+D supplies the same value at `Q`.
+
+#### Cut reusing the outgoing point
+
+```text
+Before
+A =            [def a, use a, use a] outgoing P
+B = incoming P [use a]
+
+After
+C =            [def a, use a]        outgoing P
+D = incoming P [use a]
+B = incoming P [use a]
+
+At P    { B ← A }  becomes  { D ← C, B ← C }
+```
+
+The suffix moved to D starts with a use at or after `P`. If it contained
+a definition, its last definition would have to supply `P` after its own
+instruction, which is too late. So the suffix contains only uses. C
+inherits the definition or incoming point that supplied A's outgoing
+value. Thus C supplies the same value to every existing destination,
+including B. D receives it in the same parallel transfer and can read
+it after `P`.
+
+These four cases give an induction over legal splits, starting from the
+packed bundles. `Place` and eviction leave this abstract execution
+unchanged. [Publication](#publishing-the-result) must still show that
+the assigned locations and derived transfers realize that execution.
 
 ## Termination independent of cost
 
@@ -1058,24 +1221,102 @@ assumption or particular split heuristic is needed.
 
 ## Publishing the result
 
-A complete assignment gives each occurrence a legal location. The
-publication proof must also show that the location holds the required
-MachineSSA value when the instruction or recovery path reads it.
+**The allocator publishes exactly two outputs.**
 
-Derive locations and transfers once from the final slices and immutable
-input. This replaces incremental remapping during
+1. The **occurrence map** `location : OccurrenceId → Location` gives
+   the assigned locations of instruction inputs, results, temporaries,
+   side-exit arguments, edge arguments and block parameters. The emitter
+   uses this map to look up each occurrence.
+2. The **parallel transfer schedule** gives the materializer the
+   transfers to perform at each block-local boundary and on each edge.
+
+Once publication is complete, the allocator can discard the bundles
+and slices. Neither output retains references to them.
+
+Derive both outputs once from the final assignment and immutable input.
+This replaces incremental remapping during
 [splitting](../src/jit/bundle_splitter.cpp).
 
-- **Operands.** Publish the assigned location of the slice owning each
-  occurrence. For [destructive inputs](#destructive-inputs), publish the
-  Early input and Late result locations separately. The emitter compares
-  them when emitting the instruction.
+- **Occurrences.** Visit each assigned slice and record its location for
+  every occurrence ID in its index range. The [distinct-occurrence invariant](#the-distinct-occurrence-invariant)
+  ensures that each ID receives exactly one entry. For
+  [destructive inputs](#destructive-inputs), the emitter compares the
+  separate entries for the Early input and Late result.
 - **Splits.** Copy from the source slice of each point to all slices
   with that incoming point.
-- **Edges.** For each edge separately, copy each argument's exit
-  location to the corresponding parameter's entry location. Preserve
-  duplicate arguments. The [loop example](#a-loop-with-a-backedge)
-  shows why the entry edge and backedge can require different transfers.
+- **Edges.** Derive a transfer for every argument–parameter pair on
+  every edge, including repeated arguments. Keep each edge's transfers
+  in a separate parallel set.
+
+For both split points and edges, first derive the full set of transfers.
+Then eliminate identity transfers and omit empty sets from the schedule.
+
+### Physical occupancy and value availability
+
+The publication proof must show that projecting the
+[abstract slice execution](#value-flow-through-a-split) onto the
+occurrence map and parallel transfer schedule preserves every read.
+
+[Physical coverage](#physical-coverage) reserves a location. A use also
+requires that the location already hold the value. **Every use must
+follow the definition or incoming transfer that supplies its interval
+in execution order.** A transfer at the using instruction's Early
+boundary precedes both Early and Late reads. A definition in that
+instruction cannot supply either read.
+
+Consider each value-carrying interval `I = [a, b)` of slice `s` separately.
+The [origin of the interval](#state-invariants) determines when its
+value becomes available. Temporaries and clobbers constrain occupancy
+without supplying a value to a later use.
+
+At a block-local transfer boundary `P`, write `agrees(s)` for
+`physical[location(s)] = abstract[s]` in the state being considered.
+The projection proof relates the two executions on each side of `P`.
+
+```text
+Immediately before the parallel transfers
+    a < P ≤ b                              → agrees(s)
+
+Immediately after the parallel transfers
+    a ≤ P < b  and  (a < P or I starts with an incoming transfer)
+                                           → agrees(s)
+```
+
+The before condition includes a source ending exactly at `P`. The
+after condition covers two cases.
+
+- **Continuing interval** (`a < P < b`). Agreement already held before
+  the transfer. Every destination occupies its location at `P`, so
+  non-interference protects the continuing value from all writes.
+- **Receiving interval** (`a = P`). The source reaches `P` from the
+  left. The parallel transfer reads its pre-transfer value and writes
+  it to the destination in both executions. If the source ends at `P`
+  and the locations coincide, agreement holds without a move.
+
+An Early definition starting at `P` already reserves its location, but
+the instruction has yet to produce its value. The after condition
+therefore makes no claim about its contents.
+
+### Projection through an opaque instruction
+
+Start with agreement immediately after the incoming transfers. The
+[declared timings](#immutable-allocation-input) and non-interference
+protect each input through its read. For example, a Late definition
+may reuse a register after an Early read. It cannot overwrite a Late
+recovery input because that input occupies the register through Late.
+
+On normal continuation, every interval reaching the next boundary
+either carries a value through the instruction or starts at a result
+definition. The first kind overlaps every declared write, so its
+location is protected. For the second kind, the abstract and physical
+executions receive the same result in their respective storage.
+Together these cases establish agreement immediately before the next
+transfers. On a side exit, establish agreement at each recovery read
+instead.
+
+The argument works for arbitrary result values supplied by the opaque
+instruction. [Backend fidelity](#backend-fidelity-contract) justifies
+using this argument for the emitted sequence.
 
 ### Reconstructing split transfers in one pass
 
@@ -1092,12 +1333,35 @@ source is known when each destination is visited. Even an empty slice
 can receive at one point and supply another. The scan needs neither
 split history nor a search through the occurrence list.
 
+### Transfer placement
+
+A block parameter is a Late definition. The earliest legal split after
+it is `Next`, the Early boundary of the block's first instruction.
+The incoming edge establishes the parameter's value before that boundary.
+At function entry, the ABI supplies the initial parameter locations.
+
+**No separate entry transfer point is needed.** Publication leaves
+`AllocatedBlock.entry` empty and attaches the first split transfers to
+the instruction they precede. If the body is empty, the terminator is
+that first instruction.
+
+| Transfer boundary | Materializer attachment |
+|---|---|
+| Early of a body instruction | `instruction.before` |
+| Early of the terminator | `beforeTerminator` |
+| Block exit after a branch | `exit` |
+| Individual successor edge | `edge.moves` |
+
+Publication must place exactly the transfers derived for each boundary
+at its [attachment](../proofs/jit/CloverJIT/Block.lean). The materializer's
+[`schedule_coverage` theorem](../proofs/jit/CloverJIT/BlockProofs.lean)
+then gives their execution order, including exit before the selected edge.
+
 ### One parallel transfer set per point
 
 Combine the transfers from all bundles at the same block-local
 boundary into **one parallel set**. Every source reads the incoming
-state. All writes take effect together. Omit identities and leave
-empty sets out of the schedule.
+state. All writes take effect together.
 
 In the [repeated call argument example](#repeated-call-arguments), assign A
 to `x1` and B, C and D to `x0`, `x1` and `x2` respectively. All three
@@ -1127,14 +1391,57 @@ Both destinations can read `x2` directly.
 before call    { stack[0] ← x2, x1 ← x2 }
 ```
 
-For each set establish that destinations agree on their source where
-they alias and that untouched live values survive. Use the materializer's
+### Projecting stack locations
+
+The allocator and occurrence map retain the [stack location kind](../src/jit/physical_location.h)
+for emission, diagnostics and printing. The proposed frame layout
+assigns disjoint sets of signed frame offsets to incoming parameters,
+locals and temporaries, outgoing call arguments and spill slots.
+For any two valid stack locations in the same frame,
+
+```text
+a.kind ≠ b.kind → a.frameOffset ≠ b.frameOffset
+```
+
+Once [physical spill slots](#physical-spill-slots) are assigned, the
+materializer identifies a stack cell by its frame offset alone. Within
+each register class, encode the signed offset injectively as a Lean
+[stack slot index](../proofs/jit/CloverJIT/Transfer.lean). Equal offsets
+already imply equal kinds, so dropping the kind preserves and reflects
+physical stack location equality.
+
+This strengthens the [current frame layout contract](jit-register-allocation-materialization.md#shared-frame-layout).
+The [allocator tests](../tests/test_jit_register_allocator.cpp) deliberately
+alias an incoming parameter and an outgoing argument at offset `4`.
+That synthetic layout falls outside the proposed contract. Reuse of
+a spill slot across register classes remains a separate question.
+
+### Destination uniqueness
+
+The materializer's [`ParallelTransfer` type](../proofs/jit/CloverJIT/Transfer.lean)
+requires distinct destinations within each parallel set. In both cases
+the destination slices overlap, so [non-interference](#state-invariants)
+gives them distinct, non-aliasing locations.
+
+- **Split transfers.** Each destination slice contributes once through
+  its single incoming point. Its first interval starts at the transfer
+  boundary `P` and covers `P`. A nonempty slice retains the value through
+  its first use. An empty slice covers `[P, Q)` with `P < Q`. This holds
+  across all bundles contributing to the same boundary.
+- **Edge transfers.** Each edge contributes one transfer per successor
+  parameter. The parameter definitions all cover the same entry interval,
+  so they must belong to distinct slices. Repeated arguments may repeat
+  a source. Different edges may write the same parameter locations
+  because each edge has its own parallel set.
+
+Removing identities preserves destination uniqueness. To show that
+untouched live values survive, use the materializer's
 [backwards provenance](jit-register-allocation-materialization.md#tracing-a-destination-back-to-its-origin)
 to state which incoming location supplies each required outgoing value.
 The materializer still composes sets from distinct points when no
 instruction separates them. For example, the selected edge reads the
-state produced by block exit. A proof for each edge establishes
-the next block's entry assumption, including on backedges.
+state produced by block exit. Each [edge transfer](#establishing-the-successors-entry-invariant)
+then establishes the successor's entry invariant.
 
 ### Emitting a destructive instruction
 
@@ -1171,14 +1478,67 @@ True edge      { x2 ← x1 }
 False edge     { x3 ← x1 }
 ```
 
-Moving the exit copy before the branch could change the chosen arm.
+Moving the exit copy before the test of `x1` could change the chosen arm.
 Combining the exit and edge writes in one parallel set would pass the
 old condition to the successor. These are distinct transfer points.
 The [materializer](jit-register-allocation-materialization.md#exit-and-edge-order)
 composes the full exit set with each arm's own set in that order.
 The true arm gets the incoming `x0` in `x1` and `x2`. The false arm
-gets it in `x1` and `x3`. No instruction needs to follow the terminator
-in the source block.
+gets it in `x1` and `x3`.
+
+**Publication keeps block exit separate from the individual edges.**
+The current materializer can fold the exit transfers into each edge.
+A future materializer could instead emit the common transfers once
+between the comparison and the conditional branch. In this example,
+once the comparison has read `x1`, the copy `x1 ← x0` can run before
+the branch if the backend guarantees that the entire copy sequence
+preserves the condition flags and any other state the branch reads.
+This can avoid duplicating copies and creating extra edge blocks.
+The allocator exposes both options without choosing a lowering.
+
+### Establishing the successor's entry invariant
+
+**At entry, each parameter's assigned location must hold the value
+passed at its index on the selected edge.** The scan pairs argument
+and parameter occurrences by edge and index. [Packing](#packing-and-assignment)
+tries to merge their live ranges. The pairing survives a rejected merge
+and any later split of a merged bundle.
+
+Given those occurrence pairs, the [location map](#publishing-the-result)
+is the only allocation data needed to derive edge transfers. For every
+edge `e` into block `B` and every index `k`, add the following transfer
+to the parallel set for `e`.
+
+```text
+location(B.parameterOccurrenceId[k]) ← location(e.argumentOccurrenceId[k])
+```
+
+After the block-exit transfers, agreement holds for every argument
+because each is an Early use at exit. All copies read that same state,
+including repeated arguments. [Destination uniqueness](#destination-uniqueness)
+ensures that each parameter receives its argument's value. As at split
+points, removing `x ← x` preserves the result because no other transfer
+writes to `x`. This check uses only the assigned locations, regardless
+of bundle membership or split history.
+
+```text
+entry(a, b):
+    jump loop(a, b)
+
+loop(i, j):
+    jump loop(j, i)
+```
+
+Assign `a` and `i` to `x0`, and `b` and `j` to `x1`. The entry edge needs
+no moves. The ranges of `i` and `j` overlap, so packing cannot merge
+them for the backedge. Its two occurrence pairs require the parallel
+swap `{ x0 ← x1, x1 ← x0 }`. Combining the two edges into one set
+would lose which values the selected edge supplies.
+
+The scan exposes every value live into a block through its parameters.
+Agreement for those parameters therefore suffices to start the block.
+Given the function entry invariant, induction over executed edges
+covers backedges as well as forward edges.
 
 ### A forwarded definition across two splits
 
@@ -1260,11 +1620,16 @@ and inclusion in the [axiom audit](../proofs/jit/CloverJIT/Audit.lean).
 |---|---|
 | Preparation and scanning | Normalization preserves operand timing and value dependencies. Forwarded names share a range and recovery uses retain their own timing. |
 | Backend feasibility | Each supported instruction form and calling convention satisfies the fixed constraints and capacity bounds after normalization. |
+| Backend fidelity | For every legal assignment the emitted sequence respects declared reads, results, recovery uses and write effects. |
 | Packing | The finite merge pass establishes `Valid` for one unassigned slice per bundle. |
 | Preservation | `Place` and `Split` preserve `Valid`. Each child stays within its parent's coverage. Each active point retains one source preceding all its destinations. |
+| Split value flow | Each legal split preserves all occurrence values and the values supplied at existing split points in abstract storage. |
 | Termination | On all well-formed inputs each step decreases the measure. A blocked decision ends the run with failure. |
 | Progress | On feasible inputs each pending slice in a reachable state admits `Place` or `Split`. |
 | Successful allocation | Preservation, termination and progress give a complete valid assignment for every permitted strategy on well-formed, feasible inputs. |
+| Frame layout | Different stack location kinds have disjoint offsets. [Offset projection](#projecting-stack-locations) preserves and reflects physical stack location equality. |
+| Projection at transfer boundaries | Parallel transfers establish agreement for receiving intervals and preserve it for continuing intervals. |
+| Projection through instructions | Declared effects preserve agreement through each read and establish it for live-through values and results on normal continuation. |
 | Publication | Each timed operand and recovery use receives its required value. Each edge establishes the successor's parameter contract. |
 | Destructive instruction emission | The optional move reads the reused input after boundary transfers and preserves other inputs and live-through values. |
 | Spill storage | Omitting a redundant store preserves the transfer effect on reachable states. Physical slot allocation terminates and respects the lifetime of every stored copy. |
