@@ -4,45 +4,6 @@ namespace CloverJIT
 
 variable {cls : RegisterClass}
 
-theorem origin_append {L : Type} [DecidableEq L] (xs ys : List (Provenance L)) (loc : L) :
-    origin (xs ++ ys) loc = origin xs (origin ys loc) :=
-  List.foldr_append
-
-/-- The recursive suffix can return a scratch origin. Feed it directly into
-    the prefix fold, just as the residual phase does in step_correct. -/
-theorem resolvePending_correct (ps : List (PendingAssignment cls)) (valid : ValidPending ps) :
-    pendingEffect ps = copyEffect (resolvePending ps) := by
-  induction ps using resolvePending.induct with
-  | case1 =>
-    rw [resolvePending.eq_1, dite_eq_left rfl]
-    rfl
-  | case2 ps h r ih =>
-    funext dst
-    rw [resolvePending.eq_1, dite_eq_right h]
-    have tail := congrFun (ih (step_preserves_valid h valid)) dst
-    rw [step_correct h valid dst]
-    simp only [copyEffect, List.map_append, origin_append]
-    exact congrArg (origin ((step ps h).copies.map copyPhase)) tail
-
-/-- Embedding all endpoints before lookup agrees with embedding the result. -/
-private theorem lookup_embed (assignments : Provenance (ProgramLocation cls))
-    (dst : ProgramLocation cls) :
-    lookup (assignments.map fun a => ⟨a.dst.embed, a.src.embed⟩) dst.embed =
-      (lookup assignments dst).embed := by
-  induction assignments with
-  | nil => rfl
-  | cons a rest ih =>
-    by_cases h : a.dst = dst
-    · simp [lookup, h]
-    · simpa [lookup, h] using ih
-
-theorem resolve_correct (t : NormalizedTransfer cls) :
-    copyEffect (resolve t) = scheduledEffect [t.val] := by
-  rw [resolve, ← resolvePending_correct _ (initializePending_valid t)]
-  funext dst
-  simpa [pendingEffect, pendingPhase, initializePending, Function.comp_def,
-    scheduledEffect, scheduledOrigin, origin] using lookup_embed t.val.assignments dst
-
 /-- For every input sequence and every program destination, the emitted
     copies have exactly the scheduled origin. -/
 theorem lowerSequence_correct (phases : TransferSequence cls) :

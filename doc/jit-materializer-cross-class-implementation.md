@@ -172,11 +172,16 @@ and [proof obligations](jit-register-allocation-materialization.md#proof-of-tran
   Verified `step_refines` and `step_preserves_valid` in
   [ResolverProofs](../proofs/jit/CloverJIT/ResolverProofs.lean).
   The stack swap chains two steps with `Refines.continue`, carrying a
-  live SIMD save into the second step. Recursive resolution and
-  downstream modules await migration.
-- [ ] **3.7 Total resolution.** Recurse on pending length. Prove
-  `resolve_refines` using `Refines.continue` and count program writes
-  separately from scratch operations.
+  live SIMD save into the second step.
+- [x] **3.7 Total resolution.** Recurse on pending length. Prove
+  `resolve_refines` using `Refines.continue`. Prove the emitted program
+  destinations are a permutation of the pending destinations and derive
+  per-location write counts.
+  Verified [Resolver](../proofs/jit/CloverJIT/Resolver.lean),
+  [ResolverProofs](../proofs/jit/CloverJIT/ResolverProofs.lean) and
+  [ResolverExamples](../proofs/jit/CloverJIT/ResolverExamples.lean).
+  `resolvePending_writes` requires no validity hypothesis. Sequence
+  proofs and downstream modules await migration.
 - [ ] **3.8 Complete sequences.** Derive joint correctness, optimality
   and minimal program writes. Prove independent lowering of partitions
   and show where it retains unnecessary reads or copies.

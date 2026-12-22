@@ -2,9 +2,9 @@ import CloverJIT.ResolverStep
 
 namespace CloverJIT
 
-variable {cls : RegisterClass}
+variable {T : Target}
 
-def resolvePending (ps : List (PendingAssignment cls)) : List (InsertedCopy cls) :=
+def resolvePending (ps : List (PendingAssignment T)) : Copies T :=
   if h : ps = [] then []
   else
     let r := step ps h
@@ -14,10 +14,10 @@ decreasing_by
   rw [step_length]
   exact Nat.sub_lt (List.length_pos_iff.mpr h) Nat.zero_lt_one
 
-def resolve (transfer : NormalizedTransfer cls) : List (InsertedCopy cls) :=
+def resolve (transfer : NormalizedTransfer T) : Copies T :=
   resolvePending (initializePending transfer)
 
-def lowerSequence (phases : TransferSequence cls) : List (InsertedCopy cls) :=
+def lowerSequence (phases : Sequence T) : Copies T :=
   resolve (compose phases)
 
 end CloverJIT

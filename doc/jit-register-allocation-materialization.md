@@ -1479,8 +1479,18 @@ theorem lowerSequence_writes {s : Sequence} (h : TypeConsistent s)
 ```
 
 Each changed origin forces a write. Normalization gives exactly one
-assignment to each such destination. Induct on the pending list to show
-that resolution preserves this count.
+assignment to each such destination. The [resolver proof](../proofs/jit/CloverJIT/ResolverProofs.lean)
+establishes a stronger structural property. After filtering out scratch
+writes, the emitted destinations are a permutation of the pending
+destinations, including any duplicates. This holds for every pending
+list, even without a validity or scratch safety assumption.
+
+```lean
+theorem resolvePending_writes (ps : List PendingAssignment) :
+    (programWrites (resolvePending ps)).Perm (ps.map (·.dst.storage))
+```
+
+The proof follows the resolver recursion.
 
 - The empty list emits nothing.
 - A [step](#one-resolver-step) removes one assignment and writes its
@@ -1488,7 +1498,8 @@ that resolution preserves this count.
   loads into `.temporary` before its single store.
 - Redirection and readiness updates leave remaining destinations intact.
 
-This gives exactly one store per changed stack cell. Refinement and
+Permutation preserves the count at each storage identity. Applied to
+the normalized phase, this gives exactly one store per changed stack cell. Refinement and
 optimality alone allow `load x1, stack[0]` followed by a redundant store
 back to `stack[0]`. A later rewrite must preserve the write count separately.
 

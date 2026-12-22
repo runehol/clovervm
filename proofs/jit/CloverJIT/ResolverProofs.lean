@@ -1,3 +1,4 @@
+import CloverJIT.Resolver
 import CloverJIT.ResolverInvariants
 
 namespace CloverJIT
@@ -279,5 +280,104 @@ theorem step_preserves_valid (safe : ScratchSafe interferes scratch)
   obtain ⟨σ, legal⟩ := (step_refines safe refl h valid).consistent
   have suffix := ((TraceReads.append_iff _ _ _).mp legal).2
   exact ⟨_, (ofPending_reads _).mp suffix.1⟩
+
+
+/-- The prefix supplies any live save required by the recursive suffix. -/
+theorem resolvePending_refines (safe : ScratchSafe interferes scratch)
+    (refl : ∀ loc, interferes loc loc) (ps : List (PendingAssignment T))
+    (valid : ValidPending scratch ps) :
+    Refines [ofPending scratch ps valid.unique] (ofCopies scratch (resolvePending ps)) := by
+  induction ps using resolvePending.induct with
+  | case1 =>
+    rw [resolvePending.eq_1, dite_eq_left rfl]
+    exact ⟨rfl, ⟨fun _ => none, by simp [TraceReads, PhaseReads, ofPending]⟩, fun _ _ => trivial⟩
+  | case2 ps h r ih =>
+    rw [resolvePending.eq_1, dite_eq_right h]
+    simp only [ofCopies, List.map_append]
+    exact (step_refines safe refl h valid).continue
+      (ih (step_preserves_valid safe refl h valid))
+
+theorem resolve_refines (safe : ScratchSafe interferes scratch)
+    (refl : ∀ loc, interferes loc loc) (n : NormalizedTransfer T)
+    (consistent : TypeConsistent [n.val]) :
+    Refines (ofSchedule [n.val]) (ofCopies scratch (resolve n)) := by
+  have proof := resolvePending_refines safe refl _ (initializePending_valid scratch n consistent)
+  rw [ofPending_initialize] at proof
+  exact proof
+
+/-- Count storage writes, including all typed aliases of the queried destination. -/
+def countWrites (scratch : Scratch T) (cs : Copies T) (d : T.ProgramStorage) : Nat :=
+  ((ofCopies scratch cs).flatMap fun p => p.assignments.map (·.dst)).count (.program d)
+
+private def programDst : AnyStorage T → Option T.ProgramStorage
+  | .program d => some d
+  | .scratch _ => none
+
+def programWrites (scratch : Scratch T) (cs : Copies T) : List T.ProgramStorage :=
+  ((ofCopies scratch cs).flatMap fun p => p.assignments.map (·.dst)).filterMap programDst
+
+theorem countWrites_eq (scratch : Scratch T) (cs : Copies T) (d : T.ProgramStorage) :
+    countWrites scratch cs d = (programWrites scratch cs).count d := by
+  unfold countWrites programWrites
+  generalize (ofCopies scratch cs).flatMap _ = dsts
+  induction dsts with
+  | nil => rfl
+  | cons x xs ih =>
+    cases x with
+    | scratch => simp [List.filterMap_cons, programDst, ih]
+    | program p =>
+      by_cases eq : p = d <;> simp [programDst, ih, eq]
+
+theorem programWrites_append (scratch : Scratch T) (xs ys : Copies T) :
+    programWrites scratch (xs ++ ys) = programWrites scratch xs ++ programWrites scratch ys := by
+  simp [programWrites, ofCopies]
+
+private theorem emit_writes (scratch : Scratch T) (a : PendingAssignment T) :
+    programWrites scratch a.emit = [a.dst.storage] := by
+  rcases a with ⟨ty, dst, src, ready⟩
+  cases src with
+  | saved => cases dst <;> rfl
+  | program loc => cases dst <;> cases loc <;> rfl
+
+/-- A save and a stack-copy temporary contribute no program destinations.
+    This includes the missing-reader fallback on malformed inputs. -/
+theorem step_writes (scratch : Scratch T) (ps : List (PendingAssignment T)) (h : ps ≠ []) :
+    programWrites scratch (step ps h).copies = [(ps.get (select ps h)).dst.storage] := by
+  unfold step
+  dsimp only
+  split
+  · exact emit_writes scratch _
+  · split
+    next src _ =>
+      obtain ⟨ty, loc⟩ := src
+      cases loc <;> exact emit_writes scratch _
+    · exact emit_writes scratch _
+
+theorem resolvePending_writes (scratch : Scratch T) (ps : List (PendingAssignment T)) :
+    (programWrites scratch (resolvePending ps)).Perm (ps.map (·.dst.storage)) := by
+  induction ps using resolvePending.induct with
+  | case1 =>
+    rw [resolvePending.eq_1, dite_eq_left rfl]
+    exact .nil
+  | case2 ps h r ih =>
+    rw [resolvePending.eq_1, dite_eq_right h]
+    dsimp only
+    rw [programWrites_append, step_writes]
+    have tail := ih
+    unfold r at tail
+    rw [step_dsts] at tail
+    have perm := (selected_perm ps (select ps h)).map (fun a : PendingAssignment T => a.dst.storage)
+    exact (tail.cons _).trans perm.symm
+
+theorem resolve_writes (scratch : Scratch T) (n : NormalizedTransfer T) :
+    (programWrites scratch (resolve n)).Perm (n.val.assignments.map (·.dst.storage)) := by
+  simpa [resolve, initializePending, Function.comp_def] using
+    resolvePending_writes scratch (initializePending n)
+
+theorem resolve_countWrites (scratch : Scratch T) (n : NormalizedTransfer T)
+    (d : T.ProgramStorage) :
+    countWrites scratch (resolve n) d = (n.val.assignments.map (·.dst.storage)).count d := by
+  rw [countWrites_eq]
+  exact (resolve_writes scratch n).count_eq d
 
 end CloverJIT
