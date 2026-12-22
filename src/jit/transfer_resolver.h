@@ -1,42 +1,14 @@
 #ifndef CL_JIT_TRANSFER_RESOLVER_H
 #define CL_JIT_TRANSFER_RESOLVER_H
 
+#include "jit/transfer_copy.h"
 #include "jit/transfer_schedule.h"
 
-#include <cstdint>
-#include <variant>
 #include <vector>
 
 namespace cl::jit
 {
-    // Each role belongs to the register class of its enclosing copy list.
-    enum class ScratchRegister : uint8_t
-    {
-        Saved,
-        Temporary,
-    };
-
-    using AnyRegister = std::variant<PhysicalRegister, ScratchRegister>;
-
-    struct Mov
-    {
-        AnyRegister destination;
-        AnyRegister source;
-    };
-
-    struct LoadStack
-    {
-        AnyRegister destination;
-        StackLocation source;
-    };
-
-    struct StoreStack
-    {
-        StackLocation destination;
-        AnyRegister source;
-    };
-
-    using InsertedCopy = std::variant<Mov, LoadStack, StoreStack>;
+    using InsertedCopy = CopyOperation;
 
     struct Copies
     {

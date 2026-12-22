@@ -371,10 +371,14 @@ and the v2 format unchanged.
   [Tests](../tests/test_jit_materializer_composition.cpp) compare exact
   metadata and independently execute each phase from a snapshot.
   All 20 focused tests and `ninja -C build-debug all check` passed.
-- [ ] **5.3 Resolution.** Port the unified pending list, priorities,
-  substitutions and scratch policy alongside [the existing resolver](../src/jit/transfer_resolver.cpp).
-  Check the exact [directed copy sequences](jit-register-allocation-materialization.md#differential-cases)
-  and compare cached readiness with recomputation in Debug.
+- [x] **5.3 Resolution.** The [mixed resolver](../src/jit/materializer_resolver.cpp)
+  shares [copy operations](../src/jit/transfer_copy.h) with the existing
+  resolver. One pending list uses stable priorities, typed substitutions
+  and reader-typed cycle saves. Debug builds recompute readiness after
+  every step. All 41 focused tests and `ninja -C build-debug all check`
+  passed. The Lean runner matched the expected copies for all ten
+  [directed scenarios](../tests/test_jit_materializer_resolver.cpp)
+  transcribed by hand. Automated comparison resumes in 5.5.
 - [ ] **5.4 CFG projection.** Exercise the new core on real CFGs through
   the test adapter. Resolve scratch roles, preserve stack metadata and
   check original instruction IDs, overlays, arguments and helper targets.
