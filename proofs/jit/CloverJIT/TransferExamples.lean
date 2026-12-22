@@ -2,89 +2,117 @@ import CloverJIT.Transfer
 
 namespace CloverJIT.TransferExamples
 
-private def x1 : ProgramLocation .gpr := .reg ⟨1⟩
-private def x2 : ProgramLocation .gpr := .reg ⟨2⟩
-private def slot : ProgramLocation .gpr := .stack ⟨0⟩
+/-- Small AArch64 model with program registers 0–7 in each class. -/
+inductive RegisterClass where
+  | gpr | simd
+  deriving DecidableEq
 
-example : x1.embed = .reg (.inl ⟨1⟩) := rfl
-example : slot.embed = .stack ⟨0⟩ := rfl
+inductive TransferType where
+  | gpr32 | gpr64 | simd64 | simd128
+  deriving DecidableEq
 
-private def swap : ParallelTransfer .gpr :=
-  ⟨[⟨x1, x2⟩, ⟨x2, x1⟩], by decide⟩
+def TransferType.cls : TransferType → RegisterClass
+  | .gpr32 | .gpr64 => .gpr
+  | .simd64 | .simd128 => .simd
 
--- The self-copy participates in the same fan-out as the two other reads.
-private def fanOut : ParallelTransfer .gpr :=
-  ⟨[⟨x1, x1⟩, ⟨x2, x1⟩, ⟨slot, x1⟩], by decide⟩
+def TransferType.width : TransferType → Nat
+  | .gpr32 => 4
+  | .gpr64 | .simd64 => 8
+  | .simd128 => 16
 
-private def scheduled : Sequence
-  | .gpr => [swap, ⟨[], by decide⟩, fanOut]
-  | .simd => []
+structure RegisterRef (ty : TransferType) where
+  index : Fin 8
 
-example : (scheduled .gpr).map (·.assignments.map Assignment.dst) =
-    [[x1, x2], [], [x1, x2, slot]] := by decide
-example : scheduled .simd = [] := rfl
+structure StackRef (ty : TransferType) where
+  byteOffset : Int
 
--- Even identical writes and self-copies count towards destination uniqueness.
-example {cls : RegisterClass} (dst a b : ProgramLocation cls) :
-    ¬ ∃ phase : ParallelTransfer cls,
-      phase.assignments = [⟨dst, a⟩, ⟨dst, b⟩] := by
-  rintro ⟨phase, h⟩
-  have unique := phase.unique
-  simp [h] at unique
+inductive Storage (Index : Type) where
+  | reg (cls : RegisterClass) (index : Index)
+  | stack (start : Int) (size : Nat)
+  deriving DecidableEq
 
-private def v0 : ProgramRegister .simd := ⟨0⟩
-private def v1 : ProgramRegister .simd := ⟨1⟩
+def embed : Storage (Fin 8) → Storage Nat
+  | .reg cls i => .reg cls i.val
+  | .stack start size => .stack start size
 
-example : ParallelTransfer .simd :=
-  ⟨[⟨.reg v0, .stack ⟨0⟩⟩, ⟨.stack ⟨1⟩, .reg v1⟩], by decide⟩
+abbrev target : Target where
+  TransferType := TransferType
+  ProgramStorage := Storage (Fin 8)
+  AnyStorage := Storage Nat
+  transferTypeEq := inferInstance
+  programStorageEq := inferInstance
+  anyStorageEq := inferInstance
+  ProgramRegisterAccess := RegisterRef
+  StackAccess := StackRef
+  registerStorage := fun {ty} r => .reg ty.cls r.index
+  stackStorage := fun {ty} s => .stack s.byteOffset ty.width
+  embed := embed
+  embed_injective := by
+    intro a b
+    cases a <;> cases b <;> simp [embed, Fin.ext_iff]
 
-example : Copies
-  | .gpr => [.mov (.inr .saved) (.inl ⟨1⟩), .mov (.inl ⟨1⟩) (.inl ⟨2⟩),
-             .mov (.inl ⟨2⟩) (.inr .saved)]
-  | .simd => [.loadStack (.inr .temporary) ⟨0⟩, .storeStack ⟨1⟩ (.inr .temporary)]
+def interferes : Interference target
+  | .stack a n, .stack b m => a = b ∧ n = m ∨ (a < b + m ∧ b < a + n)
+  | a, b => a = b
 
-private def saved : ScratchRegister .gpr := .saved
-private def gpr : AnyRegister .gpr := .inl ⟨1⟩
-private def simd : AnyRegister .simd := .inl v0
-private def stack : StackSlot .gpr := ⟨0⟩
+example (a : target.AnyStorage) : interferes a a := by
+  cases a <;> simp [interferes]
 
-/--
-error: Application type mismatch: The argument
-  saved
-has type
-  ScratchRegister RegisterClass.gpr
-but is expected to have type
-  ProgramRegister RegisterClass.gpr
-in the application
-  Location.reg saved
--/
-#guard_msgs in
-example : ProgramLocation .gpr := .reg saved
+def scratch : Scratch target where
+  saved t := .reg t.cls (if t.cls = .gpr then 16 else 30)
+  temporary t := .reg t.cls (if t.cls = .gpr then 17 else 31)
 
-/--
-error: Application type mismatch: The argument
-  simd
-has type
-  AnyRegister RegisterClass.simd
-but is expected to have type
-  AnyRegister RegisterClass.gpr
-in the application
-  InsertedCopy.mov gpr simd
--/
-#guard_msgs in
-example : InsertedCopy .gpr := .mov gpr simd
+example : ScratchSafe interferes scratch where
+  savedProgram := by
+    intro t p
+    cases p <;> cases t <;> simp [scratch, embed, interferes, TransferType.cls] <;> omega
+  temporaryProgram := by
+    intro t p
+    cases p <;> cases t <;> simp [scratch, embed, interferes, TransferType.cls] <;> omega
+  savedTemporary := by
+    intro t u
+    cases t <;> cases u <;> simp [scratch, interferes, TransferType.cls]
+  savedCompatible := fun _ _ _ _ h => h
+  temporaryCompatible := fun _ _ _ _ h => h
 
-/--
-error: Application type mismatch: The last
-  stack
-argument has type
-  StackSlot RegisterClass.gpr
-but is expected to have type
-  AnyRegister RegisterClass.gpr
-in the application
-  InsertedCopy.storeStack stack stack
--/
-#guard_msgs in
-example : InsertedCopy .gpr := .storeStack stack stack
+private def x1 : ProgramLocation target .gpr64 := .reg ⟨1⟩
+private def w1 : ProgramLocation target .gpr32 := .reg ⟨1⟩
+private def d1 : ProgramLocation target .simd64 := .reg ⟨1⟩
+private def q1 : ProgramLocation target .simd128 := .reg ⟨1⟩
+
+example : x1.storage = w1.storage := rfl
+example : d1.storage = q1.storage := rfl
+example : x1.storage ≠ d1.storage := by decide
+example : (RegisterAccess.program (T := target) (ty := .gpr64) ⟨1⟩).storage scratch =
+    target.embed x1.storage := rfl
+
+private def slot (ty : TransferType) (offset : Int) : ProgramLocation target ty :=
+  .stack ⟨offset⟩
+
+example : (slot .gpr64 0).storage = (slot .simd64 0).storage := rfl
+
+private def pairCompatible (a b : target.ProgramStorage) : Prop :=
+  CompatibleStorage (T := target) interferes (fun p => p = a ∨ p = b)
+
+example : ¬ pairCompatible (slot .gpr32 0).storage (slot .gpr64 0).storage := by
+  intro h
+  have same := h _ _ (.inl rfl) (.inr rfl) (by simp [slot, ProgramLocation.storage,
+    target, embed, interferes, TransferType.width])
+  exact (by decide : target.embed (slot .gpr32 0).storage ≠
+    target.embed (slot .gpr64 0).storage) same
+
+example : pairCompatible (slot .gpr64 0).storage (slot .simd64 8).storage := by
+  rintro a b (rfl | rfl) (rfl | rfl) <;>
+    simp [slot, ProgramLocation.storage, target, embed, interferes, TransferType.width]
+
+example : (RegisterAccess.saved (T := target) (ty := .gpr32)).storage scratch =
+    (RegisterAccess.saved (T := target) (ty := .gpr64)).storage scratch := rfl
+
+private def badScratch : Scratch target :=
+  { scratch with temporary := fun t => if t = .gpr32 then .reg .gpr 16 else scratch.temporary t }
+
+example : ¬ ScratchSafe interferes badScratch := by
+  intro h
+  exact h.savedTemporary .gpr64 .gpr32 rfl
 
 end CloverJIT.TransferExamples

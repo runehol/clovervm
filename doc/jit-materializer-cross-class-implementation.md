@@ -2,10 +2,10 @@
 
 [Design](jit-register-allocation-materialization.md) · [Design PR #323](https://github.com/runehol/clovervm/pull/323)
 
-**Status** — Planned. The existing per-class implementation is the baseline.
+**Status** — Lean migration in progress. The existing per-class implementation is the baseline.
 Each checkbox is a separately reviewable slice. Mark it complete after its
-checks pass. Start with 1.1 and revisit the next slice against the actual
-proofs and interfaces as they land.
+checks pass. Revisit the next slice against the actual proofs and interfaces
+as they land.
 
 ## Scope and sequencing
 
@@ -38,11 +38,13 @@ work does not depend on the replacement allocator.
 
 Use [CloverJIT](../proofs/jit/CloverJIT) and the [transfer model](jit-register-allocation-materialization.md#transfer-model).
 
-- [ ] **1.1 Typed accesses and storage.** Define abstract transfer types,
+- [x] **1.1 Typed accesses and storage.** Define abstract transfer types,
   program register and stack accesses, storage projections, interference
   and the scratch contract. Instantiate a small AArch64 example. Check
   shared register identities across widths, equal stack extents across
   classes, partial overlap and forbidden scratch aliases.
+  Verified `CloverJIT.Transfer` and `CloverJIT.TransferExamples`. Downstream
+  modules, the audit and the runner await migration.
 - [ ] **1.2 Transfers and copies.** Define mixed parallel phases, sequences
   and typed moves, loads and stores. Require unique destinations by
   storage. Accept fan-out and identity assignments. Reject aliased

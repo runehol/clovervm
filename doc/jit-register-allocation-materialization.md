@@ -150,8 +150,12 @@ instruction that starts a new live range. The generic materializer needs
 only equality on transfer types. The [AArch64 target](#aarch64-instantiation)
 interprets them for allocation and emission.
 
-The target supplies opaque program register and stack accesses. A transfer
-can name only program locations. An inserted copy can also name either
+[Target](../proofs/jit/CloverJIT/Transfer.lean) bundles the transfer type,
+opaque access families, storage types, decidable equalities and storage
+projections. Scratch bindings and interference remain separate. The
+sketches below leave the target parameter implicit.
+
+A transfer can name only program locations. An inserted copy can also name either
 scratch role at the copy’s type. No constructor converts a storage identity
 back into a program access or changes the type of an existing access.
 
