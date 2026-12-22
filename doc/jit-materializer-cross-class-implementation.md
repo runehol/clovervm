@@ -211,9 +211,12 @@ and cycles without partitioning the sequence by register class.
   permutation of the changed destinations. Derive the per-location counts.
   Verified both directions of `write_checks_iff` in
   [JointVerificationProofs](../proofs/jit/CloverJIT/JointVerificationProofs.lean).
-- [ ] **4.2c Joint verifier correctness.** Prove `verifyJoint_correct`,
+- [x] **4.2c Joint verifier correctness.** Prove `verifyJoint_correct`,
   including rejection of inconsistent inputs, and `verifyJoint_lowerSequence`.
   Prove `verifyJoint_empty_iff` and `lowerSequence_empty_iff` for helper prediction.
+  Verified all four in [JointVerificationProofs](../proofs/jit/CloverJIT/JointVerificationProofs.lean).
+  For an identity effect, optimality admits the empty typing, which rules
+  out even a first copy into scratch.
 - [ ] **4.3 Block scheduling.** Port the [block interface](jit-register-allocation-materialization.md#block-interface)
   and coverage proof. Validate complete positions, including entry plus
   before and exit plus each arm. Preserve repeated arguments and arm order.

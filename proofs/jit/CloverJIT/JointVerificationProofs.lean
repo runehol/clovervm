@@ -209,4 +209,63 @@ theorem write_checks_iff (hs : SparseState.summarize (ofSchedule s) = some input
     simpa using ((minimal_iff_perm hs).mp minimal).length_eq.symm
 
 end JointVerification
+
+/-- Joint verification characterizes the three guarantees for any candidate,
+    independently of how the copies were selected or ordered. -/
+theorem verifyJoint_correct (scratch : Scratch T) (s : Sequence T) (cs : Copies T) :
+    verifyJoint scratch s cs = true ↔
+      Correct scratch s cs ∧ Optimal scratch s cs ∧ MinimalWrites scratch s cs := by
+  unfold verifyJoint
+  cases hs : SparseState.summarize (ofSchedule s) with
+  | none =>
+    have invalid : inferTypes (ofSchedule s) = none := by
+      simp [inferTypes, ← SparseState.summarize_correct, hs]
+    exact ⟨fun h => (nomatch h),
+      fun h => ((inferTypes_none_iff _).mp invalid h.1.2.1).elim⟩
+  | some input =>
+    rw [← and_assoc, JointVerification.correct_optimal_iff_reads hs]
+    dsimp only
+    cases checked : checkReads (requiredInputs input) (ofCopies scratch cs) with
+    | none =>
+      rw [← checkReads_correct, checked]
+      simp
+    | some origins =>
+      obtain ⟨legal, rfl⟩ := (checkReads_eq_some ..).mp checked
+      dsimp only
+      rw [JointVerification.write_checks_iff hs]
+      simp only [legal, and_true]
+
+/-- An identity effect admits the empty trace as a refinement. Optimality
+    therefore forbids even a first copy that writes only scratch. -/
+theorem verifyJoint_empty_iff {scratch : Scratch T} {cs : Copies T}
+    (h : verifyJoint scratch s cs = true) :
+    cs = [] ↔ ∀ p, effect (ofSchedule s) p = .program p := by
+  obtain ⟨correct, optimal, _⟩ := (verifyJoint_correct ..).mp h
+  constructor
+  · rintro rfl p
+    exact congrFun correct.1 p
+  · intro identity
+    have empty : Refines (ofSchedule s) [] :=
+      ⟨funext identity, correct.2.1, fun _ _ => trivial⟩
+    have reads := (optimal [] empty).2.2 (fun _ => none) (by trivial)
+    cases cs with
+    | nil => rfl
+    | cons c cs =>
+      have impossible := reads.1 _ List.mem_cons_self
+      contradiction
+
+variable {scratch : Scratch T} {interferes : Interference T}
+variable (safe : ScratchSafe interferes scratch) (refl : ∀ loc, interferes loc loc)
+include safe refl
+
+theorem verifyJoint_lowerSequence (s : Sequence T) (h : TypeConsistent s) :
+    verifyJoint scratch s (lowerSequence s) = true :=
+  (verifyJoint_correct ..).mpr
+    ⟨lowerSequence_refines safe refl s h, fun _ ht => lowerSequence_optimal safe refl ht,
+     lowerSequence_writes scratch h⟩
+
+theorem lowerSequence_empty_iff (h : TypeConsistent s) :
+    lowerSequence s = [] ↔ ∀ p, effect (ofSchedule s) p = .program p :=
+  verifyJoint_empty_iff (verifyJoint_lowerSequence safe refl s h)
+
 end CloverJIT
