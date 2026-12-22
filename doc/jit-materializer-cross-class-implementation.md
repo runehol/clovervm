@@ -356,13 +356,13 @@ and the v2 format unchanged.
 
 ## Stage 5 — C++ core and differential comparison
 
-- [ ] **5.1 Target and storage.** Implement the allocation type, storage
-  identity and scratch bindings for supported widths. Use byte extents
-  for stack identity while retaining kind and offset for projection.
-  Check scratch exclusion from the entire allocatable register set.
-  Test reserved roles, aliases across kinds and invalid configurations.
-  Reject saved and temporary bindings that alias across widths even
-  when no explicit transfer operand names the reserved register.
+- [x] **5.1 Target and storage.** [Allocation types](../src/jit/allocation_type.h)
+  select the existing validated scratch pair by class across widths.
+  [Storage](../src/jit/transfer_storage.h) uses register identity or byte
+  extent while preserving stack kind and offset on the original access.
+  [Tests](../tests/test_jit_allocation_type.cpp) cover aliases, overlap,
+  offset limits and invalid scratch bindings without transfer operands.
+  All 11 focused tests and `ninja -C build-debug all check` passed.
 - [ ] **5.2 Composition.** Implement typed backward lookup and stable global
   destination selection alongside [per-class composition](../src/jit/transfer_composition.cpp).
   Scan forward by storage key. Append on first sight and replace the
