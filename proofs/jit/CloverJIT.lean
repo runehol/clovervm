@@ -8,6 +8,8 @@ import CloverJIT.Inference
 import CloverJIT.InferenceExamples
 import CloverJIT.SparseOrigins
 import CloverJIT.SparseOriginsExamples
+import CloverJIT.InferenceProofs
+import CloverJIT.InferenceProofExamples
 import CloverJIT.Composition
 import CloverJIT.CompositionExamples
 import CloverJIT.CompositionProofs

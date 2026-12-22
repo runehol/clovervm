@@ -85,9 +85,11 @@ Follow [checking refinement by inference](jit-register-allocation-materializatio
   execution on every prefix. Two swaps restore the empty map but retain
   the input demands. Verified `CloverJIT.SparseOrigins` and
   `CloverJIT.SparseOriginsExamples`, including inference failures.
-- [ ] **2.3 Refinement consequences.** Prove the minimum-requirements
+- [x] **2.3 Refinement consequences.** Prove the minimum-requirements
   characterization, scratch independence criterion, mention lemmas and
   program location containment. Derive storage compatibility for outputs.
+  Verified `CloverJIT.InferenceProofs` and `CloverJIT.InferenceProofExamples`.
+  Containment uses the input minimum typing and `Refines.types`.
 - [ ] **2.4 Candidate reads.** Check reads under a fixed input typing
   using sparse origins. Prove agreement with `TraceReads`. Check ordinary
   refinement over the union of program keys. Reject an uninitialized

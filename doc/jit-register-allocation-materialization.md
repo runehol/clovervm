@@ -912,8 +912,7 @@ its origin. It retains `none` throughout execution. This direction needs
 minimality.
 
 Rewriting with [`execute_eq_origin`](#execution-and-provenance) gives
-the form used for [containment](#no-new-program-locations) and
-[normalization](#minimum-requirements-after-normalization).
+the form used for [normalization](#minimum-requirements-after-normalization).
 
 ```lean
 theorem mentions_iff_origin_typed {t : Trace} {r : Typing}
@@ -932,10 +931,11 @@ theorem Refines.locations {input output : Trace}
     Mentions output p → Mentions input p
 ```
 
-If the output mentions `p`, its minimum typing requires `effect output p`.
-This is also `effect input p`. [Requirement inclusion](#refinement-and-minimum-requirements)
-gives the same demand in the input, so the lemma in reverse gives `Mentions input p`.
-Scratch destinations may have different origins and are excluded here.
+Run both traces from the input’s minimum typing. By [`Refines.types`](#type-preservation)
+the output reads are legal and final program typings agree. If the
+output mentions `p`, it leaves `p` typed, so the input does too. Apply
+`mentions_iff_typed` in reverse to the input. This [proof](../proofs/jit/CloverJIT/InferenceProofs.lean)
+needs no minimum typing for the output. Scratch destinations may differ.
 
 Compatibility follows from containment for any allocator predicate.
 

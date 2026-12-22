@@ -170,7 +170,7 @@ theorem Refines.scratchIndependent (h : Refines a b) (independent : ScratchIndep
 
 -- Only source cells need their incoming types. A write to one of them
 -- also gets its type from a source in the same set.
-private theorem reads_of_sources {σ τ : Typing T} (reads : TraceReads σ c)
+theorem TraceReads.of_sources {σ τ : Typing T} (reads : TraceReads σ c)
     (agree : ∀ p ∈ c, ∀ x ∈ p.assignments, σ x.src = τ x.src) : TraceReads τ c := by
   induction c generalizing σ τ with
   | nil => trivial
@@ -195,7 +195,7 @@ theorem TypeConsistent.scratchIndependent {s : Sequence T} (valid : TypeConsiste
   refine ⟨fun loc => if loc ∈ sources then σ loc else none, ?_, ?_⟩
   · intro loc outside
     simp [sources, List.mem_flatMap, List.mem_map, Ne.symm (outside _)]
-  · apply reads_of_sources reads
+  · apply reads.of_sources
     intro p hp x hx
     obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
     obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
