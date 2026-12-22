@@ -4,9 +4,9 @@ This standalone Lean project models [JIT register allocation materialization](..
 The [verification record](../../doc/jit-register-allocation-materialization.md#verification-record)
 summarizes the proof audit, differential comparisons and production checks.
 
-The Lean runner uses [version 2](../../doc/jit-register-allocation-materialization.md#aarch64-differential-notation).
-The C++ runner and shared fixtures still use [version 1](materializer-differential-format.md)
-until the [stage 5 migration](../../doc/jit-materializer-cross-class-implementation.md#stage-5--c-core-and-differential-comparison).
+The Lean and C++ runners share [version 2](../../doc/jit-register-allocation-materialization.md#aarch64-differential-notation)
+[fixtures](../../tests/materializer_differential/fixtures/) for GPR64 and
+SIMD64. Lean also exercises GPR32 and SIMD128 independently.
 
 ## Build
 

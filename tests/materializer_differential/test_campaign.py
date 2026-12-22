@@ -32,7 +32,7 @@ class CampaignTests(unittest.TestCase):
                     self.assertEqual(dst[0], src[0])
                     for location in (dst, src):
                         cls = location[0]
-                        self.assertIn(cls, ("x", "v"))
+                        self.assertIn(cls, ("x", "d"))
                         if location[1:].startswith("stack"):
                             slot = int(location[6:])
                             self.assertIn(slot, range(len(fixture["stack_slots"])))
@@ -75,16 +75,16 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(len(instructions), len(set(instructions)))
 
     def test_arm_classes_fork_after_exit(self):
-        common = Locations({"x": [], "v": []}, 2)
+        common = Locations({"x": [], "d": []}, 2)
         common.bind(0, "x")
         taken, other = common.fork(), common.fork()
-        self.assertEqual(taken.available("v"), [1])
+        self.assertEqual(taken.available("d"), [1])
         taken.bind(1, "x")
-        self.assertEqual(other.available("v"), [1])
-        other.bind(1, "v")
-        self.assertEqual(taken.available("v"), [])
+        self.assertEqual(other.available("d"), [1])
+        other.bind(1, "d")
+        self.assertEqual(taken.available("d"), [])
         self.assertEqual(other.available("x"), [0])
-        self.assertEqual(common.available("v"), [1])
+        self.assertEqual(common.available("d"), [1])
 
     def test_seed_replay_and_empty_bounds(self):
         def collect():

@@ -10,6 +10,11 @@
 | Validated against | N/A |
 | Supersedes | N/A |
 
+> This document describes the historical v1 format. Both runners now use
+> [version 2](../../doc/jit-register-allocation-materialization.md#aarch64-differential-notation).
+> See the [shared fixtures](../../tests/materializer_differential/fixtures/)
+> for current examples pending the full contract update in 5.5c.
+
 Both runners read the same **input** file and write the same **output**
 format. Input attaches parallel transfers to original instructions and
 edges. Output lists the actual sequential instructions and helper blocks.

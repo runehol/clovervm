@@ -45,7 +45,7 @@ def coverage(fixture, result):
         "helper": bool(helpers),
         "stack_copy": any(op in ("load", "store") for op, _, _ in copies),
         "cancelled_swap": cancelled,
-        "both_classes": {dst[0] for _, dst, _ in copies} == {"x", "v"},
+        "both_classes": {dst[0] for _, dst, _ in copies} == {"x", "d"},
     }
 
 

@@ -59,7 +59,7 @@ class MutationTests(unittest.TestCase):
 
     def test_change_scratch_role(self):
         with self.mutate("stack_swap") as blocks:
-            blocks[0]["body"][0][1] = "vtemporary"
+            blocks[0]["body"][0][1] = "dtemporary"
 
     def test_change_stack_slot(self):
         with self.mutate("blocked_register") as blocks:
@@ -73,7 +73,7 @@ class MutationTests(unittest.TestCase):
     def test_drop_simd_copies(self):
         with self.mutate("mixed_classes") as blocks:
             helper = blocks[2]
-            helper["body"] = [copy for copy in helper["body"] if not copy[1].startswith("v")]
+            helper["body"] = [copy for copy in helper["body"] if not copy[1].startswith("d")]
 
     def test_substitute_branch_identity(self):
         with self.mutate("self_edge") as blocks:

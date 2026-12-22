@@ -100,7 +100,7 @@ namespace cl::jit::differential
         std::string register_name(const Fixture &fixture, PhysicalRegister r)
         {
             bool gpr = r.register_class() == RegisterClass::GPR;
-            std::string name = gpr ? "x" : "v";
+            std::string name = gpr ? "x" : "d";
             auto pair = gpr ? fixture.scratch.gpr : fixture.scratch.simd;
             if(r == pair.saved)
                 return name + "saved";
@@ -119,7 +119,7 @@ namespace cl::jit::differential
                    slot.frame_offset() == stack.frame_offset())
                     return (reg.register_class() == RegisterClass::GPR
                                 ? "xstack"
-                                : "vstack") +
+                                : "dstack") +
                            std::to_string(i);
             }
             throw std::runtime_error("unmapped stack location");

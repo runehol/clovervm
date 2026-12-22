@@ -29,12 +29,12 @@ class Locations:
     def arbitrary(self, draw, bound):
         # Select destinations before sources. A slot appears just once in
         # this pool regardless of which class its first access will choose.
-        pool = self.registers["x"] + self.registers["v"] + list(range(self.slots))
+        pool = self.registers["x"] + self.registers["d"] + list(range(self.slots))
         destinations = draw(st.lists(st.sampled_from(pool), unique=True, max_size=bound))
         phase = []
         for dst in destinations:
             if isinstance(dst, int):
-                cls = self.classes.get(dst) or draw(st.sampled_from("xv"))
+                cls = self.classes.get(dst) or draw(st.sampled_from("xd"))
                 dst = self.bind(dst, cls)
             cls = dst[0]
             src = draw(st.sampled_from(self.registers[cls] + self.available(cls)))
@@ -44,7 +44,7 @@ class Locations:
         return phase
 
     def targeted(self, draw, bound):
-        cls = draw(st.sampled_from("xv"))
+        cls = draw(st.sampled_from("xd"))
         regs = self.registers[cls]
         slots = self.available(cls)
         choices = ["cycle", "fanout"]
@@ -85,7 +85,7 @@ def valid_fixtures(draw, *, max_blocks=5, max_body=4, max_phases=3, max_assignme
 
     scratch = {}
     registers = {}
-    for cls, name in (("x", "gpr"), ("v", "simd")):
+    for cls, name in (("x", "gpr"), ("d", "simd")):
         numbers = draw(st.lists(st.integers(0, 63), min_size=6, max_size=6, unique=True))
         scratch[name] = {"saved": numbers[0], "temporary": numbers[1]}
         registers[cls] = [f"{cls}{n}" for n in numbers[2:]]
@@ -127,7 +127,7 @@ def valid_fixtures(draw, *, max_blocks=5, max_body=4, max_phases=3, max_assignme
             exit_locations = fresh()
             if max_phases and max_assignments >= 2 and draw(st.booleans()):
                 # Repeat an exit swap on just one arm, cancelling it there.
-                a, b = draw(st.permutations(registers[draw(st.sampled_from("xv"))]))[:2]
+                a, b = draw(st.permutations(registers[draw(st.sampled_from("xd"))]))[:2]
                 term["exit"] = [[[a, b], [b, a]]]
                 cancel = draw(st.integers(0, len(targets) - 1))
                 transfers = [[[[a, b], [b, a]]] if i == cancel else [] for i in range(len(targets))]
@@ -141,4 +141,4 @@ def valid_fixtures(draw, *, max_blocks=5, max_body=4, max_phases=3, max_assignme
             else:
                 term["true"], term["false"] = edges
         blocks.append({"id": block_id, "entry": entry, "body": body, "terminator": term})
-    return {"version": 1, "scratch": scratch, "stack_slots": slots, "blocks": blocks}
+    return {"version": 2, "scratch": scratch, "stack_slots": slots, "blocks": blocks}

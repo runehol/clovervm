@@ -4,7 +4,7 @@
       "id": 0,
       "body": [
         ["load", "x0", "xstack0"],
-        ["load", "v0", "vstack1"],
+        ["load", "d0", "dstack1"],
         ["original", 0],
         ["mov", "x2", "x0"],
         ["mov", "x3", "x0"],

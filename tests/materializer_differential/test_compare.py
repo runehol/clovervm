@@ -96,7 +96,7 @@ class CompareTests(unittest.TestCase):
         self.assertFalse(self.failures.exists())
 
     def test_graph_schema(self):
-        for item in [["mov", "x0", "v1"], ["load", "x1", "x0"], ["store", "x1", "xstack0"],
+        for item in [["mov", "x0", "d1"], ["load", "x1", "x0"], ["store", "x1", "xstack0"],
                      ["mov", "x64", "x3"], ["load", "xsaved", "xstack00"], ["original", True],
                      ["original", 1.0], ["original", 1 << 64], ["unknown"], [], None]:
             with self.subTest(item=item), self.assertRaises(ValueError):

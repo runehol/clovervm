@@ -18,7 +18,7 @@ namespace cl::jit::differential
     namespace
     {
         void expect_borrowed(const Sequence &expected,
-                             const TransferSequence &actual)
+                             const materializer::TransferSequence &actual)
         {
             ASSERT_EQ(expected.size(), actual.size());
             for(size_t i = 0; i < expected.size(); ++i)
@@ -125,7 +125,7 @@ namespace cl::jit::differential
     TEST(JitMaterializerRunner, SparseIdsAndCancelledSelfEdge)
     {
         const auto fixture = parse_fixture(R"({
-          "version":1,
+          "version":2,
           "scratch":{"gpr":{"saved":16,"temporary":17},"simd":{"saved":30,"temporary":31}},
           "stack_slots":[],
           "blocks":[
@@ -135,8 +135,8 @@ namespace cl::jit::differential
             {"id":15,"entry":[[["x1","x0"]]],"body":[],
              "terminator":{"kind":"unconditional_branch","id":13,
                "before":[[],[["x2","x1"]],[]],
-               "exit":[[["v1","v2"],["v2","v1"]]],
-               "target":15,"transfers":[[["v1","v2"],["v2","v1"]]]}}
+               "exit":[[["d1","d2"],["d2","d1"]]],
+               "target":15,"transfers":[[["d1","d2"],["d2","d1"]]]}}
           ]})");
         CompilationSession session{test::compiler_thread()};
         const auto input = build_input(session, fixture);
@@ -180,13 +180,13 @@ namespace cl::jit::differential
         Fixture branch_fixture()
         {
             return parse_fixture(R"({
-              "version":1,
+              "version":2,
               "scratch":{"gpr":{"saved":16,"temporary":17},"simd":{"saved":30,"temporary":31}},
               "stack_slots":[{"kind":"spill_slot","offset":-3},{"kind":"local_or_temporary","offset":-9}],
               "blocks":[{"id":9,"entry":[],"body":[{"id":13,"before":[]}],
                 "terminator":{"id":7,"kind":"conditional_branch","before":[],"exit":[],
                   "true":{"target":9,"transfers":[[["xstack0","xstack1"],["xstack1","xstack0"]]]},
-                  "false":{"target":9,"transfers":[[["vstack0","vstack1"],["vstack1","vstack0"]]]}}}]
+                  "false":{"target":9,"transfers":[[["dstack0","dstack1"],["dstack1","dstack0"]]]}}}]
             })");
         }
 
@@ -222,8 +222,8 @@ namespace cl::jit::differential
           ["load","xsaved","xstack0"],["load","xtemporary","xstack1"],
           ["store","xstack0","xtemporary"],["store","xstack1","xsaved"]])"));
         EXPECT_EQ(blocks[2]["body"], Json::parse(R"([
-          ["load","vsaved","vstack0"],["load","vtemporary","vstack1"],
-          ["store","vstack0","vtemporary"],["store","vstack1","vsaved"]])"));
+          ["load","dsaved","dstack0"],["load","dtemporary","dstack1"],
+          ["store","dstack0","dtemporary"],["store","dstack1","dsaved"]])"));
 
         // Decode the same physical copies with different bindings. The
         // serializer must expose the difference even if every name resolves.

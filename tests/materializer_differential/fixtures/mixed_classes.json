@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "scratch": {"gpr": {"saved": 16, "temporary": 17}, "simd": {"saved": 30, "temporary": 31}},
   "stack_slots": [
     {"kind": "spill_slot", "offset": -7},
@@ -15,8 +15,8 @@
         "id": 1,
         "before": [],
         "exit": [],
-        "true": {"target": 8, "transfers": [[["v3", "vstack1"], ["xstack0", "x1"]]]},
-        "false": {"target": 8, "transfers": [[["vstack0", "v5"], ["x3", "xstack1"]]]}
+        "true": {"target": 8, "transfers": [[["d3", "dstack1"], ["xstack0", "x1"]]]},
+        "false": {"target": 8, "transfers": [[["dstack0", "d5"], ["x3", "xstack1"]]]}
       }
     },
     {

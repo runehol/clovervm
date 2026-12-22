@@ -58,8 +58,8 @@ def _block_id(value):
     return tuple(value)
 
 
-REGISTER = re.compile(r"[xv](?:saved|temporary|[0-9]|[1-5][0-9]|6[0-3])")
-STACK = re.compile(r"[xv]stack(?:0|[1-9][0-9]*)")
+REGISTER = re.compile(r"[xd](?:saved|temporary|[0-9]|[1-5][0-9]|6[0-3])")
+STACK = re.compile(r"[xd]stack(?:0|[1-9][0-9]*)")
 OPERANDS = {"mov": (REGISTER, REGISTER), "load": (REGISTER, STACK), "store": (STACK, REGISTER)}
 TARGETS = {"terminal": (), "unconditional_branch": ("target",), "conditional_branch": ("true", "false")}
 

@@ -2526,15 +2526,11 @@ with the location for that occurrence. It prints explicit copies as
 
 ### Differential tests for the materializer
 
-The [Lean runner](../proofs/jit/CloverJIT/MaterializerDifferential/Runner.lean)
-uses [version 2](#aarch64-differential-notation). The
-[C++ runner](../tests/materializer_differential/runner.cpp) and shared
-fixtures still use [version 1](../proofs/jit/materializer-differential-format.md).
-[Stage 5.5](jit-materializer-cross-class-implementation.md#stage-5--c-core-and-differential-comparison)
-will bring the runners and Python harness onto version 2. Following the
-[GC verification approach](../proofs/gc/README.md), the runners will read
-the same allocated CFG and emit complete symbolic results before
-layout or fallthrough elimination.
+Following the [GC verification approach](../proofs/gc/README.md), the
+[Lean](../proofs/jit/CloverJIT/MaterializerDifferential/Runner.lean) and
+[C++](../tests/materializer_differential/runner.cpp) runners read the
+same [version 2 fixtures](../tests/materializer_differential/fixtures/)
+and emit complete symbolic results before layout or fallthrough elimination.
 
 Lean assembles each block once and projects its original and possible
 helpers from that result. In the revised
@@ -2555,14 +2551,14 @@ summaries. Production composition keeps its [typed backwards lookup](#compositio
    also cover branch overlays, concrete stack attributes and parameter
    preservation before serialization.
 
-Python will compare the assembled CFGs exactly. This checks routing,
+Python compares the assembled CFGs exactly. This checks routing,
 instruction order and access metadata that the semantic checks omit.
 
 ### AArch64 differential notation
 
 Instantiate the generic Lean model for AArch64 in the differential runner.
-The [shipped format](../proofs/jit/materializer-differential-format.md)
-uses `v` for eight-byte SIMD accesses. The revised format uses `d` for
+The [previous format](../proofs/jit/materializer-differential-format.md)
+used `v` for eight-byte SIMD accesses. The revised format uses `d` for
 these accesses and gives each allocation type its own prefix.
 
 | Allocation type | Register | Stack | Saved | Temporary |
@@ -2592,16 +2588,15 @@ including the reader’s width on a cycle save. For example, the cycle
 ]
 ```
 
-Migrate the generator, fixtures, decoders and comparator together.
-Initially run differential cases for GPR64 and SIMD64, the widths the
+The shared differential cases cover GPR64 and SIMD64, the widths the
 backend supports today. Exercise GPR32 and SIMD128 in Lean until C++
 can preserve those widths through projection and emission. The generic
 proofs remain independent of the AArch64 names and supported types.
 
 ### Aliased stack slots in fixtures
 
-The [shipped format](../proofs/jit/materializer-differential-format.md#input)
-requires distinct offsets. The revised format requires unique
+The [previous format](../proofs/jit/materializer-differential-format.md#input)
+required distinct offsets. The revised format requires unique
 `(kind, offset)` pairs. For example,
 
 ```json
@@ -2713,8 +2708,10 @@ the format, runner and CLI suites. The [audit](../proofs/jit/CloverJIT/Audit.lea
 guards 82 claims. Two use no axioms, six use only `propext`, 66 use
 `propext` and `Quot.sound`, and eight additionally use `Classical.choice`.
 The latter occurs in optimal requirements, write verification and helper
-prediction. The audit excludes the JSON adapters. Width-aware comparisons
-with C++ await the [stage 5 migration](jit-materializer-cross-class-implementation.md#stage-5--c-core-and-differential-comparison).
+prediction. The audit excludes the JSON adapters. The C++ and Lean runners matched
+all 12 directed [shared fixtures](../tests/materializer_differential/fixtures/)
+at the supported eight-byte widths. The seeded mixed campaign remains
+part of [Stage 5](jit-materializer-cross-class-implementation.md#stage-5--c-core-and-differential-comparison).
 
 **Historical per-class implementation (version 1).** The earlier Lean
 audit guarded 29 claims. The following results cover that implementation.

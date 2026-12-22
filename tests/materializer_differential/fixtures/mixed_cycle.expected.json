@@ -1,0 +1,23 @@
+{
+  "blocks": [
+    {
+      "id": 5,
+      "body": [
+        ["load", "d0", "dstack0"],
+        ["store", "xstack1", "x1"],
+        ["original", 1]
+      ],
+      "terminator": { "kind": "unconditional_branch", "id": 2, "target": [5, "unconditional"] }
+    },
+    {
+      "id": [5, "unconditional"],
+      "body": [
+        ["load", "dsaved", "dstack0"],
+        ["load", "xtemporary", "xstack2"],
+        ["store", "xstack1", "xtemporary"],
+        ["store", "dstack2", "dsaved"]
+      ],
+      "terminator": { "kind": "unconditional_branch", "target": 5 }
+    }
+  ]
+}

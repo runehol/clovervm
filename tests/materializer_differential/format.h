@@ -11,7 +11,7 @@
 namespace cl::jit::differential
 {
     // A schedule borrows spans into these phases while the fixture stays alive.
-    using Phase = std::vector<Transfer>;
+    using Phase = std::vector<materializer::Transfer>;
     using Sequence = std::vector<Phase>;
 
     struct FixtureInstruction

@@ -14,12 +14,12 @@ namespace cl::jit::differential
     namespace
     {
         constexpr std::string_view input = R"({
-          "version":1,
+          "version":2,
           "scratch":{"gpr":{"saved":16,"temporary":17},"simd":{"saved":30,"temporary":31}},
           "stack_slots":[{"kind":"spill_slot","offset":-1},{"kind":"incoming_parameter","offset":2}],
           "blocks":[{"id":8,"entry":[[["x1","xstack0"]]],"body":[],
             "terminator":{"kind":"conditional_branch","id":8,"before":[[["x2","x1"]]],
-              "exit":[],"true":{"target":8,"transfers":[[["vstack0","v0"]]]},
+              "exit":[],"true":{"target":8,"transfers":[[["dstack0","d0"]]]},
               "false":{"target":8,"transfers":[[["x0","xstack0"]]]}}}]
         })";
 
@@ -65,12 +65,12 @@ namespace cl::jit::differential
         ASSERT_EQ(1u, first.entry.size());
         const auto &phase = first.entry.front();
         ASSERT_EQ(2u, phase.size());
-        EXPECT_EQ(RegisterClass::GPR, phase[0].register_class);
+        EXPECT_EQ(AllocationType::GPR64, phase[0].type);
         EXPECT_EQ(StackLocationKind::SpillSlot, phase[0].source.stack().kind());
         EXPECT_EQ(-7, phase[0].source.stack().frame_offset());
         EXPECT_EQ(PhysicalRegister(RegisterClass::GPR, 0),
                   phase[0].destination.reg());
-        EXPECT_EQ(RegisterClass::SIMD, phase[1].register_class);
+        EXPECT_EQ(AllocationType::SIMD64, phase[1].type);
         EXPECT_EQ(StackLocationKind::LocalOrTemporary,
                   phase[1].source.stack().kind());
         EXPECT_EQ(-2, phase[1].source.stack().frame_offset());
@@ -103,8 +103,8 @@ namespace cl::jit::differential
     TEST(JitMaterializerFormat, ValidatesStructureAndGlobalIdentities)
     {
         EXPECT_THROW(parse_fixture("{"), FormatError);
-        reject("\"version\":1", "\"version\":2", "unsupported version");
-        reject("\"version\":1", "\"version\":true", "nonnegative integer");
+        reject("\"version\":2", "\"version\":1", "unsupported version");
+        reject("\"version\":2", "\"version\":true", "nonnegative integer");
         reject("\"id\":8", "\"id\":-1", "nonnegative integer");
         reject("\"id\":8", "\"id\":1.5", "nonnegative integer");
         reject("\"body\":[]", "\"body\":{}", "expected array");
@@ -132,7 +132,10 @@ namespace cl::jit::differential
         reject("temporary\":17", "temporary\":16", "distinct scratch");
         reject("saved\":30", "saved\":256", "register out of range");
         reject("incoming_parameter", "bad", "unknown stack kind");
-        reject("offset\":2", "offset\":-1", "duplicate stack offset");
+        EXPECT_NO_THROW(
+            parse_fixture(change(R"("offset":2)", R"("offset":-1)")));
+        reject(R"("incoming_parameter","offset":2)",
+               R"("spill_slot","offset":-1)", "duplicate stack slot");
         for(auto n: {"-2147483649", "2147483648", "18446744073709551615",
                      "false", "1.5"})
             reject("offset\":2", std::string("offset\":") + n, "outside int32");
@@ -149,15 +152,18 @@ namespace cl::jit::differential
     TEST(JitMaterializerFormat, ChecksLocationsAndParallelDestinations)
     {
         reject("xstack0", "xstack2", "unknown stack slot");
-        for(auto name: {"v", "vstack", "v01", "vstack00", "vsaved", "v-1",
-                        "v1junk", "v18446744073709551616"})
-            reject("v0", name, "invalid location index");
+        for(auto name: {"d", "dstack", "d01", "dstack00", "dsaved", "d-1",
+                        "d1junk", "d18446744073709551616"})
+            reject("d0", name, "invalid location index");
         reject("x1", "x64", "register out of range");
         reject("x2", "x16", "reserved scratch");
-        reject("v0", "v31", "reserved scratch");
-        reject("x2", "v2", "cross-class");
-        reject("v0", "xstack1", "cross-class");
+        reject("d0", "d31", "reserved scratch");
+        reject("x2", "d2", "cross-class");
+        reject("d0", "xstack1", "cross-class");
         reject("x2", "z2", "invalid location class");
+        reject("d0", "v0", "invalid location class");
+        reject("x1", "w1", "unsupported Machine copy width");
+        reject("dstack0", "qstack0", "unsupported Machine copy width");
         reject(R"(["x2","x1"])", R"(["x2"])", "destination, source");
         reject(R"(["x2","x1"])", R"(["x2","x1"],["x2","x1"])",
                "duplicate destination");
@@ -172,23 +178,47 @@ namespace cl::jit::differential
         EXPECT_TRUE(before[1].empty());
     }
 
+    TEST(JitMaterializerFormat, ChecksAliasedReadsAndDestinationsByStorage)
+    {
+        std::string text = change(R"("offset":2)", R"("offset":-1)");
+        auto replace_entry = [&](std::string_view phase) {
+            std::string fixture = text;
+            constexpr std::string_view entry = R"(["x1","xstack0"])";
+            fixture.replace(fixture.find(entry), entry.size(), phase);
+            return parse_fixture(fixture);
+        };
+        EXPECT_THROW(replace_entry(R"(["xstack0","x1"],["dstack1","d0"])"),
+                     FormatError);
+        EXPECT_THROW(replace_entry(R"(["x1","xstack0"],["d0","dstack1"])"),
+                     FormatError);
+        EXPECT_THROW(replace_entry(R"(["xstack0","x1"]],[["d0","dstack1"])"),
+                     FormatError);
+        // The store appears first, but the load still sees the old SIMD value.
+        EXPECT_NO_THROW(replace_entry(
+            R"(["xstack0","x1"],["d0","dstack1"]],[["x1","xstack1"])"));
+    }
+
     TEST(JitMaterializerFormat, ChecksExactlyOneUninterruptedSequenceAtATime)
     {
-        // Both arms use slot 0 differently, and entry uses it before the
-        // branch.
         EXPECT_NO_THROW(parse_fixture(input));
-        reject(R"(["x2","x1"])", R"(["v1","vstack0"])", "conflicting stack");
+        reject(R"(["x2","x1"])", R"(["d1","dstack0"])",
+               "inconsistent allocation types");
         reject(R"("body":[])",
-               R"("body":[{"id":9,"before":[[["vstack0","v2"]]]}])",
-               "conflicting stack");
-        reject(R"("exit":[])", R"("exit":[[["xstack0","x3"]]])",
-               "conflicting stack");
-        reject(R"("exit":[])", R"("exit":[[["v1","vstack0"]]])",
-               "conflicting stack");
-        reject(R"(["x2","x1"])", R"(["xstack1","x2"]],[["v1","vstack1"])",
-               "conflicting stack");
+               R"("body":[{"id":9,"before":[[["d2","dstack0"]]]}])",
+               "inconsistent allocation types");
+        reject(R"("exit":[])", R"("exit":[[["dstack0","d3"]]])",
+               "inconsistent allocation types");
+        reject(R"("exit":[])", R"("exit":[[["d1","dstack0"]]])",
+               "inconsistent allocation types");
+        // Later overwrites cannot hide an invalid intermediate read.
+        reject(R"(["x2","x1"])",
+               R"(["xstack1","x2"]],[["d1","dstack1"]],[["d1","d2"])",
+               "inconsistent allocation types");
         EXPECT_NO_THROW(parse_fixture(change(
             R"("body":[])",
-            R"("body":[{"id":9,"before":[]},{"id":10,"before":[[["vstack0","v2"]]]}])")));
+            R"("body":[{"id":9,"before":[]},{"id":10,"before":[[["d2","dstack0"]]]}])")));
+        // Only the true arm overwrites the GPR slot with a SIMD value.
+        EXPECT_NO_THROW(parse_fixture(
+            change(R"("exit":[])", R"("exit":[[["xstack0","x3"]]])")));
     }
 }  // namespace cl::jit::differential

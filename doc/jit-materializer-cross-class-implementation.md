@@ -2,7 +2,7 @@
 
 [Design](jit-register-allocation-materialization.md) · [Design PR #323](https://github.com/runehol/clovervm/pull/323)
 
-**Status** — The Lean review gate is closed. Stage 5 starts with C++ target and storage.
+**Status** — The mixed C++ core and CFG projection are complete. Stage 5 continues with differential comparison.
 Each checkbox is a separately reviewable slice. Mark it complete after its
 checks pass. Revisit the next slice against the actual proofs and interfaces
 as they land.
@@ -385,12 +385,20 @@ and the v2 format unchanged.
   copies. [CFG tests](../tests/test_jit_cfg_materializer.cpp) verify stack
   aliases, IDs, overlays, duplicate arguments and selective helper routing.
   All 55 focused tests and `ninja -C build-debug all check` passed.
-- [ ] **5.5 Differential format.** Bring the C++ runner, Python generator,
-  comparator and [fixture contract](../proofs/jit/materializer-differential-format.md)
-  into agreement with version 2 and migrate the shared fixtures together.
-  Route the C++ runner through the new core.
-  Retain flat copy order and distinct slot indices for aliases. Run the
-  Lean runner tests and directed comparisons against the same fixtures.
+- [x] **5.5a Version 2 runners and shared fixtures.** The C++ fixture
+  schedule uses the mixed core. Validation checks reads before writes
+  at each complete position. The runners and Python harness matched all
+  12 shared fixtures, including exact copy order and alias indices.
+  All 61 focused C++ tests, the CLI check, 26 Python tests and
+  `ninja -C build-debug all check` passed. Independent backwards helper
+  prediction remains until 5.6.
+- [ ] **5.5b Generation and coverage.** Generate type changes, mixed cycles,
+  opposing dependencies and aliases. Update generation invariants, coverage
+  statistics and comparator mutation tests.
+- [ ] **5.5c Differential contract and verification.** Update the
+  [fixture contract](../proofs/jit/materializer-differential-format.md)
+  for version 2. Run the Lean runner suites, Python harness and all directed
+  comparisons against the shared fixtures.
 - [ ] **5.6 Independent C++ checks.** Implement forward summaries and
   joint checks in [projection](../tests/materializer_differential/projection.cpp).
   Predict helpers before matching actual blocks. Test bad copies and bad
