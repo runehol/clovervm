@@ -1,0 +1,208 @@
+# Width-aware JIT materialization implementation plan
+
+[Design](jit-register-allocation-materialization.md) · [Design PR #323](https://github.com/runehol/clovervm/pull/323)
+
+**Status** — Planned. The existing per-class implementation is the baseline.
+Each checkbox is a separately reviewable slice. Mark it complete after its
+checks pass. Start with 1.1 and revisit the next slice against the actual
+proofs and interfaces as they land.
+
+## Scope and sequencing
+
+Prove one mixed-type lowering algorithm in Lean, port it to C++, compare
+the assembled CFGs, then switch production. Keep the current allocator’s
+spill policy. Exercise touching lifetimes with explicit schedules so the
+work does not depend on the replacement allocator.
+
+- **Lean migrates in place.** Update existing modules, proofs and examples
+  in dependency order within `CloverJIT`. Add modules for new responsibilities
+  such as inference. Replace superseded claims as their modules migrate.
+  Downstream modules may temporarily fail to build.
+- **C++ runs the existing path until 6.3.** Build mixed composition and
+  resolution alongside the per-class implementation. Exercise the new
+  path through tests and the differential runner first. Keep production
+  on the existing path through allocation publication and verification.
+- Start differential and production coverage with GPR64 and SIMD64.
+  Exercise GPR32 and SIMD128 in Lean. Defer wider backend support, partial
+  stack overlap, new frame addressing and changes to allocation policy.
+- From `proofs/jit`, build migrated modules and their examples by name,
+  starting with `lake build CloverJIT.Transfer`. Record which downstream
+  targets remain pending. Keep warnings fatal and retain the [default
+  targets](../proofs/jit/lakefile.toml). Restore the full build and runner
+  tests by the end of stage 4. Lean-only slices need no VM build.
+- For C++ slices format touched sources, run focused tests and finish with
+  `ninja -C build-debug all check`. Keep the full differential campaign
+  as a separate gate. Record results against the revision tested.
+
+## Stage 1 — Lean storage and execution
+
+Use [CloverJIT](../proofs/jit/CloverJIT) and the [transfer model](jit-register-allocation-materialization.md#transfer-model).
+
+- [ ] **1.1 Typed accesses and storage.** Define abstract transfer types,
+  program register and stack accesses, storage projections, interference
+  and the scratch contract. Instantiate a small AArch64 example. Check
+  shared register identities across widths, equal stack extents across
+  classes, partial overlap and forbidden scratch aliases.
+- [ ] **1.2 Transfers and copies.** Define mixed parallel phases, sequences
+  and typed moves, loads and stores. Require unique destinations by
+  storage. Accept fan-out and identity assignments. Reject aliased
+  destinations even when their transfer types differ.
+- [ ] **1.3 Trace execution.** Project schedules and copies into one
+  `Trace`. Prove `execute_eq_origin` for arbitrary values. Contrast a
+  simultaneous swap with the same writes executed sequentially.
+- [ ] **1.4 Refinement.** Define read legality, consistency and `Refines`.
+  Prove values, types, transitivity, prepend and continue. Check a suffix
+  reading a live save and a wrong-width first read with identical origins.
+- [ ] **1.5 Continuations.** Prove scratch independence and `Refines.append`.
+  Show why appending a read of incoming scratch would be unsound.
+
+**Exit** — The semantics compare schedules and copies without a resolver,
+an allocator solution or target instruction semantics.
+
+## Stage 2 — Lean inference and sparse execution
+
+Follow [checking refinement by inference](jit-register-allocation-materialization.md#checking-refinement-by-inference).
+
+- [ ] **2.1 Functional summary.** Implement forward origin and demand
+  tracking. Prove inference decides consistency and yields the least
+  incoming typing. Include conflicting discarded reads and simultaneous
+  replacement of a slot by another type.
+- [ ] **2.2 Sparse origins.** Prove lookup after update, unique keys,
+  removal of identities and agreement with functional execution on every
+  prefix. Two swaps restore the empty map but retain the input demands.
+- [ ] **2.3 Refinement consequences.** Prove the minimum-requirements
+  characterization, scratch independence criterion, mention lemmas and
+  program location containment. Derive storage compatibility for outputs.
+- [ ] **2.4 Candidate reads.** Check reads under a fixed input typing
+  using sparse origins. Prove agreement with `TraceReads`. Check ordinary
+  refinement over the union of program keys. Reject an uninitialized
+  scratch read even when its result is overwritten.
+
+**Exit** — A forward checker can compare hand-written traces independently
+of the lowering algorithm.
+
+## Stage 3 — Lean composition and resolution
+
+Follow the [lowering algorithm](jit-register-allocation-materialization.md#lowering-transfers)
+and [proof obligations](jit-register-allocation-materialization.md#proof-of-transfer-lowering).
+
+- [ ] **3.1 Composition.** Collect destination identities in first-write
+  order, retain the last typed writer, trace sources backwards and omit
+  identities. Check cancellation, alias metadata and a slot changing type twice.
+- [ ] **3.2 Composition correctness.** Relate typed lookup to storage
+  origins under a legal typing. Prove `compose_refines` and derive
+  consistency of the normalized phase.
+- [ ] **3.3 Optimality.** Prove `compose_optimal`, exact requirements
+  for normalized transfers and `compose_requirements`. Distinguish a
+  discarded input read from an origin needed by multiple destinations.
+- [ ] **3.4 Pending assignments.** Implement pending sources, typed
+  substitutions and cached readiness. Prove reader agreement, stable
+  priority selection and correctness of readiness updates after redirection.
+- [ ] **3.5 Cycle breaking.** Prove the no-ready counting argument.
+  Save using the reader’s type. Exercise a mixed-width register swap and
+  a mixed-class stack cycle needing a temporary while a save is live.
+- [ ] **3.6 Resolver step.** Prove each choice preserves pending invariants
+  and refines the pending phase into copies plus the remaining phase.
+  Cover load reuse, fan-out and the single substitution on a cycle break.
+- [ ] **3.7 Total resolution.** Recurse on pending length. Prove
+  `resolve_refines` using `Refines.continue` and count program writes
+  separately from scratch operations.
+- [ ] **3.8 Complete sequences.** Derive joint correctness, optimality
+  and minimal program writes. Prove independent lowering of partitions
+  and show where it retains unnecessary reads or copies.
+
+**Exit** — The algorithm and its proofs cover opposing cross-class dependencies
+and cycles without partitioning the sequence by register class.
+
+## Stage 4 — Lean verification and CFG assembly
+
+- [ ] **4.1 Joint checker.** Implement the [three checks](jit-register-allocation-materialization.md#checking-joint-lowering-for-optimality)
+  using the sparse input map, fresh output origins and one program write
+  counter. Test each rejection independently, including a redundant load
+  into scratch and a duplicate program write.
+- [ ] **4.2 Verifier proof.** Prove `correct_optimal_iff`,
+  `verifyJoint_correct`, acceptance of `lowerSequence` and
+  `verifyJoint_empty_iff`. Reject inconsistent inputs. Keep composition
+  and resolution out of executable verification.
+- [ ] **4.3 Block scheduling.** Port the [block interface](jit-register-allocation-materialization.md#block-interface)
+  and coverage proof. Validate complete positions, including entry plus
+  before and exit plus each arm. Preserve repeated arguments and arm order.
+- [ ] **4.4 Block refinement.** Lift sequence results through the block
+  map. Derive description equality, instruction preservation and location
+  containment. Test terminal-only blocks and equal targets with different moves.
+- [ ] **4.5 Assembly.** Prove direct and helper routing and the
+  [CFG lookup theorem](jit-register-allocation-materialization.md#cfg-theorem).
+  Predict helpers from input map nonemptiness. Include a self-edge and
+  cancellation on just one arm.
+- [ ] **4.6 Audit.** Update [Audit.lean](../proofs/jit/CloverJIT/Audit.lean)
+  in place and run `lake build CloverJIT.Audit`. Inspect dependencies and
+  account for each retained, replaced or retired claim.
+- [ ] **4.7 Restore the Lean runner.** Adapt the existing decoder,
+  serializer and runner tests to the [revised notation](jit-register-allocation-materialization.md#aarch64-differential-notation).
+  Pin representative inputs and expected outputs for stage 5. Run the
+  [full standalone build](../proofs/jit/README.md#build) and all three
+  [runner test executables](../proofs/jit/README.md#materializer-differential-runner).
+
+**Exit** — The full Lean project builds again, including the proof audit
+and runner. Cross-language comparisons resume in 5.5 when C++ and Python
+understand the revised fixtures.
+
+## Stage 5 — C++ core and differential comparison
+
+- [ ] **5.1 Target and storage.** Implement the transfer type, storage
+  identity and scratch bindings for supported widths. Use byte extents
+  for stack identity while retaining kind and offset for projection.
+  Test reserved roles, aliases across kinds and invalid configurations.
+- [ ] **5.2 Composition.** Implement typed backward lookup and stable global
+  destination selection alongside [per-class composition](../src/jit/transfer_composition.cpp).
+  Pin order, restored identities and last-writer metadata in focused tests.
+- [ ] **5.3 Resolution.** Port the unified pending list, priorities,
+  substitutions and scratch policy alongside [the existing resolver](../src/jit/transfer_resolver.cpp).
+  Check the exact [directed copy sequences](jit-register-allocation-materialization.md#differential-cases)
+  and compare cached readiness with recomputation in Debug.
+- [ ] **5.4 CFG projection.** Exercise the new core on real CFGs through
+  the test adapter. Resolve scratch roles, preserve stack metadata and
+  check original instruction IDs, overlays, arguments and helper targets.
+- [ ] **5.5 Differential format.** Bring the C++ runner, Python generator,
+  comparator and [fixture contract](../proofs/jit/materializer-differential-format.md)
+  into agreement with 4.7. Route the C++ runner through the new core.
+  Retain flat copy order and distinct slot indices for aliases. Run the
+  Lean runner tests and directed comparisons against the same fixtures.
+- [ ] **5.6 Independent C++ checks.** Implement forward summaries and
+  joint checks in [projection](../tests/materializer_differential/projection.cpp).
+  Predict helpers before matching actual blocks. Test bad copies and bad
+  routing separately from [comparator mutations](jit-register-allocation-materialization.md#negative-tests-for-the-differential-comparator).
+- [ ] **5.7 Campaign.** Run the Python harness and the [seeded campaign](../proofs/jit/materializer-differential-format.md#recorded-campaign-results).
+  Record mixed cycles, opposing dependencies, aliases, scratch use and
+  cancellations. Add directed fixtures for gaps and preserve failing inputs.
+
+**Exit** — Compare exact assembled graphs and semantic acceptance before
+switching the production path. Explain every mismatch.
+
+## Stage 6 — Production integration and retirement
+
+- [ ] **6.1 Allocation publication.** Publish typed transfers and resolved
+  stack extents. Preserve occurrence assignments and distinct exit and
+  arm sequences. Check fixed copies and termination positions.
+- [ ] **6.2 Allocator verification.** Implement complete-position inference
+  and interference checks alongside the existing restriction. Check
+  live-through values from allocation liveness separately. Test partially
+  overlapping writes and invalid intermediate reads.
+- [ ] **6.3 Switch production.** Connect [CFG materialization](../src/jit/cfg_materializer.cpp)
+  to the tested mixed resolver and retire the single-class slot restriction
+  together. Keep the existing allocation policy and supported widths.
+  Recheck frame offsets, machine verification and emission.
+- [ ] **6.4 Integration regressions.** Run [production adapter cases](jit-register-allocation-materialization.md#integration-tests-for-production-adapters)
+  including branch fusion, side-exit recovery, spills, fallthrough and
+  unencodable stack accesses. Exercise explicit mixed schedules even
+  when the current allocator cannot generate them.
+- [ ] **6.5 Retire the old C++ path.** Remove obsolete per-class C++
+  lowering and temporary test plumbing once all consumers use the new path.
+  Repeat the Lean audit, runner tests, exact comparisons, seeded campaign
+  and Debug suite. Update the design, README and verification record with
+  measured results and remaining limitations.
+
+**Done** — Production uses one resolver for the supported transfer types.
+The proof audit, exact differential results and integration tests refer to
+the same implementation. Future allocator policy and wider machine
+accesses remain independent work.
