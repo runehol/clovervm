@@ -231,10 +231,14 @@ and cycles without partitioning the sequence by register class.
   `Option.Rel`, including transitivity and typing preservation. Instruction
   and terminator preservation hold unconditionally. [Block examples](../proofs/jit/CloverJIT/BlockExamples.lean)
   reject swapped arm transfers and a misplaced scratch load.
-- [ ] **4.5 Assembly.** Prove direct and helper routing and the
+- [x] **4.5 Assembly.** Prove direct and helper routing and the
   [CFG lookup theorem](jit-register-allocation-materialization.md#cfg-theorem).
   Predict helpers from input map nonemptiness. Include a self-edge and
   cancellation on just one arm.
+  Verified [routing, refinement and helper prediction](../proofs/jit/CloverJIT/AssemblyProofs.lean)
+  through the emitted CFG lookups. [Assembly examples](../proofs/jit/CloverJIT/AssemblyExamples.lean)
+  include a mixed-type helper and two arms with the same read requirements
+  but different helper decisions.
 - [ ] **4.6 Audit.** Update [Audit.lean](../proofs/jit/CloverJIT/Audit.lean)
   in place and run `lake build CloverJIT.Audit`. Inspect dependencies and
   account for each retained, replaced or retired claim.

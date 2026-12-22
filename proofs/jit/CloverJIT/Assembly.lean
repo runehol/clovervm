@@ -2,17 +2,19 @@ import CloverJIT.Block
 
 namespace CloverJIT
 
-inductive LoweredArm where
-  | direct (target : BlockId)
-  | viaHelper (copies : Copies) (target : BlockId)
+variable {T : Target}
 
-def lowerArm (edge : Edge Copies) : LoweredArm :=
-  if (edge.moves .gpr).isEmpty && (edge.moves .simd).isEmpty then
+inductive LoweredArm (T : Target) where
+  | direct (target : BlockId)
+  | viaHelper (copies : Copies T) (target : BlockId)
+
+def lowerArm (edge : Edge (Copies T)) : LoweredArm T :=
+  if edge.moves.isEmpty then
     .direct edge.target
   else
     .viaHelper edge.moves edge.target
 
-def assembleBlock (b : MaterializedBlock) : Block Copies LoweredArm where
+def assembleBlock (b : MaterializedBlock T) : Block (Copies T) (LoweredArm T) where
   body := b.body
   beforeTerminator := b.beforeTerminator
   terminator := b.terminator.map fun _ edge => lowerArm edge
@@ -23,43 +25,43 @@ inductive EmissionBlockId where
   deriving DecidableEq, Repr
 
 /-- A helper always branches to an original block after its copies. -/
-structure HelperBlock where
-  copies : Copies
+structure HelperBlock (T : Target) where
+  copies : Copies T
   target : BlockId
 
-def LoweredArm.next (source : BlockId) (arm : Arm) : LoweredArm → EmissionBlockId
+def LoweredArm.next (source : BlockId) (arm : Arm) : LoweredArm T → EmissionBlockId
   | .direct target => .original target
   | .viaHelper _ _ => .helper source arm
 
-def LoweredArm.helper : LoweredArm → Option HelperBlock
+def LoweredArm.helper : LoweredArm T → Option (HelperBlock T)
   | .direct _ => none
   | .viaHelper copies target => some ⟨copies, target⟩
 
-abbrev AllocatedCFG := BlockId → Option AllocatedBlock
-abbrev EmissionCFG := BlockId → Option (Block Copies LoweredArm)
+abbrev AllocatedCFG (T : Target) := BlockId → Option (AllocatedBlock T)
+abbrev EmissionCFG (T : Target) := BlockId → Option (Block (Copies T) (LoweredArm T))
 
-def transformCFG (cfg : AllocatedCFG) : EmissionCFG :=
+def transformCFG (cfg : AllocatedCFG T) : EmissionCFG T :=
   fun id => (cfg id).map (assembleBlock ∘ materialize)
 
-def lookupOriginal (cfg : EmissionCFG) (source : BlockId) :
-    Option (Block Copies EmissionBlockId) :=
+def lookupOriginal (cfg : EmissionCFG T) (source : BlockId) :
+    Option (Block (Copies T) EmissionBlockId) :=
   (cfg source).map fun b =>
     { body := b.body
       beforeTerminator := b.beforeTerminator
       terminator := b.terminator.map (LoweredArm.next source) }
 
-def lookupHelper (cfg : EmissionCFG) (source : BlockId) (arm : Arm) : Option HelperBlock :=
+def lookupHelper (cfg : EmissionCFG T) (source : BlockId) (arm : Arm) : Option (HelperBlock T) :=
   (cfg source).bind fun b => (b.terminator.atArm arm).bind LoweredArm.helper
 
 /-- The immediate successor in the projected terminator. -/
-def nextAt (cfg : EmissionCFG) (source : BlockId) (arm : Arm) : Option EmissionBlockId :=
+def nextAt (cfg : EmissionCFG T) (source : BlockId) (arm : Arm) : Option EmissionBlockId :=
   (lookupOriginal cfg source).bind fun b => b.terminator.atArm arm
 
 /-- Recover the logical edge by following the emitted target, including
     the copies and final branch of a helper if the terminator names one. -/
-def followArm (cfg : EmissionCFG) (source : BlockId) (arm : Arm) : Option (Edge Copies) := do
+def followArm (cfg : EmissionCFG T) (source : BlockId) (arm : Arm) : Option (Edge (Copies T)) := do
   match ← nextAt cfg source arm with
-  | .original target => return ⟨target, fun _ => []⟩
+  | .original target => return ⟨target, []⟩
   | .helper owner side =>
     let h ← lookupHelper cfg owner side
     return ⟨h.target, h.copies⟩
