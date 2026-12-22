@@ -7,7 +7,7 @@
 | Implementation | Implemented |
 | Scope | Differential fixtures for JIT materialization before layout and fallthrough elimination |
 | Owning layers | Lean and C++ validate fixtures and serialize results. C++ checks projection invariants. Python compares the two results. |
-| Validated against | `0f8e3b9f`, 2026-12-22 |
+| Validated against | `e6bd52e3`, 2026-12-22 |
 | Supersedes | [Version 1](#historical-version-1-results) |
 
 The [materializer](../../doc/jit-register-allocation-materialization.md)
@@ -125,11 +125,16 @@ add the campaign settings, comparison count and coverage so far to `run.json`.
 
 ### Recorded campaign results
 
-**Version 2 results.** At `6bbc7159` the C++ joint verifier accepted every
-generated output and all 1,100 assembled graphs matched Lean exactly.
-The run used the default bounds, CPython 3.15.2 and Hypothesis 6.170.15.
-Seed 4200 reproduced the earlier smoke run at `fcc1d95a`. Each subsequent
-seed contributed 250 comparisons. The total includes the smoke run.
+**Version 2 results.** At `e6bd52e3`, after removal of the per-class
+resolver, the C++ joint verifier accepted every generated output and
+all 1,100 assembled graphs matched Lean exactly. All ten counters matched
+the earlier run at `6bbc7159` for each seed. Both runners also matched
+the hand-written results for all 13 directed fixtures, counted separately.
+
+The run used CPython 3.15.2, Hypothesis 6.170.15 and the default limits
+of five blocks, four body instructions per block, three phases per schedule
+field and six assignments per phase. Seed 4200 contributed 100 comparisons and
+each subsequent seed contributed 250.
 
 The [campaign](../../tests/materializer_differential/campaign.py) counts a
 feature at most once per successful comparison. Counts overlap and inputs

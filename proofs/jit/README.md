@@ -54,6 +54,22 @@ checks that scratch saves use the incoming value's width in the
 [expected output](fixtures/widths.expected.json).
 The JSON adapters are outside the proof and axiom audit.
 
+### Checking the C++ implementation
+
+The [C++ runner](../../tests/materializer_differential/runner.cpp) and
+[AArch64 backend](../../src/jit/aarch64_backend.cpp) call the same
+`materialize_cfg`. The runner supplies explicit schedules, including slot
+reuse that the current allocator avoids. It checks the emitted copies and
+serializes the assembled graph before layout and machine code emission.
+
+After building Lean, run `ninja -C build-debug check_materializer_cpp`
+from the repository root with a configured Debug build. Follow the
+[comparison instructions](materializer-differential-format.md#comparing-both-runners)
+to check both runners against the hand-written graphs. The
+[seeded campaigns](materializer-differential-format.md#bounded-hypothesis-campaigns)
+compare the runners directly. These checks cover eight-byte accesses.
+The Lean width fixture exercises narrower and wider accesses separately.
+
 ## Transfer model
 
 [Transfer](CloverJIT/Transfer.lean) gives each `Transfer` one

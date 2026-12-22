@@ -2,8 +2,8 @@
 
 [Design](jit-register-allocation-materialization.md) · [Design PR #323](https://github.com/runehol/clovervm/pull/323)
 
-**Status** — The mixed resolver is the only C++ path. Final verification
-and documentation are next in 6.5b. Live-through interference moves to the allocator proof.
+**Status** — Final verification passed at `e6bd52e3`. The remaining step is
+standalone Lean CI in 6.6. Live-through interference moves to the allocator proof.
 Each checkbox is a separately reviewable slice. Mark it complete after its
 checks pass. Revisit the next slice against the actual proofs and interfaces
 as they land.
@@ -515,10 +515,14 @@ eight-byte accesses and cannot observe unrelated live-through values.
   interface and shared copy types. Migrated distinct schedule, composition,
   resolver and projection tests. All 257 focused C++ tests, the CLI check
   and `ninja -C build-debug all check` passed.
-- [ ] **6.5b Final verification and documentation.** Repeat the Lean audit,
-  runner tests, exact comparisons, seeded campaign and Debug suite. Update
-  the design, README and verification record with measured results and
-  remaining limitations.
+- [x] **6.5b Final verification and documentation.** At `e6bd52e3` the
+  Lean build, 82 axiom guards, three Lean runner suites, C++ CLI check,
+  55 focused C++ tests, 32 Python tests and `ninja -C build-debug all check`
+  passed. Both runners matched all 13 directed fixtures and agreed on all
+  1,100 generated graphs. All ten [coverage counters](../proofs/jit/materializer-differential-format.md#recorded-campaign-results)
+  matched the previous run for every seed. The [verification record](jit-register-allocation-materialization.md#verification-record)
+  and [README](../proofs/jit/README.md#checking-the-c-implementation)
+  describe the eight-byte comparison boundary.
 - [ ] **6.6 JIT Lean CI.** Add a standalone job to the
   [workflow](../.github/workflows/cmake-multi-platform.yml) using the
   pinned JIT toolchain. Build the Lean project, check the axiom audit

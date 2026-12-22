@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Partial |
+| Implementation | Implemented for GPR64 and SIMD64 |
 | Scope | Lowering scheduled transfers to Machine CFGs for JIT emission |
 | Owning layers | The allocator supplies assignments and transfers. The materializer lowers transfers and projects the CFG. The emitter consumes the result. |
-| Validated against | `0f8e3b9f`, 2026-12-22. See the [verification record](#verification-record). |
+| Validated against | `e6bd52e3`, 2026-12-22. See the [verification record](#verification-record). |
 | Supersedes | [Allocation materialization script](jit-allocation-materialization-script.md) and the post-allocation rewrite in [JIT register allocation](jit-register-allocation.md) |
 
 The [AArch64 backend](../src/jit/aarch64_backend.cpp) and the C++
@@ -2436,7 +2436,7 @@ shows dataflow direction independently of storage order.
 The [AArch64 instruction switch](../src/jit/aarch64_cfg_emitter.cpp)
 currently encodes the eight-byte operation for each register class.
 The [CFG materializer](../src/jit/cfg_materializer.h) checks every input
-transfer before either resolver composes the phases. An unsupported width
+transfer before the resolver composes the phases. An unsupported width
 violates the Machine contract even if consecutive swaps cancel. The
 generic mixed resolver can still operate on other widths in isolation.
 
@@ -2740,13 +2740,20 @@ guards 82 claims. Two use no axioms, six use only `propext`, 66 use
 The latter occurs in optimal requirements, write verification and helper
 prediction. The audit excludes the JSON adapters.
 
-**Mixed C++ path (version 2).** At `6bbc7159` the C++ joint verifier
-accepted every generated output and the runners matched exactly in all
-1,100 [seeded comparisons](../proofs/jit/materializer-differential-format.md#recorded-campaign-results).
-The campaign covers eight-byte GPR and SIMD accesses. The runners also
-matched all 13 directed [shared fixtures](../tests/materializer_differential/fixtures/)
-against hand-written results, including the [acyclic opposing dependencies](../tests/materializer_differential/fixtures/opposing_dependencies.json)
-added after the campaign.
+**Mixed C++ path (version 2).** At `e6bd52e3` the C++ joint verifier
+accepted every generated output. Lean and C++ produced identical graphs
+in all 1,100 [seeded comparisons](../proofs/jit/materializer-differential-format.md#recorded-campaign-results).
+Each seed reproduced all ten coverage counts from `6bbc7159`. The 32
+Python tests passed, including comparisons of both runners against all
+13 hand-written [shared fixtures](../tests/materializer_differential/fixtures/).
+
+The campaign exercises eight-byte GPR and SIMD transfers through the
+production materializer. Explicit schedules cover slot reuse across
+classes even though the current allocator separates touching spill
+intervals. The comparison ends before layout and native emission.
+The [production adapter tests](#integration-tests-for-production-adapters)
+cover those boundaries separately. All 55 focused C++ tests, the C++ CLI
+check and the full Debug suite passed.
 
 **Historical per-class implementation (version 1).** The earlier Lean
 audit guarded 29 claims. The following results cover that implementation.
