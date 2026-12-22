@@ -9,6 +9,25 @@ on:
     branches: [ "main" ]
 
 jobs:
+  jit-lean:
+    runs-on: ubuntu-latest
+    name: Lean JIT proofs
+    steps:
+    - uses: actions/checkout@v5
+
+    - uses: leanprover/lean-action@v1
+      with:
+        lake-package-directory: proofs/jit
+        auto-config: "false"
+        build: "true"
+
+    - name: Run materializer tests
+      working-directory: proofs/jit
+      run: |
+        lake exe materializer_format_tests
+        lake exe materializer_runner_tests
+        lake exe materializer_cli_tests
+
   build:
     runs-on: ${{ matrix.os }}
     name: clang ${{ matrix.build_type }} on ${{ matrix.os }}

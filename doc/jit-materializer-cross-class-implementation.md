@@ -2,11 +2,9 @@
 
 [Design](jit-register-allocation-materialization.md) · [Design PR #323](https://github.com/runehol/clovervm/pull/323)
 
-**Status** — Final verification passed at `e6bd52e3`. The remaining step is
-standalone Lean CI in 6.6. Live-through interference moves to the allocator proof.
-Each checkbox is a separately reviewable slice. Mark it complete after its
-checks pass. Revisit the next slice against the actual proofs and interfaces
-as they land.
+**Status** — Complete. Final materializer verification passed at `e6bd52e3`.
+The standalone Lean CI job is in place. Live-through interference remains
+part of the allocator proof.
 
 ## Scope and sequencing
 
@@ -523,10 +521,10 @@ eight-byte accesses and cannot observe unrelated live-through values.
   matched the previous run for every seed. The [verification record](jit-register-allocation-materialization.md#verification-record)
   and [README](../proofs/jit/README.md#checking-the-c-implementation)
   describe the eight-byte comparison boundary.
-- [ ] **6.6 JIT Lean CI.** Add a standalone job to the
-  [workflow](../.github/workflows/cmake-multi-platform.yml) using the
-  pinned JIT toolchain. Build the Lean project, check the axiom audit
-  and run the format, runner and CLI suites independently of the VM build.
+- [x] **6.6 JIT Lean CI.** The standalone [Lean JIT proofs job](../.github/workflows/cmake-multi-platform.yml)
+  builds the project with the pinned toolchain, including the axiom audit,
+  and runs the format, runner and CLI suites independently of the VM build.
+  A clean local build and all three suites passed with Lean 4.35.0.
 
 **Done** — Production uses one resolver for the supported allocation types.
 The proof audit, exact differential results and integration tests refer to
