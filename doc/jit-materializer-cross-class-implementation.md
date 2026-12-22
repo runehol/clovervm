@@ -57,9 +57,11 @@ Use [CloverJIT](../proofs/jit/CloverJIT) and the [transfer model](jit-register-a
   simultaneous swap with the same writes executed sequentially.
   Verified `CloverJIT.TransferEffect` and `CloverJIT.TransferEffectExamples`,
   including scratch origins and mixed-class stack replacement.
-- [ ] **1.4 Refinement.** Define read legality, consistency and `Refines`.
+- [x] **1.4 Refinement.** Define read legality, consistency and `Refines`.
   Prove values, types, transitivity, prepend and continue. Check a suffix
   reading a live save and a wrong-width first read with identical origins.
+  Verified `CloverJIT.Refinement` and `CloverJIT.RefinementExamples`,
+  including the mixed-class load-before-store refinement.
 - [ ] **1.5 Continuations.** Prove scratch independence and `Refines.append`.
   Show why appending a read of incoming scratch would be unsound.
 
