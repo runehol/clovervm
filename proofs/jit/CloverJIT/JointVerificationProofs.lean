@@ -11,6 +11,10 @@ def Correct (scratch : Scratch T) (s : Sequence T) (cs : Copies T) : Prop :=
 def Optimal (scratch : Scratch T) (s : Sequence T) (cs : Copies T) : Prop :=
   ∀ t : Trace T, Refines (ofSchedule s) t → Refines t (ofCopies scratch cs)
 
+def MinimalWrites (scratch : Scratch T) (s : Sequence T) (cs : Copies T) : Prop :=
+  ∀ d, countWrites scratch cs d =
+    if effect (ofSchedule s) d = .program d then 0 else 1
+
 theorem correct_optimal_iff (scratch : Scratch T) (s : Sequence T) (cs : Copies T)
     (h : TypeConsistent s) :
     Correct scratch s cs ∧ Optimal scratch s cs ↔
@@ -95,6 +99,114 @@ theorem correct_optimal_iff_reads (hs : SparseState.summarize (ofSchedule s) = s
   have valid : TypeConsistent s := ⟨_, (inferTypes_minimum inf).1⟩
   rw [correct_optimal_iff scratch s cs valid, refines_iff_minimum (requiredInputs_minimum hs),
     ← (compose_refines s valid).1]
+
+variable {scratch : Scratch T} {cs : Copies T}
+
+/-- The counter ignores scratch, but retains repeated writes and cancelled writes. -/
+theorem programWriteCount_eq (scratch : Scratch T) (cs : Copies T) :
+    programWriteCount (ofCopies scratch cs) = (programWrites scratch cs).length := by
+  let increment (n : Nat) (dst : AnyStorage T) :=
+    match dst with
+    | .program _ => n + 1
+    | .scratch _ => n
+  have count (ds : List (AnyStorage T)) (n : Nat) :
+      ds.foldl increment n = n + (ds.filterMap programDst).length := by
+    induction ds generalizing n with
+    | nil => simp
+    | cons d ds ih =>
+      rw [List.foldl_cons, ih]
+      cases d <;> simp [List.filterMap_cons, increment, programDst] <;> omega
+  unfold programWrites
+  rw [← Nat.zero_add ((List.filterMap _ _).length), ← count, List.foldl_flatMap]
+  simp only [List.foldl_map]
+  rfl
+
+private theorem unwritten (t : Trace T) (d : T.ProgramStorage)
+    (miss : AnyStorage.program d ∉ t.flatMap (fun p => p.assignments.map (·.dst))) :
+    effect t d = .program d := by
+  unfold effect
+  induction t with
+  | nil => rfl
+  | cons p t ih =>
+    simp only [List.flatMap_cons, List.mem_append, not_or] at miss
+    change lookup p (origin t (.program d)) = _
+    rw [ih miss.2]
+    have absent : p.assignments.find? (fun a => decide (a.dst = .program d)) = none :=
+      List.find?_eq_none.mpr fun a ha eq => miss.1 (List.mem_map.mpr ⟨a, ha, of_decide_eq_true eq⟩)
+    simp [lookup, absent]
+
+private theorem unchanged_of_zero {d : T.ProgramStorage} (h : countWrites scratch cs d = 0) :
+    effect (ofCopies scratch cs) d = .program d :=
+  unwritten _ _ (List.count_eq_zero.mp h)
+
+private theorem no_scratch_key (hs : SparseState.summarize (ofSchedule s) = some input)
+    (r : T.ScratchStorage) :
+    .scratch r ∉ input.origins.entries.map Prod.fst := by
+  simp [List.mem_map, Prod.exists, no_scratch_entry hs]
+
+private theorem mem_keys (hs : SparseState.summarize (ofSchedule s) = some input)
+    (d : T.ProgramStorage) :
+    .program d ∈ input.origins.entries.map Prod.fst ↔ effect (ofSchedule s) d ≠ .program d := by
+  simp [List.mem_map, Prod.exists, entry_iff hs]
+
+private theorem count_program (scratch : Scratch T) (cs : Copies T) (d : T.ProgramStorage) :
+    ((programWrites scratch cs).map AnyStorage.program).count (.program d) =
+      countWrites scratch cs d := by
+  rw [countWrites_eq]
+  induction programWrites scratch cs with
+  | nil => rfl
+  | cons x xs ih =>
+    by_cases eq : x = d <;> simp [ih, eq]
+
+private theorem minimal_iff_perm (hs : SparseState.summarize (ofSchedule s) = some input) :
+    MinimalWrites scratch s cs ↔
+      (input.origins.entries.map Prod.fst).Perm ((programWrites scratch cs).map AnyStorage.program) := by
+  rw [List.perm_iff_count]
+  constructor
+  · intro h loc
+    cases loc with
+    | program d =>
+      rw [count_program, h d, input.origins.unique.count]
+      simp only [mem_keys hs, ne_eq, ite_not]
+    | scratch r =>
+      rw [List.count_eq_zero.mpr (no_scratch_key hs r), eq_comm, List.count_eq_zero]
+      simp
+  · intro h d
+    rw [← count_program, ← h, input.origins.unique.count]
+    simp only [mem_keys hs, ne_eq, ite_not]
+
+/-- Each changed destination consumes a write. Equal lengths leave no writes
+    for other destinations or for a second write to the same destination. -/
+theorem write_checks_iff (hs : SparseState.summarize (ofSchedule s) = some input)
+    (scratch : Scratch T) (cs : Copies T) :
+    (input.origins.agreesOnProgram (Origins.execute (ofCopies scratch cs)) &&
+      programWriteCount (ofCopies scratch cs) == input.origins.entries.length) = true ↔
+    effect (ofSchedule s) = effect (ofCopies scratch cs) ∧ MinimalWrites scratch s cs := by
+  rw [Bool.and_eq_true, Origins.agreesOnProgram_iff, beq_iff_eq, programWriteCount_eq]
+  simp only [lookup_eq hs, Origins.execute_correct, execute_eq_origin, id_eq]
+  constructor
+  · rintro ⟨agree, len⟩
+    have minimal : MinimalWrites scratch s cs := by
+      apply (minimal_iff_perm hs).mpr
+      apply perm_of_coverage input.origins.unique _ (by simp [len])
+      intro loc mem
+      cases loc with
+      | scratch r => exact (no_scratch_key hs r mem).elim
+      | program d =>
+        have changed := (mem_keys hs d).mp mem
+        apply List.mem_map_of_mem
+        apply Decidable.byContradiction
+        intro miss
+        have zero := List.count_eq_zero.mpr miss
+        rw [← countWrites_eq] at zero
+        exact changed ((agree d changed).trans (unchanged_of_zero zero))
+    refine ⟨funext fun d => ?_, minimal⟩
+    by_cases same : effect (ofSchedule s) d = .program d
+    · exact same.trans (unchanged_of_zero (by rw [minimal d, ite_eq_left same])).symm
+    · exact agree d same
+  · rintro ⟨eq, minimal⟩
+    refine ⟨fun d _ => congrFun eq d, ?_⟩
+    simpa using ((minimal_iff_perm hs).mp minimal).length_eq.symm
 
 end JointVerification
 end CloverJIT

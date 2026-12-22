@@ -15,7 +15,7 @@ theorem selected_perm {α : Type} (ps : List α) (i : Fin ps.length) :
     | succ j => exact ((ih j).cons a).trans (.swap _ _ _)
 
 -- Counting by removal: each distinct required item consumes one entry of ys.
-private theorem perm_of_coverage {α : Type} {xs ys : List α}
+theorem perm_of_coverage {α : Type} {xs ys : List α}
     (unique : xs.Nodup) (cover : xs ⊆ ys) (len : xs.length = ys.length) :
     xs.Perm ys := by
   induction xs generalizing ys with

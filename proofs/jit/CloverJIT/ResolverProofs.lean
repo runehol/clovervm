@@ -309,7 +309,7 @@ theorem resolve_refines (safe : ScratchSafe interferes scratch)
 def countWrites (scratch : Scratch T) (cs : Copies T) (d : T.ProgramStorage) : Nat :=
   ((ofCopies scratch cs).flatMap fun p => p.assignments.map (·.dst)).count (.program d)
 
-private def programDst : AnyStorage T → Option T.ProgramStorage
+def programDst : AnyStorage T → Option T.ProgramStorage
   | .program d => some d
   | .scratch _ => none
 

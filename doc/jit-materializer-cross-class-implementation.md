@@ -206,9 +206,11 @@ and cycles without partitioning the sequence by register class.
   that `requiredInputs` computes the minimum typing of the composed phase.
   Keep composition and resolution out of executable verification.
   Verified [JointVerificationProofs](../proofs/jit/CloverJIT/JointVerificationProofs.lean).
-- [ ] **4.2b Origin agreement and write counts.** Prove that matching
+- [x] **4.2b Origin agreement and write counts.** Prove that matching
   changed origins and the total write count makes the program writes a
   permutation of the changed destinations. Derive the per-location counts.
+  Verified both directions of `write_checks_iff` in
+  [JointVerificationProofs](../proofs/jit/CloverJIT/JointVerificationProofs.lean).
 - [ ] **4.2c Joint verifier correctness.** Prove `verifyJoint_correct`,
   including rejection of inconsistent inputs, and `verifyJoint_lowerSequence`.
   Prove `verifyJoint_empty_iff` and `lowerSequence_empty_iff` for helper prediction.
