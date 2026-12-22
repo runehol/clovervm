@@ -2,8 +2,8 @@
 
 [Design](jit-register-allocation-materialization.md) · [Design PR #323](https://github.com/runehol/clovervm/pull/323)
 
-**Status** — The C++ differential runner verifies copies during CFG projection.
-The seeded campaign is next.
+**Status** — Stage 5 is complete. Review the C++ implementation against the
+design and Lean code before starting Stage 6.
 Each checkbox is a separately reviewable slice. Mark it complete after its
 checks pass. Revisit the next slice against the actual proofs and interfaces
 as they land.
@@ -424,12 +424,36 @@ and the v2 format unchanged.
   All 74 focused C++ tests, the CLI check, 32 Python tests and
   `ninja -C build-debug all check` passed. Both runners reproduced the
   documented example exactly.
-- [ ] **5.7 Campaign.** Run the Python harness and the [seeded campaign](../proofs/jit/materializer-differential-format.md#recorded-campaign-results).
-  Record mixed cycles, opposing dependencies, aliases, scratch use and
-  cancellations. Add directed fixtures for gaps and preserve failing inputs.
+- [x] **5.7 Campaign.** At `6bbc7159` all 32 Python tests passed, including
+  the 12 directed comparisons. The [seeded campaign](../proofs/jit/materializer-differential-format.md#recorded-campaign-results)
+  matched all 1,100 generated graphs across seeds 4200–4204. The C++ joint
+  verifier accepted every output. All ten coverage counters were positive
+  for every seed. No failures needed replay or new fixtures.
 
-**Exit** — Compare exact assembled graphs and semantic acceptance before
-switching the production path. Explain every mismatch.
+## Review gate before Stage 6
+
+Compare the Stage 5 C++ path directly with the [design](jit-register-allocation-materialization.md)
+and [Lean implementation](../proofs/jit/CloverJIT/). For each difference,
+record whether it preserves the proof assumptions, needs a fix or belongs
+to a specific production integration slice.
+
+- [ ] **Storage and composition.** Trace register identity, stack extents,
+  access metadata and scratch separation through the C++ target. Check
+  first-destination order, last-writer access and typed backwards lookup
+  against [Composition](../proofs/jit/CloverJIT/Composition.lean).
+- [ ] **Resolution.** Compare readiness updates, stable tie breaking,
+  substitutions, cycle saves and scratch lifetimes with
+  [ResolverStep](../proofs/jit/CloverJIT/ResolverStep.lean) and the
+  [resolver invariants](../proofs/jit/CloverJIT/ResolverInvariants.lean).
+- [ ] **Assembly.** Check position boundaries, helper prediction and
+  routing against [Block](../proofs/jit/CloverJIT/Block.lean) and
+  [Assembly](../proofs/jit/CloverJIT/Assembly.lean). Review concrete
+  bindings, original IDs and overlays at the Machine projection boundary.
+- [ ] **Verification.** Compare input summaries and streamed checks with
+  [SparseOrigins](../proofs/jit/CloverJIT/SparseOrigins.lean) and
+  [JointVerification](../proofs/jit/CloverJIT/JointVerification.lean).
+  Identify shared assumptions or coverage gaps the campaign cannot detect,
+  including widths outside the shared format and live-through values.
 
 ## Stage 6 — Production integration and retirement
 

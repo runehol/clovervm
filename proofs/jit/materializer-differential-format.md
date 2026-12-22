@@ -125,29 +125,43 @@ add the campaign settings, comparison count and coverage so far to `run.json`.
 
 ### Recorded campaign results
 
-**Version 2 smoke run.** All 100 comparisons matched with seed 4200,
-the default bounds, CPython 3.15.2 and Hypothesis 6.170.15 at `fcc1d95a`.
+**Version 2 results.** At `6bbc7159` the C++ joint verifier accepted every
+generated output and all 1,100 assembled graphs matched Lean exactly.
+The run used the default bounds, CPython 3.15.2 and Hypothesis 6.170.15.
+Seed 4200 reproduced the earlier smoke run at `fcc1d95a`. Each subsequent
+seed contributed 250 comparisons. The total includes the smoke run.
+
 The [campaign](../../tests/materializer_differential/campaign.py) counts a
 feature at most once per successful comparison. Counts overlap and inputs
 can repeat. Input features describe the phases before composition. Output
 features describe the agreed graph, so a cancelled cycle can contribute
 to input coverage without emitting a save.
 
-| Counter | Evidence | Count |
-|---|---|---:|
-| `slot_retyped` | A write changes a known stack type, including one inferred from a read in that phase. | 44 |
-| `slot_alias` | One uninterrupted sequence uses distinct slot indices at the same offset. | 16 |
-| `mixed_cycle` | A dependency cycle within one input phase contains multiple allocation types. | 22 |
-| `opposing_dependencies` | A phase has cross-class read-before-write dependencies in each direction. A cycle is optional. | 23 |
-| `mixed_scratch` | A copy writes a different class’s temporary between saving and consuming a value in one output sequence. | 22 |
-| `cycle_save` | An emitted copy writes a saved register. | 48 |
-| `helper` | The output contains a helper block. | 52 |
-| `stack_copy` | The output contains a load or store. | 55 |
-| `both_classes` | The output contains GPR and SIMD copies. | 58 |
-| `cancelled_swap` | A single nonidentity exit swap repeats on an arm that has no helper. | 42 |
+| Counter | 4200 | 4201 | 4202 | 4203 | 4204 | Total |
+|---|---:|---:|---:|---:|---:|---:|
+| `slot_retyped` | 44 | 121 | 124 | 120 | 138 | 547 |
+| `slot_alias` | 16 | 34 | 37 | 55 | 55 | 197 |
+| `mixed_cycle` | 22 | 51 | 46 | 61 | 74 | 254 |
+| `opposing_dependencies` | 23 | 88 | 68 | 90 | 104 | 373 |
+| `mixed_scratch` | 22 | 39 | 37 | 48 | 36 | 182 |
+| `cycle_save` | 48 | 171 | 128 | 162 | 166 | 675 |
+| `helper` | 52 | 134 | 94 | 125 | 117 | 522 |
+| `stack_copy` | 55 | 146 | 152 | 134 | 144 | 631 |
+| `both_classes` | 58 | 185 | 165 | 156 | 165 | 729 |
+| `cancelled_swap` | 42 | 90 | 51 | 76 | 87 | 346 |
 
-The full version 2 campaign follows the independent C++ checks in
-[Stage 5](../../doc/jit-materializer-cross-class-implementation.md#stage-5--c-core-and-differential-comparison).
+| Counter | Evidence |
+|---|---|
+| `slot_retyped` | A write changes a known stack type, including one inferred from a read in that phase. |
+| `slot_alias` | One uninterrupted sequence uses distinct slot indices at the same offset. |
+| `mixed_cycle` | A dependency cycle within one input phase contains multiple allocation types. |
+| `opposing_dependencies` | A phase has cross-class read-before-write dependencies in each direction. A cycle is optional. |
+| `mixed_scratch` | A copy writes a different class’s temporary between saving and consuming a value in one output sequence. |
+| `cycle_save` | An emitted copy writes a saved register. |
+| `helper` | The output contains a helper block. |
+| `stack_copy` | The output contains a load or store. |
+| `both_classes` | The output contains GPR and SIMD copies. |
+| `cancelled_swap` | A single nonidentity exit swap repeats on an arm that has no helper. |
 
 #### Historical version 1 results
 
