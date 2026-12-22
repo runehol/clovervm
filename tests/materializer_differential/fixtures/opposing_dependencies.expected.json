@@ -1,0 +1,14 @@
+{
+  "blocks": [
+    {
+      "id": 0,
+      "body": [
+        ["load", "d0", "dstack0"],
+        ["load", "x2", "xstack2"],
+        ["store", "xstack1", "x1"],
+        ["store", "dstack2", "d3"]
+      ],
+      "terminator": { "kind": "terminal", "id": 1 }
+    }
+  ]
+}

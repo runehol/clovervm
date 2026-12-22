@@ -7,7 +7,7 @@
 | Implementation | Implemented |
 | Scope | Differential fixtures for JIT materialization before layout and fallthrough elimination |
 | Owning layers | Lean and C++ validate fixtures and serialize results. C++ checks projection invariants. Python compares the two results. |
-| Validated against | `fcc1d95a`, 2026-12-22 |
+| Validated against | `0f8e3b9f`, 2026-12-22 |
 | Supersedes | [Version 1](#historical-version-1-results) |
 
 The [materializer](../../doc/jit-register-allocation-materialization.md)
@@ -248,6 +248,15 @@ The two phases before instruction 1 execute in order.
 }
 ```
 
+### Integer spelling
+
+Write every integer field as plain decimal digits with no leading zeros
+except `0` itself. Only a negative stack offset takes a minus sign.
+Use `0` for zero and `2` for the version. Fractions, exponent notation and
+negative zero are outside the shared format. The JSON parsers can disagree
+on these spellings. For example, Lean accepts `-0` as an ID and `2e0` as the
+version, while C++ rejects them.
+
 ### Locations and configuration
 
 | Allocation type | Register | Stack | Saved | Temporary | Runners |
@@ -307,6 +316,12 @@ slots 0 and 1 alias. The entry phase lists `xstack1 ← x1` before
 store replaces it. A later phase can then read the GPR value via either
 `xstack0` or `xstack1`.
 
+[Opposing dependencies](../../tests/materializer_differential/fixtures/opposing_dependencies.json)
+isolates the acyclic case. A SIMD load must precede a GPR store at offset
+−7, while a GPR load must precede a SIMD store at offset −8. Neither class
+can run first in its entirety. The [expected graph](../../tests/materializer_differential/fixtures/opposing_dependencies.expected.json)
+loads both values before either store and needs no cycle save.
+
 ### Blocks and terminators
 
 Require integer `version` 2 and a nonempty array of blocks in source order. The first
@@ -327,8 +342,9 @@ Each block has `id`, `entry`, an ordered `body` of objects with `id` and
 | `unconditional_branch` | `exit`, `target`, `transfers` |
 | `conditional_branch` | `exit`, `true`, `false`. Each arm has `target` and `transfers`. |
 
-Both runners reject malformed inputs before lowering, including missing,
-unexpected or mistyped fields and violations of the constraints above.
+For inputs using [canonical integer spelling](#integer-spelling), both
+runners reject missing, unexpected or mistyped fields and violations of
+the structural constraints above before lowering.
 
 ## Output
 

@@ -2,8 +2,8 @@
 
 [Design](jit-register-allocation-materialization.md) · [Design PR #323](https://github.com/runehol/clovervm/pull/323)
 
-**Status** — Stage 5 is complete. Review the C++ implementation against the
-design and Lean code before starting Stage 6.
+**Status** — Stage 5 and its review gate are complete. Allocation publication
+in 6.1 is next.
 Each checkbox is a separately reviewable slice. Mark it complete after its
 checks pass. Revisit the next slice against the actual proofs and interfaces
 as they land.
@@ -432,38 +432,51 @@ and the v2 format unchanged.
 
 ## Review gate before Stage 6
 
-Compare the Stage 5 C++ path directly with the [design](jit-register-allocation-materialization.md)
-and [Lean implementation](../proofs/jit/CloverJIT/). For each difference,
-record whether it preserves the proof assumptions, needs a fix or belongs
-to a specific production integration slice.
+Four reviews of `0f8e3b9f` compared the C++ path with the
+[design](jit-register-allocation-materialization.md) and
+[Lean implementation](../proofs/jit/CloverJIT/). No lowering discrepancy
+was found under the stated assumptions. The shared format exercises
+eight-byte accesses and cannot observe unrelated live-through values.
 
-- [ ] **Storage and composition.** Trace register identity, stack extents,
+- [x] **Storage and composition.** Trace register identity, stack extents,
   access metadata and scratch separation through the C++ target. Check
   first-destination order, last-writer access and typed backwards lookup
   against [Composition](../proofs/jit/CloverJIT/Composition.lean).
-- [ ] **Resolution.** Compare readiness updates, stable tie breaking,
+- [x] **Resolution.** Compare readiness updates, stable tie breaking,
   substitutions, cycle saves and scratch lifetimes with
   [ResolverStep](../proofs/jit/CloverJIT/ResolverStep.lean) and the
   [resolver invariants](../proofs/jit/CloverJIT/ResolverInvariants.lean).
-- [ ] **Assembly.** Check position boundaries, helper prediction and
+- [x] **Assembly.** Check position boundaries, helper prediction and
   routing against [Block](../proofs/jit/CloverJIT/Block.lean) and
   [Assembly](../proofs/jit/CloverJIT/Assembly.lean). Review concrete
   bindings, original IDs and overlays at the Machine projection boundary.
-- [ ] **Verification.** Compare input summaries and streamed checks with
+- [x] **Verification.** Compare input summaries and streamed checks with
   [SparseOrigins](../proofs/jit/CloverJIT/SparseOrigins.lean) and
   [JointVerification](../proofs/jit/CloverJIT/JointVerification.lean).
   Identify shared assumptions or coverage gaps the campaign cannot detect,
   including widths outside the shared format and live-through values.
 
+- [x] **5.8 Review cleanup.** Pin [acyclic opposing dependencies](../tests/materializer_differential/fixtures/opposing_dependencies.json)
+  with an exact graph and coverage assertions. Document [canonical integer
+  spelling](../proofs/jit/materializer-differential-format.md#integer-spelling)
+  and refresh the design's mixed implementation references and campaign record.
+  All 13 directed comparisons, 32 Python tests, 74 focused C++ tests,
+  the CLI check and `ninja -C build-debug all check` passed.
+
 ## Stage 6 — Production integration and retirement
 
 - [ ] **6.1 Allocation publication.** Publish typed transfers and resolved
   stack extents. Preserve occurrence assignments and distinct exit and
-  arm sequences. Check fixed copies and termination positions.
+  arm sequences. Check fixed copies and termination positions. Reject
+  unsupported widths before composition, including a narrow or wide
+  transfer that would disappear through cancellation.
 - [ ] **6.2 Allocator verification.** Implement complete-position inference
-  and interference checks alongside the existing restriction. Check
-  live-through values from allocation liveness separately. Test partially
-  overlapping writes and invalid intermediate reads.
+  and interference checks alongside the existing restriction. Require
+  unique destinations by storage per phase. Reject distinct interfering
+  extents across all reads and writes of a position, even discarded ones.
+  Test invalid intermediate reads. Use allocation liveness separately to
+  protect live-through values from writes and keep reserved scratch out of
+  all program assignments, including values absent from the schedule.
 - [ ] **6.3 Switch production.** Connect [CFG materialization](../src/jit/cfg_materializer.cpp)
   to the tested mixed resolver and retire the single-class slot restriction
   together. Keep the existing allocation policy and supported widths.
@@ -471,7 +484,11 @@ to a specific production integration slice.
 - [ ] **6.4 Integration regressions.** Run [production adapter cases](jit-register-allocation-materialization.md#integration-tests-for-production-adapters)
   including branch fusion, side-exit recovery, spills, fallthrough and
   unencodable stack accesses. Exercise explicit mixed schedules even
-  when the current allocator cannot generate them.
+  when the current allocator cannot generate them. Migrate the
+  [`RoutesEqualTargetsAndBackedgeInSourceArmOrder`](../tests/test_jit_cfg_materializer.cpp)
+  to the mixed schedule before retiring the legacy path. Preserve distinct
+  argument order on the two arms, which the single-parameter fixtures
+  cannot distinguish.
 - [ ] **6.5 Retire the old C++ path.** Remove obsolete per-class C++
   lowering and temporary test plumbing once all consumers use the new path.
   Repeat the Lean audit, runner tests, exact comparisons, seeded campaign

@@ -132,6 +132,9 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(flags("first_appearance"), set())
 
         self.assertEqual(flags("alias_reuse"), {"slot_alias", "slot_retyped", "stack_copy", "both_classes"})
+        self.assertEqual(flags("opposing_dependencies"), {
+            "stack_copy", "both_classes", "slot_retyped", "slot_alias", "opposing_dependencies",
+        })
         self.assertEqual(flags("mixed_cycle"), {
             "helper", "stack_copy", "cycle_save", "both_classes", "slot_retyped",
             "slot_alias", "mixed_cycle", "mixed_scratch", "opposing_dependencies",

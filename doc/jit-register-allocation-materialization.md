@@ -7,14 +7,14 @@
 | Implementation | Partial |
 | Scope | Lowering scheduled transfers to Machine CFGs for JIT emission |
 | Owning layers | The allocator supplies assignments and transfers. The materializer lowers transfers and projects the CFG. The emitter consumes the result. |
-| Validated against | `fcc1d95a`, 2026-12-22. See the [verification record](#verification-record). |
+| Validated against | `0f8e3b9f`, 2026-12-22. See the [verification record](#verification-record). |
 | Supersedes | [Allocation materialization script](jit-allocation-materialization-script.md) and the post-allocation rewrite in [JIT register allocation](jit-register-allocation.md) |
 
 Production uses the per-class implementation shipped in [#317](https://github.com/runehol/clovervm/pull/317).
 The [version 2 runners](../proofs/jit/materializer-differential-format.md)
 exercise the proved Lean algorithm and the parallel C++ implementation.
 The [implementation plan](jit-materializer-cross-class-implementation.md)
-tracks the remaining verification and production switch.
+tracks the production switch and retirement of the per-class path.
 
 ## Why resolve transfers across register classes?
 
@@ -1109,7 +1109,7 @@ and [update readiness](#cached-readiness). [Reader agreement](#reader-agreement)
 ensures every matching read is redirected. Repeat until empty.
 
 [Lean](../proofs/jit/CloverJIT/Pending.lean) selects a bounded index
-(`Fin ps.length`). [C++](../src/jit/transfer_resolver.cpp) uses
+(`Fin ps.length`). [C++](../src/jit/materializer_resolver.cpp) uses
 `std::ranges::min_element`. First-minimum selection and stable removal
 preserve the same tie order, including cycle starts.
 
@@ -1212,7 +1212,7 @@ Both implementations redirect surviving reads before checking readiness
 and skip the check for a consumed scratch source. For a program source,
 Lean's [`updateReady`](../proofs/jit/CloverJIT/Substitution.lean) tests for
 remaining readers and maps over the survivors if there are none.
-C++ calls `has_reader` and, if no reader remains,
+C++ calls `find_reader` and, if no reader remains,
 finds the unique pending writer, if any, and sets its flag.
 
 ### Termination and cost
@@ -2154,12 +2154,12 @@ assignment construction share a temporary index from occurrences to final
 bundles and one frame layout. Only the [published result](../src/jit/allocation_publication.h)
 survives. Bundle IDs, fragments and abstract spill slots stay private.
 
-The [`TransferSchedule` concept](../src/jit/transfer_schedule.h) pairs the
+The [`TransferScheduleFor` concept](../src/jit/transfer_schedule.h) pairs the
 [existing transfer points](../src/jit/allocation_problem.h) with the
-original CFG to obtain an [allocated block](#allocated-block). In the
-revised interface each transfer carries the bundle’s `AllocationType`.
-The shipped `register_class` field suffices only while all supported
-copies have a known eight-byte width.
+original CFG to obtain an [allocated block](#allocated-block). Production
+still uses `TransferSchedule` with a `register_class` field. The differential
+runner uses the [mixed schedule](../src/jit/materializer_composition.h)
+in `cl::jit::materializer`, where each transfer carries its `AllocationType`.
 
 ```cpp
 struct Transfer
@@ -2180,7 +2180,7 @@ concatenation without copying transfers or borrowing a local descriptor
 array. Query exit once per branch and each arm by its original `BlockEdge *`,
 even when targets coincide.
 
-[`compose_transfers`](../src/jit/transfer_composition.cpp) takes the complete
+[`compose_transfers`](../src/jit/materializer_composition.cpp) takes the complete
 sequence and returns one owning vector in [first-destination order](#composition),
 retaining the last writer’s type.
 
@@ -2336,7 +2336,7 @@ Production and differential fixtures both use real CFGs. They supply
 different schedules to the same [builder](../src/jit/cfg_materializer.h).
 
 ```cpp
-template<TransferSchedule Schedule>
+template<SupportedSchedule Schedule>
 void MaterializedBlockBuilder::materialize_block(
     const Block &original, const Schedule &schedule);
 ```
@@ -2394,7 +2394,7 @@ argument lists and branch targets from `i93`.
 
 ### Resolving locations during projection
 
-The [resolver](../src/jit/transfer_resolver.h) produces one ordered
+The [resolver](../src/jit/materializer_resolver.h) produces one ordered
 vector of copies. A pending source holds a program location or a saved
 marker. Each emitted copy carries its allocation type once. Its register
 operands use the same alternatives as `RegisterAccess`. Projection maps
@@ -2406,7 +2406,7 @@ kinds and offsets. Frame layout has already resolved spill slots.
 
 The [instruction definitions](../src/jit/instruction.def) admit the reused
 `MachineSSA` instructions at `Machine`. Three `Machine`-only instructions
-correspond to the alternatives of [`InsertedCopy`](../src/jit/transfer_resolver.h).
+correspond to the alternatives of [`CopyOperation`](../src/jit/transfer_copy.h).
 
 | Instruction | Destination attribute | Source attribute |
 |---|---|---|
@@ -2655,7 +2655,9 @@ targets with aliases AArch64 cannot express.
 | Extents | Equal ranges with different classes, adjacent ranges, containment and partial overlap across phases, including cancelled writes |
 | Invalid inputs | Aliased destinations across classes, disagreeing incoming readers, mismatched intermediate reads even if later discarded, and mismatches spanning entry/before or exit/edge |
 
-The [resolver tests](../tests/test_jit_transfer_resolver.cpp) also pin
+The [composition tests](../tests/test_jit_materializer_composition.cpp),
+[resolver tests](../tests/test_jit_materializer_resolver.cpp) and
+[directed fixtures](../tests/materializer_differential/fixtures/) pin
 deterministic choices that effect equality alone cannot distinguish.
 
 | Input phases in order | Expected choice |
@@ -2718,12 +2720,15 @@ the format, runner and CLI suites. The [audit](../proofs/jit/CloverJIT/Audit.lea
 guards 82 claims. Two use no axioms, six use only `propext`, 66 use
 `propext` and `Quot.sound`, and eight additionally use `Classical.choice`.
 The latter occurs in optimal requirements, write verification and helper
-prediction. The audit excludes the JSON adapters. The C++ and Lean runners matched
-all 12 directed [shared fixtures](../tests/materializer_differential/fixtures/)
-at the supported eight-byte widths and all 100 comparisons in the
-[version 2 smoke run](../proofs/jit/materializer-differential-format.md#recorded-campaign-results).
-The full mixed campaign remains
-part of [Stage 5](jit-materializer-cross-class-implementation.md#stage-5--c-core-and-differential-comparison).
+prediction. The audit excludes the JSON adapters.
+
+**Mixed C++ path (version 2).** At `6bbc7159` the C++ joint verifier
+accepted every generated output and the runners matched exactly in all
+1,100 [seeded comparisons](../proofs/jit/materializer-differential-format.md#recorded-campaign-results).
+The campaign covers eight-byte GPR and SIMD accesses. The runners also
+matched all 13 directed [shared fixtures](../tests/materializer_differential/fixtures/)
+against hand-written results, including the [acyclic opposing dependencies](../tests/materializer_differential/fixtures/opposing_dependencies.json)
+added after the campaign.
 
 **Historical per-class implementation (version 1).** The earlier Lean
 audit guarded 29 claims. The following results cover that implementation.
