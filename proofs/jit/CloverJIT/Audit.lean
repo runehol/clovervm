@@ -1,27 +1,141 @@
-import CloverJIT.CompositionProofs
-import CloverJIT.ResolverProofs
-import CloverJIT.SequenceProofs
-import CloverJIT.BlockProofs
 import CloverJIT.AssemblyProofs
 
-/- Guard the transitive axiom dependencies of the public claims in the default build.
-   Proof holes and new assumptions must fail the audit. -/
+/- Guard the exact transitive axiom dependencies of the public claims.
+   AssemblyProofs imports the block and verifier proof chains. The runner
+   and concrete examples are outside this audit.
 
-/-- info: 'CloverJIT.mem_distinctDestinations' depends on axioms: [propext, Quot.sound] -/
+   Classical.choice enters through optimalRequirements (deciding an existential
+   over program storage), List.perm_iff_count in the write check, and
+   Classical.not_forall in helper prediction. Keep these guards separate
+   from the lowering and CFG soundness claims. -/
+
+/- Execution, inference and refinement -/
+
+/-- info: 'CloverJIT.execute_eq_origin' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms CloverJIT.mem_distinctDestinations
+#print axioms CloverJIT.execute_eq_origin
+
+/-- info: 'CloverJIT.inferTypes_correct' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.inferTypes_correct
+
+/-- info: 'CloverJIT.inferTypes_minimum' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.inferTypes_minimum
+
+/-- info: 'CloverJIT.inferTypes_isSome_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.inferTypes_isSome_iff
+
+/-- info: 'CloverJIT.inferTypes_none_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.inferTypes_none_iff
+
+/-- info: 'CloverJIT.Refines.values' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Refines.values
+
+/-- info: 'CloverJIT.Refines.types' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Refines.types
+
+/-- info: 'CloverJIT.Refines.trans' does not depend on any axioms -/
+#guard_msgs in
+#print axioms CloverJIT.Refines.trans
+
+/-- info: 'CloverJIT.Refines.prepend' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Refines.prepend
+
+/-- info: 'CloverJIT.Refines.continue' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Refines.«continue»
+
+/-- info: 'CloverJIT.Refines.append' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Refines.append
+
+/-- info: 'CloverJIT.Refines.scratchIndependent' does not depend on any axioms -/
+#guard_msgs in
+#print axioms CloverJIT.Refines.scratchIndependent
+
+/-- info: 'CloverJIT.TypeConsistent.scratchIndependent' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.TypeConsistent.scratchIndependent
+
+/-- info: 'CloverJIT.Refines.locations' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Refines.locations
+
+/-- info: 'CloverJIT.Refines.compatible' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Refines.compatible
+
+/- Sparse execution and ordinary verification -/
+
+/-- info: 'CloverJIT.Origins.execute_correct' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Origins.execute_correct
+
+/-- info: 'CloverJIT.SparseState.summarize_correct' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.SparseState.summarize_correct
+
+/-- info: 'CloverJIT.checkReads_eq_some' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.checkReads_eq_some
+
+/-- info: 'CloverJIT.verifyRefinement_correct' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.verifyRefinement_correct
+
+/- Composition -/
 
 /-- info: 'CloverJIT.distinctDestinations_nodup' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.distinctDestinations_nodup
 
-/-- info: 'CloverJIT.compose_correct' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CloverJIT.composedAssignments_destinations' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms CloverJIT.compose_correct
+#print axioms CloverJIT.composedAssignments_destinations
 
-/-- info: 'CloverJIT.compose_locations' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CloverJIT.composedAssignments_noIdentity' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms CloverJIT.compose_locations
+#print axioms CloverJIT.composedAssignments_noIdentity
+
+/-- info: 'CloverJIT.composed_miss' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.composed_miss
+
+/-- info: 'CloverJIT.compose_effect' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.compose_effect
+
+/-- info: 'CloverJIT.compose_refines' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.compose_refines
+
+/-- info: 'CloverJIT.mem_compose_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.mem_compose_iff
+
+/-- info: 'CloverJIT.compose_optimal' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.compose_optimal
+
+/-- info: 'CloverJIT.NormalizedTransfer.requirements_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.NormalizedTransfer.requirements_eq
+
+/-- info: 'CloverJIT.compose_requirements' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.compose_requirements
+
+/- Selection, cycle breaking and resolution -/
+
+/-- info: 'CloverJIT.select_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.select_spec
 
 /-- info: 'CloverJIT.select_blocked' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -39,29 +153,107 @@ import CloverJIT.AssemblyProofs
 #guard_msgs in
 #print axioms CloverJIT.ValidPending.saved_free
 
-/-- info: 'CloverJIT.Resolver.readers_unchanged' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CloverJIT.remaining_readiness' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms CloverJIT.Resolver.readers_unchanged
+#print axioms CloverJIT.remaining_readiness
+
+/-- info: 'CloverJIT.step_length' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.step_length
 
 /-- info: 'CloverJIT.step_preserves_valid' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.step_preserves_valid
 
-/-- info: 'CloverJIT.step_correct' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CloverJIT.step_refines' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms CloverJIT.step_correct
+#print axioms CloverJIT.step_refines
 
-/-- info: 'CloverJIT.lowerSequence_correct' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CloverJIT.resolvePending_refines' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms CloverJIT.lowerSequence_correct
+#print axioms CloverJIT.resolvePending_refines
+
+/-- info: 'CloverJIT.resolve_refines' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.resolve_refines
+
+/-- info: 'CloverJIT.resolve_writes' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.resolve_writes
+
+/-- info: 'CloverJIT.resolve_countWrites' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.resolve_countWrites
+
+/- Sequence lowering and partitioning -/
+
+/-- info: 'CloverJIT.lowerSequence_refines' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.lowerSequence_refines
+
+/-- info: 'CloverJIT.lowerSequence_optimal' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.lowerSequence_optimal
 
 /-- info: 'CloverJIT.lowerSequence_locations' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.lowerSequence_locations
 
+/-- info: 'CloverJIT.lowerSequence_scratchIndependent' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.lowerSequence_scratchIndependent
+
+/-- info: 'CloverJIT.lowerSequence_writes' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.lowerSequence_writes
+
+/-- info: 'CloverJIT.lowerParts_refines' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.lowerParts_refines
+
+/-- info: 'CloverJIT.joint_refines_parts' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.joint_refines_parts
+
+/- Joint verification -/
+
+/-- info: 'CloverJIT.correct_optimal_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.correct_optimal_iff
+
+/-- info: 'CloverJIT.JointVerification.requiredInputs_minimum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.JointVerification.requiredInputs_minimum
+
+/-- info: 'CloverJIT.JointVerification.write_checks_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.JointVerification.write_checks_iff
+
+/-- info: 'CloverJIT.verifyJoint_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.verifyJoint_correct
+
+/-- info: 'CloverJIT.verifyJoint_lowerSequence' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.verifyJoint_lowerSequence
+
+/-- info: 'CloverJIT.verifyJoint_empty_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.verifyJoint_empty_iff
+
+/-- info: 'CloverJIT.lowerSequence_empty_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.lowerSequence_empty_iff
+
+/- Scheduling and block refinement -/
+
 /-- info: 'CloverJIT.schedule_coverage' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.schedule_coverage
+
+/-- info: 'CloverJIT.validSchedule_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.validSchedule_iff
 
 /-- info: 'CloverJIT.Terminator.atArm_map' depends on axioms: [propext] -/
 #guard_msgs in
@@ -75,9 +267,29 @@ import CloverJIT.AssemblyProofs
 #guard_msgs in
 #print axioms CloverJIT.Block.map_comp
 
+/-- info: 'CloverJIT.Block.Refines.trans' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms CloverJIT.Block.Refines.trans
+
 /-- info: 'CloverJIT.materialize_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.materialize_sound
+
+/-- info: 'CloverJIT.Block.Refines.effects' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms CloverJIT.Block.Refines.effects
+
+/-- info: 'CloverJIT.Block.Refines.types' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Block.Refines.types
+
+/-- info: 'CloverJIT.Block.Refines.locations' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Block.Refines.locations
+
+/-- info: 'CloverJIT.materialize_effects' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.materialize_effects
 
 /-- info: 'CloverJIT.materialize_preserves_originals' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -86,6 +298,8 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.materialize_preserves_terminator' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.materialize_preserves_terminator
+
+/- Assembly, helper prediction and CFG refinement -/
 
 /-- info: 'CloverJIT.original_presence' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -114,6 +328,18 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.transformCFG_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.transformCFG_sound
+
+/-- info: 'CloverJIT.needsHelper_iff_sparse' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.needsHelper_iff_sparse
+
+/-- info: 'CloverJIT.verifyJoint_needsHelper' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.verifyJoint_needsHelper
+
+/-- info: 'CloverJIT.helper_prediction' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.helper_prediction
 
 /-- info: 'CloverJIT.followArm_target' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

@@ -239,9 +239,10 @@ and cycles without partitioning the sequence by register class.
   through the emitted CFG lookups. [Assembly examples](../proofs/jit/CloverJIT/AssemblyExamples.lean)
   include a mixed-type helper and two arms with the same read requirements
   but different helper decisions.
-- [ ] **4.6 Audit.** Update [Audit.lean](../proofs/jit/CloverJIT/Audit.lean)
+- [x] **4.6 Audit.** Update [Audit.lean](../proofs/jit/CloverJIT/Audit.lean)
   in place and run `lake build CloverJIT.Audit`. Inspect dependencies and
-  account for each retained, replaced or retired claim.
+  account for each retained, replaced or retired claim. The audit and
+  `lake build CloverJIT` passed. See the [claim mapping](#proof-audit-migration).
 - [ ] **4.7 Restore the Lean runner.** Adapt the existing decoder,
   serializer and runner tests to the [revised notation](jit-register-allocation-materialization.md#aarch64-differential-notation).
   Pin representative inputs and expected outputs for stage 5. Run the
@@ -250,6 +251,28 @@ and cycles without partitioning the sequence by register class.
 
 **Exit** — The full Lean project builds again, including the proof audit
 and runner. Complete the review below before starting Stage 5.
+
+### Proof audit migration
+
+The audit guards 81 claims individually. Of the previous 29, 23 keep their
+names and exact axiom dependencies. These include destination uniqueness,
+selection and pending invariants, cycle safety, sequence containment,
+block coverage and mapping, instruction preservation, routing and CFG
+closure. The migrated soundness statements use typed schedules and the
+target scratch contract. The other six guards changed as follows.
+
+| Previous guard | Coverage after migration |
+|---|---|
+| `mem_distinctDestinations` | Retire the general membership equivalence. A private lemma proves that a last writer implies membership for `composed_miss`. For consistent inputs, `mem_compose_iff` characterizes exactly the destinations retained after normalization. |
+| `compose_correct` | `compose_effect` and `compose_refines` establish effect equality and legal reads for type-consistent inputs. |
+| `compose_locations` | Apply `Refines.locations` to `compose_refines`. Containment now concerns program storage and requires type consistency. |
+| `Resolver.readers_unchanged` | The private substitution lemma feeds `remaining_readiness`, which checks every surviving readiness flag. |
+| `step_correct` | `step_refines` covers the emitted prefix and residual phase, including live scratch. |
+| `lowerSequence_correct` | `lowerSequence_refines` gives effect equality and legal reads. Separate guards cover optimality, write counts and scratch independence. |
+
+Nine guards use `Classical.choice` through the minimum-requirements
+specification, the permutation/count equivalence or helper prediction.
+The lowering and CFG refinement theorems use only `propext` and `Quot.sound`.
 
 ## Review gate before Stage 5
 
