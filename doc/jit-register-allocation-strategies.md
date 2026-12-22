@@ -7,7 +7,7 @@
 | Implementation | Proof sketches only. The proposal builds on the C++ allocator and the Lean materializer. |
 | Scope | Bundle packing, assignment strategies, termination, successful allocation and transfer derivation |
 | Owning layers | Target preparation supplies feasible constraints. Liveness supplies ranges and connections. Allocation assigns bundle slices and publishes occurrence locations and transfers. Materialization lowers transfers. |
-| Source baseline | C++ and Lean sources at `aebf5cfc624cdadee9652eced3d5beb58d8a58de` on 2026-12-21 |
+| Source baseline | C++ and Lean sources at `cd82278560c03097991dd05a06e6a2b8417a4da6` |
 
 The generic allocator has two proposed guarantees for every permitted strategy.
 
@@ -18,12 +18,12 @@ The generic allocator has two proposed guarantees for every permitted strategy.
    with a complete assignment satisfying all constraints.
 
 Well-formedness requires valid ranges, operand references, timings,
-registers and classes. Two independent simultaneous register inputs on a
+registers and allocation types. Two independent simultaneous register inputs on a
 one-register target can meet those structural rules and still be infeasible.
 Changing the cost model should require no new proof of either guarantee.
 
 The scanner builds **live ranges**. Packing combines ranges with
-compatible register classes and disjoint coverage into **bundles**.
+the same allocation type and disjoint coverage into **bundles**.
 Each bundle owns an immutable occurrence list and an ordered list of
 **slices**, initially just one. Each slice selects consecutive occurrences
 by index and can receive or supply a value at its endpoints.
@@ -69,7 +69,8 @@ ensures emitted instructions respect the declared effects for every
 legal assignment.
 
 The existing [Lean block theorem](../proofs/jit/CloverJIT/BlockProofs.lean)
-takes a supplied schedule and proves that lowering preserves its effect.
+proves that lowering preserves the effect of a [valid schedule](#schedule-validity)
+given safe scratch registers and reflexive storage interference.
 
 ## A loop with a backedge
 
@@ -116,13 +117,25 @@ with all operand constraints resolved.
 
 | Input | What the proof needs |
 |---|---|
-| Live range | Block, register class and nonempty half-open interval for initial packing |
+| Live range | Block, allocation type and nonempty half-open interval for initial packing |
 | Occurrence | MachineSSA operand or result identity, structural anchor, minimum coverage and location requirement |
 | Instruction constraints | Reused input index, temporaries and clobber reservations |
 | Block boundaries | Legal cuts and their corresponding structural transfer points |
-| CFG connections | Every edge argument paired with its target parameter by edge and index |
+| CFG connections | Every edge argument paired by edge and index with a parameter of the same allocation type |
 | Target resources | Available locations, physical aliasing, reserved scratch and permitted spill storage |
 | Affinities | Opportunities to pack ranges together |
+
+The target derives the register class and copy width from
+[`AllocationType`](../src/jit/allocation_type.h).
+For example, `GPR32` and `GPR64` both use the GPR class but copy four
+and eight bytes respectively. `SIMD64` and `SIMD128` use the SIMD class
+and copy eight and sixteen bytes. Different widths of the same physical
+register still interfere. A type conversion requires an instruction.
+
+The [current publisher](../src/jit/allocation_publication.cpp) derives
+`GPR64` or `SIMD64` from the register class. The proposed scanner
+supplies the allocation type before packing so that the allocator
+can distinguish widths within a class.
 
 An edge argument and its target parameter always remain connected,
 even if packing skips their merge. The same principle applies to
@@ -379,8 +392,9 @@ structure Slice where
   location : Option Location
 
 structure Bundle where
-  occurrences : List OccurrenceId
-  slices      : List Slice
+  allocationType : AllocationType
+  occurrences    : List OccurrenceId
+  slices         : List Slice
 
 structure State where
   bundles : List Bundle
@@ -453,7 +467,7 @@ retaining that use still covers it even when its outgoing point is `E`.
    Only the first interval can start with an incoming transfer. Only the
    final interval can supply an outgoing transfer, which must also follow
    its origin. A temporary has no uses. Intervals in one slice have
-   compatible register classes and are pairwise disjoint.
+   the bundle's allocation type and are pairwise disjoint.
 4. Each assigned slice satisfies its location requirements and reservations.
 5. Assigned slices whose coverage overlaps cannot occupy aliasing
    locations. Include temporaries, clobbers and spill storage.
@@ -475,8 +489,9 @@ this before assignment. The proposed loop handles it with the same
 
 **Pack before splitting.** Start with one bundle per live range. Process
 a finite sequence of merge requests, skipping redundant requests and
-rejecting merges with incompatible register classes or overlapping
-physical coverage. Loop depth and expected copy cost can guide the order.
+accepting a merge only when the allocation types are identical and
+physical coverage is disjoint. Loop depth and expected copy cost can
+guide the order.
 
 Try to merge each edge argument with its target parameter and each
 reused input with its result. **Merging expresses the preference for
@@ -489,17 +504,11 @@ Discard the scanner's live range IDs.
 
 ### Bundle identity after packing
 
-Both children of a split stay in the same bundle. Its identity serves
-two purposes.
-
-- [Transfer reconstruction](#reconstructing-split-transfers-in-one-pass)
-  matches each outgoing point to the slices that receive its value.
-- [Spill-slot sharing](#eliminating-redundant-stores) treats all the
-  bundle's slices as one spill set. They can still use different slots.
-
-The assigner need not consult a bundle ID to choose a step. The
-[termination proof](#bounding-splits-per-bundle) counts slices within
-each bundle using the same grouping as transfer reconstruction.
+Both children stay in the same bundle. They inherit its allocation
+type and index its immutable occurrence list. The bundle also scopes
+each split point, so [transfer reconstruction](#reconstructing-split-transfers-in-one-pass)
+can connect one source to all its destinations. [Physical spill-slot
+allocation](#physical-spill-slots) works independently across bundles.
 
 ### Two assignment primitives
 
@@ -510,7 +519,7 @@ operations on an unassigned slice.
 | Step | Required evidence | Effect |
 |---|---|---|
 | `Place(sl, location)` | The location satisfies all requirements of `sl`, respects reservations and every conflicting occupant ranks strictly below `sl` | Unassign exactly those occupants and assign `sl` to the location in one step |
-| `Split(sl, cut)` | The index and any required transfer point satisfy the [cut rules](#linear-splits) | Replace `sl` with an unassigned prefix and suffix that inherit its spill set |
+| `Split(sl, cut)` | The index and any required transfer point satisfy the [cut rules](#linear-splits) | Replace `sl` with an unassigned prefix and suffix in the same bundle |
 
 Two slices conflict if their physical coverage overlaps and their
 locations alias. `Place` evicts all conflicting slices and assigns the
@@ -564,8 +573,8 @@ spill location.
 
 A fixed frame slot does not permit arbitrary spill storage just because
 both are in memory. Preparation must express any recovery restrictions
-in the occurrence requirements. Use `Place(sl, S)` for an abstract
-spill location `S`. The usual interference rules apply.
+in the occurrence requirements. Use `Place(sl, S)` with a fresh abstract
+location `S` for that slice. Physical slot reuse is decided later.
 
 ### Linear splits
 
@@ -749,9 +758,10 @@ Each range starts with a definition followed by zero or more uses.
 Packing concatenates these groups in program order because the ranges
 being merged do not overlap. Each definition remains the sole origin
 of its interval.
-Each accepted merge preserves compatible classes and disjoint physical
-coverage. The initial slices inherit these properties. No slice has an
-assignment or split transfer yet.
+Each accepted merge preserves the common allocation type and disjoint
+physical coverage. Every slice inherits its bundle's allocation type,
+including an empty slice carrying a value between split points.
+Initially no slice has an assignment or split transfer.
 
 `Place` leaves the indices and endpoints unchanged. The new assignment
 respects all requirements and reservations. Every conflicting slice
@@ -1149,10 +1159,8 @@ argument also covers an empty slice.
 
 For example, the [two Late recovery uses](#separating-uses-at-one-instruction)
 of `a` may overlap after splitting. The accumulator and `r1` can each
-recover from a separate spill location. Sharing one copy is profitable
-when legal, but the proof works even if the strategy always chooses
-fresh storage. A fixed stack requirement belongs to the fixed-location
-case instead.
+recover from a separate spill location. A fixed stack requirement
+belongs to the fixed-location case instead.
 
 #### Case 2 — Fixed locations
 
@@ -1248,8 +1256,15 @@ This replaces incremental remapping during
   every edge, including repeated arguments. Keep each edge's transfers
   in a separate parallel set.
 
+Each transfer carries its bundle's allocation type, even for stack-to-stack
+copies. Split endpoints belong to the same bundle. Edge endpoints can
+belong to different bundles, but the scan requires matching transfer
+types. Publication can therefore obtain the type from either endpoint.
+
 For both split points and edges, first derive the full set of transfers.
-Then eliminate identity transfers and omit empty sets from the schedule.
+Resolve abstract spill locations in both outputs using the same
+[physical slot assignment](#physical-spill-slots). Then eliminate
+identity transfers and omit empty sets from the schedule.
 
 ### Physical occupancy and value availability
 
@@ -1269,9 +1284,21 @@ The [origin of the interval](#state-invariants) determines when its
 value becomes available. Temporaries and clobbers constrain occupancy
 without supplying a value to a later use.
 
-At a block-local transfer boundary `P`, write `agrees(s)` for
-`physical[location(s)] = abstract[s]` in the state being considered.
-The projection proof relates the two executions on each side of `P`.
+### Transfer preservation over an arbitrary value domain
+
+Let `V` be any type. Give each slice abstract storage and each physical
+storage identity a value in the same domain. Write `storage(s)` for
+the storage identity of the location assigned to slice `s`.
+
+```text
+abstract : SliceId → V
+physical : Storage → V
+
+agrees(s) := physical[storage(s)] = abstract[s]
+```
+
+At a block-local transfer boundary `P`, require agreement on each side
+of the parallel transfers according to when the value is available.
 
 ```text
 Immediately before the parallel transfers
@@ -1296,6 +1323,40 @@ after condition covers two cases.
 An Early definition starting at `P` already reserves its location, but
 the instruction has yet to produce its value. The after condition
 therefore makes no claim about its contents.
+
+The materializer's [`executePhase`](../proofs/jit/CloverJIT/TransferEffect.lean)
+copies from the incoming state for any `V`. For each transfer from
+slice `A` to slice `B`, the same calculation applies to split points
+and [edge transfers](#establishing-the-successors-entry-invariant).
+
+```text
+physical_after[storage(B)] = physical_before[storage(A)]
+                           = abstract_before[A]
+                           = abstract_after[B]
+```
+
+The first equality uses parallel reads and [unique destinations](#destination-uniqueness).
+The second uses agreement at the source. The third is the abstract
+transfer. Together with the continuing interval case, this proves
+transfer preservation once. Instantiate it twice.
+
+| Domain `V` | What a definition supplies | What agreement establishes |
+|---|---|---|
+| Abstract machine values | The result of the opaque instruction | Each read receives the intended value |
+| `Option AllocationType` | `some` of the defining bundle's allocation type | Each read receives its declared type |
+
+For the second instantiation, every available slice carries its bundle's
+type in the abstract execution. Definitions establish this property.
+Split transfers stay within a bundle and edge transfers connect matching
+types, so both preserve it.
+
+For each uninterrupted sequence, give every incoming live storage cell
+the type of its supplying slice. Set the remaining cells to `none`.
+Non-interference makes this typing well-defined. Before each phase,
+source agreement establishes [`PhaseReads`](../proofs/jit/CloverJIT/Refinement.lean).
+Transfer preservation gives agreement for the next phase. Induction
+over the phases yields `TraceReads`, so the initial typing witnesses
+`TypeConsistent` for the whole sequence.
 
 ### Projection through an opaque instruction
 
@@ -1357,6 +1418,28 @@ at its [attachment](../proofs/jit/CloverJIT/Block.lean). The materializer's
 [`schedule_coverage` theorem](../proofs/jit/CloverJIT/BlockProofs.lean)
 then gives their execution order, including exit before the selected edge.
 
+### Schedule validity
+
+To apply [`materialize_sound`](../proofs/jit/CloverJIT/BlockProofs.lean),
+the target supplies `ScratchSafe` and proves that interference is
+reflexive. Publication must establish `ValidSchedule` for each block.
+By `validSchedule_iff`, check the complete sequence at each position,
+including block exit followed by each arm separately.
+
+[`ValidSequence`](../proofs/jit/CloverJIT/InferenceProofs.lean) has two parts.
+
+- **Type consistency.** Instantiate [transfer preservation](#transfer-preservation-over-an-arbitrary-value-domain)
+  with `Option AllocationType` to establish the required source types.
+- **Storage compatibility.** Across all phases, any two interfering
+  storage identities mentioned by the sequence must be equal. For
+  [stack accesses](#projecting-stack-locations), this rules out partial
+  overlap even when the values have disjoint lifetimes.
+
+A phase may reload a SIMD64 value and store a GPR64 value into the same
+eight-byte cell. A subsequent read of that cell must then use GPR64
+until another write changes its type. The [current verifier](../src/jit/allocation_verifier.cpp)
+checks reads and writes in this order.
+
 ### One parallel transfer set per point
 
 Combine the transfers from all bundles at the same block-local
@@ -1403,18 +1486,25 @@ For any two valid stack locations in the same frame,
 a.kind ≠ b.kind → a.frameOffset ≠ b.frameOffset
 ```
 
-Once [physical spill slots](#physical-spill-slots) are assigned, the
-materializer identifies a stack cell by its frame offset alone. Within
-each register class, encode the signed offset injectively as a Lean
-[stack slot index](../proofs/jit/CloverJIT/Transfer.lean). Equal offsets
-already imply equal kinds, so dropping the kind preserves and reflects
-physical stack location equality.
+Once [physical spill slots](#physical-spill-slots) are assigned, project
+a stack access to its [physical byte extent](../src/jit/transfer_storage.h).
+The current frame offset counts eight-byte units. Multiply it by eight
+to get the starting byte offset. The allocation type supplies the access
+width. The stack kind remains available for printing and plays no part
+in storage identity.
+
+The [mixed resolver](jit-register-allocation-materialization.md#storage-and-interference)
+requires stack extents in one uninterrupted sequence to be identical
+or disjoint.
+For example, a GPR64 and a SIMD64 access at byte offset zero both name
+`[0, 8)`. A SIMD128 access there names `[0, 16)`, which overlaps the
+first extent without being equal to it. The sequence cannot use both
+extents, even in different phases.
 
 This strengthens the [current frame layout contract](jit-register-allocation-materialization.md#shared-frame-layout).
 The [allocator tests](../tests/test_jit_register_allocator.cpp) deliberately
 alias an incoming parameter and an outgoing argument at offset `4`.
-That synthetic layout falls outside the proposed contract. Reuse of
-a spill slot across register classes remains a separate question.
+That synthetic layout falls outside the proposed contract.
 
 ### Destination uniqueness
 
@@ -1562,52 +1652,93 @@ current fallback, it must supply a binding for `b` without creating a
 physical definition. Correct transfers alone cannot establish that the
 emitter reads the right register.
 
-### Eliminating redundant stores
-
-Sharing a spill set permits reuse when safe. It does not establish that
-two slices contain the same value. One bundle can contain several
-definitions, each of which may require a store.
-
-During transfer derivation, track contents by abstract spill location
-across successive transfer points in a block. Here S2 and S4 share `S`.
-
-```text
-Slice            S1       S2       S3       S4       S5
-Assignment       x0       S        x1       S        x2
-Incoming move             S ← x0   x1 ← S   S ← x1   x2 ← S
-Decision                  store    reload   omit     reload
-```
-
-The reload into S3 leaves `S` and `x1` equal because no transfer at
-that point overwrites `S`. If neither changes, the store on entry
-to S4 would write back the same value. Omit that transfer. Keep all five
-slices and their assignments unchanged. If S4 instead uses a fresh
-location `T`, retain the store to `T` even though S2 and S4 belong to
-the same spill set.
-
-Carry this fact through register-to-register splits of the same value.
-Clear it at a value-changing definition or any possible overwrite of
-the slot. At a join, only carry a fact established by every incoming
-edge for the corresponding parameter. In the
-[loop example](#a-loop-with-a-backedge), loading `i` from `S`
-does not establish that `S` contains `j` after the add, even if both
-definitions share a register and a spill set.
-
-The proof compares the outgoing state with and without the store.
-The incoming slot must already hold the value required there after
-the parallel transfer. Check this against all writes at the point.
-When the fact is unknown, retain the store. The assigner never needs
-to track extra copies.
-
 ### Physical spill slots
 
-Assign physical slots after deriving transfers. When a reload relies on
-an earlier store, protect the stored value across the entire gap,
-including any intervening register slices.
-Different abstract locations may share a physical slot only when their
-reservations do not interfere.
-Reusing a slot based solely on the slices assigned to the stack could
-overwrite a copy the next reload depends on.
+After deriving transfers, assign physical spill slots by size. For each
+spilled slice, use its physical coverage and the size and alignment
+required by its allocation type. Bundle membership plays no role.
+
+Process the finite list of spilled slices once. Reuse a compatible slot
+only if the slice's coverage is disjoint from the coverage of every
+slice already assigned there. A fresh slot is always available in the
+abstract frame model. Each slot has a fixed byte extent disjoint from
+every other slot. **Every spill and reload accesses one whole slot.**
+The slot size must equal the access width.
+
+| Slot size | Eligible allocation types |
+|---|---|
+| 4 bytes | `GPR32` |
+| 8 bytes | `GPR64`, `SIMD64` |
+| 16 bytes | `SIMD128` |
+
+Two accesses to the same slot therefore have identical extents. Accesses
+to different slots are disjoint. The backend must guarantee the same
+[storage compatibility](#schedule-validity) for fixed stack accesses,
+including their interactions with spill slots.
+
+Slot assignment preserves each slice's [physical coverage](#physical-coverage).
+A slot is reserved only during the intervals of the slices assigned to
+it. The allocator makes no assumption about its contents in the gaps.
+When a value returns to the slot after a register slice, derive the
+store from the register as usual.
+
+Multiple destinations at the same split point already share one source.
+If the source occupies `S`, the parallel set `{ x0 ← S, x1 ← S }` reads it
+twice at that boundary. Neither read extends the source's coverage.
+Destinations that spill need distinct slots because they overlap at
+the boundary.
+
+Slices with disjoint coverage can reuse a whole slot.
+For example, at a shared boundary a reload can read a
+`SIMD64` value before a store replaces it with a `GPR64` value in the
+same parallel phase. The [current C++ allocator](../src/jit/register_assigner.cpp)
+still gives touching intervals separate slots.
+
+## Composing allocation and materialization
+
+**Claim.** Given a complete assignment reached by legal steps and the
+target contracts above, executing the materialized copies between opaque
+instructions preserves every value required by the scanned problem.
+This includes timed inputs, side-exit recovery values and successor
+parameters on the selected edge.
+
+1. Packing preserves each definition and its uses. Induction over
+   [legal splits](#value-flow-through-a-split) preserves their values
+   in abstract slice storage. Placement and eviction leave that
+   execution unchanged.
+2. Physical slot assignment preserves non-interference. The occurrence
+   map therefore identifies protected storage for every read.
+   [Transfer preservation](#transfer-preservation-over-an-arbitrary-value-domain)
+   establishes agreement after the parallel transfers and supplies the
+   incoming typing for each [valid schedule](#schedule-validity).
+3. Apply [`materialize_sound`](../proofs/jit/CloverJIT/BlockProofs.lean)
+   to each block. `Block.Refines` preserves the original instructions
+   and routing. At each scheduled position, [`Refines.values` and
+   `Refines.types`](../proofs/jit/CloverJIT/Refinement.lean) give equal
+   final values and types at every program storage location and legal
+   reads throughout the copy sequence. Apply this once to the complete
+   sequence at that position. For a selected arm this includes both
+   exit and edge transfers, even if lowering eliminates an intermediate
+   copy. Scratch contents need no agreement at the end.
+4. Start with agreement at function entry. Substitute the sequential
+   copies for each complete sequence. The same agreement now holds
+   before the next opaque instruction or at the successor's entry.
+   [Instruction fidelity](#backend-fidelity-contract) and the
+   [edge argument](#establishing-the-successors-entry-invariant) carry
+   the induction over execution, including backedges.
+
+On well-formed, feasible inputs, [successful allocation](#successful-allocation)
+supplies the complete assignment. The connection from the scanned
+problem to MachineSSA still depends on scanner correctness.
+
+### Future optimization
+
+Eliminating redundant stores is an independent optimization. It would
+require changing the value-flow proof. If a store is omitted,
+the receiving slice can no longer rely on a transfer to establish
+agreement. Prove that the slot already holds the required value and
+allocation type on every path reaching that point. Reusing the same
+slot after a gap gives no such guarantee.
 
 ## Proof and verification boundary
 
@@ -1627,12 +1758,14 @@ and inclusion in the [axiom audit](../proofs/jit/CloverJIT/Audit.lean).
 | Termination | On all well-formed inputs each step decreases the measure. A blocked decision ends the run with failure. |
 | Progress | On feasible inputs each pending slice in a reachable state admits `Place` or `Split`. |
 | Successful allocation | Preservation, termination and progress give a complete valid assignment for every permitted strategy on well-formed, feasible inputs. |
-| Frame layout | Different stack location kinds have disjoint offsets. [Offset projection](#projecting-stack-locations) preserves and reflects physical stack location equality. |
+| Schedule validity | Establish type consistency and storage compatibility over each complete sequence, with safe scratch bindings and reflexive interference supplied by the target. |
+| Frame layout | Stack kinds have disjoint offsets. [Stack extents](#projecting-stack-locations) in each uninterrupted sequence are identical or disjoint. |
 | Projection at transfer boundaries | Parallel transfers establish agreement for receiving intervals and preserve it for continuing intervals. |
 | Projection through instructions | Declared effects preserve agreement through each read and establish it for live-through values and results on normal continuation. |
 | Publication | Each timed operand and recovery use receives its required value. Each edge establishes the successor's parameter contract. |
 | Destructive instruction emission | The optional move reads the reused input after boundary transfers and preserves other inputs and live-through values. |
-| Spill storage | Omitting a redundant store preserves the transfer effect on reachable states. Physical slot allocation terminates and respects the lifetime of every stored copy. |
+| Spill storage | Slot allocation terminates, preserves slice coverage and assigns disjoint slots to overlapping slices. |
+| Composition | Apply block refinement at each complete scheduled position to preserve occurrence reads and successor entry agreement. |
 
 ### Local proof checks
 
@@ -1654,8 +1787,8 @@ Compare slice coverage, occurrence assignments and transfer effects.
   the final assignment fixed. The parallel transfers should agree.
 - Check swapped loop parameters and both arms of a post-terminator
   split that overwrites the condition register.
-- Check both a redundant store after a reload and a required store
-  after a new definition in the same spill set.
+- Check multiple reloads from one source at a split point and reuse of
+  a spill slot by another value between two spills of the first value.
 
 The existing [materializer differential tests](jit-register-allocation-materialization.md#differential-tests-for-the-materializer)
 begin downstream of this comparison. Neither differential suite would
