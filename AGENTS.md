@@ -71,6 +71,9 @@ This repository contains clovervm, a Python VM.
 - Before pushing to `main`, run `ninja -C build-release all check` at the
   exact commit being pushed. This release check is optional for pushes to PR
   branches, including when a task skill refers to pre-push release checks.
+- Give build and test commands 30 seconds on launch. If the command is still
+  running, wait 30–60 seconds on the existing session before each subsequent
+  status check.
 - Run benchmarks with `cmake --build build-release --target run_benchmark`.
 - On the shared macOS host, serialize substantial builds/full checks with
   exclusive `fcntl.flock` on `/private/tmp/clovervm-next-wave-build.lock`. While
