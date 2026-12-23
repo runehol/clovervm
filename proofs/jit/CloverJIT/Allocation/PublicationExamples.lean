@@ -1,4 +1,4 @@
-import CloverJIT.Allocation.EdgeDestinations
+import CloverJIT.Allocation.PublishedSequences
 import CloverJIT.Allocation.ProblemExamples
 
 namespace CloverJIT.Allocation.Examples
@@ -34,6 +34,10 @@ private def fanPub := fan.publish layout (scan := fanScan) (a := machine)
   (by decide) (pack_correct machine fanScan (by decide) []) (by decide) (by decide)
 
 #guard copies fanPub.splits == [(2, [(x 0, x 1), (x 2, x 1)])]
+private theorem fanUnique : fanPub.UniqueDestinations := by constructor <;> decide
+#guard (fanPub.splitSequence fanUnique 2).map (·.assignments.length) == [2]
+#guard (fanPub.splitSequence fanUnique 4).isEmpty
+
 #guard fanPub.occurrences.map (fun (k, l) => (k, l.snd.storage)) ==
   [(param.anchor, x 1), (input.anchor, x 0), (repeated.anchor, x 2)]
 
@@ -105,6 +109,11 @@ private def repeatedPub := repeatedArgs.publish layout (scan := repeatedScan) (a
 
 #guard copies repeatedPub.edges ==
   [(⟨0⟩, [(x 1, x 2), (x 0, x 2)]), (⟨1⟩, [(x 0, x 2), (x 1, x 2)])]
+
+private theorem repeatedUnique : repeatedPub.UniqueDestinations := by constructor <;> decide
+#guard (repeatedPub.edgeSequence repeatedUnique ⟨1⟩).map
+  (fun phase => phase.assignments.map (·.dst.storage)) == [[x 0, x 1]]
+#guard (repeatedPub.edgeSequence repeatedUnique ⟨2⟩).isEmpty
 
 -- Reusing the parameter on one arm instead violates the scan contract.
 example : ¬ WellFormed machine { repeatedScan with connections := [edge 0, edge 0 1] } :=

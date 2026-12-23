@@ -225,7 +225,11 @@ check the resulting occurrence order and ownership.
   The entry position and projected storage determine the parameter anchor.
   Each arm binds distinct parameters, so grouping by edge ID gives unique
   destinations regardless of connection order.
-- [ ] Package the published lists as materializer `ParallelTransfer` values.
+- [x] [Package published transfers](../proofs/jit/CloverJIT/Allocation/PublishedSequences.lean)
+  at lookup time. A missing key yields an empty sequence. A hit wraps the
+  existing list in one `ParallelTransfer` using the destination uniqueness
+  proof, which Lean erases. Prove storage compatibility across exit and edge
+  phases without combining their moves.
 - [ ] Prove agreement before and after transfers over an arbitrary value
   domain. Instantiate it for values and types. Account for unavailable
   definitions, unrelated live-through values and repeated loop executions.

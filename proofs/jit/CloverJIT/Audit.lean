@@ -2,6 +2,7 @@ import CloverJIT.Allocation.EdgeDestinations
 import CloverJIT.Allocation.SplitDestinations
 import CloverJIT.Allocation.OriginKeys
 import CloverJIT.Allocation.StorageCompatibility
+import CloverJIT.Allocation.PublishedSequences
 import CloverJIT.Allocation.FrameLayout
 import CloverJIT.Allocation.PublicationProofs
 import CloverJIT.Allocation.Completion
@@ -927,3 +928,31 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.edge_destinations' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.edge_destinations
+
+/-- info: 'CloverJIT.Allocation.Publication.splitSequence_exact' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Publication.splitSequence_exact
+
+/-- info: 'CloverJIT.Allocation.Publication.edgeSequence_exact' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Publication.edgeSequence_exact
+
+/-- info: 'CloverJIT.Allocation.Publication.contains_splitSequence' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Publication.contains_splitSequence
+
+/-- info: 'CloverJIT.Allocation.Publication.contains_edgeSequence' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Publication.contains_edgeSequence
+
+/-- info: 'CloverJIT.Allocation.Publication.ContainsSequence.append' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Publication.ContainsSequence.append
+
+/-- info: 'CloverJIT.Allocation.Assignment.publish_unique' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.publish_unique
+
+/-- info: 'CloverJIT.Allocation.Assignment.compatibleExitEdge' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.compatibleExitEdge
