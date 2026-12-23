@@ -1,4 +1,4 @@
-from urllib.parse import DefragResult, SplitResult, urldefrag, urlsplit, urlunsplit
+from urllib.parse import DefragResult, SplitResult, urldefrag, urljoin, urlsplit, urlunsplit
 
 
 parts = ('http', 'U:S:x@A@ExAmPlE%ZoNe:00080', '/a;b', 'x=%2F', 'f')
@@ -216,3 +216,77 @@ def check_defrag():
 
 
 check_defrag()
+
+
+class _FirstSplitOnly:
+    def __init__(self):
+        self.calls = 0
+
+    def __bool__(self):
+        self.calls += 1
+        return self.calls == 1
+
+
+def check_join():
+    base = 'http://H/a/b?p#f'
+    for case in (
+        ('', base), (' ', base), ('//', base), ('HTTP:', base),
+        ('child', 'http://H/a/child'), ('c//d', 'http://H/a/c/d'),
+        ('/c//d', 'http://H/c//d'), ('////c', 'http://H//c'),
+        ('/../../c', 'http://H/c'), ('c/..', 'http://H/a/'),
+        ('../..', 'http://H/'), ('%2e/%2E%2E', 'http://H/a/%2e/%2E%2E'),
+        ('child;x?x/../y#f/./g', 'http://H/a/child;x?x/../y#f/./g'),
+        ('#', 'http://H/a/b?p#'), ('?', 'http://H/a/b?'),
+        ('?#', 'http://H/a/b?#'), ('//#new', 'http://H/a/b?p#new'),
+        ('Http:child', 'http://H/a/child'),
+        (' HtTPS://Other/a/../b?#\n', ' HtTPS://Other/a/../b?#\n'),
+        ('//U:p@Other:bad/a/../b?#', 'http://U:p@Other:bad/a/../b?#'),
+        ('/\u00e9/\u6f22', 'http://H/\u00e9/\u6f22'),
+    ):
+        assert urljoin(base, case[0]) == case[1], case[0]
+
+    assert urljoin(url='#new', base=base, allow_fragments=False) == 'http://H/a/#new'
+    assert urljoin(base, '?x#frag', False) == 'http://H/a/b?x#frag'
+    fragments = _FirstSplitOnly()
+    assert urljoin(base, '', fragments) == base and fragments.calls == 0
+    assert urljoin(base, '#new', fragments) == 'http://H/a/#new'
+    assert fragments.calls == 2
+    assert urljoin('file:///a/b', 'c') == 'file:///a/c'
+    assert urljoin('file:/a/b', 'c') == 'file:/a/c'
+    assert urljoin('http:a', 'b') == 'http:b'
+    assert urljoin('x/y', '../../a') == 'a'
+    assert urljoin('telnet://H/a', 'child') == 'child'
+    assert urljoin('custom://H/a', '//Other/b') == '//Other/b'
+    assert urljoin('http://H/a/', 'child') == 'http://H/a/child'
+    assert urljoin('http://H/a', 'child') == 'http://H/child'
+
+    for url in ('HTTP://[bad', 'HTTP://[::1]', 'HTTP://\u00e9'):
+        assert urljoin('', url) is url
+        assert urljoin(url, '') is url
+    assert urljoin('http://H:bad/a/b', 'child') == 'http://H:bad/a/child'
+    for case in (('http://[bad', 'https://H'), ('http://H', 'https://H]')):
+        try:
+            urljoin(case[0], case[1])
+        except ValueError as error:
+            assert str(error) == 'Invalid IPv6 URL'
+        else:
+            assert False
+    for case in (('http://[::1]', 'https://H'), ('http://H', '//\u00e9'),
+                 ('http://\u00e9', '//H')):
+        try:
+            urljoin(case[0], case[1])
+        except NotImplementedError:
+            pass
+        else:
+            assert False
+    for args in ((), ('base',), ('base', 'url', True, 'extra'),
+                 (b'', 'url'), ('base', b'url'), ('', None)):
+        try:
+            urljoin(*args)
+        except TypeError:
+            pass
+        else:
+            assert False
+
+
+check_join()

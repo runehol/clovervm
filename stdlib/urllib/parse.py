@@ -1,9 +1,9 @@
 # Portions adapted from CPython's Lib/urllib/parse.py, Python 3.14.10.
 # Copyright (c) Python Software Foundation.
 # Derived portions are licensed under the PSF License Agreement.
-"""URL splitting, reconstruction, fragment removal, and quoting.
+"""URL splitting, reconstruction, joining, fragment removal, and quoting.
 
-URL splitting accepts text and supports ASCII authorities without brackets.
+URL splitting and joining accept text and support bracket-free ASCII authorities.
 Percent conversion uses stored str/bytes/subclass payloads or builtin
 bytearrays. Text encoding supports the VM's UTF-8/Latin-1 strict codecs.
 """
@@ -17,11 +17,14 @@ from collections import _pair
 
 __all__ = ['quote_from_bytes', 'unquote_to_bytes', 'quote', 'quote_plus',
            'urlencode', 'urlsplit', 'urlunsplit', 'SplitResult', 'urldefrag',
-           'DefragResult']
+           'DefragResult', 'urljoin']
 _c0_or_space = ('\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f' +
                 '\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f ')
 _scheme_letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
 _scheme_chars = _scheme_letters + '0123456789+-.'
+_uses_relative = ('ftp', 'http', 'gopher', 'nntp', 'imap', 'wais', 'file',
+                  'https', 'shttp', 'mms', 'prospero', 'rtsp', 'rtsps', 'rtspu',
+                  'sftp', 'svn', 'svn+ssh', 'ws', 'wss')
 _uses_netloc = ('ftp', 'http', 'gopher', 'nntp', 'telnet', 'imap', 'wais',
                 'file', 'mms', 'https', 'shttp', 'snews', 'prospero', 'rtsp',
                 'rtsps', 'rtspu', 'rsync', 'svn', 'svn+ssh', 'sftp', 'nfs',
@@ -265,6 +268,69 @@ def _urlunsplit(scheme, netloc, path, query, fragment):
     if fragment is not None:
         path += '#' + fragment
     return path
+
+
+def urljoin(base, url, allow_fragments=True):
+    """Resolve a text URL against a base URL."""
+    base_text = _str.__str__(base)
+    url_text = _str.__str__(url)
+    if not base_text:
+        return url
+    if not url_text:
+        return base
+
+    base_parts = _urlsplit(base_text, '', allow_fragments)
+    base_scheme = base_parts[0]
+    base_netloc = base_parts[1]
+    if base_netloc is not None:
+        _check_netloc(base_netloc)
+    parts = _urlsplit(url_text, '', allow_fragments)
+    netloc = parts[1]
+    if netloc is not None:
+        _check_netloc(netloc)
+
+    scheme = parts[0] or base_scheme
+    if scheme != base_scheme or (scheme and scheme not in _uses_relative):
+        return url
+    path = parts[2]
+    query = parts[3]
+    fragment = parts[4]
+    if not scheme or scheme in _uses_netloc:
+        if netloc:
+            return _urlunsplit(scheme, netloc, path, query, fragment)
+        netloc = base_netloc
+
+    base_path = base_parts[2]
+    if not path:
+        if query is None:
+            query = base_parts[3]
+            if fragment is None:
+                fragment = base_parts[4]
+        return _urlunsplit(scheme, netloc, base_path, query, fragment)
+
+    absolute_path = path.startswith('/')
+    segments = path.split('/')
+    if not absolute_path:
+        directories = base_path.split('/')
+        if directories[-1]:
+            directories.pop()
+        segments = directories + segments
+
+    resolved = []
+    last = len(segments) - 1
+    for i in range(last + 1):
+        segment = segments[i]
+        # Relative merging drops redundant slashes but keeps the endpoints.
+        if not segment and not absolute_path and 0 < i < last:
+            continue
+        if segment == '..':
+            if resolved:
+                resolved.pop()
+        elif segment != '.':
+            resolved.append(segment)
+    if segments[-1] in ('.', '..'):
+        resolved.append('')
+    return _urlunsplit(scheme, netloc, '/'.join(resolved) or '/', query, fragment)
 
 
 def urldefrag(url):
