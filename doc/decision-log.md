@@ -67,6 +67,9 @@ rationale that remains clear from those sources.
 | D-0015 | Use copying collection and add minor collections after full movement | Accepted |
 | D-0016 | Use CloverLint to check VM contracts | Accepted |
 | D-0017 | Verify detachable algorithms against executable models | Accepted |
+| D-0018 | Separate allocation correctness from materialization correctness | Accepted |
+| D-0019 | Preserve original instruction references through materialization | Accepted |
+| D-0020 | Separate allocation type from storage identity | Accepted |
 
 ## D-0001: Compile Whole Functions Rather Than Hot Traces
 
@@ -1136,11 +1139,107 @@ corresponding state through the whole VM. The proof establishes properties of
 the model. Differential tests check agreement with C++ on the inputs exercised.
 
 During GC integration we found no implementation bugs in the collector
-algorithm itself. Consider the same approach for register allocation and
-materialization where an adapter and a compact test representation can expose
-the relevant invariants.
+algorithm itself. This suggested trying the same approach for register
+allocation and materialization.
+
+JIT materialization became the second application. Designing for the proof
+simplified the production algorithm. Once we isolated the transfer schedule
+from instruction semantics, we could lower each block independently and
+check helper routing separately (D-0018). The differential runner feeds
+explicit schedules to the production materializer and compares the assembled
+graphs with Lean, including cases the current allocator never generates.
 
 ### References
 
 - [Collector and heap adapter](gc-collector-heap-adapter.md)
 - [Executable GC models, proofs, and differential testing](../proofs/gc/README.md)
+- [Executable JIT model and proofs](../proofs/jit/README.md)
+- [Materializer verification record](jit-register-allocation-materialization.md#verification-record)
+
+## D-0018: Separate Allocation Correctness From Materialization Correctness
+
+**Status:** Accepted
+
+**Recorded:** 2026-12-23
+
+Allocation is responsible for choosing locations and transfers that
+implement the original SSA dataflow. Materialization takes a well-formed
+schedule of ordered parallel phases and must reproduce its effect on
+program storage. Even a transfer that moves the wrong SSA value must be
+lowered faithfully. Detecting that mistake belongs to allocation.
+
+Proving equivalence directly from SSA to the emitted graph would couple
+copy resolution to instruction semantics, operand timing and liveness.
+With the schedule as the boundary, original instructions are opaque.
+Each block owns its exit transfers and each arm’s transfers. We can prove
+their combined effect for arbitrary incoming values, then prove that
+following the arm through any helper reaches the intended successor.
+The argument works unchanged for backedges.
+
+Revisit this boundary if materialization starts choosing value locations
+or moving transfers across original instructions. Either change would
+require information the schedule alone cannot supply.
+
+### References
+
+- [Materialization contract](jit-register-allocation-materialization.md#materialization-contract)
+- [Why one block is enough](jit-register-allocation-materialization.md#why-one-block-is-enough)
+
+## D-0019: Preserve Original Instruction References Through Materialization
+
+**Status:** Accepted
+
+**Recorded:** 2026-12-23
+
+Keep original SSA references on computations and look up each operand’s
+location by instruction ID and operand index. Emit moves, loads and stores
+with explicit locations. Build a fresh emission-only Machine CFG, reuse
+non-branch instructions and map rebuilt branch IDs back to their originals.
+
+Rewriting each use to a new definition after every move required tracking
+which definition represented a value at each position. In the bisect
+regression, two edge arguments named the same value. One needed a move
+and the other stayed in place. The old materializer reported an existing
+definition as newly inserted. The graph rewriter rejected the edit and
+compilation aborted.
+
+The Machine CFG keeps both argument positions on the edge leaving the
+source. A helper can perform the single move without parameters or
+outgoing arguments. The copies implement parameter passing, so the
+SSA argument-to-parameter correspondence in D-0003 ends at this boundary.
+
+Revisit this representation if optimization passes between materialization
+and emission need to rewrite definitions or reason about physical dataflow.
+
+### References
+
+- [Duplicate arguments and the bisect reproducer](jit-register-allocation-materialization.md#duplicate-arguments)
+- [Assembling the emission CFG](jit-register-allocation-materialization.md#assembling-the-emission-cfg)
+
+## D-0020: Separate Allocation Type From Storage Identity
+
+**Status:** Accepted
+
+**Recorded:** 2026-12-23
+
+Each transfer preserves one allocation type, which determines the register
+class and copy width. Resolve all classes together using storage identity
+to find dependencies. Register identity uses class and index across access
+widths. Stack identity uses the byte range across register classes.
+
+A parallel phase can read a SIMD value from one slot before replacing it
+with a GPR value, and do the reverse in another slot. Running either
+class first destroys an input. A single dependency order handles both
+slots. When breaking a cycle, the reader supplies the type of the value
+to save even if the writer will replace it with a different type.
+
+Storage equality suffices because distinct storage identities in one
+uninterrupted sequence must be disjoint. This permits whole-slot reuse
+at a transfer boundary. Revisit the dependency model if partially
+overlapping stack accesses or independently allocated subregisters
+allow one write to overlap several distinct sources.
+
+### References
+
+- [Opposing dependencies across register classes](jit-register-allocation-materialization.md#why-resolve-transfers-across-register-classes)
+- [Storage and interference](jit-register-allocation-materialization.md#storage-and-interference)
