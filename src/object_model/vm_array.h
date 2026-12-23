@@ -580,6 +580,31 @@ namespace cl
             std::construct_at(storage_data(storage) + idx, value);
         }
 
+        // Overwrite initialized cells from a distinct array without
+        // safepointing.
+        void overwrite_range(ThreadState *thread, size_t start,
+                             const ValueArray &source)
+        requires std::is_same_v<T, Value>
+        {
+            const size_t count = source.size();
+            assert(start <= size() && count <= size() - start);
+            if(count == 0)
+                return;
+
+            Backing *destination_backing = backing_ptr();
+            assert(destination_backing != source.backing_ptr());
+            T *destination =
+                std::launder(storage_data(destination_backing)) + start;
+            const T *source_data = source.non_empty_data();
+            for(size_t index = 0; index < count; ++index)
+            {
+                Value value = source_data[index];
+                ensure_write_barrier<BarrierStrategy::ChildFirst>(
+                    thread, destination_backing, value);
+                std::construct_at(destination + index, value);
+            }
+        }
+
         void copy_from(ThreadState *thread, HeapObject *owner,
                        const ValueArray<T> &other)
         {

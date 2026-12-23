@@ -921,13 +921,19 @@ namespace cl
     TValue<List> List::copy_slice(ThreadState *thread, int64_t start,
                                   int64_t step, size_t count) const
     {
+        assert(count == 0 ||
+               (static_cast<size_t>(start) < size() &&
+                static_cast<size_t>(start + static_cast<int64_t>(count - 1) *
+                                                step) < size()));
         TValue<List> result = thread->make_object_value<List>();
         List *destination = result.extract();
+        // initialize_exact cannot safepoint while this pointer is borrowed.
+        const Value *source = items.data();
         destination->items.initialize_exact(
-            thread, destination, count, [this, start, step](size_t idx) {
+            thread, destination, count, [source, start, step](size_t idx) {
                 const int64_t read_idx =
                     start + static_cast<int64_t>(idx) * step;
-                Value item = item_unchecked(static_cast<size_t>(read_idx));
+                Value item = source[read_idx];
                 item.assert_not_vm_sentinel();
                 return item;
             });
@@ -946,13 +952,30 @@ namespace cl
                           const NormalizedNonstridedSlice &slice,
                           const List *replacement)
     {
-        size_t start = static_cast<size_t>(slice.start);
-        size_t removed = slice.selected_sequence_length;
-        size_t count = replacement->size();
-        size_t old_size = size();
-        assert(start <= old_size && removed <= old_size - start);
-        if(removed == 0 && count == 0)
+        const size_t start = static_cast<size_t>(slice.start);
+        const size_t removed = slice.selected_sequence_length;
+        const size_t count = replacement->size();
+        assert(start <= size() && removed <= size() - start);
+        if(count != removed)
+            return set_slice_resized(thread, slice, replacement);
+        if(count == 0)
             return Value::None();
+
+        // Equal-size self-assignment replaces the entire list with itself.
+        if(replacement != this)
+            items.overwrite_range(thread, start, replacement->items);
+        sort_mutated_ = true;
+        return Value::None();
+    }
+
+    NOINLINE Value List::set_slice_resized(
+        ThreadState *thread, const NormalizedNonstridedSlice &slice,
+        const List *replacement)
+    {
+        const size_t start = static_cast<size_t>(slice.start);
+        const size_t removed = slice.selected_sequence_length;
+        const size_t count = replacement->size();
+        const size_t old_size = size();
         size_t retained = old_size - removed;
         if(count > static_cast<size_t>(value_smi_max) - retained)
             return thread->set_pending_builtin_exception_string(
@@ -974,16 +997,14 @@ namespace cl
             for(size_t end = old_size; end > tail; --end)
                 items.set(thread, end - 1 + growth, items[end - 1]);
         }
-        else if(new_size < old_size)
+        else
         {
             size_t shrinkage = old_size - new_size;
             for(size_t index = tail; index < old_size; ++index)
                 items.set(thread, index - shrinkage, items[index]);
             items.resize(thread, this, new_size);
         }
-        for(size_t index = 0; index < count; ++index)
-            items.set(thread, start + index,
-                      replacement->item_unchecked(index));
+        items.overwrite_range(thread, start, replacement->items);
         sort_mutated_ = true;
         return Value::None();
     }
