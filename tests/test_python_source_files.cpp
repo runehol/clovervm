@@ -101,6 +101,17 @@ TEST(HeavyPythonSourceFiles, SequenceContainsSurvivesEverySafepointReclamation)
 }
 
 TEST(HeavyPythonSourceFiles,
+     ListSliceAssignmentSurvivesEverySafepointReclamation)
+{
+    std::wstring source =
+        read_source_file("tests/python/list_slice_assignment.py");
+    cl::test::VmTestContext context;
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
+TEST(HeavyPythonSourceFiles,
      AugmentedArithmeticSurvivesEverySafepointReclamation)
 {
     for(const char *path: {"tests/python/augmented_arithmetic.py",
