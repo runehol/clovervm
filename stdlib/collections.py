@@ -1,6 +1,6 @@
 """A CloverVM collections subset with UserDict, ChainMap, and deque.
 
-Mapping ABCs, view set operations, and subclass-preserving copies
+Mapping ABCs, view set operations, and subclass-preserving UserDict copies
 are deferred. See doc/stdlib-module-bringup-checklist.md for dependencies.
 """
 
@@ -11,6 +11,8 @@ are deferred. See doc/stdlib-module-bringup-checklist.md for dependencies.
 # The derived portions are licensed under the PSF License Agreement.
 # ChainMap and UserDict.fromkeys are adapted from Lib/collections/__init__.py
 # in CPython 3.14.10.
+
+from builtins import __clover_runtime_type__ as _runtime_type
 
 
 _sentinel = object()
@@ -455,6 +457,36 @@ class deque:
 
     def extendleft(self, iterable, /):
         _deque_type._extend(self, iterable, left=True)
+
+    def clear(self, /):
+        """Remove all elements from the deque."""
+        if self._deque_size == 0:
+            return
+        # Release the old contents after publishing the empty state.
+        old_slots = self._deque_slots
+        self._deque_slots = []
+        self._deque_head = 0
+        self._deque_size = 0
+        self._deque_version += 1
+        old_slots = None
+
+    def copy(self, /):
+        """Return a shallow copy of the deque."""
+        cls = _runtime_type(self)
+        maxlen = self._deque_maxlen
+        if cls is _deque_type:
+            return _deque_type(_DequeIterator(self), maxlen)
+
+        if maxlen is None:
+            result = cls(self)
+        else:
+            result = cls(self, maxlen)
+        result_type = _runtime_type(result)
+        if not issubclass(result_type, _deque_type):
+            raise TypeError(
+                cls.__name__ + "() must return a deque, not " + result_type.__name__
+            )
+        return result
 
     def _grow(self):
         # Copy live entries in logical order before replacing the ring.

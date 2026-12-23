@@ -138,6 +138,83 @@ def test_iterators_and_aliases():
     check_raises(StopIteration, next, iterator)
 
 
+def test_clear_and_copy():
+    for maxlen in (None, 0, 3):
+        queue = deque(maxlen=maxlen)
+        iterator = iter(queue)
+        duplicate = queue.copy()
+        assert duplicate.__class__ is deque and duplicate is not queue
+        assert list(duplicate) == [] and duplicate.maxlen == maxlen
+        assert queue.clear() is None and queue.maxlen == maxlen
+        check_raises(StopIteration, next, iterator)
+
+    item = []
+    queue = deque([1, 2, 3], 3)
+    queue.append(4)
+    queue.append(item)
+    active = iter(queue)
+    exhausted = iter(queue)
+    assert next(active) == 3
+    assert list(exhausted) == [3, 4, item]
+    check_raises(StopIteration, next, exhausted)
+
+    duplicate = queue.copy()
+    assert duplicate is not queue and duplicate.maxlen == 3
+    assert list(duplicate) == [3, 4, item]
+    assert next(active) == 4
+    check_raises(StopIteration, next, exhausted)
+    assert duplicate.pop() is item
+    assert list(queue) == [3, 4, item]
+
+    assert queue.clear() is None
+    assert list(queue) == [] and queue.maxlen == 3
+    check_mutated(active)
+    check_mutated(exhausted)
+    queue.appendleft(5)
+    queue.extend([6, 7, 8])
+    assert list(queue) == [6, 7, 8] and list(duplicate) == [3, 4]
+    check_raises(TypeError, queue.clear, 1)
+    check_raises(TypeError, queue.copy, item=1)
+
+
+class CopyDeque(deque):
+    def __init__(self, *args):
+        self.arguments = args
+        deque.__init__(self, *args)
+
+    def __iter__(self):
+        return iter([10, 11])
+
+    def clear(self):
+        raise AssertionError
+
+
+def test_copy_subclass():
+    for maxlen in (None, 0, 1):
+        queue = CopyDeque([1, 2], maxlen)
+        queue.extra = True
+        duplicate = queue.copy()
+        assert duplicate.__class__ is CopyDeque and duplicate is not queue
+        assert duplicate.arguments[0] is queue
+        assert duplicate.maxlen == maxlen and not hasattr(duplicate, "extra")
+        if maxlen is None:
+            assert len(duplicate.arguments) == 1
+            assert list(deque.__iter__(duplicate)) == [10, 11]
+        else:
+            assert len(duplicate.arguments) == 2
+            assert duplicate.arguments[1] == maxlen
+            assert list(deque.__iter__(duplicate)) == ([11] if maxlen else [])
+
+    # Reinitialization and an explicit base clear both bypass the override.
+    queue = CopyDeque([1, 2])
+    deque.__init__(queue, [3])
+    assert list(deque.__iter__(queue)) == [3]
+    assert deque.clear(queue) is None and not queue
+
+    # TrackedDeque's one-argument initializer cannot accept its bound again.
+    check_raises(TypeError, TrackedDeque([1]).copy)
+
+
 class FailingSource:
     def __init__(self, target):
         self.target = target
@@ -278,6 +355,9 @@ def test_rebound_export():
         assert queue.pop() == 5
         assert queue.popleft() == 1
         assert list(queue) == [2, 3, 4]
+        duplicate = queue.copy()
+        queue.clear()
+        assert not queue and list(duplicate) == [2, 3, 4]
         assert list(deque([1])) == [1]
     finally:
         collections.deque = deque
@@ -287,6 +367,8 @@ test_ends()
 test_bounded()
 test_binding_and_limit()
 test_iterators_and_aliases()
+test_clear_and_copy()
+test_copy_subclass()
 test_callbacks()
 test_reinitialization_and_composition()
 test_subclass_state()
