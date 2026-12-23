@@ -86,6 +86,7 @@ import CloverJIT.Allocation.StorageCompatibility
 import CloverJIT.Allocation.PublishedSequences
 import CloverJIT.Allocation.SplitEntries
 import CloverJIT.Allocation.SplitOrigins
+import CloverJIT.Allocation.SplitAgreement
 import CloverJIT.Allocation.FrameLayoutExamples
 import CloverJIT.Allocation.ReferenceStrategyExamples
 import CloverJIT.Audit

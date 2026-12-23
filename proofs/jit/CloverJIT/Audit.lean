@@ -5,6 +5,7 @@ import CloverJIT.Allocation.StorageCompatibility
 import CloverJIT.Allocation.PublishedSequences
 import CloverJIT.Allocation.SplitEntries
 import CloverJIT.Allocation.SplitOrigins
+import CloverJIT.Allocation.SplitAgreement
 import CloverJIT.Allocation.FrameLayout
 import CloverJIT.Allocation.PublicationProofs
 import CloverJIT.Allocation.Completion
@@ -1031,3 +1032,7 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.receiving_origin' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.receiving_origin
+
+/-- info: 'CloverJIT.Allocation.Assignment.split_preserves_agreement' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.split_preserves_agreement

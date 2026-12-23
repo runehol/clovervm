@@ -241,9 +241,11 @@ check the resulting occurrence order and ownership.
 - [x] [Characterize storage origins for published split sequences](../proofs/jit/CloverJIT/Allocation/SplitOrigins.lean).
   A continuing run keeps its storage. Every receipt reads the incoming
   storage of its unique source, including when publication omits an identity.
-- [ ] Prove agreement before and after transfers over an arbitrary value
-  domain. Instantiate it for values and types. Account for unavailable
-  definitions, unrelated live-through values and repeated loop executions.
+- [x] [Prove that published split transfers preserve agreement](../proofs/jit/CloverJIT/Allocation/SplitAgreement.lean)
+  over an arbitrary value domain. Cover continuing runs and incoming
+  transfers. A definition starting at the boundary has yet to execute.
+- [ ] Carry agreement across uses and definitions. Instantiate it for
+  values and types and account for repeated loop executions.
 - [ ] Establish the entry invariant independently for each edge. Validate
   complete sequences with `TraceReads.append_iff`, including reads later
   eliminated by composing exit and edge transfers.

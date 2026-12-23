@@ -1,5 +1,5 @@
-import CloverJIT.Allocation.SplitOrigins
-import CloverJIT.Allocation.ProblemExamples
+import CloverJIT.Allocation.SplitAgreement
+import CloverJIT.Allocation.FeasibilityExamples
 
 namespace CloverJIT.Allocation.Examples
 
@@ -70,6 +70,46 @@ private def retained := single [param, input, repeated]
   [part 0 2 none (reg 1), part 2 3 (some 2) (reg 2)]
 example : retained.Valid machine := by decide
 #guard entries retained 2 == [(x 1, none), (x 2, some (x 1))]
+
+private theorem retainedLayout : FrameLayoutLaws machine retained layout := by
+  have regs : retained.occupants =
+      [⟨.gpr64, reg 1, [⟨1, 3⟩]⟩, ⟨.gpr64, reg 2, [⟨2, 3⟩]⟩] := rfl
+  constructor <;> intros <;>
+    simp only [Assignment.UsesLocation, regs, List.mem_cons, List.not_mem_nil,
+      or_false, reg] at * <;> grind
+
+-- The only input fact is the parameter in x1. The retained use and the
+-- receiving use both see it, regardless of the old contents of x2.
+example {V : Type} (values : OccurrenceAnchor → V) (physical : AnyStorage target → V)
+    (inputValue : physical (.program (x 1)) = values param.anchor) :
+    let pub := retained.publish layout (scan := fanScan) (a := machine)
+      (by decide) (pack_correct machine fanScan (by decide) []) (by decide) (by decide)
+    let seq := pub.splitSequence (by constructor <;> decide) 2
+    let after := execute physical (ofSchedule seq)
+    after (.program (x 1)) = values param.anchor ∧ after (.program (x 2)) = values param.anchor := by
+  have before : retained.Agrees layout values physical (Run.availableBefore 2) := by
+    intro i sl out mem l loc r hr avail k q supply
+    have eq : i = ⟨0, by decide⟩ := Subsingleton.elim (α := Fin 1) i 0
+    subst i
+    change (sl, out) ∈ [(part 0 2 none (reg 1), some 2), (part 2 3 (some 2) (reg 2), none)] at mem
+    rcases List.mem_cons.mp mem with h | h
+    · cases h
+      cases loc
+      change r ∈ [⟨.definition param.anchor 1, 3⟩] at hr
+      cases List.mem_singleton.mp hr
+      cases supply
+      exact inputValue
+    · cases List.mem_singleton.mp h
+      change r ∈ [⟨.incoming 2, 3⟩] at hr
+      cases List.mem_singleton.mp hr
+      exact (Nat.lt_irrefl 2 avail.1).elim
+  have agree := Assignment.split_preserves_agreement machineLaws retainedLayout (by decide)
+    (pack_correct machine fanScan (by decide) []) (by decide) (by decide) (by decide) before
+  exact ⟨agree 0 (part 0 2 none (reg 1)) (some 2) List.mem_cons_self _ rfl
+      ⟨.definition param.anchor 1, 3⟩ List.mem_cons_self ⟨by decide, by decide, .inl (by decide)⟩
+      _ 1 rfl,
+    agree 0 (part 2 3 (some 2) (reg 2)) none (.tail _ List.mem_cons_self) _ rfl
+      ⟨.incoming 2, 3⟩ List.mem_cons_self ⟨by decide, by decide, .inr rfl⟩ _ 1 rfl⟩
 
 -- The empty bridge has no anchor. It still contributes a store and a
 -- reload. The argument and parameter already agree, so the edge vanishes.
@@ -182,6 +222,13 @@ private def twoPub := two.publish layout (scan := twoScan) (a := machine)
 private theorem twoUnique : twoPub.UniqueDestinations := by constructor <;> decide
 example : splitEffect twoPub twoUnique 2 (x 0) = .program (x 1) ∧
     splitEffect twoPub twoUnique 2 (x 1) = .program (x 0) := by decide
+
+-- Both sides of a swap must read the pre-transfer values.
+example (a b : Nat) :
+    let physical : AnyStorage target → Nat := fun d => if d = .program (x 0) then a else b
+    let after := execute physical (ofSchedule (twoPub.splitSequence twoUnique 2))
+    after (.program (x 0)) = b ∧ after (.program (x 1)) = a := by
+  exact ⟨rfl, rfl⟩
 
 -- A split between touching slices in the same spill slot leaves no phase.
 private def sameSlot := single [param, argument 0]
