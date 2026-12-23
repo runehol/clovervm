@@ -106,9 +106,11 @@ check the resulting occurrence order and ownership.
   initial validity, unique occurrence ownership, the slice grammar, exact
   interval origins and internal non-overlap. Check [conflicts within and
   across bundles](../proofs/jit/CloverJIT/Allocation/ValidityExamples.lean).
-- [ ] Implement legal cuts and `Split`, including cuts before independent
-  definitions, fresh points, repeated incoming and outgoing points and
-  empty slices between distinct points. Prove structural preservation.
+- [x] **4c. Split.** Check [legal cuts](../proofs/jit/CloverJIT/Allocation/Split.lean)
+  and replace one unassigned slice with two. [Prove](../proofs/jit/CloverJIT/Allocation/SplitProofs.lean)
+  that successful splits preserve `Valid` and leave the occupant list unchanged.
+  [Test](../proofs/jit/CloverJIT/Allocation/SplitExamples.lean) independent definitions,
+  fresh and repeated points, empty slices, assigned neighbours and illegal cuts.
 - [ ] Prove the constant-time splittability test equivalent to existence of
   a legal cut. Derive that a nonempty unsplittable slice has one occurrence
   at minimum coverage. Test a splittable Late use already at minimum coverage.

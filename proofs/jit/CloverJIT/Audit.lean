@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.SplitProofs
 import CloverJIT.Allocation.ValidityProofs
 import CloverJIT.Allocation.AssignmentProofs
 import CloverJIT.Allocation.PackingProofs
@@ -531,3 +532,25 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.ValidPartition.internalNonOverlap' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.ValidPartition.internalNonOverlap
+
+/- Legal cuts and split preservation -/
+
+/-- info: 'CloverJIT.Allocation.Slice.LegalCut.unassigned' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Slice.LegalCut.unassigned
+
+/-- info: 'CloverJIT.Allocation.Slice.LegalCut.selected' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Slice.LegalCut.selected
+
+/-- info: 'CloverJIT.Allocation.ValidPartition.split' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ValidPartition.split
+
+/-- info: 'CloverJIT.Allocation.Assignment.split_occupants' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.split_occupants
+
+/-- info: 'CloverJIT.Allocation.Assignment.split_preserves_valid' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.split_preserves_valid
