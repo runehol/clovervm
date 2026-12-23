@@ -1748,7 +1748,7 @@ BENCHMARK(BM_NQueens);
 static void BM_Fannkuch(benchmark::State &state)
 {
     run_workload_comparison_case(state, "benchmark/workloads/fannkuch.py", 9,
-                                 30);
+                                 30, benchmark_cpp::fannkuch_run);
 }
 BENCHMARK(BM_Fannkuch);
 
