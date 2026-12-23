@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.AssignmentProofs
 import CloverJIT.Allocation.PackingProofs
 import CloverJIT.Allocation.FeasibilityProofs
 import CloverJIT.Allocation.ProblemProofs
@@ -481,3 +482,29 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.pack_correct' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.pack_correct
+
+/- Structural validity of the initial assignment -/
+
+/-- info: 'CloverJIT.Allocation.WellFormedBundle.leadingDefinition' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.WellFormedBundle.leadingDefinition
+
+/-- info: 'CloverJIT.Allocation.WellFormedBundle.orderedPositions' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.WellFormedBundle.orderedPositions
+
+/-- info: 'CloverJIT.Allocation.Slice.whole_valid' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Slice.whole_valid
+
+/-- info: 'CloverJIT.Allocation.ValidPartition.strictEndpoints' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ValidPartition.strictEndpoints
+
+/-- info: 'CloverJIT.Allocation.Assignment.initial_partitioned' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.initial_partitioned
+
+/-- info: 'CloverJIT.Allocation.Assignment.initial_unassigned' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.initial_unassigned

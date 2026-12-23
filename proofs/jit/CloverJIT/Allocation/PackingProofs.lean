@@ -222,12 +222,21 @@ private theorem begins_with_def {rs : List (LiveRange T)}
     obtain ⟨d, uses, eq, hd, _⟩ := (wf r (by simp)).decompose
     simp [LiveRange.entries, eq, hd]
 
+theorem WellFormedBundle.leadingDefinition {b : Bundle T} (h : WellFormedBundle a b) :
+    ∃ d tail, b.occurrences = d :: tail ∧ d.kind = .defn := by
+  obtain ⟨p, valid, eq, _⟩ := h
+  obtain ⟨d, tail, e, hd⟩ := begins_with_def valid.ranges valid.nonempty
+  cases os : b.occurrences with
+  | nil => simp [Bundle.entries, os, e] at eq
+  | cons x xs =>
+    simp [Bundle.entries, os, e] at eq
+    rw [← eq.1] at hd
+    exact ⟨x, xs, rfl, hd⟩
+
 theorem WellFormedBundle.nonempty {b : Bundle T} (h : WellFormedBundle a b) :
     b.occurrences ≠ [] := by
-  obtain ⟨p, valid, eq, _⟩ := h
-  obtain ⟨d, tail, e, _⟩ := begins_with_def valid.ranges valid.nonempty
-  intro empty
-  simp [Bundle.entries, empty, e] at eq
+  obtain ⟨_, _, e, _⟩ := h.leadingDefinition
+  simp [e]
 
 /-- Each original group occurs intact. Its last use cannot pick up another
     group's uses because any following group begins with a definition. -/

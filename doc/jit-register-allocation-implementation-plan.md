@@ -94,13 +94,17 @@ check the resulting occurrence order and ownership.
 
 ## 4. Assignment state and executable steps
 
-- [ ] Keep packed bundles immutable. Represent each slice by a half-open
-  occurrence index range and optional incoming point. Derive outgoing
-  points from adjacency. Derive physical coverage and requirements directly
-  before adding caches.
-- [ ] Define [Valid](jit-register-allocation-strategies.md#state-invariants)
-  and prove it for one unassigned slice per bundle. Derive unique occurrence
-  ownership, the slice grammar and internal non-overlap.
+- [x] **4a. Assignment representation and initialization.** Keep packed
+  bundles immutable. Store a half-open occurrence index range, optional
+  incoming point and typed location in each [slice](../proofs/jit/CloverJIT/Allocation/Assignment.lean).
+  Derive outgoing points from adjacency. [Prove](../proofs/jit/CloverJIT/Allocation/AssignmentProofs.lean)
+  that one unassigned slice per bundle forms a valid partition. Check
+  [repeated destinations and empty slices](../proofs/jit/CloverJIT/Allocation/AssignmentExamples.lean).
+- [ ] **4b. Coverage, requirements and interference.** Derive physical
+  coverage and requirements directly before adding caches. Define
+  [Valid](jit-register-allocation-strategies.md#state-invariants) and prove
+  it for the initial assignment. Derive unique occurrence ownership, the
+  slice grammar and internal non-overlap.
 - [ ] Implement legal cuts and `Split`, including cuts before independent
   definitions, fresh points, repeated incoming and outgoing points and
   empty slices between distinct points. Prove structural preservation.
