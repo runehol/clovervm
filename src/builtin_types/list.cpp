@@ -584,7 +584,8 @@ namespace cl
     List::List(ClassObject *cls, ThreadState *thread, size_t size)
         : Object(cls, native_layout)
     {
-        items.resize(thread, this, size, Value::not_present());
+        items.initialize_exact(thread, this, size,
+                               [](size_t) { return Value::not_present(); });
     }
 
     BuiltinClassDefinition make_list_class(VirtualMachine *vm)
@@ -906,33 +907,30 @@ namespace cl
     TValue<List> List::get_slice(ThreadState *thread,
                                  const NormalizedNonstridedSlice &slice) const
     {
-        TValue<List> result = thread->make_object_value<List>(
-            thread, slice.selected_sequence_length);
-        for(size_t write_idx = 0; write_idx < slice.selected_sequence_length;
-            ++write_idx)
-        {
-            result.extract()->set_item_unchecked(
-                thread, write_idx,
-                item_unchecked(static_cast<size_t>(
-                    slice.start + static_cast<int64_t>(write_idx))));
-        }
-        return result;
+        return copy_slice(thread, slice.start, 1,
+                          slice.selected_sequence_length);
     }
 
     TValue<List> List::get_slice(ThreadState *thread,
                                  const NormalizedGeneralSlice &slice) const
     {
-        TValue<List> result = thread->make_object_value<List>(
-            thread, slice.selected_sequence_length);
-        int64_t read_idx = slice.start;
-        for(size_t write_idx = 0; write_idx < slice.selected_sequence_length;
-            ++write_idx)
-        {
-            result.extract()->set_item_unchecked(
-                thread, write_idx,
-                item_unchecked(static_cast<size_t>(read_idx)));
-            read_idx += slice.step;
-        }
+        return copy_slice(thread, slice.start, slice.step,
+                          slice.selected_sequence_length);
+    }
+
+    TValue<List> List::copy_slice(ThreadState *thread, int64_t start,
+                                  int64_t step, size_t count) const
+    {
+        TValue<List> result = thread->make_object_value<List>();
+        List *destination = result.extract();
+        destination->items.initialize_exact(
+            thread, destination, count, [this, start, step](size_t idx) {
+                const int64_t read_idx =
+                    start + static_cast<int64_t>(idx) * step;
+                Value item = item_unchecked(static_cast<size_t>(read_idx));
+                item.assert_not_vm_sentinel();
+                return item;
+            });
         return result;
     }
 

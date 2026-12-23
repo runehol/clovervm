@@ -95,6 +95,9 @@ namespace cl
         [[nodiscard]] Value pop_item(ThreadState *thread, int64_t py_idx = -1);
 
     private:
+        [[nodiscard]] TValue<List> copy_slice(ThreadState *thread,
+                                              int64_t start, int64_t step,
+                                              size_t count) const;
         size_t wrap_index(int64_t py_idx) const;
         [[nodiscard]] Value check_index(ThreadState *thread, size_t idx) const;
         size_t normalize_insertion_index(int64_t py_idx) const;

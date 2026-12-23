@@ -476,6 +476,33 @@ namespace cl
             set_size(0);
         }
 
+        // Only for a fresh array. Allocation and value_at must not safepoint:
+        // every cell is visible to the collector once the backing is attached.
+        template <typename ValueAt>
+        requires std::is_same_v<T, Value>
+        ALWAYSINLINE void initialize_exact(ThreadState *thread,
+                                           HeapObject *owner, size_t count,
+                                           ValueAt &&value_at)
+        {
+            assert(backing == nullptr && size() == 0 && capacity() == 0);
+            if(count == 0)
+                return;
+
+            const size_t cell_count = value_cell_count_for_capacity(count);
+            Backing *new_backing =
+                thread->make_internal_raw<Backing>(cell_count);
+            Value *new_data = storage_data(new_backing);
+            for(size_t idx = 0; idx < count; ++idx)
+            {
+                std::construct_at(new_data + idx, value_at(idx));
+            }
+            // The backing is young and every cell now holds its final value.
+            barrier_store<BarrierStrategy::OwnerFirst>(
+                thread, owner, this, &ValueArray::backing, new_backing);
+            set_capacity(count);
+            set_size(count);
+        }
+
         void reserve(ThreadState *thread, HeapObject *owner,
                      size_t new_capacity)
         {

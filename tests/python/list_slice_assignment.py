@@ -134,6 +134,13 @@ def check_managed_replacement():
     gc.collect(0)
     assert target == [[70], [50], [80], [60]]
 
+    target[1:3] = target[2:0:-1]
+    gc.collect(0)
+    assert target == [[70], [80], [50], [60]]
+    target = target[1:3]
+    gc.collect(0)
+    assert target == [[80], [50]]
+
 
 check_managed_replacement()
 
