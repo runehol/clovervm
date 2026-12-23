@@ -1,0 +1,274 @@
+CloverVM benchmark snapshot
+Source revision: 761c5e29fdc1e7506a3ad413e051ebf34a815f97
+Machine: Apple M4 (Mac16,10), 16 GB RAM, macOS 27.2.1 (26B131)
+Compiler: Apple clang version 21.0.0 (clang-2100.5.3.3), arm64
+Build: Release, Ninja, CLOVERVM_ENABLE_JIT=OFF, CLOVERVM_VERIFY_REMEMBERED_SETS=OFF
+Reference: CPython 3.15.2 (Homebrew), PYTHON_JIT=0; python3 resolves to this interpreter on PATH
+Paths: The checkout prefix is abbreviated to a dot.
+
+Workload comparison
+-------------------
+CloverVM and CPython load the same workload once. The harness checks an
+untimed invocation first, then compares matching run(n) calls using elapsed
+time inside each runtime. The README uses the median of three clover_ms and
+cpython_ms measurements and the median of the three paired CPython/CloverVM
+ratios. Google Benchmark Time, CPU and throughput are measured separately.
+Treat small differences with caution. CPU affinity was unavailable, and
+these results describe this host and configuration. Individual repetitions
+varied, especially for CloverVM spectral norm and Fannkuch-redux.
+
+Command:
+PYTHON_JIT=0 build-release/benchmark/bench_clovervm \
+  --benchmark_filter='^BM_(Richards|Hexiom|Havlak|Raytrace|NQueens|Fannkuch|FannkuchRedux|SpectralNorm)$' \
+  --benchmark_min_time=1s --benchmark_repetitions=3 --benchmark_counters_tabular=true
+
+Unable to determine clock rate from sysctl: hw.cpufrequency: No such file or directory
+This does not affect benchmark measurements, only the metadata output.
+***WARNING*** Failed to set thread affinity. Estimated CPU frequency may be incorrect.
+2026-12-23T12:11:34+01:00
+Running build-release/benchmark/bench_clovervm
+Run on (10 X 24 MHz CPU s)
+CPU Caches:
+  L1 Data 64 KiB
+  L1 Instruction 128 KiB
+  L2 Unified 4096 KiB (x10)
+Load Average: 3.08, 3.90, 3.92
+CPython: CPython 3.15.2
+------------------------------------------------------------------------------------------------------------------------------------------
+Benchmark                        Time             CPU   Iterations  clover_ms     cpp_ms cpython_ms items_per_second     vs_cpp vs_cpython
+------------------------------------------------------------------------------------------------------------------------------------------
+BM_Richards                 711719 ns       711701 ns         1966   0.866977  0.0179385    1.42947       1.40508k/s     0.0207       1.65
+BM_Richards                 753922 ns       749261 ns         1966   0.712826  0.0181463    1.35722       1.33465k/s     0.0255        1.9
+BM_Richards                 711245 ns       711208 ns         1966   0.712811  0.0180529    1.36744       1.40606k/s     0.0253       1.92
+BM_Richards_mean            725629 ns       724057 ns            3   0.764205  0.0180459    1.38471       1.38193k/s  0.0238333    1.82333
+BM_Richards_median          711719 ns       711701 ns            3   0.712826  0.0180529    1.36744       1.40508k/s     0.0253        1.9
+BM_Richards_stddev           24504 ns        21829 ns            3  0.0890035   104.091u  0.0391022        40.9505/s   2.71539m   0.150444
+BM_Richards_cv                3.38 %          3.01 %             3     11.65%      0.58%      2.82%            2.96%     11.39%      8.25%
+--------------------------------------------------------------------------------------------------------------------
+Benchmark                        Time             CPU   Iterations  clover_ms cpython_ms items_per_second vs_cpython
+--------------------------------------------------------------------------------------------------------------------
+BM_Hexiom                  2448633 ns      2448588 ns          566    2.44511    2.59299        408.399/s       1.06
+BM_Hexiom                  2453546 ns      2453488 ns          566    2.46944    2.60022        407.583/s       1.05
+BM_Hexiom                  2459268 ns      2459210 ns          566    2.46078     2.5999        406.635/s       1.06
+BM_Hexiom_mean             2453816 ns      2453762 ns            3    2.45844     2.5977        407.539/s    1.05667
+BM_Hexiom_median           2453546 ns      2453488 ns            3    2.46078     2.5999        407.583/s       1.06
+BM_Hexiom_stddev              5322 ns         5316 ns            3  0.0123317   4.08533m       0.882819/s    5.7735m
+BM_Hexiom_cv                  0.22 %          0.22 %             3      0.50%      0.16%            0.22%      0.55%
+BM_Havlak               1501693791 ns   1499609000 ns            1   1.48861k   1.78079k        0.66684/s        1.2
+BM_Havlak               1462988375 ns   1462913000 ns            1   1.46596k   1.74403k       0.683568/s       1.19
+BM_Havlak               1511698042 ns   1507491000 ns            1    1.5224k     1.792k       0.663354/s       1.18
+BM_Havlak_mean          1492126736 ns   1490004333 ns            3   1.49232k   1.77228k       0.671254/s       1.19
+BM_Havlak_median        1501693791 ns   1499609000 ns            3   1.48861k   1.78079k        0.66684/s       1.19
+BM_Havlak_stddev          25725558 ns     23790476 ns            3    28.3996    25.0949      0.0108055/s       0.01
+BM_Havlak_cv                  1.72 %          1.60 %             3      1.90%      1.42%            1.61%      0.84%
+------------------------------------------------------------------------------------------------------------------------------------------
+Benchmark                        Time             CPU   Iterations  clover_ms     cpp_ms cpython_ms items_per_second     vs_cpp vs_cpython
+------------------------------------------------------------------------------------------------------------------------------------------
+BM_Raytrace              138259333 ns    137967300 ns           10    137.764   0.699746    135.404        7.24809/s      5.08m      0.983
+BM_Raytrace              136738942 ns    136481100 ns           10    135.895   0.701742    134.505        7.32702/s      5.16m       0.99
+BM_Raytrace              135513096 ns    135429600 ns           10    135.989   0.708304     134.95        7.38391/s      5.21m      0.992
+BM_Raytrace_mean         136837124 ns    136626000 ns            3    136.549   0.703264    134.953        7.31968/s      5.15m   0.988333
+BM_Raytrace_median       136738942 ns    136481100 ns            3    135.989   0.701742     134.95        7.32702/s      5.16m       0.99
+BM_Raytrace_stddev         1375749 ns      1275040 ns            3    1.05278   4.47778m   0.449871      0.0682053/s   65.5744u   4.72582m
+BM_Raytrace_cv                1.01 %          0.93 %             3      0.77%      0.64%      0.33%            0.93%      1.27%      0.48%
+--------------------------------------------------------------------------------------------------------------------
+Benchmark                        Time             CPU   Iterations  clover_ms cpython_ms items_per_second vs_cpython
+--------------------------------------------------------------------------------------------------------------------
+BM_NQueens                 6556238 ns      6540660 ns          215    6.49064    14.9666         152.89/s       2.31
+BM_NQueens                 7025202 ns      6797609 ns          215    6.51264    12.3573        147.111/s        1.9
+BM_NQueens                 6449557 ns      6446116 ns          215    6.48666    12.3606        155.132/s       1.91
+BM_NQueens_mean            6676999 ns      6594795 ns            3    6.49665    13.2282        151.711/s       2.04
+BM_NQueens_median          6556238 ns      6540660 ns            3    6.49064    12.3606         152.89/s       1.91
+BM_NQueens_stddev           306234 ns       181892 ns            3  0.0139934    1.50558        4.13872/s    0.23388
+BM_NQueens_cv                 4.59 %          2.76 %             3      0.22%     11.38%            2.73%     11.46%
+------------------------------------------------------------------------------------------------------------------------------------------
+Benchmark                        Time             CPU   Iterations  clover_ms     cpp_ms cpython_ms items_per_second     vs_cpp vs_cpython
+------------------------------------------------------------------------------------------------------------------------------------------
+BM_Fannkuch               86484370 ns     86427750 ns           16    86.5231     13.881    183.789        11.5704/s       0.16       2.12
+BM_Fannkuch               86335060 ns     86282937 ns           16    86.8633    13.8806    183.316        11.5898/s       0.16       2.11
+BM_Fannkuch               98966568 ns     95099312 ns           16     87.864    14.3328    187.943        10.5153/s      0.163       2.14
+BM_Fannkuch_mean          90595332 ns     89270000 ns            3    87.0834    14.0315    185.016        11.2252/s      0.161    2.12333
+BM_Fannkuch_median        86484370 ns     86427750 ns            3    86.8633     13.881    183.789        11.5704/s       0.16       2.12
+BM_Fannkuch_stddev         7250087 ns      5048852 ns            3   0.697017   0.260983    2.54598       0.614807/s   1.73205m  0.0152753
+BM_Fannkuch_cv                8.00 %          5.66 %             3      0.80%      1.86%      1.38%            5.48%      1.08%      0.72%
+BM_FannkuchRedux         145986996 ns    145321100 ns           10    144.383    14.6875    295.153        6.88131/s      0.102       2.04
+BM_FannkuchRedux         146304904 ns    145815400 ns           10    191.602     14.708    289.504        6.85799/s     0.0768       1.51
+BM_FannkuchRedux         145102583 ns    144801000 ns           10    143.632     14.425    292.072        6.90603/s        0.1       2.03
+BM_FannkuchRedux_mean    145798161 ns    145312500 ns            3    159.872    14.6068    292.243        6.88178/s  0.0929333       1.86
+BM_FannkuchRedux_median  145986996 ns    145321100 ns            3    144.383    14.6875    292.072        6.88131/s        0.1       2.03
+BM_FannkuchRedux_stddev     623007 ns       507255 ns            3    27.4812   0.157824    2.82868      0.0240251/s  0.0140076    0.30315
+BM_FannkuchRedux_cv           0.43 %          0.35 %             3     17.19%      1.08%      0.97%            0.35%     15.07%     16.30%
+BM_SpectralNorm           64590350 ns     64409591 ns           22    92.4014   0.377044    54.4397        15.5256/s      4.08m      0.589
+BM_SpectralNorm           63145608 ns     63128955 ns           22    63.0772   0.371021    52.8314        15.8406/s      5.88m      0.838
+BM_SpectralNorm           63472473 ns     63445227 ns           22    63.3026   0.377991    53.3902        15.7616/s      5.97m      0.843
+BM_SpectralNorm_mean      63736144 ns     63661258 ns            3    72.9271   0.375352    53.5538        15.7093/s      5.31m   0.756667
+BM_SpectralNorm_median    63472473 ns     63445227 ns            3    63.3026   0.377044    53.3902        15.7616/s      5.88m      0.838
+BM_SpectralNorm_stddev      757603 ns       667090 ns            3    16.8656   3.78019m   0.816543       0.163871/s   1.06616m   0.145225
+BM_SpectralNorm_cv            1.19 %          1.05 %             3     23.13%      1.01%      1.52%            1.04%     20.08%     19.19%
+
+Full suite
+----------
+All 111 registered cases completed, with CPython ratios for 104. This section
+is a single run.
+Command: PYTHON_JIT=0 cmake --build build-release --target run_benchmark
+
+[392/393] cd ./build-release/benchmark && ./build-release/benchmark/bench_clovervm --benchmark_min_time=1s --benchmark_counters_tabular=true
+Unable to determine clock rate from sysctl: hw.cpufrequency: No such file or directory
+This does not affect benchmark measurements, only the metadata output.
+***WARNING*** Failed to set thread affinity. Estimated CPU frequency may be incorrect.
+2026-12-23T12:06:43+01:00
+Running ./build-release/benchmark/bench_clovervm
+Run on (10 X 24 MHz CPU s)
+CPU Caches:
+  L1 Data 64 KiB
+  L1 Instruction 128 KiB
+  L2 Unified 4096 KiB (x10)
+Load Average: 12.77, 5.51, 4.34
+CPython: CPython 3.15.2
+-------------------------------------------------------------------------------------------------------------------------------------------
+Benchmark                                                          Time             CPU   Iterations items_per_second     vs_cpp vs_cpython
+-------------------------------------------------------------------------------------------------------------------------------------------
+BM_RecursiveFibonacci/25                                     1865871 ns      1859371 ns          747       130.574M/s     0.0665       2.28
+BM_IterativeFibonacci/100000                                37522617 ns     37383703 ns           37       213.997M/s     0.0673       4.74
+BM_Mandelbrot/100                                           10025978 ns      9992414 ns          140       25.2507M/s     0.0352       1.23
+BM_WhileLoop/100000                                           382957 ns       375914 ns         3798       266.018M/s     0.0689       5.03
+BM_ForLoop/100000                                             292111 ns       291169 ns         4751       343.443M/s     0.0872        5.2
+BM_GetItemList/100000                                         651646 ns       649723 ns         2161       153.912M/s      0.117       4.25
+BM_GetItemTuple/100000                                        648177 ns       646231 ns         2155       154.744M/s      0.117        4.2
+BM_GetItemDictStringKeyed/100000                              503765 ns       502212 ns         2793       199.119M/s     0.0125        3.2
+BM_GetItemDictGeneral/100000                                 1911948 ns      1904812 ns          738       52.4986M/s      3.34m      0.943
+BM_GetItemStr/100000                                          656096 ns       655265 ns         1981        152.61M/s     0.0379       2.73
+BM_GetItemUser/100000                                        1100943 ns      1100789 ns         1254       90.8439M/s     0.0688       3.51
+BM_GetSliceListNonstrided/100000                             3398617 ns      3397888 ns          411         29.43M/s      0.378       1.27
+BM_GetSliceListGeneral/100000                                3896944 ns      3773353 ns          394       26.5016M/s        1.2       1.53
+BM_GetSliceTupleNonstrided/100000                            3407130 ns      3406383 ns          410       29.3567M/s     0.0145       1.21
+BM_GetSliceTupleGeneral/100000                               3555765 ns      3554835 ns          394       28.1307M/s      0.014       1.37
+BM_GetSliceStrNonstrided/100000                              2826750 ns      2825516 ns          494       35.3918M/s     0.0163       1.63
+BM_GetSliceStrGeneral/100000                                 3023496 ns      3019716 ns          464       33.1157M/s     0.0208       1.51
+BM_SetItemList/100000                                         590824 ns       590681 ns         2365       169.296M/s      0.123       3.14
+BM_SetItemDictStringKeyed/100000                              405535 ns       405385 ns         3488       246.679M/s     0.0283       3.71
+BM_SetItemDictGeneral/100000                                 2079041 ns      2078505 ns          602       48.1115M/s      5.54m      0.823
+BM_SetItemUser/100000                                        1185531 ns      1184513 ns         1187       84.4229M/s     0.0626       4.31
+BM_ForLoopSlowPath/100000                                     639442 ns       639155 ns         2227       156.456M/s     0.0382       2.32
+BM_NestedForLoop/100000                                      4364060 ns      4212831 ns          355        237.37M/s     0.0574       6.22
+BM_ExceptionBareHandlerNoRaise/100000                         518637 ns       515505 ns         2568       193.985M/s     0.0442       3.37
+BM_ExceptionTypedHandlerNoRaise/100000                        553578 ns       536921 ns         2680       186.247M/s     0.0473       3.63
+BM_ExceptionBareHandlerRaise/10000                            153641 ns       152043 ns         8931       65.7711M/s        862       3.76
+BM_ExceptionTypedHandlerRaise/10000                           166245 ns       165566 ns         8511       60.3988M/s        775       3.76
+BM_ClassInstantiationNoInit/100000                            911250 ns       910905 ns         1534       109.781M/s     0.0246       4.06
+BM_ClassInstantiationWithInit/100000                         1752055 ns      1744228 ns          817        57.332M/s     0.0142       3.17
+BM_StrConstructorString/100000                               3204143 ns      3203245 ns          440       31.2183M/s      7.47m      0.693
+BM_StrConstructorInt/100000                                  3716344 ns      3715609 ns          376       26.9135M/s       0.16       1.12
+BM_FloatConstructorFloat/100000                              1468989 ns      1468585 ns          954       68.0928M/s     0.0171       1.42
+BM_FloatConstructorInt/100000                                1945773 ns      1945170 ns          719       51.4094M/s     0.0129       1.58
+BM_FloatConstructorString/100000                             2163185 ns      2158186 ns          655       46.3352M/s      0.502       1.86
+BM_IntConstructorInt/100000                                  1377632 ns      1320797 ns         1120       75.7118M/s     0.0193       1.52
+BM_IntConstructorString/100000                               1477479 ns      1470713 ns          943       67.9942M/s     0.0168       2.23
+BM_InstanceAttributeAddMember/100000                         2772439 ns      2737301 ns          538       36.5323M/s     0.0198       3.06
+BM_InstanceAttributeAddAfterConstruction/100000              2046853 ns      2027893 ns          710       49.3123M/s     0.0259       3.26
+BM_InstanceAttributeRead/100000                               471648 ns       469390 ns         2982       213.043M/s     0.0492       3.22
+BM_ClassAttributeRead/100000                                  640810 ns       637738 ns         2185       156.804M/s     0.0378       2.65
+BM_InstanceAttributeWrite/100000                              464315 ns       462368 ns         3047       216.278M/s     0.0538       4.07
+--------------------------------------------------------------------------------------------------------------------------------
+Benchmark                                                          Time             CPU   Iterations items_per_second vs_cpython
+--------------------------------------------------------------------------------------------------------------------------------
+BM_MatchedAttributeRead/Slot/100000                           299986 ns       298856 ns         4684        334.61M/s        4.2
+BM_MatchedAttributeRead/Property/100000                      1228748 ns      1224153 ns         1130       81.6891M/s       1.66
+BM_MatchedAttributeRead/PythonDescriptor/100000              2755568 ns      2711435 ns          538       36.8808M/s        1.6
+BM_MatchedAttributeWrite/Slot/100000                          287414 ns       286356 ns         4917       349.216M/s       3.23
+BM_MatchedAttributeWrite/Property/100000                     2098872 ns      2091095 ns          673       47.8218M/s        1.7
+BM_MatchedAttributeWrite/PythonDescriptor/100000             3191115 ns      3180876 ns          442       31.4379M/s       1.28
+BM_MatchedAttributeResetAndDelete/Slot/100000                 671535 ns       669331 ns         2100       149.403M/s       2.89
+BM_MatchedAttributeResetAndDelete/Property/100000            4219076 ns      4203967 ns          333       23.7871M/s       1.07
+BM_MatchedAttributeResetAndDelete/PythonDescriptor/100000    3664973 ns      3651359 ns          384       27.3871M/s       1.37
+-------------------------------------------------------------------------------------------------------------------------------------------
+Benchmark                                                          Time             CPU   Iterations items_per_second     vs_cpp vs_cpython
+-------------------------------------------------------------------------------------------------------------------------------------------
+BM_ClassAttributeWrite/100000                                2913265 ns      2891637 ns          498       34.5825M/s      9.05m       1.76
+BM_MethodCall/100000                                          745681 ns       744575 ns         1871       134.305M/s     0.0333       4.12
+BM_MethodKeywordCall/100000                                  1020488 ns      1020268 ns         1356       98.0135M/s     0.0523        3.8
+BM_FunctionDefaultParameter/100000                            836042 ns       828166 ns         1779       120.749M/s     0.0314          4
+BM_ExpandedCallTupleDirect/100000                             946459 ns       946301 ns         1437       105.675M/s     0.0244       2.81
+BM_ExpandedCallTuple/100000                                  2966346 ns      2965246 ns          472        33.724M/s      8.23m       1.09
+BM_ExpandedCallKeywords3Direct/100000                        1003173 ns      1002899 ns         1366       99.7109M/s     0.0226       4.09
+BM_ExpandedCallKeywords3/100000                              5320755 ns      5318739 ns          261       18.8014M/s      4.32m       1.57
+BM_ExpandedCallKeywords10Direct/100000                       2301294 ns      2300727 ns          607       43.4645M/s     0.0101       4.48
+BM_ExpandedCallKeywords10/100000                             9971353 ns      9958277 ns          141       10.0419M/s      2.39m       1.74
+BM_ExpandedCallCombined/100000                               4039436 ns      4028184 ns          354       24.8251M/s      5.88m       2.01
+BM_ExpandedCallMixed/100000                                  6592800 ns      6588266 ns          214       15.1785M/s      3.58m       1.88
+BM_ExpandedCallCollectBoth/100000                            3072865 ns      3072033 ns          455       32.5517M/s      7.66m       3.34
+BM_ExpandedCallCollectAll/100000                             6469240 ns      6463000 ns          216       15.4727M/s      3.58m       1.93
+BM_ExpandedCallCollectRest/100000                            8072383 ns      8066491 ns          175        12.397M/s      2.95m       1.61
+BM_ExpandedCallMethodFunction/100000                         3327661 ns      3326734 ns          418       30.0595M/s      7.03m       2.24
+BM_ExpandedCallMethod/100000                                 3509738 ns      3503834 ns          391       28.5402M/s      6.78m       2.89
+BM_FunctionKeyword/100000                                    1047291 ns      1046020 ns         1384       95.6005M/s     0.0483       4.88
+BM_FunctionKeywordMixed/100000                                965714 ns       964509 ns         1463        103.68M/s     0.0506       4.79
+BM_FunctionKeywordDefault/100000                             1088482 ns      1088236 ns         1294       91.8918M/s     0.0479       4.45
+BM_FunctionKwargsCapture/100000                              2287084 ns      2283213 ns          619       43.7979M/s     0.0103       2.56
+BM_FunctionKwargsLookup/100000                               3717619 ns      3709942 ns          329       26.9546M/s     0.0133       2.59
+BM_FunctionKwargsMixed/100000                                3549093 ns      3537026 ns          391       28.2723M/s      0.014       3.77
+BM_FunctionVarargs/100000                                    1668082 ns      1663388 ns          845       60.1183M/s     0.0146       2.51
+BM_FunctionVarargsWithPositional/100000                      1386955 ns      1385148 ns          993       72.1944M/s     0.0174        2.7
+BM_GlobalRead/100000                                          299591 ns       298815 ns         4707       334.655M/s     0.0818        4.1
+BM_BuiltinLookup/100000                                      2110421 ns      2109742 ns          660       47.3992M/s     0.0111      0.886
+BM_GlobalWrite/100000                                         358025 ns       357789 ns         3911       279.494M/s     0.0836        7.7
+BM_GlobalCollectibleWrite/100000                              438356 ns       437591 ns         3223       228.524M/s     0.0573       8.54
+BM_GlobalAddDelete/100000                                    3594360 ns      3593255 ns          392       27.8299M/s      7.84m       1.47
+BM_FunctionDefaultVarargs/100000                             1234676 ns      1234154 ns         1127       81.0272M/s     0.0388       2.49
+BM_InstanceAttributeCollectibleWrite/100000                   554803 ns       554561 ns         2529       180.323M/s     0.0441       3.54
+BM_MethodCallClassAttributeWrite/100000                      5849270 ns      5845879 ns          239       17.1061M/s      4.09m       1.23
+BM_MemoryReclamation/100000                                  3038660 ns      3037398 ns          460       32.9229M/s      0.016       4.64
+BM_NBody/100000                                            236613778 ns    236528333 ns            6       4.22782M/s     0.0127       1.17
+BM_PystoneLite/10000                                         1958283 ns      1957608 ns          694       5.10827M/s     0.0146       3.06
+BM_Pystone/10000                                             4246017 ns      4243773 ns          330       2.35639M/s     0.0417       2.19
+BM_PystoneArithmetic/10000                                   5708202 ns      5704363 ns          245       1.75304M/s     0.0336       3.42
+--------------------------------------------------------------------------------------------------------------------------------
+Benchmark                                                          Time             CPU   Iterations items_per_second vs_cpython
+--------------------------------------------------------------------------------------------------------------------------------
+BM_IntBaseFormatting/0                                        441635 ns       441517 ns         3165       22.6492M/s       1.43
+BM_IntBaseFormatting/1                                        378061 ns       377802 ns         3717       26.4689M/s       1.08
+BM_IntBaseFormatting/2                                        363230 ns       355119 ns         4059       28.1596M/s       1.11
+BM_IntBaseFormatting/3                                       4330752 ns      4246274 ns          292       2.35501M/s       1.66
+BM_IntBaseFormatting/4                                       3306793 ns      2840576 ns          590       3.52041M/s      0.984
+BM_IntBaseFormatting/5                                       1446874 ns      1446056 ns          964       6.91536M/s       1.12
+---------------------------------------------------------------------------------------------------------------------
+Benchmark                                                          Time             CPU   Iterations items_per_second
+---------------------------------------------------------------------------------------------------------------------
+BM_LocalEntryClears/0                                         102040 ns       102001 ns        10000       98.0383M/s
+BM_LocalEntryClears/1                                          74735 ns        74256 ns        19762       134.669M/s
+BM_LocalEntryClears/2                                          88282 ns        88144 ns        15655        113.45M/s
+BM_LocalEntryClears/3                                          71799 ns        71656 ns        19571       139.556M/s
+BM_LocalEntryClears/4                                          90497 ns        90329 ns        15821       110.706M/s
+BM_LocalEntryClears/5                                         109169 ns       108657 ns        12762       92.0326M/s
+BM_LocalEntryClears/6                                          81999 ns        80220 ns        17934       124.657M/s
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Benchmark                                                          Time             CPU   Iterations  clover_ms     cpp_ms cpython_ms items_per_second     vs_cpp vs_cpython
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+BM_Richards                                                   709358 ns       709205 ns         1855   0.709762  0.0183285    1.36874       1.41003k/s     0.0258       1.93
+------------------------------------------------------------------------------------------------------------------------------------------------------
+Benchmark                                                          Time             CPU   Iterations  clover_ms cpython_ms items_per_second vs_cpython
+------------------------------------------------------------------------------------------------------------------------------------------------------
+BM_GCManyObjects                                          1703220000 ns   1696275000 ns            1   1.73863k   2.83228k       0.589527/s       1.63
+--------------------------------------------------------------------------------------------------------------------------------
+Benchmark                                                          Time             CPU   Iterations items_per_second vs_cpython
+--------------------------------------------------------------------------------------------------------------------------------
+BM_ShortLivedObjectAllocation                                8113205 ns      8047197 ns          178       124.267M/s       3.02
+------------------------------------------------------------------------------------------------------------------------------------------------------
+Benchmark                                                          Time             CPU   Iterations  clover_ms cpython_ms items_per_second vs_cpython
+------------------------------------------------------------------------------------------------------------------------------------------------------
+BM_Hexiom                                                    2471019 ns      2470181 ns          564    2.48479    2.61185        404.829/s       1.05
+BM_Havlak                                                 1499377167 ns   1498986000 ns            1   1.49841k   1.77442k       0.667118/s       1.18
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Benchmark                                                          Time             CPU   Iterations  clover_ms     cpp_ms cpython_ms items_per_second     vs_cpp vs_cpython
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+BM_Raytrace                                                136040392 ns    135994000 ns           10    170.892   0.703605    136.612        7.35327/s      4.12m      0.799
+------------------------------------------------------------------------------------------------------------------------------------------------------
+Benchmark                                                          Time             CPU   Iterations  clover_ms cpython_ms items_per_second vs_cpython
+------------------------------------------------------------------------------------------------------------------------------------------------------
+BM_NQueens                                                   7115963 ns      7021429 ns          212    6.81613    12.5287        142.421/s       1.84
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Benchmark                                                          Time             CPU   Iterations  clover_ms     cpp_ms cpython_ms items_per_second     vs_cpp vs_cpython
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+BM_Fannkuch                                                 88284271 ns     88124312 ns           16    88.5775    14.5454    188.614        11.3476/s      0.164       2.13
+BM_FannkuchRedux                                           146170000 ns    145869222 ns            9    147.111    14.4766    288.956        6.85546/s     0.0984       1.96
+BM_SpectralNorm                                             69183110 ns     67147045 ns           22    62.8038   0.370951    52.8051        14.8927/s      5.91m      0.841

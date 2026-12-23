@@ -82,32 +82,29 @@ enable JIT tiering. It is disabled by default.
 
 ## Benchmarking
 
-Google Benchmark microbenchmarks compare CloverVM and CPython on the same
-workloads. Run them with:
+These workloads run the same Python code on CloverVM and CPython. Timings are
+medians of three measurements on an Apple M4, except for Fibonacci and
+Pystone, which use the single full-suite run.
+CloverVM ran in Release. Both CloverVM and CPython 3.15.2 ran with JIT off.
+Ratios above 1.00× favor CloverVM.
+
+| Workload | Input | CloverVM time | CPython / CloverVM |
+| --- | --- | ---: | ---: |
+| Richards scheduler | 1,000 idle ticks | 0.71 ms | 1.90× |
+| Havlak loop finder | 1,500 inner iterations | 1,488.61 ms | 1.19× |
+| Ray tracing | 100 × 100 pixels | 135.99 ms | 0.99× |
+| Hexiom puzzle solver | size-3 board | 2.46 ms | 1.06× |
+| N-queens | 10 queens | 6.49 ms | 1.91× |
+| Spectral norm | N=130 | 63.30 ms | 0.84× |
+| Fannkuch (pyperformance) | N=9 | 86.86 ms | 2.12× |
+| Fannkuch-redux | N=9 | 144.38 ms | 2.03× |
+| Recursive Fibonacci | N=25 | 1.87 ms | 2.28× |
+| Pystone | 10,000 iterations | 4.25 ms | 2.19× |
+
+The [December 23, 2026 snapshot](benchmark/results/2026-12-23.txt) includes
+individual measurements and the full suite, including the microbenchmarks.
+Run the suite with:
 
 ```sh
 cmake --build build-release --target run_benchmark
 ```
-
-The [December 20, 2026 snapshot](benchmark/results/2026-12-20.txt) covers
-101 cases at `9dc99aad` on an Apple M4 with 16 GB RAM and macOS 27.2.1.
-CloverVM ran in Release with JIT and remembered-set verification off.
-CPython 3.15.2 ran with JIT off. The geometric mean across the 94 cases
-with a CPython comparison was **2.39×**. These results come from a single
-run. Ratios above 1.00× favor CloverVM.
-
-| Benchmark | Throughput | vs CPython 3.15.2 |
-| --- | ---: | ---: |
-| Recursive Fibonacci | 135M calls/s | 2.29× |
-| While loop | 278M iters/s | 5.06× |
-| For loop | 346M iters/s | 5.26× |
-| Nested for loop | 255M iters/s | 6.68× |
-| Class instantiation with `__init__` | 56.5M objects/s | 3.05× |
-| Instance attribute read | 208M reads/s | 3.34× |
-| Instance attribute write | 220M writes/s | 4.11× |
-| Method call | 134M calls/s | 4.15× |
-| Function default parameter | 127M calls/s | 3.90× |
-| Pystone | 2.37M runs/s | 2.06× |
-| Pystone arithmetic | 1.74M runs/s | 3.39× |
-| N-body | 4.25M pair interactions/s | 1.17× |
-| Mandelbrot | 25.5M iters/s | 1.20× |
