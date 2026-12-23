@@ -1,4 +1,5 @@
 import CloverJIT.Allocation.SplitAgreement
+import CloverJIT.Allocation.Definitions
 import CloverJIT.Allocation.FeasibilityExamples
 
 namespace CloverJIT.Allocation.Examples
@@ -229,6 +230,32 @@ example (a b : Nat) :
     let after := execute physical (ofSchedule (twoPub.splitSequence twoUnique 2))
     after (.program (x 0)) = b ∧ after (.program (x 1)) = a := by
   exact ⟨rfl, rfl⟩
+
+-- The two parameter definitions at position 1 write their own values.
+example {V : Type} (values : OccurrenceAnchor → V) (before : AnyStorage target → V) :
+    ∃ after, two.DefinitionsApplied layout 1 values before after ∧
+      after (.program (x 0)) = values param.anchor ∧
+      after (.program (x 1)) = values second.anchor ∧
+      ∀ d, after (.scratch d) = before (.scratch d) := by
+  obtain ⟨after, applied, _⟩ := Assignment.definitionsApplied_exists_unique
+    (s := two) (frame := layout) (by decide) 1 values before
+  exact ⟨after, applied, applied.writes (by decide), applied.writes (by decide),
+    fun d => applied.preserves (.scratch d) (fun _ _ _ eq => nomatch eq)⟩
+
+-- Position 2 contains the swap receipts. Applying definitions preserves
+-- the whole post-transfer state, including both sides of the swap.
+example {V : Type} {values : OccurrenceAnchor → V} {transferred after : AnyStorage target → V}
+    (applied : two.DefinitionsApplied layout 2 values transferred after) :
+    after = transferred := by
+  have origins : two.assignedOrigins layout =
+      [(.definition param.anchor 1, x 0), (.incoming 2, x 1),
+       (.definition second.anchor 1, x 1), (.incoming 2, x 0),
+       (.definition result.anchor 3, x 2)] := rfl
+  apply applied.unique
+  constructor
+  · intro k d mem
+    simp [origins] at mem
+  · exact fun _ _ => rfl
 
 -- A split between touching slices in the same spill slot leaves no phase.
 private def sameSlot := single [param, argument 0]

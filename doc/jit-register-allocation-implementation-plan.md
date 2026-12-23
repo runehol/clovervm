@@ -244,6 +244,9 @@ check the resulting occurrence order and ownership.
 - [x] [Prove that published split transfers preserve agreement](../proofs/jit/CloverJIT/Allocation/SplitAgreement.lean)
   over an arbitrary value domain. Cover continuing runs and incoming
   transfers. A definition starting at the boundary has yet to execute.
+- [x] [Specify definition effects at a numerical position](../proofs/jit/CloverJIT/Allocation/Definitions.lean).
+  Given unique origin keys, exactly one state writes all supplied definition
+  values and preserves every other storage location after transfers.
 - [ ] Carry agreement across uses and definitions. Instantiate it for
   values and types and account for repeated loop executions.
 - [ ] Establish the entry invariant independently for each edge. Validate

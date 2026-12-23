@@ -6,6 +6,7 @@ import CloverJIT.Allocation.PublishedSequences
 import CloverJIT.Allocation.SplitEntries
 import CloverJIT.Allocation.SplitOrigins
 import CloverJIT.Allocation.SplitAgreement
+import CloverJIT.Allocation.Definitions
 import CloverJIT.Allocation.FrameLayout
 import CloverJIT.Allocation.PublicationProofs
 import CloverJIT.Allocation.Completion
@@ -1036,3 +1037,11 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.split_preserves_agreement' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.split_preserves_agreement
+
+/-- info: 'CloverJIT.Allocation.Assignment.DefinitionsApplied.unique' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.DefinitionsApplied.unique
+
+/-- info: 'CloverJIT.Allocation.Assignment.definitionsApplied_exists_unique' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.definitionsApplied_exists_unique
