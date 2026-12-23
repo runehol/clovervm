@@ -61,6 +61,7 @@ valid partial assignment ◄──────┐          Valid bundles s
         │
         ▼
 complete assignment
+        │  publish locations and attach transfers to the graph
         ├── occurrence locations ──────────────► emission
         └── parallel transfers ──► materializer ─► emission
 ```
@@ -161,10 +162,11 @@ candidate set of an `AnyRegister` occurrence.
 
 ### Position numbering
 
-The scanner numbers block entry, each instruction including the terminator,
-and block exit in consecutive pairs. Early is even, Late is the following
-odd position, and Next is the next even position. Blocks occupy disjoint
-ranges in this numbering.
+Scanning and [publication](#transfer-placement) use the same graph
+traversal to number positions. It assigns consecutive pairs to block
+entry, each instruction including the terminator, and block exit.
+Early is even, Late is the following odd position, and Next is the next
+even position. Blocks occupy disjoint ranges in this numbering.
 
 For a block starting at zero with one body instruction and a branch, the
 positions are as follows.
@@ -1629,34 +1631,74 @@ its two indices coincide.
 ## Publishing the result
 
 Publication reads the immutable bundles, completed assignment and supplied
-connections. It produces two outputs.
+connections. It produces two outputs for code generation. The emitter
+looks up individual occurrences in the [assignment map](#occurrence-assignments).
+The materializer reads the [parallel transfer schedule](#parallel-transfer-schedule)
+at boundaries in the original graph.
 
-1. **Occurrence map.** Visit each slice and record its location under each
-   selected occurrence's anchor. Unique anchors and
-   [unique ownership](#the-distinct-occurrence-invariant) give exactly one
-   entry per scanned occurrence. This includes operands, results,
-   temporaries, clobbers, recovery uses, edge arguments and parameters.
-   The emitter can compare the entries for a
-   [destructive input and result](#destructive-inputs) directly.
-2. **Parallel transfer schedule.** For each split point, copy from its
-   source to every destination. For each supplied `BlockEdge` pair, add
-   `location(parameter) ← location(argument)` to the set for that edge.
-   Repeated arguments contribute separate pairs.
+Both outputs use the same [frame layout](#spill-slot-frame-layout) to resolve
+slot IDs to physical locations. They own their tables and borrow graph
+identities. Once publication finishes, discard the bundles and assignment.
 
-Both outputs own their data. Once publication finishes, discard the bundles
-and the assignment. This replaces incremental remapping during
-[splitting](../src/jit/bundle_splitter.cpp).
+### Occurrence assignments
 
-Each transfer preserves its allocation type. Split endpoints share a bundle.
-Edge endpoints may belong to different bundles, but
-[connection validity](#well-formed-allocation-problems) guarantees identical
-allocation types. Either endpoint determines the copy width and register
-class, including for stack-to-stack transfers.
+`OccurrenceAssignments` is a single map from `OccurrenceAnchor` to
+`PhysicalLocation`. Visit the slices in any order and record each slice's
+location under every anchor it owns. Unique anchors and
+[unique ownership](#the-distinct-occurrence-invariant) give exactly one
+entry per scanned occurrence, including operands, results, temporaries,
+clobbers, recovery uses, edge arguments and parameters.
 
-For both split points and edges, first derive the full set of transfers.
-Resolve the assigned slot IDs in both outputs using the same
-[frame layout](#spill-slot-frame-layout). Then eliminate identity transfers
-and omit empty sets from the schedule.
+Each operand has its own entry, eliminating the need for input overrides.
+The emitter can compare the entries for a
+[destructive input and result](#destructive-inputs) directly.
+
+The materializer can rebuild a conditional branch with a new instruction
+ID while preserving its condition operand. Keep
+[`InstructionIdOverlay`](../src/jit/cfg_materializer.h#L18) so the
+[emitter](../src/jit/emission_assignments.h) can recover the original ID
+before constructing the operand or temporary anchor. The index stays the
+same. Unchanged instructions retain their IDs.
+
+### A forwarded definition across two splits
+
+The `ForwardedDefinitionAcrossTwoSplits`
+[regression test](../tests/test_jit_register_allocator.cpp) illustrates why
+the schedule and the occurrence lookup need a joint theorem.
+
+```text
+a = parameter      x0
+                   x1 ← x0
+b = guard a        x1
+                   x0 ← x1
+return b           x0
+```
+
+Today's [lookup](../src/jit/allocation_publication.h) defaults to the
+published result of the named definition `b`, so this test needs an override
+to `x0`. With [scanner aliases](#forwarding-guards), the guard looks up its
+input operand anchor and gets `x1`. The return looks up its own operand
+anchor and gets `x0`. Neither lookup requires a result occurrence or a map
+entry for `b`.
+
+### Parallel transfer schedule
+
+Derive transfers from two sources.
+
+- At a split point, copy from the source slice to every destination slice
+  using the [ordered scan](#reconstructing-split-transfers-in-one-pass).
+- For each supplied `BlockEdge` pair, add
+  `location(parameter) ← location(argument)` to the set for that edge.
+  Repeated arguments contribute separate pairs.
+
+Split endpoints share a bundle. Edge endpoints may belong to different
+bundles, but [connection validity](#well-formed-allocation-problems)
+guarantees identical allocation types. Either endpoint determines the
+copy width and register class, including for stack-to-stack transfers.
+
+After resolving physical locations, eliminate identity transfers and omit
+empty sets. [Transfer placement](#transfer-placement) attaches the remaining
+sets to graph identities using the scanner's numbering traversal.
 
 ### Reconstructing split transfers in one pass
 
@@ -1722,26 +1764,18 @@ destinations can read `x2` directly.
 before call    { stack[0] ← x2, x1 ← x2 }
 ```
 
-### A forwarded definition across two splits
+### Stack maps
 
-The `ForwardedDefinitionAcrossTwoSplits`
-[regression test](../tests/test_jit_register_allocator.cpp) illustrates why
-the schedule and the occurrence lookup need a joint theorem.
+Future stack-map construction belongs to publication. The scanner supplies
+taggedness for each value directly to publication and ensures that every
+edge argument agrees with its corresponding block parameter on taggedness.
+The allocator needs no taggedness information.
 
-```text
-a = parameter      x0
-                   x1 ← x0
-b = guard a        x1
-                   x0 ← x1
-return b           x0
-```
-
-Today's [lookup](../src/jit/allocation_publication.h) defaults to the
-published result of the named definition `b`, so this test needs an override
-to `x0`. With [scanner aliases](#forwarding-guards), the guard looks up its
-input operand anchor and gets `x1`. The return looks up its own operand
-anchor and gets `x0`. Neither lookup requires a result occurrence or a map
-entry for `b`.
+Before discarding the assignment, publication can record the physical
+locations of live tagged values at each safepoint. At a join, every incoming
+edge establishes the same parameter locations. Since taggedness also agrees,
+one static stack map describes the live roots at a call site regardless of
+which edge was taken.
 
 ## From assigned locations to physical storage
 
@@ -2031,9 +2065,15 @@ The scanner places the group in one block and
 position in those bounds therefore denotes a real transfer boundary,
 including positions with no occurrence of the value being split.
 
-Publication maps `P` back to the instruction it precedes or the block
-whose exit it denotes. Edge transfers use the explicit `BlockEdge`
-connections.
+The [allocation driver](../src/jit/register_allocator.cpp) retains the
+original graph while the assigner works on numerical positions. Publication
+groups split transfers by position and repeats the scanner’s
+[numbering traversal](#position-numbering) on the unchanged graph.
+At each populated position, it attaches
+the transfers to the original instruction ID or block pointer. Edge
+transfers use the original edge identity supplied by each `BlockEdge`
+connection. The materializer queries the schedule by these graph
+identities alone and needs no knowledge of numerical positions.
 
 A block parameter is a Late definition. The earliest legal split after it is
 `Next`, the Early boundary of the block's first instruction. By then, each
@@ -2046,12 +2086,23 @@ through a transfer on the selected incoming edge.
 instruction they precede. If the body is empty, the terminator is that first
 instruction.
 
-| Transfer boundary | Materializer attachment |
-|---|---|
-| Early of a body instruction | `instruction.before` |
-| Early of the terminator | `beforeTerminator` |
-| Block exit after a branch | `exit` |
-| Individual successor edge | `edge.moves` |
+| Transfer boundary | C++ schedule query | Lean attachment |
+|---|---|---|
+| Block entry | `entry(block)` returns an empty sequence | `entry` |
+| Early of a body instruction | `before(id)` | `instruction.before` |
+| Early of the terminator | `before(id)` | `beforeTerminator` |
+| Block exit after a branch | `exit(block)` | `exit` |
+| Individual successor edge | `edge(edge)` | `edge.moves` |
+
+The proposed [published schedule](../src/jit/allocation_publication.h)
+stores one `std::vector<Transfer>` per populated point. Remove the
+separate fixed operand copy phase.
+Each [fixed use](#fixed-locations) already owns its required location
+through its slice. The [C++ schedule interface](../src/jit/transfer_schedule.h)
+returns an empty sequence or a single parallel phase borrowing that
+vector. Keep the vectors stable and the original graph alive throughout
+[materialization](../src/jit/cfg_materializer.h). Exit and edge remain
+distinct queries, so their composition can still contain two phases.
 
 Publication must place exactly the transfers derived for each boundary at
 its [attachment](../proofs/jit/CloverJIT/Block.lean). The materializer's
@@ -3083,6 +3134,9 @@ coverage, occurrence assignments and transfer effects.
 - Include rejected steps, repeated splits and multiple evictions.
 - For repeated arguments, vary the order of binary cuts while holding the
   final assignment fixed. The parallel transfers should agree.
+- Check the [forwarded guard](#a-forwarded-definition-across-two-splits)
+  with no result entry. Rebuild a conditional branch and check that its
+  operand and temporary lookups still use the original anchors.
 - Check swapped loop parameters and both arms of a post-terminator split
   that overwrites the condition register.
 - Check multiple reloads from one source at a split point and reuse of a
