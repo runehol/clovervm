@@ -12,6 +12,7 @@ add_executable(bench_clovervm
     exception_typed_handler_no_raise.cpp
     exception_typed_handler_raise.cpp
     expanded_call.cpp
+    fannkuch_redux.cpp
     for_loop.cpp
     for_loop_slow_path.cpp
     function_default_varargs.cpp
@@ -59,6 +60,7 @@ add_executable(bench_clovervm
     recursive_fib.cpp
     raytrace.cpp
     richards.cpp
+    spectral_norm.cpp
     str_constructor_int.cpp
     str_constructor_string.cpp
     while_loop.cpp
