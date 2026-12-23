@@ -98,6 +98,13 @@ Ratios above 1.00× favor CloverVM.
 | Fannkuch (pyperformance) | N=9 | 86.86 ms | 183.79 ms | 2.12× |
 | Fannkuch-redux | N=9 | 144.38 ms | 292.07 ms | 2.03× |
 
+Two classics from the full-suite run:
+
+| Benchmark | CloverVM throughput | Speed relative to CPython 3.15.2 |
+| --- | ---: | ---: |
+| Recursive Fibonacci (N=25) | 131M calls/s | 2.28× |
+| Pystone (10,000 iterations) | 2.36M iterations/s | 2.19× |
+
 The [December 23, 2026 snapshot](benchmark/results/2026-12-23.txt) includes
 individual measurements and the full suite, including the microbenchmarks.
 Run the suite with:
