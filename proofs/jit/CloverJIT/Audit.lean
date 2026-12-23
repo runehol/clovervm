@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.RegisterProgress
 import CloverJIT.Allocation.Progress
 import CloverJIT.Allocation.Ownership
 import CloverJIT.Allocation.Loop
@@ -770,3 +771,19 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.blocked_anyRegister' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.blocked_anyRegister
+
+/-- info: 'CloverJIT.Allocation.Occurrence.blocker_covers' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Occurrence.blocker_covers
+
+/-- info: 'CloverJIT.Allocation.Assignment.Partitioned.blockers_distinct' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.Partitioned.blockers_distinct
+
+/-- info: 'CloverJIT.Allocation.Assignment.exists_unblocked_candidate' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.exists_unblocked_candidate
+
+/-- info: 'CloverJIT.Allocation.Assignment.exists_register_placement' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.exists_register_placement

@@ -173,9 +173,12 @@ check the resulting occurrence order and ownership.
   case on feasible inputs. Lift fixed compatibility to distinct scanned
   occurrences before comparing storage. Every remaining blocked slice
   has one `AnyRegister` occurrence and its minimum physical coverage.
-- [ ] **5e.3. Flexible registers.** Charge each non-evictable blocker to
-  a distinct original occurrence and apply the
-  [counting lemma](#2-backend-feasibility) for the selected phase set.
+- [x] **5e.3. [Flexible register placement](../proofs/jit/CloverJIT/Allocation/RegisterProgress.lean).**
+  Collect assigned flexible occurrences of the same register class whose
+  minimum coverage contains the selected interval. Apply the
+  [counting lemma](#2-backend-feasibility) to their distinct anchors.
+  Prove that every conflict on the resulting candidate has lower rank,
+  even when the conservative list includes evictable occupants.
 - [ ] **5e.4. [Progress](jit-register-allocation-strategies.md#progress-for-any-unassigned-slice).**
   Combine the cases for any pending slice under packing correctness,
   validity and feasibility.

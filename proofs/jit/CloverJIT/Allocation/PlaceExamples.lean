@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.RegisterProgress
 import CloverJIT.Allocation.Termination
 import CloverJIT.Allocation.PlaceProofs
 import CloverJIT.Allocation.ProblemExamples
@@ -115,5 +116,30 @@ private def stackEviction := do
 #guard Pending.bits [(⟨0, 40⟩, false), (⟨0, 80⟩, true), (⟨0, 60⟩, false)] == 0b100
 #guard Pending.bits [(⟨0, 40⟩, true), (⟨0, 80⟩, false), (⟨0, 60⟩, true)] == 0b011
 #guard Pending.bits [(⟨0, 5⟩, false), (⟨0, 5⟩, true)] == 0b01
+
+-- Neither half blocks the full temporary. Placement evicts both halves
+-- in the displaced example above. The fixed clobber is still pending.
+#guard occupied.any fun s =>
+  (s.blockers machine .gpr64 temp.minimumCoverage).isEmpty &&
+  s.blockers machine .gpr64 input.minimumCoverage == [(.reg .gpr 0, input.anchor)] &&
+  s.blockers machine .gpr64 result.minimumCoverage == [(.reg .gpr 0, result.anchor)]
+
+-- An evictable prefix contributes two distinct demands for x0. The last
+-- operand can still evict it. Tagged GPRs share the register class.
+private def third : Occ := { input with anchor := .operand ⟨1⟩ 2 }
+private abbrev triple : Array (Bundle target) :=
+  #[⟨.gpr64, [param, input, repeated, third]⟩]
+private def repeatedUses := do
+  let s ← (Assignment.initial triple).split 0 0 ⟨3, some 2⟩
+  s.place machine zero 0 0 (.physical (.reg ⟨0⟩))
+
+#guard repeatedUses.any fun s =>
+  let expected := [(Storage.reg .gpr 0, input.anchor), (.reg .gpr 0, repeated.anchor)]
+  decide (s.Valid machine) &&
+  s.blockers machine .gpr64 third.minimumCoverage == expected &&
+  s.blockers machine .taggedGpr64 third.minimumCoverage == expected &&
+  (s.blockers machine .simd64 third.minimumCoverage).isEmpty &&
+  (s.place machine zero 0 1 (.physical (.reg ⟨0⟩))).any fun t =>
+    decide (t.Valid machine) && assignedBits t == [[false, true]]
 
 end CloverJIT.Allocation.Examples

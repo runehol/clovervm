@@ -72,4 +72,5 @@ import CloverJIT.Allocation.Termination
 import CloverJIT.Allocation.Loop
 import CloverJIT.Allocation.ReferenceStrategyExamples
 import CloverJIT.Allocation.Progress
+import CloverJIT.Allocation.RegisterProgress
 import CloverJIT.Audit
