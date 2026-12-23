@@ -27,11 +27,7 @@ namespace cl
         static constexpr uint32_t kPredefinedInlineSlotCount = kStepSlot + 1;
         static constexpr uint32_t kInlineSlotCount = 3;
 
-        Slice(Shape *initial_shape, Value _start, Value _stop, Value _step)
-            : InlineSlotObject(initial_shape, native_layout), start(_start),
-              stop(_stop), step(_step)
-        {
-        }
+        Slice(Shape *initial_shape, Value first, Value last, Value stride);
 
         Member<Value> start;
         Member<Value> stop;

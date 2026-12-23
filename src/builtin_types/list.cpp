@@ -318,20 +318,27 @@ namespace cl
         return list->set_slice(thread, bounds, value.get_ptr<List>());
     }
 
-    static Value set_list_slice(ThreadState *thread, Value self,
-                                Value index_value, Value value)
+    static Value trusted_list_setitem_nonstrided_slice_handler(
+        ThreadState *thread, Value self, Value index_value, Value value)
     {
         List *list = self.get_ptr<List>();
         TValue<Slice> slice = TValue<Slice>::from_value_assumed(index_value);
-        int64_t length = static_cast<int64_t>(list->size());
-        if(slice.extract()->step.raw_value().is_none())
-        {
-            NormalizedNonstridedSlice bounds = CL_TRY(
-                normalize_nonstrided_slice_for_length(thread, slice, length));
-            return assign_list_slice(thread, list, bounds, value);
-        }
+        NormalizedNonstridedSlice bounds =
+            CL_TRY(normalize_nonstrided_slice_for_length(
+                thread, slice, static_cast<int64_t>(list->size())));
+        return assign_list_slice(thread, list, bounds, value);
+    }
+
+    static Value trusted_list_setitem_general_slice_handler(ThreadState *thread,
+                                                            Value self,
+                                                            Value index_value,
+                                                            Value value)
+    {
+        List *list = self.get_ptr<List>();
+        TValue<Slice> slice = TValue<Slice>::from_value_assumed(index_value);
         NormalizedGeneralSlice bounds =
-            CL_TRY(normalize_general_slice_for_length(thread, slice, length));
+            CL_TRY(normalize_general_slice_for_length(
+                thread, slice, static_cast<int64_t>(list->size())));
         return assign_list_slice(thread, list, bounds, value);
     }
 
@@ -341,7 +348,13 @@ namespace cl
         CL_PROPAGATE_EXCEPTION(
             require_list_receiver(thread, self, L"__setitem__"));
         if(has_native_layout<Slice>(index_value))
-            return set_list_slice(thread, self, index_value, value);
+        {
+            if(index_value.get_ptr<Slice>()->step.raw_value().is_none())
+                return trusted_list_setitem_nonstrided_slice_handler(
+                    thread, self, index_value, value);
+            return trusted_list_setitem_general_slice_handler(
+                thread, self, index_value, value);
+        }
         int64_t py_idx = 0;
         CL_PROPAGATE_EXCEPTION(require_smi_index(
             thread, index_value, L"list indices must be integers", py_idx));
@@ -455,10 +468,15 @@ namespace cl
             return TrustedResolution::call_trusted(
                 trusted_list_setitem_smi_handler);
         }
-        if(key_key == ShapeKey::from_shape(vm->slice_step_none_shape()) ||
-           key_key == ShapeKey::from_shape(vm->slice_general_shape()))
+        if(key_key == ShapeKey::from_shape(vm->slice_step_none_shape()))
         {
-            return TrustedResolution::call_trusted(set_list_slice);
+            return TrustedResolution::call_trusted(
+                trusted_list_setitem_nonstrided_slice_handler);
+        }
+        if(key_key == ShapeKey::from_shape(vm->slice_general_shape()))
+        {
+            return TrustedResolution::call_trusted(
+                trusted_list_setitem_general_slice_handler);
         }
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
@@ -584,7 +602,8 @@ namespace cl
     List::List(ClassObject *cls, ThreadState *thread, size_t size)
         : Object(cls, native_layout)
     {
-        items.resize(thread, this, size, Value::not_present());
+        items.initialize_exact(thread, this, size,
+                               [](size_t) { return Value::not_present(); });
     }
 
     BuiltinClassDefinition make_list_class(VirtualMachine *vm)
@@ -600,7 +619,10 @@ namespace cl
 
     void install_list_class_methods(VirtualMachine *vm)
     {
-        vm->register_trusted_handler(set_list_slice,
+        vm->register_trusted_handler(
+            trusted_list_setitem_nonstrided_slice_handler,
+            TrustedHandlerEffects::Raise | TrustedHandlerEffects::Allocate);
+        vm->register_trusted_handler(trusted_list_setitem_general_slice_handler,
                                      TrustedHandlerEffects::Raise |
                                          TrustedHandlerEffects::Allocate);
         ThreadState *thread = vm->get_default_thread();
@@ -906,33 +928,36 @@ namespace cl
     TValue<List> List::get_slice(ThreadState *thread,
                                  const NormalizedNonstridedSlice &slice) const
     {
-        TValue<List> result = thread->make_object_value<List>(
-            thread, slice.selected_sequence_length);
-        for(size_t write_idx = 0; write_idx < slice.selected_sequence_length;
-            ++write_idx)
-        {
-            result.extract()->set_item_unchecked(
-                thread, write_idx,
-                item_unchecked(static_cast<size_t>(
-                    slice.start + static_cast<int64_t>(write_idx))));
-        }
-        return result;
+        return copy_slice(thread, slice.start, 1,
+                          slice.selected_sequence_length);
     }
 
     TValue<List> List::get_slice(ThreadState *thread,
                                  const NormalizedGeneralSlice &slice) const
     {
-        TValue<List> result = thread->make_object_value<List>(
-            thread, slice.selected_sequence_length);
-        int64_t read_idx = slice.start;
-        for(size_t write_idx = 0; write_idx < slice.selected_sequence_length;
-            ++write_idx)
-        {
-            result.extract()->set_item_unchecked(
-                thread, write_idx,
-                item_unchecked(static_cast<size_t>(read_idx)));
-            read_idx += slice.step;
-        }
+        return copy_slice(thread, slice.start, slice.step,
+                          slice.selected_sequence_length);
+    }
+
+    TValue<List> List::copy_slice(ThreadState *thread, int64_t start,
+                                  int64_t step, size_t count) const
+    {
+        assert(count == 0 ||
+               (static_cast<size_t>(start) < size() &&
+                static_cast<size_t>(start + static_cast<int64_t>(count - 1) *
+                                                step) < size()));
+        TValue<List> result = thread->make_object_value<List>();
+        List *destination = result.extract();
+        // initialize_exact cannot safepoint while this pointer is borrowed.
+        const Value *source = items.data();
+        destination->items.initialize_exact(
+            thread, destination, count, [source, start, step](size_t idx) {
+                const int64_t read_idx =
+                    start + static_cast<int64_t>(idx) * step;
+                Value item = source[read_idx];
+                item.assert_not_vm_sentinel();
+                return item;
+            });
         return result;
     }
 
@@ -948,13 +973,28 @@ namespace cl
                           const NormalizedNonstridedSlice &slice,
                           const List *replacement)
     {
-        size_t start = static_cast<size_t>(slice.start);
-        size_t removed = slice.selected_sequence_length;
-        size_t count = replacement->size();
-        size_t old_size = size();
-        assert(start <= old_size && removed <= old_size - start);
-        if(removed == 0 && count == 0)
+        const size_t start = static_cast<size_t>(slice.start);
+        const size_t removed = slice.selected_sequence_length;
+        const size_t count = replacement->size();
+        assert(start <= size() && removed <= size() - start);
+        if(count != removed)
+            return set_slice_resized(thread, start, removed, replacement);
+        if(count == 0)
             return Value::None();
+
+        // Equal-size self-assignment replaces the entire list with itself.
+        if(replacement != this)
+            items.overwrite_range(thread, start, replacement->items);
+        sort_mutated_ = true;
+        return Value::None();
+    }
+
+    NOINLINE Value List::set_slice_resized(ThreadState *thread, size_t start,
+                                           size_t removed,
+                                           const List *replacement)
+    {
+        const size_t count = replacement->size();
+        const size_t old_size = size();
         size_t retained = old_size - removed;
         if(count > static_cast<size_t>(value_smi_max) - retained)
             return thread->set_pending_builtin_exception_string(
@@ -976,16 +1016,14 @@ namespace cl
             for(size_t end = old_size; end > tail; --end)
                 items.set(thread, end - 1 + growth, items[end - 1]);
         }
-        else if(new_size < old_size)
+        else
         {
             size_t shrinkage = old_size - new_size;
             for(size_t index = tail; index < old_size; ++index)
                 items.set(thread, index - shrinkage, items[index]);
             items.resize(thread, this, new_size);
         }
-        for(size_t index = 0; index < count; ++index)
-            items.set(thread, start + index,
-                      replacement->item_unchecked(index));
+        items.overwrite_range(thread, start, replacement->items);
         sort_mutated_ = true;
         return Value::None();
     }

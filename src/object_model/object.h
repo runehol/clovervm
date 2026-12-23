@@ -94,6 +94,13 @@ namespace cl
         CL_DECLARE_STATIC_OBJECT_SIZE(Object);
 
     private:
+        friend class InlineSlotObject;
+
+        ALWAYSINLINE Object(Shape *initial_shape,
+                            NativeLayoutId native_layout_id);
+        ALWAYSINLINE void
+        install_initial_shape(Shape *initial_shape,
+                              NativeLayoutId native_layout_id);
         ALWAYSINLINE InlineSlotObject *as_inline_slot_object();
         ALWAYSINLINE const InlineSlotObject *as_inline_slot_object() const;
         ALWAYSINLINE OverflowSlots *get_overflow_slots() const
@@ -168,6 +175,19 @@ namespace cl
 
         CL_DECLARE_STATIC_VALUE_SPAN_EXTENDS(InlineSlotObject, Object, 0);
         CL_DECLARE_STATIC_OBJECT_SIZE(InlineSlotObject);
+
+    protected:
+        // The derived constructor must initialize every inline slot visible
+        // to the shape or collector before publication or any safepoint.
+        struct InlineSlotsByDerivedConstructorTag
+        {
+        };
+        static inline constexpr InlineSlotsByDerivedConstructorTag
+            inline_slots_by_derived_constructor{};
+
+        ALWAYSINLINE InlineSlotObject(Shape *initial_shape,
+                                      NativeLayoutId native_layout_id,
+                                      InlineSlotsByDerivedConstructorTag);
     };
 
     ALWAYSINLINE InlineSlotObject *Object::as_inline_slot_object()

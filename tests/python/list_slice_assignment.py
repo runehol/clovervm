@@ -134,8 +134,29 @@ def check_managed_replacement():
     gc.collect(0)
     assert target == [[70], [50], [80], [60]]
 
+    target[1:3] = target[2:0:-1]
+    gc.collect(0)
+    assert target == [[70], [80], [50], [60]]
+    target = target[1:3]
+    gc.collect(0)
+    assert target == [[80], [50]]
+
 
 check_managed_replacement()
+
+
+def check_managed_slice_keys():
+    import gc
+
+    key = slice([10], [20], [30])
+    omitted_step = slice([40], [50])
+    gc.collect(0)
+    assert key.start == [10] and key.stop == [20] and key.step == [30]
+    assert omitted_step.start == [40] and omitted_step.stop == [50]
+    assert omitted_step.step is None
+
+
+check_managed_slice_keys()
 
 
 def sort_with_slice(replacement):

@@ -359,8 +359,9 @@ namespace cl
         initialize_shape(instance_root_shape, native_layout_id);
     }
 
-    ALWAYSINLINE void Object::initialize_shape(Shape *instance_root_shape,
-                                               NativeLayoutId native_layout_id)
+    ALWAYSINLINE void
+    Object::install_initial_shape(Shape *instance_root_shape,
+                                  NativeLayoutId native_layout_id)
     {
         assert(shape == nullptr);
         assert(instance_root_shape != nullptr);
@@ -375,6 +376,12 @@ namespace cl
 
         // GC-invariant: Shapes are always allocated old.
         shape = instance_root_shape;
+    }
+
+    ALWAYSINLINE void Object::initialize_shape(Shape *instance_root_shape,
+                                               NativeLayoutId native_layout_id)
+    {
+        install_initial_shape(instance_root_shape, native_layout_id);
         if(!native_layout_has_inline_slots(native_layout_id) ||
            native_layout_id == NativeLayoutId::Instance)
         {
@@ -393,12 +400,28 @@ namespace cl
         }
     }
 
+    ALWAYSINLINE Object::Object(Shape *initial_shape,
+                                NativeLayoutId native_layout_id)
+        : HeapObject(native_layout_id), shape(nullptr),
+          overflow_storage(nullptr)
+    {
+        install_initial_shape(initial_shape, native_layout_id);
+    }
+
     ALWAYSINLINE
     InlineSlotObject::InlineSlotObject(Shape *initial_shape,
                                        NativeLayoutId native_layout_id)
         : Object(BootstrapObjectTag{}, native_layout_id)
     {
         initialize_shape(initial_shape, native_layout_id);
+    }
+
+    ALWAYSINLINE
+    InlineSlotObject::InlineSlotObject(Shape *initial_shape,
+                                       NativeLayoutId native_layout_id,
+                                       InlineSlotsByDerivedConstructorTag)
+        : Object(initial_shape, native_layout_id)
+    {
     }
 
     bool is_subclass_of(const ClassObject *cls, ClassObject *base);

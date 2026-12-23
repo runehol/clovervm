@@ -12,6 +12,7 @@ add_executable(bench_clovervm
     exception_typed_handler_no_raise.cpp
     exception_typed_handler_raise.cpp
     expanded_call.cpp
+    fannkuch.cpp
     fannkuch_redux.cpp
     for_loop.cpp
     for_loop_slow_path.cpp

@@ -801,6 +801,10 @@ TEST(NativeLayoutDescriptor, FunctionConstructionRejectsInvalidClosures)
     auto empty_closure = Optional<TValue<Tuple>>::some(empty);
     auto non_cell_closure = Optional<TValue<Tuple>>::some(non_cell);
 
+    // Earlier tests may have made stderr wide-oriented. Re-execute so the
+    // child can write fatal's byte-oriented diagnostic to fresh stderr.
+    const auto previous_death_test_style = GTEST_FLAG_GET(death_test_style);
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
     EXPECT_DEATH((void)thread->make_object_value<Function>(code, no_docstring),
                  "does not match the free-variable count");
     EXPECT_DEATH((void)thread->make_object_value<Function>(
@@ -813,6 +817,7 @@ TEST(NativeLayoutDescriptor, FunctionConstructionRejectsInvalidClosures)
     EXPECT_DEATH((void)thread->make_object_value<Function>(
                      code, no_docstring, no_defaults, non_cell_closure),
                  "contains a non-cell value");
+    GTEST_FLAG_SET(death_test_style, previous_death_test_style);
 }
 
 TEST(NativeLayoutDescriptor, BigIntUsesInheritedObjectReferenceDescriptor)

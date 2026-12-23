@@ -3838,6 +3838,35 @@ TEST(Interpreter, subscript_load_caches_trusted_builtin_slice_handlers)
     EXPECT_NE(str_nonstrided_handler, str_general_handler);
 }
 
+TEST(Interpreter, subscript_store_caches_distinct_list_slice_handlers)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObject *code = context.compile_file(L"xs = [0, 1, 2]\n"
+                                            L"xs[:2] = [3, 4]\n"
+                                            L"xs[::2] = [5, 6]\n"
+                                            L"xs\n");
+
+    Value result = context.thread()->run_clovervm_code_object(code);
+    ASSERT_TRUE(has_native_layout<List>(result));
+    List *list = result.get_ptr<List>();
+    ASSERT_EQ(3u, list->size());
+    EXPECT_EQ(Value::from_smi(5), list->item_unchecked(0));
+    EXPECT_EQ(Value::from_smi(4), list->item_unchecked(1));
+    EXPECT_EQ(Value::from_smi(6), list->item_unchecked(2));
+
+    const auto &caches = code->inline_caches.operator_caches;
+    ASSERT_EQ(2u, caches.size());
+    EXPECT_EQ(ShapeKey::from_shape(context.vm().slice_step_none_shape()),
+              caches[0].operand_shape_keys[1]);
+    EXPECT_EQ(ShapeKey::from_shape(context.vm().slice_general_shape()),
+              caches[1].operand_shape_keys[1]);
+    EXPECT_NE(nullptr, caches[0].trusted_handler.ternary);
+    EXPECT_NE(nullptr, caches[1].trusted_handler.ternary);
+    EXPECT_NE(caches[0].trusted_handler.ternary,
+              caches[1].trusted_handler.ternary);
+}
+
 TEST(Interpreter, subscript_store_replaces_cache_for_different_key_shape)
 {
     test::VmTestContext test_context;
