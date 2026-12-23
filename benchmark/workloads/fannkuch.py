@@ -11,8 +11,6 @@ def fannkuch(n):
     r = n
     perm1 = list(range(n))
     perm = list(range(n))
-    perm1_ins = perm1.insert
-    perm1_pop = perm1.pop
 
     while 1:
         while r != 1:
@@ -32,7 +30,7 @@ def fannkuch(n):
                 max_flips = flips_count
 
         while r != n:
-            perm1_ins(r, perm1_pop(0))
+            perm1.insert(r, perm1.pop(0))
             count[r] -= 1
             if count[r] > 0:
                 break
