@@ -117,14 +117,19 @@ namespace
         return result;
     }
 
+    int recorded_owner_count(ThreadState *thread, HeapObject *owner)
+    {
+        int count = 0;
+        thread->remembered_set().for_each_owner(
+            [&](HeapObject *entry) { count += entry == owner; });
+        return count;
+    }
+
     void expect_remembered(ThreadState *thread, HeapObject *owner)
     {
         EXPECT_EQ(HeapGenerationState::OldRemembered,
                   owner->generation_state());
-        int count = 0;
-        thread->remembered_set().for_each_owner(
-            [&](HeapObject *entry) { count += entry == owner; });
-        EXPECT_EQ(1, count);
+        EXPECT_EQ(1, recorded_owner_count(thread, owner));
     }
 
     TEST_F(VMMinorCollection, ListExtensionAndGrowthRememberDifferentOwners)
@@ -674,23 +679,35 @@ store(box, 0)
         auto *code = store.extract()->code_object.extract();
         const auto &caches = code->inline_caches.attribute_mutation_caches;
         ASSERT_EQ(1u, caches.size());
-        ASSERT_TRUE(caches[0].matches(box));
-        ASSERT_EQ(AttributeMutationPlanKind::StoreExisting,
-                  caches[0].plan.kind);
-        ASSERT_EQ(StorageKind::Inline, caches[0].plan.storage_kind);
-        ASSERT_EQ(HeapGenerationState::Old, box.as.ptr->generation_state());
+        for(double payload: {3.5, 5.5, 7.5})
+        {
+            SCOPED_TRACE(payload);
+            ASSERT_TRUE(caches[0].matches(box));
+            ASSERT_EQ(AttributeMutationPlanKind::StoreExisting,
+                      caches[0].plan.kind);
+            ASSERT_EQ(StorageKind::Inline, caches[0].plan.storage_kind);
+            ASSERT_EQ(HeapGenerationState::Old, box.as.ptr->generation_state());
+            ASSERT_EQ(0, recorded_owner_count(thread, box.as.ptr));
+            Value child = thread->make_object_value<Float>(payload).raw_value();
+            ASSERT_EQ(HeapGenerationState::Young,
+                      child.as.ptr->generation_state());
+            ASSERT_EQ(Value::None(),
+                      thread->call_clovervm_function(store, box, child));
+            expect_remembered(thread, box.as.ptr);
+            EXPECT_EQ(HeapGenerationState::Old, code->generation_state());
 
-        Value child = thread->make_object_value<Float>(3.5).raw_value();
-        ASSERT_EQ(Value::None(),
-                  thread->call_clovervm_function(store, box, child));
-        expect_remembered(thread, box.as.ptr);
-        EXPECT_EQ(HeapGenerationState::Old, code->generation_state());
-        ASSERT_TRUE(collect_minor());
-        Value repaired = box.get_ptr<Object>()->get_own_property(
-            vm.get_or_create_interned_string_value(L"value"));
-        ASSERT_TRUE(has_native_layout<Float>(repaired));
-        EXPECT_NE(child, repaired);
-        EXPECT_EQ(3.5, repaired.get_ptr<Float>()->value());
+            // The borrowed C++ Value is not scanned. The instance slot is
+            // the only managed reference to this freshly allocated child.
+            ASSERT_TRUE(collect_minor());
+            EXPECT_EQ(0, recorded_owner_count(thread, box.as.ptr));
+            Value repaired = box.get_ptr<Object>()->get_own_property(
+                vm.get_or_create_interned_string_value(L"value"));
+            ASSERT_TRUE(has_native_layout<Float>(repaired));
+            EXPECT_NE(child, repaired);
+            EXPECT_EQ(HeapGenerationState::Old,
+                      repaired.as.ptr->generation_state());
+            EXPECT_EQ(payload, repaired.get_ptr<Float>()->value());
+        }
     }
 
     TEST_F(VMMinorCollection, CachedGlobalStoreRemembersModule)
@@ -710,21 +727,34 @@ store
         auto *module = code->get_defining_module().extract();
         const auto &caches = code->inline_caches.module_global_mutation_caches;
         ASSERT_EQ(1u, caches.size());
-        ASSERT_TRUE(caches[0].matches());
-        ASSERT_EQ(module, caches[0].store_existing.storage_owner);
-        ASSERT_EQ(StorageKind::Inline, caches[0].store_existing.storage_kind);
-        ASSERT_EQ(HeapGenerationState::Old, module->generation_state());
+        for(double payload: {4.5, 6.5, 8.5})
+        {
+            SCOPED_TRACE(payload);
+            ASSERT_TRUE(caches[0].matches());
+            ASSERT_EQ(module, caches[0].store_existing.storage_owner);
+            ASSERT_EQ(StorageKind::Inline,
+                      caches[0].store_existing.storage_kind);
+            ASSERT_EQ(HeapGenerationState::Old, module->generation_state());
+            ASSERT_EQ(0, recorded_owner_count(thread, module));
+            Value child = thread->make_object_value<Float>(payload).raw_value();
+            ASSERT_EQ(HeapGenerationState::Young,
+                      child.as.ptr->generation_state());
+            ASSERT_EQ(Value::None(),
+                      thread->call_clovervm_function(store, child));
+            expect_remembered(thread, module);
+            EXPECT_EQ(HeapGenerationState::Old, code->generation_state());
 
-        Value child = thread->make_object_value<Float>(4.5).raw_value();
-        ASSERT_EQ(Value::None(), thread->call_clovervm_function(store, child));
-        expect_remembered(thread, module);
-        EXPECT_EQ(HeapGenerationState::Old, code->generation_state());
-        ASSERT_TRUE(collect_minor());
-        Value repaired = module->get_own_property(
-            vm.get_or_create_interned_string_value(L"saved"));
-        ASSERT_TRUE(has_native_layout<Float>(repaired));
-        EXPECT_NE(child, repaired);
-        EXPECT_EQ(4.5, repaired.get_ptr<Float>()->value());
+            // The module slot is the only managed reference to the child.
+            ASSERT_TRUE(collect_minor());
+            EXPECT_EQ(0, recorded_owner_count(thread, module));
+            Value repaired = module->get_own_property(
+                vm.get_or_create_interned_string_value(L"saved"));
+            ASSERT_TRUE(has_native_layout<Float>(repaired));
+            EXPECT_NE(child, repaired);
+            EXPECT_EQ(HeapGenerationState::Old,
+                      repaired.as.ptr->generation_state());
+            EXPECT_EQ(payload, repaired.get_ptr<Float>()->value());
+        }
     }
 
     TEST_F(VMMinorCollection, NonlocalStoreRepairsSharedClosureCell)
