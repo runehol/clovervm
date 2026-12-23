@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.StrategyProofs
 import CloverJIT.Allocation.PlaceProofs
 import CloverJIT.Allocation.SplittabilityProofs
 import CloverJIT.Allocation.SplitProofs
@@ -624,3 +625,45 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.place_preserves_valid' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.place_preserves_valid
+
+/- Strategy interface, step recording and replay -/
+
+/-- info: 'CloverJIT.Allocation.Assignment.unassigned_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.unassigned_iff
+
+/-- info: 'CloverJIT.Allocation.Assignment.unfinished_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.unfinished_iff
+
+/-- info: 'CloverJIT.Allocation.Assignment.complete_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.complete_iff
+
+/-- info: 'CloverJIT.Allocation.Assignment.blocked_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.blocked_iff
+
+/-- info: 'CloverJIT.Allocation.Assignment.tryStep_failed_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.tryStep_failed_iff
+
+/-- info: 'CloverJIT.Allocation.Assignment.tryStep_action' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.tryStep_action
+
+/-- info: 'CloverJIT.Allocation.PermittedStep.unassigned' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.PermittedStep.unassigned
+
+/-- info: 'CloverJIT.Allocation.PermittedStep.replay_record' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.PermittedStep.replay_record
+
+/-- info: 'CloverJIT.Allocation.PermittedStep.preserves_valid' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.PermittedStep.preserves_valid
+
+/-- info: 'CloverJIT.Allocation.Strategy.initial_valid' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Strategy.initial_valid

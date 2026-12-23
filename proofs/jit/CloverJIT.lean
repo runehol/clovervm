@@ -62,4 +62,7 @@ import CloverJIT.Allocation.SplittabilityExamples
 import CloverJIT.Allocation.Place
 import CloverJIT.Allocation.PlaceProofs
 import CloverJIT.Allocation.PlaceExamples
+import CloverJIT.Allocation.Strategy
+import CloverJIT.Allocation.StrategyProofs
+import CloverJIT.Allocation.StrategyExamples
 import CloverJIT.Audit

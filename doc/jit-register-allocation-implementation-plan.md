@@ -133,10 +133,13 @@ check the resulting occurrence order and ownership.
 
 ## 5. Strategy, termination and progress
 
-- [ ] Implement [Strategy](jit-register-allocation-strategies.md#strategy-interface)
-  with `select` and `choose`. Require evidence for a permitted action or
-  for `blocked` on the selected slice. Supply packing correctness when
-  constructing the strategy.
+- [x] **5a. Strategy interface.** Define [`select` and `choose`](../proofs/jit/CloverJIT/Allocation/Strategy.lean)
+  with the bundle facts supplied by `PackingCorrect.valid`. Require a
+  permitted step or proof that no action succeeds on the selected slice.
+  Keep the action, computed successor and proof in `PermittedStep`.
+  [Prove](../proofs/jit/CloverJIT/Allocation/StrategyProofs.lean) preservation
+  and exact replay. [Replay a trace](../proofs/jit/CloverJIT/Allocation/StrategyExamples.lean)
+  retaining only the slice ID and action for each step.
 - [ ] Supply a simple executable reference strategy. Try legal placements,
   use a fresh spill slot when permitted and choose a legal split when needed.
   Derive evidence of failure from finite choices within the strategy.
@@ -197,6 +200,30 @@ check the resulting occurrence order and ownership.
   decision traces step by step, then compare published effects. Save
   minimized discrepancies as fixtures. Independent strategies may produce
   different legal assignments.
+
+### Explore allocation paths to improve heuristics
+
+Use the comparison runners to investigate a JIT failure or expensive
+generated code. The question is which decisions the C++ allocator could
+have made differently on the same input.
+
+- [ ] Serialize the allocation problem from C++ using the shared fixture
+  format. Include the target, scan, ordered packing requests, frequency
+  and weight inputs, and the actual decision trace up to completion or
+  failure. Replay it in Lean to check that the two runs agree.
+- [ ] Hold packing and the eviction weight function fixed. In Lean,
+  enumerate permitted `Place` and `Split` steps for every pending slice.
+  Prove the enumeration complete up to renaming fresh spill slots.
+  Explore small problems exhaustively. For larger cases, replay a prefix
+  and explore alternatives from a suspected decision.
+- [ ] Score completed paths by estimated frequency-weighted transfer cost.
+  Retain the best trace found as a sequence of [slice IDs and actions](../proofs/jit/CloverJIT/Allocation/Strategy.lean).
+  Report the search limits and the first divergence from the C++ trace.
+- [ ] Replay the best trace through the C++ allocation mechanisms on the
+  original graph. Materialize the result and inspect the generated code.
+  Use the differing decisions to tune the heuristics, then rerun C++ with
+  its own strategy to verify the improvement. Evaluate changes to eviction
+  weights separately because they change which steps are permitted.
 
 ## 8. C++ mechanisms and strategy
 
