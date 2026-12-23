@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.PlaceProofs
 import CloverJIT.Allocation.SplittabilityProofs
 import CloverJIT.Allocation.SplitProofs
 import CloverJIT.Allocation.ValidityProofs
@@ -573,3 +574,53 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.ValidPartition.unsplittable_minimum' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.ValidPartition.unsplittable_minimum
+
+/- Priority stability, atomic eviction and placement -/
+
+/-- info: 'CloverJIT.Allocation.Assignment.snapshot_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.snapshot_eq
+
+/-- info: 'CloverJIT.Allocation.Slice.priority_location' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Slice.priority_location
+
+/-- info: 'CloverJIT.Allocation.ValidPartition.mandatory_rank' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ValidPartition.mandatory_rank
+
+/-- info: 'CloverJIT.Allocation.Assignment.place_parts' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.place_parts
+
+/-- info: 'CloverJIT.Allocation.Assignment.install_selected' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.install_selected
+
+/-- info: 'CloverJIT.Allocation.Assignment.install_other' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.install_other
+
+/-- info: 'CloverJIT.Allocation.Assignment.install_shape' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.install_shape
+
+/-- info: 'CloverJIT.Allocation.Assignment.place_priorities' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.place_priorities
+
+/-- info: 'CloverJIT.Allocation.Assignment.permits_victim' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.permits_victim
+
+/-- info: 'CloverJIT.Allocation.Assignment.install_occupants' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.install_occupants
+
+/-- info: 'CloverJIT.Allocation.Assignment.install_preserves_valid' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.install_preserves_valid
+
+/-- info: 'CloverJIT.Allocation.Assignment.place_preserves_valid' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.place_preserves_valid

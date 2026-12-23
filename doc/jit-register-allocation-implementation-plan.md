@@ -118,13 +118,18 @@ check the resulting occurrence order and ownership.
   partition. Derive minimum coverage for every nonempty unsplittable slice.
   [Test](../proofs/jit/CloverJIT/Allocation/SplittabilityExamples.lean) a
   splittable Late use already at minimum coverage.
-- [ ] Compute structural rank and stable weight at slice creation. Implement
-  `Place` with atomic eviction of all strictly lower-priority conflicts.
-  Allow a freely spillable slice to take a free compatible slot or a fresh
-  one. Prove preservation, including unaffected assignments.
-- [ ] Exercise both steps with concrete states. Reject a cut leaving a
-  dangling endpoint, an illegal location and eviction of an equal-priority
-  occupant. Test one full interval displacing two half intervals.
+- [x] **4e. Eviction priority and Place.** Compute [priority](../proofs/jit/CloverJIT/Allocation/Place.lean)
+  from structural rank and a fixed rank-zero weight function of the
+  selected occurrences and physical coverage. Lean derives priorities
+  on demand. C++ can cache them when creating each slice.
+  [Prove](../proofs/jit/CloverJIT/Allocation/PlaceProofs.lean) that placement
+  preserves every priority, evicts only strictly lower priorities, leaves
+  nonconflicting assignments intact and preserves `Valid`. Require a free
+  slot for every logical spill.
+- [x] Exercise both steps with concrete states. Reject dangling endpoints,
+  illegal locations and equal-priority eviction. [Test](../proofs/jit/CloverJIT/Allocation/PlaceExamples.lean)
+  one full interval displacing two half intervals, conflicting siblings,
+  fixed stack cells and fresh and reused spill slots.
 
 ## 5. Strategy, termination and progress
 
