@@ -7,6 +7,7 @@ import CloverJIT.Allocation.FrameLayout
 import CloverJIT.Allocation.PublicationProofs
 import CloverJIT.Allocation.Completion
 import CloverJIT.Allocation.ValueFlow
+import CloverJIT.Allocation.RunSuppliers
 import CloverJIT.Allocation.RegisterProgress
 import CloverJIT.Allocation.Progress
 import CloverJIT.Allocation.Ownership
@@ -956,3 +957,23 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.compatibleExitEdge' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.compatibleExitEdge
+
+/-- info: 'CloverJIT.Allocation.Slice.mem_sources_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Slice.mem_sources_iff
+
+/-- info: 'CloverJIT.Allocation.ValidPartition.run_supplier' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ValidPartition.run_supplier
+
+/-- info: 'CloverJIT.Allocation.ValidPartition.last_supplier' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ValidPartition.last_supplier
+
+/-- info: 'CloverJIT.Allocation.ValidPartition.first_incoming' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ValidPartition.first_incoming
+
+/-- info: 'CloverJIT.Allocation.ValidPartition.split_suppliers' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ValidPartition.split_suppliers

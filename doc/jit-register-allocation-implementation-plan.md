@@ -230,6 +230,10 @@ check the resulting occurrence order and ownership.
   existing list in one `ParallelTransfer` using the destination uniqueness
   proof, which Lean erases. Prove storage compatibility across exit and edge
   phases without combining their moves.
+- [x] [Identify each run’s supplying definition](../proofs/jit/CloverJIT/Allocation/RunSuppliers.lean)
+  and define agreement on either side of a transfer. Prove that the final
+  source run and every initial receiving run share the same supplier,
+  including when a slice contains no occurrences.
 - [ ] Prove agreement before and after transfers over an arbitrary value
   domain. Instantiate it for values and types. Account for unavailable
   definitions, unrelated live-through values and repeated loop executions.

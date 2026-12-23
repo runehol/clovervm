@@ -220,6 +220,18 @@ end ValidPartition
 def Slice.sources (xs : List (Slice T ty)) (p : Position) :=
   (Slice.withOutgoing xs).filterMap fun (s, out) => if out = some p then some s else none
 
+theorem Slice.mem_sources_iff {xs : List (Slice T ty)} {x : Slice T ty} :
+    x ∈ Slice.sources xs p ↔ (x, some p) ∈ Slice.withOutgoing xs := by
+  constructor
+  · intro mem
+    obtain ⟨⟨y, out⟩, hy, eq⟩ := List.mem_filterMap.mp mem
+    by_cases same : out = some p
+    · simp [same] at eq
+      subst y out
+      exact hy
+    · simp [same] at eq
+  · exact fun mem => List.mem_filterMap.mpr ⟨(x, some p), mem, by simp⟩
+
 namespace ValidPartition
 
 variable {ss xs : List (Slice T b.allocationType)} {k : Nat}

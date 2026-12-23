@@ -74,6 +74,7 @@ import CloverJIT.Allocation.Progress
 import CloverJIT.Allocation.RegisterProgress
 import CloverJIT.Allocation.Completion
 import CloverJIT.Allocation.ValueFlow
+import CloverJIT.Allocation.RunSuppliers
 import CloverJIT.Allocation.Publication
 import CloverJIT.Allocation.PublicationProofs
 import CloverJIT.Allocation.PublicationExamples

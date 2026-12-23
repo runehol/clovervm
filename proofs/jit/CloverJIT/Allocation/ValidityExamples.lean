@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.RunSuppliers
 import CloverJIT.Allocation.OriginKeys
 import CloverJIT.Allocation.ValidityProofs
 import CloverJIT.Allocation.ProblemExamples
@@ -18,6 +19,26 @@ example : (part 1 2 (some 2)).coverage [param, recovery] none = [⟨2, 4⟩] := 
 example : (part 1 1 (some 2)).coverage [param, argument 0] (some 6) = [⟨2, 6⟩] := by decide
 example : (part 0 3 none).coverage [param, input, { result with position := 9 }] none =
     [⟨1, 3⟩, ⟨9, 10⟩] := by decide
+
+private def suppliers (os : List Occ) (ss : List (Slice target .gpr64)) :=
+  (Slice.withOutgoing ss).flatMap fun (s, out) =>
+    (s.runs os out).map fun r => r.supplier os s
+
+-- Both receivers at 2 share the parameter, even with distinct begin indices.
+example : suppliers [param, input, repeated]
+    [part 0 1 none, part 1 2 (some 2), part 2 3 (some 2)] =
+    List.replicate 3 (some (param.anchor, 1)) := by decide
+
+-- An empty bridge receives at 2 and supplies the next slice at 6.
+example : suppliers [param, argument 0]
+    [part 0 1 none, part 1 1 (some 2), part 1 2 (some 6)] =
+    List.replicate 3 (some (param.anchor, 1)) := by decide
+
+-- The incoming run and the final run of the middle slice differ.
+example : suppliers [param, input, result, argument 0]
+    [part 0 1 none, part 1 3 (some 2), part 3 4 (some 6)] =
+    [some (param.anchor, 1), some (param.anchor, 1),
+     some (result.anchor, 3), some (result.anchor, 3)] := by decide
 
 private def single (os : List Occ) (ss : List (Slice target .gpr64)) :
     Assignment (T := target) #[⟨.gpr64, os⟩] where

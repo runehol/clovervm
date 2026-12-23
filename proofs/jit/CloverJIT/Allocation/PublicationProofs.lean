@@ -116,8 +116,7 @@ private theorem source_eq (h : ValidPartition b ss) (wf : WellFormedBundle a b)
     (inc : x.incoming = some p) (out : (src, some p) ∈ Slice.withOutgoing ss) :
     sourceFor ss x = some src := by
   obtain ⟨y, _, _, unique, _⟩ := h.splitSource wf hx inc
-  have mem : src ∈ Slice.sources ss p :=
-    List.mem_filterMap.mpr ⟨(src, some p), out, by simp⟩
+  have mem := Slice.mem_sources_iff.mpr out
   rw [unique, List.mem_singleton] at mem
   simp [sourceFor, inc, unique, mem]
 
@@ -169,16 +168,11 @@ theorem split_binding (h : ValidPartition b ss) (wf : WellFormedBundle a b)
       src.location = some l ∧ x.location = some r ∧
       receive frame (sourceFor ss x) x = move p (l.project frame) (r.project frame) := by
   obtain ⟨src, _, _, unique, _⟩ := h.splitSource wf hx inc
-  have mem : src ∈ Slice.sources ss p := by simp [unique]
-  obtain ⟨⟨y, out⟩, hy, e⟩ := List.mem_filterMap.mp mem
-  by_cases same : out = some p
-  · simp [same] at e
-    subst y
-    have hs : src ∈ ss := (SliceEntry.fst_entries ss) ▸ List.mem_map_of_mem (f := Prod.fst) hy
-    obtain ⟨l, hl⟩ := Option.isSome_iff_exists.mp (assigned src hs)
-    obtain ⟨r, hr⟩ := Option.isSome_iff_exists.mp (assigned x hx)
-    exact ⟨src, l, r, unique, hs, hl, hr, by simp [receive, sourceFor, inc, unique, hl, hr]⟩
-  · simp [same] at e
+  have hs := (h.member_endpoints (Slice.mem_sources_iff.mp
+    (show src ∈ Slice.sources ss p by simp [unique]))).1
+  obtain ⟨l, hl⟩ := Option.isSome_iff_exists.mp (assigned src hs)
+  obtain ⟨r, hr⟩ := Option.isSome_iff_exists.mp (assigned x hx)
+  exact ⟨src, l, r, unique, hs, hl, hr, by simp [receive, sourceFor, inc, unique, hl, hr]⟩
 
 variable {K : Type} [DecidableEq K]
 
