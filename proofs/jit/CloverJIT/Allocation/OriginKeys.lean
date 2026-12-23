@@ -8,15 +8,17 @@ variable {T : Target} {bs : Array (Bundle T)} {a : AllocationTarget T}
 
 namespace Assignment
 
-/-- One entry per run, in bundle and slice order. Pending slices have no
-    storage. Keep the origin and stop together until a proof needs less. -/
+/-- Retain bundle ownership until the proof no longer needs its type. -/
+def bundleRuns (s : Assignment bs) (frame : FrameLayout T) (i : Fin bs.size) :
+    List (Run × T.ProgramStorage) :=
+  (Slice.withOutgoing (s.slices i)).flatMap fun (sl, out) =>
+    match sl.location with
+    | none => []
+    | some loc => (sl.runs bs[i].occurrences out).map fun r =>
+        (r, (loc.project frame).storage)
+
 def assignedRuns (s : Assignment bs) (frame : FrameLayout T) : List (Run × T.ProgramStorage) :=
-  (List.finRange bs.size).flatMap fun i =>
-    (Slice.withOutgoing (s.slices i)).flatMap fun (sl, out) =>
-      match sl.location with
-      | none => []
-      | some loc => (sl.runs bs[i].occurrences out).map fun r =>
-          (r, (loc.project frame).storage)
+  (List.finRange bs.size).flatMap (s.bundleRuns frame)
 
 def assignedOrigins (s : Assignment bs) (frame : FrameLayout T) :=
   (s.assignedRuns frame).map fun x => (x.1.origin, x.2)
@@ -29,36 +31,43 @@ theorem assignedOrigins_keys (s : Assignment bs) (frame : FrameLayout T) :
   rw [assignedOrigins, List.map_map]
   rfl
 
+theorem mem_bundleRuns {i : Fin bs.size} {x : Slice T bs[i].allocationType}
+    {out : Option Position} {l : Location T bs[i].allocationType} {r : Run}
+    (hx : (x, out) ∈ Slice.withOutgoing (s.slices i)) (loc : x.location = some l)
+    (hr : r ∈ x.runs bs[i].occurrences out) :
+    (r, (l.project frame).storage) ∈ s.bundleRuns frame i := by
+  refine List.mem_flatMap.mpr ⟨(x, out), hx, ?_⟩
+  simp only [loc]
+  exact List.mem_map_of_mem hr
+
 theorem mem_assignedRuns {i : Fin bs.size} {x : Slice T bs[i].allocationType}
     {out : Option Position} {l : Location T bs[i].allocationType} {r : Run}
     (hx : (x, out) ∈ Slice.withOutgoing (s.slices i)) (loc : x.location = some l)
     (hr : r ∈ x.runs bs[i].occurrences out) :
     (r, (l.project frame).storage) ∈ s.assignedRuns frame := by
-  refine List.mem_flatMap.mpr ⟨i, List.mem_finRange _, List.mem_flatMap.mpr ⟨(x, out), hx, ?_⟩⟩
-  simp only [loc]
-  exact List.mem_map_of_mem hr
+  exact List.mem_flatMap.mpr ⟨i, List.mem_finRange _, mem_bundleRuns hx loc hr⟩
 
-/-- Inspect the outer flatMap before forgetting the bundle index. Equal
-    origin keys force equal owners even for structurally identical runs. -/
+theorem mem_assignedOrigins_iff {o : Origin} {d : T.ProgramStorage} :
+    (o, d) ∈ s.assignedOrigins frame ↔
+      ∃ i r, (r, d) ∈ s.bundleRuns frame i ∧ r.origin = o := by
+  constructor
+  · intro mem
+    obtain ⟨⟨r, e⟩, runs, eq⟩ := List.mem_map.mp mem
+    obtain ⟨org, rfl⟩ := Prod.mk.inj eq
+    obtain ⟨i, _, hr⟩ := List.mem_flatMap.mp runs
+    exact ⟨i, r, hr, org⟩
+  · rintro ⟨i, r, hr, rfl⟩
+    exact List.mem_map.mpr ⟨(r, d), List.mem_flatMap.mpr ⟨i, List.mem_finRange _, hr⟩, rfl⟩
+
+/-- Equal origin keys determine a bundle even for structurally identical runs. -/
 theorem originKey_owner (unique : (s.originKeys frame).Nodup)
-    {i j : Fin bs.size} {x : Slice T bs[i].allocationType} {y : Slice T bs[j].allocationType}
-    {out other : Option Position} {l : Location T bs[i].allocationType}
-    {m : Location T bs[j].allocationType} {r t : Run}
-    (hx : (x, out) ∈ Slice.withOutgoing (s.slices i)) (lx : x.location = some l)
-    (hr : r ∈ x.runs bs[i].occurrences out)
-    (hy : (y, other) ∈ Slice.withOutgoing (s.slices j)) (ly : y.location = some m)
-    (ht : t ∈ y.runs bs[j].occurrences other)
-    (start : r.origin.start = t.origin.start)
-    (storage : (l.project frame).storage = (m.project frame).storage) : i = j := by
+    {i j : Fin bs.size} {r t : Run} {d e : T.ProgramStorage}
+    (hr : (r, d) ∈ s.bundleRuns frame i) (ht : (t, e) ∈ s.bundleRuns frame j)
+    (start : r.origin.start = t.origin.start) (storage : d = e) : i = j := by
   rw [originKeys, assignedRuns, List.map_flatMap] at unique
-  apply same_bundle_index (key := (r.origin.start, (l.project frame).storage)) unique
-  · refine List.mem_map.mpr ⟨(r, _), List.mem_flatMap.mpr ⟨_, hx, ?_⟩, rfl⟩
-    simp only [lx]
-    exact List.mem_map_of_mem hr
-  · rw [start, storage]
-    refine List.mem_map.mpr ⟨(t, _), List.mem_flatMap.mpr ⟨_, hy, ?_⟩, rfl⟩
-    simp only [ly]
-    exact List.mem_map_of_mem ht
+  apply same_bundle_index (key := (r.origin.start, d)) unique (i := i) (j := j)
+  · exact List.mem_map.mpr ⟨(r, d), hr, rfl⟩
+  · exact List.mem_map.mpr ⟨(t, e), ht, Prod.ext start.symm storage.symm⟩
 
 theorem assignedRun_nonempty (part : s.Partitioned) {row : Run × T.ProgramStorage}
     (mem : row ∈ s.assignedRuns frame) : row.1.origin.start < row.1.stop := by
@@ -80,6 +89,7 @@ private theorem assignedRuns_intervals (s : Assignment bs) (frame : FrameLayout 
   apply congrArg List.flatten
   apply List.map_congr_left
   intro i _
+  unfold bundleRuns
   induction Slice.withOutgoing (s.slices i) with
   | nil => rfl
   | cons entry xs ih =>

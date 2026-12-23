@@ -161,7 +161,7 @@ theorem Assignment.use_observes_definition (wf : WellFormed a scan)
     (packed : PackingCorrect a scan bs) (part : s.Partitioned) (done : s.Complete)
     {range : LiveRange T} (hr : range ∈ scan.liveRanges)
     {u : Occurrence T range.allocationType} (hu : u ∈ range.occurrences)
-    (use : u.kind = .use) (agree : s.Agrees frame values physical (Run.availableAfter u.position)) :
+    (use : u.kind = .use) (agree : s.Agrees frame (fun _ => values) physical (Run.availableAfter u.position)) :
     ∃ d, range.occurrences.head? = some d ∧
       ∃ loc : PhysicalLocation T, loc.1 = range.allocationType ∧
         (s.occurrenceAssignments frame).lookup u.anchor = some loc ∧

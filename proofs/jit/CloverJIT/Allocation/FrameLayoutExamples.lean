@@ -66,14 +66,25 @@ example : (reuse.originKeys layout).Nodup :=
 -- At position 2 a new SIMD definition may overwrite the GPR value that
 -- ended there. It supplies the shared slot before position 3.
 example {V : Type} {values : OccurrenceAnchor → V} {before after : AnyStorage target → V}
-    (agree : reuse.Agrees layout values before (Run.availableAfter 2))
-    (defs : reuse.DefinitionsApplied layout 2 values before after) :
+    (agree : reuse.Agrees layout (fun _ => values) before (Run.availableAfter 2))
+    (defs : reuse.DefinitionsApplied layout 2 (fun _ => values) before after) :
     after (.program (.stack 0 8)) = values simd.anchor := by
   have nextAgree := Assignment.definitions_preserve_agreement (by decide) (by decide)
     (pack_correct machine ⟨[range [param], ⟨.simd64, [simd]⟩], []⟩ (by decide) []).valid
     machineLaws reuseLaws agree defs
   exact nextAgree ⟨1, by decide⟩ ⟨0, 1, none, some (.spill slot)⟩ none List.mem_cons_self _ rfl
     ⟨.definition simd.anchor 2, 4⟩ List.mem_cons_self ⟨by decide, by decide⟩ _ 2 rfl
+
+-- The same writer theorem changes the type of the slot at the boundary.
+example (σ : Typing target) :
+    ∃ after, reuse.DefinitionsApplied layout 2
+      (bundleType (T := target) #[⟨.gpr64, [param]⟩, ⟨.simd64, [simd]⟩]) σ after ∧
+      after (.program (.stack 0 8)) = some .simd64 := by
+  obtain ⟨after, defs, _⟩ := Assignment.definitionsApplied_exists_unique
+    (s := reuse) (frame := layout) (by decide) 2
+    (bundleType (T := target) #[⟨.gpr64, [param]⟩, ⟨.simd64, [simd]⟩]) σ
+  exact ⟨after, defs, defs.writes (i := ⟨1, by decide⟩)
+    (r := ⟨.definition simd.anchor 2, 4⟩) (k := simd.anchor) (by decide) rfl⟩
 
 private theorem left (x : Location target .gpr64) (y : Location target .simd64) :
     (pair x y).UsesLocation x :=

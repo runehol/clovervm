@@ -1954,13 +1954,14 @@ storage without supplying values to later uses.
 
 ### Transfer preservation over an arbitrary value domain
 
-Let `V` be any value domain. Write `value(D)` for the value supplied by
-definition `D` during the current execution of its block. Let `storage(I)`
-be the physical storage assigned to the slice containing `I`. Compare that
-storage directly with the scanned definition whenever its value is available.
+Let `V` be any value domain. For an interval `I`, write `bundle(I)` for
+its bundle index and `storage(I)` for its assigned physical storage.
+[Agreement](../proofs/jit/CloverJIT/Allocation/RunSuppliers.lean) compares
+the contents of that storage with the result expected for the bundle
+and supplying definition whenever the value is available.
 
 ```text
-agrees(I) := physical[storage(I)] = value(D(I))
+agrees(I) := physical[storage(I)] = expected(bundle(I), D(I))
 ```
 
 At a block-local transfer boundary `P`, require agreement on each side of
@@ -1996,15 +1997,16 @@ final interval `A` to a destination's first interval `B`, we have
 
 ```text
 physical_after[storage(B)] = physical_before[storage(A)]
-                           = value(D(A))
-                           = value(D(B))
+                           = expected(bundle(A), D(A))
+                           = expected(bundle(B), D(B))
 ```
 
 The first equality follows from parallel reads and
 [unique destinations](#destination-uniqueness), including omitted identities.
 The second uses agreement immediately before the transfer. The third uses
-`D(A) = D(B)`. Together with the continuing interval case, this establishes
-agreement after the phase. Instantiate the argument twice.
+both `bundle(A) = bundle(B)` and `D(A) = D(B)`. The same argument covers
+two choices of `expected`. Values depend only on the definition anchor
+in this execution. Types depend only on the bundle index.
 
 | Domain `V` | What a definition supplies | What agreement establishes |
 |---|---|---|
@@ -2012,7 +2014,7 @@ agreement after the phase. Instantiate the argument twice.
 | `Option AllocationType` | `some` of the defining bundle's allocation type | Each read receives its declared type |
 
 For each uninterrupted sequence, give every incoming live storage cell the
-type of its supplying definition. Set the remaining cells to `none`.
+allocation type of its bundle. Set the remaining cells to `none`.
 Non-interference makes this typing well-defined. Before each phase, source
 agreement establishes
 [`PhaseReads`](../proofs/jit/CloverJIT/Refinement.lean). Transfer
@@ -2030,8 +2032,8 @@ Start with agreement immediately after the incoming transfers. Follow the
   value of the use's scanned definition. Non-interference protects that
   value through the read, including a Late recovery read after an Early
   use of the same value.
-- **Definition.** Writing `value(D)` to the assigned location establishes
-  agreement for the interval starting at `D`. A Late definition may reuse
+- **Definition.** Writing `expected(bundle(I), D(I))` to the assigned location
+  establishes agreement for the new interval `I`. A Late definition may reuse
   an Early input's location once its coverage ends. Temporaries and clobbers
   reserve their locations even though no use observes their results.
 

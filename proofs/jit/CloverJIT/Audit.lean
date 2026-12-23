@@ -1074,3 +1074,23 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.use_observes_definition' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.use_observes_definition
+
+/-- info: 'CloverJIT.Allocation.Assignment.mem_bundleRuns' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.mem_bundleRuns
+
+/-- info: 'CloverJIT.Allocation.Assignment.mem_assignedOrigins_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.mem_assignedOrigins_iff
+
+/-- info: 'CloverJIT.Allocation.Assignment.split_read' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.split_read
+
+/-- info: 'CloverJIT.Allocation.Publication.traceReads_of_lookup' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Publication.traceReads_of_lookup
+
+/-- info: 'CloverJIT.Allocation.Assignment.split_typing' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.split_typing

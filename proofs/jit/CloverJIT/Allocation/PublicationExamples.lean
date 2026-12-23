@@ -51,7 +51,7 @@ example : splitEffect fanPub fanUnique 2 (x 0) = .program (x 1) ∧
 -- The second operand reads the parameter in x2 immediately after the
 -- transfer at its own position, independently of the first operand in x0.
 example {V : Type} (values : OccurrenceAnchor → V) (physical : AnyStorage target → V)
-    (agree : fan.Agrees layout values physical (Run.availableAfter 2)) :
+    (agree : fan.Agrees layout (fun _ => values) physical (Run.availableAfter 2)) :
     physical (.program (x 2)) = values param.anchor := by
   obtain ⟨d, head, loc, _, lookup, read⟩ := Assignment.use_observes_definition
     (s := fan) (range := range [param, input, repeated]) (u := repeated)
@@ -89,6 +89,38 @@ private theorem retainedLayout : FrameLayoutLaws machine retained layout := by
     simp only [Assignment.UsesLocation, regs, List.mem_cons, List.not_mem_nil,
       or_false, reg] at * <;> grind
 
+private theorem retained_before {V : Type} (expected : Fin 1 → OccurrenceAnchor → V)
+    {physical : AnyStorage target → V}
+    (inputValue : physical (.program (x 1)) = expected 0 param.anchor) :
+    retained.Agrees layout expected physical (Run.availableBefore 2) := by
+  intro i sl out mem l loc r hr avail k q supply
+  have eq : i = ⟨0, by decide⟩ := Subsingleton.elim (α := Fin 1) i 0
+  subst i
+  change (sl, out) ∈ [(part 0 2 none (reg 1), some 2), (part 2 3 (some 2) (reg 2), none)] at mem
+  rcases List.mem_cons.mp mem with h | h
+  · cases h
+    cases loc
+    change r ∈ [⟨.definition param.anchor 1, 3⟩] at hr
+    cases List.mem_singleton.mp hr
+    cases supply
+    exact inputValue
+  · cases List.mem_singleton.mp h
+    change r ∈ [⟨.incoming 2, 3⟩] at hr
+    cases List.mem_singleton.mp hr
+    exact (Nat.lt_irrefl 2 avail.1).elim
+
+-- Only x1 must already be typed. The previous type of x2 is irrelevant.
+example (σ : Typing target) (inputType : σ (.program (x 1)) = some .gpr64) :
+    let pub := retained.publish layout (scan := fanScan) (a := machine)
+      (by decide) (pack_correct machine fanScan (by decide) []) (by decide) (by decide)
+    let trace := ofSchedule (pub.splitSequence (by constructor <;> decide) 2)
+    TraceReads σ trace ∧ execute σ trace (.program (x 2)) = some .gpr64 := by
+  have before := retained_before (physical := σ) (bundleType (pack fanScan [])) inputType
+  obtain ⟨reads, agree⟩ := Assignment.split_typing machineLaws retainedLayout (by decide)
+    (pack_correct machine fanScan (by decide) []) (by decide) (by decide) (by decide) before
+  exact ⟨reads, agree 0 (part 2 3 (some 2) (reg 2)) none (.tail _ List.mem_cons_self) _ rfl
+    ⟨.incoming 2, 3⟩ List.mem_cons_self ⟨by decide, by decide, .inr rfl⟩ _ 1 rfl⟩
+
 -- The only input fact is the parameter in x1. The retained use and the
 -- receiving use both see it, regardless of the old contents of x2.
 example {V : Type} (values : OccurrenceAnchor → V) (physical : AnyStorage target → V)
@@ -98,22 +130,7 @@ example {V : Type} (values : OccurrenceAnchor → V) (physical : AnyStorage targ
     let seq := pub.splitSequence (by constructor <;> decide) 2
     let after := execute physical (ofSchedule seq)
     after (.program (x 1)) = values param.anchor ∧ after (.program (x 2)) = values param.anchor := by
-  have before : retained.Agrees layout values physical (Run.availableBefore 2) := by
-    intro i sl out mem l loc r hr avail k q supply
-    have eq : i = ⟨0, by decide⟩ := Subsingleton.elim (α := Fin 1) i 0
-    subst i
-    change (sl, out) ∈ [(part 0 2 none (reg 1), some 2), (part 2 3 (some 2) (reg 2), none)] at mem
-    rcases List.mem_cons.mp mem with h | h
-    · cases h
-      cases loc
-      change r ∈ [⟨.definition param.anchor 1, 3⟩] at hr
-      cases List.mem_singleton.mp hr
-      cases supply
-      exact inputValue
-    · cases List.mem_singleton.mp h
-      change r ∈ [⟨.incoming 2, 3⟩] at hr
-      cases List.mem_singleton.mp hr
-      exact (Nat.lt_irrefl 2 avail.1).elim
+  have before := retained_before (physical := physical) (fun _ => values) inputValue
   have agree := Assignment.split_preserves_agreement machineLaws retainedLayout (by decide)
     (pack_correct machine fanScan (by decide) []) (by decide) (by decide) (by decide) before
   exact ⟨agree 0 (part 0 2 none (reg 1)) (some 2) List.mem_cons_self _ rfl
@@ -251,19 +268,20 @@ example (a b : Nat) :
 
 -- The two parameter definitions at position 1 write their own values.
 example {V : Type} (values : OccurrenceAnchor → V) (before : AnyStorage target → V) :
-    ∃ after, two.DefinitionsApplied layout 1 values before after ∧
+    ∃ after, two.DefinitionsApplied layout 1 (fun _ => values) before after ∧
       after (.program (x 0)) = values param.anchor ∧
       after (.program (x 1)) = values second.anchor ∧
       ∀ d, after (.scratch d) = before (.scratch d) := by
   obtain ⟨after, applied, _⟩ := Assignment.definitionsApplied_exists_unique
-    (s := two) (frame := layout) (by decide) 1 values before
-  exact ⟨after, applied, applied.writes (by decide), applied.writes (by decide),
+    (s := two) (frame := layout) (by decide) 1 (fun _ => values) before
+  exact ⟨after, applied, applied.writes (i := ⟨0, by decide⟩) (r := ⟨.definition param.anchor 1, 2⟩) (by decide) rfl,
+    applied.writes (i := ⟨1, by decide⟩) (r := ⟨.definition second.anchor 1, 2⟩) (by decide) rfl,
     fun d => applied.preserves (.scratch d) (fun _ _ _ eq => nomatch eq)⟩
 
 -- Position 2 contains the swap receipts. Applying definitions preserves
 -- the whole post-transfer state, including both sides of the swap.
 example {V : Type} {values : OccurrenceAnchor → V} {transferred after : AnyStorage target → V}
-    (applied : two.DefinitionsApplied layout 2 values transferred after) :
+    (applied : two.DefinitionsApplied layout 2 (fun _ => values) transferred after) :
     after = transferred := by
   have origins : two.assignedOrigins layout =
       [(.definition param.anchor 1, x 0), (.incoming 2, x 1),
@@ -271,8 +289,9 @@ example {V : Type} {values : OccurrenceAnchor → V} {transferred after : AnySto
        (.definition result.anchor 3, x 2)] := rfl
   apply applied.unique
   constructor
-  · intro k d mem
-    simp [origins] at mem
+  · intro i r d k mem org
+    have hit := Assignment.mem_assignedOrigins_iff.mpr ⟨i, r, mem, org⟩
+    simp [origins] at hit
   · exact fun _ _ => rfl
 
 -- A split between touching slices in the same spill slot leaves no phase.

@@ -77,7 +77,8 @@ private theorem split_writer {m : Transfer T}
       r ∈ x.runs bs[i].occurrences out ∧ r.origin = .incoming p ∧
       (l.project frame).storage = m.dst.storage ∧
       Slice.sources (s.slices i) p = [src] ∧ src.location = some fromLoc ∧
-      (fromLoc.project frame).storage ≠ m.dst.storage := by
+      (fromLoc.project frame).storage ≠ m.dst.storage ∧
+      m.src.storage = (fromLoc.project frame).storage ∧ m.ty = bs[i].allocationType := by
   obtain ⟨i, x, out, hx, hit⟩ := (mem_split_iff wf packed part done).mp written
   cases inc : x.incoming with
   | none => simp [Publication.receive, inc] at hit
@@ -92,7 +93,23 @@ private theorem split_writer {m : Transfer T}
       cases hit
       obtain ⟨r, head, org⟩ := (part i).first_incoming hx inc
       exact ⟨i, x, out, right, r, src, left, hx, loc, List.mem_of_mem_head? head,
-        org, rfl, source, assigned, ne⟩
+        org, rfl, source, assigned, ne, rfl, rfl⟩
+
+/-- Every emitted split reads the final source run before the parallel phase.
+    The transfer and the run take their type from the same bundle. -/
+theorem split_read {σ : Typing T} {m : Transfer T}
+    (before : s.Agrees frame (bundleType bs) σ (Run.availableBefore p))
+    (written : m ∈ ((s.publish frame wf packed part done).splits.lookup p).getD []) :
+    σ (.program m.src.storage) = some m.ty := by
+  obtain ⟨i, x, out, _, r, src, l, hx, _, hr, org, _, source, loc, _, storage, ty⟩ :=
+    split_writer wf packed part done written
+  have inc := (part i).incoming_origin hx hr org
+  obtain ⟨other, last, k, q, sources, mem, hl, available, supply, _⟩ :=
+    (part i).split_suppliers (packed.valid _ (Array.getElem_mem i.isLt))
+      ((part i).member_endpoints hx).1 inc
+  cases List.singleton_inj.mp (source.symm.trans sources)
+  rw [storage, ty]
+  exact before i src _ mem l loc last (List.mem_of_getLast? hl) available k q supply
 
 variable {i : Fin bs.size} {x : Slice T bs[i].allocationType} {out : Option Position}
   {l : Location T bs[i].allocationType} {r : Run}
@@ -137,10 +154,10 @@ theorem receiving_origin (hx : (x, out) ∈ Slice.withOutgoing (s.slices i))
   · rw [identity]
     apply Publication.effect_of_unwritten (Publication.splitSequence_exact h p)
     intro m written eq
-    obtain ⟨j, y, other, toLoc, t, src', fromLoc', hy, ly, ht, org, dst, source', assigned', ne⟩ :=
+    obtain ⟨j, y, other, toLoc, t, src', fromLoc', hy, ly, ht, org, dst, source', assigned', ne, _⟩ :=
       split_writer wf packed part done written
     have owner := originKey_owner (originKeys_nodup part free packed.valid target laws)
-      hx loc hr hy ly ht (by rw [inc, org]) (dst.trans eq).symm
+      (mem_bundleRuns hx loc hr) (mem_bundleRuns hy ly ht) (by rw [inc, org]) (dst.trans eq).symm
     subst j
     cases List.singleton_inj.mp (source.symm.trans source')
     cases Option.some.inj (assigned.symm.trans assigned')

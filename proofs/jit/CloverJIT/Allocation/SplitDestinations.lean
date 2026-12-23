@@ -76,7 +76,7 @@ theorem Assignment.splitKeys_sublist (part : s.Partitioned)
     lhs
     arg 2
     rw [← SliceEntry.fst_entries (s.slices i)]
-  rw [List.filterMap_map, List.map_flatMap]
+  rw [List.filterMap_map, bundleRuns, List.map_flatMap]
   apply Publication.select_sublist
   rintro ⟨x, out⟩ mem key eq
   have hx : x ∈ s.slices i :=

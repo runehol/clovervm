@@ -254,8 +254,13 @@ check the resulting occurrence order and ownership.
   Packing preserves each scanned definition and its uses. After transfers
   at the use position, the owning run is available and its published
   location holds the value of that definition.
-- [ ] Instantiate agreement for values and types and account for repeated
-  loop executions.
+- [x] [Instantiate split agreement for values and types](../proofs/jit/CloverJIT/Allocation/SplitAgreement.lean).
+  Definition writes and agreement use the bundle index and definition
+  anchor. Values depend on the anchor in this execution. Types come
+  directly from the bundle. Given incoming type agreement, prove
+  `TraceReads` for the split sequence and agreement after it.
+- [ ] Relate the predecessor and successor value environments on each
+  supplied edge binding, allowing repeated executions of the same block.
 - [ ] Establish the entry invariant independently for each edge. Validate
   complete sequences with `TraceReads.append_iff`, including reads later
   eliminated by composing exit and edge transfers.
