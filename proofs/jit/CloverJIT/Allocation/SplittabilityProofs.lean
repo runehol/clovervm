@@ -23,18 +23,6 @@ private theorem bounds {ss : List (Slice T ty)} {lo hi : Nat}
     obtain ⟨le, rest⟩ := ih eq (fun y hy => ordered y (by simp [hy]))
     exact ⟨Nat.le_trans (ordered x (by simp)) le, List.forall_mem_cons.mpr ⟨le, rest⟩⟩
 
-private theorem member_info {ss : List (Slice T ty)} (mem : (s, out) ∈ Slice.withOutgoing ss) :
-    s ∈ ss ∧ ∃ pre post, ss = pre ++ s :: post ∧
-      s.outgoing (post.head?.bind Slice.incoming) = out := by
-  induction ss with
-  | nil => contradiction
-  | cons x xs ih =>
-    rcases List.mem_cons.mp mem with h | h
-    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
-      exact ⟨by simp, [], xs, rfl, rfl⟩
-    · obtain ⟨hs, pre, post, eq, ho⟩ := ih h
-      exact ⟨List.mem_cons_of_mem _ hs, x :: pre, post, by rw [eq]; rfl, ho⟩
-
 private def Minimum (s : Slice T ty) (os : List (Occurrence T ty)) (out : Option Position) :=
   ∃ o, s.selected os = [o] ∧ s.coverage os out = [o.minimumCoverage]
 
@@ -151,7 +139,7 @@ variable {b : Bundle T} {ss : List (Slice T b.allocationType)}
 
 private theorem correct (h : ValidPartition b ss) (mem : (x, out) ∈ Slice.withOutgoing ss) :
     Correct x b.occurrences out (x.findCut b.occurrences out) := by
-  obtain ⟨hx, pre, post, eq, ho⟩ := member_info mem
+  obtain ⟨hx, strict⟩ := h.member_endpoints mem
   obtain ⟨le, parity⟩ := h.2.2.2.1 x hx
   have hi := (bounds h.2.1 (fun y hy => (h.2.2.2.1 y hy).1)).2 x hx
   have len : (x.selected b.occurrences).length = x.endIdx - x.beginIdx := by
@@ -175,12 +163,7 @@ private theorem correct (h : ValidPartition b ss) (mem : (x, out) ∈ Slice.with
     | nil =>
       simp only [xs, List.length_cons, List.length_nil] at len
       simp only [xs] at first
-      refine singleton_correct (by omega) get xs first ?_
-      intro p q inc hq
-      rw [eq] at h
-      cases post with
-      | nil => simp [Slice.outgoing, inc, hq] at ho
-      | cons y ys => exact h.strictEndpoints inc (ho.trans hq)
+      exact singleton_correct (by omega) get xs first strict
     | cons v vs =>
       simp only [xs, List.length_cons] at len
       have many : x.beginIdx + 1 < x.endIdx := by omega

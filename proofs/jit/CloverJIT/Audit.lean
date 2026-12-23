@@ -880,3 +880,11 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.compatibleSequence' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.compatibleSequence
+
+/-- info: 'CloverJIT.Allocation.ValidPartition.run_nonempty' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ValidPartition.run_nonempty
+
+/-- info: 'CloverJIT.Allocation.ValidPartition.origin_covered' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ValidPartition.origin_covered

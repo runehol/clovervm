@@ -213,7 +213,11 @@ check the resulting occurrence order and ownership.
   for all projected assigned locations. Show that every published split and
   edge transfer uses only that storage, so compatibility holds across complete
   sequences. Reuse `TargetLaws.scratchSafe` for scratch exclusion.
-- [ ] Prove destination uniqueness for split transfers and successor parameters.
+- [x] Prove [every physical interval covers its origin](../proofs/jit/CloverJIT/Allocation/ValidityProofs.lean),
+  including an empty slice carrying a value between transfer points.
+- [ ] Prove that each pair of origin position and projected storage occurs
+  at most once across all physical intervals.
+- [ ] Derive destination uniqueness for split transfers and successor parameters.
 - [ ] Package the published lists as materializer `ParallelTransfer` values.
 - [ ] Prove agreement before and after transfers over an arbitrary value
   domain. Instantiate it for values and types. Account for unavailable
