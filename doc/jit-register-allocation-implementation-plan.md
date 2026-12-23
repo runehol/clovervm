@@ -140,9 +140,14 @@ check the resulting occurrence order and ownership.
   [Prove](../proofs/jit/CloverJIT/Allocation/StrategyProofs.lean) preservation
   and exact replay. [Replay a trace](../proofs/jit/CloverJIT/Allocation/StrategyExamples.lean)
   retaining only the slice ID and action for each step.
-- [ ] Supply a simple executable reference strategy. Try legal placements,
-  use a fresh spill slot when permitted and choose a legal split when needed.
-  Derive evidence of failure from finite choices within the strategy.
+- [x] **5b. Executable reference strategy.** [Select the first pending
+  slice](../proofs/jit/CloverJIT/Allocation/ReferenceStrategy.lean) in
+  bundle order. Probe its fixed location or the target register list,
+  then use a fresh spill slot when permitted or try `findCut`.
+  [Prove](../proofs/jit/CloverJIT/Allocation/ReferenceStrategyProofs.lean)
+  that failed probes rule out every permitted action without assuming
+  feasibility. [Exercise](../proofs/jit/CloverJIT/Allocation/ReferenceStrategyExamples.lean)
+  placement, eviction, fresh spills, splitting and justified failure.
 - [ ] Bound slices per bundle by occurrence count plus possible transfer
   positions. Prove that `Split` decreases the remaining budget and `Place`
   decreases priority-ordered pending bits at fixed budget.

@@ -5,7 +5,7 @@ namespace CloverJIT.Allocation.Examples
 
 open AArch64 TransferExamples
 
-example : TargetLaws machine scratch where
+theorem machineLaws : TargetLaws machine scratch where
   refl := interferes_refl
   symm := by
     intro x y

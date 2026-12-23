@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.ReferenceStrategyProofs
 import CloverJIT.Allocation.StrategyProofs
 import CloverJIT.Allocation.PlaceProofs
 import CloverJIT.Allocation.SplittabilityProofs
@@ -667,3 +668,33 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Strategy.initial_valid' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Strategy.initial_valid
+
+/- Reference selection and completeness of finite placement and cut probes -/
+
+/-- info: 'CloverJIT.Allocation.ReferenceStrategy.select' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ReferenceStrategy.select
+
+/-- info: 'CloverJIT.Allocation.WellFormedBundle.occurrence_valid' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.WellFormedBundle.occurrence_valid
+
+/-- info: 'CloverJIT.Allocation.Assignment.permits_same_storage' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.permits_same_storage
+
+/-- info: 'CloverJIT.Allocation.Assignment.permits_fresh' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.permits_fresh
+
+/-- info: 'CloverJIT.Allocation.ReferenceStrategy.fresh_succeeds' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ReferenceStrategy.fresh_succeeds
+
+/-- info: 'CloverJIT.Allocation.ReferenceStrategy.probe_complete' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ReferenceStrategy.probe_complete
+
+/-- info: 'CloverJIT.Allocation.Strategy.reference' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Strategy.reference
