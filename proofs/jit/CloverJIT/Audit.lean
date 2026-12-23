@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.PublicationProofs
 import CloverJIT.Allocation.Completion
 import CloverJIT.Allocation.ValueFlow
 import CloverJIT.Allocation.RegisterProgress
@@ -809,3 +810,35 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.ValidPartition.splitSource' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.ValidPartition.splitSource
+
+/-- info: 'CloverJIT.Allocation.Assignment.publishedAnchors' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.publishedAnchors
+
+/-- info: 'CloverJIT.Allocation.Assignment.lookup_occurrence' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.lookup_occurrence
+
+/-- info: 'CloverJIT.Allocation.Publication.edgeMove_binding' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Publication.edgeMove_binding
+
+/-- info: 'CloverJIT.Allocation.Publication.split_binding' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Publication.split_binding
+
+/-- info: 'CloverJIT.Allocation.Publication.group_keys' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Publication.group_keys
+
+/-- info: 'CloverJIT.Allocation.Publication.group_lookup' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Publication.group_lookup
+
+/-- info: 'CloverJIT.Allocation.Assignment.publish_splits' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.publish_splits
+
+/-- info: 'CloverJIT.Allocation.Assignment.publish_edge' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.publish_edge

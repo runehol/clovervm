@@ -1,0 +1,117 @@
+import CloverJIT.Allocation.PublicationProofs
+import CloverJIT.Allocation.ProblemExamples
+
+namespace CloverJIT.Allocation.Examples
+
+open TransferExamples
+
+private def layout : FrameLayout target := fun _ slot => ⟨-8 * (slot.index + 1 : Int)⟩
+private abbrev Loc := Location target .gpr64
+private def reg (i : Fin 8) : Loc := .physical (.reg ⟨i⟩)
+private def part (i j : Nat) (p : Option Position) (loc : Loc) : Slice target .gpr64 :=
+  ⟨i, j, p, some loc⟩
+
+private def single (os : List Occ) (ss : List (Slice target .gpr64)) :
+    Assignment (T := target) #[⟨.gpr64, os⟩] where
+  slices i := by
+    have eq : i = ⟨0, by simp⟩ := Subsingleton.elim (α := Fin 1) i 0
+    subst i
+    exact ss
+
+private def copies {K : Type} (groups : List (K × List (Transfer target))) :=
+  groups.map fun (key, ts) =>
+    (key, ts.map fun (t : Transfer target) => (t.dst.storage, t.src.storage))
+
+private def x (i : Fin 8) := (reg i |>.project layout).storage
+
+-- Both copies read x1 even though the middle use was assigned to x0.
+private def fanScan : LiveRangeScan target := ⟨[range [param, input, repeated]], []⟩
+private def fan := single [param, input, repeated]
+  [part 0 1 none (reg 1), part 1 2 (some 2) (reg 0), part 2 3 (some 2) (reg 2)]
+
+example : fan.Valid machine := by decide
+private def fanPub := fan.publish layout (scan := fanScan) (a := machine)
+  (by decide) (pack_correct machine fanScan (by decide) []) (by decide) (by decide)
+
+#guard copies fanPub.splits == [(2, [(x 0, x 1), (x 2, x 1)])]
+#guard fanPub.occurrences.map (fun (k, l) => (k, l.snd.storage)) ==
+  [(param.anchor, x 1), (input.anchor, x 0), (repeated.anchor, x 2)]
+
+-- The empty bridge has no anchor. It still contributes a store and a
+-- reload. The argument and parameter already agree, so the edge vanishes.
+private def gapScan : LiveRangeScan target := ⟨[range [param, argument 0]], [edge 0]⟩
+private def gap := single [param, argument 0]
+  [part 0 1 none (reg 1), part 1 1 (some 2) (.spill ⟨8, 0⟩), part 1 2 (some 6) (reg 1)]
+example : gap.Valid machine := by decide
+private def gapPub := gap.publish layout (scan := gapScan) (a := machine)
+  (by decide) (pack_correct machine gapScan (by decide) []) (by decide) (by decide)
+
+#guard copies gapPub.splits ==
+  [(2, [(.stack (-8) 8, x 1)]), (6, [(x 1, .stack (-8) 8)])]
+#guard gapPub.occurrences.length == 2 && gapPub.edges.isEmpty
+
+-- Both loop parameters are live at entry. The attempted cross-merges
+-- fail. Arm 0 swaps them and arm 1 passes them back unchanged.
+private def second : Occ := { param with anchor := .result ⟨5⟩ }
+private def swapScan : LiveRangeScan target :=
+  ⟨[range [param, argument 0, argument 1], range [second, argument 0 1, argument 1 1]],
+    [.blockEdge ⟨0⟩ (argument 0).anchor second.anchor, edge 0 1, edge 1,
+     .blockEdge ⟨1⟩ (argument 1 1).anchor second.anchor]⟩
+
+private def swapBundles := pack swapScan (swapScan.connections.map Connection.request)
+private def swap : Assignment swapBundles where
+  slices i :=
+    let loc : Location target swapBundles[i].allocationType :=
+      .physical (.reg ⟨if i.val == 0 then 0 else 1⟩)
+    [{ Slice.whole swapBundles[i] with location := some loc }]
+
+#guard Id.run do
+  if valid : swap.Valid machine then
+    if done : swap.Complete then
+      let pub := swap.publish layout (scan := swapScan) (a := machine)
+        (by decide) (pack_correct machine swapScan (by decide) _) valid.1 done
+      return swapBundles.size == 2 && pub.splits.isEmpty &&
+        copies pub.edges == [(⟨0⟩, [(x 1, x 0), (x 0, x 1)])]
+  return false
+
+-- A forwarded guard gets an operand entry. Its result needs no anchor.
+private def ret : Occ := { input with position := 4, anchor := .operand ⟨2⟩ 0 }
+private def guardScan : LiveRangeScan target := ⟨[range [param, input, ret]], []⟩
+private def guardSlices := single [param, input, ret]
+  [part 0 1 none (reg 0), part 1 2 (some 2) (reg 1), part 2 3 (some 4) (reg 0)]
+example : guardSlices.Valid machine := by decide
+private def guardPub := guardSlices.publish layout (scan := guardScan) (a := machine)
+  (by decide) (pack_correct machine guardScan (by decide) []) (by decide) (by decide)
+#guard copies guardPub.splits == [(2, [(x 1, x 0)]), (4, [(x 0, x 1)])]
+#guard (guardPub.occurrences.lookup input.anchor).any (fun l => l.snd.storage == x 1) &&
+  (guardPub.occurrences.lookup ret.anchor).any (fun l => l.snd.storage == x 0) &&
+  (guardPub.occurrences.lookup result.anchor).isNone
+
+-- The two bundles transfer at the same boundary. The destructive
+-- connection contributes no edge move, even with different locations.
+private def twoScan : LiveRangeScan target :=
+  ⟨[range [param, input], range [second, repeated], range [result]],
+    [.sameAsInput input.anchor result.anchor]⟩
+
+private def two : Assignment (pack twoScan []) where
+  slices i := by
+    match i with
+    | ⟨0, _⟩ => exact [part 0 1 none (reg 0), part 1 2 (some 2) (reg 1)]
+    | ⟨1, _⟩ => exact [part 0 1 none (reg 1), part 1 2 (some 2) (reg 0)]
+    | ⟨2, _⟩ => exact [part 0 1 none (reg 2)]
+    | ⟨n+3, h⟩ => exact False.elim (by change n + 3 < 3 at h; omega)
+
+example : two.Valid machine := by decide
+private def twoPub := two.publish layout (scan := twoScan) (a := machine)
+  (by decide) (pack_correct machine twoScan (by decide) []) (by decide) (by decide)
+#guard copies twoPub.splits == [(2, [(x 1, x 0), (x 0, x 1)])] && twoPub.edges.isEmpty
+
+-- A split between touching slices in the same spill slot leaves no phase.
+private def sameSlot := single [param, argument 0]
+  [part 0 1 none (.spill ⟨8, 0⟩), part 1 2 (some 6) (.spill ⟨8, 0⟩)]
+example : sameSlot.Valid machine := by decide
+private def samePub := sameSlot.publish layout (scan := gapScan) (a := machine)
+  (by decide) (pack_correct machine gapScan (by decide) []) (by decide) (by decide)
+#guard samePub.splits.isEmpty && samePub.edges.isEmpty
+
+end CloverJIT.Allocation.Examples

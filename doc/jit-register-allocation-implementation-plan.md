@@ -197,9 +197,14 @@ check the resulting occurrence order and ownership.
   repeated cuts. [ValueFlow.lean](../proofs/jit/CloverJIT/Allocation/ValueFlow.lean)
   uses the definition anchor for identity and its position for the timing
   bound. The proof needs no split history.
-- [ ] Build [occurrence assignments](jit-register-allocation-strategies.md#occurrence-assignments)
+- [x] Build [occurrence assignments](jit-register-allocation-strategies.md#occurrence-assignments)
   and derive one parallel set per point. Include every supplied edge pair,
   even after a rejected merge. Remove identities after projecting locations.
+  [Publication](../proofs/jit/CloverJIT/Allocation/Publication.lean) groups
+  the materializer’s `Transfer` values by numerical position and edge ID.
+  The [proofs](../proofs/jit/CloverJIT/Allocation/PublicationProofs.lean)
+  relate the one-pass split scan to the unique source in the final partition.
+  Packaging each list as a `ParallelTransfer` awaits destination uniqueness.
 - [ ] State the frame layout contract and prove that projection preserves
   and reflects interference. Establish whole-cell compatibility, scratch
   exclusion and unique destinations, including successor parameters.
