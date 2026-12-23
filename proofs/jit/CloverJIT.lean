@@ -38,4 +38,7 @@ import CloverJIT.BlockExamples
 import CloverJIT.Assembly
 import CloverJIT.AssemblyProofs
 import CloverJIT.AssemblyExamples
+import CloverJIT.Allocation.Problem
+import CloverJIT.Allocation.ProblemProofs
+import CloverJIT.Allocation.ProblemExamples
 import CloverJIT.Audit

@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.ProblemProofs
 import CloverJIT.AssemblyProofs
 
 /- Guard the exact transitive axiom dependencies of the public claims.
@@ -352,3 +353,53 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.transformCFG_targets' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.transformCFG_targets
+
+/- Allocation input and minimum coverage -/
+
+/-- info: 'CloverJIT.Allocation.early_le' does not depend on any axioms -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.early_le
+
+/-- info: 'CloverJIT.Allocation.lt_next' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.lt_next
+
+/-- info: 'CloverJIT.Allocation.early_next' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.early_next
+
+/-- info: 'CloverJIT.Allocation.Occurrence.minimumCoverage_cases' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Occurrence.minimumCoverage_cases
+
+/-- info: 'CloverJIT.Allocation.Occurrence.minimumCoverage_contains' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Occurrence.minimumCoverage_contains
+
+/-- info: 'CloverJIT.Allocation.Occurrence.minimumCoverage_nonempty' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Occurrence.minimumCoverage_nonempty
+
+/-- info: 'CloverJIT.Allocation.Occurrence.minimumCoverage_inside' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Occurrence.minimumCoverage_inside
+
+/-- info: 'CloverJIT.Allocation.Occurrence.overlap_same_instruction' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Occurrence.overlap_same_instruction
+
+/-- info: 'CloverJIT.Allocation.WellFormedRange.decompose' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.WellFormedRange.decompose
+
+/-- info: 'CloverJIT.Allocation.WellFormedRange.supplyingDefinition' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.WellFormedRange.supplyingDefinition
+
+/-- info: 'CloverJIT.Allocation.WellFormedRange.coverage' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.WellFormedRange.coverage
+
+/-- info: 'CloverJIT.Allocation.AllocationTarget.freshSlot_not_mem' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.AllocationTarget.freshSlot_not_mem

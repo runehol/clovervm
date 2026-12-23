@@ -11,34 +11,37 @@ Check off a task when its implementation and accompanying checks land.
 
 ## 1. Scanned problem and minimum coverage
 
-Start in `proofs/jit/CloverJIT/Allocation/Problem.lean` with examples in
-`ProblemExamples.lean`. Import [Transfer.lean](../proofs/jit/CloverJIT/Transfer.lean)
-and use the namespace `CloverJIT.Allocation`.
+The [model](../proofs/jit/CloverJIT/Allocation/Problem.lean),
+[proofs](../proofs/jit/CloverJIT/Allocation/ProblemProofs.lean) and
+[examples](../proofs/jit/CloverJIT/Allocation/ProblemExamples.lean) live in
+`CloverJIT.Allocation`. They reuse the materializer's
+[target](../proofs/jit/CloverJIT/Transfer.lean) and
+[instruction IDs](../proofs/jit/CloverJIT/Block.lean).
 
-- [ ] Reuse the materializer's target, allocation types and storage identities.
+- [x] Reuse the materializer's target, allocation types and storage identities.
   Define the additional allocator inputs for finite ABI register choices,
   decidable interference, fixed cells and fresh spill slots by size. Keep
   logical slot IDs separate from physical frame offsets.
-- [ ] Implement numerical positions, Early, Late, Next, half-open intervals
+- [x] Implement numerical positions, Early, Late, Next, half-open intervals
   and minimum coverage. Prove nonemptiness, containment within one instruction
   and the four [timing cases](jit-register-allocation-strategies.md#minimum-coverage).
-- [ ] Define anchors, explicit occurrence kinds, location requirements and the
+- [x] Define anchors, explicit occurrence kinds, location requirements and the
   register benefit bit. Store one allocation type and **one occurrence list**
   per live range. Define `BlockEdge` with `BlockEdgeId` and `SameAsInput` with
   its two anchors. Construct `LiveRangeScan` from ranges and connections.
-- [ ] Define [WellFormedRange](jit-register-allocation-strategies.md#well-formed-allocation-problems)
+- [x] Define [WellFormedRange](jit-register-allocation-strategies.md#well-formed-allocation-problems)
   and an executable decision procedure. Prove that a valid list decomposes as
   `d :: uses`, where `d` is a definition and every remaining occurrence is a
   use. Check ordering, `Next(d) ≤ Early(u)` for each use, target requirements
   and the absence of uses for temporaries and clobbers.
-- [ ] Compute the interval from the definition through the last required
+- [x] Compute the interval from the definition through the last required
   position. Prove that it is contiguous and covers every occurrence, including
   a lone definition. Derive the supplying definition of each use.
-- [ ] Lift to `WellFormed` by checking global anchor uniqueness and connection
+- [x] Lift to `WellFormed` by checking global anchor uniqueness and connection
   roles, timing, indices and identical allocation types. Accept overlapping
   connected ranges. Keep graph completeness and instruction fidelity outside
   the predicate.
-- [ ] Run examples for a lone clobber, a Late use, repeated operands at one
+- [x] Run examples for a lone clobber, a Late use, repeated operands at one
   position and a loop edge. Reject an empty list, a leading use, a second
   definition, a premature use, duplicate anchors and a mismatched edge type.
 
