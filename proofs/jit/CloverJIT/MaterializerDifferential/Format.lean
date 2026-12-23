@@ -86,7 +86,7 @@ private def location (cfg : Config) (ty : AllocationType) (s : String) :
 
 private def decodeTransfer (cfg : Config) (j : Json) : Decode (Transfer target) := do
   let #[.str dst, .str src] ← j.getArr? | throw "expected [destination, source]"
-  let types : List AllocationType := [.gpr32, .gpr64, .simd64, .simd128]
+  let types : List AllocationType := [.gpr32, .gpr64, .taggedGpr64, .simd64, .simd128]
   let some ty := types.find? (fun t => dst.startsWith (typeLetter t))
     | throw s!"unknown allocation type in '{dst}'"
   return ⟨ty, ← location cfg ty dst, ← location cfg ty src⟩

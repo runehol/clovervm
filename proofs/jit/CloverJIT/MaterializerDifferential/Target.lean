@@ -30,6 +30,7 @@ abbrev target : Target where
 def typeLetter : AllocationType → String
   | .gpr32 => "w"
   | .gpr64 => "x"
+  | .taggedGpr64 => "t"
   | .simd64 => "d"
   | .simd128 => "q"
 

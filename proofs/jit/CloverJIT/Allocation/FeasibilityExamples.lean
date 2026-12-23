@@ -82,6 +82,14 @@ example : ¬ Feasible one ⟨[range [wide], ⟨.gpr32, [narrow]⟩], []⟩ := by
 example : Feasible one ⟨[range [wide], ⟨.simd64, [vector]⟩], []⟩ := by decide
 example : ¬ Feasible one ⟨[range [fixed param 0], ⟨.gpr32, [narrow]⟩], []⟩ := by decide
 
+-- Tagged and untagged values compete for the same registers and spill cells.
+private def rootDef : Occurrence target .taggedGpr64 :=
+  ⟨1, .defn, .result ⟨9⟩, .anyRegister, true⟩
+example : ¬ Feasible one ⟨[range [wide], ⟨.taggedGpr64, [rootDef]⟩], []⟩ := by decide
+example : machine.freshSlot .taggedGpr64 [] = machine.freshSlot .gpr64 [] := rfl
+example : scratch.saved .taggedGpr64 = scratch.saved .gpr64 := rfl
+example : scratch.temporary .taggedGpr64 = scratch.temporary .gpr64 := rfl
+
 -- Edge arguments use the same capacity check as instruction operands.
 example : ¬ Feasible one ⟨[range [param, { argument 0 with requirement := .anyRegister },
     { argument 0 1 with requirement := .anyRegister }]], []⟩ := by decide

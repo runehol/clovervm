@@ -6,7 +6,7 @@ summarizes the proof audit, differential comparisons and production checks.
 
 The Lean and C++ runners share [version 2](materializer-differential-format.md)
 [fixtures](../../tests/materializer_differential/fixtures/) for GPR64 and
-SIMD64. Lean also exercises GPR32 and SIMD128 independently.
+SIMD64. Lean also exercises TaggedGPR64, GPR32 and SIMD128 independently.
 
 ## Build
 

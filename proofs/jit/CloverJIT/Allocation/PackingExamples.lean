@@ -78,4 +78,15 @@ example : WellFormed machine widths := by decide
 #guard packedAnchors gap [⟨.result ⟨99⟩, param.anchor⟩] == packedAnchors gap []
 #guard packedAnchors ⟨[], []⟩ [outer] == []
 
+
+-- The ranges are disjoint and have the same register class and width.
+-- Only the difference in taggedness prevents this merge and edge binding.
+private def mixedTags : LiveRangeScan target :=
+  ⟨[range [param, argument 0],
+    ⟨.taggedGpr64, [⟨9, .defn, lastDef.anchor, .anyLocation, false⟩]⟩], []⟩
+example : WellFormed machine mixedTags := by decide
+#guard packedAnchors mixedTags [outer] == packedAnchors mixedTags []
+example : ¬ WellFormed machine { mixedTags with
+    connections := [.blockEdge ⟨0⟩ (argument 0).anchor lastDef.anchor] } := by decide
+
 end CloverJIT.Allocation.Examples

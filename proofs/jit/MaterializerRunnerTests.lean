@@ -23,6 +23,13 @@ def main : IO Unit := do
     check name (← IO.FS.readFile (dir / s!"{name}.json"))
       (← IO.FS.readFile (dir / s!"{name}.expected.json"))
 
+  -- Read a tagged root before reusing the same cell for an untagged value.
+  check "tagged spill reuse" (fixture r#"[
+    {"id":0,"entry":[[["xstack0","x3"],["t2","tstack0"]]],"body":[],
+     "terminator":{"kind":"terminal","id":1,"before":[]}}]"#)
+    r#"{"blocks":[{"id":0,"body":[["load","t2","tstack0"],["store","xstack0","x3"]],
+      "terminator":{"kind":"terminal","id":1}}]}"#
+
   -- The first swap cancels only on the true arm. Both arms target the same block.
   check "exit and edge cancellation" (fixture r#"[
     {"id":9,"entry":[],"body":[],"terminator":{

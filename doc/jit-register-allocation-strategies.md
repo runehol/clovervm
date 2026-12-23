@@ -138,9 +138,12 @@ Different widths of the same physical register still interfere. A type
 conversion requires an instruction.
 
 The [current publisher](../src/jit/allocation_publication.cpp) derives
-`GPR64` or `SIMD64` from the register class. The proposed scanner supplies
-the allocation type before packing so that the allocator can distinguish
-widths within a class.
+`GPR64` or `SIMD64` from the register class. The replacement scanner derives
+the allocation type from the value representation before packing.
+`TaggedGPR64` and `GPR64` share register eligibility, scratch registers
+and eight-byte spill storage. They are distinct allocation types, so
+packing cannot merge their ranges and a transfer cannot convert one
+into the other.
 
 ### Register eligibility
 
@@ -1034,7 +1037,7 @@ alignment sufficient for all its eligible types.
 | Slot size | Eligible allocation types |
 |---|---|
 | 4 bytes | `GPR32` |
-| 8 bytes | `GPR64`, `SIMD64` |
+| 8 bytes | `GPR64`, `TaggedGPR64`, `SIMD64` |
 | 16 bytes | `SIMD128` |
 
 Use the same interference check as for a register. A slot is available if
@@ -1796,16 +1799,16 @@ before call    { stack[0] ← x2, x1 ← x2 }
 
 ### Stack maps
 
-Future stack-map construction belongs to publication. The scanner supplies
-taggedness for each value directly to publication and ensures that every
-edge argument agrees with its corresponding block parameter on taggedness.
-The allocator needs no taggedness information.
+Future stack-map construction belongs to publication. Every slice inherits
+its bundle's allocation type, including an empty slice carrying a value
+between split points. Before discarding the assignment, publication can
+identify live roots at a safepoint by looking for `TaggedGPR64` bundles.
+The allocator needs no GC-specific logic or separate taggedness metadata.
 
-Before discarding the assignment, publication can record the physical
-locations of live tagged values at each safepoint. At a join, every incoming
-edge establishes the same parameter locations. Since taggedness also agrees,
-one static stack map describes the live roots at a call site regardless of
-which edge was taken.
+Every incoming edge establishes the same parameter locations, and
+well-formed connections require identical allocation types at both ends.
+Consequently a single static map describes the live roots at a call site
+regardless of which edge was taken.
 
 ## From assigned locations to physical storage
 

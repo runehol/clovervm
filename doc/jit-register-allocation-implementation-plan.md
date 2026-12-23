@@ -22,6 +22,10 @@ The [model](../proofs/jit/CloverJIT/Allocation/Problem.lean),
   Define the additional allocator inputs for finite ABI register choices,
   decidable interference, fixed cells and fresh spill slots by size. Keep
   logical slot IDs separate from physical frame offsets.
+- [x] Distinguish `TaggedGPR64` from `GPR64` in the Lean target and
+  differential format. Check that the two types cannot merge or connect,
+  but share register eligibility, scratch registers and eight-byte storage.
+  Every slice inherits its bundle's type, even when it has no occurrences.
 - [x] Implement numerical positions, Early, Late, Next, half-open intervals
   and minimum coverage. Prove nonemptiness, containment within one instruction
   and the four [timing cases](jit-register-allocation-strategies.md#minimum-coverage).
@@ -267,6 +271,10 @@ have made differently on the same input.
   occurrences to their ranges, resolve forwarding aliases within each block
   and build edge connections while visiting arguments. Remove the separate
   occurrence and constraint tables and the second pass for edge affinities.
+- [ ] Derive the allocation type from the value representation in the
+  replacement scanner. Carry `TaggedGPR64` through C++ packing, slicing and
+  transfers. Publication can identify live roots from the bundle type
+  without a separate taggedness table.
 - [ ] Normalize destructive inputs, clobbers and fixed operand copies in
   the replacement scanner. Supply allocation types, ABI entry locations
   and benefit bits. Check representative AArch64 scans.

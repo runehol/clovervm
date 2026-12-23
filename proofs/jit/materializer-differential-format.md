@@ -19,7 +19,8 @@ decisions are outside its scope.
 
 The [shared fixtures](../../tests/materializer_differential/fixtures/)
 use `x` and `d` for eight-byte accesses. The [Lean width fixture](fixtures/widths.json)
-also exercises `w` and `q`. The C++ runner and Python comparator support
+also exercises `w` and `q`. Lean uses `t` for tagged GPR64 values.
+The C++ runner and Python comparator support
 only the shared subset. Both runners reject version 1 input.
 
 ## Running the materializers
@@ -274,6 +275,7 @@ version, while C++ rejects them.
 | Allocation type | Register | Stack | Saved | Temporary | Runners |
 |---|---|---|---|---|---|
 | GPR64 | `x3` | `xstack0` | `xsaved` | `xtemporary` | Lean and C++ |
+| TaggedGPR64 | `t3` | `tstack0` | `tsaved` | `ttemporary` | Lean only |
 | SIMD64 | `d3` | `dstack0` | `dsaved` | `dtemporary` | Lean and C++ |
 | GPR32 | `w3` | `wstack0` | `wsaved` | `wtemporary` | Lean only |
 | SIMD128 | `q3` | `qstack0` | `qsaved` | `qtemporary` | Lean only |
