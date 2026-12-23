@@ -306,11 +306,42 @@ namespace cl
         return self.get_ptr<List>()->get_item(thread, py_idx);
     }
 
+    template <typename SliceBounds>
+    static Value assign_list_slice(ThreadState *thread, List *list,
+                                   const SliceBounds &bounds, Value value)
+    {
+        // The ternary cache guards the receiver and the slice key only.
+        if(!value.is_ptr() || value.get_ptr<Object>()->get_shape() !=
+                                  thread->get_exact_list_shape())
+            return thread->set_pending_builtin_exception_string(
+                L"TypeError", L"list slice assignment requires an exact list");
+        return list->set_slice(thread, bounds, value.get_ptr<List>());
+    }
+
+    static Value set_list_slice(ThreadState *thread, Value self,
+                                Value index_value, Value value)
+    {
+        List *list = self.get_ptr<List>();
+        TValue<Slice> slice = TValue<Slice>::from_value_assumed(index_value);
+        int64_t length = static_cast<int64_t>(list->size());
+        if(slice.extract()->step.raw_value().is_none())
+        {
+            NormalizedNonstridedSlice bounds = CL_TRY(
+                normalize_nonstrided_slice_for_length(thread, slice, length));
+            return assign_list_slice(thread, list, bounds, value);
+        }
+        NormalizedGeneralSlice bounds =
+            CL_TRY(normalize_general_slice_for_length(thread, slice, length));
+        return assign_list_slice(thread, list, bounds, value);
+    }
+
     static Value native_list_setitem(ThreadState *thread, Value self,
                                      Value index_value, Value value)
     {
         CL_PROPAGATE_EXCEPTION(
             require_list_receiver(thread, self, L"__setitem__"));
+        if(has_native_layout<Slice>(index_value))
+            return set_list_slice(thread, self, index_value, value);
         int64_t py_idx = 0;
         CL_PROPAGATE_EXCEPTION(require_smi_index(
             thread, index_value, L"list indices must be integers", py_idx));
@@ -414,15 +445,20 @@ namespace cl
         TrustedHandlerOperandOrder order, TrustedHandlerArity requested_arity)
     {
         assert(order == TrustedHandlerOperandOrder::Normal);
-        if(requested_arity != TrustedHandlerArity::Ternary)
+        if(requested_arity != TrustedHandlerArity::Ternary ||
+           vm->shape_for_key(container_key)->get_class() != vm->list_class())
         {
             return TrustedResolution::no_trusted_handler_call_untrusted();
         }
-        if(vm->shape_for_key(container_key)->get_class() == vm->list_class() &&
-           key_key == ShapeKey::from_value(Value::from_smi(0)))
+        if(key_key == ShapeKey::from_value(Value::from_smi(0)))
         {
             return TrustedResolution::call_trusted(
                 trusted_list_setitem_smi_handler);
+        }
+        if(key_key == ShapeKey::from_shape(vm->slice_step_none_shape()) ||
+           key_key == ShapeKey::from_shape(vm->slice_general_shape()))
+        {
+            return TrustedResolution::call_trusted(set_list_slice);
         }
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
@@ -564,6 +600,9 @@ namespace cl
 
     void install_list_class_methods(VirtualMachine *vm)
     {
+        vm->register_trusted_handler(set_list_slice,
+                                     TrustedHandlerEffects::Raise |
+                                         TrustedHandlerEffects::Allocate);
         ThreadState *thread = vm->get_default_thread();
         StackRoot<TValue<Tuple>> pop_defaults(
             thread, list_default_single(vm, Value::from_smi(-1)));
@@ -902,6 +941,84 @@ namespace cl
         size_t idx = wrap_index(py_idx);
         CL_PROPAGATE_EXCEPTION(check_index(thread, idx));
         set_item_unchecked(thread, idx, value);
+        return Value::None();
+    }
+
+    Value List::set_slice(ThreadState *thread,
+                          const NormalizedNonstridedSlice &slice,
+                          const List *replacement)
+    {
+        size_t start = static_cast<size_t>(slice.start);
+        size_t removed = slice.selected_sequence_length;
+        size_t count = replacement->size();
+        size_t old_size = size();
+        assert(start <= old_size && removed <= old_size - start);
+        if(removed == 0 && count == 0)
+            return Value::None();
+        size_t retained = old_size - removed;
+        if(count > static_cast<size_t>(value_smi_max) - retained)
+            return thread->set_pending_builtin_exception_string(
+                L"MemoryError", L"list slice assignment is too large");
+
+        // This commit can allocate but cannot safepoint or run Python.
+        if(replacement == this)
+            replacement = copy(thread).extract();
+        size_t new_size = retained + count;
+        size_t tail = start + removed;
+        if(new_size > old_size)
+        {
+            if(new_size > items.capacity())
+                items.reserve(
+                    thread, this,
+                    detail::grown_capacity(items.capacity(), new_size));
+            items.resize(thread, this, new_size, Value::None());
+            size_t growth = new_size - old_size;
+            for(size_t end = old_size; end > tail; --end)
+                items.set(thread, end - 1 + growth, items[end - 1]);
+        }
+        else if(new_size < old_size)
+        {
+            size_t shrinkage = old_size - new_size;
+            for(size_t index = tail; index < old_size; ++index)
+                items.set(thread, index - shrinkage, items[index]);
+            items.resize(thread, this, new_size);
+        }
+        for(size_t index = 0; index < count; ++index)
+            items.set(thread, start + index,
+                      replacement->item_unchecked(index));
+        sort_mutated_ = true;
+        return Value::None();
+    }
+
+    Value List::set_slice(ThreadState *thread,
+                          const NormalizedGeneralSlice &slice,
+                          const List *replacement)
+    {
+        if(slice.step == 1)
+        {
+            return set_slice(thread,
+                             NormalizedNonstridedSlice{
+                                 slice.start, slice.selected_sequence_length},
+                             replacement);
+        }
+
+        size_t count = replacement->size();
+        if(count != slice.selected_sequence_length)
+            return thread->set_pending_builtin_exception_string(
+                L"ValueError",
+                L"attempt to assign a sequence of different size to an "
+                L"extended slice");
+        if(count == 0)
+            return Value::None();
+        // Snapshot before overwriting any source slot. The commit cannot
+        // safepoint or run Python.
+        if(replacement == this)
+            replacement = copy(thread).extract();
+        int64_t position = slice.start;
+        for(size_t index = 0; index < count; ++index, position += slice.step)
+            items.set(thread, static_cast<size_t>(position),
+                      replacement->item_unchecked(index));
+        sort_mutated_ = true;
         return Value::None();
     }
 

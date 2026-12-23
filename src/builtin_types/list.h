@@ -82,6 +82,12 @@ namespace cl
                   const NormalizedGeneralSlice &slice) const;
         [[nodiscard]] Value set_item(ThreadState *thread, int64_t py_idx,
                                      Value value);
+        [[nodiscard]] Value set_slice(ThreadState *thread,
+                                      const NormalizedNonstridedSlice &slice,
+                                      const List *replacement);
+        [[nodiscard]] Value set_slice(ThreadState *thread,
+                                      const NormalizedGeneralSlice &slice,
+                                      const List *replacement);
         void insert_item(ThreadState *thread, int64_t py_idx, Value value);
         // Returns a borrowed Value. Interpreter callers immediately place the
         // result on the stack/accumulator, which keeps it rooted after the list

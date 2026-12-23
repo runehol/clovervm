@@ -160,6 +160,7 @@ The implemented slice surface includes:
   `__delitem__` methods;
 - Python-compatible assignment evaluation order;
 - list, tuple, and string slice reads;
+- list slice assignment from an exact list, including extended slices;
 - trusted nonstrided and general read handlers for builtin sequences;
 - positive and negative steps, clipping, reverse slices, and consumption-time
   validation for the supported integer range.
@@ -182,15 +183,24 @@ handler or cache state is introduced.
 Tuple and string slice mutation is correctly unsupported because those types
 are immutable.
 
-## Remaining Work: Builtin List Slice Mutation
+## Builtin List Slice Mutation
 
-Builtin `list.__setitem__` and `list.__delitem__` currently accept integer keys
-only. Consequently, syntax and generic dispatch work for user-defined
-containers, but these operations remain unsupported for exact lists:
+Builtin `list.__setitem__` accepts an exact list as the replacement and reuses
+list-read bound normalization. A contiguous assignment can grow or shrink the
+destination. For a non-unit step, the replacement must match the number of
+selected slots or the assignment raises `ValueError` before writing. A matching
+replacement writes in slice order, including reverse order for negative steps.
+Self-assignment snapshots the source. Equal-length replacement from a distinct
+list writes through the existing barriers without managed allocation. The
+trusted ternary handler validates the replacement on every call because the
+cache guards only the receiver and key. Other replacements raise `TypeError`,
+and a zero step raises `ValueError`.
+
+General iterable replacements and list slice deletion remain future work:
 
 ```python
-items[1:3] = replacement
-items[::2] = replacement
+items[1:3] = replacement_generator
+items[::2] = replacement_generator
 del items[1:3]
 del items[::2]
 ```
@@ -199,27 +209,18 @@ This work belongs in the builtin list implementation and its trusted handler
 resolver. It does not require new parser, AST, bytecode, or generic operator
 machinery.
 
-### Assignment Contract
+### General Iterable Replacements
 
-For a contiguous slice (`step == 1`), the right-hand iterable may contain any
-number of elements. Assignment replaces the selected range and may grow or
-shrink the list.
-
-For an extended slice (`step != 1`), the replacement must contain exactly the
-same number of elements as the normalized slice selects. A length mismatch
-raises `ValueError` without mutating the list.
-
-The replacement accepts a general iterable, not only a list or tuple. It must be
-fully materialized before structural mutation begins. This is required for:
+Materialize the iterable before committing any slice writes. This is
+required for:
 
 - iterator failures without partial list mutation;
 - extended-slice length validation before mutation;
 - aliasing cases such as `items[:] = items`;
 - iterators that read from the destination list.
 
-Storage mutation must preserve `ValueArray` ownership, release overwritten or
-removed elements exactly once, retain inserted elements, and leave the list
-valid if replacement materialization fails.
+Storage mutation must use barriered `ValueArray` writes, clear vacated slots,
+and leave the list valid if replacement materialization fails.
 
 ### Deletion Contract
 
