@@ -318,20 +318,27 @@ namespace cl
         return list->set_slice(thread, bounds, value.get_ptr<List>());
     }
 
-    static Value set_list_slice(ThreadState *thread, Value self,
-                                Value index_value, Value value)
+    static Value trusted_list_setitem_nonstrided_slice_handler(
+        ThreadState *thread, Value self, Value index_value, Value value)
     {
         List *list = self.get_ptr<List>();
         TValue<Slice> slice = TValue<Slice>::from_value_assumed(index_value);
-        int64_t length = static_cast<int64_t>(list->size());
-        if(slice.extract()->step.raw_value().is_none())
-        {
-            NormalizedNonstridedSlice bounds = CL_TRY(
-                normalize_nonstrided_slice_for_length(thread, slice, length));
-            return assign_list_slice(thread, list, bounds, value);
-        }
+        NormalizedNonstridedSlice bounds =
+            CL_TRY(normalize_nonstrided_slice_for_length(
+                thread, slice, static_cast<int64_t>(list->size())));
+        return assign_list_slice(thread, list, bounds, value);
+    }
+
+    static Value trusted_list_setitem_general_slice_handler(ThreadState *thread,
+                                                            Value self,
+                                                            Value index_value,
+                                                            Value value)
+    {
+        List *list = self.get_ptr<List>();
+        TValue<Slice> slice = TValue<Slice>::from_value_assumed(index_value);
         NormalizedGeneralSlice bounds =
-            CL_TRY(normalize_general_slice_for_length(thread, slice, length));
+            CL_TRY(normalize_general_slice_for_length(
+                thread, slice, static_cast<int64_t>(list->size())));
         return assign_list_slice(thread, list, bounds, value);
     }
 
@@ -341,7 +348,13 @@ namespace cl
         CL_PROPAGATE_EXCEPTION(
             require_list_receiver(thread, self, L"__setitem__"));
         if(has_native_layout<Slice>(index_value))
-            return set_list_slice(thread, self, index_value, value);
+        {
+            if(index_value.get_ptr<Slice>()->step.raw_value().is_none())
+                return trusted_list_setitem_nonstrided_slice_handler(
+                    thread, self, index_value, value);
+            return trusted_list_setitem_general_slice_handler(
+                thread, self, index_value, value);
+        }
         int64_t py_idx = 0;
         CL_PROPAGATE_EXCEPTION(require_smi_index(
             thread, index_value, L"list indices must be integers", py_idx));
@@ -455,10 +468,15 @@ namespace cl
             return TrustedResolution::call_trusted(
                 trusted_list_setitem_smi_handler);
         }
-        if(key_key == ShapeKey::from_shape(vm->slice_step_none_shape()) ||
-           key_key == ShapeKey::from_shape(vm->slice_general_shape()))
+        if(key_key == ShapeKey::from_shape(vm->slice_step_none_shape()))
         {
-            return TrustedResolution::call_trusted(set_list_slice);
+            return TrustedResolution::call_trusted(
+                trusted_list_setitem_nonstrided_slice_handler);
+        }
+        if(key_key == ShapeKey::from_shape(vm->slice_general_shape()))
+        {
+            return TrustedResolution::call_trusted(
+                trusted_list_setitem_general_slice_handler);
         }
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
@@ -601,7 +619,10 @@ namespace cl
 
     void install_list_class_methods(VirtualMachine *vm)
     {
-        vm->register_trusted_handler(set_list_slice,
+        vm->register_trusted_handler(
+            trusted_list_setitem_nonstrided_slice_handler,
+            TrustedHandlerEffects::Raise | TrustedHandlerEffects::Allocate);
+        vm->register_trusted_handler(trusted_list_setitem_general_slice_handler,
                                      TrustedHandlerEffects::Raise |
                                          TrustedHandlerEffects::Allocate);
         ThreadState *thread = vm->get_default_thread();
