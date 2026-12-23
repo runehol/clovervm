@@ -978,7 +978,7 @@ namespace cl
         const size_t count = replacement->size();
         assert(start <= size() && removed <= size() - start);
         if(count != removed)
-            return set_slice_resized(thread, slice, replacement);
+            return set_slice_resized(thread, start, removed, replacement);
         if(count == 0)
             return Value::None();
 
@@ -989,12 +989,10 @@ namespace cl
         return Value::None();
     }
 
-    NOINLINE Value List::set_slice_resized(
-        ThreadState *thread, const NormalizedNonstridedSlice &slice,
-        const List *replacement)
+    NOINLINE Value List::set_slice_resized(ThreadState *thread, size_t start,
+                                           size_t removed,
+                                           const List *replacement)
     {
-        const size_t start = static_cast<size_t>(slice.start);
-        const size_t removed = slice.selected_sequence_length;
         const size_t count = replacement->size();
         const size_t old_size = size();
         size_t retained = old_size - removed;
