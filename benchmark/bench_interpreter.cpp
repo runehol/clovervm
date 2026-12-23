@@ -14,12 +14,14 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <type_traits>
@@ -1666,8 +1668,16 @@ static void BM_LocalEntryClears(benchmark::State &state)
 }
 BENCHMARK(BM_LocalEntryClears)->DenseRange(0, 6);
 
+void register_store_first_insertion_benchmarks();
+
 int main(int argc, char **argv)
 {
+    // The paired probe needs a minor collection before each timed batch.
+    const char *first_insertion =
+        std::getenv("CLOVERVM_BENCHMARK_FIRST_INSERTION");
+    if(first_insertion != nullptr && std::string_view(first_insertion) == "1")
+        register_store_first_insertion_benchmarks();
+
     try
     {
         benchmark::AddCustomContext("CPython", query_python_version());
