@@ -1,4 +1,4 @@
-import CloverJIT.Allocation.SplitEntries
+import CloverJIT.Allocation.SplitOrigins
 import CloverJIT.Allocation.ProblemExamples
 
 namespace CloverJIT.Allocation.Examples
@@ -27,6 +27,9 @@ private def x (i : Fin 8) := (reg i |>.project layout).storage
 private def entries {bs : Array (Bundle target)} (s : Assignment bs) (p : Position) :=
   (s.splitEntries layout p).map fun (d, m) => (d, m.map (fun t : Transfer target => t.src.storage))
 
+private def splitEffect (pub : Publication target) (unique : pub.UniqueDestinations)
+    (p : Position) := scheduledEffect (pub.splitSequence unique p)
+
 -- Both copies read x1 even though the middle use was assigned to x0.
 private def fanScan : LiveRangeScan target := ⟨[range [param, input, repeated]], []⟩
 private def fan := single [param, input, repeated]
@@ -40,6 +43,8 @@ private def fanPub := fan.publish layout (scan := fanScan) (a := machine)
 private theorem fanUnique : fanPub.UniqueDestinations := by constructor <;> decide
 #guard (fanPub.splitSequence fanUnique 2).map (·.assignments.length) == [2]
 #guard (fanPub.splitSequence fanUnique 4).isEmpty
+example : splitEffect fanPub fanUnique 2 (x 0) = .program (x 1) ∧
+    splitEffect fanPub fanUnique 2 (x 2) = .program (x 1) := by decide
 
 #guard fanPub.occurrences.map (fun (k, l) => (k, l.snd.storage)) ==
   [(param.anchor, x 1), (input.anchor, x 0), (repeated.anchor, x 2)]
@@ -55,6 +60,10 @@ private def keepPub := keep.publish layout (scan := fanScan) (a := machine)
 #guard keep.originKeys layout == [(1, x 1), (2, x 1), (2, x 2)]
 #guard entries keep 2 == [(x 1, none), (x 2, some (x 1))]
 #guard copies keepPub.splits == [(2, [(x 2, x 1)])]
+
+private theorem keepUnique : keepPub.UniqueDestinations := by constructor <;> decide
+example : splitEffect keepPub keepUnique 2 (x 1) = .program (x 1) ∧
+    splitEffect keepPub keepUnique 2 (x 2) = .program (x 1) := by decide
 
 -- A retained Early use keeps the source occupied during the copy.
 private def retained := single [param, input, repeated]
@@ -77,6 +86,11 @@ private def gapPub := gap.publish layout (scan := gapScan) (a := machine)
 #guard entries gap 4 == [(.stack (-8) 8, none)]
 #guard entries gap 6 == [(x 1, some (.stack (-8) 8))]
 #guard gapPub.occurrences.length == 2 && gapPub.edges.isEmpty
+
+private theorem gapUnique : gapPub.UniqueDestinations := by constructor <;> decide
+example : splitEffect gapPub gapUnique 2 (.stack (-8) 8) = .program (x 1) ∧
+    splitEffect gapPub gapUnique 4 (.stack (-8) 8) = .program (.stack (-8) 8) ∧
+    splitEffect gapPub gapUnique 6 (x 1) = .program (.stack (-8) 8) := by decide
 
 -- Both loop parameters are live at entry. The attempted cross-merges
 -- fail. Arm 0 swaps them and arm 1 passes them back unchanged.
@@ -164,6 +178,10 @@ private def twoPub := two.publish layout (scan := twoScan) (a := machine)
   (by decide) (pack_correct machine twoScan (by decide) []) (by decide) (by decide)
 #guard entries two 2 == [(x 1, some (x 0)), (x 0, some (x 1))]
 #guard copies twoPub.splits == [(2, [(x 1, x 0), (x 0, x 1)])] && twoPub.edges.isEmpty
+
+private theorem twoUnique : twoPub.UniqueDestinations := by constructor <;> decide
+example : splitEffect twoPub twoUnique 2 (x 0) = .program (x 1) ∧
+    splitEffect twoPub twoUnique 2 (x 1) = .program (x 0) := by decide
 
 -- A split between touching slices in the same spill slot leaves no phase.
 private def sameSlot := single [param, argument 0]

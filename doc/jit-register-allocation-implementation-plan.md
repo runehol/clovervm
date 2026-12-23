@@ -238,6 +238,9 @@ check the resulting occurrence order and ownership.
   At each position, each occupied slice contributes its projected storage
   and an optional transfer. Unique storage protects both continuing runs
   and omitted identity receipts from every published split write.
+- [x] [Characterize storage origins for published split sequences](../proofs/jit/CloverJIT/Allocation/SplitOrigins.lean).
+  A continuing run keeps its storage. Every receipt reads the incoming
+  storage of its unique source, including when publication omits an identity.
 - [ ] Prove agreement before and after transfers over an arbitrary value
   domain. Instantiate it for values and types. Account for unavailable
   definitions, unrelated live-through values and repeated loop executions.

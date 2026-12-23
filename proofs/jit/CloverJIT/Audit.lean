@@ -4,6 +4,7 @@ import CloverJIT.Allocation.OriginKeys
 import CloverJIT.Allocation.StorageCompatibility
 import CloverJIT.Allocation.PublishedSequences
 import CloverJIT.Allocation.SplitEntries
+import CloverJIT.Allocation.SplitOrigins
 import CloverJIT.Allocation.FrameLayout
 import CloverJIT.Allocation.PublicationProofs
 import CloverJIT.Allocation.Completion
@@ -1010,3 +1011,23 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.splitEntries_run' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.splitEntries_run
+
+/-- info: 'CloverJIT.Allocation.Publication.effect_of_written' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Publication.effect_of_written
+
+/-- info: 'CloverJIT.Allocation.Publication.effect_of_unwritten' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Publication.effect_of_unwritten
+
+/-- info: 'CloverJIT.Allocation.Assignment.splitEntry_origin' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.splitEntry_origin
+
+/-- info: 'CloverJIT.Allocation.Assignment.continuing_origin' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.continuing_origin
+
+/-- info: 'CloverJIT.Allocation.Assignment.receiving_origin' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.receiving_origin
