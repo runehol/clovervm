@@ -179,12 +179,16 @@ check the resulting occurrence order and ownership.
   [counting lemma](#2-backend-feasibility) to their distinct anchors.
   Prove that every conflict on the resulting candidate has lower rank,
   even when the conservative list includes evictable occupants.
-- [ ] **5e.4. [Progress](jit-register-allocation-strategies.md#progress-for-any-unassigned-slice).**
-  Combine the cases for any pending slice under packing correctness,
-  validity and feasibility.
-- [ ] Prove feasible input yields a complete valid assignment. Run the same
-  examples with different selection orders. Check that an infeasible fixed
-  conflict terminates with justified failure.
+- [x] **5e.4. [Progress](jit-register-allocation-strategies.md#progress-for-any-unassigned-slice).**
+  Prove [`Assignment.progress`](../proofs/jit/CloverJIT/Allocation/Completion.lean)
+  for every pending slice under packing correctness, validity and feasibility.
+  Rule out blocked outcomes for every permitted strategy. Combine with
+  `pack_correct` to prove complete, valid assignment and exact replay from
+  a well-formed, feasible scan for arbitrary merge requests.
+- [x] [Run the same scans](../proofs/jit/CloverJIT/Allocation/ReferenceStrategyExamples.lean)
+  in forward and reverse selection order. Check eviction, splitting, spilling,
+  and justified failure for contradictory fixed locations. Exercise packing
+  followed by splitting on a merged bundle.
 
 ## 6. Publication and materialization
 

@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.Completion
 import CloverJIT.Allocation.RegisterProgress
 import CloverJIT.Allocation.Progress
 import CloverJIT.Allocation.Ownership
@@ -787,3 +788,15 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.exists_register_placement' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.exists_register_placement
+
+/-- info: 'CloverJIT.Allocation.Assignment.progress' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.progress
+
+/-- info: 'CloverJIT.Allocation.Strategy.run_complete' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Strategy.run_complete
+
+/-- info: 'CloverJIT.Allocation.allocation_complete' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.allocation_complete

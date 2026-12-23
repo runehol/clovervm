@@ -1,4 +1,4 @@
-import CloverJIT.Allocation.Loop
+import CloverJIT.Allocation.Completion
 import CloverJIT.Allocation.ReferenceStrategyProofs
 import CloverJIT.Allocation.FeasibilityExamples
 
@@ -121,6 +121,80 @@ private theorem pressure_wf : WellFormed machine pressure := by decide
   let .place (.spill x) := a.action | return false
   let .place (.spill y) := b.action | return false
   return x == ⟨8, 0⟩ && y == ⟨8, 1⟩ && decide (r.assignment.Valid machine) &&
+    r.outcome == .complete && replayOK r
+
+-- Vary only selection. Reversing the current IDs also reverses the order
+-- of siblings created during a run, without changing the packed input.
+private def lastPending {bs : Array (Bundle target)} (s : Assignment bs) (h : s.Unfinished) :
+    {id // s.Unassigned id} :=
+  let ids := (List.finRange bs.size).flatMap fun i =>
+    (List.range (s.slices i).length).map fun n => SliceId.mk i n
+  match eq : ids.reverse.find? (fun id => decide (s.Unassigned id)) with
+  | some id =>
+    have found := List.find?_some eq
+    ⟨id, of_decide_eq_true found⟩
+  | none => False.elim (by
+      obtain ⟨id, pending⟩ := Assignment.unfinished_iff.mp h
+      obtain ⟨x, get, _⟩ := Assignment.unassigned_iff.mp pending
+      obtain ⟨lt, _⟩ := List.getElem?_eq_some_iff.mp get
+      have mem : id ∈ ids.reverse := List.mem_reverse.mpr (List.mem_flatMap.mpr
+        ⟨id.bundle, List.mem_finRange _, List.mem_map.mpr
+          ⟨id.index, List.mem_range.mpr lt, rfl⟩⟩)
+      exact List.find?_eq_none.mp eq id mem (decide_eq_true pending))
+
+private def reverseOrder (scan : LiveRangeScan target) (wf : WellFormed machine scan) :=
+  let strategy := Strategy.reference machineLaws (pack_correct machine scan wf []).valid weight
+  { strategy with select := fun s _ h => lastPending s h }
+
+-- The clobber goes first, saving the eviction and retry.
+example : Feasible machine eviction := by decide
+#guard Id.run do
+  let r := (reverseOrder eviction (by decide)).run machineLaws
+  let [first, next] := r.trace | return false
+  return first.selected.bundle.val == 1 && atReg first 0 && atReg next 1 &&
+    r.outcome == .complete && replayOK r
+
+-- The right child now gets its fixed register first.
+example : Feasible machine incompatible := by decide
+#guard Id.run do
+  let r := (reverseOrder incompatible (by decide)).run machineLaws
+  let [split, right, left] := r.trace | return false
+  let .split _ := split.action | return false
+  return right.selected.index == 1 && atReg right 1 && left.selected.index == 0 &&
+    atReg left 2 && r.outcome == .complete && replayOK r
+
+-- With contradictory fixed locations the other slice is now blocked.
+#guard Id.run do
+  let r := (reverseOrder impossible (by decide)).run machineLaws
+  let .blocked id := r.outcome | return false
+  return id.bundle.val == 0 && id.index == 0 && r.trace.length == 1 && replayOK r
+
+-- Allocate the flexible values first. The later fixed definitions force
+-- them back onto the worklist, and both ultimately spill.
+example : Feasible machine pressure := by decide
+#guard Id.run do
+  let r := (reverseOrder pressure pressure_wf).run machineLaws
+  return r.trace.length > 6 && r.assignment.usedSlots.length == 2 &&
+    r.outcome == .complete && replayOK r
+
+-- Exercise the scan theorem with a successful merge and a later split.
+private def merged : LiveRangeScan target :=
+  ⟨[range [param, fixed input 0], range [fixed result 1]],
+    [.sameAsInput input.anchor result.anchor]⟩
+private def requests := merged.connections.map Connection.request
+private theorem mergedWF : WellFormed machine merged := by decide
+private def mergedStrategy :=
+  Strategy.reference machineLaws (pack_correct machine merged mergedWF requests).valid weight
+
+example : (mergedStrategy.run machineLaws).assignment.Complete :=
+  (allocation_complete machineLaws mergedWF (by decide) requests mergedStrategy).2.2.1
+
+#guard Id.run do
+  let r := mergedStrategy.run machineLaws
+  let cuts := r.trace.filterMap fun step => match step.action with
+    | .split c => some c
+    | .place _ => none
+  return (pack merged requests).size == 1 && cuts == [⟨1, some 2⟩, ⟨2, none⟩] &&
     r.outcome == .complete && replayOK r
 
 end CloverJIT.Allocation.Examples
