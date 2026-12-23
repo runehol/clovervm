@@ -1,4 +1,4 @@
-"""Compare managed URL splitting and defragmenting with CPython 3.14.10."""
+"""Compare managed URL splitting, defragmenting and joining with CPython 3.14.10."""
 
 import argparse
 from itertools import product
@@ -44,6 +44,9 @@ def check_defrag(url, parts, rebuilt):
     assert result.__class__ is parse.DefragResult
     assert (result.url, result.fragment) == parts, url
     assert tuple(result) == parts and result.geturl() == rebuilt, url
+
+def check_join(base, url, fragments, expected):
+    assert parse.urljoin(base, url, fragments) == expected, (base, url, fragments)
 """
 
 
@@ -110,6 +113,23 @@ for prefix, query, fragment in product(
     result = parse.urldefrag(url)
     blocks.append('check_defrag' + ascii((url, tuple(result), result.geturl())))
 
+def compare_join(base, url, allow_fragments):
+    expected = parse.urljoin(base, url, allow_fragments)
+    blocks.append('check_join' + ascii((base, url, allow_fragments, expected)))
+
+
+for base, url, allow_fragments in product(
+    ('', 'http://H/a/b;p?q#f', 'http://H/a//b/', 'http:', 'http://',
+     'file:///a/b', 'file:/a/b', 'git://H/a', 'gopher://H/a', 'ws://H/a',
+     'custom://H/a', '//H/a/b', 'a/b', '/a/b', '//'),
+    ('', ' \r\t', '?', '#', '?#', '#f?g', '?q#', '//', '//?#', '//V:bad/a/..?#',
+     '///a//b/../.', '////a', '/a//b/.', './x', '../../x', 'a//./b/..',
+     '%2e/%2E%2E', '/\u00e9#\u6f22', ';x', 'http:', 'http:./q', 'file:/q',
+     'git:./q', 'gopher:./q', 'ws:./q', 'custom:./q', ' HTTPS://V/a/../b?#\n'),
+    (True, False),
+):
+    compare_join(base, url, allow_fragments)
+
 with tempfile.TemporaryDirectory(prefix='clover-url-split-') as directory:
     script = Path(directory) / 'batch.py'
     # Keep generated scripts within the VM's constant-table limit.
@@ -119,4 +139,4 @@ with tempfile.TemporaryDirectory(prefix='clover-url-split-') as directory:
         script.write_text(vm_checks + '\n' + '\n'.join(batch) + '\n', encoding='ascii')
         subprocess.run([str(args.vm.resolve()), str(script)], cwd=root, check=True)
 
-print(f'PASS: {len(blocks)} URL split, reconstruction and defrag cases against CPython 3.14.10')
+print(f'PASS: {len(blocks)} URL split, reconstruction, defrag and join cases against CPython 3.14.10')
