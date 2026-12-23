@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.Ownership
 import CloverJIT.Allocation.Termination
 import CloverJIT.Allocation.SplitProofs
 import CloverJIT.Allocation.ProblemExamples
@@ -35,6 +36,11 @@ private def outgoingFirst := [second, first]
   some [(0, 1, none, some 2), (1, 2, some 2, none), (2, 3, some 2, none)]
 #guard endpoints fan outgoingFirst == endpoints fan incomingFirst
 
+-- Repeated inputs at the same position have distinct owning slices.
+#guard (cuts fan incomingFirst).any fun s =>
+  decide (s.Owns ⟨0, 1⟩ input.anchor ∧ s.Owns ⟨0, 2⟩ repeated.anchor ∧
+    ¬ s.Owns ⟨0, 2⟩ input.anchor ∧ ¬ s.Owns ⟨0, 3⟩ repeated.anchor)
+
 -- Retaining a Late use extends both children through the instruction.
 private def recoveries := [param, recovery, { recovery with anchor := .operand ⟨1⟩ 3 }]
 #guard ((cuts recoveries [second]).map Assignment.occupants).any List.isEmpty
@@ -54,6 +60,11 @@ private def bridgeSteps := [first, lastCut]
         (1, 1, some 4, some 6), (1, 2, some 6, none)]
 #guard (cuts gap (bridgeSteps ++ [(1, ⟨1, some 2⟩)])).isNone
 #guard (cuts gap (bridgeSteps ++ [(1, ⟨1, some 6⟩)])).isNone
+
+-- The empty bridge shares an index with the use but owns no occurrence.
+#guard (cuts gap bridgeSteps).any fun s =>
+  decide (¬ s.Owns ⟨0, 1⟩ param.anchor ∧ ¬ s.Owns ⟨0, 1⟩ (argument 0).anchor ∧
+    s.Owns ⟨0, 2⟩ (argument 0).anchor)
 
 -- Reject odd points, cuts before availability or after the use, missing
 -- endpoints, an out-of-range occurrence index and an absent slice.

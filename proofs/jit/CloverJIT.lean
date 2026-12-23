@@ -64,6 +64,7 @@ import CloverJIT.Allocation.PlaceProofs
 import CloverJIT.Allocation.PlaceExamples
 import CloverJIT.Allocation.Strategy
 import CloverJIT.Allocation.StrategyProofs
+import CloverJIT.Allocation.Ownership
 import CloverJIT.Allocation.StrategyExamples
 import CloverJIT.Allocation.ReferenceStrategy
 import CloverJIT.Allocation.ReferenceStrategyProofs

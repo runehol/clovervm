@@ -163,6 +163,11 @@ check the resulting occurrence order and ownership.
   unassigned slice, and replay reproduces the assignment in either case.
   [Exercise the reference strategy](../proofs/jit/CloverJIT/Allocation/ReferenceStrategyExamples.lean)
   through completion and justified failure.
+- [x] **5e.1. [Occurrence ownership](../proofs/jit/CloverJIT/Allocation/Ownership.lean).**
+  Reconstruct each bundle's ordered occurrence list from its slices.
+  Combine `Partitioned` with `PackingCorrect` to recover the typed scan
+  entries up to permutation and prove unique ownership of each scanned
+  anchor. No placement or allocation history is required.
 - [ ] Prove [progress](jit-register-allocation-strategies.md#progress-for-any-unassigned-slice)
   from packing correctness, validity and feasibility. Charge each
   non-evictable blocker to a distinct original occurrence and apply the

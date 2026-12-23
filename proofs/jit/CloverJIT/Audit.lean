@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.Ownership
 import CloverJIT.Allocation.Loop
 import CloverJIT.Allocation.Termination
 import CloverJIT.Allocation.ReferenceStrategyProofs
@@ -728,3 +729,23 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Strategy.run_correct' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Strategy.run_correct
+
+/-- info: 'CloverJIT.Allocation.ValidPartition.reconstruct' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ValidPartition.reconstruct
+
+/-- info: 'CloverJIT.Allocation.Assignment.Partitioned.conserved' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.Partitioned.conserved
+
+/-- info: 'CloverJIT.Allocation.Assignment.Partitioned.mem_scan' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.Partitioned.mem_scan
+
+/-- info: 'CloverJIT.Allocation.Assignment.Partitioned.owner_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.Partitioned.owner_eq
+
+/-- info: 'CloverJIT.Allocation.Assignment.Partitioned.unique_owner' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.Partitioned.unique_owner

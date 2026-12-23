@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.Ownership
 import CloverJIT.Allocation.AssignmentProofs
 import CloverJIT.Allocation.ProblemExamples
 
@@ -51,5 +52,13 @@ private def initialBounds (bs : Array (Bundle target)) :=
 #guard initialBounds packed == [[(0, 3)]]
 #guard initialBounds (pack scan []) == [[(0, 2)], [(0, 1)]]
 #guard initialBounds #[] == []
+
+-- Packing changes owners without changing the anchors of the two definitions.
+#guard if h : 0 < packed.size then
+  let s := Assignment.initial packed
+  decide (s.Owns ⟨⟨0, h⟩, 0⟩ param.anchor ∧ s.Owns ⟨⟨0, h⟩, 0⟩ result.anchor)
+else false
+example : (Assignment.initial (pack scan [])).Owns ⟨⟨1, by decide⟩, 0⟩ result.anchor := by decide
+example : ¬ (Assignment.initial (pack scan [])).Owns ⟨⟨0, by decide⟩, 0⟩ result.anchor := by decide
 
 end CloverJIT.Allocation.Examples
