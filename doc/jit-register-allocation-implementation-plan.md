@@ -1,0 +1,234 @@
+# Proven register allocation implementation plan
+
+**Status** Proposed. The [allocator design](jit-register-allocation-strategies.md)
+defines the algorithm. This checklist tracks the replacement allocator separately
+from the [existing allocator ledger](jit-register-allocation-progress.md).
+
+Build executable mechanisms in Lean first. Prove their guarantees for every
+permitted strategy, then replay the same decisions in C++. Keep the existing
+allocator in production until the replacement passes the integration checks.
+Check off a task when its implementation and accompanying checks land.
+
+## 1. Scanned problem and minimum coverage
+
+Start in `proofs/jit/CloverJIT/Allocation/Problem.lean` with examples in
+`ProblemExamples.lean`. Import [Transfer.lean](../proofs/jit/CloverJIT/Transfer.lean)
+and use the namespace `CloverJIT.Allocation`.
+
+- [ ] Reuse the materializer's target, allocation types and storage identities.
+  Define the additional allocator inputs for finite ABI register choices,
+  decidable interference, fixed cells and fresh spill slots by size. Keep
+  logical slot IDs separate from physical frame offsets.
+- [ ] Implement numerical positions, Early, Late, Next, half-open intervals
+  and minimum coverage. Prove nonemptiness, containment within one instruction
+  and the four [timing cases](jit-register-allocation-strategies.md#minimum-coverage).
+- [ ] Define anchors, explicit occurrence kinds, location requirements and the
+  register benefit bit. Store one allocation type and **one occurrence list**
+  per live range. Define `BlockEdge` with `BlockEdgeId` and `SameAsInput` with
+  its two anchors. Construct `LiveRangeScan` from ranges and connections.
+- [ ] Define [WellFormedRange](jit-register-allocation-strategies.md#well-formed-allocation-problems)
+  and an executable decision procedure. Prove that a valid list decomposes as
+  `d :: uses`, where `d` is a definition and every remaining occurrence is a
+  use. Check ordering, `Next(d) ≤ Early(u)` for each use, target requirements
+  and the absence of uses for temporaries and clobbers.
+- [ ] Compute the interval from the definition through the last required
+  position. Prove that it is contiguous and covers every occurrence, including
+  a lone definition. Derive the supplying definition of each use.
+- [ ] Lift to `WellFormed` by checking global anchor uniqueness and connection
+  roles, timing, indices and identical allocation types. Accept overlapping
+  connected ranges. Keep graph completeness and instruction fidelity outside
+  the predicate.
+- [ ] Run examples for a lone clobber, a Late use, repeated operands at one
+  position and a loop edge. Reject an empty list, a leading use, a second
+  definition, a premature use, duplicate anchors and a mismatched edge type.
+
+**Exit check** A small scan can be evaluated in Lean and its range coverage
+proved correct without packing, a CFG or a strategy.
+
+## 2. Backend feasibility
+
+- [ ] Implement [Feasible](jit-register-allocation-strategies.md#backend-feasibility-contract)
+  over the original occurrences. Check fixed compatibility and register
+  capacity per instruction and class, including entry and exit positions.
+- [ ] Account for fixed occupancy first. Prove the Early, Late and common
+  availability bounds suffice for flexible occurrences. Count repeated
+  operands independently. State the target laws for aliases, disjoint
+  register classes, scratch exclusion and fresh spill storage.
+- [ ] Exercise a feasible call, incompatible fixed uses and a call passing
+  both phase counts with no register free throughout. Keep a well-formed
+  but infeasible example for the failure path.
+
+## 3. Immutable packing
+
+- [ ] Promote each range to a singleton bundle. Implement sorted merging
+  for identical allocation types and disjoint physical coverage. Preserve
+  occurrence order, anchors and each definition with its uses.
+- [ ] Parameterize the order of merge requests. Prove
+  [PackingCorrect](jit-register-allocation-strategies.md#packing-correctness)
+  for any sequence of accepted merges, including none. Derive
+  `WellFormedBundle` and exact ownership of the scanned occurrences.
+- [ ] Check touching intervals, gaps, backedges, a reused input still live
+  after its instruction and incompatible fixed requirements in disjoint
+  ranges. A rejected merge must leave the connection available to publication.
+
+## 4. Assignment state and executable steps
+
+- [ ] Keep packed bundles immutable. Represent each slice by a half-open
+  occurrence index range and optional incoming point. Derive outgoing
+  points from adjacency. Derive physical coverage and requirements directly
+  before adding caches.
+- [ ] Define [Valid](jit-register-allocation-strategies.md#state-invariants)
+  and prove it for one unassigned slice per bundle. Derive unique occurrence
+  ownership, the slice grammar and internal non-overlap.
+- [ ] Implement legal cuts and `Split`, including cuts before independent
+  definitions, fresh points, repeated incoming and outgoing points and
+  empty slices between distinct points. Prove structural preservation.
+- [ ] Prove the constant-time splittability test equivalent to existence of
+  a legal cut. Derive that a nonempty unsplittable slice has one occurrence
+  at minimum coverage. Test a splittable Late use already at minimum coverage.
+- [ ] Compute structural rank and stable weight at slice creation. Implement
+  `Place` with atomic eviction of all strictly lower-priority conflicts.
+  Allow a freely spillable slice to take a free compatible slot or a fresh
+  one. Prove preservation, including unaffected assignments.
+- [ ] Exercise both steps with concrete states. Reject a cut leaving a
+  dangling endpoint, an illegal location and eviction of an equal-priority
+  occupant. Test one full interval displacing two half intervals.
+
+## 5. Strategy, termination and progress
+
+- [ ] Implement [Strategy](jit-register-allocation-strategies.md#strategy-interface)
+  with `select` and `choose`. Require evidence for a permitted action or
+  for `blocked` on the selected slice. Supply packing correctness when
+  constructing the strategy.
+- [ ] Supply a simple executable reference strategy. Try legal placements,
+  use a fresh spill slot when permitted and choose a legal split when needed.
+  Derive evidence of failure from finite choices within the strategy.
+- [ ] Bound slices per bundle by occurrence count plus possible transfer
+  positions. Prove that `Split` decreases the remaining budget and `Place`
+  decreases priority-ordered pending bits at fixed budget.
+- [ ] Define the allocation loop by well-founded recursion. Prove termination
+  on well-formed inputs for every permitted strategy, including failure.
+- [ ] Prove [progress](jit-register-allocation-strategies.md#progress-for-any-unassigned-slice)
+  from packing correctness, validity and feasibility. Charge each
+  non-evictable blocker to a distinct original occurrence. Cover fresh
+  spills, fixed locations and flexible phase sets.
+- [ ] Prove feasible input yields a complete valid assignment. Run the same
+  examples with different selection orders. Check that an infeasible fixed
+  conflict terminates with justified failure.
+
+## 6. Publication and materialization
+
+- [ ] Derive the unique source for each split point from the final partition.
+  Prove the supplying definition is preserved through empty slices and
+  repeated cuts. Avoid replaying split history.
+- [ ] Build [occurrence assignments](jit-register-allocation-strategies.md#occurrence-assignments)
+  and derive one parallel set per point. Include every supplied edge pair,
+  even after a rejected merge. Remove identities after projecting locations.
+- [ ] State the frame layout contract and prove that projection preserves
+  and reflects interference. Establish whole-cell compatibility, scratch
+  exclusion and unique destinations, including successor parameters.
+- [ ] Prove agreement before and after transfers over an arbitrary value
+  domain. Instantiate it for values and types. Account for unavailable
+  definitions, unrelated live-through values and repeated loop executions.
+- [ ] Establish the entry invariant independently for each edge. Validate
+  complete sequences with `TraceReads.append_iff`, including reads later
+  eliminated by composing exit and edge transfers.
+- [ ] Apply [materialize_sound](../proofs/jit/CloverJIT/BlockProofs.lean)
+  with explicit boundary placement and target assumptions. State the
+  end-to-end theorem relative to the scan and the additional assumptions
+  needed to relate it to MachineSSA.
+- [ ] Test repeated arguments, a forwarded guard across two splits,
+  swapped loop parameters, mixed-class slot reuse and a branch whose
+  exit transfers cancel on only one arm.
+
+## 7. Lean and C++ comparison
+
+- [ ] Decode JSON directly into the production target and scan types.
+  Run packing, assignment and transfer derivation without a CFG or a
+  templated test adapter. Compare transfers by position or `BlockEdgeId`
+  before graph attachment.
+- [ ] Define shared fixtures for target, scan, packing requests, selected
+  slices, actions and expected observations. Identify slices independently
+  of pointers and container layout. Include malformed inputs and rejected
+  actions.
+- [ ] Build a Lean runner that replays decisions and reports coverage,
+  assignments and transfer effects. Follow the existing
+  [materializer runner](../proofs/jit/README.md#materializer-differential-runner)
+  pattern. Keep serialization outside the proof.
+- [ ] Add a C++ runner alongside each mechanism below. Compare identical
+  decision traces step by step, then compare published effects. Save
+  minimized discrepancies as fixtures. Independent strategies may produce
+  different legal assignments.
+
+## 8. C++ mechanisms and strategy
+
+- [ ] Construct instruction anchors from `InstructionId` and replace
+  `BlockEdge*` with `BlockEdgeId` in edge argument anchors and connections.
+  Check that two arms targeting the same block remain distinguishable.
+- [ ] Implement the scan data types, packing and immutable bundle storage.
+  Mirror the Lean checks on small fixtures before optimizing.
+- [ ] Implement slice creation, placement, splitting and the pending queue.
+  Check clipped coverage, prefix sums and `nextChange` against direct scans.
+- [ ] Implement sorted occupancy vectors per physical location, resumable
+  probes and filtered placement. Compare conflicts with brute-force
+  interference after each step, including multi-interval victims and
+  generation counter wrap.
+- [ ] Implement the [allocation strategy](jit-register-allocation-strategies.md#allocation-strategy).
+  Cover merge order, frequency estimates, integer weights, selection,
+  move preferences, register rotation, spill reuse and eviction ties.
+- [ ] Implement constraint and pressure splits, loop boundary costs,
+  bisection and trimming. Compare optimized searches with exhaustive
+  legal cuts on small inputs. Confirm every chosen action is permitted.
+- [ ] Run shared fixtures and generated traces with fixed seeds. Include
+  boundary cases for integer arithmetic and compare results with Lean.
+
+## 9. Integrate and replace the existing allocator
+
+### Run both pipelines side by side
+
+- [ ] Clone the [existing scanner](../src/jit/live_range_scanner.cpp) into
+  the replacement allocator's namespace. Keep the original pipeline working
+  and use the same MachineSSA graph and backend constraints for both.
+  Avoid shared abstractions needed only during migration.
+- [ ] Refactor the clone to produce `LiveRangeScan` directly. Append
+  occurrences to their ranges, resolve forwarding aliases within each block
+  and build edge connections while visiting arguments. Remove the separate
+  occurrence and constraint tables and the second pass for edge affinities.
+- [ ] Normalize destructive inputs, clobbers and fixed operand copies in
+  the replacement scanner. Supply allocation types, ABI entry locations
+  and benefit bits. Check representative AArch64 scans.
+- [ ] Connect [publication](../src/jit/allocation_publication.cpp) to frame
+  layout and the shared graph numbering traversal. Match transfers by
+  `BlockEdgeId` to the original edge pointers during attachment. Test this
+  step with a concrete graph. Resolve all assignments
+  through one anchor map. Retain `InstructionIdOverlay` for rebuilt branches.
+- [ ] Adapt the emitter, printer and verifier. Check the destructive-input
+  move after boundary transfers and lookups for branch operands and
+  temporaries. Verify schedule ownership through materialization.
+### Verify and switch over
+
+- [ ] Replay replacement scanner output and allocation decisions against
+  Lean. Run the [allocator regressions](../tests/test_jit_register_allocator.cpp),
+  materializer comparisons and end-to-end JIT tests with both pipelines.
+  Compare observable behavior even when the chosen locations differ.
+- [ ] Once these checks pass, switch the production driver to the replacement.
+- [ ] Delete the old scanner, allocator and publication paths, including
+  pre-splitting, fixed operand copy phases and assignment overrides.
+  Rerun the checks after cleanup and update the implementation ledger.
+
+## Verification throughout
+
+- [ ] For each Lean milestone, import the new modules into the library,
+  include theorem checks in [Audit.lean](../proofs/jit/CloverJIT/Audit.lean)
+  and run `lake build` and `lake build CloverJIT.Audit` from `proofs/jit`.
+  Check the axiom output and keep examples executable.
+- [ ] For C++ changes, format touched files, run focused tests and run
+  `ninja -C build-debug all check` before finalizing. Record the exact
+  revision, comparison seeds and results.
+- [ ] Document the proof boundary and remaining assumptions. Differential
+  tests establish evidence of correspondence. The Lean theorems cover the
+  executable Lean mechanisms.
+
+Separate follow-up work includes the MachineSSA scanner fidelity proof,
+per-backend instruction proofs, stack maps and any revised frame layout API.
+The integration must still satisfy the existing frame and recovery contracts.

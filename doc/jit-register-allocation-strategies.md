@@ -123,6 +123,11 @@ scratch registers and spill storage. The remaining input consists of
 [positions](#position-numbering), [occurrences](#live-ranges-from-scanning)
 and [connections](#connections) carried by the scan.
 
+**The allocation problem is self-contained.** Packing, assignment and
+transfer derivation use numerical positions and stable IDs. They can run
+without a compilation session or a live control-flow graph. Publication
+uses the original graph to [attach the schedule](#transfer-placement).
+
 The target derives the register class and copy width from
 [`AllocationType`](../src/jit/allocation_type.h). For example, `GPR32` and
 `GPR64` both use the GPR class but copy four and eight bytes respectively.
@@ -249,6 +254,12 @@ and applicable index. A block parameter uses its defining instruction's
 result anchor. The anchor remains stable through promotion, merging,
 splitting and publication.
 
+Construct instruction anchors directly from `InstructionId`. Replace
+`BlockEdge*` in edge argument anchors with
+[`BlockEdgeId`](../src/jit/block_edge_id.h). The edge ID and argument
+index identify the use even when both arms target the same block or
+several arguments carry the same value.
+
 `OccurrenceKind` explicitly describes the occurrence's role in value flow.
 The scanner supplies it. The allocator uses the kind and position to
 determine minimum coverage and reads the anchor only for identity. For
@@ -264,7 +275,7 @@ separate `bundle_affinities` list.
 
 ```lean
 inductive Connection where
-  | BlockEdge (edge : EdgeId) (argument parameter : OccurrenceAnchor)
+  | BlockEdge (edge : BlockEdgeId) (argument parameter : OccurrenceAnchor)
   | SameAsInput (input result : OccurrenceAnchor)
 ```
 
@@ -1637,8 +1648,9 @@ The materializer reads the [parallel transfer schedule](#parallel-transfer-sched
 at boundaries in the original graph.
 
 Both outputs use the same [frame layout](#spill-slot-frame-layout) to resolve
-slot IDs to physical locations. They own their tables and borrow graph
-identities. Once publication finishes, discard the bundles and assignment.
+slot IDs to physical locations. Both own their tables. Only the attached
+schedule borrows block and edge pointers. Once publication finishes,
+discard the bundles and assignment.
 
 ### Occurrence assignments
 
@@ -2069,10 +2081,10 @@ The [allocation driver](../src/jit/register_allocator.cpp) retains the
 original graph while the assigner works on numerical positions. Publication
 groups split transfers by position and repeats the scanner’s
 [numbering traversal](#position-numbering) on the unchanged graph.
-At each populated position, it attaches
-the transfers to the original instruction ID or block pointer. Edge
-transfers use the original edge identity supplied by each `BlockEdge`
-connection. The materializer queries the schedule by these graph
+At each populated position, it attaches the transfers to the original
+instruction ID or block pointer. For each edge in the traversal,
+publication looks up transfers by `edge->id()` and attaches them to
+that edge pointer. The materializer queries the schedule by these graph
 identities alone and needs no knowledge of numerical positions.
 
 A block parameter is a Late definition. The earliest legal split after it is
