@@ -65,6 +65,16 @@ private def pending (r : Fin 8) := single
 private def frame : FrameLayout target := fun _ _ => ⟨0⟩
 
 example : (pending 2).Valid machine := by decide
+example : (pending 2).assignedRuns frame =
+    [(⟨.definition param.anchor 1, 2⟩, .reg .gpr 0),
+     (⟨.incoming 2, 3⟩, .reg .gpr 1), (⟨.incoming 2, 3⟩, .reg .gpr 2),
+     (⟨.definition result.anchor 3, 4⟩, .reg .gpr 2)] := by decide
+
+-- Different start keys can still conflict in the middle of a run.
+example : ((shared 0).originKeys frame).Nodup := by decide
+example : ¬ ((((shared 0).assignedRuns frame).filter
+    fun x => decide (x.1.interval.contains 2)).map Prod.snd).Nodup := by decide
+
 example : (pending 2).originKeys frame =
     [(1, .reg .gpr 0), (2, .reg .gpr 1), (2, .reg .gpr 2), (3, .reg .gpr 2)] := by decide
 example : ¬ (pending 1).ConflictFree machine := by decide

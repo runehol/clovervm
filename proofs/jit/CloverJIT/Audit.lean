@@ -7,6 +7,7 @@ import CloverJIT.Allocation.SplitEntries
 import CloverJIT.Allocation.SplitOrigins
 import CloverJIT.Allocation.SplitAgreement
 import CloverJIT.Allocation.Definitions
+import CloverJIT.Allocation.DefinitionAgreement
 import CloverJIT.Allocation.FrameLayout
 import CloverJIT.Allocation.PublicationProofs
 import CloverJIT.Allocation.Completion
@@ -1045,3 +1046,35 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.definitionsApplied_exists_unique' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.definitionsApplied_exists_unique
+
+/-- info: 'CloverJIT.Allocation.Run.availableBefore_succ_iff' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Run.availableBefore_succ_iff
+
+/-- info: 'CloverJIT.Allocation.Assignment.mem_assignedRuns' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.mem_assignedRuns
+
+/-- info: 'CloverJIT.Allocation.Assignment.assignedRun_nonempty' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.assignedRun_nonempty
+
+/-- info: 'CloverJIT.Allocation.Assignment.assignedRuns_disjoint' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.assignedRuns_disjoint
+
+/-- info: 'CloverJIT.Allocation.Assignment.occupiedStorage_nodup' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.occupiedStorage_nodup
+
+/-- info: 'CloverJIT.Allocation.Assignment.occupyingRun_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.occupyingRun_eq
+
+/-- info: 'CloverJIT.Allocation.Assignment.occupying_definition' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.occupying_definition
+
+/-- info: 'CloverJIT.Allocation.Assignment.definitions_preserve_agreement' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.definitions_preserve_agreement

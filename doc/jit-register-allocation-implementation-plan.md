@@ -215,9 +215,9 @@ check the resulting occurrence order and ownership.
   sequences. Reuse `TargetLaws.scratchSafe` for scratch exclusion.
 - [x] Prove [every physical interval covers its origin](../proofs/jit/CloverJIT/Allocation/ValidityProofs.lean),
   including an empty slice carrying a value between transfer points.
-- [x] Prove [origin uniqueness](../proofs/jit/CloverJIT/Allocation/OriginKeys.lean)
-  directly from occupant coverage. Each pair of interval start and projected
-  storage occurs at most once, including in partial assignments.
+- [x] Prove that [assigned runs](../proofs/jit/CloverJIT/Allocation/OriginKeys.lean)
+  sharing storage have disjoint intervals. Derive uniqueness of origin keys
+  and of the occupying run at any position, including in partial assignments.
 - [x] Prove [split destination uniqueness](../proofs/jit/CloverJIT/Allocation/SplitDestinations.lean).
   The split scan selects a sublist of origin keys. Grouping by position
   preserves destination uniqueness within each parallel set.
@@ -247,8 +247,11 @@ check the resulting occurrence order and ownership.
 - [x] [Specify definition effects at a numerical position](../proofs/jit/CloverJIT/Allocation/Definitions.lean).
   Given unique origin keys, exactly one state writes all supplied definition
   values and preserves every other storage location after transfers.
-- [ ] Carry agreement across uses and definitions. Instantiate it for
-  values and types and account for repeated loop executions.
+- [x] [Carry agreement across definitions](../proofs/jit/CloverJIT/Allocation/DefinitionAgreement.lean).
+  A definition writes only its own run. Occupancy at `P` is availability
+  before `P + 1`.
+- [ ] Prove that uses read their supplying definitions. Instantiate agreement
+  for values and types and account for repeated loop executions.
 - [ ] Establish the entry invariant independently for each edge. Validate
   complete sequences with `TraceReads.append_iff`, including reads later
   eliminated by composing exit and edge transfers.

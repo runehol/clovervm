@@ -1,4 +1,4 @@
-import CloverJIT.Allocation.EdgeDestinations
+import CloverJIT.Allocation.OriginKeys
 
 namespace CloverJIT.Allocation.Assignment
 

@@ -7,51 +7,6 @@ variable {T : Target} {bs : Array (Bundle T)} {a : AllocationTarget T}
 
 namespace Assignment
 
-/-- Retain the origin of each interval while identifying the definition
-    reached by an edge. The order and multiplicity are those of originKeys. -/
-def assignedOrigins (s : Assignment bs) (frame : FrameLayout T) :
-    List (Origin × T.ProgramStorage) :=
-  (List.finRange bs.size).flatMap fun i =>
-    (Slice.withOutgoing (s.slices i)).flatMap fun (sl, out) =>
-      match sl.location with
-      | none => []
-      | some loc => (sl.runs bs[i].occurrences out).map fun r =>
-          (r.origin, (loc.project frame).storage)
-
-theorem assignedOrigins_keys (s : Assignment bs) (frame : FrameLayout T) :
-    ((s.assignedOrigins frame).map fun x => (x.1.start, x.2)) = s.originKeys frame := by
-  rw [assignedOrigins, List.map_flatMap, originKeys, occupants, List.flatMap_assoc]
-  apply congrArg List.flatten
-  apply List.map_congr_left
-  intro i _
-  induction Slice.withOutgoing (s.slices i) with
-  | nil => rfl
-  | cons entry xs ih =>
-    obtain ⟨sl, out⟩ := entry
-    rw [List.flatMap_cons, List.map_append, ih]
-    cases e : sl.location <;>
-      simp [e, Occupant.originKeys, Slice.coverage, Run.interval, List.map_map, Function.comp_def]
-
-private theorem same_key {A B : Type} {xs : List A} {key : A → B} {x y : A}
-    (unique : (xs.map key).Nodup) (hx : x ∈ xs) (hy : y ∈ xs) (eq : key x = key y) :
-    x = y := by
-  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
-  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hy
-  have ne := List.pairwise_iff_getElem.mp (List.pairwise_map.mp unique)
-  rcases Nat.lt_trichotomy i j with lt | rfl | gt
-  · exact (ne i j hi hj lt eq).elim
-  · rfl
-  · exact (ne j i hj hi gt eq.symm).elim
-
-/-- The definition anchor is determined by the start and projected storage. -/
-theorem definitionAnchor_eq (unique : (s.originKeys frame).Nodup)
-    {x y : OccurrenceAnchor} {p : Position} {loc : T.ProgramStorage}
-    (hx : (.definition x p, loc) ∈ s.assignedOrigins frame)
-    (hy : (.definition y p, loc) ∈ s.assignedOrigins frame) : x = y := by
-  rw [← assignedOrigins_keys] at unique
-  have eq := same_key unique hx hy rfl
-  exact (Origin.definition.inj (Prod.mk.inj eq).1).1
-
 /-- A result endpoint in the scan is a definition. Its published location
     identifies the run beginning at the scanned position. -/
 theorem result_origin (packed : PackingCorrect a scan bs)
@@ -73,7 +28,7 @@ theorem result_origin (packed : PackingCorrect a scan bs)
   obtain ⟨loc, assigned⟩ := Option.isSome_iff_exists.mp (complete_iff.mp done i sl hx)
   have hit := lookup_occurrence done part packed hx hu assigned frame
   rw [anchor] at hit
-  refine ⟨_, hit, List.mem_flatMap.mpr ⟨i, List.mem_finRange _, ?_⟩⟩
+  refine ⟨_, hit, ?_⟩
   rw [← SliceEntry.fst_entries (s.slices i)] at hx
   obtain ⟨⟨x, out⟩, pair, eq⟩ := List.mem_map.mp hx
   change x = sl at eq
@@ -84,9 +39,7 @@ theorem result_origin (packed : PackingCorrect a scan bs)
     exact List.mem_append_right _ (List.mem_filterMap.mpr
       ⟨u, hu, by simp [Occurrence.definitionOrigin, defn, anchor]⟩)
   obtain ⟨run, hr, eq⟩ := List.mem_map.mp origin
-  refine List.mem_flatMap.mpr ⟨(sl, out), pair, ?_⟩
-  simp only [assigned]
-  exact List.mem_map.mpr ⟨run, hr, by rw [eq]⟩
+  exact List.mem_map.mpr ⟨_, mem_assignedRuns pair assigned hr, Prod.ext eq rfl⟩
 
 end Assignment
 

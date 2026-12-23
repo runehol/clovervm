@@ -34,24 +34,18 @@ theorem group_destinations [DecidableEq K] {moves : List (K × Transfer T)}
 
 /-- Each input contributes at most one selected key. Keeping the per-entry
     lists separate here prevents two inputs from claiming the same witness. -/
-private theorem select_sublist {A B C : Type} {xs : List A}
-    {select : A → Option C} {owner : A → Option B} {keys : B → List C}
-    (witness : ∀ x ∈ xs, ∀ k, select x = some k → ∃ y, owner x = some y ∧ k ∈ keys y) :
-    (xs.filterMap select).Sublist ((xs.filterMap owner).flatMap keys) := by
+private theorem select_sublist {A C : Type} {xs : List A}
+    {select : A → Option C} {keys : A → List C}
+    (witness : ∀ x ∈ xs, ∀ k, select x = some k → k ∈ keys x) :
+    (xs.filterMap select).Sublist (xs.flatMap keys) := by
   induction xs with
   | nil => exact .slnil
   | cons x xs ih =>
     obtain ⟨head, tail⟩ := List.forall_mem_cons.mp witness
     have rest := ih tail
     cases eq : select x with
-    | none =>
-      cases loc : owner x with
-      | none => simpa [eq, loc] using rest
-      | some y =>
-        simpa [eq, loc] using (List.nil_sublist (keys y)).append rest
-    | some k =>
-      obtain ⟨y, loc, mem⟩ := head k eq
-      simpa [eq, loc] using (List.singleton_sublist.mpr mem).append rest
+    | none => simpa [eq] using (List.nil_sublist (keys x)).append rest
+    | some k => simpa [eq] using (List.singleton_sublist.mpr (head k eq)).append rest
 
 private theorem flatMap_sublist {A B : Type} {xs : List A} {f g : A → List B}
     (each : ∀ x ∈ xs, (f x).Sublist (g x)) :
@@ -72,7 +66,7 @@ theorem Assignment.splitKeys_sublist (part : s.Partitioned)
     (wf : ∀ b ∈ bs, WellFormedBundle a b) (done : s.Complete) (frame : FrameLayout T) :
     (((List.finRange bs.size).flatMap fun i =>
       splitMoves frame (s.slices i)).map destinationKey).Sublist (s.originKeys frame) := by
-  rw [List.map_flatMap, originKeys, occupants, List.flatMap_assoc]
+  rw [List.map_flatMap, originKeys, assignedRuns, List.map_flatMap]
   apply Publication.flatMap_sublist
   intro i _
   have valid := part i
@@ -82,7 +76,7 @@ theorem Assignment.splitKeys_sublist (part : s.Partitioned)
     lhs
     arg 2
     rw [← SliceEntry.fst_entries (s.slices i)]
-  rw [List.filterMap_map]
+  rw [List.filterMap_map, List.map_flatMap]
   apply Publication.select_sublist
   rintro ⟨x, out⟩ mem key eq
   have hx : x ∈ s.slices i :=
@@ -97,12 +91,12 @@ theorem Assignment.splitKeys_sublist (part : s.Partitioned)
     split at eq
     · contradiction
     · cases eq
-      refine ⟨⟨_, r, x.coverage bs[i].occurrences out⟩, by simp [assigned], ?_⟩
+      simp only [assigned, List.map_map, Function.comp_def]
       have incoming : Origin.incoming p ∈ (x.runs bs[i].occurrences out).map Run.origin := by
         rw [valid.origins mem]
         simp [inc]
       obtain ⟨run, hr, origin⟩ := List.mem_map.mp incoming
-      exact List.mem_map.mpr ⟨run.interval, List.mem_map_of_mem hr,
+      exact List.mem_map.mpr ⟨run, hr,
         Prod.ext (congrArg Origin.start origin) rfl⟩
 
 theorem Assignment.split_destinations (target : TargetLaws a scratch)

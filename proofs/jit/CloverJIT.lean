@@ -88,6 +88,7 @@ import CloverJIT.Allocation.SplitEntries
 import CloverJIT.Allocation.SplitOrigins
 import CloverJIT.Allocation.SplitAgreement
 import CloverJIT.Allocation.Definitions
+import CloverJIT.Allocation.DefinitionAgreement
 import CloverJIT.Allocation.FrameLayoutExamples
 import CloverJIT.Allocation.ReferenceStrategyExamples
 import CloverJIT.Audit
