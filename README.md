@@ -82,8 +82,10 @@ enable JIT tiering. It is disabled by default.
 
 ## Benchmarking
 
-These workloads run the same Python code on CloverVM and CPython. The table
-shows median time per run across three measurements on an Apple M4.
+These workloads run the same Python code on CloverVM and CPython. Timings are
+medians of three measurements on an Apple M4, except for Fibonacci and
+Pystone, which use the single full-suite run. The suite reports CPython
+ratios for those two without separate CPython times.
 CloverVM ran in Release. Both CloverVM and CPython 3.15.2 ran with JIT off.
 Ratios above 1.00× favor CloverVM.
 
@@ -97,13 +99,8 @@ Ratios above 1.00× favor CloverVM.
 | Spectral norm | N=130 | 63.30 ms | 53.39 ms | 0.84× |
 | Fannkuch (pyperformance) | N=9 | 86.86 ms | 183.79 ms | 2.12× |
 | Fannkuch-redux | N=9 | 144.38 ms | 292.07 ms | 2.03× |
-
-Two classics from the full-suite run:
-
-| Benchmark | CloverVM throughput | Speed relative to CPython 3.15.2 |
-| --- | ---: | ---: |
-| Recursive Fibonacci (N=25) | 131M calls/s | 2.28× |
-| Pystone (10,000 iterations) | 2.36M iterations/s | 2.19× |
+| Recursive Fibonacci | N=25 | 1.87 ms | — | 2.28× |
+| Pystone | 10,000 iterations | 4.25 ms | — | 2.19× |
 
 The [December 23, 2026 snapshot](benchmark/results/2026-12-23.txt) includes
 individual measurements and the full suite, including the microbenchmarks.
