@@ -16,6 +16,15 @@
 
 namespace cl
 {
+    Slice::Slice(Shape *initial_shape, Value first, Value last, Value stride)
+        : InlineSlotObject(initial_shape, native_layout,
+                           inline_slots_by_derived_constructor),
+          start(first), stop(last), step(stride)
+    {
+        assert(initial_shape->get_next_slot_index() ==
+               static_cast<int32_t>(kInlineSlotCount));
+    }
+
     static constexpr DescriptorFlags slice_slot_flags()
     {
         return descriptor_flag(DescriptorFlag::StableSlot) |
