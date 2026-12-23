@@ -234,10 +234,10 @@ check the resulting occurrence order and ownership.
   and define agreement on either side of a transfer. Prove that the final
   source run and every initial receiving run share the same supplier,
   including when a slice contains no occurrences.
-- [x] [Project occupied storage and published moves from one list](../proofs/jit/CloverJIT/Allocation/SplitEntries.lean).
-  At each position, each occupied slice contributes its projected storage
-  and an optional transfer. Unique storage protects both continuing runs
-  and omitted identity receipts from every published split write.
+- [x] [Recover bundle ownership from origin keys](../proofs/jit/CloverJIT/Allocation/OriginKeys.lean).
+  The same row uniqueness argument works for occurrence anchors and pairs
+  of start position and storage. All receipts in that bundle at that
+  position share a source, so no split move can overwrite an omitted identity.
 - [x] [Characterize storage origins for published split sequences](../proofs/jit/CloverJIT/Allocation/SplitOrigins.lean).
   A continuing run keeps its storage. Every receipt reads the incoming
   storage of its unique source, including when publication omits an identity.

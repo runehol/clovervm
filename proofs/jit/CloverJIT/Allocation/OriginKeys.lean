@@ -1,4 +1,5 @@
 import CloverJIT.Allocation.FrameLayout
+import CloverJIT.Allocation.Ownership
 
 namespace CloverJIT.Allocation
 
@@ -36,6 +37,28 @@ theorem mem_assignedRuns {i : Fin bs.size} {x : Slice T bs[i].allocationType}
   refine List.mem_flatMap.mpr ⟨i, List.mem_finRange _, List.mem_flatMap.mpr ⟨(x, out), hx, ?_⟩⟩
   simp only [loc]
   exact List.mem_map_of_mem hr
+
+/-- Inspect the outer flatMap before forgetting the bundle index. Equal
+    origin keys force equal owners even for structurally identical runs. -/
+theorem originKey_owner (unique : (s.originKeys frame).Nodup)
+    {i j : Fin bs.size} {x : Slice T bs[i].allocationType} {y : Slice T bs[j].allocationType}
+    {out other : Option Position} {l : Location T bs[i].allocationType}
+    {m : Location T bs[j].allocationType} {r t : Run}
+    (hx : (x, out) ∈ Slice.withOutgoing (s.slices i)) (lx : x.location = some l)
+    (hr : r ∈ x.runs bs[i].occurrences out)
+    (hy : (y, other) ∈ Slice.withOutgoing (s.slices j)) (ly : y.location = some m)
+    (ht : t ∈ y.runs bs[j].occurrences other)
+    (start : r.origin.start = t.origin.start)
+    (storage : (l.project frame).storage = (m.project frame).storage) : i = j := by
+  rw [originKeys, assignedRuns, List.map_flatMap] at unique
+  apply same_bundle_index (key := (r.origin.start, (l.project frame).storage)) unique
+  · refine List.mem_map.mpr ⟨(r, _), List.mem_flatMap.mpr ⟨_, hx, ?_⟩, rfl⟩
+    simp only [lx]
+    exact List.mem_map_of_mem hr
+  · rw [start, storage]
+    refine List.mem_map.mpr ⟨(t, _), List.mem_flatMap.mpr ⟨_, hy, ?_⟩, rfl⟩
+    simp only [ly]
+    exact List.mem_map_of_mem ht
 
 theorem assignedRun_nonempty (part : s.Partitioned) {row : Run × T.ProgramStorage}
     (mem : row ∈ s.assignedRuns frame) : row.1.origin.start < row.1.stop := by

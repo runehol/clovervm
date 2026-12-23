@@ -25,9 +25,6 @@ private def copies {K : Type} (groups : List (K × List (Transfer target))) :=
 
 private def x (i : Fin 8) := (reg i |>.project layout).storage
 
-private def entries {bs : Array (Bundle target)} (s : Assignment bs) (p : Position) :=
-  (s.splitEntries layout p).map fun (d, m) => (d, m.map (fun t : Transfer target => t.src.storage))
-
 private def splitEffect (pub : Publication target) (unique : pub.UniqueDestinations)
     (p : Position) := scheduledEffect (pub.splitSequence unique p)
 
@@ -59,7 +56,6 @@ private def keepPub := keep.publish layout (scan := fanScan) (a := machine)
   (by decide) (pack_correct machine fanScan (by decide) []) (by decide) (by decide)
 
 #guard keep.originKeys layout == [(1, x 1), (2, x 1), (2, x 2)]
-#guard entries keep 2 == [(x 1, none), (x 2, some (x 1))]
 #guard copies keepPub.splits == [(2, [(x 2, x 1)])]
 
 private theorem keepUnique : keepPub.UniqueDestinations := by constructor <;> decide
@@ -70,7 +66,6 @@ example : splitEffect keepPub keepUnique 2 (x 1) = .program (x 1) ∧
 private def retained := single [param, input, repeated]
   [part 0 2 none (reg 1), part 2 3 (some 2) (reg 2)]
 example : retained.Valid machine := by decide
-#guard entries retained 2 == [(x 1, none), (x 2, some (x 1))]
 
 private theorem retainedLayout : FrameLayoutLaws machine retained layout := by
   have regs : retained.occupants =
@@ -123,9 +118,6 @@ private def gapPub := gap.publish layout (scan := gapScan) (a := machine)
 
 #guard copies gapPub.splits ==
   [(2, [(.stack (-8) 8, x 1)]), (6, [(x 1, .stack (-8) 8)])]
-#guard entries gap 2 == [(.stack (-8) 8, some (x 1))]
-#guard entries gap 4 == [(.stack (-8) 8, none)]
-#guard entries gap 6 == [(x 1, some (.stack (-8) 8))]
 #guard gapPub.occurrences.length == 2 && gapPub.edges.isEmpty
 
 private theorem gapUnique : gapPub.UniqueDestinations := by constructor <;> decide
@@ -206,18 +198,29 @@ private def twoScan : LiveRangeScan target :=
   ⟨[range [param, input], range [second, repeated], range [result]],
     [.sameAsInput input.anchor result.anchor]⟩
 
-private def two : Assignment (pack twoScan []) where
+private def twoWith (left right : Fin 8) : Assignment (pack twoScan []) where
   slices i := by
     match i with
-    | ⟨0, _⟩ => exact [part 0 1 none (reg 0), part 1 2 (some 2) (reg 1)]
-    | ⟨1, _⟩ => exact [part 0 1 none (reg 1), part 1 2 (some 2) (reg 0)]
+    | ⟨0, _⟩ => exact [part 0 1 none (reg 0), part 1 2 (some 2) (reg left)]
+    | ⟨1, _⟩ => exact [part 0 1 none (reg 1), part 1 2 (some 2) (reg right)]
     | ⟨2, _⟩ => exact [part 0 1 none (reg 2)]
     | ⟨n+3, h⟩ => exact False.elim (by change n + 3 < 3 at h; omega)
 
+-- The two incoming runs have identical endpoints in different bundles.
+-- Only the second receipt needs a move. The first keeps x0.
+private def mixed := twoWith 0 3
+example : mixed.Valid machine := by decide
+private def mixedPub := mixed.publish layout (scan := twoScan) (a := machine)
+  (by decide) (pack_correct machine twoScan (by decide) []) (by decide) (by decide)
+private theorem mixedUnique : mixedPub.UniqueDestinations := by constructor <;> decide
+#guard copies mixedPub.splits == [(2, [(x 3, x 1)])]
+example : splitEffect mixedPub mixedUnique 2 (x 0) = .program (x 0) ∧
+    splitEffect mixedPub mixedUnique 2 (x 3) = .program (x 1) := by decide
+
+private def two := twoWith 1 0
 example : two.Valid machine := by decide
 private def twoPub := two.publish layout (scan := twoScan) (a := machine)
   (by decide) (pack_correct machine twoScan (by decide) []) (by decide) (by decide)
-#guard entries two 2 == [(x 1, some (x 0)), (x 0, some (x 1))]
 #guard copies twoPub.splits == [(2, [(x 1, x 0), (x 0, x 1)])] && twoPub.edges.isEmpty
 
 private theorem twoUnique : twoPub.UniqueDestinations := by constructor <;> decide

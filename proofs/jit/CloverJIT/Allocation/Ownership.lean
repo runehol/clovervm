@@ -109,12 +109,11 @@ theorem Partitioned.mem_anchors_iff (h : s.Partitioned) (packed : PackingCorrect
     exact ⟨id.bundle, List.mem_finRange _, List.mem_flatMap.mpr
       ⟨x, List.mem_of_getElem? hx, ha⟩⟩
 
-/-- In a concatenation with no duplicate anchors, two rows containing
-    the same anchor must have the same index. Apply at both levels. -/
-private theorem same_index {α : Type} {xs : List α} {f : α → List OccurrenceAnchor}
+/-- In a concatenation with no duplicates, a shared key determines the row index. -/
+private theorem same_index {α β : Type} {xs : List α} {f : α → List β} {key : β}
     (unique : (xs.flatMap f).Nodup) {i j : Nat} {x y : α}
     (hi : xs[i]? = some x) (hj : xs[j]? = some y)
-    (hx : anchor ∈ f x) (hy : anchor ∈ f y) : i = j := by
+    (hx : key ∈ f x) (hy : key ∈ f y) : i = j := by
   obtain ⟨li, rfl⟩ := List.getElem?_eq_some_iff.mp hi
   obtain ⟨lj, rfl⟩ := List.getElem?_eq_some_iff.mp hj
   have disjoint := List.pairwise_iff_getElem.mp (List.pairwise_flatMap.mp unique).2
@@ -123,21 +122,27 @@ private theorem same_index {α : Type} {xs : List α} {f : α → List Occurrenc
   · exact eq
   · exact False.elim (disjoint j i lj li gt _ hy _ hx rfl)
 
+/-- The outer row in both occurrence and origin ownership is a bundle. -/
+theorem same_bundle_index {β : Type} {n : Nat} {f : Fin n → List β} {key : β}
+    (unique : ((List.finRange n).flatMap f).Nodup) {i j : Fin n}
+    (left : key ∈ f i) (right : key ∈ f j) : i = j := by
+  have atIndex (i : Fin n) : (List.finRange n)[i.val]? = some i := by
+    rw [List.getElem?_eq_getElem (by simp), List.getElem_finRange]
+    rfl
+  exact Fin.ext (same_index unique (atIndex i) (atIndex j) left right)
+
 theorem Partitioned.owner_eq (h : s.Partitioned) (packed : PackingCorrect a scan bs)
     {other : SliceId bs.size} (left : s.Owns sl anchor) (right : s.Owns other anchor) :
     sl = other := by
   have unique := packed.unique
   rw [← h.entries_eq, anchors_eq] at unique
-  have atIndex (i : Fin bs.size) : (List.finRange bs.size)[i.val]? = some i := by
-    rw [List.getElem?_eq_getElem (by simp), List.getElem_finRange]
-    rfl
   rcases sl with ⟨i, m⟩
   rcases other with ⟨j, n⟩
   obtain ⟨x, hx, ax⟩ := left
   obtain ⟨y, hy, ay⟩ := right
-  have row : i = j := Fin.ext (same_index unique (atIndex i) (atIndex j)
+  have row : i = j := same_bundle_index unique (i := i) (j := j)
     (List.mem_flatMap.mpr ⟨x, List.mem_of_getElem? hx, ax⟩)
-    (List.mem_flatMap.mpr ⟨y, List.mem_of_getElem? hy, ay⟩))
+    (List.mem_flatMap.mpr ⟨y, List.mem_of_getElem? hy, ay⟩)
   subst j
   have inner : (s.rowAnchors i).Nodup :=
     (List.pairwise_flatMap.mp unique).1 i (List.mem_finRange i)

@@ -1,4 +1,5 @@
-import CloverJIT.Allocation.SplitEntries
+import CloverJIT.Allocation.PublishedSequences
+import CloverJIT.Allocation.RunSuppliers
 import CloverJIT.CompositionProofs
 
 namespace CloverJIT.Allocation
@@ -46,27 +47,52 @@ variable (target : TargetLaws a scratch) (laws : FrameLayoutLaws a s frame)
   (wf : WellFormed a scan) (packed : PackingCorrect a scan bs)
   (part : s.Partitioned) (free : s.ConflictFree a) (done : s.Complete)
 
-/-- Both projections of the proof list refer to the same physical storage.
-    An absent move keeps the incoming storage as its own origin. -/
-theorem splitEntry_origin {d : T.ProgramStorage} {move : Option (Transfer T)}
-    (mem : (d, move) ∈ s.splitEntries frame p) :
-    let pub := s.publish frame wf packed part done
-    let h := publish_unique target laws wf packed part free done
-    scheduledEffect (pub.splitSequence h p) d =
-      .program ((move.map (·.src.storage)).getD d) := by
-  intro pub h
-  have shape := Publication.splitSequence_exact h p
-  cases move with
-  | none =>
-    exact Publication.effect_of_unwritten shape fun _ written =>
-      split_no_write wf packed part done free target laws mem written
-  | some m =>
-    have written : m ∈ (pub.splits.lookup p).getD [] := by
-      unfold pub
-      rw [← splitEntries_moves wf packed part done]
-      exact List.mem_filterMap.mpr ⟨_, mem, rfl⟩
-    rw [← splitEntries_destination mem]
-    exact Publication.effect_of_written shape written
+/-- Look up a published move directly in the final partition. -/
+theorem mem_split_iff {m : Transfer T} :
+    m ∈ ((s.publish frame wf packed part done).splits.lookup p).getD [] ↔
+      ∃ i x out,
+        (x, out) ∈ Slice.withOutgoing (s.slices i) ∧
+        Publication.receive frame (Publication.sourceFor (s.slices i) x) x = some (p, m) := by
+  rw [publish_splits, Publication.group_lookup_getD]
+  constructor
+  · intro mem
+    obtain ⟨⟨q, t⟩, row, eq⟩ := List.mem_filterMap.mp mem
+    simp at eq
+    obtain ⟨rfl, rfl⟩ := eq
+    obtain ⟨i, _, hit⟩ := List.mem_flatMap.mp row
+    obtain ⟨x, hx, copy⟩ := List.mem_filterMap.mp hit
+    rw [← SliceEntry.fst_entries (s.slices i)] at hx
+    obtain ⟨⟨y, out⟩, pair, rfl⟩ := List.mem_map.mp hx
+    exact ⟨i, y, out, pair, copy⟩
+  · rintro ⟨i, x, out, hx, copy⟩
+    refine List.mem_filterMap.mpr ⟨(p, m), List.mem_flatMap.mpr ⟨i, List.mem_finRange _,
+      List.mem_filterMap.mpr ⟨x, ((part i).member_endpoints hx).1, copy⟩⟩, by simp⟩
+
+/-- Every actual write starts a receiving run and changes storage. The
+    projected source is determined by the bundle and the position. -/
+private theorem split_writer {m : Transfer T}
+    (written : m ∈ ((s.publish frame wf packed part done).splits.lookup p).getD []) :
+    ∃ i x out l r src fromLoc,
+      (x, out) ∈ Slice.withOutgoing (s.slices i) ∧ x.location = some l ∧
+      r ∈ x.runs bs[i].occurrences out ∧ r.origin = .incoming p ∧
+      (l.project frame).storage = m.dst.storage ∧
+      Slice.sources (s.slices i) p = [src] ∧ src.location = some fromLoc ∧
+      (fromLoc.project frame).storage ≠ m.dst.storage := by
+  obtain ⟨i, x, out, hx, hit⟩ := (mem_split_iff wf packed part done).mp written
+  cases inc : x.incoming with
+  | none => simp [Publication.receive, inc] at hit
+  | some q =>
+    obtain ⟨src, left, right, source, _, assigned, loc, copy⟩ :=
+      Publication.split_binding (part i) (packed.valid _ (Array.getElem_mem i.isLt))
+        (complete_iff.mp done i) ((part i).member_endpoints hx).1 inc frame
+    rw [copy, Publication.move] at hit
+    split at hit
+    · contradiction
+    · rename_i ne
+      cases hit
+      obtain ⟨r, head, org⟩ := (part i).first_incoming hx inc
+      exact ⟨i, x, out, right, r, src, left, hx, loc, List.mem_of_mem_head? head,
+        org, rfl, source, assigned, ne⟩
 
 variable {i : Fin bs.size} {x : Slice T bs[i].allocationType} {out : Option Position}
   {l : Location T bs[i].allocationType} {r : Run}
@@ -79,15 +105,20 @@ theorem continuing_origin (hx : (x, out) ∈ Slice.withOutgoing (s.slices i))
     let h := publish_unique target laws wf packed part free done
     scheduledEffect (pub.splitSequence h p) (l.project frame).storage =
       .program (l.project frame).storage := by
-  have after : r.availableAfter p := ⟨Nat.le_of_lt start, stop, Or.inl start⟩
-  have entry := splitEntries_run (frame := frame) part
-    (packed.valid _ (Array.getElem_mem i.isLt)) hx loc hr after
-  have ne : r.origin ≠ .incoming p := by
-    intro eq
-    rw [eq, Origin.start] at start
-    exact Nat.lt_irrefl _ start
-  rw [ite_eq_right ne] at entry
-  exact splitEntry_origin target laws wf packed part free done entry
+  intro pub h
+  apply Publication.effect_of_unwritten (Publication.splitSequence_exact h p)
+  intro m written eq
+  obtain ⟨j, y, other, toLoc, t, _, _, hy, ly, ht, org, dst, _⟩ :=
+    split_writer wf packed part done written
+  have writer := mem_assignedRuns (frame := frame) hy ly ht
+  rw [dst, eq] at writer
+  have pos := (part j).run_nonempty hy t ht
+  rw [org, Origin.start] at pos
+  have same := occupyingRun_eq part free packed.valid target laws (p := p)
+    (mem_assignedRuns hx loc hr) writer ⟨Nat.le_of_lt start, stop⟩
+    ⟨by simp [Run.interval, org, Origin.start], pos⟩
+  rw [same, org, Origin.start] at start
+  exact Nat.lt_irrefl _ start
 
 /-- The unique source identified by split_suppliers also gives the physical
     origin of every receipt, including an identity omitted by publication. -/
@@ -100,22 +131,26 @@ theorem receiving_origin (hx : (x, out) ∈ Slice.withOutgoing (s.slices i))
     let h := publish_unique target laws wf packed part free done
     scheduledEffect (pub.splitSequence h p) (l.project frame).storage =
       .program (fromLoc.project frame).storage := by
-  have pos := (part i).run_nonempty hx r hr
-  rw [inc, Origin.start] at pos
-  have after : r.availableAfter p := ⟨by rw [inc]; exact Nat.le_refl _, pos, Or.inr inc⟩
-  have entry := splitEntries_run (frame := frame) part
-    (packed.valid _ (Array.getElem_mem i.isLt)) hx loc hr after
-  rw [ite_eq_left inc] at entry
+  intro pub h
   have incoming := (part i).incoming_origin hx hr inc
-  have copy : Publication.receive frame (Publication.sourceFor (s.slices i) x) x =
-      Publication.move p (fromLoc.project frame) (l.project frame) := by
-    simp [Publication.receive, Publication.sourceFor, incoming, source, assigned, loc]
-  rw [copy, Publication.move] at entry
-  split at entry
-  · rename_i eq
-    rw [eq]
-    exact splitEntry_origin target laws wf packed part free done entry
-  · exact splitEntry_origin target laws wf packed part free done entry
+  by_cases identity : (fromLoc.project frame).storage = (l.project frame).storage
+  · rw [identity]
+    apply Publication.effect_of_unwritten (Publication.splitSequence_exact h p)
+    intro m written eq
+    obtain ⟨j, y, other, toLoc, t, src', fromLoc', hy, ly, ht, org, dst, source', assigned', ne⟩ :=
+      split_writer wf packed part done written
+    have owner := originKey_owner (originKeys_nodup part free packed.valid target laws)
+      hx loc hr hy ly ht (by rw [inc, org]) (dst.trans eq).symm
+    subst j
+    cases List.singleton_inj.mp (source.symm.trans source')
+    cases Option.some.inj (assigned.symm.trans assigned')
+    exact ne (identity.trans eq.symm)
+  · have written : (⟨_, l.project frame, fromLoc.project frame⟩ : Transfer T) ∈
+        (pub.splits.lookup p).getD [] := by
+      apply (mem_split_iff wf packed part done).mpr
+      exact ⟨i, x, out, hx, by simp [Publication.receive, Publication.sourceFor, incoming,
+        source, assigned, loc, Publication.move, identity]⟩
+    exact Publication.effect_of_written (Publication.splitSequence_exact h p) written
 
 end Assignment
 end CloverJIT.Allocation
