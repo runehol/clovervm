@@ -157,8 +157,12 @@ check the resulting occurrence order and ownership.
   positions. Prove `PermittedStep.decreases` for any valid assignment.
   `Split` spends one unit of budget. `Place` decreases the priority-ordered
   pending bits at fixed budget, even when it evicts several slices.
-- [ ] Define the allocation loop by well-founded recursion. Prove termination
-  on well-formed inputs for every permitted strategy, including failure.
+- [x] **5d. [Allocation loop](../proofs/jit/CloverJIT/Allocation/Loop.lean).**
+  Run any permitted strategy by well-founded recursion. Prove that the final
+  assignment is valid, the outcome is complete or identifies a blocked
+  unassigned slice, and replay reproduces the assignment in either case.
+  [Exercise the reference strategy](../proofs/jit/CloverJIT/Allocation/ReferenceStrategyExamples.lean)
+  through completion and justified failure.
 - [ ] Prove [progress](jit-register-allocation-strategies.md#progress-for-any-unassigned-slice)
   from packing correctness, validity and feasibility. Charge each
   non-evictable blocker to a distinct original occurrence and apply the

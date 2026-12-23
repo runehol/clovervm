@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.Loop
 import CloverJIT.Allocation.Termination
 import CloverJIT.Allocation.ReferenceStrategyProofs
 import CloverJIT.Allocation.StrategyProofs
@@ -719,3 +720,11 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.PermittedStep.decreases' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.PermittedStep.decreases
+
+/-- info: 'CloverJIT.Allocation.Strategy.run' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Strategy.run
+
+/-- info: 'CloverJIT.Allocation.Strategy.run_correct' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Strategy.run_correct
