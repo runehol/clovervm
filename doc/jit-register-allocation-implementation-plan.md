@@ -192,9 +192,11 @@ check the resulting occurrence order and ownership.
 
 ## 6. Publication and materialization
 
-- [ ] Derive the unique source for each split point from the final partition.
+- [x] Derive the unique source for each split point from the final partition.
   Prove the supplying definition is preserved through empty slices and
-  repeated cuts. Avoid replaying split history.
+  repeated cuts. [ValueFlow.lean](../proofs/jit/CloverJIT/Allocation/ValueFlow.lean)
+  uses the definition anchor for identity and its position for the timing
+  bound. The proof needs no split history.
 - [ ] Build [occurrence assignments](jit-register-allocation-strategies.md#occurrence-assignments)
   and derive one parallel set per point. Include every supplied edge pair,
   even after a rejected merge. Remove identities after projecting locations.

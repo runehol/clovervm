@@ -1597,14 +1597,17 @@ source for the entire run.
 
 ### The definition supplying a use
 
-For a bundle `b` and an occurrence boundary `k`, define `origin(b, k)` as
-the index of the last definition strictly before `k`, or `none` if there is
-no such definition. This is a proof function on the immutable occurrence
-list. It needs no stored live range identities.
+For a bundle `b` and an occurrence boundary `k`, let `origin(b, k)` be
+the anchor and position of the last definition strictly before `k`, or
+`none` if there is no such definition. The anchor identifies the value.
+The position bounds when it becomes available. In
+[Lean](../proofs/jit/CloverJIT/Allocation/ValueFlow.lean),
+`supplyingDefinition` folds over the first `k` occurrences of the immutable
+bundle. No definition index or live range identity is stored.
 
 Packing preserves each definition and its uses as a group. Thus a use at
-index `k` has a defined origin, and advancing past that use leaves the
-origin unchanged. Advancing past a definition at `k` sets the origin to `k`.
+index `k` has a defined origin. Advancing past a use leaves the origin
+unchanged. Advancing past a definition records its anchor and position.
 
 ### Bounding a split point by its definition and use
 

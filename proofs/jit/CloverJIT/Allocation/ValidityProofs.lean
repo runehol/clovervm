@@ -5,6 +5,13 @@ namespace CloverJIT.Allocation
 
 variable {T : Target} {a : AllocationTarget T} {b : Bundle T} {ty : T.AllocationType}
 
+-- The library proof of List.take_add uses Classical.choice.
+theorem take_sum {α : Type} (xs : List α) (i j : Nat) :
+    xs.take (i + j) = xs.take i ++ (xs.drop i).take j := by
+  induction i generalizing xs with
+  | zero => simp
+  | succ i ih => cases xs <;> simp [Nat.succ_add, ih]
+
 theorem Assignment.initial_valid {bs : Array (Bundle T)}
     (wf : ∀ b ∈ bs, WellFormedBundle a b) : (initial bs).Valid a := by
   refine ⟨initial_partitioned wf, ?_, ?_⟩
@@ -44,7 +51,7 @@ theorem ValidPartition.uniqueOwner {ss : List (Slice T b.allocationType)}
   have eq := (count_owners (k := k.val) h.2.1 (fun s hs => (h.2.2.2.1 s hs).1)).2
   exact eq.trans (ite_eq_left ⟨Nat.zero_le _, k.isLt⟩)
 
-private theorem member_bounds {ss : List (Slice T b.allocationType)}
+theorem ValidPartition.member_bounds {ss : List (Slice T b.allocationType)}
     {s : Slice T b.allocationType} {out : Option Position} (h : ValidPartition b ss)
     (mem : (s, out) ∈ Slice.withOutgoing ss) :
     s.beginIdx ≤ s.endIdx ∧ (s.positions b.occurrences).Pairwise (· ≤ ·) := by
@@ -67,7 +74,7 @@ theorem ValidPartition.firstGroup {ss : List (Slice T b.allocationType)}
     | [] => s.incoming.isSome ∧ out.isSome
     | o :: _ => (s.incoming = none ∧ o.kind = .defn) ∨
         (∃ p, s.incoming = some p ∧ o.kind = .use ∧ p ≤ o.orderPosition) := by
-  obtain ⟨le, sorted⟩ := member_bounds h mem
+  obtain ⟨le, sorted⟩ := h.member_bounds mem
   have ends := h.2.2.2.2.1 _ mem
   simp only [Slice.endpoints] at ends
   split at ends
@@ -123,10 +130,10 @@ theorem ValidPartition.origins {ss : List (Slice T b.allocationType)}
 
 /-- Every preceding occurrence finishes by the next definition. This
     statement survives taking an arbitrary contiguous slice. -/
-private def separated (x y : Occurrence T ty) : Prop :=
+def separated (x y : Occurrence T ty) : Prop :=
   y.kind = .defn → x.minimumCoverage.stop ≤ y.position
 
-private theorem separated_bundle (wf : WellFormedBundle a b) :
+theorem WellFormedBundle.separated (wf : WellFormedBundle a b) :
     b.occurrences.Pairwise separated := by
   obtain ⟨p, valid, entries, _⟩ := wf
   let rel := fun x y : Entry T => y.snd.kind = .defn → x.snd.minimumCoverage.stop ≤ y.snd.position
@@ -190,7 +197,7 @@ theorem ValidPartition.internalNonOverlap {ss : List (Slice T b.allocationType)}
     {s : Slice T b.allocationType} {out : Option Position} (h : ValidPartition b ss)
     (wf : WellFormedBundle a b) (mem : (s, out) ∈ Slice.withOutgoing ss) :
     (s.coverage b.occurrences out).Pairwise fun i j => i.stop ≤ j.start := by
-  have sep : (s.selected b.occurrences).Pairwise separated := (separated_bundle wf).drop.take
+  have sep : (s.selected b.occurrences).Pairwise separated := (WellFormedBundle.separated wf).drop.take
   have first := h.firstGroup mem
   unfold Slice.coverage
   rw [List.pairwise_map]

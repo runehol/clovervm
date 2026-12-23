@@ -17,13 +17,6 @@ namespace Slice.LegalCut
 theorem unassigned (h : x.LegalCut os out c) : x.location = none :=
   Option.isNone_iff_eq_none.mp h.1
 
--- The library proof of List.take_add uses Classical.choice.
-private theorem take_sum {α : Type} (xs : List α) (i j : Nat) :
-    xs.take (i + j) = xs.take i ++ (xs.drop i).take j := by
-  induction i generalizing xs with
-  | zero => simp
-  | succ i ih => cases xs <;> simp [Nat.succ_add, ih]
-
 theorem selected (h : x.LegalCut os out c) :
     x.selected os = (x.left c).selected os ++ (x.right c).selected os := by
   obtain ⟨_, lo, hi, _⟩ := h
