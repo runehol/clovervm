@@ -111,9 +111,13 @@ check the resulting occurrence order and ownership.
   that successful splits preserve `Valid` and leave the occupant list unchanged.
   [Test](../proofs/jit/CloverJIT/Allocation/SplitExamples.lean) independent definitions,
   fresh and repeated points, empty slices, assigned neighbours and illegal cuts.
-- [ ] Prove the constant-time splittability test equivalent to existence of
-  a legal cut. Derive that a nonempty unsplittable slice has one occurrence
-  at minimum coverage. Test a splittable Late use already at minimum coverage.
+- [x] **4d. Splittability.** Return a [fallback cut](../proofs/jit/CloverJIT/Allocation/Splittability.lean)
+  with at most one occurrence lookup. Define `splittable` by its presence.
+  [Prove](../proofs/jit/CloverJIT/Allocation/SplittabilityProofs.lean) that the
+  witness is legal and the test complete for unassigned slices in a valid
+  partition. Derive minimum coverage for every nonempty unsplittable slice.
+  [Test](../proofs/jit/CloverJIT/Allocation/SplittabilityExamples.lean) a
+  splittable Late use already at minimum coverage.
 - [ ] Compute structural rank and stable weight at slice creation. Implement
   `Place` with atomic eviction of all strictly lower-priority conflicts.
   Allow a freely spillable slice to take a free compatible slot or a fresh

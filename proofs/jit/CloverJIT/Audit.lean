@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.SplittabilityProofs
 import CloverJIT.Allocation.SplitProofs
 import CloverJIT.Allocation.ValidityProofs
 import CloverJIT.Allocation.AssignmentProofs
@@ -554,3 +555,21 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.split_preserves_valid' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.split_preserves_valid
+
+/- Structural splittability and minimum coverage -/
+
+/-- info: 'CloverJIT.Allocation.Slice.findCut_location' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Slice.findCut_location
+
+/-- info: 'CloverJIT.Allocation.ValidPartition.findCut_legal' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ValidPartition.findCut_legal
+
+/-- info: 'CloverJIT.Allocation.ValidPartition.splittable_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ValidPartition.splittable_iff
+
+/-- info: 'CloverJIT.Allocation.ValidPartition.unsplittable_minimum' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ValidPartition.unsplittable_minimum
