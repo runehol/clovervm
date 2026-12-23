@@ -13,6 +13,8 @@
 occurrence map and a parallel transfer schedule, or reports failure.** The
 proof plan covers every [permitted strategy](#strategy-interface). The
 [allocation strategy](#allocation-strategy) describes the proposed choices.
+The [C++ representation](#c-representation-and-queries) explains how to
+implement them and which properties the cached results must preserve.
 
 | Guarantee | Assumptions | Argument |
 |---|---|---|
@@ -717,13 +719,6 @@ In Lean, `Place` and `Split` return a new `Assignment bundles` over the same
 array. Only the assignment changes, so the original packing proof continues
 to apply.
 
-In C++, the assigner borrows the packed bundles by const reference. The
-assignment owns all mutable state for that run, including the slice lists,
-assigned locations, register and spill slot occupancy, and worklist.
-Each slice caches its requirement summary, physical coverage and
-[eviction priority](#eviction-priority) at creation. The Lean model
-derives these properties directly from the slice and immutable inputs.
-
 ### Slice indices and split points
 
 A **bundle slice** selects the half-open index range `[beginIdx, endIdx)` in
@@ -813,10 +808,9 @@ requirement, either `AnyLocation`, `AnyRegister` or
 [`FixedLocation`](#fixed-locations). The proposed scanner output needs no
 separate `fixed_constraints` list.
 
-A slice accepts the intersection of its occurrences' requirements within the
-bundle's allocation type. The implementation can cache this summary when it
-creates the slice. Start with `AnyLocation` and scan the slice's occurrences
-once.
+A slice accepts the intersection of its occurrences' requirements within
+the bundle's allocation type. Incoming and outgoing split points impose
+no constraints, so only the immutable occurrence list matters.
 
 | Summary | Locations accepted |
 |---|---|
@@ -830,7 +824,7 @@ exactly when it belongs to the class's ABI-allocatable set. A fixed stack
 location combined with `AnyRegister`, or two distinct fixed locations,
 yields `Incompatible`. Such a slice can remain unassigned until it is split.
 
-For every candidate location, the cached summary must satisfy
+For every candidate location, the summary satisfies
 
 ```text
 accepts(summary(slice), loc) ↔
@@ -838,15 +832,15 @@ accepts(summary(slice), loc) ↔
 ```
 
 Here `slice.occurrences` denotes the selected index range in the bundle.
-Compute the summary for the initial slice after packing and for each child
-when splitting. Placement and eviction leave the occurrences unchanged, so
-the cache remains valid. Interference with other slices is checked
-separately at placement time.
+Placement and eviction leave the summary unchanged. The
+[requirement query](#constant-time-requirement-queries) computes it at
+slice creation. Check interference separately at placement time.
 
 ### Physical coverage
 
-Scan the selected occurrences in order, applying the
-[minimum coverage rules](#minimum-coverage).
+Define physical coverage by scanning a slice's selected occurrences in
+order. The [clipped view](#clipping-bundle-coverage) must give the same
+set of positions.
 
 1. If the slice has an incoming point, start an interval there. Otherwise
    its first occurrence must be a definition.
@@ -859,6 +853,25 @@ Scan the selected occurrences in order, applying the
 An empty index range with incoming `P` and outgoing `Q` covers `[P, Q)`. A
 single Early use received at `E` covers `[E, L)`. A source slice retaining
 that use still covers it even when its outgoing point is `E`.
+
+**Both physical endpoints take constant time to compute.** Let `first`
+and `last` denote the first and last selected occurrences of a nonempty
+slice. Use the half-open endpoints of their [minimum coverage](#minimum-coverage).
+
+```text
+start = incoming if present, otherwise minimumStart(first)
+end   = outgoing                         if the slice is empty
+        minimumEnd(last)                 if outgoing is absent
+        max(minimumEnd(last), outgoing)  otherwise
+```
+
+The [endpoint checks](#slice-endpoint-checks) supply both points for an
+empty slice and a leading definition whenever there is no incoming point.
+Minimum ends are nondecreasing within a range. Uses follow the defining
+instruction, and Early uses precede Late uses at the same instruction.
+Successive ranges have ordered, disjoint intervals. Thus only the outgoing
+point can extend coverage beyond the last occurrence's minimum end.
+Taking the maximum also keeps a retained use covered beyond an Early cut.
 
 ### Storage interference and slice conflicts
 
@@ -1519,11 +1532,12 @@ heuristic is needed.
 
 ## Recovering transfers from the final partition
 
-Once assignment succeeds, all slices have legal locations. Reconstructing
-a split transfer requires two facts about the partition. Each destination
-has one source, and both ends carry the same scanned definition. These
-facts depend only on the immutable bundles and the structural clauses of
-[`Valid`](#state-invariants).
+Reconstructing a split transfer requires two facts about the partition.
+Each destination has one source, and both ends carry the same scanned
+definition. These facts depend only on the immutable bundles and the
+structural clauses of [`Valid`](#state-invariants). They also hold for
+partial assignments, where the [clipping argument](#clipping-bundle-coverage)
+uses them before the locations are known.
 
 ### Finding the source slice
 
@@ -2215,9 +2229,9 @@ guarantee.
 
 ## Allocation strategy
 
-The following policy makes four decisions. Its costs affect allocation
-quality. The [strategy interface](#strategy-interface) and
-[eviction order](#eviction-priority) determine which choices are legal.
+This policy chooses among [legal merges](#merging-bundles) and
+[permitted steps](#strategy-interface). The correctness arguments above
+apply independently of these cost estimates.
 
 | Decision | What the strategy selects |
 |---|---|
@@ -2233,12 +2247,12 @@ occupants it can displace. Neither determines which register to try first.
 ### Estimating execution frequency
 
 Without profile data, start with a block frequency of one and multiply
-by ten for each level of loop nesting, up to depth ten. Instructions
+by ten for each level of loop nesting, up to depth nine. Instructions
 inherit their block's frequency. An edge takes the lower frequency of
 its source and destination.
 
 ```text
-blockFrequency(B)    = 10 ^ min(loopDepth(B), 10)
+blockFrequency(B)    = 10 ^ min(loopDepth(B), 9)
 edgeFrequency(A → B) = min(blockFrequency(A), blockFrequency(B))
 ```
 
@@ -2261,12 +2275,19 @@ register benefit per unit of [physical coverage](#physical-coverage).
 
 ```text
 benefit(slice)  = Σ frequency(o) for o in slice where o.benefitsFromRegister
-coverage(slice) = Σ over physical intervals [a, b) in slice: (b − a)
-weight(slice)   = benefit(slice) / coverage(slice)
+weight(slice)   = min(UINT64_MAX, (1024 × benefit(slice)) div coverageLength(slice))
 ```
 
 Only the numerator uses estimated execution frequencies. The denominator
-sums unweighted interval lengths, excluding gaps.
+sums unweighted interval lengths, excluding gaps. The immutable bundle
+provides [both quantities in constant time](#constant-time-coverage-length-and-register-benefit).
+
+Compute the weight once at slice creation. Widen the exact slice benefit
+to an unsigned 128-bit integer before multiplying by 1024. Divide by the
+positive coverage length, rounding down, then saturate the quotient to
+`uint64_t`. Comparing stored integers gives a stable, transitive eviction
+order. Rounding can give a positive benefit zero weight, so use the
+unscaled benefit for [zero-benefit decisions](#choosing-a-step).
 
 The allocator sums the estimated execution frequencies of marked
 occurrences. For example, the scanner marks an `AnyLocation` arithmetic
@@ -2320,28 +2341,37 @@ following steps in order.
    registers. For a freely spillable slice with zero intrinsic benefit,
    include existing spill slots of the right size class. Take the first
    conflict-free candidate in [preference order](#placement-preferences).
+   If none is free, **place a freely spillable slice with zero intrinsic
+   benefit in a fresh spill slot immediately**. Its priority is `(0, 0)`,
+   so it cannot evict any occupant. This includes every empty slice.
 2. **Evict and place.** If a candidate permits eviction, use the
    [eviction tie-breaks](#choosing-evictions). The displaced slices return
    to the queue.
 3. **Spill or split.** If the slice is [freely spillable](#spill-eligibility)
-   and either unsplittable or of zero intrinsic benefit, [choose a spill slot](#spill-slot-selection).
+   and unsplittable,
+   [choose a spill slot](#spill-slot-selection).
    Otherwise take a [pressure-driven split](#pressure-driven-splits) if
    possible. If neither action is legal, return [`blocked`](#strategy-interface).
 
-A fresh slot is available only in the spill fallback of this policy.
-Probing one in step 1 would bypass eviction for every freely spillable
-slice. An empty slice can reuse a free register or slot in step 1 and
-always qualifies for the fallback. A slice with memory-capable arithmetic
-inputs can still benefit from a register for part of its lifetime.
+Use the unscaled benefit for the shortcut in step 1. A positive benefit
+can round down to zero [eviction weight](#eviction-weight-and-transfer-cost).
+Such a slice may still benefit from splitting to keep part of its lifetime
+in a register.
 
 ### Placement preferences
 
-**Probe candidate locations in descending order of benefit.** For each
-register or eligible spill slot, sum the estimated execution frequencies
-of all moves that placing the slice there would eliminate. Count each move
-once, using the current assignment at the other end of the connection.
+**Accumulate benefits for registers and spill slots in one traversal.**
+Visit each potential move involving the selected slice once. If the other
+endpoint is assigned, add the move's estimated execution frequency to the
+benefit of that location. Unassigned endpoints contribute nothing.
+For `BlockEdge` and `SameAsInput`,
+[look up the other occurrence](#looking-up-an-occurrence-during-assignment)
+in its bundle's slice vector.
+
+Probe eligible locations in descending order of benefit.
 Prefer a register over a spill slot on equal benefit. Break ties among
-registers using the [register probe order](#register-probe-order).
+registers using the [register probe order](#register-probe-order) and
+among [spill slots](#spill-slot-selection) by lowest slot ID.
 
 | Connection | Match the location of | Frequency to use |
 |---|---|---|
@@ -2385,11 +2415,13 @@ slice requires no additional state.
 
 ### Spill-slot selection
 
-For every spill placement, consider all [available slots](#placing-a-spilled-slice)
-of the required size class. Choose the slot with the highest
-[frequency-weighted benefit](#placement-preferences) from eliminated moves,
-breaking ties by lowest slot ID. Allocate a fresh slot only when no existing
-slot of that size class is available.
+Only slots reached by the [placement traversal](#placement-preferences)
+can have positive benefit. Within the required size class, probe those
+slots in descending benefit order, breaking ties by lowest slot ID.
+If none fits, scan the remaining slots in increasing ID order and take
+the first [available slot](#placing-a-spilled-slice). All remaining slots
+have zero benefit, so this preserves the tie-break without sorting them.
+Allocate a fresh slot only if no existing slot fits.
 
 ### Choosing evictions
 
@@ -2405,9 +2437,10 @@ When several registers permit eviction, prefer
 3. The earliest register in [probe order](#register-probe-order) if both
    measures tie.
 
-Count each conflicting slice once, even if several of its physical
-intervals overlap the selected slice. [`Place`](#assignment-steps) removes
-all conflicts and assigns the chosen location in one step.
+Count each conflicting slice once, even when it occupies several
+intervals. The [probe](#resumable-register-probes) and
+[conflict marks](#tracking-conflicting-slices) let the assigner collect
+these costs without changing any assignments.
 
 ### Choosing a split point
 
@@ -2418,10 +2451,10 @@ index and transfer point are legal.
 #### Constraint-driven splits
 
 **Choose the longest prefix with compatible location requirements.**
-Scan the slice's occurrences in order, intersecting their
-[location requirements](#slice-location-requirements). Cut immediately
-before the first occurrence that makes the intersection empty. Each
-occurrence is individually valid, so this is an interior index and
+The [requirement query](#constant-time-requirement-queries) returns the
+index of the first occurrence that makes the intersection empty. Cut
+immediately before that occurrence. Since each occurrence is individually
+valid, this index lies inside the slice and
 [admits a legal split](#constant-time-splittability). If the cut separates
 occurrences of the same value, choose the latest legal transfer point,
 `Early` of the first incompatible use. A cut before an independent
@@ -2436,47 +2469,42 @@ the transfer, leave that interference to pressure-driven splitting.
 
 When a slice has compatible requirements but [the strategy chooses to
 split](#choosing-a-step) because of interference, try the following options
-in order. Stop at the first option that yields a legal cut.
+in order. The first two searches reuse the registers probed for the
+parent slice. Skip both if the parent has no candidate registers.
+Stop at the first option that yields a legal cut.
 
-1. **Conflict-free prefix.** For each candidate register, find
-   the latest legal cut that leaves the left child free of conflicts on
-   that register. Compare the longest such prefix with shorter conflict-free
-   prefixes ending at entries to enclosing loops. Choose the cut with the
-   lowest [estimated cost](#cost-of-a-split), breaking ties in favour of
-   the longest prefix. Check each left child's actual
-   [physical coverage](#physical-coverage), including any use retained at
-   the cut. A cut before an independent definition needs no transfer.
-2. **Earliest available register.** If no prefix fits, find the earliest
-   legal cut at which a candidate register is free for the start of the
-   right child. Compare it with later legal cuts at exits from enclosing
-   loops where a candidate register is also free for the start of the
-   right child. Choose the cut with the lowest [estimated cost](#cost-of-a-split),
-   breaking ties in favour of the earliest cut.
-   Skip a conflict end if another occupant immediately takes
-   the register. If the conflict ends at Late, check availability again at
-   the next legal boundary.
-3. **Bisect by occurrence count.** If neither search finds a cut and the
-   slice has at least two occurrences, compare the midpoint by occurrence
-   count with legal cuts at the entries and exits of enclosing loops.
-   Choose the cut with the lowest [estimated cost](#cost-of-a-split),
-   breaking ties in favour of the smallest difference between the
-   children's occurrence counts.
-   [Every interior index permits a split](#constant-time-splittability),
-   even when no register is free anywhere in the slice.
+1. **Conflict-free prefix.** Choose the register with the latest first
+   conflict. [Find the longest prefix](#finding-the-longest-conflict-free-prefix)
+   that fits this register with one binary search, including the coverage
+   of any retained use.
+2. **Earliest available register.** If no prefix fits, use the
+   [resumable search](#finding-the-earliest-available-register) to find the
+   earliest legal cut where a register is free at the right child's start.
+3. **Bisect by occurrence count.** If neither search succeeds and the slice
+   has at least two occurrences, use the middle interior index.
 4. **Trim a single occurrence.** Cut at `Next(D)` for a definition or
    `Early(U)` for a use, following the
    [splittability test](#constant-time-splittability). If both ends can
    be trimmed, choose the cut that removes the most physical coverage
    from the slice retaining the use. Trim the left end first on a tie.
-   Reconsider that slice when it returns to the front of the queue.
    A [Late use already at minimum coverage](#splitting-a-late-use-at-minimum-coverage)
    can still shed its outgoing continuation at Early.
 
-**The last two options make the search complete.** A slice reaching this
-search is nonempty and splittable. With two or more occurrences an interior
-index always works. With one occurrence the splittability test supplies a
-legal trim. The strategy can therefore use the first two searches purely
-to improve placement quality.
+For the first three options, compare the proposed cut with the following
+legal alternatives at enclosing loop boundaries. Minimize the
+[estimated cost](#cost-of-a-split) among these candidates, then apply the
+tie-break for that option.
+
+| Option | Additional candidates | Tie-break |
+|---|---|---|
+| Conflict-free prefix | Earlier loop entries leaving a conflict-free prefix | Longest prefix |
+| Earliest available register | Later loop exits with a register free at the right child's start | Earliest start |
+| Bisection | Loop entries and exits | Smallest difference in child occurrence counts |
+
+**The last two options make the search complete.** Empty slices qualify
+for the spill fallback. A nonempty slice reaching this search is
+splittable. With two or more occurrences [any interior index works](#constant-time-splittability).
+With one occurrence the same test supplies a legal trim.
 
 #### Cost of a split
 
@@ -2496,10 +2524,15 @@ cost(cut) = frequency of the new split transfer, if any
 ```
 
 Use the containing block's frequency for a new split transfer. A cut
-between live ranges contributes zero to this term. In both cases, count
-each [connection](#connections) with one endpoint in each child once,
-in either direction. Use the edge frequency for `BlockEdge` and the
-instruction frequency for `SameAsInput`.
+between live ranges contributes zero to this term.
+
+For the second term, choose the child with fewer occurrences (either on
+a tie). Visit each [connection](#connections) incident to its occurrences
+in either direction. Add its frequency only if the other endpoint lies
+in the other child's index range in the same bundle. Use the edge
+frequency for `BlockEdge` and the instruction frequency for `SameAsInput`.
+This counts each crossing once and excludes connections separated by
+earlier splits. If one child is empty, the second term is zero.
 
 **Within a live range.** Suppose all three ranges below share a slice.
 
@@ -2560,6 +2593,317 @@ its `BlockEdge` connections can still favor matching registers.
 
 The choice of cut affects cost. Every legal cut consumes one unit of the
 same [split budget](#bounding-splits-per-bundle).
+
+## C++ representation and queries
+
+The proposed implementation builds immutable tables once after packing.
+Each allocation decision reads these tables and the current assignment.
+Only the chosen [assignment step](#assignment-steps) changes the partition
+or its locations.
+
+In C++, the assigner borrows the packed bundles by const reference. The
+assignment owns all mutable state for that run, including the slice lists,
+assigned locations, register and spill slot occupancy, and worklist.
+Each slice caches its requirement summary,
+[physical endpoints](#physical-coverage) and [eviction priority](#eviction-priority)
+at creation. The Lean model derives these properties directly from the
+slice and immutable inputs.
+
+### Constant-time slice creation
+
+For a packed bundle with `n` occurrences, building the interval list,
+cumulative gaps, benefit prefix sums and [`nextChange` table](#constant-time-requirement-queries)
+takes O(n) time and space. All descendants share these tables.
+
+**Creating a slice takes O(1) time once the cut is known.** Its indices
+and endpoints give a [clipped coverage view](#clipping-bundle-coverage).
+The tables give the occupied length, benefit and requirement summary
+without scanning occurrences. Together with the
+[splittability test](#constant-time-splittability), these determine
+[queue priority](#slice-selection) and [eviction priority](#eviction-priority)
+in constant time, including for empty slices.
+
+This bound covers constructing the slice and its cached properties.
+Choosing a cut, updating the partition and worklist, and probing locations
+are separate operations.
+
+### Clipping bundle coverage
+
+For every slice of a valid partition of a well-formed bundle,
+
+```text
+coverage(slice) = coverage(bundle) ∩ [start(slice), end(slice))
+```
+
+The [split point bounds](#bounding-a-split-point-by-its-definition-and-use)
+place each transfer inside the interval of the value it carries. Since
+the slice selects consecutive occurrences, it includes every definition–use
+group strictly between its first and last groups in full. Only the first
+interval can lose a prefix and only the last can lose a suffix. A slice
+within one group can shorten the same interval at both ends.
+
+An empty slice carries one
+[supplying definition](#split-transfers-preserve-the-supplying-definition)
+between its endpoints, so the original interval covers the entire span.
+Clipping preserves gaps and allows sibling slices to overlap. The assigner
+can therefore reuse the bundle's coverage without rebuilding an interval
+list for each child. The [physical endpoints](#physical-coverage) alone
+do not give the occupied length when the bundle has gaps.
+
+### Constant-time coverage length and register benefit
+
+After packing, make one linear pass over each immutable bundle. Store
+two cumulative quantities alongside its indexed occurrence array.
+
+- `gaps[k]` counts the total length of gaps between bundle intervals
+  preceding occurrence `k`, including the gap immediately before its
+  interval. All occurrences in one interval share this count.
+- `prefixBenefit[k]` sums the [estimated frequencies](#estimating-execution-frequency)
+  of occurrences marked `benefitsFromRegister` at indices strictly below
+  `k`. Start at zero and include a final entry after the last occurrence.
+
+Store `prefixBenefit` as exact, unscaled `uint64_t` sums. With a 32-bit
+occurrence count and the depth-nine cap, the largest possible sum is
+`(2^32 − 1) × 10^9 < 2^62`. Saturating a prefix would lose information
+when subtracting two entries. Apply the [eviction weight scale](#eviction-weight-and-transfer-cost)
+only after subtraction.
+
+For a nonempty slice with occurrence indices `[i, j)` and physical
+endpoints `[start, end)`, compute
+
+```text
+coverageLength = (end − start) − (gaps[j − 1] − gaps[i])
+benefit        = prefixBenefit[j] − prefixBenefit[i]
+```
+
+By [clipping](#clipping-bundle-coverage), the endpoints can shorten the
+first and last intervals but leave every gap between them intact. For
+example, a bundle covering `[0, 10)`, `[15, 20)` and `[30, 40)` has
+cumulative gap lengths 0, 5 and 15. Clipping to `[4, 34)` gives
+`(34 − 4) − (15 − 0) = 15` occupied positions.
+
+An empty slice lies within one interval. Use `end − start` directly
+without indexing `gaps`. The benefit formula still gives zero since
+`i = j`.
+
+### Constant-time requirement queries
+
+After packing, store one index `nextChange[i]` per occurrence. It names
+the first later occurrence whose requirement changes `req[i]` under
+intersection, or the bundle length `n` if none does. A change can tighten
+the summary or make it `Incompatible`.
+
+Build the table in a single backwards pass. The same traversal answers
+queries on a slice `[beginIdx, endIdx)`. It starts at the first occurrence
+of the slice, or returns `AnyLocation` immediately for an empty slice.
+
+```text
+firstChange(r, j, limit):
+    while j < limit and intersect(r, req[j]) == r:
+        j = nextChange[j]
+    return min(j, limit)
+
+for i from n − 1 down to 0:
+    nextChange[i] = firstChange(req[i], i + 1, n)
+
+summarize(beginIdx, endIdx):
+    r = AnyLocation
+    j = beginIdx
+    while j < endIdx:
+        r = intersect(r, req[j])
+        if r == Incompatible:
+            return (Incompatible, j)
+        j = firstChange(r, j + 1, endIdx)
+    return (r, none)
+```
+
+**Why a jump is safe.** When `req[j]` leaves `r` unchanged, every location
+accepted by `r` satisfies `req[j]`. Every occurrence skipped by
+`nextChange[j]` accepts all locations satisfying `req[j]`, so it also leaves
+`r` unchanged. The backwards pass reads only entries already computed.
+Clamping at `endIdx` keeps the query within the slice.
+
+**Why the traversal is bounded.** Each jump in `firstChange` skips
+requirements that leave `r` unchanged. Among these, each successive
+visited requirement strictly tightens the preceding one. They can
+therefore visit at most `AnyLocation`, `AnyRegister` and one fixed
+location, in that order. Distinct fixed locations conflict.
+A fixed stack cell or a non-allocatable fixed register conflicts with
+`AnyRegister` immediately. Thus each table entry takes constant work, and
+the entire pass takes linear time. A query also takes constant time because
+each change of the running summary follows the same bounded progression.
+The first incompatible index, when present, is the
+[constraint-driven cut](#constraint-driven-splits).
+
+### Looking up an occurrence during assignment
+
+The C++ assignment keeps an ordered vector of slice IDs for each packed
+bundle. Given a valid occurrence index `k` in that bundle, use
+`std::ranges::upper_bound` on `endIdx` to find the **first slice with
+`endIdx > k`**. Read its optional location directly.
+
+The [partition invariant](#state-invariants) makes the end indices
+nondecreasing. The first matching slice starts at zero or at the preceding
+slice's end, so `beginIdx ≤ k < endIdx`. This skips empty slices even when
+several share an end index. No separate occurrence-to-slice map is needed.
+
+For a bundle with `s` slices, lookup takes O(log s). Placement and eviction
+leave the vector unchanged. Replacing one ID with two on a split can shift
+O(s) IDs, separate from [creating the children](#constant-time-slice-creation).
+
+### Occupancy by physical location
+
+The assignment maintains one sorted vector of occupied intervals per
+physical register, fixed stack cell or spill slot ID. All access widths
+of a register share its vector. After every step, the vector must contain
+exactly the intervals of the slices assigned to that location, each
+labelled by its owner.
+
+Store the clipped `start` and exclusive `end` directly in each vector entry
+alongside the owning slice ID. A slice contributes one entry per interval
+of its [clipped coverage](#clipping-bundle-coverage), preserving gaps.
+Splits can shorten the first and last intervals. Storing the resulting
+endpoints lets probes compare positions without consulting the slice or
+its immutable bundle.
+
+Intervals in one vector are disjoint, so sorting by start also orders
+their ends. To probe `[a, b)`, binary search for the first entry with
+`end > a`. It overlaps exactly when it exists and `start < b`.
+[Resumable probes](#resumable-register-probes) can continue from there.
+
+`Split` leaves occupancy unchanged because the parent and both children
+are unassigned. [Rank-3 slices](#eviction-priority) share the same vector.
+Once placed, they cannot be evicted, but later splits can produce new
+rank-3 slices anywhere in the position order.
+
+### Resumable register probes
+
+Probe each register in preference order. If the overlap iterator is
+exhausted on the first call, the register is free. For the
+[zero-benefit spillable case](#choosing-a-step), discard the iterator
+after the availability test. Otherwise save the first conflict and the
+iterator positioned immediately after it.
+
+[Eviction analysis](#choosing-evictions) examines the saved conflict
+and continues with a **copy** of the iterator. If eviction fails, the
+[prefix search](#finding-the-longest-conflict-free-prefix) needs only
+the first conflict on each register. The
+[earliest availability search](#finding-the-earliest-available-register)
+can then resume the original iterators.
+
+This uses constant traversal state per register. The two searches can
+visit some overlaps twice without storing a history. Occupancy stays
+unchanged throughout the decision. Discard all iterators before applying
+`Place` or `Split`.
+
+### Tracking conflicting slices
+
+**Use one generation per allocation decision.** During
+[eviction analysis](#choosing-evictions), stamp each conflicting slice
+when first encountered, including the saved first conflict. Update the
+candidate's conflict count and maximum priority only on that first
+encounter. Each assigned slice occupies exactly one
+physical location, so probes of distinct locations cannot mark the same
+slice. Clear all stamps before reusing a generation on counter wraparound.
+
+Finish enumerating conflicts for the winning location before committing
+to eviction. Within its occupancy vector, the current stamp identifies
+exactly the victims. Marks from rejected candidates belong to other
+locations. The [filtered merge](#updating-occupancy-during-placement)
+therefore needs no separate victim list.
+
+### Updating occupancy during placement
+
+For a conflict-free placement of a single interval, insert it directly
+at the position found by the probe. Append if it follows all existing
+entries.
+
+Otherwise, `Place` combines eviction and insertion in one filtered merge.
+Merge the location's occupancy vector and the selected slice's clipped
+intervals in start order into a reusable scratch vector owned by the
+assignment. Skip every entry whose owner carries the
+[current generation](#tracking-conflicting-slices).
+On the first such entry for each victim, clear its assigned location
+and requeue it. Leave its stamp intact. Later entries for the same victim
+still get skipped, but the absent location prevents a second enqueue.
+This removes even intervals outside the selected slice's coverage.
+
+The probe has identified every conflicting owner, so the surviving
+intervals and the new intervals are disjoint. Swap the completed vector
+into the location and clear the scratch vector, retaining its capacity.
+For `n` existing entries and `k` new intervals, the merge takes O(n + k)
+time. Worklist updates for requeued victims are separate.
+
+### Finding the longest conflict-free prefix
+
+Keep the start of the first overlap from each register probe. Among
+registers satisfying the slice's requirements, let `P` be the latest
+such start. A left child keeps the parent's physical start and
+[clips the same bundle coverage](#clipping-bundle-coverage) at its end.
+Any prefix ending by an earlier first conflict also fits on the register
+chosen for `P`. Only that register needs a prefix search.
+
+Binary search the nonempty slice's [minimum coverage ends](#physical-coverage)
+once. Cut before the first occurrence whose minimum end exceeds `P`.
+If every occurrence fits, cut at `endIdx`.
+
+- Before an independent definition, cut without a transfer.
+- For a transfer, choose the latest even point allowed by the
+  [cut bounds](#linear-splits) at or before `P`. The search already
+  accounts for the full minimum coverage of every retained use.
+- A cut at `beginIdx` requires a transfer strictly after the incoming point.
+  If that cut is needed but unavailable, no prefix fits.
+
+**The trailing cut always exists when every occurrence fits.** The slice
+covers `P` even though its last occurrence ends at or before `P`. Only an
+outgoing point `Q > P` can extend coverage that far. The last occurrence's
+lower cut bound is even and at most `P`, so the latest even position at or
+before `P` satisfies that bound and lies strictly before `Q`.
+
+### Finding the earliest available register
+
+Use one monotonic occurrence cursor shared by all candidate registers.
+It finds the earliest legal cut whose right child starts at or after a
+given position. Each register has its own resumable overlap iterator over
+the intersections of its occupied intervals with the slice's
+[clipped coverage](#clipping-bundle-coverage), in position order.
+
+```text
+cut = first legal cut
+while cut exists:
+    P = rightStart(cut)
+    for each candidate register:
+        skip overlaps ending at or before P
+        if exhausted or current overlap starts after P:
+            return cut
+    T = minimum end of the current overlaps
+    advance cut to the first legal right start at or after T
+return none
+```
+
+Every legal right start lies in the parent's coverage. If every register
+has an overlap covering `P`, all are occupied throughout `[P, T)`. The
+shared cursor can skip that entire interval. At the new start, advance
+only iterators whose current overlap has ended. Another occupant may
+start exactly where the previous one ended.
+
+Start each register at its [saved first conflict](#resumable-register-probes).
+When that conflict ends, advance using the original iterator.
+
+For an interior cut before occurrence `k`, the latest possible right
+start is `minimumStart(k)`. These bounds are nondecreasing. Walk forward
+for nearby cuts. For a large jump to position `p`, binary search the
+remaining interior indices for the first bound at least `p`.
+
+- Before a use, choose the first even point at or after both `p` and the
+  [lower cut bound](#linear-splits). The upper bound is `Early` of the use.
+- Before an independent definition, use its physical start directly,
+  even if it is Late. This cut introduces no transfer.
+
+Check the two outer indices separately in order using the strict endpoint
+bounds. After a jump, keep the current index if it still admits a later
+transfer point. For example, with legal points 8, 10, 12 and 14 at one
+index, a conflict ending at 11 advances the cursor to 12 at that same index.
 
 ## Split examples
 
@@ -2698,9 +3042,19 @@ inclusion in the [axiom audit](../proofs/jit/CloverJIT/Audit.lean).
 
 ### Local proof checks
 
+Compare [clipped coverage](#clipping-bundle-coverage) with the occurrence
+scan for slices crossing gaps, empty slices and siblings retaining uses
+at the same split point. Compare the
+[constant-time queries](#constant-time-coverage-length-and-register-benefit)
+with direct sums of interval lengths and marked occurrence frequencies.
+
 Check that a mandatory fixed stack cell can displace a lower-priority
 occupant, while an occupied spill slot never permits eviction. Check that
 an incompatible slice takes a constraint-driven split before any probe.
+Compare [`nextChange` queries](#constant-time-requirement-queries) with a
+direct intersection scan for both the summary and first incompatible
+index. Include empty slices, repeated fixed locations, fixed stack cells
+and jumps past the exclusive end index.
 
 Check the [placement lemma](#case-3--flexible-register-requirements) for
 each nonempty phase set. Check that [`pendingBits`](#global-termination-measure)
@@ -2710,6 +3064,17 @@ equal-priority conflict. Check that placement and eviction preserve every
 priority and that splitting computes priorities only for the two children.
 
 ### C++ correspondence
+
+Check the [occupancy vectors](#occupancy-by-physical-location) against
+the assigned slices after each step. Include a victim with an interval
+outside the conflict, a rejected candidate with marked occupants and
+a counter wrap. Check that each evicted slice returns to the queue once.
+
+For small examples, enumerate all legal cuts against the parent's
+candidate registers. Compare the longest prefix and earliest available
+start with the two [cursor searches](#finding-the-longest-conflict-free-prefix)
+before applying the loop cost heuristic. Include empty gaps, repeated
+uses, a Late definition and two occupants meeting at one boundary.
 
 Independent strategies can legitimately choose different registers. Replay
 the same packing and assignment decisions in Lean and C++. Compare slice
