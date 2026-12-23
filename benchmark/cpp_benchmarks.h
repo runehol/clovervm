@@ -108,6 +108,9 @@ namespace benchmark_cpp
     int64_t richards_run(int64_t n);
     void validate_raytrace();
     int64_t raytrace_run(int64_t n);
+    int64_t fannkuch_redux_run(int64_t n);
+    void validate_spectral_norm();
+    int64_t spectral_norm_run(int64_t n);
     int64_t for_loop_slow_path_run(int64_t n);
     int64_t for_loop_slow_path_items(int64_t n);
 

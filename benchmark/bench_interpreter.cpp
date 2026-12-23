@@ -1744,3 +1744,36 @@ static void BM_NQueens(benchmark::State &state)
                                  724);
 }
 BENCHMARK(BM_NQueens);
+
+static void BM_FannkuchRedux(benchmark::State &state)
+{
+    constexpr const char *path = "benchmark/workloads/fannkuch_redux.py";
+    try
+    {
+        verify_benchmark_result(path, 7, 228 * 128 + 16,
+                                benchmark_cpp::fannkuch_redux_run(7));
+        run_workload_comparison_case(state, path, 9, 8629 * 128 + 30,
+                                     benchmark_cpp::fannkuch_redux_run);
+    }
+    catch(const std::exception &err)
+    {
+        state.SkipWithError(err.what());
+    }
+}
+BENCHMARK(BM_FannkuchRedux);
+
+static void BM_SpectralNorm(benchmark::State &state)
+{
+    try
+    {
+        benchmark_cpp::validate_spectral_norm();
+        run_workload_comparison_case(
+            state, "benchmark/workloads/spectral_norm.py", 130, 1'265'977'329,
+            benchmark_cpp::spectral_norm_run);
+    }
+    catch(const std::exception &err)
+    {
+        state.SkipWithError(err.what());
+    }
+}
+BENCHMARK(BM_SpectralNorm);
