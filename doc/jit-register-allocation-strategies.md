@@ -11,13 +11,14 @@
 
 **The allocator takes a target and a `LiveRangeScan`. It returns an
 occurrence map and a parallel transfer schedule, or reports failure.** The
-proposed proof covers every [permitted strategy](#strategy-interface).
+proof plan covers every [permitted strategy](#strategy-interface). The
+[allocation strategy](#allocation-strategy) describes the proposed choices.
 
 | Guarantee | Assumptions | Argument |
 |---|---|---|
-| Termination, including failure | [Well-formed input](#well-formed-allocation-problems) | [A split budget and four pending slice counters ordered lexicographically](#termination-independent-of-cost) |
+| Termination, including failure | [Well-formed input](#well-formed-allocation-problems) | [Remaining split budget and pending bits](#termination) |
 | Successful allocation | Well-formed input and [backend feasibility](#backend-feasibility-contract) | [Every unassigned slice admits a step](#progress-for-any-unassigned-slice) |
-| Correct output on success | Correct packing and a complete valid assignment for a well-formed scan | [Supplying definitions](#split-transfers-preserve-the-supplying-definition) and [physical agreement](#value-flow-in-assigned-locations) |
+| Correct output on success | Well-formed scan, correct packing, complete valid assignment and [layout and execution assumptions](#composing-allocation-and-materialization) | [Supplying definitions](#split-transfers-preserve-the-supplying-definition) and [physical agreement](#value-flow-in-assigned-locations) |
 
 Correctness is relative to the scan. Every occurrence receives a legal
 location, every use reads its defining value and every supplied edge
@@ -37,7 +38,7 @@ endpoints.
 
 The strategy selects an unassigned slice and returns a permitted step or
 evidence that neither operation is legal for that slice. `Place` assigns a
-location, evicting lower-ranked conflicts if necessary. `Split` replaces the
+location, evicting lower-priority conflicts if necessary. `Split` replaces the
 slice with two unassigned slices. A `blocked` decision ends allocation with
 failure.
 
@@ -215,15 +216,20 @@ alias.
 
 ```lean
 structure Occurrence where
-  position    : Position
-  kind        : OccurrenceKind
-  anchor      : OccurrenceAnchor
-  requirement : LocationRequirement
+  position             : Position
+  kind                 : OccurrenceKind
+  anchor               : OccurrenceAnchor
+  requirement          : LocationRequirement
+  benefitsFromRegister : Bool
 
 structure LiveRange where
   allocationType : AllocationType
   occurrences    : List Occurrence
 ```
+
+The scanner supplies one bit per occurrence, `benefitsFromRegister`,
+for the [eviction weight](#eviction-weight-and-transfer-cost). The bit
+has no effect on which locations the occurrence permits.
 
 **Block membership is a scanner invariant.** The scanner guarantees that all
 occurrences in a live range belong to one block. The allocator uses their
@@ -628,7 +634,7 @@ unconditional.
 
 **Pack before splitting or assigning locations.** Process a finite sequence
 of optional merge requests, skipping requests whose endpoints already belong
-to the same bundle. Loop depth and expected copy cost can guide the order.
+to the same bundle. The strategy determines the [merge order](#merge-order).
 
 Two well-formed bundles can merge exactly when their allocation types are
 identical and their physical coverage is disjoint. Their intervals need not
@@ -668,8 +674,8 @@ by splitting its slice.
 packing.** Establish it once, before creating the initial assignment.
 
 - Every scanned occurrence appears at exactly one bundle index, with no
-  extra occurrences. Its anchor, kind, position and requirement are
-  unchanged. Its bundle has the allocation type of its live range.
+  extra occurrences. All occurrence fields survive unchanged, including
+  the scanner's register benefit bit. Its bundle has the allocation type of its live range.
 - Each definition retains exactly its uses in order.
 - Every resulting bundle satisfies
   [`WellFormedBundle`](#well-formed-bundles).
@@ -713,9 +719,10 @@ to apply.
 
 In C++, the assigner borrows the packed bundles by const reference. The
 assignment owns all mutable state for that run, including the slice lists,
-assigned locations, cached slice requirements, register and spill slot
-occupancy, and worklist. Separate runs can share the packed bundles while
-keeping their assignments independent.
+assigned locations, register and spill slot occupancy, and worklist.
+Each slice caches its requirement summary, physical coverage and
+[eviction priority](#eviction-priority) at creation. The Lean model
+derives these properties directly from the slice and immutable inputs.
 
 ### Slice indices and split points
 
@@ -766,38 +773,38 @@ anywhere in its final group, including immediately after a definition.
 
 ### Adjacency and ordering
 
-Keep both endpoint fields on each slice so that
-[physical coverage](#physical-coverage) and [cut bounds](#linear-splits) can
-be computed locally.
+**Adjacency.** The first slice of a bundle has no incoming point. Each
+slice caches its outgoing point so that [coverage](#physical-coverage) and
+[cut bounds](#linear-splits) can be computed locally. For consecutive
+slices `A` and `B` in one bundle, the cache must satisfy
 
-**Adjacency.** The first slice has no incoming point and the last has no
-outgoing point. Each neighboring pair must match one row below.
+```text
+A.outgoing = if A.incoming = B.incoming then none else B.incoming
+```
 
-| Left slice | Right slice | Meaning |
-|---|---|---|
-| Outgoing `P` | Incoming `P` | The left slice supplies the first destination |
-| Incoming `P` and no outgoing point | Incoming `P` | Both slices receive from the same source |
-| No outgoing point | No incoming point | The right slice starts with an independent definition |
+For the last slice, take the missing successor's incoming point to be
+`none`. The last slice therefore has no outgoing point. Consecutive slices
+receiving at the same point share a source. A transfer between them would
+incorrectly read a value that the parallel transfer has yet to deliver.
 
-**Ordering.** Read the slices of one bundle in order. Within each slice,
-read its incoming point, selected occurrences and outgoing point, skipping
-absent endpoints. The following numbers must be nondecreasing throughout
-that sequence.
+**Ordering.** For each slice in bundle order, read its incoming point if
+present, followed by its selected occurrences. The resulting positions must
+be nondecreasing. Outgoing points do not appear in this sequence.
 
-| Element | Position used for ordering |
+| Element | Ordering position |
 |---|---|
 | Incoming `P` | `P` |
 | Use `U` | `Early(U)` |
 | Definition `D` | `Next(D)` |
-| Outgoing `P` | `P` |
 
-These are the bounds on a transfer cut. A definition contributes `Next(D)`
-because that is when its value can first be transferred. Its physical
-occupancy still starts at its declared Early or Late position.
+A definition contributes `Next(D)` because that is when its value can
+first be transferred. Physical occupancy starts at its declared phase.
 
-When both endpoints are present, the incoming point must strictly precede
-the outgoing point. Equal positions are allowed across adjacent slices, as
-in [repeated call arguments](#repeated-call-arguments).
+**Strict endpoint ordering follows.** If `A.outgoing = some Q`, the next
+slice receives at `Q`. Every occurrence in `A` therefore has ordering
+position at most `Q`. If `A` receives at `P`, ordering gives `P ≤ Q` and
+the cache equation excludes `P = Q`. Hence `P < Q`, including for an
+[empty slice](#empty-slices).
 
 ### Slice location requirements
 
@@ -882,7 +889,7 @@ target implicit in location and interference checks.
    order. The first index is zero, adjacent indices meet and the final index
    is the list length. Each slice satisfies `beginIdx ≤ endIdx`.
 2. Each slice satisfies the two [endpoint checks](#slice-endpoint-checks).
-   Its endpoints name even positions in its own bundle.
+   Each incoming point names an even position in its own bundle.
 3. Each assigned slice satisfies its location requirements and target
    restrictions.
 4. Distinct assigned slices must be
@@ -906,8 +913,8 @@ definition, so the absence of an incoming point satisfies the
 [endpoint checks](#slice-endpoint-checks). Within a group, `WellFormedRange`
 gives `Next(D) ≤ Early(U)` and orders the uses. Between groups, disjoint
 coverage puts the next definition after the preceding group's occurrences.
-Thus ordering holds, and there are no neighboring slices or assigned
-locations to check. This establishes `Valid bundles s`.
+The sole slice has no successor, so its outgoing cache is correctly empty.
+Ordering holds and no locations are assigned. This establishes `Valid bundles s`.
 
 ## Properties of a valid partition
 
@@ -958,7 +965,7 @@ operations on an unassigned slice.
 
 | Step | Required evidence | Effect |
 |---|---|---|
-| `Place(sl, location)` | The location satisfies all requirements of `sl`, respects target restrictions and has only strictly lower-ranked conflicts. A spill slot must have no conflicts | Unassign exactly those occupants and assign `sl` to the location in one step |
+| `Place(sl, location)` | The location satisfies all requirements of `sl`, respects target restrictions and has only strictly lower-priority conflicts. A spill slot must have no conflicts | Unassign exactly those occupants and assign `sl` to the location in one step |
 | `Split(sl, cut)` | The index and any required transfer point satisfy the [cut rules](#linear-splits) | Replace `sl` with an unassigned prefix and suffix in the same bundle |
 
 `Place` evicts all conflicting slices and assigns the selected slice
@@ -1006,11 +1013,10 @@ slice in the assignment with two unassigned slices `[i, k)` and `[k, j)`, in
 that order. All other slices keep their indices and assignments.
 
 **Between independent values.** If `i < k < j` and occurrence `k` is a
-definition, cut without a transfer. The left slice keeps the parent's
-incoming point and the right keeps its outgoing point. The two new inner
-endpoints are absent. This includes separating a reused input from its
-result. The [emitter](#emitting-a-destructive-instruction) still handles any
-necessary move.
+definition, cut without a transfer. The right child starts at that
+definition with no incoming point. This includes separating a reused input
+from its result. The [emitter](#emitting-a-destructive-instruction) still
+handles any necessary move.
 
 **Within one value.** Choose an even position `R` satisfying both bounds.
 Read one lower bound and one upper bound from the cut's neighbors. At an
@@ -1040,21 +1046,40 @@ and use from the resulting partition, so the allocator needs no
 
 ### Updating split points
 
-For a transfer cut, the left child keeps the parent's incoming point and the
-right child receives `R`. The other two fields follow from whether the
-parent already refers to `R`. A dash means absent.
+Replace `A` by children `B` and `C`, retaining the old successor `Y` if
+present. Set the incoming fields first. Then compute the two outgoing
+caches from the [adjacency equation](#adjacency-and-ordering).
 
-| Parent at `R` | Left outgoing | Right outgoing |
-|---|---|---|
-| Neither endpoint | `R` | Parent's outgoing |
-| Incoming at `R` | Absent | Parent's outgoing |
-| Outgoing at `R` | `R` | Absent |
+```text
+B.incoming = A.incoming
+C.incoming = some R for a transfer cut, none before a definition
 
-When the parent receives at `R`, both children receive from the existing
-source. When the parent supplies `R`, the left child becomes the source and
-the right child becomes another destination. The two cases cannot coincide
-because a slice's [endpoint positions](#adjacency-and-ordering) strictly
-increase when both are present.
+B.outgoing = if B.incoming = C.incoming then none else C.incoming
+C.outgoing = if C.incoming = Y.incoming then none else Y.incoming
+```
+
+The same equations handle repeated cuts. When `A` receives at `R`, both
+children receive at `R` and `B` has no outgoing point. When `A` supplies
+`R`, its successor already receives at `R`. Then `B` supplies both `C` and
+that successor, and `C` has no outgoing point.
+
+### Empty slices
+
+Two cuts at the same index but different points `P < Q` isolate a slice with
+no occurrences. It carries the value between those points. It may use a
+register or spill storage. A further cut at the same index requires
+`P < R < Q`.
+
+```text
+                    Indices   Incoming   Outgoing
+Before              [k, k)       P          Q
+
+After, left         [k, k)       P          R
+After, right        [k, k)       R          Q
+```
+
+The children can use different registers. If the points are consecutive in
+transfer order, no further cut exists.
 
 ### Constant-time splittability
 
@@ -1095,7 +1120,7 @@ so a cut after the use can reuse `P`. This includes a
 
 The test needs at most one occurrence lookup and no coverage scan. With
 constant-time indexing into the packed occurrence array in C++, compute and
-cache the [eviction rank](#eviction-ranks) when creating the initial slice
+cache the [eviction rank](#eviction-priority) when creating the initial slice
 and each child of a split. Placement and eviction leave the indices,
 endpoints and immutable occurrences unchanged, so the rank stays valid.
 
@@ -1122,16 +1147,38 @@ acts as an Early use at [block exit](#splitting-after-the-terminator) and
 covers `[Early(exit), Late(exit))`. The successor parameter is a separate
 definition connected by the edge.
 
-### Eviction ranks
+### Eviction priority
 
-Structural rank determines which evictions are legal. Spill weights guide
-the choice among legal steps and can change after every decision. The ranks,
-from highest to lowest, are as follows.
+Compare priorities lexicographically, with structural rank first. A
+placement may evict occupants only if **every** conflict has strictly
+lower priority than the selected slice. Equal priorities forbid eviction.
+[Spill slots](#placing-a-spilled-slice) must still be free.
 
-1. Unsplittable slices requiring a fixed location.
-2. Unsplittable flexible register requirements covering both phases.
-3. Unsplittable flexible register requirements covering one phase.
-4. Slices that can split or use arbitrary spill storage.
+```text
+priority(slice) = (structuralRank(slice), weight(slice))
+```
+
+| Rank | Slice | Weight |
+|---|---|---|
+| 3 | Unsplittable fixed location | 0 |
+| 2 | Unsplittable flexible register covering both phases | 0 |
+| 1 | Unsplittable flexible register covering one phase | 0 |
+| 0 | Splittable or freely spillable | [Register benefit per unit of coverage](#eviction-weight-and-transfer-cost) |
+
+**Calculate eviction priority once when creating a slice.** Its indices
+and endpoints determine its occurrences, splittability and physical
+coverage. The scanner's benefit bits and the estimated frequencies stay
+fixed for the allocation run. None of these inputs depends on the
+assigned location.
+
+Priority stability therefore follows from the representation. Placement
+and eviction change only the locations of existing slices. A split
+replaces the parent with two children, each with its own newly computed
+priority. All other slices keep their priorities.
+
+A hot splittable slice can evict a colder splittable slice without first
+splitting itself. Structural rank takes precedence, so the
+[progress argument](#progress-for-any-unassigned-slice) still applies.
 
 A splittable slice stays in the lowest rank even if one occurrence requires
 a fixed register. Use the
@@ -1157,24 +1204,12 @@ interval can be split.
 To reach the last column, place the temporary in `x1`, evicting the result.
 The result can then reuse `x0` after the input's Early use.
 
-## Allocation strategy
-
-The allocator needs a selector for each of four decisions.
-
-| Decision | What the strategy selects |
-|---|---|
-| Packing | Which [merge requests](#merging-bundles) to try and in what order |
-| Slice | Which unassigned slice to consider next |
-| Placement | Whether to place the slice and which legal location to use, including any evictions |
-| Split | If splitting, which occurrence index and, when required, which transfer point to use |
-
-Packing finishes before assignment begins. During assignment, `select`
-chooses the slice and `choose` decides between legal placements and splits.
-The selection heuristics, priorities and cost model remain open. The
-[termination proof](#termination-independent-of-cost) uses structural
-eviction ranks and permits heuristic weights to change after every step.
-
 ### Strategy interface
+
+After packing, `select` chooses any pending slice. For that slice, `choose`
+must produce a permitted step or rule out every step. The
+[concrete policy](#allocation-strategy) can change independently of the
+proofs of preservation, termination and progress.
 
 ```lean
 inductive Decision (bundles : Array Bundle) (s : Assignment bundles)
@@ -1189,53 +1224,29 @@ structure Strategy (bundles : Array Bundle) where
     Unassigned s sl → Decision bundles s sl
 ```
 
+[Packing correctness](#packing-correctness) supplies
+`∀ b ∈ bundles, WellFormedBundle b` when constructing `Strategy bundles`.
+Both methods can reuse this proof because the bundles are immutable.
+
 [Initialization](#initial-state-after-packing) and [preservation](#preservation)
 supply `Valid` to both methods. Both must terminate. A `blocked` decision
 rules out every permitted step for the selected slice. Exhausting preferred
 candidates alone cannot justify it. The strategy can consult costs such as
 block frequencies without adding them to `WellFormed`.
 
-### Choosing a split point
+**Establishing `blocked` requires only a finite search.** The
+[splittability test](#constant-time-splittability) decides whether a legal
+cut exists. If the slice [permits spilling](#spill-eligibility), a fresh
+slot always suffices. Neither case can yield `blocked`.
 
-**The strategy can search the same legality relation in either direction.**
+Otherwise the slice has [exactly one occurrence](#corollary-of-the-splittability-predicate).
+Its candidates are one fixed location or all ABI-allocatable registers of
+its class. To justify `blocked`, show that each candidate has at least one
+conflicting occupant whose [priority](#eviction-priority) is at least that
+of the selected slice. Both the candidate set and the assignment are finite.
 
-- **Constraint-driven splits start inside the slice.** Two consecutive uses
-  require different fixed registers. Even with every other slice unassigned,
-  no single location satisfies both. Start with the occurrence cut between
-  them and ask which transfer points are legal.
-- **Pressure-driven splits respond to other slices.** The slice may fit a
-  register in isolation, but another slice occupies it over part of its
-  coverage. Start with a transfer point near the overlap and ask which
-  occurrence cuts are legal there.
-
-One split can resolve both conflicts. Suppose a slice needs `x0` at its
-first use and `x1` at its last. Between those uses another slice starts
-occupying `x0`. If `x1` is free for the suffix, cutting just before the
-overlap satisfies both fixed uses without evicting the other slice.
-Deferring the cut lets the strategy use the assignments already made when
-choosing among legal boundaries.
-
-A legal cut can leave the immediate conflict unresolved. A selector could
-use loop depth and block and edge weights to estimate how often each
-transfer runs. A loop header can have a cold entry edge and a hot backedge.
-
-For a value carried unchanged around a loop, suppose the loop parameter
-and backedge argument share a spill slot `S`. With the outer ranges in separate
-slices, the entry and exit edges can use different registers.
-
-```text
-                 before loop       loop        after loop
-Location             x0              S             x1
-Edge transfer                     S ← x0          x1 ← S
-```
-
-Reloading into `x1` costs the same as reloading into `x0` here. Keeping the
-two outer portions in one slice would force the same register on both sides
-and could cause an eviction after the loop. If an edge bypasses the loop,
-its `BlockEdge` connections can still favor matching registers.
-
-The choice of cut affects cost. Every legal cut consumes one unit of the
-same [split budget](#bounding-splits-per-bundle).
+Any fallback after trying preferred choices belongs inside `choose`.
+The allocator needs no separate search procedure.
 
 ## Preservation
 
@@ -1281,57 +1292,44 @@ field. A nonempty right child starts at the cut index `k`. If occurrence
 `k` is a definition, the cut introduces no incoming point. If it is a use,
 the right child receives at `R`, including when the cut reuses a point.
 
-For an empty child, the strict [cut bounds](#linear-splits) ensure both
-endpoints are present.
+For an empty child, the strict [cut bounds](#linear-splits) ensure the
+[cache equation](#adjacency-and-ordering) retains the required outgoing
+point.
 
-- At `k = i`, the left child is empty. The strict lower bound requires an
-  incoming `P < R`, so its endpoints are `P` and `R`.
-- At `k = j`, the right child is empty. The strict upper bound requires an
-  outgoing `Q > R`, so its endpoints are `R` and `Q`.
+- At `k = i`, the left child receives at `P < R`. Its successor receives
+  at `R`, so the left child supplies `R`.
+- At `k = j`, the parent supplies `Q > R`. Its successor therefore receives
+  at `Q`. The right child receives at `R` and supplies `Q`.
 
-For an empty parent both checks apply. Both children remain valid. The
-[repeated-point rules](#updating-split-points) cannot remove a required
-endpoint from an empty child because the corresponding inequality is strict.
+Both arguments apply when the parent is empty.
 
 ### Preserving adjacency and ordering
-
-Suppose a split replaces `A` with `B` and `C`.
 
 ```text
 Before    X | A     | Y
 After     X | B | C | Y
 ```
 
-**Ordering.** A cut before an independent definition leaves the sequence
-unchanged. For a transfer cut, the [bounds](#linear-splits) place `R`
-between the neighboring positions. The
-[endpoint updates](#updating-split-points) insert only copies of `R` or move
-an existing `R` across occurrences with that same position. If `R` equals
-the parent's incoming point, `B` has no outgoing point. If it equals the
-outgoing point, `C` has no outgoing point. Thus neither child can have two
-equal endpoints.
+**Adjacency.** The [split operation](#updating-split-points) computes both
+children's caches directly from their new neighbors. Since `B` inherits
+`A.incoming`, the cache of `X` stays correct. If `X` is absent, `B` inherits
+the absent incoming point of the first slice. No other cache changes.
 
-**Adjacency.** Only three pairs can change.
+**Ordering.** A cut before a definition leaves the ordered sequence
+unchanged. A transfer cut inserts exactly one incoming point `R`.
 
-- **`X | B`.** `B` inherits the incoming field of `A`. This also preserves
-  the first-slice rule when `X` is absent.
-- **`B | C`.** A cut before a definition leaves both inner endpoints absent.
-  A new point or a reused outgoing point gives `B` outgoing `R` and `C`
-  incoming `R`. Reusing an incoming point gives both children incoming `R`
-  and leaves `B` without an outgoing point.
-- **`C | Y`.** If `A` supplied `Y` at `P`, then `C` either inherits outgoing
-  `P` or, for a cut reusing that point, joins `Y` as another destination of
-  `B`. If `Y` starts with a definition or is absent, `A` had no outgoing
-  point and neither does `C`. The remaining case is a shared incoming point.
+```text
+Before    A.incoming   left occurrences      right occurrences
+After     A.incoming   left occurrences   R  right occurrences
+```
 
-For that last case, suppose `A` and `Y` both receive at `P` and `A` has no
-outgoing point. By [ordering](#adjacency-and-ordering), `A` contains only
-uses with `Early(U) = P`. The strict left endpoint bound excludes a cut
-before the first use. The missing outgoing point excludes a cut after the
-last use. The only possible cut is between uses at `P`. Both children
-receive at `P`, so `C | Y` still shares the incoming point.
+At an interior index the [cut bounds](#linear-splits) put `R` between the
+two adjacent occurrences. At the left end the lower bound uses the parent's
+incoming point. At the right end the upper bound uses the next slice's
+incoming point, available as the parent's cached outgoing point. Thus the
+insertion preserves ordering even when both occurrence lists are empty.
 
-## Termination independent of cost
+## Termination
 
 Packing processes a finite sequence of merge requests. During assignment,
 eviction can undo placements, but no step can undo a split.
@@ -1362,44 +1360,47 @@ S(b) ≤ O(b) + T(b)
 budget(b) = O(b) + T(b) − S(b)
 ```
 
-The bound follows from the index partition and endpoint ordering within
-each bundle. [Transfer reconstruction](#finding-the-source-slice)
+The bound uses the index partition, incoming points and the derived
+endpoint order within each bundle. [Transfer reconstruction](#finding-the-source-slice)
 uses source uniqueness separately.
 
 ### Global termination measure
 
-Compare five natural numbers lexicographically, smaller first. The first is
-the sum of the [remaining split budgets](#bounding-splits-per-bundle). The
-other four count unassigned slices by [eviction rank](#eviction-ranks),
-highest rank first.
+Use the lexicographic order on a pair of natural numbers.
 
 ```text
-(remainingSplitBudget, pendingFixed, pendingFull, pendingHalf, pendingFlexible)
+(remainingSplitBudget, pendingBits)
 ```
 
-Each slice counts toward exactly one rank while unassigned. In particular,
-`pendingFlexible` includes every splittable slice, even one with a fixed
-requirement, and every unsplittable slice that permits arbitrary spill
-storage.
+The first component sums the [split budgets](#bounding-splits-per-bundle).
+For the second, order **all** slices by decreasing
+[eviction priority](#eviction-priority), breaking ties by bundle index
+and then by position in the bundle's slice list. Write `1` for each
+unassigned slice and `0` for each assigned slice. Interpret these bits as
+a binary number, most significant bit first. The empty list gives zero.
 
-- `Split` increases `S(b)` by one. The total remaining budget falls by one
-  regardless of how the four counters change.
-- `Place` leaves the budget and all ranks unchanged. The selected slice's
-  counter falls by one. Every evicted slice has strictly lower rank, so only
-  counters to the right can increase.
+- `Split` adds one slice to the partition, decreasing the remaining budget
+  by one. The new bit count and ordering do not matter.
+- `Place` preserves the partition and every priority, so each slice keeps
+  its bit position. The selected slice changes from `1` to `0`. Only
+  strictly lower-priority occupants can be evicted, so every change from
+  `0` to `1` occurs to its right. Clearing a bit of value `2^k` outweighs
+  even setting all lower bits, whose values sum to `2^k − 1`.
 
-For example, placing one full-instruction requirement can evict an Early and
-a Late requirement from the same register.
+For example, suppose four rank-0 slices have weights 100, 80, 60 and 40
+in that order. Placing the second slice evicts the last two.
 
 ```text
-Before    (12, 0, 1, 0, 3)
-After     (12, 0, 0, 2, 3)
+Before    0100    (12, 4)
+After     0011    (12, 3)
 ```
 
-The first difference is the decrease in `pendingFull`. Lexicographic order
-on this fixed tuple of natural numbers is well founded, so every run ends
-regardless of worklist order or cost estimates. A `blocked` decision ends
-the run immediately and requires no decrease in the measure.
+The measure decreases even though the number of pending slices grows.
+Every step strictly decreases the pair, so no run can continue indefinitely.
+A `blocked` decision ends the run immediately.
+
+The bit order exists only in the proof. The implementation need not build
+the number or follow this order when [selecting a slice](#slice-selection).
 
 ## Progress for any unassigned slice
 
@@ -1468,9 +1469,10 @@ split off the portion that needs `x0` at instruction 1. Giving A the highest
 rank would let its extended occupancy block B even though the fixed
 requirements never overlap.
 
-The same argument applies to fixed stack locations and function entry
-parameters. The backend must account for physical aliases and check
-simultaneous requirements at entry as well as inside instructions.
+The same argument applies to a fixed stack cell. Suppose A has a fixed
+use of that cell and stays there until a later flexible use. B requires
+the cell between those uses. B can evict A because A can split. Treating
+the cell as an eviction-free spill slot would incorrectly block B.
 
 #### Case 3 — Flexible register requirements
 
@@ -1493,7 +1495,7 @@ the selected occurrence accepts every candidate.
 
 **Every non-evictable blocker on a candidate covers all of `M`.** Fixed
 demands have already been excluded. Splittable and freely spillable slices
-have lower [rank](#eviction-ranks). A remaining blocker must overlap the
+have lower [rank](#eviction-priority). A remaining blocker must overlap the
 selected occurrence, which suffices when `M` contains one phase. When `M`
 contains both phases, a blocker covering only one has lower rank and can
 be evicted.
@@ -1540,9 +1542,8 @@ later point. It therefore starts with a use `U` at `Early(U) = P`. By
 definition, every intervening slice must have an incoming point by the
 [endpoint checks](#slice-endpoint-checks). Ordering forces it to be `P`.
 
-Within this run, no destination can also supply `P` because its endpoints
-would be equal. A second source would have to precede another run, which we
-have excluded. Source uniqueness lets the
+The [cache equation](#adjacency-and-ordering) gives an outgoing `P` only
+to the predecessor of the first destination in this run. This lets the
 [publication scan](#reconstructing-split-transfers-in-one-pass) read one
 source for the entire run.
 
@@ -1578,7 +1579,8 @@ slice. Its incoming point requires a leading use `U` by the
 [endpoint checks](#slice-endpoint-checks).
 
 Since `U` is a use, `origin(b, k)` names its definition `D`. In the
-ordered sequence, `D` precedes the outgoing `P` and `U` follows it. Hence
+ordered sequence, `D` precedes the first incoming `P` and `U` follows it.
+Hence
 
 ```text
 Next(D) ≤ P ≤ Early(U)
@@ -1656,6 +1658,20 @@ The [destinations of a point are consecutive](#finding-the-source-slice),
 so the scan needs only the most recent source in each bundle. Process the
 incoming reference first. An empty slice can receive at one point and
 immediately become the recorded source for the next.
+
+### Repeated call arguments
+
+Pack the definition of `a` and the three arguments of `call(a, a, a)` at indices
+0 through 3. Cut at indices 1, 2 and 3, all at point `P`. The first cut
+establishes A as the source. Each subsequent cut shares the incoming
+reference. No occurrence moves or changes index.
+
+| Slice | Indices | Occurrence | Incoming | Outgoing |
+|---|---|---|---|---|
+| A | `[0, 1)` | Define `a` | — | `P` |
+| B | `[1, 2)` | Operand 0 | `P` | — |
+| C | `[2, 3)` | Operand 1 | `P` | — |
+| D | `[3, 4)` | Operand 2 | `P` | — |
 
 ### One parallel transfer set per point
 
@@ -1922,6 +1938,7 @@ the whole sequence.
 
 ### Agreement across occurrences
 
+Consider one execution of an instruction under the scanned timing model.
 Start with agreement immediately after the incoming transfers. Follow the
 [timings supplied by the scan](#immutable-allocation-input).
 
@@ -2155,6 +2172,38 @@ assignment. Relating these paths and definition values to MachineSSA and
 emitted code is the separate [instruction fidelity](#instruction-fidelity)
 obligation.
 
+### Agreement at intermediate transfer boundaries
+
+The allocator proves agreement at every occurrence under the parallel
+schedule semantics. The materializer preserves the final values and types
+of each uninterrupted sequence. An intermediate state between phases need
+never occur in the emitted code.
+
+Suppose a conditional branch passes `(a, b)` to both successors. Before
+the exit transfers, `x0` holds `a` and `x1` holds `b`, both of type
+`GPR64`. The true successor expects this arrangement. The false successor
+expects `a` in `x1` and `b` in `x0`. The allocator assigns the edge arguments
+on both arms to match the false successor.
+
+```text
+Block exit     { x0 ← x1, x1 ← x0 }
+True edge      { x0 ← x1, x1 ← x0 }
+False edge     {}
+```
+
+The materializer composes the common exit transfers with each arm separately.
+
+| Arm | Combined effect | Successor receives |
+|---|---|---|
+| True | The two swaps cancel | `a` in `x0`, `b` in `x1` |
+| False | The exit swap remains | `a` in `x1`, `b` in `x0` |
+
+On the true arm, the scheduled edge transfer reads `b` from `x0` after the
+exit swap. The allocator must justify that read and
+[its type](#type-consistency-across-block-exit-and-edge-transfers).
+No original instruction observes the intermediate state, so the emitted
+true arm needs no copies.
+
 ### Future optimization
 
 Eliminating redundant stores is an independent optimization. It would
@@ -2164,25 +2213,359 @@ the slot already holds the required value and allocation type on every path
 reaching that point. Reusing the same slot after a gap gives no such
 guarantee.
 
+## Allocation strategy
+
+The following policy makes four decisions. Its costs affect allocation
+quality. The [strategy interface](#strategy-interface) and
+[eviction order](#eviction-priority) determine which choices are legal.
+
+| Decision | What the strategy selects |
+|---|---|
+| Packing | Which [merge requests to try first](#merge-order) |
+| Slice | Which [unassigned slice to consider next](#slice-selection) |
+| Placement | Whether to place the slice and which legal location to use, including any evictions |
+| Split | If splitting, which occurrence index and, when required, which transfer point to use |
+
+Packing finishes before assignment begins. During assignment, queue order
+determines which slice gets a turn. Eviction priority determines which
+occupants it can displace. Neither determines which register to try first.
+
+### Estimating execution frequency
+
+Without profile data, start with a block frequency of one and multiply
+by ten for each level of loop nesting, up to depth ten. Instructions
+inherit their block's frequency. An edge takes the lower frequency of
+its source and destination.
+
+```text
+blockFrequency(B)    = 10 ^ min(loopDepth(B), 10)
+edgeFrequency(A → B) = min(blockFrequency(A), blockFrequency(B))
+```
+
+Below the depth cap, entry and exit usually cost less than a backedge.
+An edge directly between sibling loops can receive too much weight because
+the estimate uses only the depths of its endpoints.
+
+### Merge order
+
+Sort all individual `BlockEdge` and `SameAsInput` connections together
+once by decreasing estimated execution frequency. Use the edge frequency
+for `BlockEdge` and the instruction frequency for `SameAsInput`. Visit each
+connection in that order and [attempt to merge](#merging-bundles) the
+current bundles of its endpoints. Keep the order fixed as bundles merge.
+
+### Eviction weight and transfer cost
+
+**Eviction weight** at rank 0 measures the frequency-weighted intrinsic
+register benefit per unit of [physical coverage](#physical-coverage).
+
+```text
+benefit(slice)  = Σ frequency(o) for o in slice where o.benefitsFromRegister
+coverage(slice) = Σ over physical intervals [a, b) in slice: (b − a)
+weight(slice)   = benefit(slice) / coverage(slice)
+```
+
+Only the numerator uses estimated execution frequencies. The denominator
+sums unweighted interval lengths, excluding gaps.
+
+The allocator sums the estimated execution frequencies of marked
+occurrences. For example, the scanner marks an `AnyLocation` arithmetic
+input on x86 when register residency saves a memory read. It leaves an
+`AnyLocation` recovery use unmarked when stack residency costs nothing
+on the normal path. An empty slice has no occurrences and therefore
+has zero weight.
+
+**Transfer cost** guides the choice among legal placements. Estimate the
+incoming and outgoing transfers for each candidate using the current
+locations of connected slices. These costs can change after any placement
+or eviction, so they do not contribute to eviction weight.
+
+For example, consider an empty slice `B` between two assigned slices.
+
+| Assignments | Place `B` in `x0` | Place `B` in spill slot `S0` |
+|---|---|---|
+| `x0 → B → x0` | No moves | Store, then reload |
+| `S0 → B → S0` | Reload, then store | No moves |
+
+The slice has weight zero in both cases. Its preferred location changes.
+
+### Slice selection
+
+At each iteration, `select` takes an unassigned slice from the first
+nonempty group in this order.
+
+1. **Unsplittable fixed-location slices.** These have structural rank 3.
+   Place them first so later probes see clobbers and other mandatory
+   assignments. Once placed, no slice can evict them.
+2. **All remaining slices except those deferred below.** Select by
+   decreasing [physical coverage](#physical-coverage). Sum the lengths of
+   the slice's intervals, excluding gaps. This gives larger slices first
+   choice while more locations are available.
+3. **Freely spillable slices with zero intrinsic register benefit.** These
+   include empty slices. They can use spare registers or spill slots as
+   guided by transfer cost.
+
+Apply the same order to children of a split and to evicted slices. A newly
+isolated rank-3 child immediately joins the first group.
+
+### Choosing a step
+
+Check the [requirement summary](#slice-location-requirements) first.
+`Incompatible` admits no placement. Go directly to a
+[constraint-driven split](#constraint-driven-splits). Otherwise try the
+following steps in order.
+
+1. **Place without eviction.** For a fixed requirement, probe only the
+   required register or fixed stack cell. Otherwise probe eligible
+   registers. For a freely spillable slice with zero intrinsic benefit,
+   include existing spill slots of the right size class. Take the first
+   conflict-free candidate in [preference order](#placement-preferences).
+2. **Evict and place.** If a candidate permits eviction, use the
+   [eviction tie-breaks](#choosing-evictions). The displaced slices return
+   to the queue.
+3. **Spill or split.** If the slice is [freely spillable](#spill-eligibility)
+   and either unsplittable or of zero intrinsic benefit, [choose a spill slot](#spill-slot-selection).
+   Otherwise take a [pressure-driven split](#pressure-driven-splits) if
+   possible. If neither action is legal, return [`blocked`](#strategy-interface).
+
+A fresh slot is available only in the spill fallback of this policy.
+Probing one in step 1 would bypass eviction for every freely spillable
+slice. An empty slice can reuse a free register or slot in step 1 and
+always qualifies for the fallback. A slice with memory-capable arithmetic
+inputs can still benefit from a register for part of its lifetime.
+
+### Placement preferences
+
+**Probe candidate locations in descending order of benefit.** For each
+register or eligible spill slot, sum the estimated execution frequencies
+of all moves that placing the slice there would eliminate. Count each move
+once, using the current assignment at the other end of the connection.
+Prefer a register over a spill slot on equal benefit. Break ties among
+registers using the [register probe order](#register-probe-order).
+
+| Connection | Match the location of | Frequency to use |
+|---|---|---|
+| Split point | The incoming source or an outgoing destination | Containing block |
+| Block edge | The corresponding argument or successor parameter | That edge |
+| [`SameAsInput`](#emitting-a-destructive-instruction) | The reused input or result | Destructive instruction |
+
+Suppose a block parameter receives an argument in `x0` on an edge taken
+100 times and in `x1` on two edges taken 70 and 60 times. Probe `x1`
+first. It saves an estimated 130 moves, compared with 100 for `x0`.
+
+For the empty slice in `S0 → B → S0`, reusing an available `S0` eliminates
+both transfers, so it wins over a free register when either transfer has
+positive estimated frequency.
+
+Recompute these benefits at placement time. They affect probe order only.
+The usual placement and [eviction rules](#eviction-priority) still apply.
+
+For example, in `A @ x0 → B → C @ x0`, placing `B` in `x0` eliminates
+both moves if the slices only touch. If `A` retains an
+[Early use](#values-that-survive-an-instruction) at the first split point,
+its coverage overlaps `B`'s. The ordinary
+[interference check](#storage-interference-and-slice-conflicts) rules out
+keeping both in `x0`.
+
+### Register probe order
+
+For equal move-elimination benefits, follow the target's preference groups
+in order. **Rotate the allocation order within each group independently.**
+For each nonempty group, start at the following index and wrap around.
+
+```text
+offset = (bundleId + firstCoveragePosition) % groupSize
+```
+
+When all benefits are zero, probe the entire preferred group before
+trying the next group. Rotation spreads the first probes across registers
+without changing the target's group order. The bundle ID and the start of
+the slice's first physical interval determine the offset, so requeuing a
+slice requires no additional state.
+
+### Spill-slot selection
+
+For every spill placement, consider all [available slots](#placing-a-spilled-slice)
+of the required size class. Choose the slot with the highest
+[frequency-weighted benefit](#placement-preferences) from eliminated moves,
+breaking ties by lowest slot ID. Allocate a fresh slot only when no existing
+slot of that size class is available.
+
+### Choosing evictions
+
+A register or a required fixed stack cell permits eviction exactly when
+every conflict has strictly lower [priority](#eviction-priority) than the
+selected slice. An ordinary spill slot must be free. A fixed requirement
+gives only one candidate, so no tie-break is needed.
+
+When several registers permit eviction, prefer
+
+1. The lowest maximum priority among the conflicting slices.
+2. The fewest distinct conflicting slices if the maxima are equal.
+3. The earliest register in [probe order](#register-probe-order) if both
+   measures tie.
+
+Count each conflicting slice once, even if several of its physical
+intervals overlap the selected slice. [`Place`](#assignment-steps) removes
+all conflicts and assigns the chosen location in one step.
+
+### Choosing a split point
+
+Both kinds of split return two unassigned children to the queue. The
+[cut rules](#linear-splits) determine which combinations of occurrence
+index and transfer point are legal.
+
+#### Constraint-driven splits
+
+**Choose the longest prefix with compatible location requirements.**
+Scan the slice's occurrences in order, intersecting their
+[location requirements](#slice-location-requirements). Cut immediately
+before the first occurrence that makes the intersection empty. Each
+occurrence is individually valid, so this is an interior index and
+[admits a legal split](#constant-time-splittability). If the cut separates
+occurrences of the same value, choose the latest legal transfer point,
+`Early` of the first incompatible use. A cut before an independent
+definition requires no transfer.
+
+For example, in `Def(x0), Use(AnyRegister), Use(x1)`, the prefix keeps
+the definition and the flexible use. Ignore other slices when choosing
+both the cut and the transfer point. If a clobber occupies `x0` before
+the transfer, leave that interference to pressure-driven splitting.
+
+#### Pressure-driven splits
+
+When a slice has compatible requirements but [the strategy chooses to
+split](#choosing-a-step) because of interference, try the following options
+in order. Stop at the first option that yields a legal cut.
+
+1. **Conflict-free prefix.** For each candidate register, find
+   the latest legal cut that leaves the left child free of conflicts on
+   that register. Compare the longest such prefix with shorter conflict-free
+   prefixes ending at entries to enclosing loops. Choose the cut with the
+   lowest [estimated cost](#cost-of-a-split), breaking ties in favour of
+   the longest prefix. Check each left child's actual
+   [physical coverage](#physical-coverage), including any use retained at
+   the cut. A cut before an independent definition needs no transfer.
+2. **Earliest available register.** If no prefix fits, find the earliest
+   legal cut at which a candidate register is free for the start of the
+   right child. Compare it with later legal cuts at exits from enclosing
+   loops where a candidate register is also free for the start of the
+   right child. Choose the cut with the lowest [estimated cost](#cost-of-a-split),
+   breaking ties in favour of the earliest cut.
+   Skip a conflict end if another occupant immediately takes
+   the register. If the conflict ends at Late, check availability again at
+   the next legal boundary.
+3. **Bisect by occurrence count.** If neither search finds a cut and the
+   slice has at least two occurrences, compare the midpoint by occurrence
+   count with legal cuts at the entries and exits of enclosing loops.
+   Choose the cut with the lowest [estimated cost](#cost-of-a-split),
+   breaking ties in favour of the smallest difference between the
+   children's occurrence counts.
+   [Every interior index permits a split](#constant-time-splittability),
+   even when no register is free anywhere in the slice.
+4. **Trim a single occurrence.** Cut at `Next(D)` for a definition or
+   `Early(U)` for a use, following the
+   [splittability test](#constant-time-splittability). If both ends can
+   be trimmed, choose the cut that removes the most physical coverage
+   from the slice retaining the use. Trim the left end first on a tie.
+   Reconsider that slice when it returns to the front of the queue.
+   A [Late use already at minimum coverage](#splitting-a-late-use-at-minimum-coverage)
+   can still shed its outgoing continuation at Early.
+
+**The last two options make the search complete.** A slice reaching this
+search is nonempty and splittable. With two or more occurrences an interior
+index always works. With one occurrence the splittability test supplies a
+legal trim. The strategy can therefore use the first two searches purely
+to improve placement quality.
+
+#### Cost of a split
+
+**Loop depth guides the choice of occurrence cut.** A packed slice can
+span several blocks, but packing preserves each block parameter definition
+and edge argument use. For a cut within one value, the
+[cut bounds](#bounding-a-split-point-by-its-definition-and-use) keep every
+legal transfer point in the same basic block. All those points have the
+same estimated execution frequency under a block-level cost model.
+
+Estimate the moves introduced by any cut assuming the children receive
+different locations.
+
+```text
+cost(cut) = frequency of the new split transfer, if any
+          + sum of frequencies of all connections crossing the cut
+```
+
+Use the containing block's frequency for a new split transfer. A cut
+between live ranges contributes zero to this term. In both cases, count
+each [connection](#connections) with one endpoint in each child once,
+in either direction. Use the edge frequency for `BlockEdge` and the
+instruction frequency for `SameAsInput`.
+
+**Within a live range.** Suppose all three ranges below share a slice.
+
+```text
+A(a):
+    jump B(a)
+B(b):
+    use b
+    use b
+    branch condition, B(b), C(b)
+C(c):
+    return c
+```
+
+Cutting between the uses in B separates the parameter definition from
+its backedge argument. If the left child gets `x0` and the right gets
+`x1`, the split copies `x1 ← x0` and the backedge copies `x0 ← x1`.
+At loop depth one, the estimated cost is `10 + 10 = 20`.
+
+**Between live ranges.** Suppose four live ranges are packed in block
+order A, B, C, D. Blocks B and C form a loop at depth one.
+The [static frequency estimate](#estimating-execution-frequency)
+gives B and C weight 10 and A and D weight 1.
+
+```text
+A(a):
+    jump B(a)
+B(b):
+    branch condition, C(b), D(b)
+C(c):
+    jump B(c)
+D(d):
+    return d
+```
+
+| Cut | Crossing connections and frequencies | Estimated cost |
+| --- | --- | ---: |
+| Before the definition of `c` | B → C (10), C → B (10), B → D (1) | 21 |
+| Before the definition of `b` | A → B (1) | 1 |
+
+When pressure arises in C, cutting before B keeps the loop parameter and
+backedge argument together and confines the potential move to the entry edge.
+
+For a value carried unchanged around a loop, suppose the loop parameter
+and backedge argument share a spill slot `S`. With the outer ranges in
+separate slices, the entry and exit edges can use different registers.
+
+```text
+                 before loop       loop        after loop
+Location             x0              S             x1
+Edge transfer                     S ← x0          x1 ← S
+```
+
+Reloading into `x1` costs the same as reloading into `x0` here. Keeping the
+two outer portions in one slice would force the same register on both sides
+and could cause an eviction after the loop. If an edge bypasses the loop,
+its `BlockEdge` connections can still favor matching registers.
+
+The choice of cut affects cost. Every legal cut consumes one unit of the
+same [split budget](#bounding-splits-per-bundle).
+
 ## Split examples
 
 The index determines which occurrences stay together. A transfer point
 determines when the value is copied. The two choices can vary independently
 within the [cut bounds](#linear-splits).
-
-### Repeated call arguments
-
-Pack `a`'s definition and the three arguments of `call(a, a, a)` at indices
-0 through 3. Cut at indices 1, 2 and 3, all at point `P`. The first cut
-establishes A as the source. Each subsequent cut shares the incoming
-reference. No occurrence moves or changes index.
-
-| Slice | Indices | Occurrence | Incoming | Outgoing |
-|---|---|---|---|---|
-| A | `[0, 1)` | Define `a` | — | `P` |
-| B | `[1, 2)` | Operand 0 | `P` | — |
-| C | `[2, 3)` | Operand 1 | `P` | — |
-| D | `[3, 4)` | Operand 2 | `P` | — |
 
 ### Separating uses at one instruction
 
@@ -2223,24 +2606,6 @@ before the add**, including the cut between the two Late uses.
 The second cut is legal even when the strategy would avoid it. If both
 cuts are made, the new slices read the same incoming `a` in
 [one parallel set](#one-parallel-transfer-set-per-point).
-
-### Empty slices
-
-Two cuts at the same index but different points `P < Q` isolate a slice with
-no occurrences. It carries the value between those points. It may use a
-register or spill storage. A further cut at the same index requires
-`P < R < Q`.
-
-```text
-                    Indices   Incoming   Outgoing
-Before              [k, k)       P          Q
-
-After, left         [k, k)       P          R
-After, right        [k, k)       R          Q
-```
-
-The children can use different registers. If the points are consecutive in
-transfer order, no further cut exists.
 
 ### Isolating an Early use
 
@@ -2324,7 +2689,7 @@ inclusion in the [axiom audit](../proofs/jit/CloverJIT/Audit.lean).
 |---|---|
 | Scanner and backend | Separately prove [instruction fidelity](#instruction-fidelity), well-formedness and backend feasibility for each supported target and ABI. |
 | Packing | Prove [`PackingCorrect`](#packing-correctness) once for the immutable bundles, preserving every scanned definition–use group and allocation type. |
-| Assignment | Establish [`Valid`](#state-invariants) initially and preserve it through `Place` and `Split`. Check the [cached requirement summary](#slice-location-requirements) and [eviction rank](#eviction-ranks) against the slice. |
+| Assignment | Establish [`Valid`](#state-invariants) initially and preserve it through `Place` and `Split`. Check the [cached requirement summary](#slice-location-requirements) and [cached eviction priority](#eviction-priority) against their definitions. |
 | Strategy | Prove termination for every permitted choice and progress for feasible inputs. |
 | Value flow | Prove direct agreement between physical storage and the current execution of the supplying definition. Check each supplied edge binding across block executions. |
 | Frame layout | Preserve and reflect interference. Prove whole-cell storage compatibility for fixed and spill locations. |
@@ -2333,13 +2698,16 @@ inclusion in the [axiom audit](../proofs/jit/CloverJIT/Audit.lean).
 
 ### Local proof checks
 
-For the isolated flexible-register model, check the three capacity bounds
-and the [placement lemma](#case-3--flexible-register-requirements) for each
-nonempty phase set. With fixed demands accounted for
-and only unsplittable flexible register requirements pending, the
-[global measure](#global-termination-measure) reduces to the lexicographic
-pair `(pendingFull, pendingHalf)`. Check that placing a full interval
-decreases this pair even when it displaces two halves.
+Check that a mandatory fixed stack cell can displace a lower-priority
+occupant, while an occupied spill slot never permits eviction. Check that
+an incompatible slice takes a constraint-driven split before any probe.
+
+Check the [placement lemma](#case-3--flexible-register-requirements) for
+each nonempty phase set. Check that [`pendingBits`](#global-termination-measure)
+decreases when a full interval displaces two halves and when one splittable
+slice displaces several lighter slices. Reject a placement with even one
+equal-priority conflict. Check that placement and eviction preserve every
+priority and that splitting computes priorities only for the two children.
 
 ### C++ correspondence
 
