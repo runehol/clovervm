@@ -50,4 +50,7 @@ import CloverJIT.Allocation.PackingExamples
 import CloverJIT.Allocation.Assignment
 import CloverJIT.Allocation.AssignmentProofs
 import CloverJIT.Allocation.AssignmentExamples
+import CloverJIT.Allocation.Validity
+import CloverJIT.Allocation.ValidityProofs
+import CloverJIT.Allocation.ValidityExamples
 import CloverJIT.Audit

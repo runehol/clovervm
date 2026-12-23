@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.ValidityProofs
 import CloverJIT.Allocation.AssignmentProofs
 import CloverJIT.Allocation.PackingProofs
 import CloverJIT.Allocation.FeasibilityProofs
@@ -508,3 +509,25 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.initial_unassigned' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.initial_unassigned
+
+/- Physical coverage and assignment validity -/
+
+/-- info: 'CloverJIT.Allocation.Assignment.initial_valid' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.initial_valid
+
+/-- info: 'CloverJIT.Allocation.ValidPartition.uniqueOwner' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ValidPartition.uniqueOwner
+
+/-- info: 'CloverJIT.Allocation.ValidPartition.firstGroup' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ValidPartition.firstGroup
+
+/-- info: 'CloverJIT.Allocation.ValidPartition.origins' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ValidPartition.origins
+
+/-- info: 'CloverJIT.Allocation.ValidPartition.internalNonOverlap' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ValidPartition.internalNonOverlap
