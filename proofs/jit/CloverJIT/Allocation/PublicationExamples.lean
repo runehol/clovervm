@@ -1,4 +1,4 @@
-import CloverJIT.Allocation.PublicationProofs
+import CloverJIT.Allocation.SplitDestinations
 import CloverJIT.Allocation.ProblemExamples
 
 namespace CloverJIT.Allocation.Examples
@@ -36,6 +36,17 @@ private def fanPub := fan.publish layout (scan := fanScan) (a := machine)
 #guard copies fanPub.splits == [(2, [(x 0, x 1), (x 2, x 1)])]
 #guard fanPub.occurrences.map (fun (k, l) => (k, l.snd.storage)) ==
   [(param.anchor, x 1), (input.anchor, x 0), (repeated.anchor, x 2)]
+
+-- The first receipt keeps x1. Its origin remains in the assignment,
+-- but publication emits only the second receipt, still reading x1.
+private def keep := single [param, input, repeated]
+  [part 0 1 none (reg 1), part 1 2 (some 2) (reg 1), part 2 3 (some 2) (reg 2)]
+example : keep.Valid machine := by decide
+private def keepPub := keep.publish layout (scan := fanScan) (a := machine)
+  (by decide) (pack_correct machine fanScan (by decide) []) (by decide) (by decide)
+
+#guard keep.originKeys layout == [(1, x 1), (2, x 1), (2, x 2)]
+#guard copies keepPub.splits == [(2, [(x 2, x 1)])]
 
 -- The empty bridge has no anchor. It still contributes a store and a
 -- reload. The argument and parameter already agree, so the edge vanishes.

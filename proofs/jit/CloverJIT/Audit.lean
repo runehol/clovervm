@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.SplitDestinations
 import CloverJIT.Allocation.OriginKeys
 import CloverJIT.Allocation.StorageCompatibility
 import CloverJIT.Allocation.FrameLayout
@@ -893,3 +894,15 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.originKeys_nodup' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.originKeys_nodup
+
+/-- info: 'CloverJIT.Allocation.Publication.group_destinations' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Publication.group_destinations
+
+/-- info: 'CloverJIT.Allocation.Assignment.splitKeys_sublist' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.splitKeys_sublist
+
+/-- info: 'CloverJIT.Allocation.Assignment.split_destinations' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.split_destinations

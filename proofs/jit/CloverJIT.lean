@@ -79,6 +79,7 @@ import CloverJIT.Allocation.PublicationProofs
 import CloverJIT.Allocation.PublicationExamples
 import CloverJIT.Allocation.FrameLayout
 import CloverJIT.Allocation.OriginKeys
+import CloverJIT.Allocation.SplitDestinations
 import CloverJIT.Allocation.StorageCompatibility
 import CloverJIT.Allocation.FrameLayoutExamples
 import CloverJIT.Allocation.ReferenceStrategyExamples
