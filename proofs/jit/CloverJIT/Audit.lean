@@ -7,6 +7,7 @@ import CloverJIT.Allocation.SplitOrigins
 import CloverJIT.Allocation.SplitAgreement
 import CloverJIT.Allocation.Definitions
 import CloverJIT.Allocation.DefinitionAgreement
+import CloverJIT.Allocation.UseAgreement
 import CloverJIT.Allocation.FrameLayout
 import CloverJIT.Allocation.PublicationProofs
 import CloverJIT.Allocation.Completion
@@ -1061,3 +1062,15 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.mem_split_iff' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.mem_split_iff
+
+/-- info: 'CloverJIT.Allocation.ValidPartition.use_run' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ValidPartition.use_run
+
+/-- info: 'CloverJIT.Allocation.Bundle.containsGroup.use_supplier' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Bundle.containsGroup.use_supplier
+
+/-- info: 'CloverJIT.Allocation.Assignment.use_observes_definition' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.use_observes_definition

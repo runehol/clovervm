@@ -1,4 +1,5 @@
 import CloverJIT.Allocation.SplitAgreement
+import CloverJIT.Allocation.UseAgreement
 import CloverJIT.Allocation.Definitions
 import CloverJIT.Allocation.FeasibilityExamples
 
@@ -46,6 +47,20 @@ example : splitEffect fanPub fanUnique 2 (x 0) = .program (x 1) ∧
 
 #guard fanPub.occurrences.map (fun (k, l) => (k, l.snd.storage)) ==
   [(param.anchor, x 1), (input.anchor, x 0), (repeated.anchor, x 2)]
+
+-- The second operand reads the parameter in x2 immediately after the
+-- transfer at its own position, independently of the first operand in x0.
+example {V : Type} (values : OccurrenceAnchor → V) (physical : AnyStorage target → V)
+    (agree : fan.Agrees layout values physical (Run.availableAfter 2)) :
+    physical (.program (x 2)) = values param.anchor := by
+  obtain ⟨d, head, loc, _, lookup, read⟩ := Assignment.use_observes_definition
+    (s := fan) (range := range [param, input, repeated]) (u := repeated)
+    (by decide) (pack_correct machine fanScan (by decide) []) (by decide) (by decide)
+    List.mem_cons_self (.tail _ (.tail _ List.mem_cons_self)) rfl agree
+  change some param = some d at head
+  change some ⟨.gpr64, (reg 2).project layout⟩ = some loc at lookup
+  rw [← Option.some.inj head, ← Option.some.inj lookup] at read
+  exact read
 
 -- The first receipt keeps x1. Its origin remains in the assignment,
 -- but publication emits only the second receipt, still reading x1.

@@ -250,8 +250,12 @@ check the resulting occurrence order and ownership.
 - [x] [Carry agreement across definitions](../proofs/jit/CloverJIT/Allocation/DefinitionAgreement.lean).
   A definition writes only its own run. Occupancy at `P` is availability
   before `P + 1`.
-- [ ] Prove that uses read their supplying definitions. Instantiate agreement
-  for values and types and account for repeated loop executions.
+- [x] [Prove that uses read their supplying definitions](../proofs/jit/CloverJIT/Allocation/UseAgreement.lean).
+  Packing preserves each scanned definition and its uses. After transfers
+  at the use position, the owning run is available and its published
+  location holds the value of that definition.
+- [ ] Instantiate agreement for values and types and account for repeated
+  loop executions.
 - [ ] Establish the entry invariant independently for each edge. Validate
   complete sequences with `TraceReads.append_iff`, including reads later
   eliminated by composing exit and edge transfers.
