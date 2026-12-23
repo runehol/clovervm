@@ -238,9 +238,12 @@ semantics. Comparison does not normalize indices. See the
 
 - Managed construction and reinitialization, length and truth testing,
   read-only `maxlen`, forward iteration, `append`, `appendleft`, `pop`,
-  `popleft`, `extend`, and `extendleft` follow the supported CPython 3.14.10
-  behavior. The list-backed ring grows geometrically, clears vacated slots,
-  and retains peak capacity during steady-state end operations.
+  `popleft`, `extend`, `extendleft`, `clear`, and shallow `copy` follow the
+  supported CPython 3.14.10 behavior. The list-backed ring grows geometrically,
+  clears vacated slots, and retains peak capacity during steady-state end
+  operations. Clearing a nonempty deque releases its ring and invalidates
+  iterators. Clearing an empty deque leaves iterators valid. A subclass copy
+  calls its type with the source deque and passes the bound when present.
 - Extension uses the existing iteration protocol and snapshots direct
   self-extension through `list`. Sequence-only iteration, descriptor-backed
   iterator hooks, and list length-hint callbacks remain VM gaps. `maxlen`
@@ -248,8 +251,8 @@ semantics. Comparison does not normalize indices. See the
   subclasses, within the signed 64-bit platform range. Custom `__index__`
   conversion and exact managed argument/iteration diagnostics are deferred.
 - Rotation, reverse iteration, indexing and item mutation, other methods and
-  protocols (including copy, pickle, and iterator length hints), and CPython's
-  weak-reference and finalizer semantics are outside this slice. Storage is
+  protocols (including `__copy__`, pickle, and iterator length hints), and
+  CPython's weak-reference and finalizer semantics are outside this slice. Storage is
   initialized by the managed `__init__`; CPython's allocation-only behavior
   for direct `__new__` calls or subclasses that skip base initialization is
   outside the supported construction paths.
