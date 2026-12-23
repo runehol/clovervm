@@ -77,5 +77,7 @@ import CloverJIT.Allocation.ValueFlow
 import CloverJIT.Allocation.Publication
 import CloverJIT.Allocation.PublicationProofs
 import CloverJIT.Allocation.PublicationExamples
+import CloverJIT.Allocation.FrameLayout
+import CloverJIT.Allocation.FrameLayoutExamples
 import CloverJIT.Allocation.ReferenceStrategyExamples
 import CloverJIT.Audit

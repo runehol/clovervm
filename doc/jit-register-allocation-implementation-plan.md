@@ -205,9 +205,13 @@ check the resulting occurrence order and ownership.
   The [proofs](../proofs/jit/CloverJIT/Allocation/PublicationProofs.lean)
   relate the one-pass split scan to the unique source in the final partition.
   Packaging each list as a `ParallelTransfer` awaits destination uniqueness.
-- [ ] State the frame layout contract and prove that projection preserves
-  and reflects interference. Establish whole-cell compatibility, scratch
-  exclusion and unique destinations, including successor parameters.
+- [x] State the [frame layout contract](../proofs/jit/CloverJIT/Allocation/FrameLayout.lean)
+  for locations used by assigned slices, including empty bridges. Prove
+  that projection preserves and reflects interference and leaves every
+  pairwise conflict check unchanged.
+- [ ] Establish whole-cell storage compatibility and scratch exclusion.
+- [ ] Prove destination uniqueness for split transfers and successor parameters.
+- [ ] Package the published lists as materializer `ParallelTransfer` values.
 - [ ] Prove agreement before and after transfers over an arbitrary value
   domain. Instantiate it for values and types. Account for unavailable
   definitions, unrelated live-through values and repeated loop executions.

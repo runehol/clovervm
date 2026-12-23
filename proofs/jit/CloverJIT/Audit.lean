@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.FrameLayout
 import CloverJIT.Allocation.PublicationProofs
 import CloverJIT.Allocation.Completion
 import CloverJIT.Allocation.ValueFlow
@@ -842,3 +843,19 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.publish_edge' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.publish_edge
+
+/-- info: 'CloverJIT.Allocation.Assignment.usesLocation' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.usesLocation
+
+/-- info: 'CloverJIT.Allocation.FrameLayoutLaws.project_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.FrameLayoutLaws.project_iff
+
+/-- info: 'CloverJIT.Allocation.Occupant.project_conflicts' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Occupant.project_conflicts
+
+/-- info: 'CloverJIT.Allocation.Assignment.ConflictFree.project' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.ConflictFree.project

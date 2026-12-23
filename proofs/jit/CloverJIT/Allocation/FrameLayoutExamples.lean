@@ -1,0 +1,86 @@
+import CloverJIT.Allocation.FrameLayout
+import CloverJIT.Allocation.FeasibilityExamples
+
+namespace CloverJIT.Allocation.Examples
+
+open TransferExamples
+
+-- The first definition occupies [1,2), the second [2,4).
+private def simd : Occurrence target .simd64 :=
+  ⟨2, .defn, .result ⟨1⟩, .anyLocation, false⟩
+
+private def pair (x : Location target .gpr64) (y : Location target .simd64) :
+    Assignment (T := target) #[⟨.gpr64, [param]⟩, ⟨.simd64, [simd]⟩] where
+  slices i := by
+    match i with
+    | ⟨0, _⟩ => exact [⟨0, 1, none, some x⟩]
+    | ⟨1, _⟩ => exact [⟨0, 1, none, some y⟩]
+    | ⟨n+2, h⟩ => exact False.elim (by change n + 2 < 2 at h; omega)
+
+private def slot : SpillSlotId := ⟨8, 0⟩
+private def reuse := pair (.spill slot) (.spill slot)
+private def layout : FrameLayout target := fun _ _ => ⟨0⟩
+
+example : reuse.Valid machine := by decide
+
+private theorem pair_occupants (x : Location target .gpr64) (y : Location target .simd64) :
+    (pair x y).occupants = [⟨.gpr64, x, [⟨1, 2⟩]⟩, ⟨.simd64, y, [⟨2, 4⟩]⟩] := by
+  rfl
+
+private theorem usedSpill {t : target.AllocationType} {id : SpillSlotId}
+    (used : reuse.UsesLocation (t := t) (.spill id)) :
+    id = slot ∧ target.stackStorage (layout t id) = .stack 0 8 := by
+  obtain ⟨_, mem⟩ := used
+  rw [reuse, pair_occupants, List.mem_cons, List.mem_singleton] at mem
+  rcases mem with h | h <;> cases h <;> exact ⟨rfl, rfl⟩
+
+private theorem noFixed {t : target.AllocationType} {cell : target.StackAccess t}
+    (used : reuse.UsesLocation (.physical (.stack cell))) : False := by
+  obtain ⟨_, mem⟩ := used
+  rw [reuse, pair_occupants, List.mem_cons, List.mem_singleton] at mem
+  rcases mem with h | h <;> cases h
+
+private theorem reuseLaws : FrameLayoutLaws machine reuse layout where
+  sameSlot _ x y := (usedSpill x).2.trans (usedSpill y).2.symm
+  distinctSlots x y ne := (ne ((usedSpill x).1.trans (usedSpill y).1.symm)).elim
+  spillFixed _ y := (noFixed y).elim
+  fixedAlias x := (noFixed x).elim
+
+example : (reuse.occupants.map (Occupant.project layout)).Pairwise
+    fun x y => x.conflicts machine y = false :=
+  Assignment.ConflictFree.project (by decide) machineLaws reuseLaws
+
+private theorem left (x : Location target .gpr64) (y : Location target .simd64) :
+    (pair x y).UsesLocation x :=
+  ⟨[⟨1, 2⟩], by rw [pair_occupants]; exact List.mem_cons_self⟩
+
+private theorem right (x : Location target .gpr64) (y : Location target .simd64) :
+    (pair x y).UsesLocation y :=
+  ⟨[⟨2, 4⟩], by rw [pair_occupants]; exact .tail _ List.mem_cons_self⟩
+
+-- An offset chosen by register class would split one logical slot in two.
+private def byClass : FrameLayout target :=
+  fun t _ => ⟨if t.registerClass == .gpr then 0 else 8⟩
+
+example : ¬ FrameLayoutLaws machine reuse byClass := by
+  intro laws
+  have eq := laws.sameSlot slot (left _ _) (right _ _)
+  exact (by decide : (Storage.stack 0 8) ≠ .stack 8 8) eq
+
+-- Distinct slots may not alias, even at disjoint lifetimes.
+example : ¬ FrameLayoutLaws machine (pair (.spill slot) (.spill ⟨8, 1⟩)) layout := by
+  intro laws
+  exact laws.distinctSlots (left _ _) (right _ _) (by decide) (machineLaws.refl _)
+
+example : ¬ FrameLayoutLaws machine (pair (.spill slot) (.physical (.stack ⟨0⟩))) layout := by
+  intro laws
+  exact laws.spillFixed (left _ _) (right _ _) (machineLaws.refl _)
+
+-- Two different fixed cells cannot partially overlap.
+example : ¬ FrameLayoutLaws machine
+    (pair (.physical (.stack ⟨0⟩)) (.physical (.stack ⟨4⟩))) layout := by
+  intro laws
+  have eq := laws.fixedAlias (left _ _) (right _ _) (Or.inr ⟨by decide, by decide⟩)
+  exact (by decide : (Storage.stack 0 8) ≠ .stack 4 8) eq
+
+end CloverJIT.Allocation.Examples
