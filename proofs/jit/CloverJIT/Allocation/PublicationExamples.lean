@@ -1,4 +1,5 @@
 import CloverJIT.Allocation.SplitAgreement
+import CloverJIT.Allocation.EdgeOrigins
 import CloverJIT.Allocation.UseAgreement
 import CloverJIT.Allocation.Definitions
 import CloverJIT.Allocation.FeasibilityExamples
@@ -189,12 +190,14 @@ private def repeatedScan : LiveRangeScan target :=
     [.blockEdge ⟨0⟩ (argument 0).anchor second.anchor, edge 1, edge 0 1,
      .blockEdge ⟨1⟩ (argument 1 1).anchor second.anchor]⟩
 
-private def repeatedArgs : Assignment (pack repeatedScan []) where
+private def repeatedWith (source : Fin 8) : Assignment (pack repeatedScan []) where
   slices i :=
     let loc : Location target (pack repeatedScan [])[i].allocationType :=
-      .physical (.reg ⟨⟨i.val, by have h := i.isLt; change i.val < 3 at h; omega⟩⟩)
+      .physical (.reg ⟨if i.val == 2 then source else ⟨i.val, by
+        have h := i.isLt; change i.val < 3 at h; omega⟩⟩)
     [{ Slice.whole (pack repeatedScan [])[i] with location := some loc }]
 
+private def repeatedArgs := repeatedWith 2
 example : repeatedArgs.Valid machine := by decide
 private def repeatedPub := repeatedArgs.publish layout (scan := repeatedScan) (a := machine)
   (by decide) (pack_correct machine repeatedScan (by decide) []) (by decide) (by decide)
@@ -206,6 +209,25 @@ private theorem repeatedUnique : repeatedPub.UniqueDestinations := by constructo
 #guard (repeatedPub.edgeSequence repeatedUnique ⟨1⟩).map
   (fun phase => phase.assignments.map (·.dst.storage)) == [[x 0, x 1]]
 #guard (repeatedPub.edgeSequence repeatedUnique ⟨2⟩).isEmpty
+
+-- Both parameters now receive x0. The identity still owns destination x0
+-- on each arm, whether it appears before or after the copy to x1.
+private def sharedArg := repeatedWith 0
+example : sharedArg.Valid machine := by decide
+private def sharedPub := sharedArg.publish layout (scan := repeatedScan) (a := machine)
+  (by decide) (pack_correct machine repeatedScan (by decide) []) (by decide) (by decide)
+private theorem sharedUnique : sharedPub.UniqueDestinations := by constructor <;> decide
+
+#guard copies sharedPub.edges == [(⟨0⟩, [(x 1, x 0)]), (⟨1⟩, [(x 1, x 0)])]
+example : (repeatedScan.connections.filterMap (Publication.edgeTransfer sharedPub.occurrences)).map
+    Publication.destinationKey = [(⟨0⟩, x 1), (⟨1⟩, x 0), (⟨0⟩, x 0), (⟨1⟩, x 1)] := by decide
+
+example {V : Type} (before : AnyStorage target → V) :
+    let after := execute before (ofSchedule (sharedPub.edgeSequence sharedUnique ⟨0⟩))
+    after (.program (x 0)) = before (.program (x 0)) ∧
+    after (.program (x 1)) = before (.program (x 0)) := by
+  intro after
+  constructor <;> rfl
 
 -- Reusing the parameter on one arm instead violates the scan contract.
 example : ¬ WellFormed machine { repeatedScan with connections := [edge 0, edge 0 1] } :=

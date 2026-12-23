@@ -62,13 +62,17 @@ def splitMovesAux (frame : FrameLayout T) (source : Option (Slice T ty))
 def splitMoves (frame : FrameLayout T) (xs : List (Slice T ty)) :=
   splitMovesAux frame none [] xs
 
-def edgeMove (table : OccurrenceAssignments T) :
+/-- Resolve the whole binding before testing for a physical identity. -/
+@[inline] def edgeTransfer (table : OccurrenceAssignments T) :
     Connection → Option (BlockEdgeId × Transfer T)
   | .sameAsInput .. => none
   | .blockEdge e arg param => do
     let ⟨t, src⟩ ← table.lookup arg
     let ⟨u, dst⟩ ← table.lookup param
-    if eq : t = u then move e (eq ▸ src) dst else none
+    if eq : t = u then some (e, ⟨u, dst, eq ▸ src⟩) else none
+
+def edgeMove (table : OccurrenceAssignments T) (c : Connection) :=
+  (edgeTransfer table c).filter fun (_, m) => decide (m.src.storage ≠ m.dst.storage)
 
 /-- Group across bundles and allocation types. Empty phases have no key. -/
 def group [DecidableEq K] (moves : List (K × Transfer T)) : List (K × List (Transfer T)) :=

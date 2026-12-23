@@ -46,11 +46,11 @@ end Assignment
 namespace Publication
 
 /-- Recover the scanned binding and the destination origin together.
-    An emitted move always comes from a block edge, never SameAsInput. -/
+    An identity still reserves its parameter destination. -/
 private theorem edge_origin (wf : WellFormed a scan) (packed : PackingCorrect a scan bs)
     (part : s.Partitioned) (done : s.Complete) {c : Connection} (hc : c ∈ scan.connections)
     {e : BlockEdgeId} {m : Transfer T}
-    (emit : edgeMove (s.occurrenceAssignments frame) c = some (e, m)) :
+    (binding : edgeTransfer (s.occurrenceAssignments frame) c = some (e, m)) :
     ∃ arg param p q t, c = .blockEdge e arg param ∧
       scan.endpoint arg = some (p, t) ∧ scan.endpoint param = some (q, t) ∧
       (.definition param q, m.dst.storage) ∈ s.assignedOrigins frame := by
@@ -61,19 +61,15 @@ private theorem edge_origin (wf : WellFormed a scan) (packed : PackingCorrect a 
     obtain ⟨id, p, q, t, rfl, left, right⟩ := Connection.edge_endpoints valid
     obtain ⟨src, hsrc⟩ := Assignment.lookup_endpoint done part packed left frame
     obtain ⟨dst, hdst, origin⟩ := Assignment.result_origin packed part done right frame
-    have copy : move edge src dst = some (e, m) := by
-      simpa [edgeMove, hsrc, hdst] using emit
-    unfold move at copy
-    split at copy
-    · contradiction
-    · cases copy
-      exact ⟨_, _, p, q, t, rfl, left, right, origin⟩
+    simp [edgeTransfer, hsrc, hdst] at binding
+    obtain ⟨rfl, rfl⟩ := binding
+    exact ⟨_, _, p, q, t, rfl, left, right, origin⟩
 
 /-- Edges may enumerate parameters in any order. Two distinct bindings
     on one arm have distinct parameter anchors and a common entry position. -/
 theorem edgeKeys_nodup (wf : WellFormed a scan) (packed : PackingCorrect a scan bs)
     (part : s.Partitioned) (done : s.Complete) (unique : (s.originKeys frame).Nodup) :
-    ((scan.connections.filterMap (edgeMove (s.occurrenceAssignments frame))).map
+    ((scan.connections.filterMap (edgeTransfer (s.occurrenceAssignments frame))).map
       destinationKey).Nodup := by
   have bindings := wf.2.2.2
   rw [LiveRangeScan.edgeBindings, List.pairwise_filterMap] at bindings
@@ -97,7 +93,10 @@ theorem Assignment.edge_destinations (target : TargetLaws a scratch)
     (free : s.ConflictFree a) (done : s.Complete) :
     ∀ row ∈ (s.publish frame wf packed part done).edges, (row.2.map (·.dst.storage)).Nodup := by
   apply Publication.group_destinations
-  exact Publication.edgeKeys_nodup wf packed part done
+  have unique := Publication.edgeKeys_nodup wf packed part done
     (originKeys_nodup part free packed.valid target laws)
+  unfold Publication.edgeMove
+  rw [← List.filter_filterMap]
+  exact unique.sublist (List.filter_sublist.map _)
 
 end CloverJIT.Allocation

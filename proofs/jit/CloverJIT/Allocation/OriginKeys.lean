@@ -137,7 +137,7 @@ theorem assignedRuns_disjoint (part : s.Partitioned) (free : s.ConflictFree a)
     exact ⟨alias, List.any_eq_true.mpr ⟨i, hi, List.any_eq_true.mpr
       ⟨j, hj, decide_eq_true overlap⟩⟩⟩
 
-private theorem same_key {A B : Type} {xs : List A} {key : A → B} {x y : A}
+theorem same_key {A B : Type} {xs : List A} {key : A → B} {x y : A}
     (unique : (xs.map key).Nodup) (hx : x ∈ xs) (hy : y ∈ xs) (eq : key x = key y) :
     x = y := by
   obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx

@@ -223,8 +223,9 @@ check the resulting occurrence order and ownership.
   preserves destination uniqueness within each parallel set.
 - [x] Prove [edge destination uniqueness](../proofs/jit/CloverJIT/Allocation/EdgeDestinations.lean).
   The entry position and projected storage determine the parameter anchor.
-  Each arm binds distinct parameters, so grouping by edge ID gives unique
-  destinations regardless of connection order.
+  Each arm binds distinct parameters. Prove uniqueness of the edge ID and
+  destination storage pairs before removing identities. Filtering and
+  grouping preserve uniqueness regardless of connection order.
 - [x] [Package published transfers](../proofs/jit/CloverJIT/Allocation/PublishedSequences.lean)
   at lookup time. A missing key yields an empty sequence. A hit wraps the
   existing list in one `ParallelTransfer` using the destination uniqueness
@@ -259,6 +260,10 @@ check the resulting occurrence order and ownership.
   anchor. Values depend on the anchor in this execution. Types come
   directly from the bundle. Given incoming type agreement, prove
   `TraceReads` for the split sequence and agreement after it.
+- [x] [Prove the physical effect of each edge binding](../proofs/jit/CloverJIT/Allocation/EdgeOrigins.lean).
+  Each parameter receives its argument's contents from the state after
+  common exit transfers. An omitted identity retains its storage because
+  no other binding on that arm can write it.
 - [ ] Relate the predecessor and successor value environments on each
   supplied edge binding, allowing repeated executions of the same block.
 - [ ] Establish the entry invariant independently for each edge. Validate

@@ -90,8 +90,19 @@ theorem Connection.edge_endpoints {e : BlockEdgeId} {arg param : OccurrenceAncho
 
 namespace Publication
 
-/-- A valid edge binding is resolved at its common type. The only omitted
-    copy is a physical identity. Packing decisions do not enter the test. -/
+/-- A valid edge binding is resolved at its common type. This includes identities. -/
+theorem edgeTransfer_binding (done : s.Complete) (part : s.Partitioned)
+    (packed : PackingCorrect a scan bs) {e : BlockEdgeId} {arg param : OccurrenceAnchor}
+    (valid : (Connection.blockEdge e arg param).valid scan = true) (frame : FrameLayout T) :
+    let table := s.occurrenceAssignments frame
+    ∃ t, ∃ src dst : ProgramLocation T t, table.lookup arg = some ⟨t, src⟩ ∧
+      table.lookup param = some ⟨t, dst⟩ ∧
+      edgeTransfer table (.blockEdge e arg param) = some (e, ⟨t, dst, src⟩) := by
+  obtain ⟨_, _, _, _, _, left, right⟩ := Connection.edge_endpoints valid
+  obtain ⟨src, hsrc⟩ := Assignment.lookup_endpoint done part packed left frame
+  obtain ⟨dst, hdst⟩ := Assignment.lookup_endpoint done part packed right frame
+  exact ⟨_, src, dst, hsrc, hdst, by simp [edgeTransfer, hsrc, hdst]⟩
+
 theorem edgeMove_binding (done : s.Complete) (part : s.Partitioned)
     (packed : PackingCorrect a scan bs) {e : BlockEdgeId} {arg param : OccurrenceAnchor}
     (valid : (Connection.blockEdge e arg param).valid scan = true) (frame : FrameLayout T) :
@@ -99,10 +110,11 @@ theorem edgeMove_binding (done : s.Complete) (part : s.Partitioned)
     ∃ t, ∃ src dst : ProgramLocation T t, table.lookup arg = some ⟨t, src⟩ ∧
       table.lookup param = some ⟨t, dst⟩ ∧
       edgeMove table (.blockEdge e arg param) = move e src dst := by
-  obtain ⟨_, _, _, _, _, left, right⟩ := Connection.edge_endpoints valid
-  obtain ⟨src, hsrc⟩ := Assignment.lookup_endpoint done part packed left frame
-  obtain ⟨dst, hdst⟩ := Assignment.lookup_endpoint done part packed right frame
-  exact ⟨_, src, dst, hsrc, hdst, by simp [edgeMove, hsrc, hdst]⟩
+  obtain ⟨t, src, dst, left, right, resolved⟩ := edgeTransfer_binding done part packed valid frame
+  refine ⟨t, src, dst, left, right, ?_⟩
+  unfold edgeMove
+  rw [resolved]
+  by_cases eq : src.storage = dst.storage <;> simp [Option.filter, move, eq]
 
 variable {b : Bundle T} {ss : List (Slice T b.allocationType)}
 

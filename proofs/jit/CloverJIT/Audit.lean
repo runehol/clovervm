@@ -4,6 +4,7 @@ import CloverJIT.Allocation.OriginKeys
 import CloverJIT.Allocation.StorageCompatibility
 import CloverJIT.Allocation.PublishedSequences
 import CloverJIT.Allocation.SplitOrigins
+import CloverJIT.Allocation.EdgeOrigins
 import CloverJIT.Allocation.SplitAgreement
 import CloverJIT.Allocation.Definitions
 import CloverJIT.Allocation.DefinitionAgreement
@@ -1094,3 +1095,23 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.split_typing' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.split_typing
+
+/-- info: 'CloverJIT.Allocation.Assignment.same_key' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.same_key
+
+/-- info: 'CloverJIT.Allocation.Publication.edgeTransfer_binding' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Publication.edgeTransfer_binding
+
+/-- info: 'CloverJIT.Allocation.Assignment.mem_edge_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.mem_edge_iff
+
+/-- info: 'CloverJIT.Allocation.Assignment.edge_origin' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.edge_origin
+
+/-- info: 'CloverJIT.Allocation.Assignment.edge_binding_effect' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.edge_binding_effect
