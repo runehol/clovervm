@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.Progress
 import CloverJIT.Allocation.Ownership
 import CloverJIT.Allocation.Loop
 import CloverJIT.Allocation.Termination
@@ -749,3 +750,23 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.Partitioned.unique_owner' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.Partitioned.unique_owner
+
+/-- info: 'CloverJIT.Allocation.Feasible.fixed_compatible' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Feasible.fixed_compatible
+
+/-- info: 'CloverJIT.Allocation.Assignment.Valid.positive_rank' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.Valid.positive_rank
+
+/-- info: 'CloverJIT.Allocation.Assignment.Partitioned.pending_ne_assigned' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.Partitioned.pending_ne_assigned
+
+/-- info: 'CloverJIT.Allocation.Assignment.permits_fixed' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.permits_fixed
+
+/-- info: 'CloverJIT.Allocation.Assignment.blocked_anyRegister' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.blocked_anyRegister

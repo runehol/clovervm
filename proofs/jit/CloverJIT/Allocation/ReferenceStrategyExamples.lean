@@ -36,6 +36,30 @@ private def cell : Occ := { param with requirement := .fixedLocation (.stack ⟨
   let .place (.physical (.stack x)) := step.action | return false
   return r.outcome == .complete && x.byteOffset == 16 && replayOK r
 
+-- Separate anchors can project to exactly the same fixed stack demand.
+private def laterCell : Occ := { cell with position := 3, anchor := result.anchor }
+private def duplicateCells : LiveRangeScan target :=
+  ⟨[range [cell], range [{ cell with anchor := result.anchor }]], []⟩
+example : WellFormed machine duplicateCells := by decide
+example : ¬ Feasible machine duplicateCells := by decide
+#guard Id.run do
+  let r := allocate duplicateCells (by decide)
+  let .blocked id := r.outcome | return false
+  return id.bundle.val == 1 && r.trace.length == 1 && replayOK r
+
+-- Moving the second definition later makes the fixed demands disjoint.
+-- The first slice still covers the second definition, so it is evicted
+-- and split before the flexible recovery use.
+private def sharedCell : LiveRangeScan target :=
+  ⟨[range [cell, recovery], range [laterCell]], []⟩
+example : Feasible machine sharedCell := by decide
+#guard Id.run do
+  let r := allocate sharedCell (by decide)
+  let [first, second, retry, _, _] := r.trace | return false
+  let .split _ := retry.action | return false
+  return first.selected == retry.selected && second.selected.bundle.val == 1 &&
+    r.outcome == .complete && replayOK r
+
 -- The fixed register is not the first register in target order.
 #guard Id.run do
   let r := allocate ⟨[range [fixed param 3]], []⟩ (by decide)

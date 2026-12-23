@@ -168,11 +168,17 @@ check the resulting occurrence order and ownership.
   Combine `Partitioned` with `PackingCorrect` to recover the typed scan
   entries up to permutation and prove unique ownership of each scanned
   anchor. No placement or allocation history is required.
-- [ ] Prove [progress](jit-register-allocation-strategies.md#progress-for-any-unassigned-slice)
-  from packing correctness, validity and feasibility. Charge each
-  non-evictable blocker to a distinct original occurrence and apply the
-  [counting lemma](#2-backend-feasibility). Cover fresh
-  spills, fixed locations and flexible phase sets.
+- [x] **5e.2. [Classify blocked slices](../proofs/jit/CloverJIT/Allocation/Progress.lean).**
+  Exclude legal cuts, fresh spills and fixed placements from the blocked
+  case on feasible inputs. Lift fixed compatibility to distinct scanned
+  occurrences before comparing storage. Every remaining blocked slice
+  has one `AnyRegister` occurrence and its minimum physical coverage.
+- [ ] **5e.3. Flexible registers.** Charge each non-evictable blocker to
+  a distinct original occurrence and apply the
+  [counting lemma](#2-backend-feasibility) for the selected phase set.
+- [ ] **5e.4. [Progress](jit-register-allocation-strategies.md#progress-for-any-unassigned-slice).**
+  Combine the cases for any pending slice under packing correctness,
+  validity and feasibility.
 - [ ] Prove feasible input yields a complete valid assignment. Run the same
   examples with different selection orders. Check that an infeasible fixed
   conflict terminates with justified failure.

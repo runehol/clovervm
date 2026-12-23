@@ -70,7 +70,7 @@ end Assignment
 
 namespace ReferenceStrategy
 
-private theorem drop_entries {xs : List (Slice T ty)} (n : Nat) :
+theorem drop_entries {xs : List (Slice T ty)} (n : Nat) :
     (Slice.withOutgoing xs).drop n = Slice.withOutgoing (xs.drop n) := by
   induction n generalizing xs with
   | zero => rfl
@@ -82,7 +82,7 @@ private theorem drop_entries {xs : List (Slice T ty)} (n : Nat) :
 variable {x : Slice T bs[sl.bundle].allocationType}
   {rest : List (Slice T bs[sl.bundle].allocationType)}
 
-private theorem place_failed (row : (s.slices sl.bundle).drop sl.index = x :: rest)
+theorem place_failed (row : (s.slices sl.bundle).drop sl.index = x :: rest)
     (pending : x.location = none) (loc : Location T bs[sl.bundle].allocationType) :
     s.tryStep a w sl (.place loc) = none ↔
       ¬ (x.accepts a bs[sl.bundle].occurrences loc ∧
@@ -95,7 +95,7 @@ private theorem place_failed (row : (s.slices sl.bundle).drop sl.index = x :: re
     Bool.and_eq_true]
   split <;> simp_all
 
-private theorem split_failed (row : (s.slices sl.bundle).drop sl.index = x :: rest)
+theorem split_failed (row : (s.slices sl.bundle).drop sl.index = x :: rest)
     (c : Cut) : s.tryStep a w sl (.split c) = none ↔
       ¬ x.LegalCut bs[sl.bundle].occurrences (x.outgoing (rest.head?.bind Slice.incoming)) c := by
   rw [Assignment.tryStep_failed_iff]
