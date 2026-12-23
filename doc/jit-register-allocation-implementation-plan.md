@@ -71,14 +71,24 @@ include an instance of the target laws.
 
 ## 3. Immutable packing
 
-- [ ] Promote each range to a singleton bundle. Implement sorted merging
-  for identical allocation types and disjoint physical coverage. Preserve
-  occurrence order, anchors and each definition with its uses.
-- [ ] Parameterize the order of merge requests. Prove
-  [PackingCorrect](jit-register-allocation-strategies.md#packing-correctness)
-  for any sequence of accepted merges, including none. Derive
-  `WellFormedBundle` and exact ownership of the scanned occurrences.
-- [ ] Check touching intervals, gaps, backedges, a reused input still live
+The [packer](../proofs/jit/CloverJIT/Allocation/Packing.lean) accepts an
+ordered list of anchor pairs. The [proofs](../proofs/jit/CloverJIT/Allocation/PackingProofs.lean)
+establish `pack_correct` for every request sequence under `WellFormed`.
+The [examples](../proofs/jit/CloverJIT/Allocation/PackingExamples.lean)
+check the resulting occurrence order and ownership.
+
+- [x] Promote each range to a singleton list. Merge whole live ranges in
+  interval order when allocation types agree and physical coverage is
+  disjoint. Parameterize the order of merge requests.
+- [x] Prove that any request sequence preserves the scanned ranges exactly
+  once in nonempty, ordered lists of disjoint ranges of one type per list.
+  Include rejected requests and an empty request sequence.
+- [x] [Flatten each final list](jit-register-allocation-strategies.md#finalizing-bundles)
+  once into an immutable bundle. Prove `WellFormedBundle` and
+  [PackingCorrect](jit-register-allocation-strategies.md#packing-correctness),
+  preserving anchors, occurrence order within each range and each
+  definition with exactly its uses.
+- [x] Check touching intervals, gaps, backedges, a reused input still live
   after its instruction and incompatible fixed requirements in disjoint
   ranges. A rejected merge must leave the connection available to publication.
 
@@ -177,8 +187,11 @@ include an instance of the target laws.
 - [ ] Construct instruction anchors from `InstructionId` and replace
   `BlockEdge*` with `BlockEdgeId` in edge argument anchors and connections.
   Check that two arms targeting the same block remain distinguishable.
-- [ ] Implement the scan data types, packing and immutable bundle storage.
-  Mirror the Lean checks on small fixtures before optimizing.
+- [ ] Compute each scanned range's interval once. Pack sorted vectors of
+  range IDs without copying occurrences. Compare merge decisions with Lean.
+- [ ] After the last request, flatten each bundle once and build its
+  immutable coverage intervals, cumulative gaps, benefit prefix sums and
+  `nextChange` table. Check that all slices share the finished tables.
 - [ ] Implement slice creation, placement, splitting and the pending queue.
   Check clipped coverage, prefix sums and `nextChange` against direct scans.
 - [ ] Implement sorted occupancy vectors per physical location, resumable

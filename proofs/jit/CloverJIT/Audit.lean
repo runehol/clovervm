@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.PackingProofs
 import CloverJIT.Allocation.FeasibilityProofs
 import CloverJIT.Allocation.ProblemProofs
 import CloverJIT.AssemblyProofs
@@ -434,3 +435,49 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Feasible.exists_unblocked' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Feasible.exists_unblocked
+
+/- Immutable packing -/
+
+/-- info: 'CloverJIT.Allocation.PackingBundle.promote_valid' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.PackingBundle.promote_valid
+
+/-- info: 'CloverJIT.Allocation.PackingBundle.merge_preserves' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.PackingBundle.merge_preserves
+
+/-- info: 'CloverJIT.Allocation.PackingBundle.merge_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.PackingBundle.merge_iff
+
+/-- info: 'CloverJIT.Allocation.initial_packing' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.initial_packing
+
+/-- info: 'CloverJIT.Allocation.PackingInvariant.step' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.PackingInvariant.step
+
+/-- info: 'CloverJIT.Allocation.PackingInvariant.run' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.PackingInvariant.run
+
+/-- info: 'CloverJIT.Allocation.PackingBundle.finalize_entries' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.PackingBundle.finalize_entries
+
+/-- info: 'CloverJIT.Allocation.WellFormedBundle.nonempty' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.WellFormedBundle.nonempty
+
+/-- info: 'CloverJIT.Allocation.PackingBundle.Valid.containsGroup' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.PackingBundle.Valid.containsGroup
+
+/-- info: 'CloverJIT.Allocation.PackingInvariant.finalize' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.PackingInvariant.finalize
+
+/-- info: 'CloverJIT.Allocation.pack_correct' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.pack_correct

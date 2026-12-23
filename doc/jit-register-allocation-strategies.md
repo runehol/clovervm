@@ -31,9 +31,10 @@ instructions respect the declared reads and writes.
 ## Allocation overview
 
 The scanner resolves forwarding aliases and produces **live ranges**. Each
-has one definition and one contiguous interval. Packing promotes every live
-range to a **singleton bundle**, then optionally merges compatible bundles.
-A packed bundle can contain several definitions and disjoint intervals.
+has one definition and one contiguous interval. Packing starts with one
+range per bundle and merges ordered lists of whole ranges. Once packing
+finishes, flatten each list into an immutable **bundle** of occurrences.
+A bundle can contain several definitions and disjoint intervals.
 Assignment starts with one **slice** per bundle. Each slice selects
 consecutive occurrences by index and can receive or supply a value at its
 endpoints.
@@ -49,7 +50,8 @@ MachineSSA + target constraints
         │  prepare operand timing and scan live ranges
         ▼
 LiveRangeScan
-        │  promote ranges, then merge compatible bundles
+        │  merge compatible lists of live ranges
+        │  flatten each final list once
         ▼
 immutable bundles                         PackingCorrect scan bundles
         │  create one unassigned slice per bundle
@@ -606,13 +608,19 @@ every later use, including recovery.
 
 ## Packing live ranges into bundles
 
-Packing takes the live ranges and connections of a well-formed scan. Every
-occurrence retains its [anchor](#occurrence-identity) for publication.
+During packing, each bundle is a nonempty **ordered list of live ranges**
+of one allocation type. Lean operates on the ranges directly. C++ keeps
+a vector of range IDs and computes each range's physical interval once.
+Merge requests rearrange these IDs without copying occurrences or building
+the tables used for slice queries.
+
+After the final request, [flatten each list](#finalizing-bundles) into
+the representation used by assignment and publication.
 
 ```lean
-structure Bundle where
-  allocationType : AllocationType
-  occurrences    : List Occurrence
+structure Bundle (T : Target) where
+  allocationType : T.AllocationType
+  occurrences : List (Occurrence T allocationType)
 ```
 
 ### Well-formed bundles
@@ -639,11 +647,9 @@ If a use `U` precedes a definition `D` in the list, the interval containing
 
 ### Promoting live ranges
 
-Promote every [live range](#live-ranges-from-scanning) to a singleton bundle
-before considering any merge requests. Preserve its allocation type, ordered
-occurrences and coverage. A singleton contains one definition and all its
-uses, including those through forwarding aliases. Promotion is
-unconditional.
+Start each [live range](#live-ranges-from-scanning) in a singleton list.
+The range already contains one definition and all its uses, including
+uses through forwarding aliases. Promotion is unconditional.
 
 ### Merging bundles
 
@@ -655,10 +661,10 @@ Two well-formed bundles can merge exactly when their allocation types are
 identical and their physical coverage is disjoint. Their intervals need not
 touch. Even unrelated ranges in different blocks can merge.
 
-**Merge their sorted occurrence lists** using the
-[scanner's ordering](#minimum-coverage). Preserve the order within each
-list. Conflicting location requirements can stay together until the
-assignment loop separates them.
+Merge the two lists in order of interval start. Check that each interval
+ends at or before the start of the next. A range can fit into a gap in
+the other list. If two intervals overlap, keep both original lists.
+Conflicting location requirements can stay together until assignment.
 
 Consider a use of `a` and a definition of `b` in the same instruction.
 
@@ -683,6 +689,21 @@ that their physical coverage is disjoint. A successful merge expresses a
 preference for sharing a location. The assigner can separate the pair later
 by splitting its slice.
 
+### Finalizing bundles
+
+Once all merge requests have been processed, concatenate the occurrence
+lists of each bundle's ranges in interval order. Each occurrence gets its
+final index at this point. Preserve the order within each range, including
+operands at the same position.
+
+For example, merging ranges `[A, C]` with `[B]` when `B` fits in the gap
+produces `[A, B, C]`. Flattening writes the definition and uses of `A`,
+then those of `B`, then those of `C`. Each occurrence is written once.
+
+At finalization C++ also builds the [slice query tables](#constant-time-slice-creation)
+once per finished bundle. Lean derives the same quantities directly from
+the immutable occurrences.
+
 ### Packing correctness
 
 **`PackingCorrect scan bundles` relates the scan to the immutable result of
@@ -695,17 +716,16 @@ packing.** Establish it once, before creating the initial assignment.
 - Every resulting bundle satisfies
   [`WellFormedBundle`](#well-formed-bundles).
 
-The scanner supplies disjoint occurrence sets, one per live range.
-[Promotion](#promoting-live-ranges) preserves each definition–use group and
-its contiguous interval. By the [merge rule](#merging-bundles), no
-occurrence from the other bundle can fall inside that interval. The sorted
-merge can interleave whole groups while keeping each definition with exactly
-its original uses.
+[Promotion](#promoting-live-ranges) puts each scanned range in exactly
+one list. Every accepted merge preserves the collection of ranges, their
+common type within each list and the ordering and disjointness of their
+intervals. A skipped or rejected request leaves the lists unchanged.
 
-Promotion gives a nonempty sequence of one well-formed range. Merging two
-such sequences preserves nonemptiness and the common allocation type. The
-intervals remain ordered and disjoint, including any gaps. Induction over
-accepted merges establishes `PackingCorrect scan bundles`.
+Induction over requests establishes these properties for the final lists.
+[Flattening](#finalizing-bundles) preserves each definition together with
+exactly its uses because it concatenates whole groups. This gives
+`WellFormedBundle` for each output and exact ownership of the scanned
+occurrences, establishing `PackingCorrect`.
 
 ## A valid partial assignment
 
@@ -723,10 +743,9 @@ structure Assignment (bundles : Array Bundle) where
 
 ### Ownership after packing
 
-**Packed bundles are immutable in both Lean and C++.** After the final
-merge, freeze each bundle's occurrence list. Assignment and publication use
-occurrence anchors and bundle indices, so they can discard the original live
-range identities.
+**Packed bundles are immutable in both Lean and C++.** After finalization,
+assignment and publication use occurrence anchors and bundle indices.
+The temporary lists and original range IDs can be discarded.
 
 In Lean, `Place` and `Split` return a new `Assignment bundles` over the same
 array. Only the assignment changes, so the original packing proof continues
@@ -735,9 +754,8 @@ to apply.
 ### Slice indices and split points
 
 A **bundle slice** selects the half-open index range `[beginIdx, endIdx)` in
-its bundle's immutable list. An index is local to the packed bundle. Merging
-can change an occurrence's index while preserving its anchor. Once packing
-ends, the indices are stable. The three arguments of `call(a, a, a)` have
+its bundle's immutable list. Indices are local to the finished bundle and
+remain stable throughout assignment. The three arguments of `call(a, a, a)` have
 distinct anchors and indices even though they share a program position.
 
 A **transfer boundary** is an even numerical position allowed by the
@@ -2715,8 +2733,8 @@ do not give the occupied length when the bundle has gaps.
 
 ### Constant-time coverage length and register benefit
 
-After packing, make one linear pass over each immutable bundle. Store
-two cumulative quantities alongside its indexed occurrence array.
+During [finalization](#finalizing-bundles), compute two cumulative
+quantities in a forward pass over the indexed occurrence array.
 
 - `gaps[k]` counts the total length of gaps between bundle intervals
   preceding occurrence `k`, including the gap immediately before its
@@ -2751,13 +2769,13 @@ without indexing `gaps`. The benefit formula still gives zero since
 
 ### Constant-time requirement queries
 
-After packing, store one index `nextChange[i]` per occurrence. It names
+In a backward pass, store one index `nextChange[i]` per occurrence. It names
 the first later occurrence whose requirement changes `req[i]` under
 intersection, or the bundle length `n` if none does. A change can tighten
 the summary or make it `Incompatible`.
 
-Build the table in a single backwards pass. The same traversal answers
-queries on a slice `[beginIdx, endIdx)`. It starts at the first occurrence
+The same traversal builds the table and answers queries on a slice
+`[beginIdx, endIdx)`. A query starts at the first occurrence
 of the slice, or returns `AnyLocation` immediately for an empty slice.
 
 ```text
