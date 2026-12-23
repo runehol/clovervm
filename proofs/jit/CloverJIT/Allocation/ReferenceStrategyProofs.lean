@@ -7,21 +7,6 @@ namespace CloverJIT.Allocation
 variable {T : Target} {ty : T.AllocationType} {a : AllocationTarget T}
   {bs : Array (Bundle T)} {s : Assignment bs} {sl : SliceId bs.size} {w : Weight T}
 
-theorem WellFormedBundle.occurrence_valid {b : Bundle T} (wf : WellFormedBundle a b)
-    {o : Occurrence T b.allocationType} (mem : o ∈ b.occurrences) : o.valid a := by
-  obtain ⟨p, good, entries, _⟩ := wf
-  have all : ∀ e ∈ b.entries, e.snd.valid a = true := by
-    rw [entries]
-    intro e he
-    obtain ⟨r, hr, h⟩ := List.mem_flatMap.mp he
-    obtain ⟨u, hu, rfl⟩ := List.mem_map.mp h
-    obtain ⟨d, uses, eq, _, hd, _, hs, _⟩ := (good.ranges r hr).decompose
-    rw [eq] at hu
-    rcases List.mem_cons.mp hu with rfl | hu
-    · exact hd
-    · exact (hs u hu).2.1
-  exact all ⟨_, o⟩ (List.mem_map_of_mem mem)
-
 namespace Assignment
 
 /-- Different typed accesses to the same storage face exactly the same

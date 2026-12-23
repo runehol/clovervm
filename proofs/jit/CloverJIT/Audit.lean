@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.EdgeDestinations
 import CloverJIT.Allocation.SplitDestinations
 import CloverJIT.Allocation.OriginKeys
 import CloverJIT.Allocation.StorageCompatibility
@@ -906,3 +907,23 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.split_destinations' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.split_destinations
+
+/-- info: 'CloverJIT.Allocation.Assignment.assignedOrigins_keys' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.assignedOrigins_keys
+
+/-- info: 'CloverJIT.Allocation.Assignment.definitionAnchor_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.definitionAnchor_eq
+
+/-- info: 'CloverJIT.Allocation.Assignment.result_origin' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.result_origin
+
+/-- info: 'CloverJIT.Allocation.Publication.edgeKeys_nodup' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Publication.edgeKeys_nodup
+
+/-- info: 'CloverJIT.Allocation.Assignment.edge_destinations' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.edge_destinations

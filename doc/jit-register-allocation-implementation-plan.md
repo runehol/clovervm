@@ -221,8 +221,10 @@ check the resulting occurrence order and ownership.
 - [x] Prove [split destination uniqueness](../proofs/jit/CloverJIT/Allocation/SplitDestinations.lean).
   The split scan selects a sublist of origin keys. Grouping by position
   preserves destination uniqueness within each parallel set.
-- [ ] Prove destination uniqueness for successor parameters on each edge
-  and reuse the grouping lemma with edge IDs.
+- [x] Prove [edge destination uniqueness](../proofs/jit/CloverJIT/Allocation/EdgeDestinations.lean).
+  The entry position and projected storage determine the parameter anchor.
+  Each arm binds distinct parameters, so grouping by edge ID gives unique
+  destinations regardless of connection order.
 - [ ] Package the published lists as materializer `ParallelTransfer` values.
 - [ ] Prove agreement before and after transfers over an arbitrary value
   domain. Instantiate it for values and types. Account for unavailable

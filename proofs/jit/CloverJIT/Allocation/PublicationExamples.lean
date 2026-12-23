@@ -1,4 +1,4 @@
-import CloverJIT.Allocation.SplitDestinations
+import CloverJIT.Allocation.EdgeDestinations
 import CloverJIT.Allocation.ProblemExamples
 
 namespace CloverJIT.Allocation.Examples
@@ -84,6 +84,31 @@ private def swap : Assignment swapBundles where
       return swapBundles.size == 2 && pub.splits.isEmpty &&
         copies pub.edges == [(⟨0⟩, [(x 1, x 0), (x 0, x 1)])]
   return false
+
+-- Both arms pass x2 twice. Bindings for the arms are interleaved,
+-- and arm 0 visits the two parameters in reverse bundle order.
+private def repeatedScan : LiveRangeScan target :=
+  ⟨[range [param], range [second],
+    range [result, argument 0, argument 0 1, argument 1, argument 1 1]],
+    [.blockEdge ⟨0⟩ (argument 0).anchor second.anchor, edge 1, edge 0 1,
+     .blockEdge ⟨1⟩ (argument 1 1).anchor second.anchor]⟩
+
+private def repeatedArgs : Assignment (pack repeatedScan []) where
+  slices i :=
+    let loc : Location target (pack repeatedScan [])[i].allocationType :=
+      .physical (.reg ⟨⟨i.val, by have h := i.isLt; change i.val < 3 at h; omega⟩⟩)
+    [{ Slice.whole (pack repeatedScan [])[i] with location := some loc }]
+
+example : repeatedArgs.Valid machine := by decide
+private def repeatedPub := repeatedArgs.publish layout (scan := repeatedScan) (a := machine)
+  (by decide) (pack_correct machine repeatedScan (by decide) []) (by decide) (by decide)
+
+#guard copies repeatedPub.edges ==
+  [(⟨0⟩, [(x 1, x 2), (x 0, x 2)]), (⟨1⟩, [(x 0, x 2), (x 1, x 2)])]
+
+-- Reusing the parameter on one arm instead violates the scan contract.
+example : ¬ WellFormed machine { repeatedScan with connections := [edge 0, edge 0 1] } :=
+  by decide
 
 -- A forwarded guard gets an operand entry. Its result needs no anchor.
 private def ret : Occ := { input with position := 4, anchor := .operand ⟨2⟩ 0 }

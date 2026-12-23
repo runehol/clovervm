@@ -51,15 +51,15 @@ theorem Assignment.lookup_occurrence (done : s.Complete) (part : s.Partitioned)
   simp only [assigned]
   exact List.mem_map.mpr ⟨o, ho, rfl⟩
 
-private theorem endpoint_entry {anchor : OccurrenceAnchor} {p : Position}
+theorem LiveRangeScan.endpoint_entry {anchor : OccurrenceAnchor} {p : Position}
     (found : scan.endpoint anchor = some (p, ty)) :
-    ∃ o : Occurrence T ty, o.anchor = anchor ∧
+    ∃ o : Occurrence T ty, o.anchor = anchor ∧ o.position = p ∧
       (⟨ty, o⟩ : Entry T) ∈ scan.liveRanges.flatMap LiveRange.entries := by
   obtain ⟨pre, r, post, eq, hit, _⟩ := List.findSome?_eq_some_iff.mp found
   simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hit
-  obtain ⟨o, get, _, rfl⟩ := hit
+  obtain ⟨o, get, pos, rfl⟩ := hit
   have hit := List.find?_some get
-  exact ⟨o, eq_of_beq hit, List.mem_flatMap.mpr
+  exact ⟨o, eq_of_beq hit, pos, List.mem_flatMap.mpr
     ⟨r, by simp [eq], List.mem_map.mpr ⟨o, List.mem_of_find?_eq_some get, rfl⟩⟩⟩
 
 theorem Assignment.lookup_endpoint (done : s.Complete) (part : s.Partitioned)
@@ -67,13 +67,26 @@ theorem Assignment.lookup_endpoint (done : s.Complete) (part : s.Partitioned)
     (found : scan.endpoint anchor = some (p, ty)) (frame : FrameLayout T) :
     ∃ loc : ProgramLocation T ty,
       (s.occurrenceAssignments frame).lookup anchor = some ⟨ty, loc⟩ := by
-  obtain ⟨o, rfl, mem⟩ := endpoint_entry found
+  obtain ⟨o, rfl, _, mem⟩ := scan.endpoint_entry found
   obtain ⟨i, _, row⟩ := List.mem_flatMap.mp ((part.conserved packed).mem_iff.mpr mem)
   obtain ⟨x, hx, entries⟩ := List.mem_flatMap.mp row
   obtain ⟨u, hu, eq⟩ := List.mem_map.mp entries
   obtain ⟨loc, e⟩ := Option.isSome_iff_exists.mp (complete_iff.mp done i x hx)
   cases eq
   exact ⟨_, lookup_occurrence done part packed hx hu e frame⟩
+
+/-- Both endpoints of a valid edge have the same allocation type. -/
+theorem Connection.edge_endpoints {e : BlockEdgeId} {arg param : OccurrenceAnchor}
+    (valid : (Connection.blockEdge e arg param).valid scan = true) :
+    ∃ id p q t, param = .result id ∧ scan.endpoint arg = some (p, t) ∧
+      scan.endpoint param = some (q, t) := by
+  cases arg <;> cases param <;> simp only [Connection.valid] at valid <;> try contradiction
+  split at valid
+  · rename_i p t q u left right
+    simp only [Bool.and_eq_true, beq_iff_eq] at valid
+    obtain ⟨⟨⟨_, rfl⟩, _⟩, _⟩ := valid
+    exact ⟨_, p, q, t, rfl, left, right⟩
+  · contradiction
 
 namespace Publication
 
@@ -86,15 +99,10 @@ theorem edgeMove_binding (done : s.Complete) (part : s.Partitioned)
     ∃ t, ∃ src dst : ProgramLocation T t, table.lookup arg = some ⟨t, src⟩ ∧
       table.lookup param = some ⟨t, dst⟩ ∧
       edgeMove table (.blockEdge e arg param) = move e src dst := by
-  cases arg <;> cases param <;> simp only [Connection.valid] at valid <;> try contradiction
-  · split at valid
-    · rename_i p t q u left right
-      simp only [Bool.and_eq_true, beq_iff_eq] at valid
-      obtain ⟨⟨⟨_, rfl⟩, _⟩, _⟩ := valid
-      obtain ⟨src, hsrc⟩ := Assignment.lookup_endpoint done part packed left frame
-      obtain ⟨dst, hdst⟩ := Assignment.lookup_endpoint done part packed right frame
-      exact ⟨_, src, dst, hsrc, hdst, by simp [edgeMove, hsrc, hdst]⟩
-    · contradiction
+  obtain ⟨_, _, _, _, _, left, right⟩ := Connection.edge_endpoints valid
+  obtain ⟨src, hsrc⟩ := Assignment.lookup_endpoint done part packed left frame
+  obtain ⟨dst, hdst⟩ := Assignment.lookup_endpoint done part packed right frame
+  exact ⟨_, src, dst, hsrc, hdst, by simp [edgeMove, hsrc, hdst]⟩
 
 variable {b : Bundle T} {ss : List (Slice T b.allocationType)}
 

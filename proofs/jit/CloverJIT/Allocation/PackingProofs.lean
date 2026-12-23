@@ -213,6 +213,21 @@ def WellFormedBundle (a : AllocationTarget T) (b : Bundle T) : Prop :=
   ∃ p : PackingBundle T, p.Valid a ∧ b.entries = p.ranges.flatMap LiveRange.entries ∧
     b.allocationType = p.allocationType
 
+theorem WellFormedBundle.occurrence_valid {b : Bundle T} (wf : WellFormedBundle a b)
+    {o : Occurrence T b.allocationType} (mem : o ∈ b.occurrences) : o.valid a := by
+  obtain ⟨p, good, entries, _⟩ := wf
+  have all : ∀ e ∈ b.entries, e.snd.valid a = true := by
+    rw [entries]
+    intro e he
+    obtain ⟨r, hr, h⟩ := List.mem_flatMap.mp he
+    obtain ⟨u, hu, rfl⟩ := List.mem_map.mp h
+    obtain ⟨d, uses, eq, _, hd, _, hs, _⟩ := (good.ranges r hr).decompose
+    rw [eq] at hu
+    rcases List.mem_cons.mp hu with rfl | hu
+    · exact hd
+    · exact (hs u hu).2.1
+  exact all ⟨_, o⟩ (List.mem_map_of_mem mem)
+
 private theorem begins_with_def {rs : List (LiveRange T)}
     (wf : ∀ r ∈ rs, WellFormedRange a r) (hn : rs ≠ []) :
     ∃ d tail, rs.flatMap LiveRange.entries = d :: tail ∧ d.snd.kind = .defn := by
