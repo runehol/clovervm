@@ -1745,6 +1745,13 @@ static void BM_NQueens(benchmark::State &state)
 }
 BENCHMARK(BM_NQueens);
 
+static void BM_Fannkuch(benchmark::State &state)
+{
+    run_workload_comparison_case(state, "benchmark/workloads/fannkuch.py", 9,
+                                 30);
+}
+BENCHMARK(BM_Fannkuch);
+
 static void BM_FannkuchRedux(benchmark::State &state)
 {
     constexpr const char *path = "benchmark/workloads/fannkuch_redux.py";
