@@ -50,14 +50,22 @@ proved correct without packing, a CFG or a strategy.
 
 ## 2. Backend feasibility
 
-- [ ] Implement [Feasible](jit-register-allocation-strategies.md#backend-feasibility-contract)
+The [executable checks](../proofs/jit/CloverJIT/Allocation/Feasibility.lean)
+supply the bounds for the [counting lemma](../proofs/jit/CloverJIT/Allocation/FeasibilityProofs.lean).
+The [examples](../proofs/jit/CloverJIT/Allocation/FeasibilityExamples.lean)
+include an instance of the target laws.
+
+- [x] Implement [Feasible](jit-register-allocation-strategies.md#backend-feasibility-contract)
   over the original occurrences. Check fixed compatibility and register
   capacity per instruction and class, including entry and exit positions.
-- [ ] Account for fixed occupancy first. Prove the Early, Late and common
-  availability bounds suffice for flexible occurrences. Count repeated
-  operands independently. State the target laws for aliases, disjoint
-  register classes, scratch exclusion and fresh spill storage.
-- [ ] Exercise a feasible call, incompatible fixed uses and a call passing
+- [x] State target laws for storage aliases, disjoint register classes and
+  scratch exclusion. Reuse milestone 1's fresh spill slot theorem.
+- [x] After reserving fixed storage, count each flexible occurrence separately.
+  Prove the capacity bound for the selected Early, Late or full interval.
+- [x] Prove the counting lemma. If every blocker accounts for a distinct
+  demand other than the selected occurrence, a candidate remains unblocked.
+  This replaces constructing a complete local assignment.
+- [x] Exercise a feasible call, incompatible fixed uses and a call passing
   both phase counts with no register free throughout. Keep a well-formed
   but infeasible example for the failure path.
 
@@ -113,7 +121,8 @@ proved correct without packing, a CFG or a strategy.
   on well-formed inputs for every permitted strategy, including failure.
 - [ ] Prove [progress](jit-register-allocation-strategies.md#progress-for-any-unassigned-slice)
   from packing correctness, validity and feasibility. Charge each
-  non-evictable blocker to a distinct original occurrence. Cover fresh
+  non-evictable blocker to a distinct original occurrence and apply the
+  [counting lemma](#2-backend-feasibility). Cover fresh
   spills, fixed locations and flexible phase sets.
 - [ ] Prove feasible input yields a complete valid assignment. Run the same
   examples with different selection orders. Check that an infeasible fixed

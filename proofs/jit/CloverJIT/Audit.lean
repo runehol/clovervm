@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.FeasibilityProofs
 import CloverJIT.Allocation.ProblemProofs
 import CloverJIT.AssemblyProofs
 
@@ -403,3 +404,33 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.AllocationTarget.freshSlot_not_mem' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.AllocationTarget.freshSlot_not_mem
+
+/- Backend feasibility and unblocked candidates -/
+
+/-- info: 'CloverJIT.Allocation.exists_unblocked' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.exists_unblocked
+
+/-- info: 'CloverJIT.Allocation.Occurrence.minimumCoverage_phase' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Occurrence.minimumCoverage_phase
+
+/-- info: 'CloverJIT.Allocation.LiveRangeScan.registerDemand_phase' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.LiveRangeScan.registerDemand_phase
+
+/-- info: 'CloverJIT.Allocation.mem_demand' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.mem_demand
+
+/-- info: 'CloverJIT.Allocation.Feasible.capacity' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Feasible.capacity
+
+/-- info: 'CloverJIT.Allocation.available_nodup' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.available_nodup
+
+/-- info: 'CloverJIT.Allocation.Feasible.exists_unblocked' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Feasible.exists_unblocked

@@ -41,4 +41,7 @@ import CloverJIT.AssemblyExamples
 import CloverJIT.Allocation.Problem
 import CloverJIT.Allocation.ProblemProofs
 import CloverJIT.Allocation.ProblemExamples
+import CloverJIT.Allocation.Feasibility
+import CloverJIT.Allocation.FeasibilityProofs
+import CloverJIT.Allocation.FeasibilityExamples
 import CloverJIT.Audit

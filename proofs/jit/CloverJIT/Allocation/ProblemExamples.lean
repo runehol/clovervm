@@ -5,14 +5,13 @@ namespace CloverJIT.Allocation.Examples
 
 open AArch64 TransferExamples
 
-/-- Four allocatable registers in each class. Other fixed accesses must
-    still name a whole, aligned cell or a permitted register. -/
-def machine : AllocationTarget target where
+/-- Each class uses the selected subset of the four permitted registers. -/
+def machineWith (regs : List (Fin 8)) : AllocationTarget target where
   RegisterClass := RegisterClass
   classEq := inferInstance
   registerClass := AllocationType.registerClass
   Register := fun _ => Fin 8
-  registers := fun _ => [0, 1, 2, 3]
+  registers := fun _ => regs
   access := fun _ r => ⟨r⟩
   slotSize := AllocationType.width
   validFixed := fun {ty} loc => match loc with
@@ -29,6 +28,8 @@ def machine : AllocationTarget target where
       cases y with
       | scratch => cases p <;> simp only [interferes] <;> infer_instance
       | program q => cases p <;> cases q <;> simp only [interferes] <;> infer_instance
+
+def machine := machineWith [0, 1, 2, 3]
 
 abbrev Occ := Occurrence target .gpr64
 def param : Occ := ⟨1, .defn, .result ⟨0⟩, .anyLocation, false⟩
