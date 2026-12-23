@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.OriginKeys
 import CloverJIT.Allocation.StorageCompatibility
 import CloverJIT.Allocation.FrameLayout
 import CloverJIT.Allocation.PublicationProofs
@@ -888,3 +889,7 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.ValidPartition.origin_covered' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.ValidPartition.origin_covered
+
+/-- info: 'CloverJIT.Allocation.Assignment.originKeys_nodup' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.originKeys_nodup

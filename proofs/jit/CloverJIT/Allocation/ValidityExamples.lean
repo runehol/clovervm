@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.OriginKeys
 import CloverJIT.Allocation.ValidityProofs
 import CloverJIT.Allocation.ProblemExamples
 
@@ -32,6 +33,21 @@ example : (shared 1).Valid machine := by decide
 example : ¬ (shared 0).Valid machine := by decide
 example : (shared 0).LocationsLegal machine := by decide
 example : ¬ (shared 0).ConflictFree machine := by decide
+
+-- Two receipts at position 2. The second receiver also owns a later
+-- definition, while the last slice has no assigned storage yet.
+private def pending (r : Fin 8) := single
+  [param, input, repeated, result, { input with position := 4, anchor := .operand ⟨2⟩ 0 }]
+  [part 0 1 none (some (reg 0)), part 1 2 (some 2) (some (reg 1)),
+   part 2 4 (some 2) (some (reg r)), part 4 5 (some 4)]
+
+private def frame : FrameLayout target := fun _ _ => ⟨0⟩
+
+example : (pending 2).Valid machine := by decide
+example : (pending 2).originKeys frame =
+    [(1, .reg .gpr 0), (2, .reg .gpr 1), (2, .reg .gpr 2), (3, .reg .gpr 2)] := by decide
+example : ¬ (pending 1).ConflictFree machine := by decide
+example : ¬ ((pending 1).originKeys frame).Nodup := by decide
 
 private def fixed (i : Fin 8) : Occ :=
   { input with requirement := .fixedLocation (.reg ⟨i⟩) }

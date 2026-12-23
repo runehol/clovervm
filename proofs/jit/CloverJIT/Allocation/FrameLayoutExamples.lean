@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.OriginKeys
 import CloverJIT.Allocation.StorageCompatibility
 import CloverJIT.Allocation.FeasibilityExamples
 
@@ -54,6 +55,13 @@ example : (reuse.occupants.map (Occupant.project layout)).Pairwise
 -- the set over which publication establishes storage compatibility.
 example : CompatibleStorage machine.interferes (reuse.ProjectedStorage layout) :=
   Assignment.compatibleStorage machineLaws reuseLaws (by decide)
+
+-- The same physical slot can have two origins at different positions.
+example : reuse.originKeys layout = [(1, .stack 0 8), (2, .stack 0 8)] := by decide
+example : (reuse.originKeys layout).Nodup :=
+  Assignment.originKeys_nodup (by decide) (by decide)
+    (pack_correct machine ⟨[range [param], ⟨.simd64, [simd]⟩], []⟩ (by decide) []).valid
+    machineLaws reuseLaws
 
 private theorem left (x : Location target .gpr64) (y : Location target .simd64) :
     (pair x y).UsesLocation x :=

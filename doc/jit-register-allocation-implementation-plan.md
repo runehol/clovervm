@@ -215,8 +215,9 @@ check the resulting occurrence order and ownership.
   sequences. Reuse `TargetLaws.scratchSafe` for scratch exclusion.
 - [x] Prove [every physical interval covers its origin](../proofs/jit/CloverJIT/Allocation/ValidityProofs.lean),
   including an empty slice carrying a value between transfer points.
-- [ ] Prove that each pair of origin position and projected storage occurs
-  at most once across all physical intervals.
+- [x] Prove [origin uniqueness](../proofs/jit/CloverJIT/Allocation/OriginKeys.lean)
+  directly from occupant coverage. Each pair of interval start and projected
+  storage occurs at most once, including in partial assignments.
 - [ ] Derive destination uniqueness for split transfers and successor parameters.
 - [ ] Package the published lists as materializer `ParallelTransfer` values.
 - [ ] Prove agreement before and after transfers over an arbitrary value
