@@ -15,7 +15,7 @@ def Run.supplier (os : List (Occurrence T ty)) (s : Slice T ty) (r : Run) :
   | .definition k q => some (k, q)
   | .incoming _ => supplyingDefinition os s.beginIdx
 
-private theorem incoming_origin (h : ValidPartition b ss)
+theorem ValidPartition.incoming_origin (h : ValidPartition b ss)
     (mem : (s, out) ∈ Slice.withOutgoing ss) {r : Run}
     (hr : r ∈ s.runs b.occurrences out) (inc : r.origin = .incoming p) :
     s.incoming = some p := by
@@ -34,7 +34,7 @@ theorem ValidPartition.run_supplier (h : ValidPartition b ss) (wf : WellFormedBu
   cases org : r.origin with
   | definition k q => exact ⟨k, q, rfl⟩
   | incoming p =>
-    have inc := incoming_origin h mem hr org
+    have inc := h.incoming_origin mem hr org
     have hs := (h.member_endpoints mem).1
     obtain ⟨_, d, _, _, _, _, _, _, _, _, _, recv⟩ := h.splitSource wf hs inc
     exact ⟨_, _, recv s hs inc⟩
@@ -123,7 +123,7 @@ theorem ValidPartition.split_suppliers (h : ValidPartition b ss) (wf : WellForme
       simp [Run.supplier, org] at lastDef
       exact lastDef.2.symm ▸ Nat.lt_of_lt_of_le (lt_next d.position) lower
     | incoming q =>
-      have iq := incoming_origin h mem (List.mem_of_getLast? hl) org
+      have iq := h.incoming_origin mem (List.mem_of_getLast? hl) org
       exact (h.member_endpoints mem).2 q p iq rfl
   · intro y o hy iy
     obtain ⟨first, hf, org⟩ := h.first_incoming hy iy

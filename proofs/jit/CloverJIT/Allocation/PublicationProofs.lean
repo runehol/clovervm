@@ -209,6 +209,19 @@ theorem group_lookup (moves : List (K × Transfer T)) (k : K) :
     have ne : k ≠ key := fun e => missing (e.symm ▸ List.mem_eraseDups.mp hk)
     simpa using ne
 
+theorem group_lookup_getD (moves : List (K × Transfer T)) (k : K) :
+    ((group moves).lookup k).getD [] =
+      moves.filterMap fun (key, m) => if k = key then some m else none := by
+  rw [group_lookup]
+  split
+  · rfl
+  · rename_i missing
+    symm
+    apply List.filterMap_eq_nil_iff.mpr
+    intro pair hp
+    have ne : k ≠ pair.1 := fun eq => missing (eq.symm ▸ List.mem_map_of_mem hp)
+    simp [ne]
+
 end Publication
 
 /-- One simultaneous list per position across all bundles. The right-hand
@@ -236,17 +249,6 @@ theorem Assignment.publish_edge (wf : WellFormed a scan) (packed : PackingCorrec
     (pub.edges.lookup e).getD [] =
       (scan.connections.filterMap (Publication.edgeMove pub.occurrences)).filterMap
         (fun (key, m) => if e = key then some m else none) := by
-  let moves := scan.connections.filterMap (Publication.edgeMove (s.occurrenceAssignments frame))
-  change ((Publication.group moves).lookup e).getD [] =
-    moves.filterMap (fun (key, m) => if e = key then some m else none)
-  rw [Publication.group_lookup]
-  split
-  · rfl
-  · rename_i missing
-    symm
-    apply List.filterMap_eq_nil_iff.mpr
-    intro pair hp
-    have ne : e ≠ pair.1 := fun eq => missing (eq.symm ▸ List.mem_map_of_mem hp)
-    simp [ne]
+  exact Publication.group_lookup_getD _ e
 
 end CloverJIT.Allocation

@@ -3,6 +3,7 @@ import CloverJIT.Allocation.SplitDestinations
 import CloverJIT.Allocation.OriginKeys
 import CloverJIT.Allocation.StorageCompatibility
 import CloverJIT.Allocation.PublishedSequences
+import CloverJIT.Allocation.SplitEntries
 import CloverJIT.Allocation.FrameLayout
 import CloverJIT.Allocation.PublicationProofs
 import CloverJIT.Allocation.Completion
@@ -977,3 +978,35 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.ValidPartition.split_suppliers' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.ValidPartition.split_suppliers
+
+/-- info: 'CloverJIT.Allocation.Publication.group_lookup_getD' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Publication.group_lookup_getD
+
+/-- info: 'CloverJIT.Allocation.ValidPartition.incoming_origin' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ValidPartition.incoming_origin
+
+/-- info: 'CloverJIT.Allocation.Assignment.splitEntries_storage' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.splitEntries_storage
+
+/-- info: 'CloverJIT.Allocation.Assignment.splitEntries_nodup' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.splitEntries_nodup
+
+/-- info: 'CloverJIT.Allocation.Assignment.splitEntries_moves' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.splitEntries_moves
+
+/-- info: 'CloverJIT.Allocation.Assignment.splitEntries_destination' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.splitEntries_destination
+
+/-- info: 'CloverJIT.Allocation.Assignment.split_no_write' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.split_no_write
+
+/-- info: 'CloverJIT.Allocation.Assignment.splitEntries_run' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.splitEntries_run

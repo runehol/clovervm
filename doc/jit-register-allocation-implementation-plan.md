@@ -234,6 +234,10 @@ check the resulting occurrence order and ownership.
   and define agreement on either side of a transfer. Prove that the final
   source run and every initial receiving run share the same supplier,
   including when a slice contains no occurrences.
+- [x] [Project occupied storage and published moves from one list](../proofs/jit/CloverJIT/Allocation/SplitEntries.lean).
+  At each position, each occupied slice contributes its projected storage
+  and an optional transfer. Unique storage protects both continuing runs
+  and omitted identity receipts from every published split write.
 - [ ] Prove agreement before and after transfers over an arbitrary value
   domain. Instantiate it for values and types. Account for unavailable
   definitions, unrelated live-through values and repeated loop executions.

@@ -1,4 +1,4 @@
-import CloverJIT.Allocation.PublishedSequences
+import CloverJIT.Allocation.SplitEntries
 import CloverJIT.Allocation.ProblemExamples
 
 namespace CloverJIT.Allocation.Examples
@@ -23,6 +23,9 @@ private def copies {K : Type} (groups : List (K × List (Transfer target))) :=
     (key, ts.map fun (t : Transfer target) => (t.dst.storage, t.src.storage))
 
 private def x (i : Fin 8) := (reg i |>.project layout).storage
+
+private def entries {bs : Array (Bundle target)} (s : Assignment bs) (p : Position) :=
+  (s.splitEntries layout p).map fun (d, m) => (d, m.map (fun t : Transfer target => t.src.storage))
 
 -- Both copies read x1 even though the middle use was assigned to x0.
 private def fanScan : LiveRangeScan target := ⟨[range [param, input, repeated]], []⟩
@@ -50,7 +53,14 @@ private def keepPub := keep.publish layout (scan := fanScan) (a := machine)
   (by decide) (pack_correct machine fanScan (by decide) []) (by decide) (by decide)
 
 #guard keep.originKeys layout == [(1, x 1), (2, x 1), (2, x 2)]
+#guard entries keep 2 == [(x 1, none), (x 2, some (x 1))]
 #guard copies keepPub.splits == [(2, [(x 2, x 1)])]
+
+-- A retained Early use keeps the source occupied during the copy.
+private def retained := single [param, input, repeated]
+  [part 0 2 none (reg 1), part 2 3 (some 2) (reg 2)]
+example : retained.Valid machine := by decide
+#guard entries retained 2 == [(x 1, none), (x 2, some (x 1))]
 
 -- The empty bridge has no anchor. It still contributes a store and a
 -- reload. The argument and parameter already agree, so the edge vanishes.
@@ -63,6 +73,9 @@ private def gapPub := gap.publish layout (scan := gapScan) (a := machine)
 
 #guard copies gapPub.splits ==
   [(2, [(.stack (-8) 8, x 1)]), (6, [(x 1, .stack (-8) 8)])]
+#guard entries gap 2 == [(.stack (-8) 8, some (x 1))]
+#guard entries gap 4 == [(.stack (-8) 8, none)]
+#guard entries gap 6 == [(x 1, some (.stack (-8) 8))]
 #guard gapPub.occurrences.length == 2 && gapPub.edges.isEmpty
 
 -- Both loop parameters are live at entry. The attempted cross-merges
@@ -149,6 +162,7 @@ private def two : Assignment (pack twoScan []) where
 example : two.Valid machine := by decide
 private def twoPub := two.publish layout (scan := twoScan) (a := machine)
   (by decide) (pack_correct machine twoScan (by decide) []) (by decide) (by decide)
+#guard entries two 2 == [(x 1, some (x 0)), (x 0, some (x 1))]
 #guard copies twoPub.splits == [(2, [(x 1, x 0), (x 0, x 1)])] && twoPub.edges.isEmpty
 
 -- A split between touching slices in the same spill slot leaves no phase.
