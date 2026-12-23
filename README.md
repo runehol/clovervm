@@ -84,23 +84,22 @@ enable JIT tiering. It is disabled by default.
 
 These workloads run the same Python code on CloverVM and CPython. Timings are
 medians of three measurements on an Apple M4, except for Fibonacci and
-Pystone, which use the single full-suite run. The suite reports CPython
-ratios for those two without separate CPython times.
+Pystone, which use the single full-suite run.
 CloverVM ran in Release. Both CloverVM and CPython 3.15.2 ran with JIT off.
 Ratios above 1.00× favor CloverVM.
 
-| Workload | Input | CloverVM | CPython 3.15.2 | CPython / CloverVM |
-| --- | --- | ---: | ---: | ---: |
-| Richards scheduler | 1,000 idle ticks | 0.71 ms | 1.37 ms | 1.90× |
-| Havlak loop finder | 1,500 inner iterations | 1,488.61 ms | 1,780.79 ms | 1.19× |
-| Ray tracing | 100 × 100 pixels | 135.99 ms | 134.95 ms | 0.99× |
-| Hexiom puzzle solver | size-3 board | 2.46 ms | 2.60 ms | 1.06× |
-| N-queens | 10 queens | 6.49 ms | 12.36 ms | 1.91× |
-| Spectral norm | N=130 | 63.30 ms | 53.39 ms | 0.84× |
-| Fannkuch (pyperformance) | N=9 | 86.86 ms | 183.79 ms | 2.12× |
-| Fannkuch-redux | N=9 | 144.38 ms | 292.07 ms | 2.03× |
-| Recursive Fibonacci | N=25 | 1.87 ms | — | 2.28× |
-| Pystone | 10,000 iterations | 4.25 ms | — | 2.19× |
+| Workload | Input | CloverVM time | CPython / CloverVM |
+| --- | --- | ---: | ---: |
+| Richards scheduler | 1,000 idle ticks | 0.71 ms | 1.90× |
+| Havlak loop finder | 1,500 inner iterations | 1,488.61 ms | 1.19× |
+| Ray tracing | 100 × 100 pixels | 135.99 ms | 0.99× |
+| Hexiom puzzle solver | size-3 board | 2.46 ms | 1.06× |
+| N-queens | 10 queens | 6.49 ms | 1.91× |
+| Spectral norm | N=130 | 63.30 ms | 0.84× |
+| Fannkuch (pyperformance) | N=9 | 86.86 ms | 2.12× |
+| Fannkuch-redux | N=9 | 144.38 ms | 2.03× |
+| Recursive Fibonacci | N=25 | 1.87 ms | 2.28× |
+| Pystone | 10,000 iterations | 4.25 ms | 2.19× |
 
 The [December 23, 2026 snapshot](benchmark/results/2026-12-23.txt) includes
 individual measurements and the full suite, including the microbenchmarks.
