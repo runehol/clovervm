@@ -1,4 +1,4 @@
-import CloverJIT.Allocation.FrameLayout
+import CloverJIT.Allocation.StorageCompatibility
 import CloverJIT.Allocation.FeasibilityExamples
 
 namespace CloverJIT.Allocation.Examples
@@ -49,6 +49,11 @@ private theorem reuseLaws : FrameLayoutLaws machine reuse layout where
 example : (reuse.occupants.map (Occupant.project layout)).Pairwise
     fun x y => x.conflicts machine y = false :=
   Assignment.ConflictFree.project (by decide) machineLaws reuseLaws
+
+-- Even without a transfer, both typed accesses to this slot belong to
+-- the set over which publication establishes storage compatibility.
+example : CompatibleStorage machine.interferes (reuse.ProjectedStorage layout) :=
+  Assignment.compatibleStorage machineLaws reuseLaws (by decide)
 
 private theorem left (x : Location target .gpr64) (y : Location target .simd64) :
     (pair x y).UsesLocation x :=

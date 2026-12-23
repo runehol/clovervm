@@ -157,7 +157,8 @@ theorem splitMoves_eq (h : ValidPartition b ss) (wf : WellFormedBundle a b)
 theorem split_binding (h : ValidPartition b ss) (wf : WellFormedBundle a b)
     (assigned : ∀ x ∈ ss, x.location.isSome) {x : Slice T b.allocationType}
     (hx : x ∈ ss) {p : Position} (inc : x.incoming = some p) (frame : FrameLayout T) :
-    ∃ src l r, Slice.sources ss p = [src] ∧ src.location = some l ∧ x.location = some r ∧
+    ∃ src l r, Slice.sources ss p = [src] ∧ src ∈ ss ∧
+      src.location = some l ∧ x.location = some r ∧
       receive frame (sourceFor ss x) x = move p (l.project frame) (r.project frame) := by
   obtain ⟨src, _, _, unique, _⟩ := h.splitSource wf hx inc
   have mem : src ∈ Slice.sources ss p := by simp [unique]
@@ -168,7 +169,7 @@ theorem split_binding (h : ValidPartition b ss) (wf : WellFormedBundle a b)
     have hs : src ∈ ss := (SliceEntry.fst_entries ss) ▸ List.mem_map_of_mem (f := Prod.fst) hy
     obtain ⟨l, hl⟩ := Option.isSome_iff_exists.mp (assigned src hs)
     obtain ⟨r, hr⟩ := Option.isSome_iff_exists.mp (assigned x hx)
-    exact ⟨src, l, r, unique, hl, hr, by simp [receive, sourceFor, inc, unique, hl, hr]⟩
+    exact ⟨src, l, r, unique, hs, hl, hr, by simp [receive, sourceFor, inc, unique, hl, hr]⟩
   · simp [same] at e
 
 variable {K : Type} [DecidableEq K]

@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.StorageCompatibility
 import CloverJIT.Allocation.FrameLayout
 import CloverJIT.Allocation.PublicationProofs
 import CloverJIT.Allocation.Completion
@@ -859,3 +860,23 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.ConflictFree.project' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.ConflictFree.project
+
+/-- info: 'CloverJIT.Allocation.FrameLayoutLaws.storage_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.FrameLayoutLaws.storage_eq
+
+/-- info: 'CloverJIT.Allocation.Assignment.compatibleStorage' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.compatibleStorage
+
+/-- info: 'CloverJIT.Allocation.Assignment.lookup_storage' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.lookup_storage
+
+/-- info: 'CloverJIT.Allocation.Publication.transfer_storage' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Publication.transfer_storage
+
+/-- info: 'CloverJIT.Allocation.Assignment.compatibleSequence' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.compatibleSequence

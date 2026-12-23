@@ -209,7 +209,10 @@ check the resulting occurrence order and ownership.
   for locations used by assigned slices, including empty bridges. Prove
   that projection preserves and reflects interference and leaves every
   pairwise conflict check unchanged.
-- [ ] Establish whole-cell storage compatibility and scratch exclusion.
+- [x] Prove [storage compatibility](../proofs/jit/CloverJIT/Allocation/StorageCompatibility.lean)
+  for all projected assigned locations. Show that every published split and
+  edge transfer uses only that storage, so compatibility holds across complete
+  sequences. Reuse `TargetLaws.scratchSafe` for scratch exclusion.
 - [ ] Prove destination uniqueness for split transfers and successor parameters.
 - [ ] Package the published lists as materializer `ParallelTransfer` values.
 - [ ] Prove agreement before and after transfers over an arbitrary value
