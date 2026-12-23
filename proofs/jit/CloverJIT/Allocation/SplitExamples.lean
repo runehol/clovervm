@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.Termination
 import CloverJIT.Allocation.SplitProofs
 import CloverJIT.Allocation.ProblemExamples
 
@@ -75,5 +76,10 @@ example : assigned.Valid machine := by decide
 #guard (assigned.split ⟨0, by decide⟩ 0 ⟨1, some 2⟩).isNone
 #guard (assigned.split ⟨0, by decide⟩ 1 ⟨3, some 2⟩).any fun s =>
   decide (s.Valid machine) && s.occupants.map Occupant.coverage == [[⟨1, 3⟩]]
+
+-- A repeated transfer point and a split inside an empty slice both spend budget.
+#guard (cuts fan incomingFirst).map Assignment.remainingSplitBudget == some 2
+#guard (cuts gap bridgeSteps).map Assignment.remainingSplitBudget == some 3
+#guard (cuts gap (bridgeSteps ++ [(1, ⟨1, some 4⟩)])).map Assignment.remainingSplitBudget == some 2
 
 end CloverJIT.Allocation.Examples

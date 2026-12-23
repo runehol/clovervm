@@ -218,7 +218,7 @@ namespace Assignment
 
 variable {bs : Array (Bundle T)} {s t : Assignment bs} {i : Fin bs.size} {n : Nat}
 
-private theorem split_parts (step : s.split i n c = some t) :
+theorem split_parts (step : s.split i n c = some t) :
     ∃ pre x post, s.slices i = pre ++ x :: post ∧
       x.LegalCut bs[i].occurrences (x.outgoing (post.head?.bind Slice.incoming)) c ∧
       t = s.replace i (pre ++ x.left c :: x.right c :: post) := by

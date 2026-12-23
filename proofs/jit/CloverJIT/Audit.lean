@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.Termination
 import CloverJIT.Allocation.ReferenceStrategyProofs
 import CloverJIT.Allocation.StrategyProofs
 import CloverJIT.Allocation.PlaceProofs
@@ -698,3 +699,23 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Strategy.reference' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Strategy.reference
+
+/-- info: 'CloverJIT.Allocation.ValidPartition.slice_bound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ValidPartition.slice_bound
+
+/-- info: 'CloverJIT.Allocation.Assignment.split_budget' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.split_budget
+
+/-- info: 'CloverJIT.Allocation.Assignment.place_budget' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.place_budget
+
+/-- info: 'CloverJIT.Allocation.Assignment.place_pendingBits' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.place_pendingBits
+
+/-- info: 'CloverJIT.Allocation.PermittedStep.decreases' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.PermittedStep.decreases

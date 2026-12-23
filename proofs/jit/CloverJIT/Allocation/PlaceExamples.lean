@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.Termination
 import CloverJIT.Allocation.PlaceProofs
 import CloverJIT.Allocation.ProblemExamples
 
@@ -106,5 +107,13 @@ private def stackEviction := do
   let s ← (Assignment.initial fixedCell).place machine benefit 0 0 (.physical (.stack ⟨0⟩))
   s.place machine benefit 1 0 (.physical (.stack ⟨0⟩))
 #guard stackEviction.any fun s => decide (s.Valid machine) && assignedBits s == [[false], [true]]
+
+-- The temporary evicts both halves. The pending count grows from two
+-- to three, but the higher bit cleared by placement outweighs both victims.
+#guard occupied.any fun s => s.pendingBits benefit == 0b11000
+#guard displaced.any fun s => s.pendingBits benefit == 0b10110
+#guard Pending.bits [(⟨0, 40⟩, false), (⟨0, 80⟩, true), (⟨0, 60⟩, false)] == 0b100
+#guard Pending.bits [(⟨0, 40⟩, true), (⟨0, 80⟩, false), (⟨0, 60⟩, true)] == 0b011
+#guard Pending.bits [(⟨0, 5⟩, false), (⟨0, 5⟩, true)] == 0b01
 
 end CloverJIT.Allocation.Examples

@@ -152,9 +152,11 @@ check the resulting occurrence order and ownership.
   that failed probes rule out every permitted action without assuming
   feasibility. [Exercise](../proofs/jit/CloverJIT/Allocation/ReferenceStrategyExamples.lean)
   placement, eviction, fresh spills, splitting and justified failure.
-- [ ] Bound slices per bundle by occurrence count plus possible transfer
-  positions. Prove that `Split` decreases the remaining budget and `Place`
-  decreases priority-ordered pending bits at fixed budget.
+- [x] **5c. [Termination measure](../proofs/jit/CloverJIT/Allocation/Termination.lean).**
+  Bound slices per bundle by occurrence count plus possible transfer
+  positions. Prove `PermittedStep.decreases` for any valid assignment.
+  `Split` spends one unit of budget. `Place` decreases the priority-ordered
+  pending bits at fixed budget, even when it evicts several slices.
 - [ ] Define the allocation loop by well-founded recursion. Prove termination
   on well-formed inputs for every permitted strategy, including failure.
 - [ ] Prove [progress](jit-register-allocation-strategies.md#progress-for-any-unassigned-slice)
