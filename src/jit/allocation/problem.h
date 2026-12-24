@@ -173,6 +173,8 @@ namespace cl::jit::allocation
         std::vector<LiveRange> live_ranges;
         std::vector<Connection> connections;
     };
+
+    bool well_formed(const AllocationTarget &target, const LiveRangeScan &scan);
 }  // namespace cl::jit::allocation
 
 #endif  // CL_JIT_ALLOCATION_PROBLEM_TYPES_H

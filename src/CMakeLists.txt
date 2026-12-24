@@ -193,6 +193,7 @@ add_library(libclovervm_objects OBJECT
     jit/allocation_problem.cpp
     jit/allocation_problem.h
     jit/allocation_target.h
+    jit/allocation/problem.cpp
     jit/allocation/problem.h
     jit/allocation_type.h
     jit/allocation_bundles.cpp
