@@ -2410,6 +2410,19 @@ blockFrequency(B)    = 10 ^ min(loopDepth(B), 9)
 edgeFrequency(A → B) = min(blockFrequency(A), blockFrequency(B))
 ```
 
+During numbering, record each block's starting position and estimated
+frequency in a sorted vector. Coalesce adjacent blocks with equal
+frequency. A binary search for the last start at or before a position
+gives its frequency, including at split points with no occurrence.
+Look up an edge's two endpoints at the argument and parameter positions.
+The vector belongs to the strategy and stays separate from `LiveRangeScan`.
+Connection order already determines packing when comparing fixtures.
+
+The [Lean reference calculation](../proofs/jit/CloverJIT/Allocation/Frequency.lean)
+sums the marked occurrences directly. C++ can use the same lookup while
+building the immutable benefit prefix sums, then compute each slice's
+benefit by subtraction.
+
 Below the depth cap, entry and exit usually cost less than a backedge.
 An edge directly between sibling loops can receive too much weight because
 the estimate uses only the depths of its endpoints.

@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.Frequency
 import CloverJIT.AllocationDifferential.Target
 import CloverJIT.DifferentialFormat
 
@@ -10,13 +11,36 @@ open AArch64 Allocation MaterializerDifferential DifferentialFormat
     stays separate so fixtures can exercise a blocked allocation. -/
 structure Problem where
   config : Config
+  frequencies : Frequencies
   scan : LiveRangeScan target
   valid : config.Valid
   wellFormed : WellFormed (machine config) scan
 
 def Problem.requests (p : Problem) := p.scan.connections.map Connection.request
 
+def Problem.weight (p : Problem) : Weight target := p.frequencies.weight
+
 def Problem.feasible (p : Problem) : Bool := decide (Feasible (machine p.config) p.scan)
+
+private def decodeFrequencies (j : Json) : Decode Frequencies := do
+  let entries ← j.getArr?
+  if entries.isEmpty then throw "expected a frequency at position zero"
+  let mut fs : Frequencies := #[]
+  let mut previous := none
+  for entry in entries do
+    let #[pos, count] ← entry.getArr? | throw "expected [start, frequency]"
+    let start ← pos.getNat?
+    let frequency ← count.getNat?
+    match previous with
+    | none => unless start == 0 do throw "expected a frequency at position zero"
+    | some p => unless p < start do throw "frequency starts must increase"
+    unless early start == start do throw "frequency must start at Early"
+    unless 1 ≤ frequency && frequency ≤ Frequencies.ofLoopDepth 9 do
+      throw "frequency outside 1..1000000000"
+    previous := some start
+    if fs.back?.map (·.frequency) != some frequency then
+      fs := fs.push ⟨start, frequency⟩
+  return fs
 
 private def register (j : Json) : Decode (Fin 64) := do
   let n ← j.getNat?
@@ -99,14 +123,15 @@ private def connection (j : Json) : Decode Connection := do
   | _ => throw "invalid connection"
 
 def decodeProblem (j : Json) : Decode Problem := do
-  fields j ["version", "target", "live_ranges", "connections"]
+  fields j ["version", "target", "frequencies", "live_ranges", "connections"]
   unless (← natField j "version") == 1 do throw "unsupported version"
   let cfg ← decodeConfig (← j.getObjVal? "target")
   if h : cfg.Valid then
+    let frequencies ← decodeFrequencies (← j.getObjVal? "frequencies")
     let ranges ← (← (← j.getObjVal? "live_ranges").getArr?).toList.mapM (liveRange cfg)
     let connections ← (← (← j.getObjVal? "connections").getArr?).toList.mapM connection
     let scan : LiveRangeScan target := ⟨ranges, connections⟩
-    if wf : WellFormed (machine cfg) scan then return ⟨cfg, scan, h, wf⟩
+    if wf : WellFormed (machine cfg) scan then return ⟨cfg, frequencies, scan, h, wf⟩
     else
       if let some i := ranges.findIdx? (fun r => !decide (WellFormedRange (machine cfg) r)) then
         throw s!"ill-formed live range {i}"

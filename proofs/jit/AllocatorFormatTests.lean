@@ -26,17 +26,47 @@ private def checkPacking (p : Problem) (first : Nat) : IO Unit := do
         anchors.contains (.result ⟨13⟩)) do
     throw (IO.userError "packing ignored connection order")
 
+#guard Frequencies.ofLoopDepth 0 == 1
+#guard Frequencies.ofLoopDepth 3 == 1000
+#guard Frequencies.ofLoopDepth 10 == 1000000000
+
+private def checkFrequencies (p : Problem) : IO Unit := do
+  let runs := "[[0, 1], [6, 10]]"
+  let expanded ← parse (input.replace runs
+    "[[0, 1], [2, 1], [6, 10], [10, 10], [12, 100], [16, 1]]")
+  let fs := expanded.frequencies
+  unless fs.size == 4 do throw (IO.userError "uncoalesced frequency table")
+  for i in [:24] do
+    let expected := if i < 6 then 1 else if i < 12 then 10 else if i < 16 then 100 else 1
+    unless fs.lookup i == expected do throw (IO.userError s!"wrong frequency at {i}")
+  -- Both marked occurrences are hot. Coverage [1,5), [7,9), [9,10)
+  -- omits the two-position gap and includes unmarked occurrences.
+  let some b := (pack p.scan p.requests).find? (fun b =>
+    b.occurrences.any (fun o => o.anchor == .result ⟨12⟩))
+    | throw (IO.userError "missing packed parameter")
+  let priority := (Slice.whole b).priority p.weight b.occurrences none
+  unless priority == ⟨0, 1024 * 20 / 7⟩ do throw (IO.userError "incorrect eviction priority")
+  unless p.weight (ty := .gpr64) [] [⟨2, 4⟩] == 0 do throw (IO.userError "nonzero bridge weight")
+  reject runs "[]" "position zero"
+  reject runs "[[2, 10]]" "position zero"
+  reject runs "[[0, 1], [5, 10]]" "Early"
+  reject runs "[[0, 1], [6, 1], [4, 10]]" "increase"
+  reject runs "[[0, 1], [0, 10]]" "increase"
+  reject runs "[[0, 0]]" "frequency outside"
+  reject runs "[[0, 1000000001]]" "frequency outside"
+
 def main : IO Unit := do
   if (Lean.Json.parse "{" >>= decodeProblem).isOk then
     throw (IO.userError "accepted malformed JSON")
   let p ← parse input
   unless p.feasible do throw (IO.userError "expected feasible scan")
   checkPacking p 10
+  checkFrequencies p
   let a := r#"["block_edge", ["edge_argument", 7, 0], ["result", 12]]"#
   let b := r#"["block_edge", ["edge_argument", 8, 0], ["result", 12]]"#
   let swapped := ((input.replace a "@").replace b a).replace "@" b
   checkPacking (← parse swapped) 11
-  let noRegs ← parse (input.replace "[0, 1]" "[]")
+  let noRegs ← parse (input.replace r#""allocatable": [0, 1]"# r#""allocatable": []"#)
   if noRegs.feasible then throw (IO.userError "empty GPR pool satisfied register demands")
   let clash ← parse (input.replace r#""position": 3"# r#""position": 1"# |>.replace
     r#""any_register""# r#""xstack0""#)
@@ -56,9 +86,9 @@ def main : IO Unit := do
   let _ ← parse (input.replace r#""live_ranges": ["# (r#""live_ranges": ["# ++ extra))
   reject r#""version": 1"# r#""version": 2"# "unsupported version"
   reject r#""version": 1"# r#""version": 1, "requests": []"# "unexpected field"
-  reject "[0, 1]" "[0, 0]" "invalid register"
-  reject "[0, 1]" "[0, 17]" "invalid register"
-  reject "[0, 1]" "[64]" "out of range"
+  reject r#""allocatable": [0, 1]"# r#""allocatable": [0, 0]"# "invalid register"
+  reject r#""allocatable": [0, 1]"# r#""allocatable": [0, 17]"# "invalid register"
+  reject r#""allocatable": [0, 1]"# r#""allocatable": [64]"# "out of range"
   reject r#""saved": 16"# r#""saved": 17"# "scratch"
   reject r#""size": 8"# r#""size": 8}, {"byte_offset": -4, "size": 8"# "overlapping"
   reject r#""size": 8"# r#""size": 4"# "invalid fixed"

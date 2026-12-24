@@ -5,6 +5,7 @@
     "simd": {"allocatable": [0], "saved": 30, "temporary": 31},
     "fixed_cells": [{"byte_offset": -8, "size": 8}]
   },
+  "frequencies": [[0, 1], [6, 10]],
   "live_ranges": [
     {"type": "gpr64", "occurrences": [
       {"position": 1, "kind": "def", "anchor": ["result", 10],

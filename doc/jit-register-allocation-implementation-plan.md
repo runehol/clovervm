@@ -390,6 +390,10 @@ check the resulting occurrence order and ownership.
   Supply connections in packing order and derive one merge request per
   connection. Check target validity and scan well-formedness on input.
   Keep feasibility separate so tests can exercise blocked allocations.
+- [x] Supply position frequencies as coalesced intervals and calculate
+  [rank-zero eviction weight](../proofs/jit/CloverJIT/Allocation/Frequency.lean)
+  from marked occurrences and unweighted physical coverage. Check binary
+  search at interval boundaries and exclude gaps from the denominator.
 - [ ] Decode the same JSON directly into the production C++ target and
   scan types. Run packing, assignment and transfer derivation without a
   CFG or a templated test adapter. Compare transfers by position or

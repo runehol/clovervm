@@ -38,7 +38,7 @@ The decoder checks `Config.Valid` and `WellFormed`. A well-formed problem
 with conflicting fixed locations or insufficient registers still decodes.
 Use `Problem.feasible` to check it separately.
 
-The four top-level fields are required. Unknown fields are rejected.
+The five top-level fields are required. Unknown fields are rejected.
 
 - `version` is 1.
 - `target` gives the `gpr` and `simd` pools and a `fixed_cells` array.
@@ -46,6 +46,14 @@ The four top-level fields are required. Unknown fields are rejected.
   distinct reserved numbers, `saved` and `temporary`. Numbers range from
   0 to 63. Each fixed cell has a signed `byte_offset` and a `size` of 4,
   8 or 16 bytes. Accesses cover a whole cell.
+- `frequencies` is a nonempty array of `[start, frequency]` pairs.
+  Starts are strictly increasing even positions beginning at zero.
+  Frequencies range from 1 to 10⁹. Each applies until the next start,
+  with the last applying to all remaining positions. The decoder
+  coalesces adjacent runs of equal frequency. For example,
+  `[[0, 1], [6, 10]]` gives positions 0–5 frequency 1 and positions
+  6 onward frequency 10. The [weight calculation](CloverJIT/Allocation/Frequency.lean)
+  uses the frequency at each marked occurrence's position.
 - `live_ranges` contains each range's `type` and ordered `occurrences`.
   An occurrence supplies a numerical `position` (even Early, odd Late),
   explicit `kind` (`def` or `use`), `anchor`, `requirement` and boolean
