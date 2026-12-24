@@ -158,11 +158,18 @@ private theorem no_placement {scratch : Scratch T} (laws : TargetLaws a scratch)
   exact (place_failed row pending _).mp (tried r hr) ⟨good, ok⟩
 
 /-- Failure of the finite probes rules out all actions for this pending
-    slice, without a feasibility assumption on the original problem. -/
+    slice and isolates the single occurrence that needs a placement.
+    Neither conclusion requires feasibility of the original problem. -/
 theorem probe_complete {scratch : Scratch T} (laws : TargetLaws a scratch)
     (wf : WellFormedBundle a bs[sl.bundle]) (valid : s.Valid a)
     (unassigned : s.Unassigned sl) (failed : probe a w s sl = none) :
-    ¬ Nonempty (PermittedStep a w s sl) := by
+    (¬ Nonempty (PermittedStep a w s sl)) ∧
+      ∃ x rest o, (s.slices sl.bundle).drop sl.index = x :: rest ∧
+        x.location = none ∧ x.selected bs[sl.bundle].occurrences = [o] ∧
+        spillable [o] = false ∧
+        let out := x.outgoing (rest.head?.bind Slice.incoming)
+        x.coverage bs[sl.bundle].occurrences out = [o.minimumCoverage] ∧
+        x.rank bs[sl.bundle].occurrences out = o.rank := by
   unfold probe at failed
   unfold Assignment.Unassigned at unassigned
   rw [← List.head?_drop] at unassigned
@@ -197,8 +204,9 @@ theorem probe_complete {scratch : Scratch T} (laws : TargetLaws a scratch)
       apply Nat.lt_of_not_ge
       intro le
       simp [Slice.selected, Nat.sub_eq_zero_of_le le, spillable] at required
-    obtain ⟨o, xs, _⟩ := partition.unsplittable_minimum mem ne no
+    obtain ⟨o, xs, cov, rank⟩ := partition.mandatory_rank mem ne no
     rw [xs] at required tried
+    refine ⟨?_, z, zs, o, rfl, pending, xs, by simpa using required, cov, rank⟩
     apply Assignment.blocked_iff.mpr
     intro act
     apply (Assignment.tryStep_failed_iff act).mp
@@ -218,7 +226,7 @@ def choose {scratch : Scratch T} (laws : TargetLaws a scratch)
     Decision a w s sl :=
   match h : probe a w s sl with
   | some step => .step step
-  | none => .blocked (probe_complete laws (wf _ (Array.getElem_mem sl.bundle.isLt)) valid pending h)
+  | none => .blocked (probe_complete laws (wf _ (Array.getElem_mem sl.bundle.isLt)) valid pending h).1
 
 end ReferenceStrategy
 

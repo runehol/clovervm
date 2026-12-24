@@ -15,13 +15,36 @@ theorem Assignment.progress (laws : TargetLaws a scratch) (packed : PackingCorre
   cases found : ReferenceStrategy.probe a w s sl with
   | some step => exact ⟨step⟩
   | none =>
-    have blocked := ReferenceStrategy.probe_complete laws
-      (packed.valid _ (Array.getElem_mem sl.bundle.isLt)) valid pending found
-    obtain ⟨x, rest, o, row, _, req, xs, _, cov, rank⟩ :=
-      blocked_anyRegister laws packed feasible valid pending blocked
-    obtain ⟨r, success⟩ :=
-      exists_register_placement laws packed feasible valid pending w row req xs cov rank
-    exact False.elim (success ((tryStep_failed_iff _).mpr (blocked_iff.mp blocked _)))
+    obtain ⟨blocked, x, rest, o, row, free, xs, required, cov, rank⟩ :=
+      ReferenceStrategy.probe_complete laws
+        (packed.valid _ (Array.getElem_mem sl.bundle.isLt)) valid pending found
+    have failed (act : Action T bs[sl.bundle].allocationType) :=
+      (tryStep_failed_iff act).mpr (blocked_iff.mp blocked act)
+    cases req : o.requirement with
+    | anyLocation => simp [ReferenceStrategy.spillable, req] at required
+    | anyRegister =>
+      obtain ⟨r, success⟩ :=
+        exists_register_placement laws packed feasible valid pending w row req xs cov rank
+      exact False.elim (success (failed _))
+    | fixedLocation l =>
+      have get : (s.slices sl.bundle)[sl.index]? = some x := by rw [← List.head?_drop, row]; rfl
+      have has : o ∈ x.selected bs[sl.bundle].occurrences := by rw [xs]; exact List.mem_cons_self
+      have owns : s.Owns sl o.anchor := ⟨x, get, List.mem_map_of_mem has⟩
+      have scanned := valid.1.mem_scan packed (List.mem_of_getElem? get) has
+      have ok := (packed.valid _ (Array.getElem_mem sl.bundle.isLt)).occurrence_valid
+        (List.mem_of_mem_drop (List.mem_of_mem_take has))
+      have allowed : a.validFixed l := by
+        simpa only [req] using (Bool.and_eq_true _ _).mp ok |>.1
+      apply False.elim
+      apply (ReferenceStrategy.place_failed row free (.physical l)).mp (failed _)
+      constructor
+      · unfold Slice.accepts
+        rw [xs]
+        simp [req, allowed, LocationRequirement.accepts]
+      · unfold Slice.priority
+        rw [cov, rank]
+        rw [show o.rank = 3 by simp [Occurrence.rank, req]]
+        exact permits_fixed laws packed feasible valid pending owns scanned req w
 
 /-- The loop's failure certificate contradicts progress on the very slice
     the strategy selected. Neither fairness nor a particular weight is needed. -/

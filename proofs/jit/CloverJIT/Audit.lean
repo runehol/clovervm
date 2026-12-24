@@ -786,10 +786,6 @@ import CloverJIT.AssemblyProofs
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.permits_fixed
 
-/-- info: 'CloverJIT.Allocation.Assignment.blocked_anyRegister' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms CloverJIT.Allocation.Assignment.blocked_anyRegister
-
 /-- info: 'CloverJIT.Allocation.Occurrence.blocker_covers' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Occurrence.blocker_covers
