@@ -88,6 +88,7 @@ import CloverJIT.Allocation.SplitOrigins
 import CloverJIT.Allocation.EdgeOrigins
 import CloverJIT.Allocation.EdgeValues
 import CloverJIT.Allocation.EntryOrigins
+import CloverJIT.Allocation.EntryAgreement
 import CloverJIT.Allocation.SplitAgreement
 import CloverJIT.Allocation.Definitions
 import CloverJIT.Allocation.DefinitionAgreement

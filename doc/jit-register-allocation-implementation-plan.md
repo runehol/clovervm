@@ -277,9 +277,13 @@ check the resulting occurrence order and ownership.
   `EdgeValuesAgree` relates the two executions on the selected arm. Each
   supplied parameter's published location then holds its successor value.
   This per-binding result does not require entry completeness.
-- [ ] Establish the entry invariant independently for each edge. Validate
-  complete sequences with `TraceReads.append_iff`, including reads later
-  eliminated by composing exit and edge transfers.
+- [x] [Establish successor entry value agreement](../proofs/jit/CloverJIT/Allocation/EntryAgreement.lean).
+  With `EntryComplete` and `EdgeValuesAgree`, the selected edge establishes
+  agreement for every run available before the first instruction's
+  transfers. The edge itself supplies the parameter definitions.
+- [ ] Establish edge type agreement and validate complete sequences with
+  `TraceReads.append_iff`, including reads later eliminated by composing
+  exit and edge transfers.
 - [ ] Apply [materialize_sound](../proofs/jit/CloverJIT/BlockProofs.lean)
   with explicit boundary placement and target assumptions. State the
   end-to-end theorem relative to the scan and the additional assumptions

@@ -2,6 +2,7 @@ import CloverJIT.Allocation.SplitAgreement
 import CloverJIT.Allocation.EdgeOrigins
 import CloverJIT.Allocation.EdgeValues
 import CloverJIT.Allocation.EntryOrigins
+import CloverJIT.Allocation.EntryAgreement
 import CloverJIT.Allocation.UseAgreement
 import CloverJIT.Allocation.Definitions
 import CloverJIT.Allocation.FeasibilityExamples
@@ -283,7 +284,8 @@ example : swapScan.EdgeValuesAgree ⟨0⟩ (loopValues 10 20) (loopValues 20 10)
 example : swapScan.EdgeValuesAgree ⟨0⟩ (loopValues 20 10) (loopValues 10 20) :=
   swapValues 20 10
 
-example : swapScan.EdgeValuesAgree ⟨1⟩ (loopValues 10 20) (loopValues 10 20) := by
+private theorem keepValues (i j : Nat) :
+    swapScan.EdgeValuesAgree ⟨1⟩ (loopValues i j) (loopValues i j) := by
   simp [LiveRangeScan.EdgeValuesAgree, swapScan, LiveRangeScan.edgeBindings,
     LiveRangeScan.endpoint, edge, range, argument, second, param, loopValues]
 
@@ -306,6 +308,33 @@ example {before : AnyStorage target → Nat}
   change some ⟨.gpr64, (reg 1).project layout⟩ = some dst at hit
   rw [← Option.some.inj hit] at read
   exact read
+
+-- Both backedges establish the full invariant at the first instruction.
+-- No additional definition step or transfer at block entry is needed.
+private theorem swapEntry : swapScan.EntryComplete ⟨0⟩ 6 1 := by
+  intro r hr _ _ _
+  rcases List.mem_cons.mp hr with rfl | hr
+  · exact ⟨param, rfl, rfl, (argument 0 1).anchor, .tail _ List.mem_cons_self⟩
+  · cases List.mem_singleton.mp hr
+    exact ⟨second, rfl, rfl, (argument 0).anchor, List.mem_cons_self⟩
+
+private theorem keepEntry : swapScan.EntryComplete ⟨1⟩ 6 1 := by
+  intro r hr _ _ _
+  rcases List.mem_cons.mp hr with rfl | hr
+  · exact ⟨param, rfl, rfl, (argument 1).anchor, .tail _ (.tail _ List.mem_cons_self)⟩
+  · cases List.mem_singleton.mp hr
+    exact ⟨second, rfl, rfl, (argument 1 1).anchor,
+      .tail _ (.tail _ (.tail _ List.mem_cons_self))⟩
+
+example (i j : Nat) {before : AnyStorage target → Nat}
+    (agree : swap.Agrees layout (fun _ => loopValues i j) before (Run.availableAfter 6)) :
+    let after := execute before (ofSchedule (swapPub.edgeSequence swapUnique ⟨0⟩))
+    swap.Agrees layout (fun _ => loopValues j i) after (Run.availableBefore 2) ∧
+    swap.Agrees layout (fun _ => loopValues i j) before (Run.availableBefore 2) := by
+  exact ⟨Assignment.successor_entry_agreement machineLaws swapLayout (by decide)
+      swapPacked swapValid swapDone swapEntry (swapValues i j) agree,
+    Assignment.successor_entry_agreement machineLaws swapLayout (by decide)
+      swapPacked swapValid swapDone keepEntry (keepValues i j) agree⟩
 
 -- Both arms pass x2 twice. Bindings for the arms are interleaved,
 -- and arm 0 visits the two parameters in reverse bundle order.
