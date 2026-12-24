@@ -84,6 +84,7 @@ namespace cl::jit::allocation
              {TaggedGPR64, {def(b, 5, AnyRegister{})}}},
             {SameAsInput{b, 1}}};
         EXPECT_TRUE(well_formed(target, scan));
+        EXPECT_TRUE(feasible(target, scan));
         EXPECT_EQ(source(scan.connections.front()), Anchor::operand(b, 1));
         EXPECT_EQ(destination(scan.connections.front()), Anchor::result(b));
         scan.connections.push_back(SameAsInput{b, 0});
@@ -119,6 +120,46 @@ namespace cl::jit::allocation
         EXPECT_TRUE(well_formed(target, {{{GPR64, {def(a, 1, reg(8))}}}, {}}));
     }
 
+    TEST(JitAllocationProblem, FullDemandNeedsOneRegisterAcrossBothPhases)
+    {
+        LiveRangeScan scan{
+            {{TaggedGPR64,
+              {def(a, 1), {4, Use, Anchor::operand(b, 0), reg(0), true}}},
+             {GPR64, {{4, Def, Anchor::temporary(b, 0), AnyRegister{}, false}}},
+             {GPR64, {{5, Def, Anchor::clobber(b, 0), reg(1), false}}}},
+            {}};
+        ASSERT_TRUE(well_formed(target, scan));
+        EXPECT_FALSE(feasible(target, scan));
+        Occurrence &clobber = scan.live_ranges[2].occurrences[0];
+        clobber.requirement = reg(0);
+        EXPECT_TRUE(feasible(target, scan));
+        clobber.requirement = AnyRegister{};
+        EXPECT_FALSE(well_formed(target, scan));
+        clobber.requirement = reg(0);
+        clobber.position = 4;
+        EXPECT_FALSE(well_formed(target, scan));
+        clobber.position = 5;
+        scan.live_ranges[1].occurrences.push_back(argument(left, 0));
+        EXPECT_FALSE(well_formed(target, scan));
+    }
+
+    TEST(JitAllocationProblem, CountEachDemandOnceInItsClass)
+    {
+        LiveRangeScan scan{{{GPR64, {def(a, 3, AnyRegister{})}},
+                            {TaggedGPR64, {def(b, 3, AnyRegister{})}},
+                            {SIMD64, {def(c, 3, AnyRegister{})}}},
+                           {}};
+        ASSERT_TRUE(well_formed(target, scan));
+        EXPECT_TRUE(feasible(target, scan));
+        scan.live_ranges[2].type = GPR64;
+        EXPECT_FALSE(feasible(target, scan));
+        scan.live_ranges[2].occurrences[0].requirement = AnyLocation{};
+        EXPECT_TRUE(feasible(target, scan));
+        for(auto &range: scan.live_ranges)
+            range.occurrences[0].requirement = reg(8);
+        EXPECT_FALSE(feasible(target, scan));
+    }
+
     TEST(JitAllocationProblem, StackExtentsAndTimingAreSeparateChecks)
     {
         LiveRangeScan scan{
@@ -130,5 +171,9 @@ namespace cl::jit::allocation
         EXPECT_TRUE(well_formed(target, scan));
         second.requirement = cell(-8);
         EXPECT_TRUE(well_formed(target, scan));
+        EXPECT_TRUE(feasible(target, scan));
+        second.position = 1;
+        EXPECT_TRUE(well_formed(target, scan));
+        EXPECT_FALSE(feasible(target, scan));
     }
 }  // namespace cl::jit::allocation

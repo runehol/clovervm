@@ -175,6 +175,8 @@ namespace cl::jit::allocation
     };
 
     bool well_formed(const AllocationTarget &target, const LiveRangeScan &scan);
+    // Requires a well-formed scan.
+    bool feasible(const AllocationTarget &target, const LiveRangeScan &scan);
 }  // namespace cl::jit::allocation
 
 #endif  // CL_JIT_ALLOCATION_PROBLEM_TYPES_H

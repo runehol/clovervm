@@ -33,8 +33,8 @@ The [model](../proofs/jit/CloverJIT/Allocation/Problem.lean),
   and the four [timing cases](jit-register-allocation-strategies.md#minimum-coverage).
 - [x] Define anchors, explicit occurrence kinds, location requirements and the
   register benefit bit. Store one allocation type and **one occurrence list**
-  per live range. Define `BlockEdge` with `BlockEdgeId` and `SameAsInput` with
-  its two anchors. Construct `LiveRangeScan` from ranges and connections.
+  per live range. Derive connection anchors from IDs and indices.
+  Construct `LiveRangeScan` from ranges and connections.
 - [x] Define [WellFormedRange](jit-register-allocation-strategies.md#well-formed-allocation-problems)
   and an executable decision procedure. Prove that a valid list decomposes as
   `d :: uses`, where `d` is a definition and every remaining occurrence is a
@@ -494,12 +494,15 @@ Hold packing and the eviction weight function fixed throughout the search.
 - [x] **8a.2** Add `TaggedGPR64` to [allocation types](../src/jit/allocation_type.h)
   and share register class definitions with the [C++ target](../src/jit/allocation_target.h).
   Check fixed registers, scratch exclusion, storage identity and typed copies.
-- [ ] **8a.3** Construct instruction anchors from `InstructionId` and replace
-  `BlockEdge*` with `BlockEdgeId` in edge argument anchors and connections.
+- [x] **8a.3** Define the [C++ allocation problem](../src/jit/allocation/problem.h)
+  with `InstructionId` and `BlockEdgeId`. Derive both anchors from each
+  connection. Check well-formedness and feasibility independently.
   Check that two arms targeting the same block remain distinguishable.
   Derive fixed cells from occurrences and check that distinct extents are disjoint.
 - [ ] **8a.4** Decode the shared allocation fixtures in C++ and compare scan
   validation with Lean before adding packing and assignment actions.
+  Check that instruction and edge IDs fit the 32-bit C++ IDs before
+  conversion. The Lean fixture format accepts 64-bit IDs.
 - [ ] Compute each scanned range's interval once. Pack sorted vectors of
   range IDs without copying occurrences. Compare merge decisions with Lean.
 - [ ] After the last request, flatten each bundle once and build its

@@ -6,6 +6,7 @@
 #include <absl/container/flat_hash_set.h>
 
 #include <algorithm>
+#include <bitset>
 #include <limits>
 
 namespace cl::jit::allocation
@@ -101,6 +102,49 @@ namespace cl::jit::allocation
             }
             return true;
         }
+
+        using Mask = std::bitset<PhysicalRegister::MaxRegistersPerClass>;
+
+        // One register class at one instruction. A full demand must keep
+        // the same register through both phases.
+        struct Pressure
+        {
+            Mask fixed_early;
+            Mask fixed_late;
+            size_t early_only = 0;
+            size_t late_only = 0;
+            size_t full = 0;
+
+            bool add(Interval interval, const FixedLocation *fixed)
+            {
+                const bool first = interval.start == early(interval.start);
+                const bool second = interval.stop == next(interval.start);
+                if(fixed)
+                {
+                    const size_t n = fixed->location.reg().number();
+                    if((first && fixed_early[n]) || (second && fixed_late[n]))
+                        return false;
+                    if(first)
+                        fixed_early.set(n);
+                    if(second)
+                        fixed_late.set(n);
+                }
+                else if(first && second)
+                    ++full;
+                else if(first)
+                    ++early_only;
+                else
+                    ++late_only;
+                return true;
+            }
+
+            bool fits(Mask pool) const
+            {
+                return early_only + full <= (pool & ~fixed_early).count() &&
+                       late_only + full <= (pool & ~fixed_late).count() &&
+                       full <= (pool & ~fixed_early & ~fixed_late).count();
+            }
+        };
     }  // namespace
 
     bool well_formed(const AllocationTarget &target, const LiveRangeScan &scan)
@@ -130,5 +174,46 @@ namespace cl::jit::allocation
             if(cells[i - 1] != cells[i] && interferes(cells[i - 1], cells[i]))
                 return false;
         return valid_connections(endpoints, scan.connections);
+    }
+
+    bool feasible(const AllocationTarget &target, const LiveRangeScan &scan)
+    {
+        Mask pools[static_cast<size_t>(RegisterClass::Count)];
+        for(RegisterClass cls: {RegisterClass::GPR, RegisterClass::SIMD})
+            for(PhysicalRegister reg:
+                target.register_class(cls).allocation_order())
+                pools[static_cast<size_t>(cls)].set(reg.number());
+
+        absl::flat_hash_map<std::pair<Position, RegisterClass>, Pressure>
+            pressure;
+        absl::flat_hash_set<std::pair<Position, int32_t>> fixed_cells;
+        for(const LiveRange &range: scan.live_ranges)
+        {
+            const RegisterClass cls = register_class(range.type);
+            for(const Occurrence &o: range.occurrences)
+            {
+                if(std::holds_alternative<AnyLocation>(o.requirement))
+                    continue;
+                const Interval interval = o.minimum_coverage();
+                const auto *fixed = std::get_if<FixedLocation>(&o.requirement);
+                if(fixed && fixed->location.is_stack())
+                {
+                    // Well-formedness rules out partial aliases.
+                    for(Position p = interval.start; p < interval.stop; ++p)
+                        if(!fixed_cells
+                                .emplace(p,
+                                         fixed->location.stack().byte_offset())
+                                .second)
+                            return false;
+                }
+                else if(!pressure[{early(o.position), cls}].add(interval,
+                                                                fixed))
+                    return false;
+            }
+        }
+        for(const auto &[key, demand]: pressure)
+            if(!demand.fits(pools[static_cast<size_t>(key.second)]))
+                return false;
+        return true;
     }
 }  // namespace cl::jit::allocation
