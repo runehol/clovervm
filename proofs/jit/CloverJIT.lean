@@ -97,6 +97,7 @@ import CloverJIT.Allocation.EntryOrigins
 import CloverJIT.Allocation.EntryAgreement
 import CloverJIT.Allocation.DefinitionWrites
 import CloverJIT.Allocation.Provenance
+import CloverJIT.Allocation.Correctness
 import CloverJIT.Allocation.SplitAgreement
 import CloverJIT.Allocation.Definitions
 import CloverJIT.Allocation.DefinitionAgreement

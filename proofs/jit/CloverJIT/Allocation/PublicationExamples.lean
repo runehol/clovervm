@@ -11,6 +11,7 @@ import CloverJIT.Allocation.EntryOrigins
 import CloverJIT.Allocation.EntryAgreement
 import CloverJIT.Allocation.DefinitionWrites
 import CloverJIT.Allocation.Provenance
+import CloverJIT.Allocation.Correctness
 import CloverJIT.Allocation.UseAgreement
 import CloverJIT.Allocation.Definitions
 import CloverJIT.Allocation.FeasibilityExamples
@@ -601,7 +602,7 @@ example :
   exact (sound _ List.mem_cons_self).effects
 
 -- The same scan permits other placements. Use the actual strategy result
--- for both the frame layout premise and the block being lowered.
+-- for frame layout, the publication contract and the block being lowered.
 example {w : Weight target} (strategy : Strategy machine w (pack swapScan []))
     (laws : FrameLayoutLaws machine (strategy.run machineLaws).assignment layout) :
     let r := strategy.run machineLaws
@@ -612,11 +613,14 @@ example {w : Weight target} (strategy : Strategy machine w (pack swapScan []))
     let pub := r.assignment.publish layout (by decide) swapPacked valid.1 done
     let h := Assignment.publish_unique machineLaws laws (by decide) swapPacked valid.1 valid.2.2 done
     let placed := pub.placeBlock h 0 loopShape
+    pub.Correct machine swapScan ∧
     Block.Refines (Block.map ofSchedule (schedule placed))
       (Block.map (ofCopies scratch) (materialize placed)) := by
+  obtain ⟨_, _, _, _, _, correct⟩ := allocation_correct machineLaws
+    (scan := swapScan) (by decide) (by decide) [] strategy laws
   obtain ⟨_, _, _, _, sound⟩ := allocation_materialize_sound machineLaws
     (scan := swapScan) (by decide) (by decide) [] strategy laws [loopShape] loopAligned
-  exact sound _ List.mem_cons_self
+  exact ⟨correct, sound _ List.mem_cons_self⟩
 
 example : ¬ loopShape.MatchesExit swapScan 2 := by
   intro aligned

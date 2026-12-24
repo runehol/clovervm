@@ -16,6 +16,7 @@ import CloverJIT.Allocation.EntryOrigins
 import CloverJIT.Allocation.EntryAgreement
 import CloverJIT.Allocation.DefinitionWrites
 import CloverJIT.Allocation.Provenance
+import CloverJIT.Allocation.Correctness
 import CloverJIT.Allocation.SplitAgreement
 import CloverJIT.Allocation.Definitions
 import CloverJIT.Allocation.DefinitionAgreement
@@ -1294,3 +1295,11 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.published_locations_legal' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.published_locations_legal
+
+/-- info: 'CloverJIT.Allocation.Assignment.publish_correct' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.publish_correct
+
+/-- info: 'CloverJIT.Allocation.allocation_correct' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.allocation_correct

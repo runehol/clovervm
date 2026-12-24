@@ -344,8 +344,15 @@ check the resulting occurrence order and ownership.
   Look up every scanned occurrence by anchor. Its published location has
   the range’s allocation type and satisfies the occurrence’s requirement
   after projection, including when a spill becomes a stack access.
-- [ ] State the end-to-end theorem relative to the scan and the additional
-  assumptions needed to relate it to MachineSSA.
+- [x] [Prove end-to-end allocator correctness](../proofs/jit/CloverJIT/Allocation/Correctness.lean).
+  For any permitted strategy on a well-formed, feasible scan, prove
+  completion, replay, assignment validity, physical non-interference
+  and publication correctness for the same run under the target and
+  frame layout laws. Relating the result to MachineSSA requires the
+  scanner to represent definitions, uses, timing, constraints and all
+  required edge connections faithfully. The backend must respect those
+  constraints and implement any required SameAsInput fixups.
+  Materialization separately requires matching block positions.
 - [x] [Test publication](../proofs/jit/CloverJIT/Allocation/PublicationExamples.lean)
   with repeated arguments, a forwarded guard across two splits, swapped
   loop parameters and a branch whose exit transfers cancel on only one
