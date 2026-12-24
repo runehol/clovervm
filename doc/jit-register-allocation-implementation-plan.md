@@ -507,13 +507,58 @@ Hold packing and the eviction weight function fixed throughout the search.
   on shared fixtures and targeted mutations in Debug CI
   before adding packing and assignment actions. Distinguish rejection,
   well-formed but infeasible input and feasible input.
-- [ ] Compute each scanned range's interval once. Pack sorted vectors of
-  range IDs without copying occurrences. Compare merge decisions with Lean.
-- [ ] After the last request, flatten each bundle once and build its
-  immutable coverage intervals, cumulative gaps, benefit prefix sums and
-  `nextChange` table. Check that all slices share the finished tables.
-- [ ] Implement slice creation, placement, splitting and the pending queue.
-  Check clipped coverage, prefix sums and `nextChange` against direct scans.
+
+### 8b. Bundle packing
+
+- [ ] **8b.1** [Promote live ranges](jit-register-allocation-strategies.md#promoting-live-ranges).
+  Assign dense range IDs in scan order and cache each physical interval
+  once in a separate table indexed by `LiveRangeId`. Start each temporary
+  bundle with one ID in an `absl::InlinedVector<LiveRangeId, 1>`. Test an
+  empty scan, definitions without uses, repeated uses and Early and Late
+  endpoints.
+- [ ] **8b.2** Track the current bundle ID for each range. Represent C++
+  scan endpoints by range ID and occurrence index. Resolve fixture anchors
+  when decoding, preserving the Lean and JSON formats. Check bounds, anchor
+  roles and timing, including a reused operand followed by another use.
+- [ ] **8b.3** [Merge sorted vectors](jit-register-allocation-strategies.md#merging-bundles)
+  of range IDs. Append physically separated vectors in order. Otherwise
+  check for overlap while merging into reusable scratch storage. Test
+  touching intervals, interleaved ranges and a late conflict that leaves
+  both input vectors intact.
+- [ ] **8b.4** Process connections in supplied order. Skip same-owner
+  requests. Keep the larger bundle's ID and update only the smaller
+  bundle's owners on success. Test both physical orders, repeated requests
+  and competing merges. Keep all connections unchanged.
+- [ ] **8b.5** [Finalize bundles](jit-register-allocation-strategies.md#finalizing-bundles).
+  Flatten each surviving vector once. Record the final bundle ID and
+  starting index of every range, then translate all connection endpoints
+  once. Verify that each endpoint still denotes the same anchor, including
+  pairs now in one bundle. Discard temporary packing state.
+- [ ] **8b.6** Extend differential validation to compare allocation types
+  and ordered anchors with Lean, ordering finished bundles by first anchor
+  for comparison. Check competing request orders and merges into gaps.
+
+### 8c. Immutable bundle tables
+
+- [ ] **8c.1** Build physical coverage intervals during finalization.
+- [ ] **8c.2** Compute slice endpoints and clip immutable bundle coverage.
+- [ ] **8c.3** Precompute cumulative gaps for constant-time coverage length.
+- [ ] **8c.4** Build frequency-weighted register benefit prefix sums.
+- [ ] **8c.5** Construct `nextChange` in one backwards pass.
+- [ ] **8c.6** Use it for requirement summaries and the first incompatible
+  occurrence.
+- [ ] **8c.7** Compare accelerated queries with direct scans, including
+  empty occurrence slices. Verify that slices share the finished tables.
+
+### 8d. Initial slices
+
+- [ ] Create one initial slice per bundle and determine splittability.
+- [ ] Calculate eviction rank and weight at slice creation.
+- [ ] Compare initial assignments with Lean.
+
+### Assignment and strategy
+
+- [ ] Implement placement, splitting and the pending queue.
 - [ ] Implement sorted occupancy vectors per physical location, resumable
   probes and filtered placement. Compare conflicts with brute-force
   interference after each step, including multi-interval victims and
@@ -537,8 +582,10 @@ Hold packing and the eviction weight function fixed throughout the search.
   Avoid shared abstractions needed only during migration.
 - [ ] Refactor the clone to produce `LiveRangeScan` directly. Append
   occurrences to their ranges, resolve forwarding aliases within each block
-  and build edge connections while visiting arguments. Remove the separate
-  occurrence and constraint tables and the second pass for edge affinities.
+  and build edge connections while visiting arguments. Supply range IDs
+  and occurrence indices directly for both kinds of connection. Remove
+  the separate occurrence and constraint tables and the second pass for
+  edge affinities.
 - [ ] Derive the allocation type from the value representation in the
   replacement scanner. Carry `TaggedGPR64` through C++ packing, slicing and
   transfers. Publication can identify live roots from the bundle type

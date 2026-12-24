@@ -288,7 +288,10 @@ inductive Connection where
 
 Each connection determines both anchors. The destination is always a
 result. The source is an edge argument or an operand of the instruction
-that defines the result.
+that defines the result. Lean and the JSON fixtures identify occurrences
+by anchor. The C++ scanner can refer directly to the same occurrences by
+live range ID and index within that range. The index matters because the
+reused operand can precede later uses of the same value.
 
 - **`BlockEdge`** pairs an argument use at block exit with its successor
   parameter definition. The scanner supplies one pair per parameter index on
@@ -640,9 +643,8 @@ every later use, including recovery.
 
 During packing, each bundle is a nonempty **ordered list of live ranges**
 of one allocation type. Lean operates on the ranges directly. C++ keeps
-a vector of range IDs and computes each range's physical interval once.
-Merge requests rearrange these IDs without copying occurrences or building
-the tables used for slice queries.
+a vector of range IDs sorted by physical start. Merge requests rearrange
+these IDs while the original occurrence vectors stay in the scan.
 
 After the final request, [flatten each list](#finalizing-bundles) into
 the representation used by assignment and publication.
@@ -681,6 +683,15 @@ Start each [live range](#live-ranges-from-scanning) in a singleton list.
 The range already contains one definition and all its uses, including
 uses through forwarding aliases. Promotion is unconditional.
 
+In C++, number ranges in scan order. Compute each half-open interval once
+and store it in a separate table indexed by `LiveRangeId`. Each temporary
+bundle holds its range IDs in an `absl::InlinedVector<LiveRangeId, 1>`,
+so the initial singleton needs no separate heap allocation.
+
+A vector maps each range ID to its current bundle ID. To find the bundles
+for a request, look up the current owner of each endpoint's range.
+The interval table and connections stay fixed throughout packing.
+
 ### Merging bundles
 
 **Pack before splitting or assigning locations.** Process a finite sequence
@@ -695,6 +706,16 @@ Merge the two lists in order of interval start. Check that each interval
 ends at or before the start of the next. A range can fit into a gap in
 the other list. If two intervals overlap, keep both original lists.
 Conflicting location requirements can stay together until assignment.
+
+In C++, compare the last stop of each vector with the first start of the
+other. If one lies entirely before the other, append the later vector to
+the earlier one. Otherwise merge into a reusable scratch vector, stopping
+at the first overlap. Commit the merged vector only on success.
+
+Keep the ID of the bundle with more ranges and update the owner entries
+of the smaller bundle. Physical order is independent of which ID survives.
+If the smaller vector came first, swap the completed vector into the
+surviving bundle. Clear the retired slot without renumbering other bundles.
 
 Consider a use of `a` and a definition of `b` in the same instruction.
 
@@ -729,6 +750,21 @@ operands at the same position.
 For example, merging ranges `[A, C]` with `[B]` when `B` fits in the gap
 produces `[A, B, C]`. Flattening writes the definition and uses of `A`,
 then those of `B`, then those of `C`. Each occurrence is written once.
+
+**Keep every connection, including those whose merge succeeded.** While
+flattening, record each range's final bundle ID and the index of its first
+occurrence. Translate both endpoints of each connection exactly once.
+
+```text
+(range, index) → (finalBundle[range], beginIdx[range] + index)
+```
+
+The translated connections are immutable. A later cut between two ranges
+can separate an edge argument and a parameter without creating a split
+point. Publication still needs the edge transfer. It reads the edge ID
+from the argument's anchor. A separated `SameAsInput` pair still guides
+placement. Both endpoints retain their original anchors in the occurrence
+vector, so the connection needs no separate copy.
 
 At finalization C++ also builds the [slice query tables](#constant-time-slice-creation)
 once per finished bundle. Lean derives the same quantities directly from
@@ -775,7 +811,9 @@ structure Assignment (bundles : Array Bundle) where
 
 **Packed bundles are immutable in both Lean and C++.** After finalization,
 assignment and publication use occurrence anchors and bundle indices.
-The temporary lists and original range IDs can be discarded.
+After translating the connections, discard the temporary vectors, original
+range IDs and range offsets. Splitting changes only which slices own the
+indexed occurrences.
 
 In Lean, `Place` and `Split` return a new `Assignment bundles` over the same
 array. Only the assignment changes, so the original packing proof continues
