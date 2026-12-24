@@ -268,6 +268,11 @@ check the resulting occurrence order and ownership.
   Recover the argument use and its live range from the scan. Given
   agreement after the common exit transfers, each parameter receives
   the value of that range's definition in this predecessor execution.
+- [x] [Identify every run covering successor entry](../proofs/jit/CloverJIT/Allocation/EntryOrigins.lean).
+  Assume `EntryComplete` on the scan for the selected edge. Prove from
+  the final partition that every run covering entry starts with a
+  parameter definition supplied by that edge, including when the
+  partition contains empty slices.
 - [ ] Relate the predecessor and successor value environments on each
   supplied edge binding, allowing repeated executions of the same block.
 - [ ] Establish the entry invariant independently for each edge. Validate

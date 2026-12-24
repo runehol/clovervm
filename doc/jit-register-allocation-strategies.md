@@ -2081,10 +2081,23 @@ the backedge. Its two occurrence pairs require the parallel swap
 `{ x0 ← x1, x1 ← x0 }`. Combining the two edges into one set would lose
 which values the selected edge supplies.
 
-The scanner exposes every live-in value as a parameter and supplies a pair
-for each parameter on each incoming edge. Under this completeness assumption,
-the per-pair result establishes agreement at the successor's entry.
-Induction from function entry covers any number of loop iterations.
+The scanner establishes
+[`EntryComplete`](../proofs/jit/CloverJIT/Allocation/EntryOrigins.lean)
+for each incoming edge. Every scanned live range covering the successor's
+entry position `Q` must start there with a parameter definition supplied by
+that edge. The predicate takes the exit and entry positions explicitly,
+so it also applies to edges with no parameters.
+
+This property carries through packing and splitting. A use of a definition
+from before `Q` must finish by `Q`, or its scanned live range would cross
+entry. An outgoing transfer can extend the run only as far as the next
+use, even across empty slices. Thus every run covering `Q` starts with a
+supplied parameter definition. These are exactly the runs available
+before the first instruction's transfers at `Q + 1`.
+
+Agreement for each supplied parameter then establishes agreement at the
+successor's entry. Induction from function entry covers any number of
+loop iterations.
 
 ## Materializer contract
 

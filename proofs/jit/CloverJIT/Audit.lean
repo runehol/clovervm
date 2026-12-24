@@ -6,6 +6,7 @@ import CloverJIT.Allocation.PublishedSequences
 import CloverJIT.Allocation.SplitOrigins
 import CloverJIT.Allocation.EdgeOrigins
 import CloverJIT.Allocation.EdgeValues
+import CloverJIT.Allocation.EntryOrigins
 import CloverJIT.Allocation.SplitAgreement
 import CloverJIT.Allocation.Definitions
 import CloverJIT.Allocation.DefinitionAgreement
@@ -1128,3 +1129,11 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.edge_binding_value' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.edge_binding_value
+
+/-- info: 'CloverJIT.Allocation.Assignment.same_index' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.same_index
+
+/-- info: 'CloverJIT.Allocation.ValidPartition.entry_origin' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.ValidPartition.entry_origin

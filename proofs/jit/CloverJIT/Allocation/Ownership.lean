@@ -110,7 +110,7 @@ theorem Partitioned.mem_anchors_iff (h : s.Partitioned) (packed : PackingCorrect
       ⟨x, List.mem_of_getElem? hx, ha⟩⟩
 
 /-- In a concatenation with no duplicates, a shared key determines the row index. -/
-private theorem same_index {α β : Type} {xs : List α} {f : α → List β} {key : β}
+theorem same_index {α β : Type} {xs : List α} {f : α → List β} {key : β}
     (unique : (xs.flatMap f).Nodup) {i j : Nat} {x y : α}
     (hi : xs[i]? = some x) (hj : xs[j]? = some y)
     (hx : key ∈ f x) (hy : key ∈ f y) : i = j := by

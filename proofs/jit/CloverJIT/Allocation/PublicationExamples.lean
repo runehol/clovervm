@@ -1,6 +1,7 @@
 import CloverJIT.Allocation.SplitAgreement
 import CloverJIT.Allocation.EdgeOrigins
 import CloverJIT.Allocation.EdgeValues
+import CloverJIT.Allocation.EntryOrigins
 import CloverJIT.Allocation.UseAgreement
 import CloverJIT.Allocation.Definitions
 import CloverJIT.Allocation.FeasibilityExamples
@@ -158,6 +159,42 @@ private theorem gapUnique : gapPub.UniqueDestinations := by constructor <;> deci
 example : splitEffect gapPub gapUnique 2 (.stack (-8) 8) = .program (x 1) ∧
     splitEffect gapPub gapUnique 4 (.stack (-8) 8) = .program (.stack (-8) 8) ∧
     splitEffect gapPub gapUnique 6 (x 1) = .program (.stack (-8) 8) := by decide
+
+-- The backedge supplies the parameter even though its copy is omitted.
+private theorem gapEntry : gapScan.EntryComplete ⟨0⟩ 6 1 := by
+  intro r hr i _ _
+  cases List.mem_singleton.mp hr
+  exact ⟨param, rfl, rfl, (argument 0).anchor, List.mem_cons_self⟩
+
+example {x : Slice target .gpr64} {out : Option Position} {r : Run}
+    (mem : (x, out) ∈ Slice.withOutgoing (gap.slices 0))
+    (run : r ∈ x.runs [param, argument 0] out) (here : r.interval.contains 1) :
+    r.origin = .definition param.anchor 1 := by
+  have part : gap.Partitioned := by decide
+  obtain ⟨arg, key, bound, org⟩ := ValidPartition.entry_origin (by decide)
+    (pack_correct machine gapScan (by decide) []) gapEntry (Array.getElem_mem (i := 0) (by decide))
+    (part 0) mem run here
+  change (⟨⟨0⟩, arg, key, 6, 1⟩ : EdgeBinding) ∈ [⟨⟨0⟩, (argument 0).anchor, param.anchor, 6, 1⟩] at bound
+  cases List.mem_singleton.mp bound
+  exact org
+
+-- The empty spill slice covers 3. The original range began at 1, so 3
+-- cannot be a block entry even though there is no occurrence there.
+example : ¬ gapScan.EntryComplete ⟨0⟩ 6 3 := by
+  intro complete
+  obtain ⟨d, head, pos, _⟩ := complete (range [param, argument 0]) List.mem_cons_self
+    ⟨1, 7⟩ rfl (by decide)
+  change some param = some d at head
+  cases Option.some.inj head
+  contradiction
+
+-- Well-formedness alone allows the scanner to omit a required binding.
+private def missingEdge : LiveRangeScan target := ⟨[range [param]], []⟩
+example : WellFormed machine missingEdge := by decide
+example : ¬ missingEdge.EntryComplete ⟨0⟩ 6 1 := by
+  intro complete
+  obtain ⟨_, _, _, _, mem⟩ := complete (range [param]) List.mem_cons_self ⟨1, 2⟩ rfl (by decide)
+  contradiction
 
 -- Both loop parameters are live at entry. The attempted cross-merges
 -- fail. Arm 0 swaps them and arm 1 passes them back unchanged.
