@@ -171,6 +171,21 @@ with a transfer at position 4, then makes three placements.
 To inspect intermediate assignments, put the trace in the fixture's
 `actions` field and run the default inspection mode.
 
+### Allocator fixture frame layout
+
+The [fixture layout](CloverJIT/AllocationDifferential/FrameLayout.lean)
+projects eight-byte spills for publication. Take the greatest exclusive
+end of the declared fixed cells or zero, whichever is larger. Round up to
+a multiple of eight to obtain the spill base. Slot `i` starts at
+`base + 8 * i` and has fixture index `fixed_cells.length + i`.
+
+The executable `EightByteSpills` check applies to the spill slots used by
+the assignment. Fixed cells and register assignments retain their existing
+widths. GPR64, TaggedGPR64 and SIMD64 share the same slot numbering.
+`frameLayoutLaws` proves alignment, stable offsets and disjoint storage for
+distinct spill slots and fixed cells. Inspection and reference allocation
+still report logical spill IDs.
+
 ## Materializer differential runner
 
 From `proofs/jit`, run the [v2 example](fixtures/example.json) and compare

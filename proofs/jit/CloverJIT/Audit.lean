@@ -1,3 +1,4 @@
+import CloverJIT.AllocationDifferential.FrameLayout
 import CloverJIT.AllocationDifferential.Requirements
 import CloverJIT.AllocationDifferential.Target
 import CloverJIT.Allocation.EdgeDestinations
@@ -1335,3 +1336,7 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.AllocationDifferential.summarize_accepts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.AllocationDifferential.summarize_accepts
+
+/-- info: 'CloverJIT.AllocationDifferential.frameLayoutLaws' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.AllocationDifferential.frameLayoutLaws

@@ -414,7 +414,11 @@ check the resulting occurrence order and ownership.
   from the initial assignment. Report the final assignment, successful
   actions and complete or blocked outcome. Check that the serialized trace
   reproduces the assignment through the Lean fixture runner.
-- [ ] **7b.4** Report published transfer effects. Follow the existing
+- [x] **7b.4a** Prove the [fixture frame layout](../proofs/jit/README.md#allocator-fixture-frame-layout)
+  satisfies `FrameLayoutLaws` for legal placements using eight-byte spill
+  slots. Reserve one eight-byte stride per index above all fixed cells.
+- [ ] **7b.4b** Check `EightByteSpills` before publishing a complete assignment.
+  Report occurrence locations and parallel transfers. Follow the existing
   [materializer runner](../proofs/jit/README.md#materializer-differential-runner)
   pattern. Keep serialization outside the proof.
 - [ ] Add a C++ runner alongside each mechanism below. Compare both runners
