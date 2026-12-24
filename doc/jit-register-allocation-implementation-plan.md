@@ -521,8 +521,8 @@ Hold packing and the eviction weight function fixed throughout the search.
   IDs and occurrence indices, deriving connection kind from the source
   anchor. Check bounds, roles and timing, including a reused operand
   followed by another use. Keep Lean and the JSON format unchanged.
-- [ ] **8b.3** [Merge sorted vectors](jit-register-allocation-strategies.md#merging-bundles)
-  of range IDs. Append physically separated vectors in order. Otherwise
+- [x] **8b.3** [Merge sorted vectors](jit-register-allocation-strategies.md#merging-bundles)
+  of range IDs. Append or prepend physically separated vectors directly. Otherwise
   check for overlap while merging into reusable scratch storage. Test
   touching intervals, interleaved ranges and a late conflict that leaves
   both input vectors intact.

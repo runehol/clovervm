@@ -43,6 +43,14 @@ namespace cl::jit::allocation
 
     // Requires a well-formed scan. The scan retains all occurrences.
     PackingState promote(const LiveRangeScan &scan);
+
+    // Inputs are distinct, nonempty and internally ordered without overlap.
+    // On success only destination takes the merged IDs. The caller uses the
+    // intact source to update owners. Scratch must be separate from both.
+    [[nodiscard]] bool try_merge_ranges(const PackingState &state,
+                                        PackingBundle &destination,
+                                        const PackingBundle &source,
+                                        PackingBundle &scratch);
 }  // namespace cl::jit::allocation
 
 #endif  // CL_JIT_ALLOCATION_PACKING_H

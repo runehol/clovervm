@@ -712,15 +712,18 @@ ends at or before the start of the next. A range can fit into a gap in
 the other list. If two intervals overlap, keep both original lists.
 Conflicting location requirements can stay together until assignment.
 
-In C++, compare the last stop of each vector with the first start of the
-other. If one lies entirely before the other, append the later vector to
-the earlier one. Otherwise merge into a reusable scratch vector, stopping
-at the first overlap. Commit the merged vector only on success.
+In C++, use the larger bundle as the destination. If the source ends at
+or before the destination starts, prepend its IDs directly. If it starts
+at or after the destination ends, append them directly.
 
-Keep the ID of the bundle with more ranges and update the owner entries
-of the smaller bundle. Physical order is independent of which ID survives.
-If the smaller vector came first, swap the completed vector into the
-surviving bundle. Clear the retired slot without renumbering other bundles.
+Otherwise [merge into reusable scratch storage](../src/jit/allocation/packing.cpp).
+Compare the two leading intervals. Take whichever ends at or before the
+other starts. If neither does, they overlap and both inputs stay intact.
+Once one vector is exhausted, append the remaining suffix and swap the
+completed vector into the destination.
+
+The source stays intact on success so the caller can update just its
+owner entries. Then clear the retired slot without renumbering other bundles.
 
 Consider a use of `a` and a definition of `b` in the same instruction.
 
