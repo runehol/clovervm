@@ -9,6 +9,7 @@ import CloverJIT.Allocation.EdgeValues
 import CloverJIT.Allocation.EdgeTyping
 import CloverJIT.Allocation.IncomingTyping
 import CloverJIT.Allocation.ValidSequences
+import CloverJIT.Allocation.BlockPlacement
 import CloverJIT.Allocation.EntryOrigins
 import CloverJIT.Allocation.EntryAgreement
 import CloverJIT.Allocation.SplitAgreement
@@ -1197,3 +1198,23 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.exit_edge_validSequence' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.exit_edge_validSequence
+
+/-- info: 'CloverJIT.Allocation.Publication.placeBlocks_at' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Publication.placeBlocks_at
+
+/-- info: 'CloverJIT.Allocation.Publication.placeBlock_originals' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Publication.placeBlock_originals
+
+/-- info: 'CloverJIT.Allocation.Publication.placeBlock_at' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Publication.placeBlock_at
+
+/-- info: 'CloverJIT.Allocation.Assignment.placeBlock_validSchedule' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.placeBlock_validSchedule
+
+/-- info: 'CloverJIT.Allocation.Assignment.placeBlocks_validSchedule' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.placeBlocks_validSchedule

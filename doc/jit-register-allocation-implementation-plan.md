@@ -298,6 +298,12 @@ check the resulting occurrence order and ownership.
   Combine type consistency and storage compatibility into the materializer's
   `ValidSequence` predicate for standalone splits and complete exit-plus-edge
   sequences.
+- [x] [Place transfers in scanner order](../proofs/jit/CloverJIT/Allocation/BlockPlacement.lean).
+  Start at zero and advance by two positions for entry, each body
+  instruction, the terminator and exit. Preserve instruction IDs and
+  branch targets. Prove exact placement at each materializer position
+  and `ValidSchedule` for every block, assuming each arm's supplied
+  bindings agree with the calculated exit.
 - [ ] Apply [materialize_sound](../proofs/jit/CloverJIT/BlockProofs.lean)
   with explicit boundary placement and target assumptions. State the
   end-to-end theorem relative to the scan and the additional assumptions

@@ -4,6 +4,7 @@ import CloverJIT.Allocation.EdgeValues
 import CloverJIT.Allocation.EdgeTyping
 import CloverJIT.Allocation.IncomingTyping
 import CloverJIT.Allocation.ValidSequences
+import CloverJIT.Allocation.BlockPlacement
 import CloverJIT.Allocation.EntryOrigins
 import CloverJIT.Allocation.EntryAgreement
 import CloverJIT.Allocation.UseAgreement
@@ -408,6 +409,56 @@ example : ValidSequence machine.interferes (exitPub.splitSequence exitUnique 6) 
 example : ValidSequence machine.interferes (arm ⟨1⟩) :=
   Assignment.exit_edge_validSequence machineLaws exitLayout (by decide) swapPacked
     exitValid exitDone 6 ⟨1⟩ (by decide)
+
+-- Both arms return to block zero. Their distinct edge IDs select different
+-- phases following the same exit swap.
+private def loopShape : BlockShape :=
+  ⟨[⟨0⟩], .conditionalBranch ⟨1⟩ ⟨⟨0⟩, ⟨0⟩⟩ ⟨⟨0⟩, ⟨1⟩⟩⟩
+
+private theorem loopExit : loopShape.MatchesExit swapScan 0 := by
+  intro a edge hit
+  cases a <;> cases hit <;> decide
+
+example : ValidSchedule machine.interferes (exitPub.placeBlock exitUnique 0 loopShape) :=
+  Assignment.placeBlock_validSchedule machineLaws exitLayout (by decide) swapPacked
+    exitValid exitDone 0 loopShape loopExit
+
+example : ¬ loopShape.MatchesExit swapScan 2 := by
+  intro aligned
+  have wrong := aligned .trueEdge _ rfl
+    ⟨⟨0⟩, (argument 0).anchor, second.anchor, 6, 1⟩ List.mem_cons_self rfl
+  contradiction
+
+example :
+    let block := schedule (exitPub.placeBlock exitUnique 0 loopShape)
+    block.atPosition (.edge .trueEdge) = some (arm ⟨0⟩) ∧
+    block.atPosition (.edge .falseEdge) = some (arm ⟨1⟩) ∧
+    block.atPosition (.edge .unconditional) = none := ⟨rfl, rfl, rfl⟩
+
+-- An empty body places the first moves before its terminator at 2.
+-- The next block begins at 6, so its first body instruction reads row 8.
+private def consecutive : Publication target :=
+  { fanPub with splits := fanPub.splits ++ [(8, (keepPub.splits.lookup 2).getD [])] }
+
+private theorem consecutiveUnique : consecutive.UniqueDestinations := by
+  constructor <;> decide
+
+#guard (consecutive.splitSequence consecutiveUnique 2).map (·.assignments.length) == [2] &&
+  (consecutive.splitSequence consecutiveUnique 8).map (·.assignments.length) == [1]
+
+example :
+    let first : BlockShape := ⟨[], .unconditionalBranch ⟨7⟩ ⟨⟨1⟩, ⟨3⟩⟩⟩
+    let last : BlockShape := ⟨[⟨8⟩], .terminal ⟨9⟩⟩
+    let blocks := consecutive.placeBlocks consecutiveUnique [first, last]
+    let a := schedule blocks[0]
+    let b := schedule blocks[1]
+    a.atPosition (.body 0) = none ∧
+    a.atPosition .beforeTerminator = some (consecutive.splitSequence consecutiveUnique 2) ∧
+    a.atPosition (.edge .unconditional) = some [] ∧
+    b.atPosition (.body 0) = some (consecutive.splitSequence consecutiveUnique 8) ∧
+    b.atPosition .beforeTerminator = some [] ∧
+    b.atPosition (.edge .unconditional) = none := by
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 -- Both arms pass x2 twice. Bindings for the arms are interleaved,
 -- and arm 0 visits the two parameters in reverse bundle order.
