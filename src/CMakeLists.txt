@@ -193,6 +193,7 @@ add_library(libclovervm_objects OBJECT
     jit/allocation_problem.cpp
     jit/allocation_problem.h
     jit/allocation_target.h
+    jit/allocation/problem.h
     jit/allocation_type.h
     jit/allocation_bundles.cpp
     jit/allocation_print.cpp
@@ -241,6 +242,7 @@ add_library(libclovervm_objects OBJECT
     jit/code_cache.h
     jit/instruction.cpp
     jit/instruction.h
+    jit/instruction_id.h
     jit/instruction_reconstruction.h
     jit/instruction_traversal.h
     jit/ir_print.cpp

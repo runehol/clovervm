@@ -1,12 +1,12 @@
 #ifndef CL_JIT_INSTRUCTION_H
 #define CL_JIT_INSTRUCTION_H
 
+#include "jit/instruction_id.h"
 #include "jit/physical_location.h"
 #include "jit/side_exit_region_id.h"
 #include "jit/tagged_value_facts.h"
 #include "object_model/value.h"
 #include "runtime/trusted_handler.h"
-#include "util/dense_id.h"
 
 #include <absl/container/inlined_vector.h>
 #include <span>
@@ -31,7 +31,6 @@ namespace cl::jit
     class BlockEdge;
     class CompilationStorage;
     class GraphRewriter;
-    class Instruction;
 
     struct InstructionOperandAllocation
     {
@@ -56,8 +55,6 @@ namespace cl::jit
                                                  TrustedHandlerTarget target);
     TrustedHandlerTarget load_instruction_function_pointer_attribute(
         const CompilationStorage &storage, uint32_t index);
-
-    using InstructionId = DenseId<Instruction>;
 
     enum class ResultClass : uint8_t
     {

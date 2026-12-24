@@ -256,14 +256,13 @@ within that block. The range needs no `BlockId` field.
 ### Occurrence identity
 
 The scanner gives every occurrence a unique
-[`OccurrenceAnchor`](../src/jit/allocation_problem.h). The anchor identifies
+[`OccurrenceAnchor`](../src/jit/allocation/problem.h). The anchor identifies
 an operand, result, temporary, clobber or edge argument by its role, owner
 and applicable index. A block parameter uses its defining instruction's
 result anchor. The anchor remains stable through promotion, merging,
 splitting and publication.
 
-Construct instruction anchors directly from `InstructionId`. Replace
-`BlockEdge*` in edge argument anchors with
+Instruction anchors use `InstructionId`. Edge argument anchors use
 [`BlockEdgeId`](../src/jit/block_edge_id.h). The edge ID and argument
 index identify the use even when both arms target the same block or
 several arguments carry the same value.
@@ -283,9 +282,13 @@ separate `bundle_affinities` list.
 
 ```lean
 inductive Connection where
-  | BlockEdge (edge : BlockEdgeId) (argument parameter : OccurrenceAnchor)
-  | SameAsInput (input result : OccurrenceAnchor)
+  | blockEdge (edge : BlockEdgeId) (argumentIndex : Nat) (parameter : InstructionId)
+  | sameAsInput (instruction : InstructionId) (operandIndex : Nat)
 ```
+
+Each connection determines both anchors. The destination is always a
+result. The source is an edge argument or an operand of the instruction
+that defines the result.
 
 - **`BlockEdge`** pairs an argument use at block exit with its successor
   parameter definition. The scanner supplies one pair per parameter index on
