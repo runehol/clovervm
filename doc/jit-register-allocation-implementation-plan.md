@@ -285,16 +285,20 @@ check the resulting occurrence order and ownership.
   Instantiate the same use and edge proofs with `expectedType`. Valid
   connections preserve allocation types, so `EdgeValuesAgree` holds
   automatically for types.
-- [ ] Prove `TraceReads` for edge transfers and validate complete sequences
-  with `TraceReads.append_iff`, including reads later eliminated by composing
-  exit and edge transfers.
+- [x] [Validate exit and edge reads](../proofs/jit/CloverJIT/Allocation/EdgeTyping.lean).
+  Given type agreement before exit, prove `TraceReads` for the common
+  exit transfers followed by the selected edge using `TraceReads.append_iff`.
+  This includes reads that disappear during composition.
+- [ ] Construct a typing that agrees with all available runs before each
+  sequence, discharging the incoming agreement premise for `TypeConsistent`.
 - [ ] Apply [materialize_sound](../proofs/jit/CloverJIT/BlockProofs.lean)
   with explicit boundary placement and target assumptions. State the
   end-to-end theorem relative to the scan and the additional assumptions
   needed to relate it to MachineSSA.
-- [ ] Test repeated arguments, a forwarded guard across two splits,
-  swapped loop parameters, mixed-class slot reuse and a branch whose
-  exit transfers cancel on only one arm.
+- [x] [Test publication](../proofs/jit/CloverJIT/Allocation/PublicationExamples.lean)
+  with repeated arguments, a forwarded guard across two splits, swapped
+  loop parameters and a branch whose exit transfers cancel on only one
+  arm. Check [mixed-class slot reuse](../proofs/jit/CloverJIT/Allocation/FrameLayoutExamples.lean).
 
 ## 7. Lean and C++ comparison
 

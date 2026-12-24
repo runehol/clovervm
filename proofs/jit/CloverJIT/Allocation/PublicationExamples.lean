@@ -1,6 +1,7 @@
 import CloverJIT.Allocation.SplitAgreement
 import CloverJIT.Allocation.EdgeOrigins
 import CloverJIT.Allocation.EdgeValues
+import CloverJIT.Allocation.EdgeTyping
 import CloverJIT.Allocation.EntryOrigins
 import CloverJIT.Allocation.EntryAgreement
 import CloverJIT.Allocation.UseAgreement
@@ -346,6 +347,55 @@ example {σ : Typing target}
       swapPacked swapValid swapDone swapEntry agree,
     Assignment.successor_entry_typing machineLaws swapLayout (by decide)
       swapPacked swapValid swapDone keepEntry agree⟩
+
+-- Swap at exit. Arm 0 now needs only identities. Arm 1 swaps back,
+-- so composition cancels both phases but both reads must still be valid.
+private def exitSwap : Assignment (pack swapScan []) where
+  slices i := by
+    match i with
+    | ⟨0, _⟩ => exact [part 0 1 none (reg 0), part 1 3 (some 6) (reg 1)]
+    | ⟨1, _⟩ => exact [part 0 1 none (reg 1), part 1 3 (some 6) (reg 0)]
+    | ⟨n+2, h⟩ => exact False.elim (by change n + 2 < 2 at h; omega)
+
+private theorem exitValid : exitSwap.Valid machine := by decide
+private theorem exitDone : exitSwap.Complete := by decide
+private def exitPub := exitSwap.publish layout (by decide) swapPacked exitValid.1 exitDone
+private theorem exitUnique : exitPub.UniqueDestinations := by constructor <;> decide
+private def arm (e : BlockEdgeId) :=
+  exitPub.splitSequence exitUnique 6 ++ exitPub.edgeSequence exitUnique e
+
+private theorem exitLayout : FrameLayoutLaws machine exitSwap layout := by
+  have regs : exitSwap.occupants =
+      [⟨.gpr64, reg 0, [⟨1, 6⟩]⟩, ⟨.gpr64, reg 1, [⟨6, 7⟩]⟩,
+       ⟨.gpr64, reg 1, [⟨1, 6⟩]⟩, ⟨.gpr64, reg 0, [⟨6, 7⟩]⟩] := rfl
+  constructor <;> intros <;>
+    simp only [Assignment.UsesLocation, regs, List.mem_cons, List.not_mem_nil,
+      or_false, reg] at * <;> grind
+
+example : (arm ⟨0⟩).length = 1 ∧ (arm ⟨1⟩).length = 2 ∧
+    (compose (arm ⟨1⟩)).val.assignments = [] := ⟨rfl, rfl, rfl⟩
+
+example : ¬ TraceReads (fun _ => none) (ofSchedule (arm ⟨1⟩)) := by
+  intro reads
+  have bad := reads.1 _ List.mem_cons_self
+  contradiction
+
+example {σ : Typing target}
+    (before : exitSwap.Agrees layout expectedType σ (Run.availableBefore 6)) :
+    TraceReads σ (ofSchedule (arm ⟨0⟩)) ∧ TraceReads σ (ofSchedule (arm ⟨1⟩)) ∧
+      TraceReads σ (ofSchedule (arm ⟨2⟩)) := by
+  have wf : WellFormed machine swapScan := by decide
+  have check (e : BlockEdgeId) :=
+    Assignment.exit_edge_typing (e := e) wf swapPacked exitValid.1 exitDone
+      (s := exitSwap) (frame := layout) (scratch := scratch) (σ := σ) (exit := 6)
+  exact ⟨check ⟨0⟩ (LiveRangeScan.common_exit wf
+      (b := ⟨⟨0⟩, (argument 0).anchor, second.anchor, 6, 1⟩) List.mem_cons_self)
+      machineLaws exitLayout exitValid.2.2 before,
+    check ⟨1⟩ (LiveRangeScan.common_exit wf
+      (b := ⟨⟨1⟩, (argument 1).anchor, param.anchor, 6, 1⟩) (.tail _ (.tail _ List.mem_cons_self)))
+      machineLaws exitLayout exitValid.2.2 before,
+    -- No binding on this arm. Only the common exit transfer remains.
+    check ⟨2⟩ (by decide) machineLaws exitLayout exitValid.2.2 before⟩
 
 -- Both arms pass x2 twice. Bindings for the arms are interleaved,
 -- and arm 0 visits the two parameters in reverse bundle order.
