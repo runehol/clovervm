@@ -5,7 +5,7 @@ namespace CloverJIT.Allocation
 variable {T : Target} {bs : Array (Bundle T)} {a : AllocationTarget T}
   {s : Assignment bs} {scan : LiveRangeScan T} {frame : FrameLayout T}
   {scratch : Scratch T} {p : Position} {V : Type}
-  {expected : Fin bs.size → OccurrenceAnchor → V} {physical : AnyStorage T → V}
+  {expected : T.AllocationType → OccurrenceAnchor → V} {physical : AnyStorage T → V}
 
 /-- At one split boundary, executing the published parallel transfers
     preserves agreement with the current execution of each definition.
@@ -21,7 +21,7 @@ theorem Assignment.split_preserves_agreement (target : TargetLaws a scratch)
       (Run.availableAfter p) := by
   intro pub h i x out hx l loc r hr after k q supplier
   rw [execute_eq_origin]
-  change physical (scheduledEffect (pub.splitSequence h p) (l.project frame).storage) = expected i k
+  change physical (scheduledEffect (pub.splitSequence h p) (l.project frame).storage) = expected bs[i].allocationType k
   rcases after.2.2 with start | inc
   · rw [continuing_origin target laws wf packed part free done hx loc hr start after.2.1]
     exact before i x out hx l loc r hr ⟨start, Nat.le_of_lt after.2.1⟩ k q supplier
@@ -65,12 +65,12 @@ theorem Assignment.split_typing (target : TargetLaws a scratch)
     (laws : FrameLayoutLaws a s frame) (wf : WellFormed a scan)
     (packed : PackingCorrect a scan bs) (part : s.Partitioned)
     (free : s.ConflictFree a) (done : s.Complete) {σ : Typing T}
-    (before : s.Agrees frame (bundleType bs) σ (Run.availableBefore p)) :
+    (before : s.Agrees frame expectedType σ (Run.availableBefore p)) :
     let pub := s.publish frame wf packed part done
     let h := publish_unique target laws wf packed part free done
     let trace := ofSchedule (pub.splitSequence h p)
     TraceReads σ trace ∧
-      s.Agrees frame (bundleType bs) (execute σ trace) (Run.availableAfter p) := by
+      s.Agrees frame expectedType (execute σ trace) (Run.availableAfter p) := by
   intro pub h trace
   refine ⟨Publication.traceReads_of_lookup (Publication.splitSequence_exact h p) ?_,
     split_preserves_agreement target laws wf packed part free done before⟩

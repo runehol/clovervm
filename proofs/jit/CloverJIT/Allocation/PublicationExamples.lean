@@ -93,9 +93,9 @@ private theorem retainedLayout : FrameLayoutLaws machine retained layout := by
     simp only [Assignment.UsesLocation, regs, List.mem_cons, List.not_mem_nil,
       or_false, reg] at * <;> grind
 
-private theorem retained_before {V : Type} (expected : Fin 1 → OccurrenceAnchor → V)
+private theorem retained_before {V : Type} (expected : target.AllocationType → OccurrenceAnchor → V)
     {physical : AnyStorage target → V}
-    (inputValue : physical (.program (x 1)) = expected 0 param.anchor) :
+    (inputValue : physical (.program (x 1)) = expected .gpr64 param.anchor) :
     retained.Agrees layout expected physical (Run.availableBefore 2) := by
   intro i sl out mem l loc r hr avail k q supply
   have eq : i = ⟨0, by decide⟩ := Subsingleton.elim (α := Fin 1) i 0
@@ -119,7 +119,7 @@ example (σ : Typing target) (inputType : σ (.program (x 1)) = some .gpr64) :
       (by decide) (pack_correct machine fanScan (by decide) []) (by decide) (by decide)
     let trace := ofSchedule (pub.splitSequence (by constructor <;> decide) 2)
     TraceReads σ trace ∧ execute σ trace (.program (x 2)) = some .gpr64 := by
-  have before := retained_before (physical := σ) (bundleType (pack fanScan [])) inputType
+  have before := retained_before (physical := σ) expectedType inputType
   obtain ⟨reads, agree⟩ := Assignment.split_typing machineLaws retainedLayout (by decide)
     (pack_correct machine fanScan (by decide) []) (by decide) (by decide) (by decide) before
   exact ⟨reads, agree 0 (part 2 3 (some 2) (reg 2)) none (.tail _ List.mem_cons_self) _ rfl
@@ -270,7 +270,7 @@ example {V : Type} {values : OccurrenceAnchor → V} {before : AnyStorage target
 
 -- Re-entering the same block reuses both anchors. Arm 0 swaps the
 -- parameter values on each traversal and arm 1 leaves them unchanged.
-private def loopValues (i j : Nat) (k : OccurrenceAnchor) : Nat :=
+private def loopValues (i j : Nat) (_ : target.AllocationType) (k : OccurrenceAnchor) : Nat :=
   if k = param.anchor then i else if k = second.anchor then j else 0
 
 private theorem swapValues (i j : Nat) :
@@ -299,7 +299,7 @@ example : ¬ swapScan.EdgeValuesAgree ⟨0⟩ (loopValues 10 20) (loopValues 10 
 -- The published destination of the first binding receives the successor's
 -- value for the second parameter, even though the anchor also exists before.
 example {before : AnyStorage target → Nat}
-    (agree : swap.Agrees layout (fun _ => loopValues 10 20) before (Run.availableAfter 6)) :
+    (agree : swap.Agrees layout (loopValues 10 20) before (Run.availableAfter 6)) :
     execute before (ofSchedule (swapPub.edgeSequence swapUnique ⟨0⟩)) (.program (x 1)) = 10 := by
   obtain ⟨dst, hit, read⟩ := Assignment.edge_parameter_agreement machineLaws swapLayout
     (by decide) swapPacked swapValid.1 swapValid.2.2 swapDone
@@ -327,14 +327,25 @@ private theorem keepEntry : swapScan.EntryComplete ⟨1⟩ 6 1 := by
       .tail _ (.tail _ (.tail _ List.mem_cons_self))⟩
 
 example (i j : Nat) {before : AnyStorage target → Nat}
-    (agree : swap.Agrees layout (fun _ => loopValues i j) before (Run.availableAfter 6)) :
+    (agree : swap.Agrees layout (loopValues i j) before (Run.availableAfter 6)) :
     let after := execute before (ofSchedule (swapPub.edgeSequence swapUnique ⟨0⟩))
-    swap.Agrees layout (fun _ => loopValues j i) after (Run.availableBefore 2) ∧
-    swap.Agrees layout (fun _ => loopValues i j) before (Run.availableBefore 2) := by
+    swap.Agrees layout (loopValues j i) after (Run.availableBefore 2) ∧
+    swap.Agrees layout (loopValues i j) before (Run.availableBefore 2) := by
   exact ⟨Assignment.successor_entry_agreement machineLaws swapLayout (by decide)
       swapPacked swapValid swapDone swapEntry (swapValues i j) agree,
     Assignment.successor_entry_agreement machineLaws swapLayout (by decide)
       swapPacked swapValid swapDone keepEntry (keepValues i j) agree⟩
+
+-- The same typing proof handles the swap and the empty identity schedule.
+example {σ : Typing target}
+    (agree : swap.Agrees layout expectedType σ (Run.availableAfter 6)) :
+    let after := execute σ (ofSchedule (swapPub.edgeSequence swapUnique ⟨0⟩))
+    swap.Agrees layout expectedType after (Run.availableBefore 2) ∧
+    swap.Agrees layout expectedType σ (Run.availableBefore 2) := by
+  exact ⟨Assignment.successor_entry_typing machineLaws swapLayout (by decide)
+      swapPacked swapValid swapDone swapEntry agree,
+    Assignment.successor_entry_typing machineLaws swapLayout (by decide)
+      swapPacked swapValid swapDone keepEntry agree⟩
 
 -- Both arms pass x2 twice. Bindings for the arms are interleaved,
 -- and arm 0 visits the two parameters in reverse bundle order.

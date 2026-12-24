@@ -1150,3 +1150,11 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.successor_entry_agreement' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.successor_entry_agreement
+
+/-- info: 'CloverJIT.Allocation.LiveRangeScan.edge_types_agree' does not depend on any axioms -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.LiveRangeScan.edge_types_agree
+
+/-- info: 'CloverJIT.Allocation.Assignment.successor_entry_typing' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.successor_entry_typing

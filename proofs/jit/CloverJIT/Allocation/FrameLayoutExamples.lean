@@ -78,11 +78,11 @@ example {V : Type} {values : OccurrenceAnchor → V} {before after : AnyStorage 
 -- The same writer theorem changes the type of the slot at the boundary.
 example (σ : Typing target) :
     ∃ after, reuse.DefinitionsApplied layout 2
-      (bundleType (T := target) #[⟨.gpr64, [param]⟩, ⟨.simd64, [simd]⟩]) σ after ∧
+      expectedType σ after ∧
       after (.program (.stack 0 8)) = some .simd64 := by
   obtain ⟨after, defs, _⟩ := Assignment.definitionsApplied_exists_unique
     (s := reuse) (frame := layout) (by decide) 2
-    (bundleType (T := target) #[⟨.gpr64, [param]⟩, ⟨.simd64, [simd]⟩]) σ
+    expectedType σ
   exact ⟨after, defs, defs.writes (i := ⟨1, by decide⟩)
     (r := ⟨.definition simd.anchor 2, 4⟩) (k := simd.anchor) (by decide) rfl⟩
 

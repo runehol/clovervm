@@ -37,12 +37,12 @@ theorem successor_entry_agreement (target : TargetLaws a scratch)
     (laws : FrameLayoutLaws a s frame) (wf : WellFormed a scan)
     (packed : PackingCorrect a scan bs) (valid : s.Valid a) (done : s.Complete)
     {e : BlockEdgeId} {exit entry : Position} (complete : scan.EntryComplete e exit entry)
-    {V : Type} {predecessor successor : OccurrenceAnchor → V} {before : AnyStorage T → V}
+    {V : Type} {predecessor successor : T.AllocationType → OccurrenceAnchor → V} {before : AnyStorage T → V}
     (passing : scan.EdgeValuesAgree e predecessor successor)
-    (agree : s.Agrees frame (fun _ => predecessor) before (Run.availableAfter exit)) :
+    (agree : s.Agrees frame predecessor before (Run.availableAfter exit)) :
     let pub := s.publish frame wf packed valid.1 done
     let h := publish_unique target laws wf packed valid.1 valid.2.2 done
-    s.Agrees frame (fun _ => successor) (execute before (ofSchedule (pub.edgeSequence h e)))
+    s.Agrees frame successor (execute before (ofSchedule (pub.edgeSequence h e)))
       (Run.availableBefore (entry + 1)) := by
   intro pub h i x out mem loc assigned r hr available k q supply
   have here := (r.availableBefore_succ_iff entry).mp available
@@ -55,5 +55,18 @@ theorem successor_entry_agreement (target : TargetLaws a scratch)
   rw [Run.supplier, org] at supply
   cases supply
   exact read
+
+/-- On every complete edge, the successor inherits type agreement from
+    the state after the common exit transfers. -/
+theorem successor_entry_typing (target : TargetLaws a scratch)
+    (laws : FrameLayoutLaws a s frame) (wf : WellFormed a scan)
+    (packed : PackingCorrect a scan bs) (valid : s.Valid a) (done : s.Complete)
+    {e : BlockEdgeId} {exit entry : Position} (complete : scan.EntryComplete e exit entry)
+    {σ : Typing T} (agree : s.Agrees frame expectedType σ (Run.availableAfter exit)) :
+    let pub := s.publish frame wf packed valid.1 done
+    let h := publish_unique target laws wf packed valid.1 valid.2.2 done
+    s.Agrees frame expectedType (execute σ (ofSchedule (pub.edgeSequence h e)))
+      (Run.availableBefore (entry + 1)) :=
+  successor_entry_agreement target laws wf packed valid done complete (scan.edge_types_agree e) agree
 
 end CloverJIT.Allocation.Assignment

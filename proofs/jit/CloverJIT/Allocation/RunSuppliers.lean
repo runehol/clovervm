@@ -136,19 +136,19 @@ theorem ValidPartition.split_suppliers (h : ValidPartition b ss) (wf : WellForme
 variable {bs : Array (Bundle T)} {V : Type}
 
 /-- Types depend only on the bundle, including for runs with no occurrences. -/
-def bundleType (bs : Array (Bundle T)) (i : Fin bs.size) (_ : OccurrenceAnchor) :
-    Option T.AllocationType := some bs[i].allocationType
+def expectedType (ty : T.AllocationType) (_ : OccurrenceAnchor) : Option T.AllocationType :=
+  some ty
 
 /-- Values depend on the supplying definition in this execution. Types depend
     on the bundle. A split preserves both indices. -/
 def Assignment.Agrees (s : Assignment bs) (frame : FrameLayout T)
-    (expected : Fin bs.size → OccurrenceAnchor → V) (physical : AnyStorage T → V)
+    (expected : T.AllocationType → OccurrenceAnchor → V) (physical : AnyStorage T → V)
     (available : Run → Prop) : Prop :=
   ∀ (i : Fin bs.size) (x : Slice T bs[i].allocationType) out,
     (x, out) ∈ Slice.withOutgoing (s.slices i) →
     ∀ loc, x.location = some loc →
     ∀ r ∈ x.runs bs[i].occurrences out, available r →
     ∀ k q, r.supplier bs[i].occurrences x = some (k, q) →
-      physical (.program (loc.project frame).storage) = expected i k
+      physical (.program (loc.project frame).storage) = expected bs[i].allocationType k
 
 end CloverJIT.Allocation

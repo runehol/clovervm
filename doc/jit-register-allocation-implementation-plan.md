@@ -256,7 +256,7 @@ check the resulting occurrence order and ownership.
   at the use position, the owning run is available and its published
   location holds the value of that definition.
 - [x] [Instantiate split agreement for values and types](../proofs/jit/CloverJIT/Allocation/SplitAgreement.lean).
-  Definition writes and agreement use the bundle index and definition
+  Definition writes and agreement use the allocation type and definition
   anchor. Values depend on the anchor in this execution. Types come
   directly from the bundle. Given incoming type agreement, prove
   `TraceReads` for the split sequence and agreement after it.
@@ -281,8 +281,12 @@ check the resulting occurrence order and ownership.
   With `EntryComplete` and `EdgeValuesAgree`, the selected edge establishes
   agreement for every run available before the first instruction's
   transfers. The edge itself supplies the parameter definitions.
-- [ ] Establish edge type agreement and validate complete sequences with
-  `TraceReads.append_iff`, including reads later eliminated by composing
+- [x] [Establish successor entry type agreement](../proofs/jit/CloverJIT/Allocation/EntryAgreement.lean).
+  Instantiate the same use and edge proofs with `expectedType`. Valid
+  connections preserve allocation types, so `EdgeValuesAgree` holds
+  automatically for types.
+- [ ] Prove `TraceReads` for edge transfers and validate complete sequences
+  with `TraceReads.append_iff`, including reads later eliminated by composing
   exit and edge transfers.
 - [ ] Apply [materialize_sound](../proofs/jit/CloverJIT/BlockProofs.lean)
   with explicit boundary placement and target assumptions. State the

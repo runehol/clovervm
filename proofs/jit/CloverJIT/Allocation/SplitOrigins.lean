@@ -98,7 +98,7 @@ private theorem split_writer {m : Transfer T}
 /-- Every emitted split reads the final source run before the parallel phase.
     The transfer and the run take their type from the same bundle. -/
 theorem split_read {σ : Typing T} {m : Transfer T}
-    (before : s.Agrees frame (bundleType bs) σ (Run.availableBefore p))
+    (before : s.Agrees frame expectedType σ (Run.availableBefore p))
     (written : m ∈ ((s.publish frame wf packed part done).splits.lookup p).getD []) :
     σ (.program m.src.storage) = some m.ty := by
   obtain ⟨i, x, out, _, r, src, l, hx, _, hr, org, _, source, loc, _, storage, ty⟩ :=

@@ -152,7 +152,7 @@ theorem Bundle.containsGroup.use_supplier {range : LiveRange T}
       exact ih (List.forall_mem_cons.mp onlyUses).2
 
 variable {bs : Array (Bundle T)} {s : Assignment bs} {scan : LiveRangeScan T}
-  {frame : FrameLayout T} {V : Type} {values : OccurrenceAnchor → V}
+  {frame : FrameLayout T} {V : Type} {expected : T.AllocationType → OccurrenceAnchor → V}
   {physical : AnyStorage T → V}
 
 /-- Agreement after transfers at the use position gives the value of the
@@ -161,11 +161,11 @@ theorem Assignment.use_observes_definition (wf : WellFormed a scan)
     (packed : PackingCorrect a scan bs) (part : s.Partitioned) (done : s.Complete)
     {range : LiveRange T} (hr : range ∈ scan.liveRanges)
     {u : Occurrence T range.allocationType} (hu : u ∈ range.occurrences)
-    (use : u.kind = .use) (agree : s.Agrees frame (fun _ => values) physical (Run.availableAfter u.position)) :
+    (use : u.kind = .use) (agree : s.Agrees frame expected physical (Run.availableAfter u.position)) :
     ∃ d, range.occurrences.head? = some d ∧
       ∃ loc : PhysicalLocation T, loc.1 = range.allocationType ∧
         (s.occurrenceAssignments frame).lookup u.anchor = some loc ∧
-        physical (.program loc.2.storage) = values d.anchor := by
+        physical (.program loc.2.storage) = expected range.allocationType d.anchor := by
   obtain ⟨b, hb, group⟩ := packed.groups range hr
   obtain ⟨n, hn, rfl⟩ := Array.getElem_of_mem hb
   let i : Fin bs.size := ⟨n, hn⟩
@@ -188,6 +188,7 @@ theorem Assignment.use_observes_definition (wf : WellFormed a scan)
   rw [pos] at avail
   have read := agree i x out mem loc assigned r run avail _ _ supply
   refine ⟨d, head, ?_⟩
-  exact ⟨⟨bs[i].allocationType, loc.project frame⟩, group.1, lookup, read⟩
+  exact ⟨⟨bs[i].allocationType, loc.project frame⟩, group.1, lookup,
+    read.trans (congrArg (fun ty => expected ty d.anchor) group.1)⟩
 
 end CloverJIT.Allocation

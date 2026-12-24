@@ -32,7 +32,7 @@ theorem occupying_definition (part : s.Partitioned) (free : s.ConflictFree a)
     occupied runs unchanged. This advances a single numerical position. -/
 theorem definitions_preserve_agreement (part : s.Partitioned) (free : s.ConflictFree a)
     (wf : ∀ b ∈ bs, WellFormedBundle a b) (target : TargetLaws a scratch)
-    (laws : FrameLayoutLaws a s frame) {V : Type} {expected : Fin bs.size → OccurrenceAnchor → V}
+    (laws : FrameLayoutLaws a s frame) {V : Type} {expected : T.AllocationType → OccurrenceAnchor → V}
     {transferred after : AnyStorage T → V}
     (before : s.Agrees frame expected transferred (Run.availableAfter p))
     (defs : s.DefinitionsApplied frame p expected transferred after) :

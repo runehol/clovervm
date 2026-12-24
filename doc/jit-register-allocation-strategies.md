@@ -1954,14 +1954,14 @@ storage without supplying values to later uses.
 
 ### Transfer preservation over an arbitrary value domain
 
-Let `V` be any value domain. For an interval `I`, write `bundle(I)` for
-its bundle index and `storage(I)` for its assigned physical storage.
+Let `V` be any value domain. For an interval `I`, write `type(I)` for
+its allocation type and `storage(I)` for its assigned physical storage.
 [Agreement](../proofs/jit/CloverJIT/Allocation/RunSuppliers.lean) compares
-the contents of that storage with the result expected for the bundle
-and supplying definition whenever the value is available.
+the contents of that storage with the result expected for the allocation
+type and supplying definition whenever the value is available.
 
 ```text
-agrees(I) := physical[storage(I)] = expected(bundle(I), D(I))
+agrees(I) := physical[storage(I)] = expected(type(I), D(I))
 ```
 
 At a block-local transfer boundary `P`, require agreement on each side of
@@ -1997,16 +1997,16 @@ final interval `A` to a destination's first interval `B`, we have
 
 ```text
 physical_after[storage(B)] = physical_before[storage(A)]
-                           = expected(bundle(A), D(A))
-                           = expected(bundle(B), D(B))
+                           = expected(type(A), D(A))
+                           = expected(type(B), D(B))
 ```
 
 The first equality follows from parallel reads and
 [unique destinations](#destination-uniqueness), including omitted identities.
 The second uses agreement immediately before the transfer. The third uses
-both `bundle(A) = bundle(B)` and `D(A) = D(B)`. The same argument covers
+`type(A) = type(B)` within a bundle and `D(A) = D(B)`. The same argument covers
 two choices of `expected`. Values depend only on the definition anchor
-in this execution. Types depend only on the bundle index.
+in this execution. For types, `expectedType` returns `some` of the allocation type.
 
 | Domain `V` | What a definition supplies | What agreement establishes |
 |---|---|---|
@@ -2032,7 +2032,7 @@ Start with agreement immediately after the incoming transfers. Follow the
   value of the use's scanned definition. Non-interference protects that
   value through the read, including a Late recovery read after an Early
   use of the same value.
-- **Definition.** Writing `expected(bundle(I), D(I))` to the assigned location
+- **Definition.** Writing `expected(type(I), D(I))` to the assigned location
   establishes agreement for the new interval `I`. A Late definition may reuse
   an Early input's location once its coverage ends. Temporaries and clobbers
   reserve their locations even though no use observes their results.
@@ -2052,16 +2052,17 @@ state after the selected edge.
 
 ```text
 after[storage(B)] = before[storage(A)]
-                  = value_predecessor(D(A))
-                  = value_successor(D(B))
+                  = expected_predecessor(type(A), D(A))
+                  = expected_successor(type(B), D(B))
 ```
 
 [Unique destinations](#destination-uniqueness) and parallel reads give the
 first equality, even for repeated arguments and omitted identities. Each
 argument is an Early use at exit, so agreement gives the second. The last
-equality follows from the scanned edge binding. It assigns the argument's
-value to the successor parameter. The definitions can differ, and on a
-backedge the two executions can differ even when the definition is the same.
+equality for values is the [`EdgeValuesAgree`](../proofs/jit/CloverJIT/Allocation/EdgeValues.lean)
+premise. The successor parameter takes the predecessor argument's value.
+On a backedge, the same definition can have different values in successive
+executions.
 For type agreement, [valid connections](#well-formed-allocation-problems)
 ensure that both definitions have the same allocation type.
 

@@ -4,14 +4,14 @@ namespace CloverJIT.Allocation.Assignment
 
 variable {T : Target} {bs : Array (Bundle T)} {s : Assignment bs}
   {frame : FrameLayout T} {p : Position} {V : Type}
-  {expected : Fin bs.size → OccurrenceAnchor → V} {before after : AnyStorage T → V}
+  {expected : T.AllocationType → OccurrenceAnchor → V} {before after : AnyStorage T → V}
 
 /-- The input state already includes the transfers at p. Only definitions
     at this position can change it. Scratch storage is preserved as well. -/
 structure DefinitionsApplied (s : Assignment bs) (frame : FrameLayout T) (p : Position)
-    (expected : Fin bs.size → OccurrenceAnchor → V) (before after : AnyStorage T → V) : Prop where
+    (expected : T.AllocationType → OccurrenceAnchor → V) (before after : AnyStorage T → V) : Prop where
   writes : ∀ {i r d k}, (r, d) ∈ s.bundleRuns frame i → r.origin = .definition k p →
-    after (.program d) = expected i k
+    after (.program d) = expected bs[i].allocationType k
   preserves : ∀ loc, (∀ k d, (.definition k p, d) ∈ s.assignedOrigins frame →
     loc ≠ .program d) → after loc = before loc
 
@@ -61,10 +61,10 @@ theorem DefinitionsApplied.unique {other : AnyStorage T → V}
   · exact (h.preserves loc spec).trans (g.preserves loc spec).symm
 
 theorem definitionsApplied_exists_unique (unique : (s.originKeys frame).Nodup)
-    (p : Position) (expected : Fin bs.size → OccurrenceAnchor → V) (before : AnyStorage T → V) :
+    (p : Position) (expected : T.AllocationType → OccurrenceAnchor → V) (before : AnyStorage T → V) :
     ∃ after, s.DefinitionsApplied frame p expected before after ∧
       ∀ other, s.DefinitionsApplied frame p expected before other → other = after := by
-  let result := fun loc => ((writer s frame p loc).map (fun (i, k) => expected i k)).getD (before loc)
+  let result := fun loc => ((writer s frame p loc).map (fun (i, k) => expected bs[i].allocationType k)).getD (before loc)
   suffices h : s.DefinitionsApplied frame p expected before result from
     ⟨result, h, fun _ g => g.unique h⟩
   constructor
