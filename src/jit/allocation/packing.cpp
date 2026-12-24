@@ -75,4 +75,32 @@ namespace cl::jit::allocation
         dst.swap(merged);
         return true;
     }
+
+    PackingState pack(const LiveRangeScan &scan)
+    {
+        PackingState state = promote(scan);
+        PackingBundle scratch;
+        for(const auto &[source, destination]: scan.connections)
+        {
+            BundleId keep = state.range(source.range).owner;
+            BundleId retire = state.range(destination.range).owner;
+            if(keep == retire)
+                continue;
+
+            assert(scan.range(source.range).type ==
+                   scan.range(destination.range).type);
+            if(state.bundle(keep).ranges.size() <
+               state.bundle(retire).ranges.size())
+                std::swap(keep, retire);
+
+            PackingBundle &smaller = state.bundle(retire);
+            if(!try_merge_ranges(state, state.bundle(keep), smaller, scratch))
+                continue;
+
+            for(LiveRangeId id: smaller.ranges)
+                state.range(id).owner = keep;
+            smaller.ranges.clear();
+        }
+        return state;
+    }
 }  // namespace cl::jit::allocation

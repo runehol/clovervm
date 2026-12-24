@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <initializer_list>
+#include <utility>
 
 namespace cl::jit::allocation
 {
@@ -129,5 +130,110 @@ namespace cl::jit::allocation
                                       LiveRangeId(1), LiveRangeId(7),
                                       LiveRangeId(2), LiveRangeId(8)}};
         EXPECT_EQ(expected.ranges, dst.ranges);
+    }
+
+    namespace
+    {
+        constexpr LiveRangeId a(0), b(1), c(2), d(3);
+
+        LiveRange edge_range(LiveRangeId id, Position start, Position exit)
+        {
+            return {
+                AllocationType::GPR64,
+                {{start, OccurrenceKind::Def,
+                  OccurrenceAnchor::result(InstructionId(id.value())),
+                  AnyLocation{}, false},
+                 {exit, OccurrenceKind::Use,
+                  OccurrenceAnchor::edge_argument(BlockEdgeId(id.value()), 0),
+                  AnyLocation{}, false}}};
+        }
+
+        Connection edge(LiveRangeId from, LiveRangeId to)
+        {
+            return {{from, 1}, {to, 0}};
+        }
+
+        void check_partition(const PackingState &state)
+        {
+            std::vector<size_t> visits(state.ranges.size());
+            for(size_t i = 0; i < state.bundles.size(); ++i)
+            {
+                Position previous_stop = 0;
+                for(LiveRangeId id: state.bundles[i].ranges)
+                {
+                    ASSERT_LT(id.value(), state.ranges.size());
+                    ++visits[id.value()];
+                    const PackingRange &range = state.range(id);
+                    EXPECT_EQ(i, range.owner.value());
+                    EXPECT_LE(previous_stop, range.interval.start);
+                    previous_stop = range.interval.stop;
+                }
+            }
+            for(size_t count: visits)
+                EXPECT_EQ(1u, count);
+        }
+    }  // namespace
+
+    TEST(JitAllocationPacking, LargerOwnerSurvivesPrependAppendAndBackedge)
+    {
+        // Merge B and C, prepend A, then reach B's bundle through C.
+        // The backedge now connects two ranges with the same owner.
+        const LiveRangeScan scan{
+            {edge_range(a, 1, 2), edge_range(b, 5, 6), edge_range(c, 9, 10),
+             edge_range(d, 13, 14)},
+            {edge(b, c), edge(a, b), edge(c, d), edge(d, a)}};
+        const PackingState state = pack(scan);
+        check_partition(state);
+        const PackingBundle expected{{a, b, c, d}};
+        EXPECT_EQ(expected.ranges, state.bundle(BundleId(1)).ranges);
+        EXPECT_TRUE(state.bundle(BundleId(0)).ranges.empty());
+        EXPECT_TRUE(state.bundle(BundleId(2)).ranges.empty());
+        EXPECT_TRUE(state.bundle(BundleId(3)).ranges.empty());
+    }
+
+    TEST(JitAllocationPacking, MergingThroughRetiredIdsUpdatesEveryOwner)
+    {
+        // The first two requests retire B and D. The third joins their
+        // current bundles, whose ranges interleave in physical order.
+        const LiveRangeScan scan{{edge_range(a, 1, 2), edge_range(b, 9, 10),
+                                  edge_range(c, 5, 6), edge_range(d, 13, 14)},
+                                 {edge(a, b), edge(c, d), edge(b, d)}};
+        const PackingState state = pack(scan);
+        check_partition(state);
+        const PackingBundle expected{{a, c, b, d}};
+        EXPECT_EQ(expected.ranges, state.bundle(BundleId(0)).ranges);
+        EXPECT_EQ(BundleId(0), state.range(c).owner);
+        EXPECT_EQ(BundleId(0), state.range(d).owner);
+    }
+
+    TEST(JitAllocationPacking, FirstCompatibleRequestWins)
+    {
+        // A and B overlap. Either can join C, but they cannot both join it.
+        LiveRangeScan scan{{edge_range(a, 1, 4),
+                            edge_range(b, 3, 4),
+                            {AllocationType::GPR64,
+                             {{7, OccurrenceKind::Def,
+                               OccurrenceAnchor::result(InstructionId(2)),
+                               AnyLocation{}, false},
+                              {8, OccurrenceKind::Use,
+                               OccurrenceAnchor::operand(InstructionId(3), 0),
+                               AnyRegister{}, true}}},
+                            {AllocationType::GPR64,
+                             {{9, OccurrenceKind::Def,
+                               OccurrenceAnchor::result(InstructionId(3)),
+                               AnyRegister{}, true}}}},
+                           {edge(a, c), edge(b, c), {{c, 1}, {d, 0}}}};
+        for(int order = 0; order < 2; ++order)
+        {
+            const LiveRangeId winner = order == 0 ? a : b;
+            const LiveRangeId loser = order == 0 ? b : a;
+            const PackingState state = pack(scan);
+            check_partition(state);
+            const PackingBundle expected{{winner, c, d}};
+            EXPECT_EQ(expected.ranges,
+                      state.bundle(BundleId(winner.value())).ranges);
+            EXPECT_EQ(BundleId(loser.value()), state.range(loser).owner);
+            std::swap(scan.connections[0], scan.connections[1]);
+        }
     }
 }  // namespace cl::jit::allocation

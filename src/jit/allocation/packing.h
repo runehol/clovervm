@@ -51,6 +51,10 @@ namespace cl::jit::allocation
                                         PackingBundle &destination,
                                         const PackingBundle &source,
                                         PackingBundle &scratch);
+
+    // Process a well-formed scan in supplied connection order. Retired
+    // bundles keep their slots so surviving bundle IDs remain stable.
+    PackingState pack(const LiveRangeScan &scan);
 }  // namespace cl::jit::allocation
 
 #endif  // CL_JIT_ALLOCATION_PACKING_H

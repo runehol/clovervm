@@ -526,10 +526,11 @@ Hold packing and the eviction weight function fixed throughout the search.
   check for overlap while merging into reusable scratch storage. Test
   touching intervals, interleaved ranges and a late conflict that leaves
   both input vectors intact.
-- [ ] **8b.4** Process connections in supplied order. Skip same-owner
-  requests. Keep the larger bundle's ID and update only the smaller
-  bundle's owners on success. Test both physical orders, repeated requests
-  and competing merges. Keep all connections unchanged.
+- [x] **8b.4** [Process connections](../src/jit/allocation/packing.cpp) in
+  supplied order. Skip same-owner requests. Keep the larger bundle's ID,
+  favoring the source on ties. Update only the retired bundle's owners on
+  success. Test both physical orders, repeated requests and competing
+  merges. Keep all connections unchanged.
 - [ ] **8b.5** [Finalize bundles](jit-register-allocation-strategies.md#finalizing-bundles).
   Flatten each surviving vector once. Record the final bundle ID and
   starting index of every range, then translate all connection endpoints
