@@ -330,6 +330,11 @@ check the resulting occurrence order and ownership.
   At each numerical position, write the anchors of the ranges defined
   there. Prove that this update satisfies `DefinitionsApplied` and
   preserves provenance everywhere else, including scratch storage.
+- [x] [Prove every use observes its supplying definition](../proofs/jit/CloverJIT/Allocation/Provenance.lean).
+  Start with empty storage and induct over numerical positions. At each
+  position, execute the published split transfers, observe uses, then
+  apply the scanned definitions. Check block parameters under their own
+  anchors and handle incoming edges separately.
 - [ ] State the end-to-end theorem relative to the scan and the additional
   assumptions needed to relate it to MachineSSA.
 - [x] [Test publication](../proofs/jit/CloverJIT/Allocation/PublicationExamples.lean)

@@ -10,6 +10,7 @@ import CloverJIT.Allocation.MaterializedAgreement
 import CloverJIT.Allocation.EntryOrigins
 import CloverJIT.Allocation.EntryAgreement
 import CloverJIT.Allocation.DefinitionWrites
+import CloverJIT.Allocation.Provenance
 import CloverJIT.Allocation.UseAgreement
 import CloverJIT.Allocation.Definitions
 import CloverJIT.Allocation.FeasibilityExamples
@@ -53,6 +54,11 @@ private def fanPub := fan.publish layout (scan := fanScan) (a := machine)
 #guard (fanPub.definitionWrites fanScan 2).isEmpty
 #guard copies fanPub.splits == [(2, [(x 0, x 1), (x 2, x 1)])]
 private theorem fanUnique : fanPub.UniqueDestinations := by constructor <;> decide
+example :
+    let reads := fanPub.provenanceAfter fanScan fanUnique 2
+    reads (.program (x 0)) = some param.anchor ∧
+    reads (.program (x 2)) = some param.anchor := by decide
+
 #guard (fanPub.splitSequence fanUnique 2).map (·.assignments.length) == [2]
 #guard (fanPub.splitSequence fanUnique 4).isEmpty
 example : splitEffect fanPub fanUnique 2 (x 0) = .program (x 1) ∧
@@ -194,6 +200,21 @@ private theorem lateLayout : FrameLayoutLaws machine lateAssignment layout := by
     simp only [Assignment.UsesLocation, regs, List.mem_cons, List.not_mem_nil,
       or_false, reg] at * <;> grind
 
+-- The Early definition becomes visible at Late. It does not overwrite
+-- the parameter copied to x2 at the Early boundary.
+private def latePub := lateAssignment.publish layout (a := machine) (scan := lateScan)
+  (by decide) (pack_correct machine lateScan (by decide) []) (by decide) (by decide)
+
+private theorem lateUnique : latePub.UniqueDestinations := by constructor <;> decide
+
+example : latePub.UsesObserveDefinitions lateScan lateUnique :=
+  Assignment.published_uses_observe_definitions machineLaws lateLayout (by decide)
+    (pack_correct machine lateScan (by decide) []) (by decide) (by decide)
+
+example : latePub.provenanceAfter lateScan lateUnique 2 (.program (x 0)) = none ∧
+    latePub.provenanceAfter lateScan lateUnique 3 (.program (x 0)) = some earlyResult.anchor ∧
+    latePub.provenanceAfter lateScan lateUnique 3 (.program (x 2)) = some param.anchor := by decide
+
 example {V : Type} (values : OccurrenceAnchor → V) (physical : AnyStorage target → V)
     (before : lateAssignment.Agrees layout (fun _ => values) physical (Run.availableBefore 2)) :
     let pub := lateAssignment.publish layout (a := machine) (scan := lateScan)
@@ -235,6 +256,10 @@ private def gapPub := gap.publish layout (scan := gapScan) (a := machine)
 #guard gapPub.occurrences.length == 2 && gapPub.edges.isEmpty
 
 private theorem gapUnique : gapPub.UniqueDestinations := by constructor <;> decide
+example : gapPub.provenanceBefore gapScan gapUnique 6 (.program (.stack (-8) 8)) =
+      some param.anchor ∧
+    gapPub.provenanceAfter gapScan gapUnique 6 (.program (x 1)) = some param.anchor := by decide
+
 example : splitEffect gapPub gapUnique 2 (.stack (-8) 8) = .program (x 1) ∧
     splitEffect gapPub gapUnique 4 (.stack (-8) 8) = .program (.stack (-8) 8) ∧
     splitEffect gapPub gapUnique 6 (x 1) = .program (.stack (-8) 8) := by decide

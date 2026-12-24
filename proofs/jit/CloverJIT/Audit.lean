@@ -15,6 +15,7 @@ import CloverJIT.Allocation.MaterializedAgreement
 import CloverJIT.Allocation.EntryOrigins
 import CloverJIT.Allocation.EntryAgreement
 import CloverJIT.Allocation.DefinitionWrites
+import CloverJIT.Allocation.Provenance
 import CloverJIT.Allocation.SplitAgreement
 import CloverJIT.Allocation.Definitions
 import CloverJIT.Allocation.DefinitionAgreement
@@ -1273,3 +1274,15 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.published_definitionsApplied' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.published_definitionsApplied
+
+/-- info: 'CloverJIT.Allocation.Assignment.provenance_before_agrees' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.provenance_before_agrees
+
+/-- info: 'CloverJIT.Allocation.Assignment.provenance_after_agrees' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.provenance_after_agrees
+
+/-- info: 'CloverJIT.Allocation.Assignment.published_uses_observe_definitions' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.published_uses_observe_definitions
