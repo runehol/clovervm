@@ -72,6 +72,8 @@ import CloverJIT.Allocation.ReferenceStrategy
 import CloverJIT.Allocation.ReferenceStrategyProofs
 import CloverJIT.Allocation.LegalPlacements
 import CloverJIT.Allocation.LegalPlacementsExamples
+import CloverJIT.Allocation.Successors
+import CloverJIT.Allocation.SuccessorsExamples
 import CloverJIT.Allocation.Termination
 import CloverJIT.Allocation.Loop
 import CloverJIT.Allocation.Progress

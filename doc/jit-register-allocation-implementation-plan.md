@@ -455,8 +455,12 @@ Hold packing and the eviction weight function fixed throughout the search.
   incoming point and exact location, including spill IDs and fixed cell
   indices. Prove key equality equivalent to assignment equality and check
   insertion into the visited set.
-- [ ] **7d.3b** Explore permitted steps for every pending slice. Search small
-  problems exhaustively and report search limits for larger problems.
+- [x] **7d.3b.1** [Enumerate successors](../proofs/jit/CloverJIT/Allocation/Successors.lean)
+  for every pending slice. Keep the selected ID, action and checked successor.
+  Cover every permitted split and every canonical placement by storage identity.
+- [ ] **7d.3b.2** Explore successors depth first with a visited set. Retain
+  only the best completed assignment and its trace, plus search statistics.
+  Report whether the search finished or reached the distinct-state limit.
 - [ ] **7d.4** Score completed paths by estimated frequency-weighted transfer cost.
   Show the best path found as a sequence of [slice IDs and actions](../proofs/jit/CloverJIT/Allocation/Strategy.lean)
   so we can inspect which choices avoided expensive transfers.

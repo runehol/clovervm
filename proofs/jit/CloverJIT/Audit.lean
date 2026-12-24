@@ -40,6 +40,7 @@ import CloverJIT.Allocation.Loop
 import CloverJIT.Allocation.Termination
 import CloverJIT.Allocation.ReferenceStrategyProofs
 import CloverJIT.Allocation.LegalPlacements
+import CloverJIT.Allocation.Successors
 import CloverJIT.Allocation.StrategyProofs
 import CloverJIT.Allocation.PlaceProofs
 import CloverJIT.Allocation.LegalCuts
@@ -1380,3 +1381,15 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.AllocationDifferential.visited_insert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.AllocationDifferential.visited_insert
+
+/-- info: 'CloverJIT.Allocation.Assignment.mem_successors_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.mem_successors_iff
+
+/-- info: 'CloverJIT.Allocation.Assignment.successors_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.successors_sound
+
+/-- info: 'CloverJIT.Allocation.Assignment.successors_place_complete' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.successors_place_complete
