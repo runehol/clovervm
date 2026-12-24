@@ -178,11 +178,49 @@ with a transfer at position 4, then makes three placements.
 To inspect intermediate assignments, put the trace in the fixture's
 `actions` field and run the default inspection mode.
 
+### Allocation search
+
+From `proofs/jit`, compare the reference strategy with a bounded depth-first
+search using the same packing, problem and eviction weights.
+
+```sh
+lake exe allocator_lean --search 100 fixtures/allocation-reload.json
+```
+
+The [example report](fixtures/allocation-reload.search.expected.json)
+shows a reload moving from position 4 (frequency 10) to position 2
+(frequency 1). The estimated cost drops from 40 to 4. Both allocations
+emit one load.
+
+The nonnegative limit counts distinct assignments, including the initial
+state. The runner validates supplied actions but starts from scratch.
+Search requires eight-byte allocation types so every potential spill fits
+the fixture frame. Other modes still accept narrower and wider types.
+
+- `search` reports the limit, distinct states visited, completions,
+  duplicate visits and unfinished dead ends. `limit_reached` becomes true
+  only when another unseen state would exceed the limit. The limit bounds
+  visits, not the number of successors generated at a single state.
+- `reference` contains the reference score and counts, or `null` if blocked.
+  The search budget does not apply to the reference run.
+- `best` contains the lowest score found, counts, trace, assignment and
+  publication. Ties retain the first trace. Copy `best.trace` into the
+  input's `actions` to inspect every step. A null `best` means no complete
+  assignment was found within the budget. Check `limit_reached` to
+  distinguish truncation from exhaustion.
+
+The [scorer](CloverJIT/AllocationDifferential/Cost.lean) weights each count
+by estimated execution frequency. Each move, emitter fixup and marked stack
+occurrence costs one unit. Each load and store costs four. Split and edge
+phases are lowered independently, so cancellations across phases can make
+the actual emitted sequence shorter.
+
 ### Shared allocator fixtures
 
 Run `lake exe allocator_runner_tests` after the build. Each input in
-[fixtures](fixtures/) has a matching `.expected.json` for inspection or
-`.reference.expected.json` for `--reference`. Compare parsed JSON, preserving
+[fixtures](fixtures/) has a matching `.expected.json` for inspection,
+`.reference.expected.json` for `--reference` or `.search.expected.json` for
+`--search` with the recorded limit. Compare parsed JSON, preserving
 array order. Inspection includes the full assignment after each action,
 including rejected attempts. Reference traces describe Lean's strategy.
 Other strategies can make different legal choices.
@@ -194,7 +232,7 @@ Other strategies can make different legal choices.
 | [Eviction](fixtures/allocation-actions.json) | The rejected retry leaves the assignment unchanged. |
 | [Spill reuse](fixtures/allocation-spill-reuse.json) | Three allocation types reuse one eight-byte slot. |
 | [Blocked](fixtures/allocation-blocked.json) | Reference allocation preserves the successful prefix and reports the pending slice. |
-| [Duplicate anchor](fixtures/allocation-duplicate-anchor.json) and [unknown bundle](fixtures/allocation-unknown-bundle.json) | Decoding fails in both modes. |
+| [Duplicate anchor](fixtures/allocation-duplicate-anchor.json) and [unknown bundle](fixtures/allocation-unknown-bundle.json) | Decoding fails in all three modes. |
 
 An expected file containing `{"decode_error": true}` tells the test harness
 to require a failed invocation with empty stdout. The CLI writes the
@@ -202,10 +240,11 @@ diagnostic to stderr. Its wording is specific to each implementation.
 
 ### Automatic publication
 
-Both modes publish the final assignment when every slice has a location.
+Inspection and reference modes publish the final assignment when every slice has a location.
 In inspection mode this is the state after the last attempted action.
-In reference mode it is the strategy's completed result. The top-level
-`publication` object contains three arrays.
+In reference mode it is the strategy's completed result. Search publishes
+its best completion under `best.publication`. Each publication contains
+three arrays.
 
 - `occurrences` pairs each anchor with its typed physical location.
 - `splits` groups parallel moves by numerical `position`.

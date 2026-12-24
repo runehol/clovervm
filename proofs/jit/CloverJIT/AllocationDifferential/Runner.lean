@@ -1,3 +1,4 @@
+import CloverJIT.AllocationDifferential.Cost
 import CloverJIT.AllocationDifferential.Format
 import CloverJIT.AllocationDifferential.Requirements
 import CloverJIT.AllocationDifferential.FrameLayout
@@ -124,12 +125,45 @@ private def runActions (p : Problem) {bs : Array (Bundle target)}
       ("assignment", inspectAssignment p s.val)])
   return (s, .arr steps)
 
+private def scoreFields (c : CostCounts) : List (String × Json) :=
+  [("score", toJson c.cost), ("counts", Json.mkObj [
+    ("moves", toJson c.moves), ("loads", toJson c.loads), ("stores", toJson c.stores),
+    ("fixups", toJson c.fixups), ("stack_occurrences", toJson c.stackOccurrences)])]
+
+private def searchFields (p : Problem) {bs : Array (Bundle target)}
+    (packed : PackingCorrect (machine p.config) p.scan bs)
+    (width : ∀ b ∈ bs, target.width b.allocationType = 8) (limit : Nat) :
+    List (String × Json) :=
+  let laws := targetLaws p.valid
+  let counts := costCounts p packed
+  let strategy := Strategy.reference laws packed.valid p.weight
+  let ref := strategy.run laws
+  let reference := if done : ref.assignment.Complete then
+      let valid := (strategy.run_correct laws).valid
+      Json.mkObj (scoreFields (counts ref.assignment valid done
+        (eightByteSpills_of_width width valid.2.1)))
+    else Json.null
+  let r := search laws packed.valid p.weight (allocationScore p packed width) limit
+  let stats := Json.mkObj [("limit", toJson limit), ("visited", toJson r.visited),
+    ("completed", toJson r.completed), ("duplicates", toJson r.duplicates),
+    ("dead_ends", toJson r.deadEnds), ("limit_reached", toJson r.limitReached)]
+  let best := match r.best with
+    | none => Json.null
+    | some sol =>
+      let c := counts sol.assignment sol.valid sol.complete
+        (eightByteSpills_of_width width sol.valid.2.1)
+      let report := Json.mkObj (scoreFields c ++ [("trace", toJson (sol.trace.map action)),
+        ("assignment", inspectAssignment p sol.assignment)])
+      finish p packed sol.assignment sol.valid report
+  [("search", stats), ("reference", reference), ("best", best)]
+
 inductive Mode where
   | inspect
   | reference
+  | search (limit : Nat)
 
-/-- The reference strategy starts from the same packing as inspection.
-    Fixture actions must decode in both modes, but only inspection applies them. -/
+/-- All modes use the same packing and validate fixture actions.
+    Only inspection applies them. -/
 def run (j : Json) (mode : Mode := .inspect) : Except String Json := do
   let obj ← j.getObj?
   let p ← decodeProblem (.obj (obj.erase "actions"))
@@ -140,6 +174,10 @@ def run (j : Json) (mode : Mode := .inspect) : Except String Json := do
     canonical_correct (pack_correct _ _ p.wellFormed p.requests)
   let common := [("feasible", toJson p.feasible), ("bundles", toJson (bs.map bundle))]
   match mode with
+  | .search limit =>
+    if width : ∀ b ∈ bs, target.width b.allocationType = 8 then
+      return Json.mkObj (common ++ searchFields p packed width limit)
+    else throw "search requires eight-byte allocation types"
   | .inspect =>
     let initial := Assignment.initial bs
     let result := Json.mkObj (common ++ [("assignment", inspectAssignment p initial)])

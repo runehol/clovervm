@@ -475,9 +475,9 @@ Hold packing and the eviction weight function fixed throughout the search.
   one penalty per stack-resident occurrence marked `benefitsFromRegister`.
   Multiply each by its execution frequency without dividing by coverage.
   Both weights default to 1 and can be tuned independently.
-- [ ] **7d.4c** Expose search in the JSON runner. Report statistics, cost
-  breakdown and the best [trace](../proofs/jit/CloverJIT/Allocation/Strategy.lean)
-  so we can inspect which choices avoided expensive transfers.
+- [x] **7d.4c** Expose [bounded search](../proofs/jit/README.md#allocation-search)
+  in the JSON runner. Report statistics, reference and best cost breakdowns,
+  and the best replayable trace, assignment and publication.
 - [ ] Use those choices to tune the C++ heuristics. Rerun C++ with its
   own strategy on the original input and inspect the generated code to
   verify the improvement. Evaluate changes to eviction weights separately

@@ -217,6 +217,7 @@ private def checkSpillPublication (result : Json) : IO Unit := do
   for (ty, size) in [("gpr32", 4), ("simd128", 16)] do
     let wide ← withRanges (.arr #[rangeAt ty 1])
     -- A register assignment of the same width still publishes.
+    if (run wide (.search 10)).isOk then throw (IO.userError "search accepted unsupported width")
     let inReg ← IO.ofExcept (run wide .reference)
     unless (inReg.getObjVal? "publication").isOk do throw (IO.userError "register not published")
     let noRegs ← withoutRegisters wide
@@ -252,6 +253,9 @@ def main : IO Unit := IO.FS.withTempDir fun temp => do
   IO.FS.writeFile file input
   reject #[file.toString, file.toString]
   reject #["--unknown", file.toString]
+  reject #["--search", file.toString]
+  for badLimit in ["-1", "1.5", "abc"] do
+    reject #["--search", badLimit, file.toString]
   let check := fun (name text golden : String) (args : Array String) => do
     IO.FS.writeFile file text
     let want ← IO.ofExcept (Lean.Json.parse golden)
@@ -267,6 +271,27 @@ def main : IO Unit := IO.FS.withTempDir fun temp => do
   let ref ← check "reference" input reference #["--reference"]
   let _ ← checkTrace (← IO.ofExcept (Lean.Json.parse input)) ref
   let blockedInput := include_str "fixtures/allocation-blocked.json"
+  let searchText := include_str "fixtures/allocation-reload.json"
+  let searchReport ← check "search" searchText
+    (include_str "fixtures/allocation-reload.search.expected.json") #["--search", "100"]
+  let best ← IO.ofExcept (searchReport.getObjVal? "best")
+  let problem ← IO.ofExcept (Lean.Json.parse searchText)
+  let _ ← checkTrace problem best
+  -- Search validates supplied actions but starts from the initial assignment.
+  let trace ← IO.ofExcept (best.getObjVal? "trace")
+  unless (← IO.ofExcept (run (problem.setObjVal! "actions" trace) (.search 100))) == searchReport do
+    throw (IO.userError "search applied the input trace")
+  for (limit, found) in [(0, false), (4, true)] do
+    let partialReport ← IO.ofExcept (run problem (.search limit))
+    let stats ← IO.ofExcept (partialReport.getObjVal? "search")
+    expectField stats "visited" (toJson limit)
+    expectField stats "limit_reached" (.bool true)
+    expectField partialReport "best" (if found then best else .null)
+    expectField partialReport "reference" (← IO.ofExcept (searchReport.getObjVal? "reference"))
+  let exhausted ← IO.ofExcept (Lean.Json.parse blockedInput >>= fun j => run j (.search 100))
+  expectField exhausted "best" .null
+  expectField exhausted "reference" .null
+  expectField (← IO.ofExcept (exhausted.getObjVal? "search")) "limit_reached" (.bool false)
   let blockedReport ← check "blocked" blockedInput
     (include_str "fixtures/allocation-blocked.reference.expected.json") #["--reference"]
   checkReference (← IO.ofExcept (Lean.Json.parse blockedInput)) blockedReport
@@ -288,6 +313,7 @@ def main : IO Unit := IO.FS.withTempDir fun temp => do
     IO.FS.writeFile file bad
     reject #[file.toString]
     reject #["--reference", file.toString]
+    reject #["--search", "100", file.toString]
   IO.FS.writeFile file (input.replace r#""allocatable": [0, 1]"# r#""allocatable": []"#)
   let blocked ← invoke #[file.toString]
   let .ok result := Lean.Json.parse blocked.stdout | throw (IO.userError "infeasible input rejected")
@@ -302,6 +328,7 @@ def main : IO Unit := IO.FS.withTempDir fun temp => do
     IO.FS.writeFile file bad
     reject #[file.toString]
     reject #["--reference", file.toString]
+    reject #["--search", "100", file.toString]
   let report ← check "eviction" actionInput (include_str "fixtures/allocation-actions.expected.json") #[]
   let states ← checkSteps (← IO.ofExcept (report.getObjVal? "assignment"))
     (← IO.ofExcept (report.getObjVal? "steps")) [true, true, true, true, true, false, true, true]
