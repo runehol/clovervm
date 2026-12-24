@@ -304,6 +304,11 @@ check the resulting occurrence order and ownership.
   branch targets. Prove exact placement at each materializer position
   and `ValidSchedule` for every block, assuming each arm's supplied
   bindings agree with the calculated exit.
+- [x] [Prove every published split has an attachment point](../proofs/jit/CloverJIT/Allocation/SplitPlacement.lean).
+  Assume the scanner places each range’s coverage within one block.
+  Recover the supplying definition and use, bound the split strictly
+  between the block start and exclusive stop, and locate its entire
+  parallel phase at that numerical boundary in the placed schedule.
 - [x] [Compose assignment and materialization](../proofs/jit/CloverJIT/Allocation/Materialization.lean).
   Apply [materialize_sound](../proofs/jit/CloverJIT/BlockProofs.lean) to
   each placed block. Given the target and frame layout laws and matching

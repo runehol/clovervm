@@ -10,6 +10,7 @@ import CloverJIT.Allocation.EdgeTyping
 import CloverJIT.Allocation.IncomingTyping
 import CloverJIT.Allocation.ValidSequences
 import CloverJIT.Allocation.BlockPlacement
+import CloverJIT.Allocation.SplitPlacement
 import CloverJIT.Allocation.Materialization
 import CloverJIT.Allocation.MaterializedAgreement
 import CloverJIT.Allocation.EntryOrigins
@@ -1303,3 +1304,19 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.allocation_correct' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.allocation_correct
+
+/-- info: 'CloverJIT.Allocation.PackingCorrect.packed_use' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.PackingCorrect.packed_use
+
+/-- info: 'CloverJIT.Allocation.Publication.split_attachment' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Publication.split_attachment
+
+/-- info: 'CloverJIT.Allocation.Assignment.split_in_block' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.split_in_block
+
+/-- info: 'CloverJIT.Allocation.Assignment.published_split_placed' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.published_split_placed

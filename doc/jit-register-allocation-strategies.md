@@ -2126,6 +2126,15 @@ The scanner places the group in one block and
 position in those bounds therefore denotes a real transfer boundary,
 including positions with no occurrence of the value being split.
 
+The [placement proof](../proofs/jit/CloverJIT/Allocation/SplitPlacement.lean)
+assumes each scanned range fits within one block’s interval `[start, stop)`.
+The definition and last use determine the range’s bounds. For a terminal
+block, `stop` is the exit position. For a branch, `stop` is one position
+later so an Early edge argument can occupy the exit. In both cases the
+next block starts two positions after the exit. Every split lies at an
+even position strictly between `start` and `stop`. Its full parallel
+phase comes first at the corresponding schedule position.
+
 The [allocation driver](../src/jit/register_allocator.cpp) retains the
 original graph while the assigner works on numerical positions. Publication
 groups split transfers by position and repeats the scanner’s

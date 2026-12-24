@@ -5,6 +5,7 @@ import CloverJIT.Allocation.EdgeTyping
 import CloverJIT.Allocation.IncomingTyping
 import CloverJIT.Allocation.ValidSequences
 import CloverJIT.Allocation.BlockPlacement
+import CloverJIT.Allocation.SplitPlacement
 import CloverJIT.Allocation.Materialization
 import CloverJIT.Allocation.MaterializedAgreement
 import CloverJIT.Allocation.EntryOrigins
@@ -533,6 +534,50 @@ example : ValidSequence machine.interferes (arm ⟨1⟩) :=
 -- phases following the same exit swap.
 private def loopShape : BlockShape :=
   ⟨[⟨0⟩], .conditionalBranch ⟨1⟩ ⟨⟨0⟩, ⟨0⟩⟩ ⟨⟨0⟩, ⟨1⟩⟩⟩
+
+-- The same numbering reserves an exit pair even on a terminal block.
+private def terminalShape : BlockShape := ⟨[⟨0⟩], .terminal ⟨1⟩⟩
+
+example : terminalShape.stop 0 = 6 ∧ loopShape.stop 0 = 7 ∧
+    terminalShape.width = loopShape.width := by decide
+
+private theorem loopContained : swapScan.RangesContained [loopShape] := by
+  intro r hr interval hit
+  refine ⟨0, loopShape, rfl, ?_⟩
+  simp [swapScan] at hr
+  rcases hr with rfl | rfl <;> cases hit <;> decide
+
+-- The common exit phase must prefix the schedule at its numbered position.
+example : ∀ moves, (6, moves) ∈ exitPub.splits →
+    ∃ j : Nat, ∃ b placed pos seq rest, [loopShape][j]? = some b ∧
+      b.boundary (([loopShape].take j).map BlockShape.width).sum pos = 6 ∧
+      (exitPub.placeBlocks exitUnique [loopShape])[j]? = some placed ∧
+      (schedule placed).atPosition pos = some seq ∧
+      seq.map ParallelTransfer.assignments = moves :: rest :=
+  Assignment.published_split_placed machineLaws exitLayout (by decide)
+    swapPacked exitValid exitDone loopContained 6
+
+-- The use at 6 lies beyond the terminal block's last instruction.
+example : ¬ gapScan.RangesContained [terminalShape] := by
+  intro contained
+  obtain ⟨i, b, hit, _, hi⟩ := contained _ List.mem_cons_self ⟨1, 7⟩ rfl
+  cases i with
+  | zero => cases hit; exact (by decide : ¬ 7 ≤ 6) hi
+  | succ i => simp at hit
+
+-- A definition at 1 and a use at 8 straddle the next block's entry at 6.
+private def across : LiveRangeScan target :=
+  ⟨[range [param, { input with position := 8 }]], []⟩
+private def emptyBody : BlockShape := ⟨[], .terminal ⟨1⟩⟩
+
+example : WellFormed machine across ∧ Feasible machine across := by decide
+example : ¬ across.RangesContained [emptyBody, emptyBody] := by
+  intro contained
+  obtain ⟨i, b, hit, lo, hi⟩ := contained _ List.mem_cons_self ⟨1, 9⟩ rfl
+  match i with
+  | 0 => cases hit; exact (by decide : ¬ 9 ≤ 4) hi
+  | 1 => cases hit; exact (by decide : ¬ 6 ≤ 1) lo
+  | i + 2 => simp at hit
 
 private theorem loopExit : loopShape.MatchesExit swapScan 0 := by
   intro a edge hit

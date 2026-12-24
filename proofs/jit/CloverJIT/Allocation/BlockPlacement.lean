@@ -17,6 +17,13 @@ def width (b : BlockShape) : Nat := 2 * (b.body.length + 3)
 def exitPosition (b : BlockShape) (start : Position) : Position :=
   start + 2 * (b.body.length + 2)
 
+/-- Exclusive end of live range coverage. Only a branch can consume
+    edge arguments at the Early position of the exit pair. -/
+def stop (b : BlockShape) (start : Position) : Position :=
+  match b.terminator with
+  | .terminal _ => b.exitPosition start
+  | _ => b.exitPosition start + 1
+
 /-- The scanner and publication must agree on the exit of each supplied
     binding. Arms without arguments require no witness. -/
 def MatchesExit {T : Target} (b : BlockShape) (scan : LiveRangeScan T) (start : Position) : Prop :=

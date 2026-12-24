@@ -24,7 +24,7 @@ private theorem scanned (packed : PackingCorrect a scan bs) (hb : b ∈ bs)
 
 -- A packed use has exactly one bundle and one index in it. This lets us
 -- apply the forward packing theorem at an arbitrary index of a final slice.
-private theorem packed_use (wf : WellFormed a scan) (packed : PackingCorrect a scan bs)
+theorem PackingCorrect.packed_use (wf : WellFormed a scan) (packed : PackingCorrect a scan bs)
     (hb : b ∈ bs) {k : Nat} {u : Occurrence T b.allocationType}
     (atK : b.occurrences[k]? = some u) (use : u.kind = .use) :
     ∃ r ∈ scan.liveRanges, ∃ o ∈ r.occurrences, o.minimumCoverage = u.minimumCoverage ∧
@@ -65,7 +65,7 @@ include wf packed complete hb in
 private theorem old_use {k : Nat} {u : Occurrence T b.allocationType}
     (atK : b.occurrences[k]? = some u) (use : u.kind = .use) (old : EarlierSupplier b entry k) :
     u.minimumCoverage.stop ≤ entry := by
-  obtain ⟨r, hr, o, ho, cov, d, head, sup⟩ := packed_use wf packed hb atK use
+  obtain ⟨r, hr, o, ho, cov, d, head, sup⟩ := PackingCorrect.packed_use wf packed hb atK use
   obtain ⟨key, q, supply, lt⟩ := old
   cases Option.some.inj (sup.symm.trans supply)
   obtain ⟨i, hi, _, covers⟩ := (wf.1 r hr).coverage
