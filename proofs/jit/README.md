@@ -171,6 +171,29 @@ with a transfer at position 4, then makes three placements.
 To inspect intermediate assignments, put the trace in the fixture's
 `actions` field and run the default inspection mode.
 
+### Automatic publication
+
+Both modes publish the final assignment when every slice has a location.
+In inspection mode this is the state after the last attempted action.
+In reference mode it is the strategy's completed result. The top-level
+`publication` object contains three arrays.
+
+- `occurrences` pairs each anchor with its typed physical location.
+- `splits` groups parallel moves by numerical `position`.
+- `edges` groups parallel moves by `edge` ID.
+
+Each move is `[destination, source]`. All moves in a group read the incoming
+state. Publication drops identities and omits empty groups. In the
+[reference result](fixtures/allocation.reference.expected.json), position
+4 loads `x0` from `xstack0`. Edge 7 already has its argument in `x0`, so
+only edge 8 needs a move from `x1` to `x0`.
+
+Incomplete and blocked runs omit publication. If a completed assignment
+uses a spill of another width, the runner preserves the result and returns
+`"publication_error": "unsupported_spill_width"` in place of `publication`.
+The [agreement theorem](CloverJIT/Allocation/Correctness.lean) applies to
+the Lean publication before JSON serialization.
+
 ### Allocator fixture frame layout
 
 The [fixture layout](CloverJIT/AllocationDifferential/FrameLayout.lean)

@@ -417,10 +417,11 @@ check the resulting occurrence order and ownership.
 - [x] **7b.4a** Prove the [fixture frame layout](../proofs/jit/README.md#allocator-fixture-frame-layout)
   satisfies `FrameLayoutLaws` for legal placements using eight-byte spill
   slots. Reserve one eight-byte stride per index above all fixed cells.
-- [ ] **7b.4b** Check `EightByteSpills` before publishing a complete assignment.
-  Report occurrence locations and parallel transfers. Follow the existing
-  [materializer runner](../proofs/jit/README.md#materializer-differential-runner)
-  pattern. Keep serialization outside the proof.
+- [x] **7b.4b** [Publish automatically](../proofs/jit/README.md#automatic-publication)
+  after explicit actions or reference allocation. Check completeness and
+  `EightByteSpills`, then establish `AgreesWithScan` before serializing the
+  occurrence locations and parallel transfers. Preserve the assignment if
+  the fixture layout cannot support its spill widths.
 - [ ] Add a C++ runner alongside each mechanism below. Compare both runners
   after each fixture action, then compare published effects. Save
   minimized discrepancies as fixtures. Independent strategies may produce

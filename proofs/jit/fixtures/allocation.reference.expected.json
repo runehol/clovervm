@@ -14,6 +14,19 @@
     {"place": {"bundle": 0, "slice": 1, "location": "x0"}},
     {"place": {"bundle": 1, "slice": 0, "location": "x1"}}
   ],
+  "publication": {
+    "occurrences": [
+      [["result", 10], "xstack0"],
+      [["edge_argument", 7, 0], "x0"],
+      [["result", 12], "x0"],
+      [["operand", 13, 0], "x0"],
+      [["result", 13], "x0"],
+      [["result", 11], "x1"],
+      [["edge_argument", 8, 0], "x1"]
+    ],
+    "splits": [{"position": 4, "moves": [["x0", "xstack0"]]}],
+    "edges": [{"edge": 8, "moves": [["x0", "x1"]]}]
+  },
   "assignment": [
     [
       {

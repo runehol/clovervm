@@ -72,6 +72,10 @@ private def checkActions : IO Unit := do
   expectField other "location" (.str "x1")
   let empty ← IO.ofExcept (run (j.setObjVal! "actions" (.arr #[])))
   expectField empty "steps" (.arr #[])
+  let pub ← IO.ofExcept (result.getObjVal? "publication")
+  expectField pub "splits" (.arr #[])
+  expectField pub "edges" (← IO.ofExcept (Lean.Json.parse
+    r#"[{"edge":7,"moves":[["x0","xstack0"]]},{"edge":8,"moves":[["x0","x1"]]}]"#))
 
 -- At equal structural rank, changing only the frequency table reverses
 -- the priorities. The two bundles cover seven and two positions.
@@ -92,10 +96,18 @@ private def checkWeights : IO Unit := do
     expectField x "location" (if hot then .str "x0" else .null)
     expectField y "location" (if hot then .null else .str "x0")
 
-private def checkSlices (p : Problem) : IO Unit := do
-  let os := [⟨1, .defn, .result ⟨0⟩, .anyLocation, false⟩, occ (.fixedLocation (.reg 0)),
-    { occ .anyRegister with anchor := .operand ⟨1⟩ 1 }]
-  let bs : Array (Bundle target) := #[⟨.gpr64, os⟩]
+private def withRanges (ranges : Json) : IO Json := do
+  let j ← IO.ofExcept (Lean.Json.parse input)
+  return (j.setObjVal! "live_ranges" ranges).setObjVal! "connections" (.arr #[])
+
+private def checkSlices : IO Unit := do
+  let j ← withRanges (← IO.ofExcept (Lean.Json.parse r#"[{"type":"gpr64","occurrences":[
+    {"position":1,"kind":"def","anchor":["result",0],
+     "requirement":"any_location","benefits_from_register":false},
+    {"position":4,"kind":"use","anchor":["operand",1,0],
+     "requirement":"x0","benefits_from_register":true},
+    {"position":4,"kind":"use","anchor":["operand",1,1],
+     "requirement":"any_register","benefits_from_register":true}]}]"#))
   let actions ← IO.ofExcept (Lean.Json.parse r#"[
     {"split":{"bundle":0,"slice":0,"index":1,"transfer":3}},
     {"split":{"bundle":0,"slice":0,"index":1,"transfer":4}},
@@ -105,10 +117,13 @@ private def checkSlices (p : Problem) : IO Unit := do
     {"place":{"bundle":0,"slice":1,"location":"x0"}},
     {"place":{"bundle":0,"slice":2,"location":"x1"}}
   ]"#)
-  let s := Assignment.initial bs
-  let records ← IO.ofExcept (decodeActions p bs (← IO.ofExcept actions.getArr?))
-  let steps := runActions p s records
-  let states ← checkSteps (inspectAssignment p s) steps [false, true, true, false, true, true, true]
+  let result ← IO.ofExcept (run (j.setObjVal! "actions" actions))
+  let states ← checkSteps (← IO.ofExcept (result.getObjVal? "assignment"))
+    (← IO.ofExcept (result.getObjVal? "steps")) [false, true, true, false, true, true, true]
+  let pub ← IO.ofExcept (result.getObjVal? "publication")
+  -- One fixed cell precedes spill 3. Both transfers read that same incoming slot.
+  expectField pub "splits" (← IO.ofExcept (Lean.Json.parse
+    r#"[{"position":4,"moves":[["x0","xstack4"],["x1","xstack4"]]}]"#))
   let some (.arr #[.arr #[source, x, y]]) := states.back?
     | throw (IO.userError "wrong assignment shape")
   expectField source "outgoing" (toJson 4)
@@ -130,10 +145,30 @@ private def checkTrace (j result : Json) : IO (Array Json) := do
   let actions ← IO.ofExcept trace.getArr?
   let states ← checkSteps initial steps (List.replicate actions.size true)
   expectField result "assignment" (states.back?.getD initial)
+  for key in ["publication", "publication_error"] do
+    unless (explicit.getObjVal? key).toOption == (result.getObjVal? key).toOption do
+      throw (IO.userError s!"trace changed {key}")
   return states
+
+private def withoutRegisters (j : Json) : IO Json := do
+  let mut config ← IO.ofExcept (j.getObjVal? "target")
+  for name in ["gpr", "simd"] do
+    let pool ← IO.ofExcept (config.getObjVal? name)
+    config := config.setObjVal! name (pool.setObjVal! "allocatable" (.arr #[]))
+  return j.setObjVal! "target" config
 
 private def checkReference : IO Unit := do
   let j ← IO.ofExcept (Lean.Json.parse actionInput)
+  -- The first four actions leave the two halves of a split in x0.
+  -- Placing the temporary in x1 keeps the split an identity.
+  let actions ← IO.ofExcept ((j.getObjVal? "actions") >>= Json.getArr?)
+  let prefixActions := actions.extract 0 4
+  let unfinished ← IO.ofExcept (run (j.setObjVal! "actions" (.arr prefixActions)))
+  for key in ["publication", "publication_error"] do
+    if (unfinished.getObjVal? key).isOk then throw (IO.userError s!"partial result has {key}")
+  let last ← IO.ofExcept (Lean.Json.parse r#"{"place":{"bundle":2,"slice":0,"location":"x1"}}"#)
+  let identity ← IO.ofExcept (run (j.setObjVal! "actions" (.arr (prefixActions.push last))))
+  expectField (← IO.ofExcept (identity.getObjVal? "publication")) "splits" (.arr #[])
   let plain := Json.obj ((← IO.ofExcept j.getObj?).erase "actions")
   let result ← IO.ofExcept (run j .reference)
   unless result == (← IO.ofExcept (run plain .reference)) do
@@ -145,10 +180,12 @@ private def checkReference : IO Unit := do
   expectField arg "location" .null
   expectField dst "location" .null
   expectField temp "location" (.str "x0")
-  let noRegs ← IO.ofExcept (Lean.Json.parse (actionInput.replace r#""allocatable": [0, 1]"# r#""allocatable": []"#))
+  let noRegs ← withoutRegisters j
   let blocked ← IO.ofExcept (run noRegs .reference)
   expectField blocked "feasible" (.bool false)
   expectField blocked "outcome" (.str "blocked")
+  for key in ["publication", "publication_error"] do
+    if (blocked.getObjVal? key).isOk then throw (IO.userError s!"blocked result has {key}")
   expectField blocked "blocked" (Json.mkObj [("bundle", toJson 0), ("slice", toJson 1)])
   let partialStates ← checkTrace noRegs blocked
   let some (.arr #[.arr #[spilled, pending], _, _]) := partialStates.back?
@@ -160,6 +197,38 @@ private def checkReference : IO Unit := do
   expectField done "outcome" (.str "complete")
   expectField done "trace" (.arr #[])
   expectField done "assignment" (.arr #[])
+  let pub ← IO.ofExcept (done.getObjVal? "publication")
+  for key in ["occurrences", "splits", "edges"] do expectField pub key (.arr #[])
+  expectField (← IO.ofExcept (run empty)) "publication" pub
+
+private def checkSpillPublication : IO Unit := do
+  let rangeAt := fun (t : String) (i : Nat) =>
+    let defn := Json.mkObj [("kind", .str "def"), ("position", toJson i),
+      ("anchor", .arr #[.str "result", toJson i]), ("requirement", .str "any_location"),
+      ("benefits_from_register", .bool false)]
+    Json.mkObj [("type", .str t), ("occurrences", .arr #[defn])]
+  let j ← withRanges (.arr #[rangeAt "gpr64" 1, rangeAt "simd64" 2, rangeAt "tagged_gpr64" 4])
+  let actions := [0, 1, 2].map fun (i : Nat) =>
+    Json.mkObj [("place", Json.mkObj [("bundle", toJson i), ("slice", toJson 0),
+      ("location", Json.mkObj [("spill", toJson 0), ("size", toJson 8)])])]
+  let result ← IO.ofExcept (run (j.setObjVal! "actions" (toJson actions)))
+  let pub ← IO.ofExcept (result.getObjVal? "publication")
+  expectField pub "occurrences" (← IO.ofExcept (Lean.Json.parse
+    r#"[[["result",1],"xstack1"],[["result",2],"dstack1"],[["result",4],"tstack1"]]"#))
+  for (ty, size) in [("gpr32", 4), ("simd128", 16)] do
+    let wide ← withRanges (.arr #[rangeAt ty 1])
+    -- A register assignment of the same width still publishes.
+    let inReg ← IO.ofExcept (run wide .reference)
+    unless (inReg.getObjVal? "publication").isOk do throw (IO.userError "register not published")
+    let noRegs ← withoutRegisters wide
+    let spilled ← IO.ofExcept (run noRegs .reference)
+    expectField spilled "outcome" (.str "complete")
+    expectField spilled "publication_error" (.str "unsupported_spill_width")
+    if (spilled.getObjVal? "publication").isOk then throw (IO.userError "published wrong width")
+    let .arr #[.arr #[x]] ← IO.ofExcept (spilled.getObjVal? "assignment")
+      | throw (IO.userError "lost completed assignment")
+    expectField x "location" (Json.mkObj [("spill", toJson 0), ("size", toJson size)])
+    let _ ← checkTrace noRegs spilled
 
 def main : IO Unit := IO.FS.withTempDir fun temp => do
   let .ok p := Lean.Json.parse input >>= decodeProblem | throw (IO.userError "invalid fixture")
@@ -167,7 +236,8 @@ def main : IO Unit := IO.FS.withTempDir fun temp => do
   checkWeights
   checkReference
   checkSummary p
-  checkSlices p
+  checkSlices
+  checkSpillPublication
   let runner := (← IO.appPath).withFileName "allocator_lean"
   let file := temp / "allocation problem.json"
   let invoke := fun args => IO.Process.output { cmd := runner.toString, args := args }
@@ -225,4 +295,7 @@ def main : IO Unit := IO.FS.withTempDir fun temp => do
     | throw (IO.userError "missing final state")
   expectField arg "location" (.str "x1")
   expectField dst "location" (.str "x1")
+  let pub ← IO.ofExcept (report.getObjVal? "publication")
+  expectField pub "splits" (← IO.ofExcept (Lean.Json.parse
+    r#"[{"position":2,"moves":[["x1","x0"]]}]"#))
   IO.println "Allocator runner tests passed"

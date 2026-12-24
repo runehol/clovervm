@@ -1,6 +1,7 @@
 import CloverJIT.AllocationDifferential.Format
 import CloverJIT.AllocationDifferential.Requirements
-import CloverJIT.Allocation.Loop
+import CloverJIT.AllocationDifferential.FrameLayout
+import CloverJIT.Allocation.Correctness
 import CloverJIT.Allocation.ReferenceStrategyProofs
 import Lean.Data.Json
 
@@ -80,19 +81,48 @@ def decodeActions (p : Problem) (bs : Array (Bundle target)) (actions : Array Js
     records := records.push r
   return records
 
+private def moves (xs : List (Transfer target)) : Json :=
+  toJson (xs.map fun m => Json.arr #[physical m.dst, physical m.src])
+
+/-- Only serialize publications covered by the agreement theorem. -/
+private def publication (p : Problem) (pub : Publication target)
+    (_ : pub.AgreesWithScan (machine p.config) p.scan) : Json :=
+  let occurrences := pub.occurrences.map fun (key, loc) =>
+    Json.arr #[anchor key, physical loc.2]
+  let splits := pub.splits.map fun (pos, xs) =>
+    Json.mkObj [("position", toJson pos), ("moves", moves xs)]
+  let edges := pub.edges.map fun (edge, xs) =>
+    Json.mkObj [("edge", toJson edge.index), ("moves", moves xs)]
+  Json.mkObj [("occurrences", toJson occurrences), ("splits", toJson splits), ("edges", toJson edges)]
+
+private def finish (p : Problem) {bs : Array (Bundle target)}
+    (packed : PackingCorrect (machine p.config) p.scan bs)
+    (s : Assignment bs) (valid : s.Valid (machine p.config)) (result : Json) : Json :=
+  if done : s.Complete then
+    if supported : EightByteSpills s then
+      let layout := frameLayoutLaws valid.2.1 supported
+      let pub := s.publish (frameLayout p.config) p.wellFormed packed valid.1 done
+      let agrees := Assignment.publish_agrees_with_scan (targetLaws p.valid)
+        layout p.wellFormed packed valid done
+      result.setObjVal! "publication" (publication p pub agrees)
+    else result.setObjVal! "publication_error" (.str "unsupported_spill_width")
+  else result
+
 /-- A rejected attempt observes the unchanged assignment. Later actions
     resolve their indices against the last successful step. -/
-def runActions (p : Problem) {bs : Array (Bundle target)} (initial : Assignment bs)
-    (actions : Array (StepRecord bs)) : Json := Id.run do
+private def runActions (p : Problem) {bs : Array (Bundle target)}
+    (initial : {s : Assignment bs // s.Valid (machine p.config)})
+    (actions : Array (StepRecord bs)) :
+    {s : Assignment bs // s.Valid (machine p.config)} × Json := Id.run do
   let mut s := initial
   let mut steps := #[]
   for r in actions do
-    let step := s.tryStep (machine p.config) p.weight r.selected r.action
+    let step := s.val.tryStep (machine p.config) p.weight r.selected r.action
     if let some accepted := step then
-      s := accepted.successor
+      s := ⟨accepted.successor, accepted.preserves_valid (targetLaws p.valid) s.property⟩
     steps := steps.push (Json.mkObj [("accepted", toJson step.isSome),
-      ("assignment", inspectAssignment p s)])
-  return .arr steps
+      ("assignment", inspectAssignment p s.val)])
+  return (s, .arr steps)
 
 inductive Mode where
   | inspect
@@ -106,24 +136,28 @@ def run (j : Json) (mode : Mode := .inspect) : Except String Json := do
   let bs := pack p.scan p.requests
   let actions ← (obj.get? "actions").mapM fun js => do
     decodeActions p bs (← js.getArr?)
+  let packed : PackingCorrect (machine p.config) p.scan bs :=
+    pack_correct _ _ p.wellFormed p.requests
   let common := [("feasible", toJson p.feasible), ("bundles", toJson (bs.map bundle))]
   match mode with
   | .inspect =>
     let initial := Assignment.initial bs
     let result := Json.mkObj (common ++ [("assignment", inspectAssignment p initial)])
+    let valid := Assignment.initial_valid packed.valid
     match actions with
-    | none => return result
-    | some rs => return result.setObjVal! "steps" (runActions p initial rs)
+    | none => return finish p packed initial valid result
+    | some rs =>
+      let (final, steps) := runActions p ⟨initial, valid⟩ rs
+      return finish p packed final.val final.property (result.setObjVal! "steps" steps)
   | .reference =>
     let laws := targetLaws p.valid
-    let packed : PackingCorrect (machine p.config) p.scan bs :=
-      pack_correct _ _ p.wellFormed p.requests
     let strategy := Strategy.reference laws packed.valid p.weight
     let result := strategy.run laws
     let outcome := match result.outcome with
       | .complete => [("outcome", Json.str "complete")]
       | .blocked sl => [("outcome", Json.str "blocked"), ("blocked", Json.mkObj (selection sl))]
-    return Json.mkObj (common ++ outcome ++ [("trace", toJson (result.trace.map action)),
+    let report := Json.mkObj (common ++ outcome ++ [("trace", toJson (result.trace.map action)),
       ("assignment", inspectAssignment p result.assignment)])
+    return finish p packed result.assignment (strategy.run_correct laws).valid report
 
 end CloverJIT.AllocationDifferential
