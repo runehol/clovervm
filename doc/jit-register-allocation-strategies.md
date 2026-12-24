@@ -151,8 +151,9 @@ into the other.
 all ABI-allocatable registers in its class, regardless of allocation
 width.** The target supplies one set of distinct physical registers per
 class. For example, `GPR32` and `GPR64` have the same `AnyRegister`
-candidates. The ABI excludes reserved registers such as the x86-64 stack
-pointer from that set.
+candidates. The target may enumerate the set in different orders for
+different widths. The strategy chooses the probe order. The ABI excludes
+reserved registers such as the x86-64 stack pointer from that set.
 
 **The target excludes materializer scratch registers from `ProgramStorage`
 by construction.** It reserves two distinct physical registers per class,

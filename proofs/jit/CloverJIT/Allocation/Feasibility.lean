@@ -15,8 +15,9 @@ structure TargetLaws (a : AllocationTarget T) (scratch : Scratch T) : Prop where
   refl : ∀ x, a.interferes x x
   symm : ∀ x y, a.interferes x y → a.interferes y x
   distinct : ∀ t, (a.registerStorage t).Nodup
+  /-- Widths in a class share the same physical pool in any enumeration order. -/
   sameClass : ∀ t u, a.registerClass t = a.registerClass u →
-    a.registerStorage t = a.registerStorage u
+    ∀ r, r ∈ a.registerStorage t ↔ r ∈ a.registerStorage u
   candidateValid : ∀ t, ∀ loc ∈ a.candidates t, a.validFixed loc
   registerAlias : ∀ {t u} (r : T.ProgramRegisterAccess t) (s : T.ProgramRegisterAccess u),
     a.validFixed (.reg r) → a.validFixed (.reg s) →

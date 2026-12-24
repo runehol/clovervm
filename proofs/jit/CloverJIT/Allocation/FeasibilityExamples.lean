@@ -21,7 +21,11 @@ theorem machineLaws : TargetLaws machine scratch where
       | program q =>
         cases p <;> cases q <;> simp [interferes] <;> grind
   distinct := by intro t; cases t <;> decide
-  sameClass := by intro t u; cases t <;> cases u <;> decide
+  sameClass := by
+    intro t u cls r
+    have eq : machine.registerStorage t = machine.registerStorage u := by
+      cases t <;> cases u <;> first | rfl | contradiction
+    rw [eq]
   candidateValid := by intro t; cases t <;> decide
   registerAlias := by
     intro t u r s _ _ h
@@ -47,6 +51,33 @@ theorem machineLaws : TargetLaws machine scratch where
   scratchSafe := scratch_safe
 
 def three := machineWith [0, 1, 2]
+
+-- GPR32 enumerates the same four registers in reverse order.
+private def reversed : AllocationTarget target :=
+  { machine with access := fun t (r : Fin 8) => ⟨if t = .gpr32 then (3 : Fin 8) - r else r⟩ }
+
+example : reversed.registerStorage .gpr32 ≠ reversed.registerStorage .gpr64 := by decide
+
+example : TargetLaws reversed scratch := by
+  have pool (t : target.AllocationType) (r : Storage) :
+      r ∈ reversed.registerStorage t ↔ r ∈ machine.registerStorage t := by
+    cases t <;> try rfl
+    change r ∈ (machine.registerStorage .gpr32).reverse ↔ _
+    exact List.mem_reverse
+  exact { machineLaws with
+    distinct := by intro t; cases t <;> decide
+    sameClass := fun t u cls r =>
+      (pool t r).trans ((machineLaws.sameClass t u cls r).trans (pool u r).symm)
+    candidateValid := by intro t; cases t <;> decide }
+
+-- Equal cardinality alone would allow GPR32 to replace x2 with x3.
+private def different : AllocationTarget target :=
+  { three with access := fun t (r : Fin 8) => ⟨if t = .gpr32 ∧ r = 2 then 3 else r⟩ }
+
+example : ¬ TargetLaws different scratch := by
+  intro laws
+  have same := laws.sameClass .gpr64 .gpr32 rfl (.reg .gpr 2)
+  exact (by decide : Storage.reg .gpr 2 ∉ different.registerStorage .gpr32) (same.mp (by decide))
 
 def fixed (o : Occ) (reg : Fin 8) : Occ :=
   { o with requirement := .fixedLocation (.reg ⟨reg⟩) }
