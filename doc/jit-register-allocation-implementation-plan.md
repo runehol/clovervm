@@ -463,8 +463,17 @@ Hold packing and the eviction weight function fixed throughout the search.
   the path. Keep the first lowest-scoring result and its replayable trace.
   Count distinct states, completions, duplicates and dead ends. Report a
   limit only when a new state would exceed the budget.
-- [ ] **7d.4** Score completed paths by estimated frequency-weighted transfer cost.
-  Show the best path found as a sequence of [slice IDs and actions](../proofs/jit/CloverJIT/Allocation/Strategy.lean)
+- [x] **7d.4a** [Score materialized copies](../proofs/jit/CloverJIT/AllocationDifferential/CopyCost.lean).
+  Publish each completion and lower each split and edge phase independently.
+  Count moves, loads and stores at the split frequency or the lower of the
+  edge endpoint frequencies. Default weights are 1, 4 and 4 respectively.
+  The search scorer covers eight-byte bundles so all possible spills fit
+  the fixture layout. Without graph attachment, the estimate misses any
+  cancellation between block exit and edge phases.
+- [ ] **7d.4b** Include emitter fixups for `SameAsInput` and the cost of
+  stack-resident occurrences marked `benefitsFromRegister`.
+- [ ] **7d.4c** Expose search in the JSON runner. Report statistics, cost
+  breakdown and the best [trace](../proofs/jit/CloverJIT/Allocation/Strategy.lean)
   so we can inspect which choices avoided expensive transfers.
 - [ ] Use those choices to tune the C++ heuristics. Rerun C++ with its
   own strategy on the original input and inspect the generated code to
