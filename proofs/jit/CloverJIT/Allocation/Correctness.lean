@@ -7,9 +7,12 @@ variable {T : Target} {a : AllocationTarget T} {scratch : Scratch T}
   {scan : LiveRangeScan T} {frame : FrameLayout T} {w : Weight T}
   {bs : Array (Bundle T)} {s : Assignment bs}
 
-/-- The output contract relative to the scan. For a well-formed scan,
-    permutation of the anchors gives exactly one location per occurrence. -/
-structure Publication.Correct (pub : Publication T) (a : AllocationTarget T)
+/-- For a well-formed scan, each occurrence has exactly one legal location.
+    Each parallel phase has unique destinations, and uses and supplied edge
+    bindings observe their supplying definitions. Publication omits slice
+    coverage, so `allocation_correct` proves physical non-interference
+    separately on the projected assignment. -/
+structure Publication.AgreesWithScan (pub : Publication T) (a : AllocationTarget T)
     (scan : LiveRangeScan T) : Prop where
   anchors : (pub.occurrences.map Prod.fst).Perm scan.anchors
   locationsLegal : pub.LocationsLegal a scan
@@ -17,12 +20,12 @@ structure Publication.Correct (pub : Publication T) (a : AllocationTarget T)
   uses : pub.UsesObserveDefinitions scan unique
   edges : pub.EdgesObserveDefinitions scan unique
 
-/-- Publication depends only on the completed assignment and its invariants,
-    independently of which strategy produced it. -/
-theorem Assignment.publish_correct (target : TargetLaws a scratch)
+/-- Every valid, complete assignment publishes a result that agrees with
+    the scan, independently of the strategy that produced it. -/
+theorem Assignment.publish_agrees_with_scan (target : TargetLaws a scratch)
     (laws : FrameLayoutLaws a s frame) (wf : WellFormed a scan)
     (packed : PackingCorrect a scan bs) (valid : s.Valid a) (done : s.Complete) :
-    (s.publish frame wf packed valid.1 done).Correct a scan where
+    (s.publish frame wf packed valid.1 done).AgreesWithScan a scan where
   anchors := publishedAnchors done valid.1 packed frame
   locationsLegal := published_locations_legal wf packed valid.1 valid.2.1 done frame
   unique := publish_unique target laws wf packed valid.1 valid.2.2 done
@@ -42,9 +45,9 @@ theorem allocation_correct (target : TargetLaws a scratch)
       let packed := pack_correct a scan wf requests
       let pub := r.assignment.publish frame wf packed valid.1 done
       (r.assignment.occupants.map (Occupant.project frame)).Pairwise
-        (fun x y => x.conflicts a y = false) ∧ pub.Correct a scan := by
+        (fun x y => x.conflicts a y = false) ∧ pub.AgreesWithScan a scan := by
   obtain ⟨complete, valid, done, replayed⟩ := allocation_complete target wf feasible requests strategy
   exact ⟨complete, replayed, valid, done, valid.2.2.project target laws,
-    Assignment.publish_correct target laws wf (pack_correct a scan wf requests) valid done⟩
+    Assignment.publish_agrees_with_scan target laws wf (pack_correct a scan wf requests) valid done⟩
 
 end CloverJIT.Allocation

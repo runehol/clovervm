@@ -1296,9 +1296,9 @@ import CloverJIT.AssemblyProofs
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.published_locations_legal
 
-/-- info: 'CloverJIT.Allocation.Assignment.publish_correct' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CloverJIT.Allocation.Assignment.publish_agrees_with_scan' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms CloverJIT.Allocation.Assignment.publish_correct
+#print axioms CloverJIT.Allocation.Assignment.publish_agrees_with_scan
 
 /-- info: 'CloverJIT.Allocation.allocation_correct' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

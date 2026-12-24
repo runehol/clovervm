@@ -346,9 +346,10 @@ check the resulting occurrence order and ownership.
   after projection, including when a spill becomes a stack access.
 - [x] [Prove end-to-end allocator correctness](../proofs/jit/CloverJIT/Allocation/Correctness.lean).
   For any permitted strategy on a well-formed, feasible scan, prove
-  completion, replay, assignment validity, physical non-interference
-  and publication correctness for the same run under the target and
-  frame layout laws. Relating the result to MachineSSA requires the
+  completion, replay and assignment validity under the target and frame
+  layout laws. For the same run, prove `Publication.AgreesWithScan` on
+  the output and physical non-interference on the projected assignment.
+  Relating the result to MachineSSA requires the
   scanner to represent definitions, uses, timing, constraints and all
   required edge connections faithfully. The backend must respect those
   constraints and implement any required SameAsInput fixups.

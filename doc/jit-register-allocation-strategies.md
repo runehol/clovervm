@@ -1676,6 +1676,15 @@ slot IDs to physical locations. Both own their tables. Only the attached
 schedule borrows block and edge pointers. Once publication finishes,
 discard the bundles and assignment.
 
+[`Publication.AgreesWithScan`](../proofs/jit/CloverJIT/Allocation/Correctness.lean)
+relates these outputs to the scan. Each occurrence has exactly one legal
+location, each parallel phase has unique destinations, and uses and edge
+bindings receive the values of their supplying definitions. These properties
+alone cannot rule out two simultaneous, unused definitions sharing a register.
+The published tables omit slice coverage. The `allocation_correct` theorem
+proves physical non-interference separately on the projected assignment
+that produced those tables.
+
 ### Occurrence assignments
 
 `OccurrenceAssignments` is a single map from `OccurrenceAnchor` to
