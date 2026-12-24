@@ -88,7 +88,7 @@ private def spilled := siblingsState.bind fun s => s.place machine benefit 0 1 (
 #guard spilled.any fun s => (s.place machine benefit 0 0 (.spill ⟨8, 0⟩)).isNone
 #guard spilled.any fun s => (s.place machine benefit 0 0 (.spill ⟨4, 1⟩)).isNone
 #guard spilled.any fun s =>
-  (s.place machine benefit 0 0 (.spill (machine.freshSlot .gpr64 [⟨8, 0⟩]))).any fun t =>
+  (s.place machine benefit 0 0 (.spill (freshSlot target .gpr64 [⟨8, 0⟩]))).any fun t =>
     decide (t.Valid machine) && assignedBits t == [[true, true]]
 
 -- A touching interval may reuse an existing slot across register classes.

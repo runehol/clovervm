@@ -25,12 +25,12 @@ theorem permits_same_storage {l r : ProgramLocation T ty} (eq : l.storage = r.st
 
 theorem permits_fresh (s : Assignment bs) (a : AllocationTarget T) (w : Weight T)
     (t : T.AllocationType) (cov : List Interval) (p : Priority) :
-    s.permits a w ⟨t, .spill (a.freshSlot t s.usedSlots), cov⟩ p := by
+    s.permits a w ⟨t, .spill (freshSlot T t s.usedSlots), cov⟩ p := by
   apply List.all_eq_true.mpr
   intro j hj
   apply List.all_eq_true.mpr
   intro e he
-  let inc : Occupant T := ⟨t, .spill (a.freshSlot t s.usedSlots), cov⟩
+  let inc : Occupant T := ⟨t, .spill (freshSlot T t s.usedSlots), cov⟩
   have no : e.victim a inc bs[j].occurrences = false := by
     unfold SliceEntry.victim
     unfold SliceEntry.occupant
@@ -45,8 +45,8 @@ theorem permits_fresh (s : Assignment bs) (a : AllocationTarget T) (w : Weight T
           exact List.mem_map_of_mem he
         have used : id ∈ s.usedSlots :=
           List.mem_flatMap.mpr ⟨j, hj, List.mem_filterMap.mpr ⟨_, mem, by simp [h]⟩⟩
-        have ne : a.freshSlot t s.usedSlots ≠ id :=
-          fun eq => a.freshSlot_not_mem t s.usedSlots (eq.symm ▸ used)
+        have ne : freshSlot T t s.usedSlots ≠ id :=
+          fun eq => freshSlot_not_mem T t s.usedSlots (eq.symm ▸ used)
         simp [inc, SliceEntry.atLocation, Occupant.conflicts, Location.interferes, ne]
   simp [inc] at no
   simp [no]
@@ -91,7 +91,7 @@ theorem split_failed (row : (s.slices sl.bundle).drop sl.index = x :: rest)
 theorem fresh_succeeds (a : AllocationTarget T) (w : Weight T)
     (row : (s.slices sl.bundle).drop sl.index = x :: rest)
     (pending : x.location = none) (can : spillable (x.selected bs[sl.bundle].occurrences)) :
-    s.tryStep a w sl (.place (.spill (a.freshSlot bs[sl.bundle].allocationType s.usedSlots))) ≠
+    s.tryStep a w sl (.place (.spill (freshSlot T bs[sl.bundle].allocationType s.usedSlots))) ≠
       none := by
   intro failed
   apply (place_failed row pending _).mp failed

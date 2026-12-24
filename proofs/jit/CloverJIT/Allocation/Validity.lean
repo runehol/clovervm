@@ -58,7 +58,7 @@ def Slice.accepts (s : Slice T ty) (a : AllocationTarget T) (os : List (Occurren
     (loc : Location T ty) : Bool :=
   let xs := s.selected os
   let suitable := match loc with
-    | .spill id => id.size == a.slotSize ty
+    | .spill id => id.size == T.width ty
     | .physical p => a.validFixed p &&
         ((match p with
           | .reg r => decide (T.registerStorage r ∈ a.registerStorage ty)

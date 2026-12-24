@@ -444,9 +444,9 @@ import CloverJIT.AssemblyProofs
 #guard_msgs in
 #print axioms CloverJIT.Allocation.WellFormedRange.coverage
 
-/-- info: 'CloverJIT.Allocation.AllocationTarget.freshSlot_not_mem' depends on axioms: [propext] -/
+/-- info: 'CloverJIT.Allocation.freshSlot_not_mem' depends on axioms: [propext] -/
 #guard_msgs in
-#print axioms CloverJIT.Allocation.AllocationTarget.freshSlot_not_mem
+#print axioms CloverJIT.Allocation.freshSlot_not_mem
 
 /- Backend feasibility and unblocked candidates -/
 
@@ -873,6 +873,18 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.usesLocation' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.usesLocation
+
+/-- info: 'CloverJIT.Allocation.Assignment.LocationsLegal.used_valid' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.LocationsLegal.used_valid
+
+/-- info: 'CloverJIT.Allocation.FrameLayoutLaws.sameSlot' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.FrameLayoutLaws.sameSlot
+
+/-- info: 'CloverJIT.Allocation.FrameLayoutLaws.reflects' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.FrameLayoutLaws.reflects
 
 /-- info: 'CloverJIT.Allocation.FrameLayoutLaws.project_iff' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

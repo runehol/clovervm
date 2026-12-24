@@ -28,7 +28,6 @@ structure AllocationTarget (T : Target) where
   Register : RegisterClass → Type
   registers : (c : RegisterClass) → List (Register c)
   access : (ty : T.AllocationType) → Register (registerClass ty) → T.ProgramRegisterAccess ty
-  slotSize : T.AllocationType → Nat
   /-- Signed byte offset from the aligned frame base. -/
   stackOffset : {ty : T.AllocationType} → T.StackAccess ty → Int
   validFixed : {ty : T.AllocationType} → ProgramLocation T ty → Bool
@@ -57,9 +56,9 @@ def nextSlotIndex : List SpillSlotId → Nat
   | [] => 0
   | s :: rest => max (s.index + 1) (nextSlotIndex rest)
 
-def AllocationTarget.freshSlot (a : AllocationTarget T) (t : T.AllocationType)
+def freshSlot (T : Target) (t : T.AllocationType)
     (used : List SpillSlotId) : SpillSlotId :=
-  ⟨a.slotSize t, nextSlotIndex used⟩
+  ⟨T.width t, nextSlotIndex used⟩
 
 structure BlockEdgeId where
   index : Nat

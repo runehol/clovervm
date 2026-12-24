@@ -31,12 +31,12 @@ private theorem pair_occupants (x : Location target .gpr64) (y : Location target
     (pair x y).occupants = [⟨.gpr64, x, [⟨1, 2⟩]⟩, ⟨.simd64, y, [⟨2, 4⟩]⟩] := by
   rfl
 
-private theorem usedSpill (offset : Int) {t : target.AllocationType} {id : SpillSlotId}
+private theorem usedSpill {t : target.AllocationType} {id : SpillSlotId}
     (used : reuse.UsesLocation (t := t) (.spill id)) :
-    id = slot ∧ target.stackStorage (atOffset offset t id) = .stack offset 8 := by
+    id = slot := by
   obtain ⟨_, mem⟩ := used
   rw [reuse, pair_occupants, List.mem_cons, List.mem_singleton] at mem
-  rcases mem with h | h <;> cases h <;> exact ⟨rfl, rfl⟩
+  rcases mem with h | h <;> cases h <;> rfl
 
 private theorem noFixed {t : target.AllocationType} {cell : target.StackAccess t}
     (used : reuse.UsesLocation (.physical (.stack cell))) : False := by
@@ -47,10 +47,10 @@ private theorem noFixed {t : target.AllocationType} {cell : target.StackAccess t
 private theorem alignedReuse (offset : Int) (aligned : offset % 8 = 0) :
     FrameLayoutLaws machine reuse (atOffset offset) where
   spillAligned x := by
-    rw [(usedSpill offset x).1]
+    rw [usedSpill x]
     exact aligned
-  sameSlot _ x y := (usedSpill offset x).2.trans (usedSpill offset y).2.symm
-  distinctSlots x y ne := (ne ((usedSpill offset x).1.trans (usedSpill offset y).1.symm)).elim
+  sameOffset _ _ _ := rfl
+  distinctSlots x y ne := (ne ((usedSpill x).trans (usedSpill y).symm)).elim
   spillFixed _ y := (noFixed y).elim
 
 private theorem reuseLaws : FrameLayoutLaws machine reuse layout := alignedReuse 0 rfl
@@ -126,6 +126,25 @@ private theorem right (x : Location target .gpr64) (y : Location target .simd64)
     (pair x y).UsesLocation y :=
   ⟨[⟨2, 4⟩], by rw [pair_occupants]; exact .tail _ List.mem_cons_self⟩
 
+-- The width check rejects sharing even when the intervals merely touch.
+-- Padding the four-byte access to the next eight-byte frame boundary
+-- leaves both its logical slot size and its physical access width intact.
+private def narrowScan : LiveRangeScan target :=
+  ⟨[range [param], ⟨.gpr32, [⟨2, .defn, .result ⟨1⟩, .anyLocation, false⟩]⟩], []⟩
+
+private def narrowPair (id : SpillSlotId) : Assignment (pack narrowScan []) where
+  slices i := [{ Slice.whole (pack narrowScan [])[i] with
+    location := some (.spill (if i.val = 0 then slot else id)) }]
+
+example : WellFormed machine narrowScan ∧ Feasible machine narrowScan := by decide
+example : (narrowPair slot).ConflictFree machine ∧ ¬ (narrowPair slot).LocationsLegal machine :=
+  by decide
+example : (narrowPair (freshSlot target .gpr32 [])).Valid machine := by decide
+example : target.stackStorage (atOffset 8 .gpr32 (freshSlot target .gpr32 [])) = .stack 8 4 := rfl
+
+example : target.stackStorage (layout .gpr64 slot) = target.stackStorage (layout .simd64 slot) :=
+  reuseLaws.sameSlot machineLaws (by decide) slot (left _ _) (right _ _)
+
 -- Even a single spill slot must be aligned when nothing else can alias it.
 example : ¬ FrameLayoutLaws machine reuse (atOffset 1) := by
   intro laws
@@ -137,7 +156,7 @@ private def byClass : FrameLayout target :=
 
 example : ¬ FrameLayoutLaws machine reuse byClass := by
   intro laws
-  have eq := laws.sameSlot slot (left _ _) (right _ _)
+  have eq := laws.sameSlot machineLaws (by decide) slot (left _ _) (right _ _)
   exact (by decide : (Storage.stack 0 8) ≠ .stack 8 8) eq
 
 -- Distinct slots may not alias, even at disjoint lifetimes.

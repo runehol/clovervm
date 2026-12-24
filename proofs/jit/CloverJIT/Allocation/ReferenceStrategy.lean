@@ -57,7 +57,7 @@ def probe (a : AllocationTarget T) (w : Weight T) (s : Assignment bs) (sl : Slic
     | some step => some step
     | none =>
       if spillable xs then
-        s.tryStep a w sl (.place (.spill (a.freshSlot bs[sl.bundle].allocationType s.usedSlots)))
+        s.tryStep a w sl (.place (.spill (freshSlot T bs[sl.bundle].allocationType s.usedSlots)))
       else
         let out := x.outgoing (rest.head?.bind Slice.incoming)
         (x.findCut os out).bind fun c => s.tryStep a w sl (.split c)

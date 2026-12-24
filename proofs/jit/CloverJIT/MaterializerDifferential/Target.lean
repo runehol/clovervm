@@ -17,6 +17,7 @@ inductive Storage where
 
 abbrev target : Target where
   AllocationType := AllocationType
+  width := AllocationType.width
   ProgramStorage := Storage
   ScratchStorage := RegisterClass × Fin 64
   allocationTypeEq := inferInstance

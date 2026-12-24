@@ -37,7 +37,13 @@ theorem machineLaws : TargetLaws machine scratch where
   registerStack := by
     intro t u r s
     exact fun h => nomatch h
-  slotSizePos := by intro t; cases t <;> decide
+  widthPos := by intro t; cases t <;> decide
+  stackStorage_eq := by
+    intro t u x y width offset
+    change x.byteOffset = y.byteOffset at offset
+    change t.width = u.width at width
+    change Storage.stack x.byteOffset t.width = .stack y.byteOffset u.width
+    rw [offset, width]
   scratchSafe := scratch_safe
 
 def three := machineWith [0, 1, 2]
@@ -91,7 +97,7 @@ example : ¬ Feasible one ⟨[range [fixed param 0], ⟨.gpr32, [narrow]⟩], []
 private def rootDef : Occurrence target .taggedGpr64 :=
   ⟨1, .defn, .result ⟨9⟩, .anyRegister, true⟩
 example : ¬ Feasible one ⟨[range [wide], ⟨.taggedGpr64, [rootDef]⟩], []⟩ := by decide
-example : machine.freshSlot .taggedGpr64 [] = machine.freshSlot .gpr64 [] := rfl
+example : freshSlot target .taggedGpr64 [] = freshSlot target .gpr64 [] := rfl
 example : scratch.saved .taggedGpr64 = scratch.saved .gpr64 := rfl
 example : scratch.temporary .taggedGpr64 = scratch.temporary .gpr64 := rfl
 

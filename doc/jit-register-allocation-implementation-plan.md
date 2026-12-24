@@ -21,7 +21,9 @@ The [model](../proofs/jit/CloverJIT/Allocation/Problem.lean),
 - [x] Reuse the materializer's target, allocation types and storage identities.
   Define the additional allocator inputs for finite ABI register choices,
   decidable interference, fixed cells and fresh spill slots by size. Keep
-  logical slot IDs separate from physical frame offsets.
+  logical slot IDs separate from physical frame offsets. Use the shared
+  `Target.width` for both fresh slot creation and spill eligibility.
+  Frame padding cannot change the size class.
 - [x] Distinguish `TaggedGPR64` from `GPR64` in the Lean target and
   differential format. Check that the two types cannot merge or connect,
   but share register eligibility, scratch registers and eight-byte storage.
@@ -206,9 +208,11 @@ check the resulting occurrence order and ownership.
   relate the one-pass split scan to the unique source in the final partition.
   Packaging each list as a `ParallelTransfer` awaits destination uniqueness.
 - [x] State the [frame layout contract](../proofs/jit/CloverJIT/Allocation/FrameLayout.lean)
-  for locations used by assigned slices, including empty bridges. Prove
-  that projection preserves and reflects interference and leaves every
-  pairwise conflict check unchanged.
+  for locations used by assigned slices, including empty bridges. Require
+  one aligned offset per used slot ID. Derive `sameSlot` from legal access
+  widths and the target law that equal offsets and widths identify the
+  same storage. Prove that projection preserves and reflects interference
+  for legal assignments and leaves every pairwise conflict check unchanged.
 - [x] Prove [storage compatibility](../proofs/jit/CloverJIT/Allocation/StorageCompatibility.lean)
   for all projected assigned locations. Show that every published split and
   edge transfer uses only that storage, so compatibility holds across complete

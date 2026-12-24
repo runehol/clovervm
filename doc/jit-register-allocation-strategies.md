@@ -1030,9 +1030,10 @@ expresses recovery restrictions on the relevant occurrences.
 ### Placing a spilled slice
 
 **`Place` assigns a spill slot ID directly.** The model provides an
-unbounded supply of slots per size class. The bundle's allocation type
-determines which class to use. Each class has a fixed slot size and an
-alignment sufficient for all its eligible types.
+unbounded supply of slots per size class. The [target](../proofs/jit/CloverJIT/Transfer.lean)
+gives each allocation type a byte width. Both fresh slot creation and
+placement use that width as the slot size. Frame padding leaves the size
+class unchanged.
 
 | Slot size | Eligible allocation types |
 |---|---|
@@ -1832,9 +1833,13 @@ This makes the set a valid input to the parallel transfer semantics.
 
 Map each used slot ID to one aligned byte extent of its size class.
 Distinct IDs receive disjoint extents outside the fixed frame regions.
-All slices assigned the same ID use the same offset. **Every spill and
-reload accesses the whole cell.** Frame layout may reserve additional
-space for alignment or offset encoding.
+All slices assigned the same ID use the same offset. Legal placement
+ensures that their access widths equal the slot size. The target identifies
+stack accesses with equal offsets and widths as the same storage, so
+[`sameSlot`](../proofs/jit/CloverJIT/Allocation/FrameLayout.lean) follows
+even across register classes. **Every spill and reload accesses the whole
+cell.** Frame layout may reserve additional space for alignment or offset
+encoding.
 
 **Frame layout preserves and reflects interference.** For every pair of
 storage identities used by the assignment, show

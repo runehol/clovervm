@@ -112,9 +112,9 @@ private theorem index_lt_next {slot : SpillSlotId} {used : List SpillSlotId}
     · exact Nat.le_max_left ..
     · exact Nat.le_trans (ih hm) (Nat.le_max_right ..)
 
-theorem AllocationTarget.freshSlot_not_mem (a : AllocationTarget T)
+theorem freshSlot_not_mem (T : Target)
     (t : T.AllocationType) (used : List SpillSlotId) :
-    a.freshSlot t used ∉ used := fun h =>
+    freshSlot T t used ∉ used := fun h =>
   Nat.lt_irrefl (nextSlotIndex used) (index_lt_next h)
 
 end CloverJIT.Allocation

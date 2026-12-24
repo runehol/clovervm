@@ -14,19 +14,6 @@ def Assignment.ProjectedStorage (s : Assignment bs) (frame : FrameLayout T)
     (p : T.ProgramStorage) : Prop :=
   ∃ t, ∃ loc : Location T t, s.UsesLocation loc ∧ (loc.project frame).storage = p
 
-private theorem physical_valid (legal : s.LocationsLegal a) {loc : ProgramLocation T t}
-    (used : s.UsesLocation (.physical loc)) : a.validFixed loc := by
-  obtain ⟨coverage, mem⟩ := used
-  obtain ⟨i, _, row⟩ := List.mem_flatMap.mp mem
-  obtain ⟨⟨x, out⟩, pair, eq⟩ := List.mem_filterMap.mp row
-  have hx : x ∈ s.slices i :=
-    (SliceEntry.fst_entries (s.slices i)) ▸ List.mem_map_of_mem (f := Prod.fst) pair
-  obtain ⟨l, assigned, eq⟩ := Option.map_eq_some_iff.mp eq
-  cases eq
-  have accepts := legal i x hx (.physical loc) (by simp [assigned])
-  simp only [Slice.accepts, Bool.and_eq_true] at accepts
-  exact accepts.1.1
-
 /-- Equal storage is required even when the accesses occur in different
     phases, possibly at different allocation types. -/
 theorem FrameLayoutLaws.storage_eq (laws : FrameLayoutLaws a s frame)
@@ -35,7 +22,7 @@ theorem FrameLayoutLaws.storage_eq (laws : FrameLayoutLaws a s frame)
     (alias : a.interferes (.program (x.project frame).storage)
       (.program (y.project frame).storage)) :
     (x.project frame).storage = (y.project frame).storage := by
-  have before := (laws.project_iff target hx hy).mp alias
+  have before := laws.reflects target hx hy alias
   cases x with
   | spill i =>
     cases y with
@@ -43,7 +30,7 @@ theorem FrameLayoutLaws.storage_eq (laws : FrameLayoutLaws a s frame)
     | spill j =>
       have eq : i = j := eq_of_beq before
       subst j
-      exact laws.sameSlot i hx hy
+      exact laws.sameSlot target legal i hx hy
   | physical x =>
     cases y with
     | spill => contradiction
@@ -52,13 +39,13 @@ theorem FrameLayoutLaws.storage_eq (laws : FrameLayoutLaws a s frame)
       | reg r =>
         cases y with
         | reg q =>
-          exact (target.registerAlias r q (physical_valid legal hx) (physical_valid legal hy)
+          exact (target.registerAlias r q (legal.used_valid hx) (legal.used_valid hy)
             alias).2
         | stack c => exact (target.registerStack r c alias).elim
       | stack c =>
         cases y with
         | reg r => exact (target.registerStack r c (target.symm _ _ alias)).elim
-        | stack => exact target.fixedAlias (physical_valid legal hx) (physical_valid legal hy) alias
+        | stack => exact target.fixedAlias (legal.used_valid hx) (legal.used_valid hy) alias
 
 theorem Assignment.compatibleStorage (target : TargetLaws a scratch)
     (laws : FrameLayoutLaws a s frame) (legal : s.LocationsLegal a) :

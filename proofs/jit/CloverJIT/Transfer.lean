@@ -6,6 +6,8 @@ namespace CloverJIT
     Storage identity forgets the access type and any addressing metadata. -/
 structure Target where
   AllocationType : Type
+  /-- Byte width of one whole stack access, excluding frame padding. -/
+  width : AllocationType → Nat
   ProgramStorage : Type
   ScratchStorage : Type
   allocationTypeEq : DecidableEq AllocationType

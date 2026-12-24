@@ -29,7 +29,11 @@ structure TargetLaws (a : AllocationTarget T) (scratch : Scratch T) : Prop where
     T.stackStorage x = T.stackStorage y
   registerStack : ∀ {t u} (r : T.ProgramRegisterAccess t) (s : T.StackAccess u),
     ¬ a.interferes (.program (T.registerStorage r)) (.program (T.stackStorage s))
-  slotSizePos : ∀ t, 0 < a.slotSize t
+  widthPos : ∀ t, 0 < T.width t
+  /-- Equal byte extents identify the same cell regardless of access type. -/
+  stackStorage_eq : ∀ {t u} (x : T.StackAccess t) (y : T.StackAccess u),
+    T.width t = T.width u → a.stackOffset x = a.stackOffset y →
+    T.stackStorage x = T.stackStorage y
   scratchSafe : ScratchSafe a.interferes scratch
 
 /-- A fixed access reserves its storage over the entire minimum interval. -/
