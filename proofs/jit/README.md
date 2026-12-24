@@ -38,7 +38,8 @@ The decoder checks `Config.Valid` and `WellFormed`. A well-formed problem
 with conflicting fixed locations or insufficient registers still decodes.
 Use `Problem.feasible` to check it separately.
 
-The five top-level fields are required. Unknown fields are rejected.
+The five problem fields below are required. Fixtures can also supply an
+optional [actions array](#explicit-allocation-actions). Unknown fields are rejected.
 
 - `version` is 1.
 - `target` gives the `gpr` and `simd` pools and a `fixed_cells` array.
@@ -107,6 +108,40 @@ zero. Initially each bundle has one unassigned slice.
 Bundle 0 illustrates why a feasible problem can contain an incompatible
 slice. Its first occurrence requires `xstack0` and occurrence 3 requires
 `x0`. The slice can split to satisfy both.
+
+### Explicit allocation actions
+
+Run `lake exe allocator_lean fixtures/allocation-actions.json` to inspect
+[an eviction and retry](fixtures/allocation-actions.json). The temporary
+takes `x0` from two lower-ranked slices. An attempt to reclaim `x0` fails,
+then both displaced slices take `x1` at disjoint positions.
+
+Each entry of `actions` names one operation. For example, these actions
+split the first bundle of [the packing example](fixtures/allocation.json)
+before an independent definition and place both children.
+
+```json
+[
+  {"split": {"bundle": 0, "slice": 0, "index": 2, "transfer": null}},
+  {"place": {"bundle": 0, "slice": 0, "location": "xstack0"}},
+  {"place": {"bundle": 0, "slice": 1, "location": "x0"}}
+]
+```
+
+- `bundle` selects a packed bundle. `slice` selects its current slice at
+  the time of the action. A split replaces that slice with two children.
+- A split's `index` is an absolute occurrence index in the immutable
+  bundle. Supply a numerical transfer position within a value or `null`
+  before an independent definition.
+- A placement uses the same physical or logical location spelling as the
+  output. Lean checks suitability, interference and eviction priority.
+
+The top-level `assignment` remains the initial state. When `actions` is
+present, `steps` contains one `{accepted, assignment}` object per attempt
+in order. Rejection leaves the assignment unchanged and execution continues.
+A missing slice, illegal cut or prohibited placement is a rejected attempt.
+An unknown bundle, invalid location spelling or wrong allocation type
+prevents decoding. The CLI fails without emitting any partial result.
 
 ## Materializer differential runner
 

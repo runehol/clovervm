@@ -1,4 +1,5 @@
 import CloverJIT.Allocation.Frequency
+import CloverJIT.Allocation.Strategy
 import CloverJIT.AllocationDifferential.Target
 import CloverJIT.DifferentialFormat
 
@@ -143,5 +144,35 @@ def decodeProblem (j : Json) : Decode Problem := do
     unless (cfg.registers .gpr).Valid do throw "invalid register pool or scratch pair for GPR"
     unless (cfg.registers .simd).Valid do throw "invalid register pool or scratch pair for SIMD"
     throw "partially overlapping fixed cells"
+
+private def placement (cfg : Config) (t : AllocationType) (j : Json) :
+    Decode (Location target t) := do
+  if let .str name := j then
+    return .physical (← location (fun n => cfg.fixedCells[n]?.map StackCell.byteOffset) t name)
+  fields j ["spill", "size"]
+  return .spill ⟨← natField j "size", ← natField j "spill"⟩
+
+/-- Bundle IDs determine the access type. The current slice index and all
+    placement and cut constraints are checked only when the action runs. -/
+def decodeAction (cfg : Config) (bs : Array (Bundle target)) (j : Json) :
+    Decode (StepRecord bs) := do
+  let place := (← j.getObj?).contains "place"
+  let key := if place then "place" else "split"
+  fields j [key]
+  let body ← j.getObjVal? key
+  let i ← natField body "bundle"
+  let n ← natField body "slice"
+  if h : i < bs.size then
+    let sl : SliceId bs.size := ⟨⟨i, h⟩, n⟩
+    if place then
+      fields body ["bundle", "slice", "location"]
+      let loc ← placement cfg bs[sl.bundle].allocationType (← body.getObjVal? "location")
+      return ⟨sl, .place loc⟩
+    else
+      fields body ["bundle", "slice", "index", "transfer"]
+      let point ← body.getObjVal? "transfer"
+      let transfer ← if point == .null then pure none else some <$> point.getNat?
+      return ⟨sl, .split ⟨← natField body "index", transfer⟩⟩
+  else throw s!"unknown bundle {i}"
 
 end CloverJIT.AllocationDifferential

@@ -60,9 +60,30 @@ def inspectAssignment (p : Problem) {bs : Array (Bundle target)} (s : Assignment
     (Slice.withOutgoing (s.slices i)).map fun (x, out) =>
       inspectSlice p bs[i].occurrences x out)
 
-def run (p : Problem) : Json :=
+/-- A rejected attempt observes the unchanged assignment. Later actions
+    resolve their indices against the last successful step. -/
+def runActions (p : Problem) {bs : Array (Bundle target)} (initial : Assignment bs)
+    (actions : Array Json) : Except String Json := do
+  let mut s := initial
+  let mut steps := #[]
+  for j in actions do
+    let r ← (decodeAction p.config bs j).mapError fun e => s!"actions[{steps.size}]: {e}"
+    let step := s.tryStep (machine p.config) p.weight r.selected r.action
+    if let some accepted := step then
+      s := accepted.successor
+    steps := steps.push (Json.mkObj [("accepted", toJson step.isSome),
+      ("assignment", inspectAssignment p s)])
+  return .arr steps
+
+def run (j : Json) : Except String Json := do
+  let obj ← j.getObj?
+  let p ← decodeProblem (.obj (obj.erase "actions"))
   let bs := pack p.scan p.requests
-  Json.mkObj [("feasible", toJson p.feasible), ("bundles", toJson (bs.map bundle)),
-    ("assignment", inspectAssignment p (Assignment.initial bs))]
+  let initial := Assignment.initial bs
+  let result := Json.mkObj [("feasible", toJson p.feasible), ("bundles", toJson (bs.map bundle)),
+    ("assignment", inspectAssignment p initial)]
+  match obj.get? "actions" with
+  | none => return result
+  | some actions => return result.setObjVal! "steps" (← runActions p initial (← actions.getArr?))
 
 end CloverJIT.AllocationDifferential

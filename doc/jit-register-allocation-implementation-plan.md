@@ -407,8 +407,11 @@ check the resulting occurrence order and ownership.
   summary, first incompatible index, splittability, eviction priority and location.
   Prove that the direct summary accepts exactly the locations satisfying all
   selected requirements. Check the CLI against the expected JSON fixture.
-- [ ] Extend the Lean runner to apply fixture actions and report updated
-  assignments and transfer effects. Follow the existing
+- [x] **7b.2** Apply [explicit fixture actions](../proofs/jit/README.md#explicit-allocation-actions)
+  to the current assignment. Report acceptance and the assignment after
+  each attempt. Continue from the unchanged state after a rejection.
+- [ ] Extend the Lean runner to run the reference strategy and report
+  published transfer effects. Follow the existing
   [materializer runner](../proofs/jit/README.md#materializer-differential-runner)
   pattern. Keep serialization outside the proof.
 - [ ] Add a C++ runner alongside each mechanism below. Compare both runners
