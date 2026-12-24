@@ -100,24 +100,7 @@ private def withRanges (ranges : Json) : IO Json := do
   let j ← IO.ofExcept (Lean.Json.parse input)
   return (j.setObjVal! "live_ranges" ranges).setObjVal! "connections" (.arr #[])
 
-private def checkSlices : IO Unit := do
-  let j ← withRanges (← IO.ofExcept (Lean.Json.parse r#"[{"type":"gpr64","occurrences":[
-    {"position":1,"kind":"def","anchor":["result",0],
-     "requirement":"any_location","benefits_from_register":false},
-    {"position":4,"kind":"use","anchor":["operand",1,0],
-     "requirement":"x0","benefits_from_register":true},
-    {"position":4,"kind":"use","anchor":["operand",1,1],
-     "requirement":"any_register","benefits_from_register":true}]}]"#))
-  let actions ← IO.ofExcept (Lean.Json.parse r#"[
-    {"split":{"bundle":["result", 0],"slice":0,"index":1,"transfer":3}},
-    {"split":{"bundle":["result", 0],"slice":0,"index":1,"transfer":4}},
-    {"split":{"bundle":["result", 0],"slice":1,"index":2,"transfer":4}},
-    {"place":{"bundle":["result", 0],"slice":0,"location":{"spill":3,"size":4}}},
-    {"place":{"bundle":["result", 0],"slice":0,"location":{"spill":3,"size":8}}},
-    {"place":{"bundle":["result", 0],"slice":1,"location":"x0"}},
-    {"place":{"bundle":["result", 0],"slice":2,"location":"x1"}}
-  ]"#)
-  let result ← IO.ofExcept (run (j.setObjVal! "actions" actions))
+private def checkSlices (result : Json) : IO Unit := do
   let states ← checkSteps (← IO.ofExcept (result.getObjVal? "assignment"))
     (← IO.ofExcept (result.getObjVal? "steps")) [false, true, true, false, true, true, true]
   let pub ← IO.ofExcept (result.getObjVal? "publication")
@@ -180,7 +163,7 @@ private def checkBundleOrder : IO Unit := do
   if (run (j.setObjVal! "actions" actions)).isOk then
     throw (IO.userError "accepted a non-leading anchor")
 
-private def checkReference : IO Unit := do
+private def checkReference (blockedInput blocked : Json) : IO Unit := do
   let j ← IO.ofExcept (Lean.Json.parse actionInput)
   -- The first four actions leave the two halves of a split in x0.
   -- Placing the temporary in x1 keeps the split an identity.
@@ -203,14 +186,12 @@ private def checkReference : IO Unit := do
   expectField arg "location" .null
   expectField dst "location" .null
   expectField temp "location" (.str "x0")
-  let noRegs ← withoutRegisters j
-  let blocked ← IO.ofExcept (run noRegs .reference)
   expectField blocked "feasible" (.bool false)
   expectField blocked "outcome" (.str "blocked")
   for key in ["publication", "publication_error"] do
     if (blocked.getObjVal? key).isOk then throw (IO.userError s!"blocked result has {key}")
   expectField blocked "blocked" (Json.mkObj [("bundle", Json.arr #[.str "result", toJson 0]), ("slice", toJson 1)])
-  let partialStates ← checkTrace noRegs blocked
+  let partialStates ← checkTrace blockedInput blocked
   let some (.arr #[.arr #[spilled, pending], _, _]) := partialStates.back?
     | throw (IO.userError "wrong blocked assignment")
   expectField spilled "location" (Json.mkObj [("spill", toJson 0), ("size", toJson 8)])
@@ -224,17 +205,12 @@ private def checkReference : IO Unit := do
   for key in ["occurrences", "splits", "edges"] do expectField pub key (.arr #[])
   expectField (← IO.ofExcept (run empty)) "publication" pub
 
-private def checkSpillPublication : IO Unit := do
+private def checkSpillPublication (result : Json) : IO Unit := do
   let rangeAt := fun (t : String) (i : Nat) =>
     let defn := Json.mkObj [("kind", .str "def"), ("position", toJson i),
       ("anchor", .arr #[.str "result", toJson i]), ("requirement", .str "any_location"),
       ("benefits_from_register", .bool false)]
     Json.mkObj [("type", .str t), ("occurrences", .arr #[defn])]
-  let j ← withRanges (.arr #[rangeAt "gpr64" 1, rangeAt "simd64" 2, rangeAt "tagged_gpr64" 4])
-  let actions := [1, 2, 4].map fun (i : Nat) =>
-    Json.mkObj [("place", Json.mkObj [("bundle", Json.arr #[.str "result", toJson i]), ("slice", toJson 0),
-      ("location", Json.mkObj [("spill", toJson 0), ("size", toJson 8)])])]
-  let result ← IO.ofExcept (run (j.setObjVal! "actions" (toJson actions)))
   let pub ← IO.ofExcept (result.getObjVal? "publication")
   expectField pub "occurrences" (← IO.ofExcept (Lean.Json.parse
     r#"[[["result",1],"xstack1"],[["result",2],"dstack1"],[["result",4],"tstack1"]]"#))
@@ -258,10 +234,7 @@ def main : IO Unit := IO.FS.withTempDir fun temp => do
   checkActions
   checkWeights
   checkBundleOrder
-  checkReference
   checkSummary p
-  checkSlices
-  checkSpillPublication
   let runner := (← IO.appPath).withFileName "allocator_lean"
   let file := temp / "allocation problem.json"
   let invoke := fun args => IO.Process.output { cmd := runner.toString, args := args }
@@ -278,25 +251,50 @@ def main : IO Unit := IO.FS.withTempDir fun temp => do
     reject #[file.toString]
   IO.FS.writeFile file input
   reject #[file.toString, file.toString]
-  let output ← invoke #[file.toString]
-  let .ok want := Lean.Json.parse expected | throw (IO.userError "invalid expected result")
-  unless output.exitCode == 0 && output.stderr.isEmpty && (Lean.Json.parse output.stdout).toOption == some want do
-    throw (IO.userError s!"CLI result mismatch: {output.stdout} {output.stderr}")
   reject #["--unknown", file.toString]
-  let refOutput ← invoke #["--reference", file.toString]
-  let wantRef ← IO.ofExcept (Lean.Json.parse reference)
-  unless refOutput.exitCode == 0 && refOutput.stderr.isEmpty &&
-      (Lean.Json.parse refOutput.stdout).toOption == some wantRef do
-    throw (IO.userError s!"reference result mismatch: {refOutput.stdout} {refOutput.stderr}")
-  let _ ← checkTrace (← IO.ofExcept (Lean.Json.parse input)) wantRef
+  let check := fun (name text golden : String) (args : Array String) => do
+    IO.FS.writeFile file text
+    let want ← IO.ofExcept (Lean.Json.parse golden)
+    let output ← invoke (args.push file.toString)
+    unless output.exitCode == 0 && output.stderr.isEmpty do
+      throw (IO.userError s!"{name} failed: {output.stderr}")
+    let actual ← IO.ofExcept (Lean.Json.parse output.stdout)
+    unless actual == want do throw (IO.userError s!"{name} mismatch: {actual.compress}")
+    return actual
+  let _ ← check "packing" input expected #[]
+  let _ ← check "reversed packing" (include_str "fixtures/allocation-reversed.json")
+    (include_str "fixtures/allocation-reversed.expected.json") #[]
+  let ref ← check "reference" input reference #["--reference"]
+  let _ ← checkTrace (← IO.ofExcept (Lean.Json.parse input)) ref
+  let blockedInput := include_str "fixtures/allocation-blocked.json"
+  let blockedReport ← check "blocked" blockedInput
+    (include_str "fixtures/allocation-blocked.reference.expected.json") #["--reference"]
+  checkReference (← IO.ofExcept (Lean.Json.parse blockedInput)) blockedReport
+  checkSlices (← check "fanout" (include_str "fixtures/allocation-fanout.json")
+    (include_str "fixtures/allocation-fanout.expected.json") #[])
+  checkSpillPublication (← check "spill reuse" (include_str "fixtures/allocation-spill-reuse.json")
+    (include_str "fixtures/allocation-spill-reuse.expected.json") #[])
+  for (bad, golden) in [
+      (include_str "fixtures/allocation-duplicate-anchor.json",
+       include_str "fixtures/allocation-duplicate-anchor.expected.json"),
+      (include_str "fixtures/allocation-unknown-bundle.json",
+       include_str "fixtures/allocation-unknown-bundle.expected.json")] do
+    let want ← IO.ofExcept (Lean.Json.parse golden)
+    unless want == Json.mkObj [("decode_error", .bool true)] do
+      throw (IO.userError "expected a decode error fixture")
+    let j ← IO.ofExcept (Lean.Json.parse bad)
+    for mode in [Mode.inspect, .reference] do
+      if (run j mode).isOk then throw (IO.userError "accepted malformed fixture")
+    IO.FS.writeFile file bad
+    reject #[file.toString]
+    reject #["--reference", file.toString]
   IO.FS.writeFile file (input.replace r#""allocatable": [0, 1]"# r#""allocatable": []"#)
   let blocked ← invoke #[file.toString]
   let .ok result := Lean.Json.parse blocked.stdout | throw (IO.userError "infeasible input rejected")
   unless blocked.exitCode == 0 && blocked.stderr.isEmpty do throw (IO.userError blocked.stderr)
   expectField result "feasible" (.bool false)
   -- Malformed actions fail the whole CLI invocation, even after a valid step.
-  for bad in [actionInput.replace r#""bundle": ["temporary", 1, 0]"# r#""bundle": ["result", 99]"#,
-              actionInput.replace r#""bundle": ["result", 0]"# r#""bundle": 0"#,
+  for bad in [actionInput.replace r#""bundle": ["result", 0]"# r#""bundle": 0"#,
               actionInput.replace r#""x1""# r#""d1""#,
               actionInput.replace r#""slice": 1"# r#""slice": -1"#,
               actionInput.replace r#""transfer": 2"# r#""unexpected": 2"#,
@@ -304,10 +302,7 @@ def main : IO Unit := IO.FS.withTempDir fun temp => do
     IO.FS.writeFile file bad
     reject #[file.toString]
     reject #["--reference", file.toString]
-  IO.FS.writeFile file actionInput
-  let evict ← invoke #[file.toString]
-  unless evict.exitCode == 0 && evict.stderr.isEmpty do throw (IO.userError evict.stderr)
-  let report ← IO.ofExcept (Lean.Json.parse evict.stdout)
+  let report ← check "eviction" actionInput (include_str "fixtures/allocation-actions.expected.json") #[]
   let states ← checkSteps (← IO.ofExcept (report.getObjVal? "assignment"))
     (← IO.ofExcept (report.getObjVal? "steps")) [true, true, true, true, true, false, true, true]
   let some (.arr #[.arr #[early, arg], .arr #[dst], .arr #[temp]]) := (states[4]? : Option Json)

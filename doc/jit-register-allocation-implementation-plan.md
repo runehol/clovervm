@@ -398,10 +398,6 @@ check the resulting occurrence order and ownership.
   scan types. Run packing, assignment and transfer derivation without a
   CFG or a templated test adapter. Compare transfers by position or
   `BlockEdgeId` before graph attachment.
-- [ ] Define shared fixtures for target, scan, ordered connections, selected
-  slices, actions and expected observations. Identify slices independently
-  of pointers and container layout. Include malformed inputs and rejected
-  actions.
 - [x] **7b.1** [Inspect packing and the initial assignment](../proofs/jit/README.md#allocator-inspection-runner).
   Report ordered anchors, slice indices, transfer points, coverage, requirement
   summary, first incompatible index, splittability, eviction priority and location.
@@ -425,6 +421,10 @@ check the resulting occurrence order and ownership.
 - [x] **7c.1** Identify and order packed bundles by their first occurrence
   anchor in the [fixture format](../proofs/jit/README.md#explicit-allocation-actions).
   Prove the keys are unique and sorting preserves packing correctness.
+- [x] **7c.2** Store [shared allocator fixtures](../proofs/jit/README.md#shared-allocator-fixtures)
+  and expected observations as JSON. Check packing order, repeated splits,
+  eviction and retry, spill reuse, blocked allocation and decoding failures
+  through the Lean CLI.
 - [ ] Add a C++ runner alongside each mechanism below. Compare both runners
   after each fixture action, then compare published effects. Save
   minimized discrepancies as fixtures. Independent strategies may produce

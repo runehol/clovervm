@@ -64,7 +64,7 @@ def main : IO Unit := do
   checkFrequencies p
   let a := r#"["block_edge", ["edge_argument", 7, 0], ["result", 12]]"#
   let b := r#"["block_edge", ["edge_argument", 8, 0], ["result", 12]]"#
-  let swapped := ((input.replace a "@").replace b a).replace "@" b
+  let swapped := include_str "fixtures/allocation-reversed.json"
   checkPacking (← parse swapped) 11
   let noRegs ← parse (input.replace r#""allocatable": [0, 1]"# r#""allocatable": []"#)
   if noRegs.feasible then throw (IO.userError "empty GPR pool satisfied register demands")

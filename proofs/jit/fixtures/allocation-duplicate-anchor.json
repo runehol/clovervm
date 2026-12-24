@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "target": {
+    "gpr": {"allocatable": [0, 1], "saved": 16, "temporary": 17},
+    "simd": {"allocatable": [], "saved": 30, "temporary": 31},
+    "fixed_cells": []
+  },
+  "frequencies": [[0, 1]],
+  "live_ranges": [
+    {
+      "type": "gpr64",
+      "occurrences": [
+        {
+          "position": 1,
+          "kind": "def",
+          "anchor": ["result", 0],
+          "requirement": "any_location",
+          "benefits_from_register": false
+        },
+        {
+          "position": 2,
+          "kind": "use",
+          "anchor": ["operand", 1, 0],
+          "requirement": "any_register",
+          "benefits_from_register": true
+        }
+      ]
+    },
+    {
+      "type": "gpr64",
+      "occurrences": [{
+        "position": 3,
+        "kind": "def",
+        "anchor": ["result", 0],
+        "requirement": "any_register",
+        "benefits_from_register": true
+      }]
+    }
+  ],
+  "connections": []
+}

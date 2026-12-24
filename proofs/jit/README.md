@@ -178,6 +178,28 @@ with a transfer at position 4, then makes three placements.
 To inspect intermediate assignments, put the trace in the fixture's
 `actions` field and run the default inspection mode.
 
+### Shared allocator fixtures
+
+Run `lake exe allocator_runner_tests` after the build. Each input in
+[fixtures](fixtures/) has a matching `.expected.json` for inspection or
+`.reference.expected.json` for `--reference`. Compare parsed JSON, preserving
+array order. Inspection includes the full assignment after each action,
+including rejected attempts. Reference traces describe Lean's strategy.
+Other strategies can make different legal choices.
+
+| Input | What to check |
+| --- | --- |
+| [Packing](fixtures/allocation.json) and [reversed requests](fixtures/allocation-reversed.json) | The first competing edge wins the merge. |
+| [Fan-out](fixtures/allocation-fanout.json) | Both destinations read the same spill slot at position 4. |
+| [Eviction](fixtures/allocation-actions.json) | The rejected retry leaves the assignment unchanged. |
+| [Spill reuse](fixtures/allocation-spill-reuse.json) | Three allocation types reuse one eight-byte slot. |
+| [Blocked](fixtures/allocation-blocked.json) | Reference allocation preserves the successful prefix and reports the pending slice. |
+| [Duplicate anchor](fixtures/allocation-duplicate-anchor.json) and [unknown bundle](fixtures/allocation-unknown-bundle.json) | Decoding fails in both modes. |
+
+An expected file containing `{"decode_error": true}` tells the test harness
+to require a failed invocation with empty stdout. The CLI writes the
+diagnostic to stderr. Its wording is specific to each implementation.
+
 ### Automatic publication
 
 Both modes publish the final assignment when every slice has a location.
