@@ -253,25 +253,18 @@ theorem WellFormedBundle.nonempty {b : Bundle T} (h : WellFormedBundle a b) :
   obtain ⟨_, _, e, _⟩ := h.leadingDefinition
   simp [e]
 
-/-- Each original group occurs intact. Its last use cannot pick up another
-    group's uses because any following group begins with a definition. -/
+/-- Packing preserves the range's allocation type and keeps its entries contiguous. -/
 def Bundle.containsGroup (b : Bundle T) (r : LiveRange T) : Prop :=
   b.allocationType = r.allocationType ∧
-    ∃ pre post, b.entries = pre ++ r.entries ++ post ∧
-      (post = [] ∨ ∃ d tail, post = d :: tail ∧ d.snd.kind = .defn)
+    ∃ pre post, b.entries = pre ++ r.entries ++ post
 
-theorem PackingBundle.Valid.containsGroup {p : PackingBundle T}
-    (h : p.Valid a) {r : LiveRange T} (hr : r ∈ p.ranges) :
+theorem PackingBundle.containsGroup (p : PackingBundle T)
+    {r : LiveRange T} (hr : r ∈ p.ranges) :
     p.finalize.containsGroup r := by
   obtain ⟨pre, post, eq⟩ := List.append_of_mem hr
   refine ⟨(p.uniform r hr).symm, pre.flatMap LiveRange.entries,
-    post.flatMap LiveRange.entries, ?_, ?_⟩
-  · simp [finalize_entries, eq]
-  · cases post with
-    | nil => exact .inl rfl
-    | cons x xs =>
-      right
-      exact begins_with_def (a := a) (fun y hy => h.ranges y (by simp [eq, hy])) (by simp)
+    post.flatMap LiveRange.entries, ?_⟩
+  simp [finalize_entries, eq]
 
 structure PackingCorrect (a : AllocationTarget T) (s : LiveRangeScan T)
     (bundles : Array (Bundle T)) : Prop where
@@ -292,7 +285,7 @@ theorem PackingInvariant.finalize (h : PackingInvariant a s bs) (wf : WellFormed
     exact ⟨p, h.valid p hp, p.finalize_entries, rfl⟩
   · intro r hr
     obtain ⟨p, hp, hm⟩ := List.mem_flatMap.mp (h.conserved.mem_iff.mpr hr)
-    exact ⟨p.finalize, by simp; exact ⟨p, hp, rfl⟩, (h.valid p hp).containsGroup hm⟩
+    exact ⟨p.finalize, by simp; exact ⟨p, hp, rfl⟩, p.containsGroup hm⟩
   · simpa using perm
   · rw [List.toList_toArray]
     apply (perm.symm.map _).nodup

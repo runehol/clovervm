@@ -115,7 +115,7 @@ theorem Bundle.containsGroup.use_supplier {range : LiveRange T}
         v.anchor = u.anchor ∧ v.position = u.position ∧ v.kind = .use ∧
         supplyingDefinition b.occurrences k = some (d.anchor, d.position) := by
   obtain ⟨t, os⟩ := range
-  obtain ⟨same, pre, post, eq, _⟩ := group
+  obtain ⟨same, pre, post, eq⟩ := group
   change b.allocationType = t at same
   subst t
   cases os with

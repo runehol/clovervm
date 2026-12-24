@@ -500,9 +500,9 @@ import CloverJIT.AssemblyProofs
 #guard_msgs in
 #print axioms CloverJIT.Allocation.WellFormedBundle.nonempty
 
-/-- info: 'CloverJIT.Allocation.PackingBundle.Valid.containsGroup' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CloverJIT.Allocation.PackingBundle.containsGroup' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms CloverJIT.Allocation.PackingBundle.Valid.containsGroup
+#print axioms CloverJIT.Allocation.PackingBundle.containsGroup
 
 /-- info: 'CloverJIT.Allocation.PackingInvariant.finalize' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
