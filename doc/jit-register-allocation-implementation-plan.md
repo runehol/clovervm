@@ -510,7 +510,7 @@ Hold packing and the eviction weight function fixed throughout the search.
 
 ### 8b. Bundle packing
 
-- [ ] **8b.1** [Promote live ranges](jit-register-allocation-strategies.md#promoting-live-ranges).
+- [x] **8b.1** [Promote live ranges](../src/jit/allocation/packing.cpp).
   Assign dense range IDs in scan order and cache each physical interval
   once in a separate table indexed by `LiveRangeId`. Start each temporary
   bundle with one ID in an `absl::InlinedVector<LiveRangeId, 1>`. Test an
