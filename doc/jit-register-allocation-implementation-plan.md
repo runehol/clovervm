@@ -463,15 +463,18 @@ Hold packing and the eviction weight function fixed throughout the search.
   the path. Keep the first lowest-scoring result and its replayable trace.
   Count distinct states, completions, duplicates and dead ends. Report a
   limit only when a new state would exceed the budget.
-- [x] **7d.4a** [Score materialized copies](../proofs/jit/CloverJIT/AllocationDifferential/CopyCost.lean).
+- [x] **7d.4a** [Score materialized copies](../proofs/jit/CloverJIT/AllocationDifferential/Cost.lean).
   Publish each completion and lower each split and edge phase independently.
   Count moves, loads and stores at the split frequency or the lower of the
   edge endpoint frequencies. Default weights are 1, 4 and 4 respectively.
   The search scorer covers eight-byte bundles so all possible spills fit
   the fixture layout. Without graph attachment, the estimate misses any
   cancellation between block exit and edge phases.
-- [ ] **7d.4b** Include emitter fixups for `SameAsInput` and the cost of
-  stack-resident occurrences marked `benefitsFromRegister`.
+- [x] **7d.4b** Use the same publication to count one emitter fixup per
+  `SameAsInput` connection whose endpoints occupy different storage, and
+  one penalty per stack-resident occurrence marked `benefitsFromRegister`.
+  Multiply each by its execution frequency without dividing by coverage.
+  Both weights default to 1 and can be tuned independently.
 - [ ] **7d.4c** Expose search in the JSON runner. Report statistics, cost
   breakdown and the best [trace](../proofs/jit/CloverJIT/Allocation/Strategy.lean)
   so we can inspect which choices avoided expensive transfers.

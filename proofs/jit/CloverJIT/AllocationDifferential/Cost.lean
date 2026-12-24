@@ -8,23 +8,28 @@ namespace CloverJIT.AllocationDifferential
 
 open Allocation MaterializerDifferential
 
-structure CopyWeights where
+structure CostWeights where
   move : Nat := 1
   load : Nat := 4
   store : Nat := 4
+  fixup : Nat := 1
+  stackOccurrence : Nat := 1
 
 /-- Estimated dynamic counts, before applying the per-operation weights. -/
-structure CopyCounts where
+structure CostCounts where
   moves : Nat := 0
   loads : Nat := 0
   stores : Nat := 0
+  fixups : Nat := 0
+  stackOccurrences : Nat := 0
   deriving DecidableEq
 
-def CopyCounts.cost (c : CopyCounts) (weights : CopyWeights := {}) : Nat :=
-  c.moves * weights.move + c.loads * weights.load + c.stores * weights.store
+def CostCounts.cost (c : CostCounts) (weights : CostWeights := {}) : Nat :=
+  c.moves * weights.move + c.loads * weights.load + c.stores * weights.store +
+    c.fixups * weights.fixup + c.stackOccurrences * weights.stackOccurrence
 
-def CopyCounts.addSequence (counts : CopyCounts) (frequency : Nat) (seq : Sequence target) :
-    CopyCounts :=
+def CostCounts.addSequence (counts : CostCounts) (frequency : Nat) (seq : Sequence target) :
+    CostCounts :=
   (lowerSequence seq).foldl (fun c copy => match copy with
     | .mov .. => { c with moves := c.moves + frequency }
     | .loadStack .. => { c with loads := c.loads + frequency }
@@ -37,21 +42,47 @@ private def edgeFrequencies (p : Problem) : List (BlockEdgeId × Nat) :=
     (b.edge, min (p.frequencies.lookup b.exitPosition)
       (p.frequencies.lookup b.entryPosition))).eraseDups
 
+/-- Precompute the scan-dependent part once. The emitter compares locations
+    after the incoming transfers, even if packing originally merged the pair. -/
+private def reusedInputs (p : Problem) : List (OccurrenceAnchor × OccurrenceAnchor × Nat) :=
+  p.scan.connections.filterMap fun
+    | .blockEdge .. => none
+    | .sameAsInput input result => do
+      let (pos, _) ← p.scan.endpoint input
+      return (input, result, p.frequencies.lookup pos)
+
+/-- Count each marked occurrence at its own frequency. Coverage length
+    matters to eviction priority only. -/
+private def markedOccurrences (p : Problem) : List (OccurrenceAnchor × Nat) :=
+  p.scan.liveRanges.flatMap fun r =>
+    r.occurrences.filterMap fun o =>
+      if o.benefitsFromRegister then some (o.anchor, p.frequencies.lookup o.position) else none
+
 variable {bs : Array (Bundle target)}
 
 /-- Score split and edge phases independently. The scan lacks the graph
     attachment information for composing a block exit with each arm. -/
-def copyCounts (p : Problem) (packed : PackingCorrect (machine p.config) p.scan bs) :=
+def costCounts (p : Problem) (packed : PackingCorrect (machine p.config) p.scan bs) :=
   let edges := edgeFrequencies p
+  let reused := reusedInputs p
+  let marked := markedOccurrences p
   fun (s : Assignment bs) (valid : s.Valid (machine p.config)) (done : s.Complete)
       (supported : EightByteSpills s) =>
     let pub := s.publish (frameLayout p.config) p.wellFormed packed valid.1 done
     let unique := Assignment.publish_unique (targetLaws p.valid)
       (frameLayoutLaws valid.2.1 supported) p.wellFormed packed valid.1 valid.2.2 done
-    let splits := pub.splits.foldl (fun (counts : CopyCounts) row =>
+    let splits := pub.splits.foldl (fun (counts : CostCounts) row =>
       counts.addSequence (p.frequencies.lookup row.1) (pub.splitSequence unique row.1)) {}
-    edges.foldl (fun counts row =>
+    let copies := edges.foldl (fun counts row =>
       counts.addSequence row.2 (pub.edgeSequence unique row.1)) splits
+    let storage := fun anchor => (pub.occurrences.lookup anchor).map (·.snd.storage)
+    let fixups := reused.foldl (fun n (input, result, freq) =>
+      if storage input == storage result then n else n + freq) 0
+    let stackOccurrences := marked.foldl (fun n (anchor, freq) =>
+      match storage anchor with
+      | some (.stack ..) => n + freq
+      | _ => n) 0
+    { copies with fixups, stackOccurrences }
 
 /-- The eight-byte fixture layout must support every completion considered
     by the search, including spill-only bridges. -/
@@ -71,10 +102,10 @@ theorem eightByteSpills_of_width (width : ∀ b ∈ bs, target.width b.allocatio
       subst slot
       exact (legal.used_valid (s.usesLocation hx eq)).trans (width _ (Array.getElem_mem i.isLt))
 
-def copyScore (p : Problem) (packed : PackingCorrect (machine p.config) p.scan bs)
+def allocationScore (p : Problem) (packed : PackingCorrect (machine p.config) p.scan bs)
     (width : ∀ b ∈ bs, target.width b.allocationType = 8)
-    (weights : CopyWeights := {}) : Score (machine p.config) bs :=
-  let count := copyCounts p packed
+    (weights : CostWeights := {}) : Score (machine p.config) bs :=
+  let count := costCounts p packed
   fun s valid done =>
     (count s valid done (eightByteSpills_of_width width valid.2.1)).cost weights
 

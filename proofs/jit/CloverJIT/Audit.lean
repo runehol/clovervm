@@ -1,6 +1,6 @@
 import CloverJIT.AllocationDifferential.AssignmentKey
 import CloverJIT.AllocationDifferential.Search
-import CloverJIT.AllocationDifferential.CopyCost
+import CloverJIT.AllocationDifferential.Cost
 import CloverJIT.AllocationDifferential.BundleOrder
 import CloverJIT.AllocationDifferential.FrameLayout
 import CloverJIT.AllocationDifferential.Requirements
@@ -1408,6 +1408,6 @@ import CloverJIT.AssemblyProofs
 #guard_msgs in
 #print axioms CloverJIT.AllocationDifferential.eightByteSpills_of_width
 
-/-- info: 'CloverJIT.AllocationDifferential.copyScore' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'CloverJIT.AllocationDifferential.allocationScore' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CloverJIT.AllocationDifferential.copyScore
+#print axioms CloverJIT.AllocationDifferential.allocationScore

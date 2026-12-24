@@ -115,8 +115,8 @@ import CloverJIT.Allocation.ReferenceStrategyExamples
 import CloverJIT.AllocationDifferential.AssignmentKey
 import CloverJIT.AllocationDifferential.AssignmentKeyExamples
 import CloverJIT.AllocationDifferential.Search
-import CloverJIT.AllocationDifferential.CopyCost
-import CloverJIT.AllocationDifferential.CopyCostExamples
+import CloverJIT.AllocationDifferential.Cost
+import CloverJIT.AllocationDifferential.CostExamples
 import CloverJIT.AllocationDifferential.SearchExamples
 import CloverJIT.AllocationDifferential.BundleOrder
 import CloverJIT.AllocationDifferential.Target
