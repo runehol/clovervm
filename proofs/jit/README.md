@@ -93,6 +93,13 @@ gives the allocation type and ordered anchors. The corresponding
 `assignment[i][j]` describes slice `j` of bundle `i`. Both indices start at
 zero. Initially each bundle has one unassigned slice.
 
+The first occurrence anchor identifies the bundle throughout allocation.
+Packing preserves globally unique anchors and every bundle starts with a
+definition, so ties are impossible. Both runners should order bundles by
+this anchor, first by kind (`operand`, `result`, `temporary`, `clobber`,
+`edge_argument`), then by numeric ID and finally by numeric index where
+present. This leaves occurrence order within each bundle unchanged.
+
 - `begin` and `end` delimit a half-open range of occurrence indices.
   `incoming` and `outgoing` are optional transfer positions. Each pair in
   `coverage` is a half-open interval of physical positions.
@@ -122,13 +129,13 @@ before an independent definition and place both children.
 
 ```json
 [
-  {"split": {"bundle": 0, "slice": 0, "index": 2, "transfer": null}},
-  {"place": {"bundle": 0, "slice": 0, "location": "xstack0"}},
-  {"place": {"bundle": 0, "slice": 1, "location": "x0"}}
+  {"split": {"bundle": ["result", 10], "slice": 0, "index": 2, "transfer": null}},
+  {"place": {"bundle": ["result", 10], "slice": 0, "location": "xstack0"}},
+  {"place": {"bundle": ["result", 10], "slice": 1, "location": "x0"}}
 ]
 ```
 
-- `bundle` selects a packed bundle. `slice` selects its current slice at
+- `bundle` is the first anchor of a packed bundle. `slice` selects its current slice at
   the time of the action. A split replaces that slice with two children.
 - A split's `index` is an absolute occurrence index in the immutable
   bundle. Supply a numerical transfer position within a value or `null`
@@ -160,7 +167,7 @@ can evict lower-priority occupants.
 
 The [example result](fixtures/allocation.reference.expected.json) contains
 the packed bundles, feasibility, final `assignment` and a `trace` of successful
-actions in fixture format. The example splits bundle 0 at occurrence index 1
+actions in fixture format. The example splits bundle `["result", 10]` at index 1
 with a transfer at position 4, then makes three placements.
 
 - `outcome: "complete"` means every slice has a location.

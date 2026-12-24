@@ -24,13 +24,13 @@
   ],
   "connections": [],
   "actions": [
-    {"split": {"bundle": 0, "slice": 0, "index": 1, "transfer": 2}},
-    {"place": {"bundle": 0, "slice": 0, "location": "x0"}},
-    {"place": {"bundle": 0, "slice": 1, "location": "x0"}},
-    {"place": {"bundle": 1, "slice": 0, "location": "x0"}},
-    {"place": {"bundle": 2, "slice": 0, "location": "x0"}},
-    {"place": {"bundle": 0, "slice": 1, "location": "x0"}},
-    {"place": {"bundle": 0, "slice": 1, "location": "x1"}},
-    {"place": {"bundle": 1, "slice": 0, "location": "x1"}}
+    {"split": {"bundle": ["result", 0], "slice": 0, "index": 1, "transfer": 2}},
+    {"place": {"bundle": ["result", 0], "slice": 0, "location": "x0"}},
+    {"place": {"bundle": ["result", 0], "slice": 1, "location": "x0"}},
+    {"place": {"bundle": ["result", 1], "slice": 0, "location": "x0"}},
+    {"place": {"bundle": ["temporary", 1, 0], "slice": 0, "location": "x0"}},
+    {"place": {"bundle": ["result", 0], "slice": 1, "location": "x0"}},
+    {"place": {"bundle": ["result", 0], "slice": 1, "location": "x1"}},
+    {"place": {"bundle": ["result", 1], "slice": 0, "location": "x1"}}
   ]
 }

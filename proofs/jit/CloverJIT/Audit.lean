@@ -1,3 +1,4 @@
+import CloverJIT.AllocationDifferential.BundleOrder
 import CloverJIT.AllocationDifferential.FrameLayout
 import CloverJIT.AllocationDifferential.Requirements
 import CloverJIT.AllocationDifferential.Target
@@ -1340,3 +1341,11 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.AllocationDifferential.frameLayoutLaws' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.AllocationDifferential.frameLayoutLaws
+
+/-- info: 'CloverJIT.AllocationDifferential.firstAnchors_unique' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.AllocationDifferential.firstAnchors_unique
+
+/-- info: 'CloverJIT.AllocationDifferential.canonical_correct' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.AllocationDifferential.canonical_correct

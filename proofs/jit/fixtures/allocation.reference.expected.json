@@ -9,10 +9,10 @@
   ],
   "outcome": "complete",
   "trace": [
-    {"split": {"bundle": 0, "slice": 0, "index": 1, "transfer": 4}},
-    {"place": {"bundle": 0, "slice": 0, "location": "xstack0"}},
-    {"place": {"bundle": 0, "slice": 1, "location": "x0"}},
-    {"place": {"bundle": 1, "slice": 0, "location": "x1"}}
+    {"split": {"bundle": ["result", 10], "slice": 0, "index": 1, "transfer": 4}},
+    {"place": {"bundle": ["result", 10], "slice": 0, "location": "xstack0"}},
+    {"place": {"bundle": ["result", 10], "slice": 1, "location": "x0"}},
+    {"place": {"bundle": ["result", 11], "slice": 0, "location": "x1"}}
   ],
   "publication": {
     "occurrences": [

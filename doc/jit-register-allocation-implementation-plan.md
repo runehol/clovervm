@@ -422,6 +422,9 @@ check the resulting occurrence order and ownership.
   `EightByteSpills`, then establish `AgreesWithScan` before serializing the
   occurrence locations and parallel transfers. Preserve the assignment if
   the fixture layout cannot support its spill widths.
+- [x] **7c.1** Identify and order packed bundles by their first occurrence
+  anchor in the [fixture format](../proofs/jit/README.md#explicit-allocation-actions).
+  Prove the keys are unique and sorting preserves packing correctness.
 - [ ] Add a C++ runner alongside each mechanism below. Compare both runners
   after each fixture action, then compare published effects. Save
   minimized discrepancies as fixtures. Independent strategies may produce

@@ -56,18 +56,18 @@ def inspectSlice (p : Problem) (os : List (Occurrence target t))
     ("splittable", toJson (x.splittable os out)), ("rank", toJson priority.rank),
     ("weight", toJson priority.weight), ("location", toJson (x.location.map location))]
 
-/-- The outer index is the immutable bundle ID. The inner index is the
+/-- The outer index follows first-anchor order. The inner index is the
     current slice index and can change when a slice splits. -/
 def inspectAssignment (p : Problem) {bs : Array (Bundle target)} (s : Assignment bs) : Json :=
   toJson ((List.finRange bs.size).map fun i =>
     (Slice.withOutgoing (s.slices i)).map fun (x, out) =>
       inspectSlice p bs[i].occurrences x out)
 
-private def selection {n : Nat} (sl : SliceId n) :=
-  [("bundle", toJson sl.bundle.val), ("slice", toJson sl.index)]
+private def selection (bs : Array (Bundle target)) (sl : SliceId bs.size) :=
+  [("bundle", toJson ((firstAnchor bs[sl.bundle]).map anchor)), ("slice", toJson sl.index)]
 
 private def action {bs : Array (Bundle target)} (r : StepRecord bs) : Json :=
-  let id := selection r.selected
+  let id := selection bs r.selected
   match r.action with
   | .place loc => Json.mkObj [("place", Json.mkObj (id ++ [("location", location loc)]))]
   | .split cut => Json.mkObj [("split", Json.mkObj (id ++
@@ -133,11 +133,11 @@ inductive Mode where
 def run (j : Json) (mode : Mode := .inspect) : Except String Json := do
   let obj ← j.getObj?
   let p ← decodeProblem (.obj (obj.erase "actions"))
-  let bs := pack p.scan p.requests
+  let bs := canonical (pack p.scan p.requests)
   let actions ← (obj.get? "actions").mapM fun js => do
     decodeActions p bs (← js.getArr?)
   let packed : PackingCorrect (machine p.config) p.scan bs :=
-    pack_correct _ _ p.wellFormed p.requests
+    canonical_correct (pack_correct _ _ p.wellFormed p.requests)
   let common := [("feasible", toJson p.feasible), ("bundles", toJson (bs.map bundle))]
   match mode with
   | .inspect =>
@@ -155,7 +155,7 @@ def run (j : Json) (mode : Mode := .inspect) : Except String Json := do
     let result := strategy.run laws
     let outcome := match result.outcome with
       | .complete => [("outcome", Json.str "complete")]
-      | .blocked sl => [("outcome", Json.str "blocked"), ("blocked", Json.mkObj (selection sl))]
+      | .blocked sl => [("outcome", Json.str "blocked"), ("blocked", Json.mkObj (selection bs sl))]
     let report := Json.mkObj (common ++ outcome ++ [("trace", toJson (result.trace.map action)),
       ("assignment", inspectAssignment p result.assignment)])
     return finish p packed result.assignment (strategy.run_correct laws).valid report

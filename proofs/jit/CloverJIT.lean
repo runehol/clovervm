@@ -107,6 +107,7 @@ import CloverJIT.Allocation.DefinitionAgreement
 import CloverJIT.Allocation.UseAgreement
 import CloverJIT.Allocation.FrameLayoutExamples
 import CloverJIT.Allocation.ReferenceStrategyExamples
+import CloverJIT.AllocationDifferential.BundleOrder
 import CloverJIT.AllocationDifferential.Target
 import CloverJIT.AllocationDifferential.TargetExamples
 import CloverJIT.AllocationDifferential.FrameLayout

@@ -49,15 +49,15 @@ private def checkSteps (initial steps : Json) (accepted : List Bool) : IO (Array
 private def checkActions : IO Unit := do
   let j ← IO.ofExcept (Lean.Json.parse input)
   let actions ← IO.ofExcept (Lean.Json.parse r#"[
-    {"place":{"bundle":0,"slice":0,"location":"x0"}},
-    {"split":{"bundle":0,"slice":0,"index":2,"transfer":null}},
-    {"place":{"bundle":0,"slice":0,"location":"xstack0"}},
-    {"split":{"bundle":0,"slice":0,"index":1,"transfer":4}},
-    {"place":{"bundle":0,"slice":0,"location":"xstack0"}},
-    {"place":{"bundle":0,"slice":1,"location":"x0"}},
-    {"place":{"bundle":1,"slice":1,"location":"x1"}},
-    {"place":{"bundle":1,"slice":0,"location":"x16"}},
-    {"place":{"bundle":1,"slice":0,"location":"x1"}}
+    {"place":{"bundle":["result", 10],"slice":0,"location":"x0"}},
+    {"split":{"bundle":["result", 10],"slice":0,"index":2,"transfer":null}},
+    {"place":{"bundle":["result", 10],"slice":0,"location":"xstack0"}},
+    {"split":{"bundle":["result", 10],"slice":0,"index":1,"transfer":4}},
+    {"place":{"bundle":["result", 10],"slice":0,"location":"xstack0"}},
+    {"place":{"bundle":["result", 10],"slice":1,"location":"x0"}},
+    {"place":{"bundle":["result", 11],"slice":1,"location":"x1"}},
+    {"place":{"bundle":["result", 11],"slice":0,"location":"x16"}},
+    {"place":{"bundle":["result", 11],"slice":0,"location":"x1"}}
   ]"#)
   let result ← IO.ofExcept (run (j.setObjVal! "actions" actions))
   let states ← checkSteps (← IO.ofExcept (result.getObjVal? "assignment"))
@@ -82,9 +82,9 @@ private def checkActions : IO Unit := do
 private def checkWeights : IO Unit := do
   let text := (input.replace "xstack0" "any_location").replace "x0" "any_register"
   let actions ← IO.ofExcept (Lean.Json.parse r#"[
-    {"place":{"bundle":1,"slice":0,"location":"x0"}},
-    {"place":{"bundle":0,"slice":0,"location":"x0"}},
-    {"place":{"bundle":1,"slice":0,"location":"x0"}}
+    {"place":{"bundle":["result", 11],"slice":0,"location":"x0"}},
+    {"place":{"bundle":["result", 10],"slice":0,"location":"x0"}},
+    {"place":{"bundle":["result", 11],"slice":0,"location":"x0"}}
   ]"#)
   for hot in [true, false] do
     let j ← IO.ofExcept (Lean.Json.parse (if hot then text else text.replace "[6, 10]" "[6, 1]"))
@@ -109,13 +109,13 @@ private def checkSlices : IO Unit := do
     {"position":4,"kind":"use","anchor":["operand",1,1],
      "requirement":"any_register","benefits_from_register":true}]}]"#))
   let actions ← IO.ofExcept (Lean.Json.parse r#"[
-    {"split":{"bundle":0,"slice":0,"index":1,"transfer":3}},
-    {"split":{"bundle":0,"slice":0,"index":1,"transfer":4}},
-    {"split":{"bundle":0,"slice":1,"index":2,"transfer":4}},
-    {"place":{"bundle":0,"slice":0,"location":{"spill":3,"size":4}}},
-    {"place":{"bundle":0,"slice":0,"location":{"spill":3,"size":8}}},
-    {"place":{"bundle":0,"slice":1,"location":"x0"}},
-    {"place":{"bundle":0,"slice":2,"location":"x1"}}
+    {"split":{"bundle":["result", 0],"slice":0,"index":1,"transfer":3}},
+    {"split":{"bundle":["result", 0],"slice":0,"index":1,"transfer":4}},
+    {"split":{"bundle":["result", 0],"slice":1,"index":2,"transfer":4}},
+    {"place":{"bundle":["result", 0],"slice":0,"location":{"spill":3,"size":4}}},
+    {"place":{"bundle":["result", 0],"slice":0,"location":{"spill":3,"size":8}}},
+    {"place":{"bundle":["result", 0],"slice":1,"location":"x0"}},
+    {"place":{"bundle":["result", 0],"slice":2,"location":"x1"}}
   ]"#)
   let result ← IO.ofExcept (run (j.setObjVal! "actions" actions))
   let states ← checkSteps (← IO.ofExcept (result.getObjVal? "assignment"))
@@ -157,6 +157,29 @@ private def withoutRegisters (j : Json) : IO Json := do
     config := config.setObjVal! name (pool.setObjVal! "allocatable" (.arr #[]))
   return j.setObjVal! "target" config
 
+private def checkBundleOrder : IO Unit := do
+  for text in [input, actionInput] do
+    let j ← IO.ofExcept (Lean.Json.parse text)
+    let ranges ← IO.ofExcept ((j.getObjVal? "live_ranges") >>= Json.getArr?)
+    let reversed := j.setObjVal! "live_ranges" (.arr ranges.reverse)
+    for mode in [Mode.inspect, .reference] do
+      unless (← IO.ofExcept (run j mode)) == (← IO.ofExcept (run reversed mode)) do
+        throw (IO.userError "bundle order depends on scan order")
+  -- Result 12 belongs to the bundle starting at result 20, after result 15.
+  let text := (input.replace r#"["result", 10]"# r#"["result", 20]"#).replace
+    r#"["result", 11]"# r#"["result", 15]"#
+  let j ← IO.ofExcept (Lean.Json.parse text)
+  let report ← IO.ofExcept (run j)
+  let .arr #[_, merged] ← IO.ofExcept (report.getObjVal? "bundles")
+    | throw (IO.userError "missing merged bundle")
+  let anchors ← IO.ofExcept ((merged.getObjVal? "anchors") >>= Json.getArr?)
+  unless anchors[0]? == some (.arr #[.str "result", toJson 20]) do
+    throw (IO.userError "wrong first anchor")
+  let actions ← IO.ofExcept (Lean.Json.parse
+    r#"[{"place":{"bundle":["result",12],"slice":0,"location":"x0"}}]"#)
+  if (run (j.setObjVal! "actions" actions)).isOk then
+    throw (IO.userError "accepted a non-leading anchor")
+
 private def checkReference : IO Unit := do
   let j ← IO.ofExcept (Lean.Json.parse actionInput)
   -- The first four actions leave the two halves of a split in x0.
@@ -166,7 +189,7 @@ private def checkReference : IO Unit := do
   let unfinished ← IO.ofExcept (run (j.setObjVal! "actions" (.arr prefixActions)))
   for key in ["publication", "publication_error"] do
     if (unfinished.getObjVal? key).isOk then throw (IO.userError s!"partial result has {key}")
-  let last ← IO.ofExcept (Lean.Json.parse r#"{"place":{"bundle":2,"slice":0,"location":"x1"}}"#)
+  let last ← IO.ofExcept (Lean.Json.parse r#"{"place":{"bundle":["temporary", 1, 0],"slice":0,"location":"x1"}}"#)
   let identity ← IO.ofExcept (run (j.setObjVal! "actions" (.arr (prefixActions.push last))))
   expectField (← IO.ofExcept (identity.getObjVal? "publication")) "splits" (.arr #[])
   let plain := Json.obj ((← IO.ofExcept j.getObj?).erase "actions")
@@ -186,7 +209,7 @@ private def checkReference : IO Unit := do
   expectField blocked "outcome" (.str "blocked")
   for key in ["publication", "publication_error"] do
     if (blocked.getObjVal? key).isOk then throw (IO.userError s!"blocked result has {key}")
-  expectField blocked "blocked" (Json.mkObj [("bundle", toJson 0), ("slice", toJson 1)])
+  expectField blocked "blocked" (Json.mkObj [("bundle", Json.arr #[.str "result", toJson 0]), ("slice", toJson 1)])
   let partialStates ← checkTrace noRegs blocked
   let some (.arr #[.arr #[spilled, pending], _, _]) := partialStates.back?
     | throw (IO.userError "wrong blocked assignment")
@@ -208,8 +231,8 @@ private def checkSpillPublication : IO Unit := do
       ("benefits_from_register", .bool false)]
     Json.mkObj [("type", .str t), ("occurrences", .arr #[defn])]
   let j ← withRanges (.arr #[rangeAt "gpr64" 1, rangeAt "simd64" 2, rangeAt "tagged_gpr64" 4])
-  let actions := [0, 1, 2].map fun (i : Nat) =>
-    Json.mkObj [("place", Json.mkObj [("bundle", toJson i), ("slice", toJson 0),
+  let actions := [1, 2, 4].map fun (i : Nat) =>
+    Json.mkObj [("place", Json.mkObj [("bundle", Json.arr #[.str "result", toJson i]), ("slice", toJson 0),
       ("location", Json.mkObj [("spill", toJson 0), ("size", toJson 8)])])]
   let result ← IO.ofExcept (run (j.setObjVal! "actions" (toJson actions)))
   let pub ← IO.ofExcept (result.getObjVal? "publication")
@@ -234,6 +257,7 @@ def main : IO Unit := IO.FS.withTempDir fun temp => do
   let .ok p := Lean.Json.parse input >>= decodeProblem | throw (IO.userError "invalid fixture")
   checkActions
   checkWeights
+  checkBundleOrder
   checkReference
   checkSummary p
   checkSlices
@@ -271,7 +295,8 @@ def main : IO Unit := IO.FS.withTempDir fun temp => do
   unless blocked.exitCode == 0 && blocked.stderr.isEmpty do throw (IO.userError blocked.stderr)
   expectField result "feasible" (.bool false)
   -- Malformed actions fail the whole CLI invocation, even after a valid step.
-  for bad in [actionInput.replace r#""bundle": 2"# r#""bundle": 99"#,
+  for bad in [actionInput.replace r#""bundle": ["temporary", 1, 0]"# r#""bundle": ["result", 99]"#,
+              actionInput.replace r#""bundle": ["result", 0]"# r#""bundle": 0"#,
               actionInput.replace r#""x1""# r#""d1""#,
               actionInput.replace r#""slice": 1"# r#""slice": -1"#,
               actionInput.replace r#""transfer": 2"# r#""unexpected": 2"#,

@@ -1,5 +1,6 @@
 import CloverJIT.Allocation.Frequency
 import CloverJIT.Allocation.Strategy
+import CloverJIT.AllocationDifferential.BundleOrder
 import CloverJIT.AllocationDifferential.Target
 import CloverJIT.DifferentialFormat
 
@@ -152,7 +153,7 @@ private def placement (cfg : Config) (t : AllocationType) (j : Json) :
   fields j ["spill", "size"]
   return .spill ⟨← natField j "size", ← natField j "spill"⟩
 
-/-- Bundle IDs determine the access type. The current slice index and all
+/-- First anchors identify the bundles that determine the access type. The current slice index and all
     placement and cut constraints are checked only when the action runs. -/
 def decodeAction (cfg : Config) (bs : Array (Bundle target)) (j : Json) :
     Decode (StepRecord bs) := do
@@ -160,10 +161,10 @@ def decodeAction (cfg : Config) (bs : Array (Bundle target)) (j : Json) :
   let key := if place then "place" else "split"
   fields j [key]
   let body ← j.getObjVal? key
-  let i ← natField body "bundle"
+  let id ← anchor (← body.getObjVal? "bundle")
   let n ← natField body "slice"
-  if h : i < bs.size then
-    let sl : SliceId bs.size := ⟨⟨i, h⟩, n⟩
+  if let some i := bs.findFinIdx? (fun b => firstAnchor b == some id) then
+    let sl : SliceId bs.size := ⟨i, n⟩
     if place then
       fields body ["bundle", "slice", "location"]
       let loc ← placement cfg bs[sl.bundle].allocationType (← body.getObjVal? "location")
@@ -173,6 +174,6 @@ def decodeAction (cfg : Config) (bs : Array (Bundle target)) (j : Json) :
       let point ← body.getObjVal? "transfer"
       let transfer ← if point == .null then pure none else some <$> point.getNat?
       return ⟨sl, .split ⟨← natField body "index", transfer⟩⟩
-  else throw s!"unknown bundle {i}"
+  else throw s!"unknown bundle {repr id}"
 
 end CloverJIT.AllocationDifferential
