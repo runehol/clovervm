@@ -294,6 +294,10 @@ check the resulting occurrence order and ownership.
   cell has the allocation type of its unique occupant at `p`. This witnesses
   `TypeConsistent` for split sequences and for the common exit transfers
   followed by any selected edge at that exit.
+- [x] [Prove sequence validity](../proofs/jit/CloverJIT/Allocation/ValidSequences.lean).
+  Combine type consistency and storage compatibility into the materializer's
+  `ValidSequence` predicate for standalone splits and complete exit-plus-edge
+  sequences.
 - [ ] Apply [materialize_sound](../proofs/jit/CloverJIT/BlockProofs.lean)
   with explicit boundary placement and target assumptions. State the
   end-to-end theorem relative to the scan and the additional assumptions

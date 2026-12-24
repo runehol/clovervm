@@ -8,6 +8,7 @@ import CloverJIT.Allocation.EdgeOrigins
 import CloverJIT.Allocation.EdgeValues
 import CloverJIT.Allocation.EdgeTyping
 import CloverJIT.Allocation.IncomingTyping
+import CloverJIT.Allocation.ValidSequences
 import CloverJIT.Allocation.EntryOrigins
 import CloverJIT.Allocation.EntryAgreement
 import CloverJIT.Allocation.SplitAgreement
@@ -1188,3 +1189,11 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.exit_edge_typeConsistent' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.exit_edge_typeConsistent
+
+/-- info: 'CloverJIT.Allocation.Assignment.split_validSequence' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.split_validSequence
+
+/-- info: 'CloverJIT.Allocation.Assignment.exit_edge_validSequence' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.exit_edge_validSequence

@@ -89,6 +89,7 @@ import CloverJIT.Allocation.EdgeOrigins
 import CloverJIT.Allocation.EdgeValues
 import CloverJIT.Allocation.EdgeTyping
 import CloverJIT.Allocation.IncomingTyping
+import CloverJIT.Allocation.ValidSequences
 import CloverJIT.Allocation.EntryOrigins
 import CloverJIT.Allocation.EntryAgreement
 import CloverJIT.Allocation.SplitAgreement
