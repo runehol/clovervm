@@ -503,7 +503,8 @@ Hold packing and the eviction weight function fixed throughout the search.
   [C++](../tests/allocation_differential/format.cpp). Check unsigned 32-bit
   instruction and edge IDs in both decoders. Keep indices and positions
   unsigned 64-bit. Accept well-formed problems even when infeasible.
-- [ ] **8a.4b** Compare C++ scan validation with Lean on shared fixtures
+- [x] **8a.4b** Compare [C++ scan validation with Lean](../proofs/jit/README.md#differential-scan-validation)
+  on shared fixtures and targeted mutations in Debug CI
   before adding packing and assignment actions. Distinguish rejection,
   well-formed but infeasible input and feasible input.
 - [ ] Compute each scanned range's interval once. Pack sorted vectors of

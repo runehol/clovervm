@@ -97,6 +97,12 @@ jobs:
         lake exe materializer_runner_tests
         lake exe materializer_cli_tests
 
+    - name: Compare JIT allocator scan validation with Lean
+      if: matrix.build_type == 'Debug'
+      env:
+        ALLOCATOR_CPP: ${{ steps.strings.outputs.build-output-dir }}/tests/allocation_differential/allocator_cpp
+      run: python3 -m unittest discover -s tests/allocation_differential
+
     - name: Run JIT materializer differential checks
       if: matrix.build_type == 'Debug'
       shell: bash

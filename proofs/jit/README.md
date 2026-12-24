@@ -229,6 +229,23 @@ occurrence costs one unit. Each load and store costs four. Split and edge
 phases are lowered independently, so cancellations across phases can make
 the actual emitted sequence shorter.
 
+### Differential scan validation
+
+After building Lean and the Debug C++ targets, run these commands from the
+repository root.
+
+```sh
+python3 -m unittest discover -s tests/allocation_differential
+python3 tests/allocation_differential/compare.py proofs/jit/fixtures/allocation-blocked.json
+```
+
+The [comparison harness](../../tests/allocation_differential/compare.py)
+removes the optional `actions` field and passes the same problem to
+`allocator_lean` and `allocator_cpp`. It compares rejection or the Boolean
+`feasible` result. A fixture with an unknown bundle in an action still has
+a valid scan. The tests also check expected outcomes for targeted mutations.
+Set `ALLOCATOR_CPP` to use a binary outside `build-debug`.
+
 ### Shared allocator fixtures
 
 Run `lake exe allocator_runner_tests` after the build. Each input in
