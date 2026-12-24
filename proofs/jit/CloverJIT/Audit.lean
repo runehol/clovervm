@@ -1286,3 +1286,7 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.published_uses_observe_definitions' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.published_uses_observe_definitions
+
+/-- info: 'CloverJIT.Allocation.Assignment.published_edges_observe_definitions' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.published_edges_observe_definitions

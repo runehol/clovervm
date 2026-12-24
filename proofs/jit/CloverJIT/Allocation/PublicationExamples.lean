@@ -480,6 +480,19 @@ private theorem exitLayout : FrameLayoutLaws machine exitSwap layout := by
     simp only [Assignment.UsesLocation, regs, List.mem_cons, List.not_mem_nil,
       or_false, reg] at * <;> grind
 
+example : exitPub.EdgesObserveDefinitions swapScan exitUnique :=
+  Assignment.published_edges_observe_definitions machineLaws exitLayout (by decide)
+    swapPacked exitValid exitDone
+
+-- Read the published parameter locations in binding order. Both arms
+-- target the same two parameters but deliver opposite definitions.
+example :
+    (swapScan.edgeBindings.map fun b => (b.parameter, do
+      let dst ← exitPub.occurrences.lookup b.parameter
+      exitPub.edgeProvenance swapScan exitUnique b (.program dst.2.storage))) =
+      [(second.anchor, some param.anchor), (param.anchor, some second.anchor),
+       (param.anchor, some param.anchor), (second.anchor, some second.anchor)] := by decide
+
 example : (arm ⟨0⟩).length = 1 ∧ (arm ⟨1⟩).length = 2 ∧
     (compose (arm ⟨1⟩)).val.assignments = [] := ⟨rfl, rfl, rfl⟩
 

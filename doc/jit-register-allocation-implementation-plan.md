@@ -335,6 +335,11 @@ check the resulting occurrence order and ownership.
   position, execute the published split transfers, observe uses, then
   apply the scanned definitions. Check block parameters under their own
   anchors and handle incoming edges separately.
+- [x] [Prove each supplied edge binding delivers its argument’s definition](../proofs/jit/CloverJIT/Allocation/Provenance.lean).
+  From provenance after the common exit transfers, execute the selected
+  arm’s parallel transfers. Read the published parameter location before
+  introducing the parameter’s local anchor. Cover identity transfers and
+  backedges without assuming agreement at the exit.
 - [ ] State the end-to-end theorem relative to the scan and the additional
   assumptions needed to relate it to MachineSSA.
 - [x] [Test publication](../proofs/jit/CloverJIT/Allocation/PublicationExamples.lean)
