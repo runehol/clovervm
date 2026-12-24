@@ -4,7 +4,7 @@ This standalone Lean project models [JIT register allocation materialization](..
 The [verification record](../../doc/jit-register-allocation-materialization.md#verification-record)
 summarizes the proof audit, differential comparisons and production checks.
 
-The Lean and C++ runners share [version 2](materializer-differential-format.md)
+The Lean and C++ runners share [version 3](materializer-differential-format.md)
 [fixtures](../../tests/materializer_differential/fixtures/) for GPR64 and
 SIMD64. Lean also exercises TaggedGPR64, GPR32 and SIMD128 independently.
 
@@ -41,7 +41,7 @@ Use `Problem.feasible` to check it separately.
 The five problem fields below are required. Fixtures can also supply an
 optional [actions array](#explicit-allocation-actions). Unknown fields are rejected.
 Problem and action integers must fit unsigned 64 bits, except for signed
-64-bit frame offsets. Each occurrence must also leave room for the next
+32-bit frame offsets in bytes. Each occurrence must also leave room for the next
 Early position, so the largest occurrence position is 2⁶⁴ − 3.
 
 - `version` is 1.
@@ -278,7 +278,9 @@ the assignment. Fixed cells and register assignments retain their existing
 widths. GPR64, TaggedGPR64 and SIMD64 share the same slot numbering.
 `frameLayoutLaws` proves alignment, stable offsets and disjoint storage for
 distinct spill slots and fixed cells. Inspection and reference allocation
-still report logical spill IDs.
+still report logical spill IDs. If any used spill starts outside the signed
+32-bit byte range, the runner retains the assignment and reports
+`"publication_error": "frame_offset_overflow"` instead of a publication.
 
 ## Materializer differential runner
 

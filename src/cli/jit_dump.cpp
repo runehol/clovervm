@@ -87,6 +87,9 @@ namespace
                             MissingBytecodeStateOrder:
                             return "MissingBytecodeStateOrder";
                         case cl::jit::RegisterAllocationError::
+                            FrameOffsetOverflow:
+                            return "FrameOffsetOverflow";
+                        case cl::jit::RegisterAllocationError::
                             UnsupportedEntryArity:
                             return "UnsupportedEntryArity";
                     }

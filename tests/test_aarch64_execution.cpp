@@ -645,7 +645,7 @@ def delete_equality():
         OccurrenceAssignments occurrences;
         occurrences.assign_result(parameter.id(),
                                   PhysicalLocation::stack(StackLocation(
-                                      StackLocationKind::SpillSlot, -1)));
+                                      StackLocationKind::SpillSlot, -8)));
         occurrences.assign_result(boxed.id(), PhysicalLocation::reg(x0));
         const HandAssignedLocations locations(std::move(occurrences));
 
@@ -3332,8 +3332,8 @@ def replace_equal():
         Block *entry = builder.emplace_block();
         Block *loop = builder.emplace_block();
         constexpr StackLocation incoming(StackLocationKind::IncomingParameter,
-                                         4);
-        constexpr StackLocation spill(StackLocationKind::SpillSlot, -32);
+                                         32);
+        constexpr StackLocation spill(StackLocationKind::SpillSlot, -256);
         auto append = [&](PhysicalRegister saved, PhysicalRegister temporary) {
             builder.emplace_instruction<RegisterLoadStackInstruction>(
                 entry, incoming, saved);
@@ -3383,8 +3383,8 @@ def replace_equal():
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
         constexpr StackLocation incoming(StackLocationKind::IncomingParameter,
-                                         4);
-        constexpr StackLocation local(StackLocationKind::LocalOrTemporary, -1);
+                                         32);
+        constexpr StackLocation local(StackLocationKind::LocalOrTemporary, -8);
         builder.emplace_instruction<RegisterLoadStackInstruction>(entry,
                                                                   incoming, x1);
         builder.emplace_instruction<RegisterStoreStackInstruction>(entry, local,
@@ -3424,8 +3424,8 @@ def replace_equal():
         ParameterF64Instruction parameter =
             builder.emplace_parameter<ParameterF64Instruction>(entry);
         constexpr StackLocation incoming(StackLocationKind::IncomingParameter,
-                                         4);
-        constexpr StackLocation local(StackLocationKind::LocalOrTemporary, -1);
+                                         32);
+        constexpr StackLocation local(StackLocationKind::LocalOrTemporary, -8);
         builder.emplace_instruction<RegisterLoadStackInstruction>(entry,
                                                                   incoming, v1);
         AddF64Instruction add = builder.emplace_instruction<AddF64Instruction>(
@@ -3918,8 +3918,8 @@ for i in range()" +
                         {
                             EXPECT_EQ(RegisterClass::SIMD,
                                       store.source().register_class());
-                            EXPECT_EQ(offset,
-                                      store.destination().frame_offset());
+                            EXPECT_EQ(offset * 8,
+                                      store.destination().byte_offset());
                             stored = true;
                         }
                     }
@@ -3946,7 +3946,7 @@ for i in range()" +
                             instruction.as<RegisterLoadStackInstruction>();
                         if(load.source().kind() == StackLocationKind::SpillSlot)
                         {
-                            EXPECT_EQ(offset, load.source().frame_offset());
+                            EXPECT_EQ(offset * 8, load.source().byte_offset());
                             EXPECT_EQ(RegisterClass::SIMD,
                                       load.destination().register_class());
                             saw_reload = true;
@@ -4123,7 +4123,7 @@ subtract(5.0, 2.0)
                     instruction.as<RegisterStoreStackInstruction>()
                         .destination();
                 EXPECT_EQ(StackLocationKind::SpillSlot, slot.kind());
-                EXPECT_EQ(offset, slot.frame_offset());
+                EXPECT_EQ(offset * 8, slot.byte_offset());
                 EXPECT_EQ(stores, loads);
                 ++stores;
             }
@@ -4132,7 +4132,7 @@ subtract(5.0, 2.0)
                 StackLocation slot =
                     instruction.as<RegisterLoadStackInstruction>().source();
                 EXPECT_EQ(StackLocationKind::SpillSlot, slot.kind());
-                EXPECT_EQ(offset, slot.frame_offset());
+                EXPECT_EQ(offset * 8, slot.byte_offset());
                 EXPECT_EQ(stores, loads + 1);
                 ++loads;
             }

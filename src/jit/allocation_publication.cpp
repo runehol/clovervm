@@ -25,8 +25,18 @@ namespace cl::jit
                     error(RegisterAllocationError::MissingBytecodeStateOrder);
             }
             const BytecodeStateOrder &order = *graph.bytecode_state_order();
-            ordinary_extent = round_up_to_abi_alignment(order.n_locals() +
-                                                        order.n_temporaries());
+            const uint64_t ordinary =
+                uint64_t(order.n_locals()) + order.n_temporaries();
+            // The lowest spill displacement may be exactly INT32_MIN.
+            constexpr uint64_t max_slots = (uint64_t{1} << 31) / sizeof(Value);
+            if(ordinary > max_slots)
+                return Result<AllocationFrameLayout, RegisterAllocationError>::
+                    error(RegisterAllocationError::FrameOffsetOverflow);
+            ordinary_extent =
+                round_up_to_abi_alignment(static_cast<uint32_t>(ordinary));
+            if(uint64_t(ordinary_extent) + spill_slot_count > max_slots)
+                return Result<AllocationFrameLayout, RegisterAllocationError>::
+                    error(RegisterAllocationError::FrameOffsetOverflow);
         }
 
         return Result<AllocationFrameLayout, RegisterAllocationError>::ok(
@@ -42,9 +52,10 @@ namespace cl::jit
         }
         uint32_t slot = location.spill_slot().value();
         assert(slot < spill_slot_count_);
-        return PhysicalLocation::stack(
-            StackLocation(StackLocationKind::SpillSlot,
-                          -int32_t(ordinary_extent_ + slot + 1)));
+        return PhysicalLocation::stack(StackLocation(
+            StackLocationKind::SpillSlot,
+            static_cast<int32_t>(-int64_t(ordinary_extent_ + slot + 1) *
+                                 static_cast<int64_t>(sizeof(Value)))));
     }
 
     std::vector<BundleId>

@@ -17,7 +17,7 @@ namespace cl::jit
         const auto x2 = PhysicalLocation::reg({gpr, 2});
         const auto x3 = PhysicalLocation::reg({gpr, 3});
         const auto slot =
-            PhysicalLocation::stack({StackLocationKind::SpillSlot, -5});
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -40});
         const std::array spill{Transfer{AllocationType::GPR64, x2, slot}};
         const std::array fixed_copy{Transfer{AllocationType::GPR64, slot, x1}};
 

@@ -64,9 +64,9 @@ private def checkIntegerBounds (p : Problem) : IO Unit := do
   let _ ← parse ((input.replace r#""position": 8"# r#""position": 18446744073709551612"#).replace
     r#""position": 9"# r#""position": 18446744073709551613"#)
   reject r#""position": 9"# r#""position": 18446744073709551614"# "next position"
-  let _ ← parse (input.replace "-8" "-9223372036854775808")
-  reject "-8" "-9223372036854775809" "int64"
-  reject "-8" "9223372036854775808" "int64"
+  let _ ← parse (input.replace "-8" "-2147483648")
+  reject "-8" "-2147483649" "int32"
+  reject "-8" "2147483648" "int32"
   let bs := pack p.scan p.requests
   let split := r#"{"split":{"bundle":["result",10],"slice":0,"index":1,"transfer":4}}"#
   let place := r#"{"place":{"bundle":["result",10],"slice":0,"location":{"spill":3,"size":8}}}"#

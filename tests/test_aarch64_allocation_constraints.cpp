@@ -227,7 +227,7 @@ namespace cl::jit
             PhysicalLocation location = header_constraints->result_override()
                                             ->requirement.fixed_location();
             ASSERT_TRUE(location.is_stack());
-            EXPECT_EQ(int32_t(index), location.stack().frame_offset());
+            EXPECT_EQ(int32_t(index) * 8, location.stack().byte_offset());
         }
 
         const InstructionAllocationConstraints *return_constraints =

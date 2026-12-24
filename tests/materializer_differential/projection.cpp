@@ -85,7 +85,7 @@ namespace cl::jit::differential
             {
                 auto slot = fixture.slots[i];
                 if(slot.kind() == stack.kind() &&
-                   slot.frame_offset() == stack.frame_offset())
+                   slot.byte_offset() == stack.byte_offset())
                     return (reg.register_class() == RegisterClass::GPR
                                 ? "xstack"
                                 : "dstack") +

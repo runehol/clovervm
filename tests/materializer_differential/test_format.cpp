@@ -14,9 +14,9 @@ namespace cl::jit::differential
     namespace
     {
         constexpr std::string_view input = R"({
-          "version":2,
+          "version":3,
           "scratch":{"gpr":{"saved":16,"temporary":17},"simd":{"saved":30,"temporary":31}},
-          "stack_slots":[{"kind":"spill_slot","offset":-1},{"kind":"incoming_parameter","offset":2}],
+          "stack_slots":[{"kind":"spill_slot","byte_offset":-8},{"kind":"incoming_parameter","byte_offset":16}],
           "blocks":[{"id":8,"entry":[[["x1","xstack0"]]],"body":[],
             "terminator":{"kind":"conditional_branch","id":8,"before":[[["x2","x1"]]],
               "exit":[],"true":{"target":8,"transfers":[[["dstack0","d0"]]]},
@@ -67,13 +67,13 @@ namespace cl::jit::differential
         ASSERT_EQ(2u, phase.size());
         EXPECT_EQ(AllocationType::GPR64, phase[0].type);
         EXPECT_EQ(StackLocationKind::SpillSlot, phase[0].source.stack().kind());
-        EXPECT_EQ(-7, phase[0].source.stack().frame_offset());
+        EXPECT_EQ(-56, phase[0].source.stack().byte_offset());
         EXPECT_EQ(PhysicalRegister(RegisterClass::GPR, 0),
                   phase[0].destination.reg());
         EXPECT_EQ(AllocationType::SIMD64, phase[1].type);
         EXPECT_EQ(StackLocationKind::LocalOrTemporary,
                   phase[1].source.stack().kind());
-        EXPECT_EQ(-2, phase[1].source.stack().frame_offset());
+        EXPECT_EQ(-16, phase[1].source.stack().byte_offset());
         EXPECT_EQ(PhysicalRegister(RegisterClass::SIMD, 0),
                   phase[1].destination.reg());
         ASSERT_EQ(2u, first.body.size());
@@ -103,8 +103,8 @@ namespace cl::jit::differential
     TEST(JitMaterializerFormat, ValidatesStructureAndGlobalIdentities)
     {
         EXPECT_THROW(parse_fixture("{"), FormatError);
-        reject("\"version\":2", "\"version\":1", "unsupported version");
-        reject("\"version\":2", "\"version\":true", "nonnegative integer");
+        reject("\"version\":3", "\"version\":2", "unsupported version");
+        reject("\"version\":3", "\"version\":true", "nonnegative integer");
         reject("\"id\":8", "\"id\":-1", "nonnegative integer");
         reject("\"id\":8", "\"id\":1.5", "nonnegative integer");
         reject("\"body\":[]", "\"body\":{}", "expected array");
@@ -132,21 +132,22 @@ namespace cl::jit::differential
         reject("temporary\":17", "temporary\":16", "distinct scratch");
         reject("saved\":30", "saved\":256", "register out of range");
         reject("incoming_parameter", "bad", "unknown stack kind");
-        EXPECT_NO_THROW(
-            parse_fixture(change(R"("offset":2)", R"("offset":-1)")));
-        reject(R"("incoming_parameter","offset":2)",
-               R"("spill_slot","offset":-1)", "duplicate stack slot");
+        EXPECT_NO_THROW(parse_fixture(
+            change(R"("byte_offset":16)", R"("byte_offset":-8)")));
+        reject(R"("incoming_parameter","byte_offset":16)",
+               R"("spill_slot","byte_offset":-8)", "duplicate stack slot");
         for(auto n: {"-2147483649", "2147483648", "18446744073709551615",
                      "false", "1.5"})
-            reject("offset\":2", std::string("offset\":") + n, "outside int32");
+            reject("byte_offset\":16", std::string("byte_offset\":") + n,
+                   "outside int32");
         auto limits = parse_fixture(change(
-            R"({"kind":"spill_slot","offset":-1},{"kind":"incoming_parameter","offset":2})",
-            R"({"kind":"outgoing_call_argument","offset":-2147483648},{"kind":"incoming_parameter","offset":2147483647})"));
+            R"({"kind":"spill_slot","byte_offset":-8},{"kind":"incoming_parameter","byte_offset":16})",
+            R"({"kind":"outgoing_call_argument","byte_offset":-2147483648},{"kind":"incoming_parameter","byte_offset":2147483647})"));
         ASSERT_EQ(2u, limits.slots.size());
         EXPECT_EQ(std::numeric_limits<int32_t>::min(),
-                  limits.slots[0].frame_offset());
+                  limits.slots[0].byte_offset());
         EXPECT_EQ(std::numeric_limits<int32_t>::max(),
-                  limits.slots[1].frame_offset());
+                  limits.slots[1].byte_offset());
     }
 
     TEST(JitMaterializerFormat, ChecksLocationsAndParallelDestinations)
@@ -178,9 +179,24 @@ namespace cl::jit::differential
         EXPECT_TRUE(before[1].empty());
     }
 
+    TEST(JitMaterializerFormat, ChecksPartialOverlapAcrossPhases)
+    {
+        std::string text = change(R"("byte_offset":16)", R"("byte_offset":-4)");
+        auto replace = [&](std::string_view from, std::string_view to) {
+            std::string fixture = text;
+            fixture.replace(fixture.find(from), from.size(), to);
+            return parse_fixture(fixture);
+        };
+        EXPECT_THROW(replace(R"(["x2","x1"])", R"(["x2","xstack1"])"),
+                     FormatError);
+        EXPECT_THROW(replace(R"("exit":[])", R"("exit":[[["x2","xstack1"]]])"),
+                     FormatError);
+        EXPECT_NO_THROW(replace(R"(["x0","xstack0"])", R"(["x0","xstack1"])"));
+    }
+
     TEST(JitMaterializerFormat, ChecksAliasedReadsAndDestinationsByStorage)
     {
-        std::string text = change(R"("offset":2)", R"("offset":-1)");
+        std::string text = change(R"("byte_offset":16)", R"("byte_offset":-8)");
         auto replace_entry = [&](std::string_view phase) {
             std::string fixture = text;
             constexpr std::string_view entry = R"(["x1","xstack0"])";

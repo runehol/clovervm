@@ -2224,12 +2224,17 @@ Inserted copies have explicit locations and need no assignment lookup.
 
 ### Shared frame layout
 
-Every stack operand reaches materialization with a resolved signed frame
-offset and stack kind. [Storage identity](../src/jit/transfer_storage.h)
-uses the byte range starting at eight times the offset, with length
-given by the allocation type. Projection preserves the original kind and
-offset for emission. Distinct spellings of the same extent therefore
-share dependencies.
+Every stack operand reaches materialization with a stack kind and a
+resolved signed 32-bit byte offset from the managed frame pointer.
+[Storage identity](../src/jit/transfer_storage.h) uses the byte range
+starting at that offset, with length given by the allocation type.
+Projection preserves the kind and byte offset for emission. Distinct
+spellings of the same extent therefore share dependencies.
+
+The current [allocator](../src/jit/allocation_publication.cpp) maps spill
+slot `i` to byte offset `-8 * (ordinary_extent + i + 1)`, counting locals
+and temporaries in eight-byte slots. The [interpreter transition](../src/jit/aarch64_transition.cpp)
+converts aligned byte offsets back to frame slots.
 
 A parallel reload and store can reuse a whole slot even across register
 classes. All reads observe the incoming value. The next phase sees the
@@ -2483,7 +2488,7 @@ with the location for that occurrence. It prints explicit copies as
 Following the [GC verification approach](../proofs/gc/README.md), the
 [Lean](../proofs/jit/CloverJIT/MaterializerDifferential/Runner.lean) and
 [C++](../tests/materializer_differential/runner.cpp) runners read the
-same [version 2 fixtures](../tests/materializer_differential/fixtures/)
+same [version 3 fixtures](../tests/materializer_differential/fixtures/)
 and emit complete symbolic results before layout or fallthrough elimination.
 
 Lean assembles each block once and projects its original and possible
@@ -2515,7 +2520,7 @@ instruction order and access metadata that the semantic checks omit.
 
 The [fixture target](../proofs/jit/CloverJIT/MaterializerDifferential/Target.lean)
 instantiates the generic Lean model for AArch64.
-The [version 2 format](../proofs/jit/materializer-differential-format.md#locations-and-configuration)
+The [version 3 format](../proofs/jit/materializer-differential-format.md#locations-and-configuration)
 gives each allocation type its own prefix.
 
 | Allocation type | Register | Stack | Saved | Temporary |
@@ -2554,12 +2559,12 @@ remain independent of AArch64 names and supported types.
 ### Aliased stack slots in fixtures
 
 The [slot table](../proofs/jit/materializer-differential-format.md#locations-and-configuration) requires unique
-`(kind, offset)` pairs. For example,
+`(kind, byte_offset)` pairs. For example,
 
 ```json
 [
-  {"kind": "local_or_temporary", "offset": -7},
-  {"kind": "spill_slot", "offset": -7}
+  {"kind": "local_or_temporary", "byte_offset": -56},
+  {"kind": "spill_slot", "byte_offset": -56}
 ]
 ```
 

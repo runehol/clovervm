@@ -250,10 +250,10 @@ enum class StackLocationKind : uint8_t
 class StackLocation
 {
 public:
-    StackLocation(StackLocationKind kind, int32_t frame_offset);
+    StackLocation(StackLocationKind kind, int32_t byte_offset);
 
     StackLocationKind kind() const;
-    int32_t frame_offset() const;
+    int32_t byte_offset() const;
 
     bool aliases(const StackLocation &other) const;
 };
@@ -271,11 +271,11 @@ public:
 };
 ```
 
-The signed frame offset uses the same stack-slot coordinate convention as
-`BytecodeValueLocation`. Frame layout can therefore slide offsets directly into
-`StackLocation` without an unsigned remapping layer.
+`StackLocation` uses signed 32-bit byte displacements. Frame layout converts
+interpreter slot indices to bytes. Transitions back to the interpreter
+require aligned displacements that fit the interpreter slot index.
 
-`frame_offset` uniquely identifies the physical stack cell within the compiled
+`byte_offset` uniquely identifies the physical stack cell within the compiled
 frame layout. `kind` does not participate in storage identity or aliasing; it
 records the semantic role of an access and guides instruction generation. Two
 `StackLocation`s with the same frame offset alias even if their kinds differ.
@@ -301,8 +301,8 @@ extent, and safepoint scanning must either describe live spill slots precisely
 or ensure every scanned spill cell contains a safe tagged value.
 
 Allocation frame layout rounds the ordinary local and temporary count to the
-managed-frame ABI alignment. Abstract spill slot `i` then receives frame offset
-`-(ordinary_extent + i + 1)`. The published managed-frame spill extent is the
+managed-frame ABI alignment. Abstract spill slot `i` then receives byte offset
+`-8 * (ordinary_extent + i + 1)`. The published managed-frame spill extent is the
 exact spill-slot count; the spill area itself requires no additional alignment.
 
 The semantic kind lets a target select an addressing mode without changing

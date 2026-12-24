@@ -38,15 +38,15 @@ private def decodeConfig (j : Json) : Decode Config := do
   let mut bindings := []
   let mut byteOffsets := #[]
   for slot in slots do
-    fields slot ["kind", "offset"]
+    fields slot ["kind", "byte_offset"]
     let kind ← (← slot.getObjVal? "kind").getStr?
     unless ["incoming_parameter", "local_or_temporary", "outgoing_call_argument", "spill_slot"].contains kind do
       throw s!"unknown stack kind '{kind}'"
-    let offset ← (← slot.getObjVal? "offset").getInt?
+    let offset ← (← slot.getObjVal? "byte_offset").getInt?
     unless -2147483648 ≤ offset && offset ≤ 2147483647 do throw "stack offset outside int32"
     if bindings.contains (kind, offset) then throw s!"duplicate stack slot ({kind}, {offset})"
     bindings := (kind, offset) :: bindings
-    byteOffsets := byteOffsets.push (offset * 8)
+    byteOffsets := byteOffsets.push offset
   return ⟨(fun | .gpr => gpr | .simd => simd), byteOffsets⟩
 
 private def location (cfg : Config) (ty : AllocationType) (s : String) :
@@ -137,7 +137,7 @@ private def validate (fixture : Fixture) : Decode Unit := do
 
 def decodeFixture (j : Json) : Except String Fixture := do
   fields j ["version", "scratch", "stack_slots", "blocks"]
-  unless (← natField j "version") == 2 do throw "unsupported version"
+  unless (← natField j "version") == 3 do throw "unsupported version"
   let cfg ← decodeConfig j
   let blocks ← (← j.getObjVal? "blocks").getArr?
   if blocks.isEmpty then throw "expected at least one block"

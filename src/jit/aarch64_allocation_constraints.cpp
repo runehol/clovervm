@@ -93,9 +93,11 @@ namespace cl::jit
                     parameter, {},
                     ResultConstraint{
                         AccessTiming::Late,
-                        LocationRequirement::fixed(PhysicalLocation::stack(
-                            StackLocation(StackLocationKind::LocalOrTemporary,
-                                          frame_offset)))});
+                        LocationRequirement::fixed(
+                            PhysicalLocation::stack(StackLocation(
+                                StackLocationKind::LocalOrTemporary,
+                                frame_offset *
+                                    static_cast<int32_t>(sizeof(Value)))))});
             }
 
             if(parameter.kind() != InstructionKind::Parameter)

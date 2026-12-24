@@ -89,11 +89,18 @@ namespace cl::jit
                   aarch64_transition_location(PhysicalLocation::reg(d(31))));
         EXPECT_EQ(TransitionLocation::stack(-17),
                   aarch64_transition_location(PhysicalLocation::stack(
-                      StackLocation(StackLocationKind::SpillSlot, -17))));
+                      StackLocation(StackLocationKind::SpillSlot, -136))));
         EXPECT_EQ(
             TransitionLocation::stack(23),
             aarch64_transition_location(PhysicalLocation::stack(
-                StackLocation(StackLocationKind::IncomingParameter, 23))));
+                StackLocation(StackLocationKind::IncomingParameter, 184))));
+        for(int32_t bytes: {4, 8 * 32768, -8 * 32769})
+        {
+            EXPECT_DEATH(
+                (void)aarch64_transition_location(PhysicalLocation::stack(
+                    {StackLocationKind::SpillSlot, bytes})),
+                "invalid JIT transition stack displacement");
+        }
         EXPECT_EQ(64u, AArch64TransitionRegisterSlotCount);
     }
 
@@ -189,7 +196,7 @@ namespace cl::jit
         locations.assign_result(tag.id(), PhysicalLocation::reg(x(3)));
         locations.assign_result(
             b.id(),
-            PhysicalLocation::stack({StackLocationKind::SpillSlot, -7}));
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -56}));
         const HandAssignedLocations assigned(std::move(locations));
         const SideExitBindings table =
             build_aarch64_side_exit_bindings(*graph, assigned.effective());
@@ -451,7 +458,7 @@ namespace cl::jit
         // this use so recovery must read the spill instead of the definition.
         constexpr int16_t spill_offset = -7;
         const PhysicalLocation spill = PhysicalLocation::stack(
-            {StackLocationKind::SpillSlot, spill_offset});
+            {StackLocationKind::SpillSlot, spill_offset * 8});
         AllocationConstraints constraints(
             make_aarch64_allocation_constraints(*graph).register_classes(),
             {{owner,
@@ -476,7 +483,7 @@ namespace cl::jit
         RegisterStoreStackInstruction store =
             rebuilt->instruction_at(1).as<RegisterStoreStackInstruction>();
         EXPECT_EQ(definition.reg(), store.source());
-        EXPECT_EQ(spill_offset, store.destination().frame_offset());
+        EXPECT_EQ(spill_offset * 8, store.destination().byte_offset());
 
         const SideExitBindings bindings =
             build_aarch64_side_exit_bindings(*output.graph, assignments);

@@ -12,9 +12,9 @@ private def check (label input expected : String) : IO Unit := do
       throw (IO.userError s!"{label}: expected {expected.compress}, got {actual.compress}")
 
 private def fixture (blocks : String) := r#"{
-  "version":2,
+  "version":3,
   "scratch":{"gpr":{"saved":0,"temporary":1},"simd":{"saved":0,"temporary":1}},
-  "stack_slots":[{"kind":"outgoing_call_argument","offset":0},{"kind":"spill_slot","offset":-4}],
+  "stack_slots":[{"kind":"outgoing_call_argument","byte_offset":0},{"kind":"spill_slot","byte_offset":-32}],
   "blocks":"# ++ blocks ++ "}"
 
 def main : IO Unit := do

@@ -34,10 +34,7 @@ namespace cl::jit
             return reg;
         }
 
-        // Frame offsets count eight-byte slots, even for narrower accesses.
-        constexpr int64_t slot_bytes = 8;
-        return StackExtent{location.stack().frame_offset() * slot_bytes,
-                           byte_width(type)};
+        return StackExtent{location.stack().byte_offset(), byte_width(type)};
     }
 
     constexpr bool interferes(const Storage &lhs, const Storage &rhs)

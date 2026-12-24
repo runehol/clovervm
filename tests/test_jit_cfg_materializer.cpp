@@ -78,7 +78,7 @@ namespace cl::jit
                 instruction.as<RegisterLoadStackInstruction>();
             EXPECT_EQ(dst, load.destination());
             EXPECT_EQ(src.kind(), load.source().kind());
-            EXPECT_EQ(src.frame_offset(), load.source().frame_offset());
+            EXPECT_EQ(src.byte_offset(), load.source().byte_offset());
         }
 
         void expect_store(Instruction instruction, StackLocation dst,
@@ -89,7 +89,7 @@ namespace cl::jit
                 instruction.as<RegisterStoreStackInstruction>();
             EXPECT_EQ(src, store.source());
             EXPECT_EQ(dst.kind(), store.destination().kind());
-            EXPECT_EQ(dst.frame_offset(), store.destination().frame_offset());
+            EXPECT_EQ(dst.byte_offset(), store.destination().byte_offset());
         }
 
         void expect_move(Instruction instruction, PhysicalRegister dst,
@@ -171,9 +171,9 @@ namespace cl::jit
         ControlFlowGraph *original = builder.finalize();
 
         const PhysicalLocation source =
-            PhysicalLocation::stack({StackLocationKind::SpillSlot, -1});
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -8});
         const PhysicalLocation destination =
-            PhysicalLocation::stack({StackLocationKind::SpillSlot, -2});
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -16});
         const std::array reload{Transfer{AllocationType::GPR64, source,
                                          PhysicalLocation::reg(x(1))}};
         const std::array copy{move(x(2), x(1))};
@@ -192,13 +192,13 @@ namespace cl::jit
         const Block *block = output.graph->normal_entry_block();
         ASSERT_EQ(4u, block->instruction_ids().size());
         auto load = block->instruction_at(0).as<RegisterLoadStackInstruction>();
-        EXPECT_EQ(-1, load.source().frame_offset());
+        EXPECT_EQ(-8, load.source().byte_offset());
         EXPECT_EQ(x(1), load.destination());
         expect_move(block->instruction_at(1), x(2), x(1));
         // Composition lets the store reuse the first load across phases.
         auto saved =
             block->instruction_at(2).as<RegisterStoreStackInstruction>();
-        EXPECT_EQ(-2, saved.destination().frame_offset());
+        EXPECT_EQ(-16, saved.destination().byte_offset());
         EXPECT_EQ(x(1), saved.source());
         EXPECT_EQ(ret.id(), block->instruction_ids().back());
     }
@@ -214,9 +214,9 @@ namespace cl::jit
             entry, TaggedValueRef(value));
         auto *original = builder.finalize();
 
-        auto a = PhysicalLocation::stack({StackLocationKind::SpillSlot, -7});
+        auto a = PhysicalLocation::stack({StackLocationKind::SpillSlot, -56});
         auto b =
-            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -2});
+            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -16});
         const std::array simd{move(v(1), v(2)), move(v(2), v(1))};
         const std::array gpr{Transfer{AllocationType::GPR64, b, a},
                              Transfer{AllocationType::GPR64, a, b}};
@@ -240,9 +240,9 @@ namespace cl::jit
             auto store = block->instruction_at(i + 5)
                              .as<RegisterStoreStackInstruction>();
             auto cell = i == 0 ? a.stack() : b.stack();
-            EXPECT_EQ(cell.frame_offset(), load.source().frame_offset());
+            EXPECT_EQ(cell.byte_offset(), load.source().byte_offset());
             EXPECT_EQ(cell.kind(), load.source().kind());
-            EXPECT_EQ(cell.frame_offset(), store.destination().frame_offset());
+            EXPECT_EQ(cell.byte_offset(), store.destination().byte_offset());
             EXPECT_EQ(cell.kind(), store.destination().kind());
             EXPECT_EQ(i == 0 ? x(16) : x(17), load.destination());
             EXPECT_EQ(i == 0 ? x(17) : x(16), store.source());
@@ -429,9 +429,9 @@ namespace cl::jit
         ControlFlowGraph *original = builder.finalize();
 
         const PhysicalLocation a =
-            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -1});
+            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -8});
         const PhysicalLocation b =
-            PhysicalLocation::stack({StackLocationKind::SpillSlot, -2});
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -16});
         const std::array incoming{
             Transfer{GPR64, PhysicalLocation::reg(x(1)), a},
             Transfer{SIMD64, a, PhysicalLocation::reg(v(0))},
@@ -484,11 +484,11 @@ namespace cl::jit
         ControlFlowGraph *original = builder.finalize();
 
         const PhysicalLocation a =
-            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -7});
+            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -56});
         const PhysicalLocation alias =
-            PhysicalLocation::stack({StackLocationKind::SpillSlot, -7});
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -56});
         const PhysicalLocation b =
-            PhysicalLocation::stack({StackLocationKind::SpillSlot, -8});
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -64});
         const std::array swap{Transfer{GPR64, b, alias},
                               Transfer{SIMD64, a, b}};
         const std::array undo{Transfer{SIMD64, b, a},

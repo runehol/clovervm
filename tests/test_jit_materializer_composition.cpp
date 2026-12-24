@@ -27,11 +27,11 @@ namespace cl::jit::materializer
         const PhysicalLocation d4 =
             PhysicalLocation::reg({RegisterClass::SIMD, 4});
         const PhysicalLocation local =
-            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -7});
+            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -56});
         const PhysicalLocation alias =
-            PhysicalLocation::stack({StackLocationKind::SpillSlot, -7});
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -56});
         const PhysicalLocation slot =
-            PhysicalLocation::stack({StackLocationKind::SpillSlot, -8});
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -64});
 
         // Distinct initial values, one per physical cell. All stack accesses
         // in these fixtures are eight bytes, so frame offsets suffice here.

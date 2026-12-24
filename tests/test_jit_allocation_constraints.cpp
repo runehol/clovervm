@@ -150,8 +150,8 @@ namespace cl::jit
         EXPECT_EQ(StackLocationKind::OutgoingCallArgument, outgoing.kind());
         EXPECT_EQ(StackLocationKind::LocalOrTemporary, local.kind());
         EXPECT_EQ(StackLocationKind::SpillSlot, spill.kind());
-        EXPECT_EQ(7, incoming.frame_offset());
-        EXPECT_EQ(-19, spill.frame_offset());
+        EXPECT_EQ(7, incoming.byte_offset());
+        EXPECT_EQ(-19, spill.byte_offset());
         EXPECT_TRUE(incoming.aliases(outgoing));
         EXPECT_FALSE(incoming.aliases(local));
     }
@@ -207,7 +207,7 @@ namespace cl::jit
             LocationRequirement::fixed(PhysicalLocation::stack(
                 StackLocation(StackLocationKind::OutgoingCallArgument, -17)));
         EXPECT_EQ(LocationRequirement::Kind::FixedLocation, fixed_stack.kind());
-        EXPECT_EQ(-17, fixed_stack.fixed_location().stack().frame_offset());
+        EXPECT_EQ(-17, fixed_stack.fixed_location().stack().byte_offset());
 
         LocationRequirement fixed_operand_copy =
             LocationRequirement::fixed_operand_copy(x63);

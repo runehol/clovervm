@@ -18,10 +18,10 @@ namespace cl::jit::materializer
         constexpr PhysicalRegister x3(RegisterClass::GPR, 3);
         constexpr PhysicalRegister d0(RegisterClass::SIMD, 0);
         constexpr PhysicalRegister d1(RegisterClass::SIMD, 1);
-        constexpr StackLocation a(StackLocationKind::LocalOrTemporary, -1);
-        constexpr StackLocation alias(StackLocationKind::SpillSlot, -1);
-        constexpr StackLocation b(StackLocationKind::SpillSlot, -2);
-        constexpr StackLocation c(StackLocationKind::SpillSlot, -3);
+        constexpr StackLocation a(StackLocationKind::LocalOrTemporary, -8);
+        constexpr StackLocation alias(StackLocationKind::SpillSlot, -8);
+        constexpr StackLocation b(StackLocationKind::SpillSlot, -16);
+        constexpr StackLocation c(StackLocationKind::SpillSlot, -24);
         constexpr ScratchRegister saved = ScratchRegister::Saved;
         constexpr ScratchRegister temp = ScratchRegister::Temporary;
 
@@ -49,7 +49,7 @@ namespace cl::jit::materializer
         void check_operand(StackLocation expected, StackLocation actual)
         {
             EXPECT_EQ(expected.kind(), actual.kind());
-            EXPECT_EQ(expected.frame_offset(), actual.frame_offset());
+            EXPECT_EQ(expected.byte_offset(), actual.byte_offset());
         }
 
         void check(const TransferSequence &phases, const Copies &expected)

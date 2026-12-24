@@ -81,8 +81,8 @@ namespace cl::jit::differential
             std::set<std::pair<StackLocationKind, int32_t>> bindings;
             for(const auto &slot: array(value))
             {
-                fields(slot, {"kind", "offset"});
-                const auto &offset = slot.at("offset");
+                fields(slot, {"kind", "byte_offset"});
+                const auto &offset = slot.at("byte_offset");
                 if(!offset.is_number_integer() ||
                    (offset.is_number_unsigned()
                         ? !std::in_range<int32_t>(offset.get<uint64_t>())
@@ -275,7 +275,7 @@ namespace cl::jit::differential
         {
             auto input = Json::parse(text);
             fields(input, {"version", "scratch", "stack_slots", "blocks"});
-            if(natural(input.at("version")) != 2)
+            if(natural(input.at("version")) != 3)
                 throw FormatError("unsupported version");
             const auto &scratch = input.at("scratch");
             fields(scratch, {"gpr", "simd"});

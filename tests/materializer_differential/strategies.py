@@ -106,18 +106,18 @@ def valid_fixtures(draw, *, max_blocks=5, max_body=4, max_phases=3, max_assignme
         numbers = draw(st.lists(st.integers(0, 63), min_size=6, max_size=6, unique=True))
         scratch[name] = {"saved": numbers[0], "temporary": numbers[1]}
         registers[cls] = [f"{cls}{n}" for n in numbers[2:]]
-    offsets = draw(st.lists(st.integers(-(2**31), 2**31 - 1), max_size=6, unique=True))
-    slots = [{"kind": draw(st.sampled_from(KINDS)), "offset": offset} for offset in offsets]
+    offsets = draw(st.lists(st.integers(-(2**28), 2**28 - 1).map(lambda n: n * 8), max_size=6, unique=True))
+    slots = [{"kind": draw(st.sampled_from(KINDS)), "byte_offset": offset} for offset in offsets]
 
     # Add a second spelling deliberately instead of relying on a collision
     # between randomly chosen int32 offsets.
     if slots and len(slots) < 6 and draw(st.booleans()):
         base = draw(st.sampled_from(slots))
         kinds = [kind for kind in KINDS if kind != base["kind"]]
-        slots.append({"kind": draw(st.sampled_from(kinds)), "offset": base["offset"]})
+        slots.append({"kind": draw(st.sampled_from(kinds)), "byte_offset": base["byte_offset"]})
     aliases = {}
     for index, slot in enumerate(slots):
-        aliases.setdefault(slot["offset"], []).append(index)
+        aliases.setdefault(slot["byte_offset"], []).append(index)
 
     ids = draw(st.lists(st.integers(0, 65535), min_size=1, max_size=max_blocks, unique=True))
     topology = []
@@ -133,7 +133,7 @@ def valid_fixtures(draw, *, max_blocks=5, max_body=4, max_phases=3, max_assignme
         count = draw(st.integers(0, max_phases))
         if count >= 2 and max_assignments and len(slots) > len(aliases) and draw(st.booleans()):
             # Rewrite one destination through its other spelling and type.
-            offset = slots[-1]["offset"]
+            offset = slots[-1]["byte_offset"]
             i, j = aliases[offset]
             phases = [[[f"xstack{i}", registers["x"][0]]],
                       [[f"dstack{j}", registers["d"][0]]]]
@@ -145,10 +145,10 @@ def valid_fixtures(draw, *, max_blocks=5, max_body=4, max_phases=3, max_assignme
                 phase = locations.arbitrary(draw, max_assignments)
             for dst, src in phase:
                 if src[1:].startswith("stack"):
-                    locations.types[slots[int(src[6:])]["offset"]] = src[0]
+                    locations.types[slots[int(src[6:])]["byte_offset"]] = src[0]
             for dst, _ in phase:
                 if dst[1:].startswith("stack"):
-                    locations.types[slots[int(dst[6:])]["offset"]] = dst[0]
+                    locations.types[slots[int(dst[6:])]["byte_offset"]] = dst[0]
             phases.append(phase)
         return phases
 
@@ -183,4 +183,4 @@ def valid_fixtures(draw, *, max_blocks=5, max_body=4, max_phases=3, max_assignme
             else:
                 term["true"], term["false"] = edges
         blocks.append({"id": block_id, "entry": entry, "body": body, "terminator": term})
-    return {"version": 2, "scratch": scratch, "stack_slots": slots, "blocks": blocks}
+    return {"version": 3, "scratch": scratch, "stack_slots": slots, "blocks": blocks}

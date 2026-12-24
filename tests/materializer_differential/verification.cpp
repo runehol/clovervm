@@ -63,6 +63,19 @@ namespace cl::jit::differential
     {
         Summary summary;
         std::vector<Origin> writes;
+        std::vector<Storage> cells;
+        auto check = [&](const Storage &location) {
+            if(!std::holds_alternative<StackExtent>(location))
+                return;
+            for(const Storage &cell: cells)
+            {
+                if(location == cell)
+                    return;
+                if(interferes(location, cell))
+                    throw FormatError("partially overlapping stack accesses");
+            }
+            cells.push_back(location);
+        };
         for(const Sequence *part: {&first, &second})
         {
             for(const Phase &phase: *part)
@@ -72,11 +85,14 @@ namespace cl::jit::differential
                 writes.clear();
                 for(const Transfer &transfer: phase)
                 {
-                    const Storage source =
-                        summary.origin(storage(transfer.type, transfer.source));
+                    const Storage src = storage(transfer.type, transfer.source);
+                    const Storage dst =
+                        storage(transfer.type, transfer.destination);
+                    check(src);
+                    check(dst);
+                    const Storage source = summary.origin(src);
                     require(summary, source, transfer.type);
-                    writes.push_back(
-                        {storage(transfer.type, transfer.destination), source});
+                    writes.push_back({dst, source});
                 }
                 for(const Origin &update: writes)
                     write(summary.origins, update);

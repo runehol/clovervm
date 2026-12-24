@@ -126,7 +126,7 @@ namespace cl::jit::differential
     TEST(JitMaterializerRunner, SparseIdsAndCancelledSelfEdge)
     {
         const auto fixture = parse_fixture(R"({
-          "version":2,
+          "version":3,
           "scratch":{"gpr":{"saved":16,"temporary":17},"simd":{"saved":30,"temporary":31}},
           "stack_slots":[],
           "blocks":[
@@ -181,9 +181,9 @@ namespace cl::jit::differential
         Json branch_input()
         {
             return Json::parse(R"({
-              "version":2,
+              "version":3,
               "scratch":{"gpr":{"saved":16,"temporary":17},"simd":{"saved":30,"temporary":31}},
-              "stack_slots":[{"kind":"spill_slot","offset":-3},{"kind":"local_or_temporary","offset":-9}],
+              "stack_slots":[{"kind":"spill_slot","byte_offset":-24},{"kind":"local_or_temporary","byte_offset":-72}],
               "blocks":[{"id":9,"entry":[],"body":[{"id":13,"before":[]}],
                 "terminator":{"id":7,"kind":"conditional_branch","before":[],"exit":[],
                   "true":{"target":9,"transfers":[[["xstack0","xstack1"],["xstack1","xstack0"]]]},
@@ -248,16 +248,16 @@ namespace cl::jit::differential
         auto changed = Json::parse(serialize_result(other, input, output));
         EXPECT_EQ(changed["blocks"][1]["body"][0],
                   Json::array({"load", "xtemporary", "xstack1"}));
-        other.slots[1] = {StackLocationKind::IncomingParameter, -3};
+        other.slots[1] = {StackLocationKind::IncomingParameter, -24};
         expect_rejection(other, input, output, "unmapped stack location");
-        other.slots[1] = {StackLocationKind::SpillSlot, -4};
+        other.slots[1] = {StackLocationKind::SpillSlot, -32};
         expect_rejection(other, input, output, "unmapped stack location");
     }
 
     TEST(JitMaterializerRunner, VerifiesEachRunIncludingEmptyRuns)
     {
         const Fixture fixture = parse_fixture(R"({
-          "version":2,
+          "version":3,
           "scratch":{"gpr":{"saved":16,"temporary":17},"simd":{"saved":30,"temporary":31}},
           "stack_slots":[],
           "blocks":[{"id":9,"entry":[[["x1","x2"]]],"body":[{"id":13,"before":[]}],

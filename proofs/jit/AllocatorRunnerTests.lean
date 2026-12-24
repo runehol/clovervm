@@ -214,6 +214,14 @@ private def checkSpillPublication (result : Json) : IO Unit := do
   let pub ← IO.ofExcept (result.getObjVal? "publication")
   expectField pub "occurrences" (← IO.ofExcept (Lean.Json.parse
     r#"[[["result",1],"xstack1"],[["result",2],"dstack1"],[["result",4],"tstack1"]]"#))
+  let single ← withRanges (.arr #[rangeAt "gpr64" 1])
+  for (index, fits) in [(268435455, true), (268435456, false)] do
+    let place := Json.mkObj [("bundle", Json.arr #[.str "result", toJson 1]),
+      ("slice", toJson 0), ("location", Json.mkObj [("spill", toJson index), ("size", toJson 8)])]
+    let actions := Json.arr #[Json.mkObj [("place", place)]]
+    let out ← IO.ofExcept (run (single.setObjVal! "actions" actions))
+    unless (out.getObjVal? "publication").isOk == fits do throw (IO.userError "spill displacement")
+    unless fits do expectField out "publication_error" (.str "frame_offset_overflow")
   for (ty, size) in [("gpr32", 4), ("simd128", 16)] do
     let wide ← withRanges (.arr #[rangeAt ty 1])
     -- A register assignment of the same width still publishes.

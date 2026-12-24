@@ -943,7 +943,7 @@ namespace cl::jit
 
             bool fits(StackLocation stack, const LiveBundle &bundle) const
             {
-                auto found = stack_occupancy_.find(stack.frame_offset());
+                auto found = stack_occupancy_.find(stack.byte_offset());
                 if(found == stack_occupancy_.end())
                 {
                     return true;
@@ -967,7 +967,7 @@ namespace cl::jit
                 RegisterOccupancy &occupancy =
                     location.is_register()
                         ? occupancy_[location.reg()]
-                        : stack_occupancy_[location.stack().frame_offset()];
+                        : stack_occupancy_[location.stack().byte_offset()];
                 for(const BundleFragment &fragment:
                     bundles_[bundle_id.value()].fragments)
                 {

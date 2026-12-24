@@ -174,12 +174,12 @@ namespace cl::jit
                 if(register_class(transfer.type) == reload_class &&
                    transfer.source.is_stack())
                 {
-                    reload = transfer.source.stack().frame_offset();
+                    reload = transfer.source.stack().byte_offset();
                 }
                 if(register_class(transfer.type) == RegisterClass::GPR &&
                    transfer.destination.is_stack())
                 {
-                    store = transfer.destination.stack().frame_offset();
+                    store = transfer.destination.stack().byte_offset();
                 }
             }
             ASSERT_TRUE(reload);
@@ -1088,9 +1088,9 @@ namespace cl::jit
         auto *graph = builder.finalize();
 
         auto incoming =
-            PhysicalLocation::stack({StackLocationKind::IncomingParameter, 4});
+            PhysicalLocation::stack({StackLocationKind::IncomingParameter, 32});
         auto outgoing = PhysicalLocation::stack(
-            {StackLocationKind::OutgoingCallArgument, 4});
+            {StackLocationKind::OutgoingCallArgument, 32});
         EXPECT_TRUE(incoming.aliases(outgoing));
         EXPECT_EQ(incoming, outgoing);
         EXPECT_FALSE(incoming.exactly_matches(outgoing));
@@ -1123,7 +1123,7 @@ namespace cl::jit
                   definition.stack().kind());
         EXPECT_TRUE(assignments.input(op, 0).is_register());
         ASSERT_TRUE(input.is_stack());
-        EXPECT_EQ(4, input.stack().frame_offset());
+        EXPECT_EQ(32, input.stack().byte_offset());
         ASSERT_EQ(StackLocationKind::OutgoingCallArgument,
                   input.stack().kind());
         verify_published_allocation(*graph, problem.value(), allocation.value(),
@@ -1145,7 +1145,7 @@ namespace cl::jit
 
         LocationRequirement incoming =
             LocationRequirement::fixed(PhysicalLocation::stack(
-                StackLocation(StackLocationKind::IncomingParameter, 4)));
+                StackLocation(StackLocationKind::IncomingParameter, 32)));
         std::vector<InstructionAllocationConstraints> overrides;
         overrides.emplace_back(parameter,
                                std::vector<ProgramValueUseConstraint>{},
@@ -1169,15 +1169,15 @@ namespace cl::jit
         ASSERT_TRUE(entry_location.is_stack());
         EXPECT_EQ(StackLocationKind::IncomingParameter,
                   entry_location.stack().kind());
-        EXPECT_EQ(4, entry_location.stack().frame_offset());
+        EXPECT_EQ(32, entry_location.stack().byte_offset());
         EXPECT_EQ(x0, prepared.fixed_constraints()[1].location.reg());
 
         std::string dump = format_prepared_allocation(prepared);
         EXPECT_NE(std::string::npos,
-                  dump.find("fixed = incoming_parameter(4)"));
+                  dump.find("fixed = incoming_parameter(32)"));
         EXPECT_NE(std::string::npos, dump.find("fixed = x0"));
         EXPECT_NE(std::string::npos,
-                  dump.find("fixed = [o0:incoming_parameter(4), o1:x0]"));
+                  dump.find("fixed = [o0:incoming_parameter(32), o1:x0]"));
 
         auto assignment_result = assign_bundles(prepared, constraints);
         ASSERT_TRUE(assignment_result);
@@ -1188,7 +1188,7 @@ namespace cl::jit
             allocation.locations().physical_location_for(BundleId(0));
         ASSERT_TRUE(stack.is_stack());
         EXPECT_EQ(StackLocationKind::IncomingParameter, stack.stack().kind());
-        EXPECT_EQ(4, stack.stack().frame_offset());
+        EXPECT_EQ(32, stack.stack().byte_offset());
         EXPECT_EQ(x0, allocation.locations().location_for(BundleId(1)).reg());
         ASSERT_EQ(1u, allocation.transfers().sets().size());
         EXPECT_EQ(TransferPoint::before_instruction(return_instruction),
@@ -1227,7 +1227,7 @@ namespace cl::jit
 
         LocationRequirement incoming =
             LocationRequirement::fixed(PhysicalLocation::stack(
-                StackLocation(StackLocationKind::IncomingParameter, 4)));
+                StackLocation(StackLocationKind::IncomingParameter, 32)));
         std::vector<InstructionAllocationConstraints> overrides;
         overrides.emplace_back(parameter,
                                std::vector<ProgramValueUseConstraint>{},
@@ -1269,7 +1269,7 @@ namespace cl::jit
         PhysicalLocation location =
             allocation.locations().physical_location_for(BundleId(0));
         ASSERT_TRUE(location.is_stack());
-        EXPECT_EQ(4, location.stack().frame_offset());
+        EXPECT_EQ(32, location.stack().byte_offset());
         EXPECT_TRUE(allocation.transfers().sets().empty());
 
         auto layout = AllocationFrameLayout::create(
@@ -1305,10 +1305,10 @@ namespace cl::jit
 
         LocationRequirement lhs_stack =
             LocationRequirement::fixed(PhysicalLocation::stack(
-                StackLocation(StackLocationKind::IncomingParameter, 4)));
+                StackLocation(StackLocationKind::IncomingParameter, 32)));
         LocationRequirement rhs_stack =
             LocationRequirement::fixed(PhysicalLocation::stack(
-                StackLocation(StackLocationKind::IncomingParameter, 3)));
+                StackLocation(StackLocationKind::IncomingParameter, 24)));
         std::vector<InstructionAllocationConstraints> overrides;
         overrides.emplace_back(lhs, std::vector<ProgramValueUseConstraint>{},
                                ResultConstraint{AccessTiming::Late, lhs_stack});
@@ -1336,8 +1336,8 @@ namespace cl::jit
         EXPECT_EQ(BundleId(4), set.transfers[1].destination);
 
         EXPECT_EQ("allocation_result {\n"
-                  "  b0 [[1, 2):l0] = incoming_parameter(4)\n"
-                  "  b1 [[1, 2):l1] = incoming_parameter(3)\n"
+                  "  b0 [[1, 2):l0] = incoming_parameter(32)\n"
+                  "  b1 [[1, 2):l1] = incoming_parameter(24)\n"
                   "  b2 [[3, 5):l2] = x0\n"
                   "  b3 [[2, 3):l0] = x0\n"
                   "  b4 [[2, 3):l1] = x1\n"
@@ -1441,9 +1441,9 @@ namespace cl::jit
         auto layout = AllocationFrameLayout::create(*graph, 0);
         ASSERT_TRUE(layout);
         const auto incoming =
-            PhysicalLocation::stack({StackLocationKind::IncomingParameter, 8});
+            PhysicalLocation::stack({StackLocationKind::IncomingParameter, 64});
         const auto local =
-            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -1});
+            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -8});
         const auto reg = PhysicalLocation::reg(v0);
         auto published = [&] {
             PreparedAllocationProblem problem({}, {}, {}, {}, {}, {}, {}, {});
@@ -1509,9 +1509,9 @@ namespace cl::jit
         auto y = PhysicalLocation::reg(x1);
         auto v = PhysicalLocation::reg(v0);
         auto local =
-            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -1});
+            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -8});
         auto spill =
-            PhysicalLocation::stack({StackLocationKind::SpillSlot, -1});
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -8});
         constexpr auto gpr = AllocationType::GPR64;
         constexpr auto simd = AllocationType::SIMD64;
         auto scratch = gpr_constraints(default_gprs).materialization_scratch();
@@ -1576,12 +1576,12 @@ namespace cl::jit
         auto a = TransferPoint::block_edge(left);
         auto b = TransferPoint::block_edge(right);
         auto slot =
-            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -1});
+            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -8});
         Transfer store{AllocationType::GPR64, PhysicalLocation::reg(x0), slot};
         Transfer load{AllocationType::SIMD64, slot, PhysicalLocation::reg(v0)};
-        Transfer other{
-            AllocationType::GPR64, PhysicalLocation::reg(x1),
-            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -2})};
+        Transfer other{AllocationType::GPR64, PhysicalLocation::reg(x1),
+                       PhysicalLocation::stack(
+                           {StackLocationKind::LocalOrTemporary, -16})};
 
         verify_transfers(*graph,
                          {{start, store}, {before, load}, {exit, store}});
@@ -1620,7 +1620,7 @@ namespace cl::jit
                     2, LiveBundle{RegisterClass::GPR, {}, {}, 0, 0}),
                 BundleLocationAssignments(
                     {ProgramLocation::physical(
-                         PhysicalLocation::stack({kind, 4})),
+                         PhysicalLocation::stack({kind, 32})),
                      ProgramLocation::physical(PhysicalLocation::reg(x0))}),
                 std::move(transfers), {}, 0);
         };
@@ -1668,9 +1668,9 @@ namespace cl::jit
         ControlFlowGraph *graph = builder.finalize();
 
         constexpr StackLocation fp_slot(StackLocationKind::IncomingParameter,
-                                        4);
+                                        32);
         constexpr StackLocation pc_slot(StackLocationKind::IncomingParameter,
-                                        5);
+                                        40);
         auto from_stack = [](Instruction parameter, StackLocation slot) {
             return InstructionAllocationConstraints(
                 parameter, {},
@@ -1712,12 +1712,10 @@ namespace cl::jit
                 instruction.as<RegisterLoadStackInstruction>();
             EXPECT_EQ(StackLocationKind::IncomingParameter,
                       load.source().kind());
-            loaded_fp |=
-                load.source().frame_offset() == fp_slot.frame_offset() &&
-                load.destination() == x1;
-            loaded_pc |=
-                load.source().frame_offset() == pc_slot.frame_offset() &&
-                load.destination() == x2;
+            loaded_fp |= load.source().byte_offset() == fp_slot.byte_offset() &&
+                         load.destination() == x1;
+            loaded_pc |= load.source().byte_offset() == pc_slot.byte_offset() &&
+                         load.destination() == x2;
         }
         EXPECT_TRUE(loaded_fp);
         EXPECT_TRUE(loaded_pc);
@@ -1807,7 +1805,7 @@ namespace cl::jit
         // The covering bundle is spilled, then a fixed copy puts this
         // operand back in the register named by its definition.
         const PhysicalLocation spill =
-            PhysicalLocation::stack({StackLocationKind::SpillSlot, -1});
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -8});
         locations.assign_input(op, 0, spill);
         EXPECT_TRUE(locations.input(op, 0).exactly_matches(spill));
         locations.assign_input(op, 0, PhysicalLocation::reg(x0));
@@ -2326,6 +2324,19 @@ namespace cl::jit
         EXPECT_EQ(TransferPoint::before_instruction(return_instruction),
                   allocation.transfers().sets()[1].point);
 
+        constexpr uint32_t max_spills = (uint32_t{1} << 28) - 4;
+        auto largest = AllocationFrameLayout::create(*graph, max_spills);
+        ASSERT_TRUE(largest);
+        EXPECT_EQ(INT32_MIN, largest.value()
+                                 .resolve(ProgramLocation::spill_slot(
+                                     SpillSlotId(max_spills - 1)))
+                                 .stack()
+                                 .byte_offset());
+        auto overflow = AllocationFrameLayout::create(*graph, max_spills + 1);
+        ASSERT_FALSE(overflow);
+        EXPECT_EQ(RegisterAllocationError::FrameOffsetOverflow,
+                  overflow.error());
+
         auto result = allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(result);
         const auto &[published, output] = result.value();
@@ -2345,7 +2356,7 @@ namespace cl::jit
         ASSERT_EQ(1u, phases[0].size());
         ASSERT_EQ(1u, phases[1].size());
         auto spill =
-            PhysicalLocation::stack({StackLocationKind::SpillSlot, -5});
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -40});
         auto source = allocation.locations().physical_location_for(BundleId(0));
         EXPECT_EQ((Transfer{AllocationType::GPR64, source, spill}),
                   phases[0][0]);
@@ -2379,14 +2390,14 @@ namespace cl::jit
             rebuilt->instruction_at(1).as<RegisterStoreStackInstruction>();
         EXPECT_EQ(source.reg(), store.source());
         EXPECT_EQ(StackLocationKind::SpillSlot, store.destination().kind());
-        EXPECT_EQ(-5, store.destination().frame_offset());
+        EXPECT_EQ(-40, store.destination().byte_offset());
         EXPECT_EQ(call.id(), rebuilt->instruction_ids()[2]);
         ASSERT_EQ(InstructionKind::RegisterLoadStack,
                   rebuilt->instruction_at(3).kind());
         auto load =
             rebuilt->instruction_at(3).as<RegisterLoadStackInstruction>();
         EXPECT_EQ(StackLocationKind::SpillSlot, load.source().kind());
-        EXPECT_EQ(-5, load.source().frame_offset());
+        EXPECT_EQ(-40, load.source().byte_offset());
         EXPECT_EQ(x0, load.destination());
         EXPECT_EQ(return_instruction.id(), rebuilt->instruction_ids()[4]);
     }

@@ -485,6 +485,11 @@ Hold packing and the eviction weight function fixed throughout the search.
 
 ## 8. C++ mechanisms and strategy
 
+- [x] **8a.1** Store signed 32-bit byte displacements in `StackLocation`.
+  Keep interpreter indices in frame slots and preserve the two-word instruction
+  encoding. Check spill displacement bounds, transition alignment and partial
+  overlap in [materializer fixture format v3](../proofs/jit/materializer-differential-format.md).
+  Allocator fixtures keep version 1 and use the same displacement bounds.
 - [ ] Construct instruction anchors from `InstructionId` and replace
   `BlockEdge*` with `BlockEdgeId` in edge argument anchors and connections.
   Check that two arms targeting the same block remain distinguishable.

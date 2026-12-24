@@ -268,7 +268,7 @@ namespace cl::jit
                 auto decoded = decode_instruction_attribute_StackLocation(
                     nullptr, words.data());
                 EXPECT_EQ(kind, decoded.kind());
-                EXPECT_EQ(offset, decoded.frame_offset());
+                EXPECT_EQ(offset, decoded.byte_offset());
             }
         }
     }
@@ -312,12 +312,12 @@ namespace cl::jit
         for(auto stack: {load.source(), store.destination()})
         {
             EXPECT_EQ(spill.kind(), stack.kind());
-            EXPECT_EQ(spill.frame_offset(), stack.frame_offset());
+            EXPECT_EQ(spill.byte_offset(), stack.byte_offset());
         }
         EXPECT_EQ(move.slot(0), load.slot(2));
         EXPECT_EQ(move.slot(1), store.slot(2));
         EXPECT_EQ(static_cast<uint32_t>(spill.kind()), load.slot(0));
-        EXPECT_EQ(static_cast<uint32_t>(spill.frame_offset()), load.slot(1));
+        EXPECT_EQ(static_cast<uint32_t>(spill.byte_offset()), load.slot(1));
         EXPECT_EQ(load.slot(0), store.slot(0));
         EXPECT_EQ(load.slot(1), store.slot(1));
     }

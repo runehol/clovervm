@@ -1897,11 +1897,11 @@ outgoing call arguments and spill slots. For any two valid stack locations
 in the same frame,
 
 ```text
-a.kind ≠ b.kind → a.frameOffset ≠ b.frameOffset
+a.kind ≠ b.kind → a.byteOffset ≠ b.byteOffset
 ```
 
 To project a stack access to its [physical byte extent](../src/jit/transfer_storage.h),
-multiply the signed [frame offset](../src/jit/physical_location.h) by eight.
+use the signed 32-bit [byte offset](../src/jit/physical_location.h) directly.
 The allocation type determines the access width. The current allocator
 uses eight-byte values. For a future four-byte spill, reserve eight bytes
 of frame space and access the first four. The other four bytes are padding.
@@ -1922,7 +1922,7 @@ the accesses occur in separate sequences.
 This strengthens the
 [current frame layout contract](jit-register-allocation-materialization.md#shared-frame-layout).
 The [allocator tests](../tests/test_jit_register_allocator.cpp) deliberately
-alias an incoming parameter and an outgoing argument at offset `4`. That
+alias an incoming parameter and an outgoing argument at byte offset `32`. That
 synthetic layout falls outside the proposed contract.
 
 ### Storage compatibility

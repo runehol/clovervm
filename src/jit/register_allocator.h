@@ -21,6 +21,7 @@ namespace cl::jit
         RequiresConstraintFixup,
         RequiresSplittingOrSpilling,
         MissingBytecodeStateOrder,
+        FrameOffsetOverflow,
         UnsupportedEntryArity,
     };
 

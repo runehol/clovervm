@@ -1346,7 +1346,7 @@ namespace cl::jit
         CompilationStorage *, uint32_t *words, StackLocation location)
     {
         words[0] = static_cast<uint32_t>(location.kind());
-        words[1] = std::bit_cast<uint32_t>(location.frame_offset());
+        words[1] = std::bit_cast<uint32_t>(location.byte_offset());
     }
 
     inline void encode_instruction_attribute_BytecodePCOffset(

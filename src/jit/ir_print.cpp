@@ -73,7 +73,7 @@ namespace cl::jit
         }
         StackLocation stack = location.stack();
         return fmt::format("{}({})", stack_location_kind_name(stack.kind()),
-                           stack.frame_offset());
+                           stack.byte_offset());
     }
 
     namespace

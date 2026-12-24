@@ -65,7 +65,7 @@ private def decodeClass (j : Json) : Decode ClassConfig := do
 private def decodeCell (j : Json) : Decode StackCell := do
   fields j ["byte_offset", "size"]
   let offset ← (← j.getObjVal? "byte_offset").getInt?
-  unless -(2^63) ≤ offset && offset < 2^63 do throw "byte_offset outside int64"
+  unless -(2^31) ≤ offset && offset < 2^31 do throw "byte_offset outside int32"
   let size ← uint64Field j "size"
   unless [4, 8, 16].contains size do throw "expected a 4, 8 or 16 byte fixed cell"
   return ⟨offset, size⟩

@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <optional>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace cl::jit
@@ -886,8 +887,13 @@ namespace cl::jit
                     fatal("JIT published spills require frame metadata");
                 }
                 const auto &order = *graph.bytecode_state_order();
-                extent = round_up_to_abi_alignment(order.n_locals() +
-                                                   order.n_temporaries());
+                const uint64_t ordinary =
+                    uint64_t(order.n_locals()) + order.n_temporaries();
+                if(ordinary > (uint64_t{1} << 31) / sizeof(Value))
+                    fatal(
+                        "JIT ordinary frame exceeds signed byte displacement");
+                extent =
+                    round_up_to_abi_alignment(static_cast<uint32_t>(ordinary));
             }
             std::vector<PhysicalLocation> locations;
             locations.reserve(allocation.bundles().size());
@@ -900,10 +906,15 @@ namespace cl::jit
                     locations.push_back(location.physical());
                     continue;
                 }
-                int32_t offset =
-                    -int32_t(extent + 1 + location.spill_slot().value());
-                locations.push_back(PhysicalLocation::stack(
-                    {StackLocationKind::SpillSlot, offset}));
+                const int64_t slots =
+                    int64_t(extent) + 1 + location.spill_slot().value();
+                const int64_t offset =
+                    -slots * static_cast<int64_t>(sizeof(Value));
+                if(!std::in_range<int32_t>(offset))
+                    fatal("JIT spill displacement outside int32");
+                locations.push_back(
+                    PhysicalLocation::stack({StackLocationKind::SpillSlot,
+                                             static_cast<int32_t>(offset)}));
             }
             return locations;
         }

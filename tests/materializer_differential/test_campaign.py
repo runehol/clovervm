@@ -28,7 +28,7 @@ class CampaignTests(unittest.TestCase):
             if location[1:].startswith("stack"):
                 slot = int(location[6:])
                 self.assertIn(slot, range(len(fixture["stack_slots"])))
-                return fixture["stack_slots"][slot]["offset"]
+                return fixture["stack_slots"][slot]["byte_offset"]
             pair = fixture["scratch"]["gpr" if cls == "x" else "simd"]
             index = int(location[1:])
             self.assertIn(index, range(64))
@@ -52,14 +52,14 @@ class CampaignTests(unittest.TestCase):
     @settings(max_examples=100, deadline=None)
     @given(fixture=valid_fixtures())
     def test_generation_invariants(self, fixture):
-        self.assertEqual(fixture["version"], 2)
+        self.assertEqual(fixture["version"], 3)
         for pair in fixture["scratch"].values():
             self.assertEqual(len(set(pair.values())), 2)
             for register in pair.values():
                 self.assertIn(register, range(64))
         slots = fixture["stack_slots"]
         self.assertLessEqual(len(slots), 6)
-        self.assertEqual(len(slots), len({(slot["kind"], slot["offset"]) for slot in slots}))
+        self.assertEqual(len(slots), len({(slot["kind"], slot["byte_offset"]) for slot in slots}))
         blocks = fixture["blocks"]
         ids = {block["id"] for block in blocks}
         self.assertEqual(len(ids), len(blocks))
@@ -142,7 +142,7 @@ class CampaignTests(unittest.TestCase):
         self.assertNotIn("slot_retyped", flags("slot_reuse"))
 
     def test_dependencies_require_opposite_directions_in_one_phase(self):
-        slots = [{"offset": -1}, {"offset": -2}]
+        slots = [{"byte_offset": -8}, {"byte_offset": -16}]
         left = [["x0", "xstack0"], ["dstack0", "d1"]]
         right = [["d0", "dstack1"], ["xstack1", "x1"]]
         self.assertEqual(_input_features(slots, [left, right]), {"slot_retyped"})
@@ -150,7 +150,7 @@ class CampaignTests(unittest.TestCase):
                          {"slot_retyped", "opposing_dependencies"})
 
     def test_cycle_excludes_incoming_path_and_includes_registers(self):
-        slots = [{"offset": -1}, {"offset": -2}]
+        slots = [{"byte_offset": -8}, {"byte_offset": -16}]
         tail = [["x0", "xstack0"]]
         cycle = [["dstack0", "d1"], ["d1", "dstack1"], ["xstack1", "xstack0"]]
         self.assertIn("mixed_cycle", _input_features(slots, [tail + cycle]))

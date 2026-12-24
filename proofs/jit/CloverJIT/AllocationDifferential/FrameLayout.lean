@@ -14,12 +14,14 @@ private def fixedEnd (cfg : Config) : Int :=
 
 def spillBase (cfg : Config) : Int := ((fixedEnd cfg + 7) / 8) * 8
 
+def spillOffset (base : Int) (id : SpillSlotId) : Int := base + 8 * (id.index : Int)
+
 /-- Fixed cells keep their fixture indices. Logical spill index i gets
     the i-th index after the fixed cells, regardless of register class. -/
 def frameLayout (cfg : Config) : FrameLayout target :=
   let base := spillBase cfg
   let first := cfg.fixedCells.length
-  fun _ id => ⟨first + id.index, base + 8 * (id.index : Int)⟩
+  fun _ id => ⟨first + id.index, spillOffset base id⟩
 
 variable {cfg : Config} {bs : Array (Bundle target)} {s : Assignment bs}
 
@@ -68,7 +70,7 @@ theorem frameLayoutLaws (legal : s.LocationsLegal (machine cfg)) (supported : Ei
       intro eq
       apply ne
       cases i; cases j; simp_all
-    simp [machine, interferes, frameLayout, target, partialOverlap, wi, wj]
+    simp [machine, interferes, frameLayout, spillOffset, target, partialOverlap, wi, wj]
     omega
   spillFixed := by
     intro t u id cell _ y
@@ -77,7 +79,7 @@ theorem frameLayoutLaws (legal : s.LocationsLegal (machine cfg)) (supported : Ei
     have bound : cell.byteOffset + u.width ≤ spillBase cfg :=
       fixedBeforeBase (List.mem_of_getElem? valid)
     have pos : 0 < u.width := by cases u <;> decide
-    simp [machine, interferes, frameLayout, target, partialOverlap]
+    simp [machine, interferes, frameLayout, spillOffset, target, partialOverlap]
     omega
 
 end CloverJIT.AllocationDifferential

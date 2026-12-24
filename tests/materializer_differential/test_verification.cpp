@@ -21,11 +21,11 @@ namespace cl::jit::differential
         const PhysicalLocation d3 =
             PhysicalLocation::reg({RegisterClass::SIMD, 3});
         const PhysicalLocation slot =
-            PhysicalLocation::stack({StackLocationKind::SpillSlot, -1});
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -8});
         const PhysicalLocation other =
-            PhysicalLocation::stack({StackLocationKind::SpillSlot, -2});
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -16});
         const PhysicalLocation alias =
-            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -1});
+            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -8});
     }  // namespace
 
     TEST(JitMaterializerVerification, SwapRestoresIdentityButKeepsRequirements)

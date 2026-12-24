@@ -105,13 +105,23 @@ private def publishChecked (p : Problem) {bs : Array (Bundle target)}
     Assignment.publish_agrees_with_scan (targetLaws p.valid)
       (frameLayoutLaws valid.2.1 supported) p.wellFormed packed valid done⟩
 
+/-- Only used spills need a representable signed byte displacement.
+    The fixture layout places them at or above zero. -/
+private def reportPublication (p : Problem) {bs : Array (Bundle target)}
+    (s : Assignment bs) (pub : Publication target)
+    (agrees : pub.AgreesWithScan (machine p.config) p.scan) (result : Json) : Json :=
+  let base := spillBase p.config
+  if s.usedSlots.any (fun id => spillOffset base id ≥ 2^31) then
+    result.setObjVal! "publication_error" (.str "frame_offset_overflow")
+  else result.setObjVal! "publication" (publication p pub agrees)
+
 private def finish (p : Problem) {bs : Array (Bundle target)}
     (packed : PackingCorrect (machine p.config) p.scan bs)
     (s : Assignment bs) (valid : s.Valid (machine p.config)) (result : Json) : Json :=
   if done : s.Complete then
     if supported : EightByteSpills s then
       let pub := publishChecked p packed s valid done supported
-      result.setObjVal! "publication" (publication p pub.val pub.property)
+      reportPublication p s pub.val pub.property result
     else result.setObjVal! "publication_error" (.str "unsupported_spill_width")
   else result
 
@@ -160,9 +170,9 @@ private def searchFields (p : Problem) {bs : Array (Bundle target)}
       let pub := publishChecked p packed sol.assignment sol.valid sol.complete
         (eightByteSpills_of_width width sol.valid.2.1)
       let c := counts pub.val pub.property.unique
-      Json.mkObj (scoreFields c ++ [("trace", toJson (sol.trace.map action)),
-        ("assignment", inspectAssignment p sol.assignment),
-        ("publication", publication p pub.val pub.property)])
+      let report := Json.mkObj (scoreFields c ++ [("trace", toJson (sol.trace.map action)),
+        ("assignment", inspectAssignment p sol.assignment)])
+      reportPublication p sol.assignment pub.val pub.property report
   [("search", stats), ("reference", reference), ("best", best)]
 
 inductive Mode where

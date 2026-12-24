@@ -48,8 +48,8 @@ namespace cl::jit
     TEST(JitAllocationType, StackIdentityUsesExtentAndPreservesAccessMetadata)
     {
         const PhysicalLocation local =
-            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -7});
-        const PhysicalLocation slot = spill(-7);
+            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -56});
+        const PhysicalLocation slot = spill(-56);
         const Storage x = storage(GPR64, slot);
         const Storage d = storage(SIMD64, local);
         EXPECT_EQ(x, d);
@@ -62,9 +62,9 @@ namespace cl::jit
 
     TEST(JitAllocationType, OverlapIsDistinctFromEqualityAndAdjacency)
     {
-        const Storage w = storage(GPR32, spill(-1));
-        const Storage x = storage(GPR64, spill(-1));
-        const Storage q = storage(SIMD128, spill(-1));
+        const Storage w = storage(GPR32, spill(-8));
+        const Storage x = storage(GPR64, spill(-8));
+        const Storage q = storage(SIMD128, spill(-8));
         const Storage next = storage(SIMD64, spill(0));
         EXPECT_EQ((StackExtent{-8, 4}), std::get<StackExtent>(w));
         EXPECT_EQ((StackExtent{-8, 16}), std::get<StackExtent>(q));
@@ -72,20 +72,23 @@ namespace cl::jit
         EXPECT_TRUE(interferes(w, x));
         EXPECT_TRUE(interferes(x, w));
         EXPECT_FALSE(interferes(x, next));
+        const Storage upper = storage(GPR32, spill(-4));
+        EXPECT_FALSE(interferes(w, upper));
+        EXPECT_TRUE(interferes(x, upper));
         EXPECT_NE(q, next);
         EXPECT_TRUE(interferes(q, next));
         EXPECT_TRUE(interferes(next, q));
-        EXPECT_FALSE(interferes(q, storage(GPR32, spill(1))));
+        EXPECT_FALSE(interferes(q, storage(GPR32, spill(8))));
     }
 
     TEST(JitTransferSequence, MixedCycleReadsBeforeRetypingAliasedSlots)
     {
         const PhysicalLocation alias =
-            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -1});
-        const std::array swap{Transfer{GPR64, spill(-1), spill(-2)},
-                              Transfer{SIMD64, spill(-2), alias}};
-        const std::array undo{Transfer{SIMD64, spill(-1), spill(-2)},
-                              Transfer{GPR64, spill(-2), alias}};
+            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -8});
+        const std::array swap{Transfer{GPR64, spill(-8), spill(-16)},
+                              Transfer{SIMD64, spill(-16), alias}};
+        const std::array undo{Transfer{SIMD64, spill(-8), spill(-16)},
+                              Transfer{GPR64, spill(-16), alias}};
         verify_transfer_sequence({swap}, {undo});
         verify_transfer_sequence({}, {swap, undo});
         EXPECT_DEATH(verify_transfer_sequence({swap}, {swap}),
@@ -106,9 +109,9 @@ namespace cl::jit
         const PhysicalLocation a = PhysicalLocation::reg(x0);
         const PhysicalLocation b = PhysicalLocation::reg(x1);
         const std::array narrow{Transfer{GPR32, spill(0), a}};
-        const std::array widen{Transfer{GPR64, spill(1), a}};
+        const std::array widen{Transfer{GPR64, spill(8), a}};
         const std::array read{Transfer{GPR64, a, b}};
-        const std::array discard{Transfer{GPR64, spill(2), b}};
+        const std::array discard{Transfer{GPR64, spill(16), b}};
         verify_transfer_sequence({narrow}, {widen, read});
         EXPECT_DEATH(verify_transfer_sequence({narrow}, {read, discard}),
                      "inconsistent JIT transfer read type");
@@ -117,28 +120,28 @@ namespace cl::jit
     TEST(JitTransferSequence, DuplicateDestinationsUseStorageIdentity)
     {
         const PhysicalLocation alias =
-            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -1});
+            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -8});
         const std::array writes{
-            Transfer{GPR64, PhysicalLocation::reg(x0), spill(-1)},
+            Transfer{GPR64, PhysicalLocation::reg(x0), spill(-8)},
             Transfer{SIMD64, PhysicalLocation::reg(d0), alias}};
         EXPECT_DEATH(verify_transfer_sequence({writes}, {}),
                      "duplicate JIT transfer destination");
         const PhysicalLocation reg = PhysicalLocation::reg(x0);
         const std::array widths{Transfer{GPR32, spill(0), reg},
-                                Transfer{GPR64, spill(1), reg}};
+                                Transfer{GPR64, spill(8), reg}};
         EXPECT_DEATH(verify_transfer_sequence({}, {widths}),
                      "duplicate JIT transfer destination");
     }
 
     TEST(JitTransferSequence, OverlapIncludesCancelledAndDiscardedAccesses)
     {
-        const std::array swap{Transfer{SIMD128, spill(0), spill(2)},
-                              Transfer{SIMD128, spill(2), spill(0)}};
+        const std::array swap{Transfer{SIMD128, spill(0), spill(16)},
+                              Transfer{SIMD128, spill(16), spill(0)}};
         const std::array adjacent{
-            Transfer{GPR64, spill(4), PhysicalLocation::reg(x0)}};
+            Transfer{GPR64, spill(32), PhysicalLocation::reg(x0)}};
         verify_transfer_sequence({swap, swap}, {adjacent});
         const std::array partial{
-            Transfer{SIMD128, PhysicalLocation::reg(d0), spill(1)}};
+            Transfer{SIMD128, PhysicalLocation::reg(d0), spill(8)}};
         EXPECT_DEATH(verify_transfer_sequence({swap, swap}, {partial}),
                      "overlapping JIT transfer extents");
         const std::array narrow{
@@ -147,12 +150,14 @@ namespace cl::jit
                      "overlapping JIT transfer extents");
     }
 
-    TEST(JitAllocationType, FrameOffsetScalingWidensBeforeMultiplication)
+    TEST(JitAllocationType, ByteExtentsWidenBeforeAddingAccessWidth)
     {
-        EXPECT_EQ((StackExtent{int64_t{INT32_MIN} * 8, 8}),
+        EXPECT_EQ((StackExtent{INT32_MIN, 8}),
                   std::get<StackExtent>(storage(GPR64, spill(INT32_MIN))));
-        EXPECT_EQ((StackExtent{int64_t{INT32_MAX} * 8, 16}),
+        EXPECT_EQ((StackExtent{INT32_MAX, 16}),
                   std::get<StackExtent>(storage(SIMD128, spill(INT32_MAX))));
+        EXPECT_TRUE(interferes(storage(SIMD128, spill(INT32_MAX - 4)),
+                               storage(GPR64, spill(INT32_MAX))));
     }
 
     TEST(JitAllocationType, ScratchRolesAreReservedAcrossWidths)
