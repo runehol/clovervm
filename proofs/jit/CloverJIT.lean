@@ -92,6 +92,7 @@ import CloverJIT.Allocation.IncomingTyping
 import CloverJIT.Allocation.ValidSequences
 import CloverJIT.Allocation.BlockPlacement
 import CloverJIT.Allocation.SplitPlacement
+import CloverJIT.Allocation.EdgePlacement
 import CloverJIT.Allocation.Materialization
 import CloverJIT.Allocation.MaterializedAgreement
 import CloverJIT.Allocation.EntryOrigins

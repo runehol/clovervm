@@ -309,6 +309,10 @@ check the resulting occurrence order and ownership.
   Recover the supplying definition and use, bound the split strictly
   between the block start and exclusive stop, and locate its entire
   parallel phase at that numerical boundary in the placed schedule.
+- [x] [Prove every published edge phase reaches its unique arm](../proofs/jit/CloverJIT/Allocation/EdgePlacement.lean).
+  Require distinct IDs for outgoing arms, an existing arm for every
+  supplied binding and matching exit positions. Locate the entire edge
+  phase after the common exit sequence, allowing repeated arguments.
 - [x] [Compose assignment and materialization](../proofs/jit/CloverJIT/Allocation/Materialization.lean).
   Apply [materialize_sound](../proofs/jit/CloverJIT/BlockProofs.lean) to
   each placed block. Given the target and frame layout laws and matching

@@ -6,6 +6,7 @@ import CloverJIT.Allocation.IncomingTyping
 import CloverJIT.Allocation.ValidSequences
 import CloverJIT.Allocation.BlockPlacement
 import CloverJIT.Allocation.SplitPlacement
+import CloverJIT.Allocation.EdgePlacement
 import CloverJIT.Allocation.Materialization
 import CloverJIT.Allocation.MaterializedAgreement
 import CloverJIT.Allocation.EntryOrigins
@@ -637,6 +638,42 @@ private theorem loopAligned : ∀ (i : Nat) (b : BlockShape), [loopShape][i]? = 
   | zero => cases hit; exact loopExit
   | succ i => simp at hit
 
+-- Both arms target the same successor. Only the edge IDs must differ.
+private theorem loopIds : BlockShape.UniqueEdgeIds [loopShape] := by
+  rintro e i arm j other ⟨b, x, hi, hx, rfl⟩ ⟨c, y, hj, hy, eq⟩
+  cases i <;> cases j <;> simp at hi hj
+  subst b c
+  cases arm <;> cases other <;> cases hx <;> cases hy <;> cases eq <;> exact ⟨rfl, rfl⟩
+
+private theorem loopPresent {scan : LiveRangeScan target}
+    (ids : ∀ b ∈ scan.edgeBindings, b.edge = ⟨0⟩ ∨ b.edge = ⟨1⟩) :
+    scan.EdgesPresent [loopShape] := by
+  intro b hb
+  rcases ids b hb with left | right
+  · exact ⟨0, .trueEdge, loopShape, ⟨⟨0⟩, ⟨0⟩⟩, rfl, rfl, left.symm⟩
+  · exact ⟨0, .falseEdge, loopShape, ⟨⟨0⟩, ⟨1⟩⟩, rfl, rfl, right.symm⟩
+
+example : ∀ e moves, (e, moves) ∈ exitPub.edges →
+    ∃ binding ∈ swapScan.edgeBindings, binding.edge = e ∧
+      exitPub.EdgeAttached exitUnique [loopShape] binding ∧
+      (exitPub.edgeSequence exitUnique e).map ParallelTransfer.assignments = [moves] :=
+  Assignment.published_edge_placed machineLaws exitLayout (by decide)
+    swapPacked exitValid exitDone loopIds (loopPresent (by decide)) loopAligned
+
+example : ¬ BlockShape.UniqueEdgeIds [loopShape, loopShape] := by
+  intro unique
+  have bad := @unique ⟨0⟩ 0 .trueEdge 1 .trueEdge
+    ⟨loopShape, ⟨⟨0⟩, ⟨0⟩⟩, rfl, rfl, rfl⟩ ⟨loopShape, ⟨⟨0⟩, ⟨0⟩⟩, rfl, rfl, rfl⟩
+  cases bad.1
+
+example : ¬ swapScan.EdgesPresent [terminalShape] := by
+  intro present
+  obtain ⟨i, arm, b, edge, found, hit, _⟩ := present
+    ⟨⟨0⟩, (argument 0).anchor, second.anchor, 6, 1⟩ List.mem_cons_self
+  cases i <;> simp at found
+  subst b
+  cases arm <;> contradiction
+
 -- The exit swap cancels on only one arm. Both arms retain their effects.
 example :
     let placed := exitPub.placeBlock exitUnique 0 loopShape
@@ -711,6 +748,8 @@ private def repeatedScan : LiveRangeScan target :=
     range [result, argument 0, argument 0 1, argument 1, argument 1 1]],
     [.blockEdge ⟨0⟩ (argument 0).anchor second.anchor, edge 1, edge 0 1,
      .blockEdge ⟨1⟩ (argument 1 1).anchor second.anchor]⟩
+
+example : repeatedScan.EdgesPresent [loopShape] := loopPresent (by decide)
 
 private def repeatedWith (source : Fin 8) : Assignment (pack repeatedScan []) where
   slices i :=

@@ -2135,6 +2135,15 @@ next block starts two positions after the exit. Every split lies at an
 even position strictly between `start` and `stop`. Its full parallel
 phase comes first at the corresponding schedule position.
 
+The [edge placement proof](../proofs/jit/CloverJIT/Allocation/EdgePlacement.lean)
+requires a unique edge ID for each outgoing arm across the graph. Two
+arms may target the same block. The scanner must associate each supplied
+binding with an existing arm and its numbered exit. Several bindings can
+share that arm, as when `jump B(a, a)` passes one value to two parameters.
+Every published edge phase then follows the common exit sequence on
+exactly one arm. The scanner remains responsible for supplying every
+required binding and matching it to the correct successor parameter.
+
 The [allocation driver](../src/jit/register_allocator.cpp) retains the
 original graph while the assigner works on numerical positions. Publication
 groups split transfers by position and repeats the scanner’s

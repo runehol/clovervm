@@ -11,6 +11,7 @@ import CloverJIT.Allocation.IncomingTyping
 import CloverJIT.Allocation.ValidSequences
 import CloverJIT.Allocation.BlockPlacement
 import CloverJIT.Allocation.SplitPlacement
+import CloverJIT.Allocation.EdgePlacement
 import CloverJIT.Allocation.Materialization
 import CloverJIT.Allocation.MaterializedAgreement
 import CloverJIT.Allocation.EntryOrigins
@@ -1320,3 +1321,11 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.published_split_placed' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.published_split_placed
+
+/-- info: 'CloverJIT.Allocation.Publication.edge_attachment' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Publication.edge_attachment
+
+/-- info: 'CloverJIT.Allocation.Assignment.published_edge_placed' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.published_edge_placed
