@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.DefinitionWrites
 import CloverJIT.Allocation.DefinitionAgreement
 import CloverJIT.Allocation.IncomingTyping
 import CloverJIT.Allocation.StorageCompatibility
@@ -97,15 +98,18 @@ example {V : Type} {values : OccurrenceAnchor → V} {before after : AnyStorage 
   exact nextAgree ⟨1, by decide⟩ ⟨0, 1, none, some (.spill slot)⟩ none List.mem_cons_self _ rfl
     ⟨.definition simd.anchor 2, 4⟩ List.mem_cons_self ⟨by decide, by decide⟩ _ 2 rfl
 
--- The same writer theorem changes the type of the slot at the boundary.
+private def reuseScan : LiveRangeScan target :=
+  ⟨[range [param], ⟨.simd64, [simd]⟩], []⟩
+
+-- The published definition changes the type of the slot at the boundary.
 example (σ : Typing target) :
     ∃ after, reuse.DefinitionsApplied layout 2
       expectedType σ after ∧
       after (.program (.stack 0 8)) = some .simd64 := by
-  obtain ⟨after, defs, _⟩ := Assignment.definitionsApplied_exists_unique
-    (s := reuse) (frame := layout) (by decide) 2
-    expectedType σ
-  exact ⟨after, defs, defs.writes (i := ⟨1, by decide⟩)
+  have defs := Assignment.published_definitionsApplied (s := reuse) (frame := layout)
+    (by decide) (pack_correct machine reuseScan (by decide) []) (by decide) (by decide)
+    (by decide) 2 expectedType σ
+  exact ⟨_, defs, defs.writes (i := ⟨1, by decide⟩)
     (r := ⟨.definition simd.anchor 2, 4⟩) (k := simd.anchor) (by decide) rfl⟩
 
 private theorem left (x : Location target .gpr64) (y : Location target .simd64) :

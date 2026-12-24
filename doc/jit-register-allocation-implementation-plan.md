@@ -246,8 +246,8 @@ check the resulting occurrence order and ownership.
   over an arbitrary value domain. Cover continuing runs and incoming
   transfers. A definition starting at the boundary has yet to execute.
 - [x] [Specify definition effects at a numerical position](../proofs/jit/CloverJIT/Allocation/Definitions.lean).
-  Given unique origin keys, exactly one state writes all supplied definition
-  values and preserves every other storage location after transfers.
+  Prove that any two states that write the specified definitions and
+  preserve all other storage after transfers agree everywhere.
 - [x] [Carry agreement across definitions](../proofs/jit/CloverJIT/Allocation/DefinitionAgreement.lean).
   A definition writes only its own run. Occupancy at `P` is availability
   before `P + 1`.
@@ -336,9 +336,12 @@ check the resulting occurrence order and ownership.
   refinement once to the selected arm. The intermediate state can
   disappear when the two phases cancel.
 - [x] [Derive definition writes from the scan and published occurrence map](../proofs/jit/CloverJIT/Allocation/DefinitionWrites.lean).
-  At each numerical position, write the anchors of the ranges defined
-  there. Prove that this update satisfies `DefinitionsApplied` and
-  preserves provenance everywhere else, including scratch storage.
+  At each numerical position, pair each definition’s published storage
+  with its allocation type and anchor. For a completed, partitioned
+  assignment with correct packing and unique origin keys, prove that
+  applying these writes satisfies `DefinitionsApplied` for any value
+  domain. Instantiate the update with definition anchors for provenance,
+  allocation types for typing and supplied values for value agreement.
 - [x] [Prove every use observes its supplying definition](../proofs/jit/CloverJIT/Allocation/Provenance.lean).
   Start with empty storage and induct over numerical positions. At each
   position, execute the published split transfers, observe uses, then

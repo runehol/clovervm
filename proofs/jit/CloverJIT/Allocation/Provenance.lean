@@ -19,7 +19,7 @@ def provenanceBefore (pub : Publication T) (scan : LiveRangeScan T)
   | 0 => fun _ => none
   | p + 1 =>
     let reads := execute (pub.provenanceBefore scan h p) (ofSchedule (pub.splitSequence h p))
-    applyDefinitions (pub.definitionWrites scan p) reads
+    applyDefinitions (fun _ k => some k) (pub.definitionWrites scan p) reads
 
 /-- Uses observe the state after simultaneous transfers and before definitions. -/
 def provenanceAfter (pub : Publication T) (scan : LiveRangeScan T)
@@ -73,7 +73,7 @@ theorem provenance_before_agrees (target : TargetLaws a scratch)
     have unique := originKeys_nodup valid.1 valid.2.2 packed.valid target laws
     rw [Publication.provenanceBefore]
     exact definitions_preserve_agreement valid.1 valid.2.2 packed.valid target laws reads
-      (published_definitionsApplied wf packed valid.1 done unique p _)
+      (published_definitionsApplied wf packed valid.1 done unique p (fun _ k => some k) _)
 
 theorem provenance_after_agrees (target : TargetLaws a scratch)
     (laws : FrameLayoutLaws a s frame) (wf : WellFormed a scan)

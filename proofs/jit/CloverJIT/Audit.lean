@@ -1030,10 +1030,6 @@ import CloverJIT.AssemblyProofs
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.DefinitionsApplied.unique
 
-/-- info: 'CloverJIT.Allocation.Assignment.definitionsApplied_exists_unique' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms CloverJIT.Allocation.Assignment.definitionsApplied_exists_unique
-
 /-- info: 'CloverJIT.Allocation.Run.availableBefore_succ_iff' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Run.availableBefore_succ_iff

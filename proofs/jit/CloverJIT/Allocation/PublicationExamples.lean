@@ -235,14 +235,15 @@ example {V : Type} (values : OccurrenceAnchor → V) (physical : AnyStorage targ
     (by decide) (by decide) 0 shape (by intro arm e hit; cases arm <;> cases hit)
     0 (by decide) rfl before (range := range [param, lateInput]) List.mem_cons_self
     (u := lateInput) (.tail _ List.mem_cons_self) rfl
-  obtain ⟨after, defs, _⟩ := Assignment.definitionsApplied_exists_unique
-    (s := lateAssignment) (frame := layout) (by decide) 2 (fun _ => values)
+  have defs := Assignment.published_definitionsApplied (s := lateAssignment) (frame := layout)
+    (by decide) (pack_correct machine lateScan (by decide) []) (by decide) (by decide)
+    (by decide) 2 (fun _ => values)
     (execute physical (ofCopies scratch cs))
-  obtain ⟨d, head, loc, _, lookup, read⟩ := reads after (.inr ⟨rfl, defs⟩)
+  obtain ⟨d, head, loc, _, lookup, read⟩ := reads _ (.inr ⟨rfl, defs⟩)
   change some param = some d at head
   change some ⟨.gpr64, (reg 2).project layout⟩ = some loc at lookup
   rw [← Option.some.inj head, ← Option.some.inj lookup] at read
-  exact ⟨cs, found, after, defs, read, defs.writes (i := ⟨1, by decide⟩)
+  exact ⟨cs, found, _, defs, read, defs.writes (i := ⟨1, by decide⟩)
     (r := ⟨.definition earlyResult.anchor 2, 4⟩) (k := earlyResult.anchor) (by decide) rfl⟩
 
 -- The empty bridge has no anchor. It still contributes a store and a
@@ -337,7 +338,8 @@ private theorem swapValid : swap.Valid machine := by decide
 private theorem swapDone : swap.Complete := by decide
 private def swapPub := swap.publish layout (by decide) swapPacked swapValid.1 swapDone
 example :
-    let after := Publication.applyDefinitions (swapPub.definitionWrites swapScan 1) (fun _ => some input.anchor)
+    let after := Publication.applyDefinitions (fun _ k => some k)
+      (swapPub.definitionWrites swapScan 1) (fun _ => some input.anchor)
     after (.program (x 0)) = some param.anchor ∧
     after (.program (x 1)) = some second.anchor ∧
     after (.program (x 2)) = some input.anchor := by decide
@@ -855,9 +857,10 @@ example {V : Type} (values : OccurrenceAnchor → V) (before : AnyStorage target
       after (.program (x 0)) = values param.anchor ∧
       after (.program (x 1)) = values second.anchor ∧
       ∀ d, after (.scratch d) = before (.scratch d) := by
-  obtain ⟨after, applied, _⟩ := Assignment.definitionsApplied_exists_unique
-    (s := two) (frame := layout) (by decide) 1 (fun _ => values) before
-  exact ⟨after, applied, applied.writes (i := ⟨0, by decide⟩) (r := ⟨.definition param.anchor 1, 2⟩) (by decide) rfl,
+  have applied := Assignment.published_definitionsApplied (s := two) (frame := layout)
+    (by decide) (pack_correct machine twoScan (by decide) []) (by decide) (by decide)
+    (by decide) 1 (fun _ => values) before
+  exact ⟨_, applied, applied.writes (i := ⟨0, by decide⟩) (r := ⟨.definition param.anchor 1, 2⟩) (by decide) rfl,
     applied.writes (i := ⟨1, by decide⟩) (r := ⟨.definition second.anchor 1, 2⟩) (by decide) rfl,
     fun d => applied.preserves (.scratch d) (fun _ _ _ eq => nomatch eq)⟩
 

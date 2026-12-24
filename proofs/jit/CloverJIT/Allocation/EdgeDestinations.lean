@@ -14,7 +14,8 @@ theorem definition_origin (packed : PackingCorrect a scan bs)
     (isDef : o.valid a → o.kind = .defn) (frame : FrameLayout T) :
     ∃ dst : ProgramLocation T t,
       (s.occurrenceAssignments frame).lookup o.anchor = some ⟨t, dst⟩ ∧
-      (.definition o.anchor o.position, dst.storage) ∈ s.assignedOrigins frame := by
+      ∃ i r, (r, dst.storage) ∈ s.bundleRuns frame i ∧
+        r.origin = .definition o.anchor o.position ∧ bs[i].allocationType = t := by
   obtain ⟨i, _, row⟩ := List.mem_flatMap.mp ((part.conserved packed).mem_iff.mpr mem)
   obtain ⟨sl, hx, entries⟩ := List.mem_flatMap.mp row
   obtain ⟨u, hu, eq⟩ := List.mem_map.mp entries
@@ -35,7 +36,7 @@ theorem definition_origin (packed : PackingCorrect a scan bs)
     exact List.mem_append_right _ (List.mem_filterMap.mpr
       ⟨u, hu, by simp [Occurrence.definitionOrigin, defn]⟩)
   obtain ⟨run, hr, eq⟩ := List.mem_map.mp origin
-  exact List.mem_map.mpr ⟨_, mem_assignedRuns pair assigned hr, Prod.ext eq rfl⟩
+  exact ⟨i, run, mem_bundleRuns pair assigned hr, eq, rfl⟩
 
 /-- A result endpoint in the scan is a definition. Its published location
     identifies the run beginning at the scanned position. -/
@@ -48,7 +49,9 @@ theorem result_origin (packed : PackingCorrect a scan bs)
       (.definition (.result id) p, dst.storage) ∈ s.assignedOrigins frame := by
   obtain ⟨o, anchor, rfl, mem⟩ := scan.endpoint_entry found
   rw [← anchor]
-  exact definition_origin packed part done mem (by simp [Occurrence.valid, anchor]) frame
+  obtain ⟨dst, hit, i, r, hr, org, _⟩ :=
+    definition_origin packed part done mem (by simp [Occurrence.valid, anchor]) frame
+  exact ⟨dst, hit, mem_assignedOrigins_iff.mpr ⟨i, r, hr, org⟩⟩
 
 end Assignment
 
