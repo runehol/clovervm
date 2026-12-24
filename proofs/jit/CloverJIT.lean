@@ -114,6 +114,8 @@ import CloverJIT.Allocation.FrameLayoutExamples
 import CloverJIT.Allocation.ReferenceStrategyExamples
 import CloverJIT.AllocationDifferential.AssignmentKey
 import CloverJIT.AllocationDifferential.AssignmentKeyExamples
+import CloverJIT.AllocationDifferential.Search
+import CloverJIT.AllocationDifferential.SearchExamples
 import CloverJIT.AllocationDifferential.BundleOrder
 import CloverJIT.AllocationDifferential.Target
 import CloverJIT.AllocationDifferential.TargetExamples

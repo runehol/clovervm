@@ -458,9 +458,11 @@ Hold packing and the eviction weight function fixed throughout the search.
 - [x] **7d.3b.1** [Enumerate successors](../proofs/jit/CloverJIT/Allocation/Successors.lean)
   for every pending slice. Keep the selected ID, action and checked successor.
   Cover every permitted split and every canonical placement by storage identity.
-- [ ] **7d.3b.2** Explore successors depth first with a visited set. Retain
-  only the best completed assignment and its trace, plus search statistics.
-  Report whether the search finished or reached the distinct-state limit.
+- [x] **7d.3b.2** [Explore successors depth first](../proofs/jit/CloverJIT/AllocationDifferential/Search.lean)
+  with a shared visited set. Score completed assignments independently of
+  the path. Keep the first lowest-scoring result and its replayable trace.
+  Count distinct states, completions, duplicates and dead ends. Report a
+  limit only when a new state would exceed the budget.
 - [ ] **7d.4** Score completed paths by estimated frequency-weighted transfer cost.
   Show the best path found as a sequence of [slice IDs and actions](../proofs/jit/CloverJIT/Allocation/Strategy.lean)
   so we can inspect which choices avoided expensive transfers.

@@ -28,14 +28,14 @@ structure Result.Correct (a : AllocationTarget T) (w : Weight T) (r : Result bs)
     | .blocked sl => r.assignment.Unassigned sl ∧
         ¬ Nonempty (PermittedStep a w r.assignment sl)
 
-namespace Strategy
-
-private theorem extend {s : Assignment bs} {sl : SliceId bs.size} {rev : List (StepRecord bs)}
+theorem PermittedStep.extend_replay {s : Assignment bs} {sl : SliceId bs.size} {rev : List (StepRecord bs)}
     (history : replay a w rev.reverse = some s) (step : PermittedStep a w s sl) :
     replay a w (step.record :: rev).reverse = some step.successor := by
   unfold replay at *
   rw [List.reverse_cons, List.foldlM_append, history]
   simp [step.replay_record]
+
+namespace Strategy
 
 /-- The reverse accumulator holds only actions. Validity and replay
     travel as erased proofs, so neither replay nor the measure runs here. -/
@@ -49,7 +49,7 @@ private def loop (strategy : Strategy a w bs) (laws : TargetLaws a scratch)
       ⟨⟨s, .blocked selected.val, rev.reverse⟩, valid, history, selected.property, proof⟩
     | .step step =>
       loop strategy laws step.successor (step.preserves_valid laws valid)
-        (step.record :: rev) (extend history step)
+        (step.record :: rev) (step.extend_replay history)
   else
     ⟨⟨s, .complete, rev.reverse⟩, valid, history, h⟩
 termination_by s.measure w

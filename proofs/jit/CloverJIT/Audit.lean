@@ -1,4 +1,5 @@
 import CloverJIT.AllocationDifferential.AssignmentKey
+import CloverJIT.AllocationDifferential.Search
 import CloverJIT.AllocationDifferential.BundleOrder
 import CloverJIT.AllocationDifferential.FrameLayout
 import CloverJIT.AllocationDifferential.Requirements
@@ -1393,3 +1394,11 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.successors_place_complete' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.successors_place_complete
+
+/-- info: 'CloverJIT.Allocation.PermittedStep.extend_replay' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.PermittedStep.extend_replay
+
+/-- info: 'CloverJIT.AllocationDifferential.search' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.AllocationDifferential.search
