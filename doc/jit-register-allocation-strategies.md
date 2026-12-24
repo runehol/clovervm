@@ -335,7 +335,8 @@ Only two properties require the full scan.
   overlap. For each edge, argument uses share one exit position and map by
   index to distinct parameter definitions at one entry position. A
   `SameAsInput` pair names an Early use and a Late definition of the same
-  instruction.
+  instruction. Each result can reuse at most one input. Multiple instructions
+  may reuse the same source value through their respective operand occurrences.
 
 **The allocator satisfies every supplied edge connection. The scanner
 supplies every required edge connection.** Checking completeness requires

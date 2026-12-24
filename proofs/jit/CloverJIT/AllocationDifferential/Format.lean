@@ -24,6 +24,14 @@ def Problem.weight (p : Problem) : Weight target := p.frequencies.weight
 
 def Problem.feasible (p : Problem) : Bool := decide (Feasible (machine p.config) p.scan)
 
+private def uint64 (j : Json) : Decode Nat := do
+  let n ← j.getNat?
+  unless n < 2^64 do throw "integer outside uint64"
+  return n
+
+private def uint64Field (j : Json) (name : String) : Decode Nat := do
+  (uint64 (← j.getObjVal? name)).mapError fun e => s!"{name}: {e}"
+
 private def decodeFrequencies (j : Json) : Decode Frequencies := do
   let entries ← j.getArr?
   if entries.isEmpty then throw "expected a frequency at position zero"
@@ -31,7 +39,7 @@ private def decodeFrequencies (j : Json) : Decode Frequencies := do
   let mut previous := none
   for entry in entries do
     let #[pos, count] ← entry.getArr? | throw "expected [start, frequency]"
-    let start ← pos.getNat?
+    let start ← uint64 pos
     let frequency ← count.getNat?
     match previous with
     | none => unless start == 0 do throw "expected a frequency at position zero"
@@ -57,7 +65,8 @@ private def decodeClass (j : Json) : Decode ClassConfig := do
 private def decodeCell (j : Json) : Decode StackCell := do
   fields j ["byte_offset", "size"]
   let offset ← (← j.getObjVal? "byte_offset").getInt?
-  let size ← natField j "size"
+  unless -(2^63) ≤ offset && offset < 2^63 do throw "byte_offset outside int64"
+  let size ← uint64Field j "size"
   unless [4, 8, 16].contains size do throw "expected a 4, 8 or 16 byte fixed cell"
   return ⟨offset, size⟩
 
@@ -77,18 +86,13 @@ private def decodeType (j : Json) : Decode AllocationType := do
   | "simd128" => return .simd128
   | name => throw s!"unknown allocation type '{name}'"
 
-private def decodeId (j : Json) : Decode Nat := do
-  let n ← j.getNat?
-  unless n < 2^64 do throw "anchor ID outside uint64"
-  return n
-
 private def anchor (j : Json) : Decode OccurrenceAnchor := do
   match ← j.getArr? with
-  | #[.str "result", id] => return .result ⟨← decodeId id⟩
-  | #[.str "operand", id, i] => return .operand ⟨← decodeId id⟩ (← i.getNat?)
-  | #[.str "temporary", id, i] => return .temporary ⟨← decodeId id⟩ (← i.getNat?)
-  | #[.str "clobber", id, i] => return .clobber ⟨← decodeId id⟩ (← i.getNat?)
-  | #[.str "edge_argument", id, i] => return .edgeArgument ⟨← decodeId id⟩ (← i.getNat?)
+  | #[.str "result", id] => return .result ⟨← uint64 id⟩
+  | #[.str "operand", id, i] => return .operand ⟨← uint64 id⟩ (← uint64 i)
+  | #[.str "temporary", id, i] => return .temporary ⟨← uint64 id⟩ (← uint64 i)
+  | #[.str "clobber", id, i] => return .clobber ⟨← uint64 id⟩ (← uint64 i)
+  | #[.str "edge_argument", id, i] => return .edgeArgument ⟨← uint64 id⟩ (← uint64 i)
   | _ => throw "invalid occurrence anchor"
 
 private def occurrence (cfg : Config) (t : AllocationType) (j : Json) :
@@ -105,7 +109,9 @@ private def occurrence (cfg : Config) (t : AllocationType) (j : Json) :
       let loc ← location (fun n => cfg.fixedCells[n]?.map StackCell.byteOffset) t name
       unless (machine cfg).validFixed loc do throw s!"invalid fixed location '{name}'"
       pure (.fixedLocation loc)
-  return ⟨← natField j "position", kind, ← anchor (← j.getObjVal? "anchor"), req,
+  let position ← uint64Field j "position"
+  unless next position < 2^64 do throw "next position outside uint64"
+  return ⟨position, kind, ← anchor (← j.getObjVal? "anchor"), req,
     ← (← j.getObjVal? "benefits_from_register").getBool?⟩
 
 private def liveRange (cfg : Config) (j : Json) : Decode (LiveRange target) := do
@@ -126,7 +132,7 @@ private def connection (j : Json) : Decode Connection := do
 
 def decodeProblem (j : Json) : Decode Problem := do
   fields j ["version", "target", "frequencies", "live_ranges", "connections"]
-  unless (← natField j "version") == 1 do throw "unsupported version"
+  unless (← uint64Field j "version") == 1 do throw "unsupported version"
   let cfg ← decodeConfig (← j.getObjVal? "target")
   if h : cfg.Valid then
     let frequencies ← decodeFrequencies (← j.getObjVal? "frequencies")
@@ -140,6 +146,7 @@ def decodeProblem (j : Json) : Decode Problem := do
       unless scan.anchors.Nodup do throw "duplicate occurrence anchor"
       if let some i := connections.findIdx? (fun c => !c.valid scan) then
         throw s!"invalid connection {i}"
+      unless scan.reusedResults.Nodup do throw "duplicate same_as_input destination"
       throw "incompatible bindings on the same edge"
   else
     unless (cfg.registers .gpr).Valid do throw "invalid register pool or scratch pair for GPR"
@@ -151,7 +158,7 @@ private def placement (cfg : Config) (t : AllocationType) (j : Json) :
   if let .str name := j then
     return .physical (← location (fun n => cfg.fixedCells[n]?.map StackCell.byteOffset) t name)
   fields j ["spill", "size"]
-  return .spill ⟨← natField j "size", ← natField j "spill"⟩
+  return .spill ⟨← uint64Field j "size", ← uint64Field j "spill"⟩
 
 /-- First anchors identify the bundles that determine the access type. The current slice index and all
     placement and cut constraints are checked only when the action runs. -/
@@ -162,7 +169,7 @@ def decodeAction (cfg : Config) (bs : Array (Bundle target)) (j : Json) :
   fields j [key]
   let body ← j.getObjVal? key
   let id ← anchor (← body.getObjVal? "bundle")
-  let n ← natField body "slice"
+  let n ← uint64Field body "slice"
   if let some i := bs.findFinIdx? (fun b => firstAnchor b == some id) then
     let sl : SliceId bs.size := ⟨i, n⟩
     if place then
@@ -172,8 +179,8 @@ def decodeAction (cfg : Config) (bs : Array (Bundle target)) (j : Json) :
     else
       fields body ["bundle", "slice", "index", "transfer"]
       let point ← body.getObjVal? "transfer"
-      let transfer ← if point == .null then pure none else some <$> point.getNat?
-      return ⟨sl, .split ⟨← natField body "index", transfer⟩⟩
+      let transfer ← if point == .null then pure none else some <$> uint64 point
+      return ⟨sl, .split ⟨← uint64Field body "index", transfer⟩⟩
   else throw s!"unknown bundle {repr id}"
 
 end CloverJIT.AllocationDifferential

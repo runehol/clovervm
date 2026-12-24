@@ -83,7 +83,7 @@ theorem edgeKeys_nodup (wf : WellFormed a scan) (packed : PackingCorrect a scan 
     (part : s.Partitioned) (done : s.Complete) (unique : (s.originKeys frame).Nodup) :
     ((scan.connections.filterMap (edgeTransfer (s.occurrenceAssignments frame))).map
       destinationKey).Nodup := by
-  have bindings := wf.2.2.2
+  have bindings := wf.2.2.2.1
   rw [LiveRangeScan.edgeBindings, List.pairwise_filterMap] at bindings
   rw [List.Nodup, List.pairwise_map, List.pairwise_filterMap]
   apply bindings.imp_of_mem

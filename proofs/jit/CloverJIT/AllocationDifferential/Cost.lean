@@ -62,15 +62,11 @@ variable {bs : Array (Bundle target)}
 
 /-- Score split and edge phases independently. The scan lacks the graph
     attachment information for composing a block exit with each arm. -/
-def costCounts (p : Problem) (packed : PackingCorrect (machine p.config) p.scan bs) :=
+def publicationCounts (p : Problem) :=
   let edges := edgeFrequencies p
   let reused := reusedInputs p
   let marked := markedOccurrences p
-  fun (s : Assignment bs) (valid : s.Valid (machine p.config)) (done : s.Complete)
-      (supported : EightByteSpills s) =>
-    let pub := s.publish (frameLayout p.config) p.wellFormed packed valid.1 done
-    let unique := Assignment.publish_unique (targetLaws p.valid)
-      (frameLayoutLaws valid.2.1 supported) p.wellFormed packed valid.1 valid.2.2 done
+  fun (pub : Publication target) (unique : pub.UniqueDestinations) =>
     let splits := pub.splits.foldl (fun (counts : CostCounts) row =>
       counts.addSequence (p.frequencies.lookup row.1) (pub.splitSequence unique row.1)) {}
     let copies := edges.foldl (fun counts row =>
@@ -83,6 +79,15 @@ def costCounts (p : Problem) (packed : PackingCorrect (machine p.config) p.scan 
       | some (.stack ..) => n + freq
       | _ => n) 0
     { copies with fixups, stackOccurrences }
+
+def costCounts (p : Problem) (packed : PackingCorrect (machine p.config) p.scan bs) :=
+  let count := publicationCounts p
+  fun (s : Assignment bs) (valid : s.Valid (machine p.config)) (done : s.Complete)
+      (supported : EightByteSpills s) =>
+    let pub := s.publish (frameLayout p.config) p.wellFormed packed valid.1 done
+    let unique := Assignment.publish_unique (targetLaws p.valid)
+      (frameLayoutLaws valid.2.1 supported) p.wellFormed packed valid.1 valid.2.2 done
+    count pub unique
 
 /-- The eight-byte fixture layout must support every completion considered
     by the search, including spill-only bridges. -/

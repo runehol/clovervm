@@ -14,7 +14,7 @@ theorem LiveRangeScan.common_exit (wf : WellFormed a scan)
     ∀ c ∈ scan.edgeBindings, c.edge = b.edge → c.exitPosition = b.exitPosition := by
   let R := fun x y : EdgeBinding => x.edge = y.edge → x.exitPosition = y.exitPosition
   have pairs : scan.edgeBindings.Pairwise R :=
-    wf.2.2.2.imp fun h eq => (h.resolve_left (fun ne => ne eq)).2.2.1
+    wf.2.2.2.1.imp fun h eq => (h.resolve_left (fun ne => ne eq)).2.2.1
   have both := List.Pairwise.forall_of_forall_of_flip (fun _ _ _ => rfl) pairs
     (pairs.imp fun h eq => (h eq.symm).symm)
   exact fun _ hc => both hc hb

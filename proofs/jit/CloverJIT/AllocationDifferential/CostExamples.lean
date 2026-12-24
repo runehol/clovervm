@@ -22,8 +22,8 @@ private def stackCopy : ParallelTransfer target :=
 private def defAt (id pos : Nat) (loc : Loc) : Occurrence target .gpr64 :=
   ⟨pos, .defn, .result ⟨id⟩, .fixedLocation loc, false⟩
 
-private def arg (edge index : Nat) (r : Fin 64) : Occurrence target .gpr64 :=
-  ⟨4, .use, .edgeArgument ⟨edge⟩ index, .fixedLocation (.reg r), false⟩
+private def arg (edge index : Nat) : Occurrence target .gpr64 :=
+  ⟨4, .use, .edgeArgument ⟨edge⟩ index, .anyLocation, false⟩
 
 private def edge (e i dst : Nat) : Connection :=
   .blockEdge ⟨e⟩ (.edgeArgument ⟨e⟩ i) (.result ⟨dst⟩)
@@ -34,8 +34,8 @@ private def arms : Problem where
   config := cfg
   valid := by decide
   frequencies := #[⟨0, 10⟩, ⟨6, 1⟩, ⟨8, 100⟩]
-  scan := ⟨[⟨.gpr64, [defAt 0 1 (.reg 0), arg 0 0 0, arg 1 0 0]⟩,
-            ⟨.gpr64, [defAt 1 1 (.reg 1), arg 0 1 1, arg 1 1 1]⟩,
+  scan := ⟨[⟨.gpr64, [defAt 0 1 (.reg 0), arg 0 0, arg 1 0]⟩,
+            ⟨.gpr64, [defAt 1 1 (.reg 1), arg 0 1, arg 1 1]⟩,
             ⟨.gpr64, [defAt 2 7 (.reg 1)]⟩, ⟨.gpr64, [defAt 3 7 (.reg 0)]⟩,
             ⟨.gpr64, [defAt 4 9 (slot 0)]⟩, ⟨.gpr64, [defAt 5 9 (.reg 1)]⟩],
            [edge 0 0 2, edge 0 1 3, edge 1 0 4, edge 1 1 5]⟩
@@ -51,6 +51,7 @@ private def referenceCounts (p : Problem) (requests : List MergeRequest := []) :
       return costCounts p packed r.assignment (strategy.run_correct laws).valid done supported
   none
 
+#guard arms.feasible
 #guard (referenceCounts arms).any fun c => c == ⟨3, 0, 10, 0, 0⟩ && c.cost == 43
 
 -- The forced reload runs at the split frequency, not the definition's.

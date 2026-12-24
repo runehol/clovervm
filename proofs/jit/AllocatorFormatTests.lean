@@ -9,8 +9,8 @@ private def parse (text : String) : IO Problem := do
   | .ok p => return p
   | .error msg => throw (IO.userError msg)
 
-private def reject (old new msg : String) : IO Unit := do
-  let text := input.replace old new
+private def reject (old new msg : String) (fixture := input) : IO Unit := do
+  let text := fixture.replace old new
   let .ok json := Lean.Json.parse text | throw (IO.userError "invalid test JSON")
   match decodeProblem json with
   | .ok _ => throw (IO.userError s!"accepted replacement {old} → {new}")
@@ -55,11 +55,53 @@ private def checkFrequencies (p : Problem) : IO Unit := do
   reject runs "[[0, 0]]" "frequency outside"
   reject runs "[[0, 1000000001]]" "frequency outside"
 
+private def checkIntegerBounds (p : Problem) : IO Unit := do
+  let max := "18446744073709551615"
+  let overflow := "18446744073709551616"
+  let _ ← parse (input.replace "13, 0" ("13, " ++ max))
+  reject "13, 0" ("13, " ++ overflow) "uint64"
+  reject "[6, 10]" ("[" ++ overflow ++ ", 10]") "uint64"
+  let _ ← parse ((input.replace r#""position": 8"# r#""position": 18446744073709551612"#).replace
+    r#""position": 9"# r#""position": 18446744073709551613"#)
+  reject r#""position": 9"# r#""position": 18446744073709551614"# "next position"
+  let _ ← parse (input.replace "-8" "-9223372036854775808")
+  reject "-8" "-9223372036854775809" "int64"
+  reject "-8" "9223372036854775808" "int64"
+  let bs := pack p.scan p.requests
+  let split := r#"{"split":{"bundle":["result",10],"slice":0,"index":1,"transfer":4}}"#
+  let place := r#"{"place":{"bundle":["result",10],"slice":0,"location":{"spill":3,"size":8}}}"#
+  for (action, field) in [(split, r#""slice":0"#), (split, r#""index":1"#),
+                          (split, r#""transfer":4"#), (place, r#""spill":3"#),
+                          (place, r#""size":8"#)] do
+    let text := action.replace field ((field.dropEnd 1).toString ++ overflow)
+    let j ← IO.ofExcept (Lean.Json.parse text)
+    let .error msg := decodeAction p.config bs j
+      | throw (IO.userError s!"accepted overflowing {field}")
+    unless msg.contains "uint64" do throw (IO.userError msg)
+
+private def checkReusedInputs : IO Unit := do
+  let reuse := r#"["same_as_input", ["operand", 13, 0], ["result", 13]]"#
+  reject reuse (reuse ++ ", " ++ reuse) "duplicate same_as_input destination"
+  let use := r#"{"position": 8, "kind": "use", "anchor": ["operand", 13, 0],
+       "requirement": "x0", "benefits_from_register": true}"#
+  reject reuse (reuse ++ ", " ++ reuse.replace "13, 0" "13, 1")
+    "duplicate same_as_input destination" (input.replace use (use ++ ", " ++ use.replace "13, 0" "13, 1"))
+  -- The same live range can supply a reused operand at another instruction.
+  let laterUse := (use.replace "13, 0" "14, 0").replace "8" "10"
+  let laterResult := r#"{"type": "gpr64", "occurrences": [
+    {"position": 11, "kind": "def", "anchor": ["result", 14],
+     "requirement": "any_register", "benefits_from_register": true}]},"#
+  let repeated := (input.replace use (use ++ ", " ++ laterUse)).replace
+    reuse (reuse ++ ", " ++ reuse.replace "13" "14")
+  let _ ← parse (repeated.replace r#""live_ranges": ["# (r#""live_ranges": ["# ++ laterResult))
+
 def main : IO Unit := do
+  checkReusedInputs
   if (Lean.Json.parse "{" >>= decodeProblem).isOk then
     throw (IO.userError "accepted malformed JSON")
   let p ← parse input
   unless p.feasible do throw (IO.userError "expected feasible scan")
+  checkIntegerBounds p
   checkPacking p 10
   checkFrequencies p
   let a := r#"["block_edge", ["edge_argument", 7, 0], ["result", 12]]"#

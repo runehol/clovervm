@@ -40,6 +40,9 @@ Use `Problem.feasible` to check it separately.
 
 The five problem fields below are required. Fixtures can also supply an
 optional [actions array](#explicit-allocation-actions). Unknown fields are rejected.
+Problem and action integers must fit unsigned 64 bits, except for signed
+64-bit frame offsets. Each occurrence must also leave room for the next
+Early position, so the largest occurrence position is 2⁶⁴ − 3.
 
 - `version` is 1.
 - `target` gives the `gpr` and `simd` pools and a `fixed_cells` array.
@@ -60,7 +63,7 @@ optional [actions array](#explicit-allocation-actions). Unknown fields are rejec
   explicit `kind` (`def` or `use`), `anchor`, `requirement` and boolean
   `benefits_from_register`. Anchors are `["result", instructionId]`,
   `["edge_argument", edgeId, index]` or `[kind, instructionId, index]`
-  for `operand`, `temporary` and `clobber`. IDs are unsigned 64-bit integers.
+  for `operand`, `temporary` and `clobber`.
 - `connections` lists `["block_edge", argumentAnchor, parameterAnchor]`
   and `["same_as_input", inputAnchor, resultAnchor]` in packing order.
   The argument anchor supplies the edge ID. Each connection generates

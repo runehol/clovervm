@@ -96,16 +96,22 @@ private def publication (p : Problem) (pub : Publication target)
     Json.mkObj [("edge", toJson edge.index), ("moves", moves xs)]
   Json.mkObj [("occurrences", toJson occurrences), ("splits", toJson splits), ("edges", toJson edges)]
 
+private def publishChecked (p : Problem) {bs : Array (Bundle target)}
+    (packed : PackingCorrect (machine p.config) p.scan bs)
+    (s : Assignment bs) (valid : s.Valid (machine p.config)) (done : s.Complete)
+    (supported : EightByteSpills s) :
+    {pub : Publication target // pub.AgreesWithScan (machine p.config) p.scan} :=
+  ⟨s.publish (frameLayout p.config) p.wellFormed packed valid.1 done,
+    Assignment.publish_agrees_with_scan (targetLaws p.valid)
+      (frameLayoutLaws valid.2.1 supported) p.wellFormed packed valid done⟩
+
 private def finish (p : Problem) {bs : Array (Bundle target)}
     (packed : PackingCorrect (machine p.config) p.scan bs)
     (s : Assignment bs) (valid : s.Valid (machine p.config)) (result : Json) : Json :=
   if done : s.Complete then
     if supported : EightByteSpills s then
-      let layout := frameLayoutLaws valid.2.1 supported
-      let pub := s.publish (frameLayout p.config) p.wellFormed packed valid.1 done
-      let agrees := Assignment.publish_agrees_with_scan (targetLaws p.valid)
-        layout p.wellFormed packed valid done
-      result.setObjVal! "publication" (publication p pub agrees)
+      let pub := publishChecked p packed s valid done supported
+      result.setObjVal! "publication" (publication p pub.val pub.property)
     else result.setObjVal! "publication_error" (.str "unsupported_spill_width")
   else result
 
@@ -135,13 +141,14 @@ private def searchFields (p : Problem) {bs : Array (Bundle target)}
     (width : ∀ b ∈ bs, target.width b.allocationType = 8) (limit : Nat) :
     List (String × Json) :=
   let laws := targetLaws p.valid
-  let counts := costCounts p packed
+  let counts := publicationCounts p
   let strategy := Strategy.reference laws packed.valid p.weight
   let ref := strategy.run laws
   let reference := if done : ref.assignment.Complete then
       let valid := (strategy.run_correct laws).valid
-      Json.mkObj (scoreFields (counts ref.assignment valid done
-        (eightByteSpills_of_width width valid.2.1)))
+      let pub := publishChecked p packed ref.assignment valid done
+        (eightByteSpills_of_width width valid.2.1)
+      Json.mkObj (scoreFields (counts pub.val pub.property.unique))
     else Json.null
   let r := search laws packed.valid p.weight (allocationScore p packed width) limit
   let stats := Json.mkObj [("limit", toJson limit), ("visited", toJson r.visited),
@@ -150,11 +157,12 @@ private def searchFields (p : Problem) {bs : Array (Bundle target)}
   let best := match r.best with
     | none => Json.null
     | some sol =>
-      let c := counts sol.assignment sol.valid sol.complete
+      let pub := publishChecked p packed sol.assignment sol.valid sol.complete
         (eightByteSpills_of_width width sol.valid.2.1)
-      let report := Json.mkObj (scoreFields c ++ [("trace", toJson (sol.trace.map action)),
-        ("assignment", inspectAssignment p sol.assignment)])
-      finish p packed sol.assignment sol.valid report
+      let c := counts pub.val pub.property.unique
+      Json.mkObj (scoreFields c ++ [("trace", toJson (sol.trace.map action)),
+        ("assignment", inspectAssignment p sol.assignment),
+        ("publication", publication p pub.val pub.property)])
   [("search", stats), ("reference", reference), ("best", best)]
 
 inductive Mode where

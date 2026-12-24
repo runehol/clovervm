@@ -194,9 +194,14 @@ abbrev EdgeBinding.compatible (x y : EdgeBinding) : Prop :=
   x.edge ≠ y.edge ∨ (x.argument ≠ y.argument ∧ x.parameter ≠ y.parameter ∧
     x.exitPosition = y.exitPosition ∧ x.entryPosition = y.entryPosition)
 
+def LiveRangeScan.reusedResults (s : LiveRangeScan T) : List OccurrenceAnchor :=
+  s.connections.filterMap fun
+    | .sameAsInput _ result => some result
+    | .blockEdge .. => none
+
 abbrev WellFormed (a : AllocationTarget T) (s : LiveRangeScan T) : Prop :=
   (∀ r ∈ s.liveRanges, WellFormedRange a r) ∧ s.anchors.Nodup ∧
   (∀ c ∈ s.connections, c.valid s = true) ∧
-  s.edgeBindings.Pairwise EdgeBinding.compatible
+  s.edgeBindings.Pairwise EdgeBinding.compatible ∧ s.reusedResults.Nodup
 
 end CloverJIT.Allocation
