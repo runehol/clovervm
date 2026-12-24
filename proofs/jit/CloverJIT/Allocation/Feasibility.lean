@@ -77,22 +77,16 @@ def available (a : AllocationTarget T) (fixed : List (FixedDemand T))
     fixed.all fun f => decide (m.overlaps f.interval →
       ¬ a.interferes (.program r) (.program f.storage))
 
-def phases (p : Position) : List Interval :=
-  [⟨early p, late p⟩, ⟨late p, next p⟩, ⟨early p, next p⟩]
-
 abbrev CapacityAt (a : AllocationTarget T) (fixed : List (FixedDemand T))
     (flex : List (RegisterDemand T)) (t : T.AllocationType) (m : Interval) : Prop :=
   (demand a flex t m).length ≤ (available a fixed t m).length
 
-/-- Enumerate only occupied instruction/type pairs. Empty demand satisfies
-    every bound. Entry and exit use the same positions as ordinary instructions. -/
-def sites (flex : List (RegisterDemand T)) : List (T.AllocationType × Position) :=
-  (flex.map fun d => (d.ty, early d.interval.start)).eraseDups
-
+/-- Check capacity on each flexible demand's own minimum interval.
+    Full demands also count against every half interval they cover. -/
 abbrev Feasible (a : AllocationTarget T) (s : LiveRangeScan T) : Prop :=
   let fixed := s.fixedDemands
   let flex := s.registerDemands
   fixed.Pairwise (FixedDemand.compatible a) ∧
-    ∀ site ∈ sites flex, ∀ m ∈ phases site.2, CapacityAt a fixed flex site.1 m
+    ∀ d ∈ flex, CapacityAt a fixed flex d.ty d.interval
 
 end CloverJIT.Allocation

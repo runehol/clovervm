@@ -353,6 +353,14 @@ faithfully represents MachineSSA. They account for every use and definition,
 choose operand timings, record clobber definitions and connect edge
 arguments to parameters. This includes values needed for recovery.
 
+For every supplied edge binding, the scanner must follow the edge to its
+actual successor and show that `binding.entryPosition = successor.start + 1`.
+That is the Late position of the successor's entry pair. The scanner must
+also supply every required parameter binding. These checks are independent.
+A successor with no parameters needs no bindings, yet a spurious binding
+could still name a parameter in another block. Publication attaches the
+parallel transfers by edge ID alone.
+
 The scanner gives every **function-entry parameter** definition a
 `FixedLocation` requirement naming the register or stack location where the
 ABI supplies its value. The
@@ -515,9 +523,10 @@ at function entry. Edge arguments are Early uses at exit.
 1. **Fixed compatibility.** Simultaneous fixed requirements must occupy
    disjoint storage. Include aliases and clobbers. A Late input cannot
    occupy a register clobbered Late, even if every other register is free.
-2. **Register capacity.** After reserving fixed locations, check the
-   [three bounds](#local-feasibility-in-three-bounds) for each register
-   class. Count each occurrence separately, including repeated inputs.
+2. **Register capacity.** For each flexible register demand, check the
+   [bound for its minimum interval](#local-feasibility-in-three-bounds).
+   Count every demand in its class that covers that interval, including
+   repeated inputs. Reserve fixed locations throughout the interval.
 
 Fresh spill storage follows from the [allocation model](#placing-a-spilled-slice)
 for every finite assignment, independently of backend feasibility.
@@ -554,6 +563,11 @@ f + e ≤ |A|
 f + l ≤ |B|
 f     ≤ |A ∩ B|
 ```
+
+[`Feasible`](../proofs/jit/CloverJIT/Allocation/Feasibility.lean) selects
+one row per flexible demand. If there are no Early-only demands, the
+full-interval bound already implies the Early bound. The same holds for
+Late. If there are no full demands, the last bound is automatic.
 
 These bounds are necessary for the independent demands in the backend
 contract. Simultaneous demands must fit in distinct registers and a full
@@ -1537,7 +1551,7 @@ whose minimum coverage contains every phase of `M`.
 | Late | `B` | `f + l` |
 | Early and Late | `A ∩ B` | `f` |
 
-The [three capacity bounds](#local-feasibility-in-three-bounds) give
+The [capacity check](#local-feasibility-in-three-bounds) for the selected demand gives
 `demand(M) ≤ |candidates(M)|`. By [register eligibility](#register-eligibility),
 the selected occurrence accepts every candidate.
 

@@ -56,40 +56,11 @@ theorem exists_unblocked {α β : Type} [DecidableEq β]
 
 variable {T : Target} {a : AllocationTarget T} {s : LiveRangeScan T}
 
-theorem Occurrence.minimumCoverage_phase {ty : T.AllocationType} (o : Occurrence T ty) :
-    o.minimumCoverage ∈ phases (early o.minimumCoverage.start) := by
-  have eq : early o.minimumCoverage.start = early o.position := by
-    cases k : o.kind <;> simp [Occurrence.minimumCoverage, k, early, Position] <;> omega
-  have same : early (early o.position) = early o.position := by
-    simp only [early, Position]; omega
-  rw [eq, o.minimumCoverage_cases]
-  simp only [phases, late, next, same]
-  split
-  · exact List.mem_cons_self
-  · exact .tail _ (.tail _ (.head _))
-  · exact .tail _ (.tail _ (.head _))
-  · exact .tail _ (.head _)
-
-theorem LiveRangeScan.registerDemand_phase {d : RegisterDemand T}
-    (hd : d ∈ s.registerDemands) :
-    d.interval ∈ phases (early d.interval.start) := by
-  obtain ⟨r, _, hr⟩ := List.mem_flatMap.mp hd
-  obtain ⟨o, _, h⟩ := List.mem_filterMap.mp hr
-  split at h <;> simp at h
-  subst d
-  exact o.minimumCoverage_phase
-
 theorem mem_demand {flex : List (RegisterDemand T)} {d : RegisterDemand T}
     {t : T.AllocationType} {m : Interval} (hd : d ∈ flex)
     (hc : a.registerClass d.ty = a.registerClass t) (hm : d.interval.covers m) :
     d.anchor ∈ demand a flex t m := by
   exact List.mem_map.mpr ⟨d, List.mem_filter.mpr ⟨hd, decide_eq_true ⟨hc, hm⟩⟩, rfl⟩
-
-theorem Feasible.capacity (h : Feasible a s) {d : RegisterDemand T}
-    (hd : d ∈ s.registerDemands) {m : Interval} (hm : m ∈ phases (early d.interval.start)) :
-    CapacityAt a s.fixedDemands s.registerDemands d.ty m := by
-  apply h.2 (d.ty, early d.interval.start) _ m hm
-  exact List.mem_eraseDups.mpr (List.mem_map.mpr ⟨d, hd, rfl⟩)
 
 theorem available_nodup {scratch : Scratch T} (laws : TargetLaws a scratch)
     (fixed : List (FixedDemand T)) (t : T.AllocationType) (m : Interval) :
@@ -107,7 +78,6 @@ theorem Feasible.exists_unblocked {scratch : Scratch T} (laws : TargetLaws a scr
     ∃ r ∈ available a s.fixedDemands d.ty d.interval, r ∉ blockers.map Prod.fst :=
   Allocation.exists_unblocked blockers
     (mem_demand hd rfl (by simp [Interval.covers]))
-    (h.capacity hd (LiveRangeScan.registerDemand_phase hd))
-    (available_nodup laws _ _ _) hdistinct hcounted hother
+    (h.2 d hd) (available_nodup laws _ _ _) hdistinct hcounted hother
 
 end CloverJIT.Allocation

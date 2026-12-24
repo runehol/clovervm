@@ -62,12 +62,12 @@ The [examples](../proofs/jit/CloverJIT/Allocation/FeasibilityExamples.lean)
 include an instance of the target laws.
 
 - [x] Implement [Feasible](jit-register-allocation-strategies.md#backend-feasibility-contract)
-  over the original occurrences. Check fixed compatibility and register
-  capacity per instruction and class, including entry and exit positions.
+  over the original occurrences. Check fixed compatibility and one capacity
+  bound per flexible register demand, including entry and exit positions.
 - [x] State target laws for storage aliases, disjoint register classes and
   scratch exclusion. Reuse milestone 1's fresh spill slot theorem.
 - [x] After reserving fixed storage, count each flexible occurrence separately.
-  Prove the capacity bound for the selected Early, Late or full interval.
+  Use the selected demand’s minimum interval directly in the counting proof.
 - [x] Prove the counting lemma. If every blocker accounts for a distinct
   demand other than the selected occurrence, a candidate remains unblocked.
   This replaces constructing a complete local assignment.

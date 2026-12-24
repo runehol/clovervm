@@ -454,21 +454,9 @@ import CloverJIT.AssemblyProofs
 #guard_msgs in
 #print axioms CloverJIT.Allocation.exists_unblocked
 
-/-- info: 'CloverJIT.Allocation.Occurrence.minimumCoverage_phase' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms CloverJIT.Allocation.Occurrence.minimumCoverage_phase
-
-/-- info: 'CloverJIT.Allocation.LiveRangeScan.registerDemand_phase' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms CloverJIT.Allocation.LiveRangeScan.registerDemand_phase
-
 /-- info: 'CloverJIT.Allocation.mem_demand' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.mem_demand
-
-/-- info: 'CloverJIT.Allocation.Feasible.capacity' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms CloverJIT.Allocation.Feasible.capacity
 
 /-- info: 'CloverJIT.Allocation.available_nodup' depends on axioms: [propext] -/
 #guard_msgs in
