@@ -531,8 +531,9 @@ Hold packing and the eviction weight function fixed throughout the search.
   favoring the source on ties. Update only the retired bundle's owners on
   success. Test both physical orders, repeated requests and competing
   merges. Keep all connections unchanged.
-- [ ] **8b.5** [Finalize bundles](jit-register-allocation-strategies.md#finalizing-bundles).
-  Flatten each surviving vector once. Record the final bundle ID and
+- [x] **8b.5** [Finalize bundles](jit-register-allocation-strategies.md#finalizing-bundles).
+  Compact surviving slots from `PackingBundleId` to `BundleId` and flatten
+  each surviving vector once. Record the final bundle ID and
   starting index of every range, then translate all connection endpoints
   once. Verify that each endpoint still denotes the same anchor, including
   pairs now in one bundle. Discard temporary packing state.

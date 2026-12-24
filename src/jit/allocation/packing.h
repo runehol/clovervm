@@ -5,17 +5,18 @@
 #include "util/dense_id.h"
 
 #include <absl/container/inlined_vector.h>
+#include <cstddef>
 #include <vector>
 
 namespace cl::jit::allocation
 {
     struct PackingBundle;
-    using BundleId = DenseId<PackingBundle>;
+    using PackingBundleId = DenseId<PackingBundle>;
 
     struct PackingRange
     {
         Interval interval;
-        BundleId owner;
+        PackingBundleId owner;
     };
 
     struct PackingBundle
@@ -34,8 +35,11 @@ namespace cl::jit::allocation
             return ranges[id.value()];
         }
 
-        PackingBundle &bundle(BundleId id) { return bundles[id.value()]; }
-        const PackingBundle &bundle(BundleId id) const
+        PackingBundle &bundle(PackingBundleId id)
+        {
+            return bundles[id.value()];
+        }
+        const PackingBundle &bundle(PackingBundleId id) const
         {
             return bundles[id.value()];
         }
@@ -55,6 +59,45 @@ namespace cl::jit::allocation
     // Process a well-formed scan in supplied connection order. Retired
     // bundles keep their slots so surviving bundle IDs remain stable.
     PackingState pack(const LiveRangeScan &scan);
+
+    struct Bundle
+    {
+        AllocationType type;
+        std::vector<Occurrence> occurrences;
+    };
+
+    using BundleId = DenseId<Bundle>;
+
+    struct BundleOccurrence
+    {
+        BundleId bundle;
+        size_t index;
+
+        friend bool operator==(BundleOccurrence, BundleOccurrence) = default;
+    };
+
+    struct BundleConnection
+    {
+        BundleOccurrence source;
+        BundleOccurrence destination;
+    };
+
+    // Assignment and publication share this immutable, owning representation.
+    struct PackedProblem
+    {
+        std::vector<Bundle> bundles;
+        std::vector<BundleConnection> connections;
+
+        const Bundle &bundle(BundleId id) const { return bundles[id.value()]; }
+        const Occurrence &occurrence(BundleOccurrence ref) const
+        {
+            return bundle(ref.bundle).occurrences[ref.index];
+        }
+    };
+
+    // Requires the packing state for this scan. Final IDs skip retired slots.
+    PackedProblem finalize(const LiveRangeScan &scan,
+                           const PackingState &state);
 }  // namespace cl::jit::allocation
 
 #endif  // CL_JIT_ALLOCATION_PACKING_H

@@ -12,6 +12,9 @@ namespace cl::jit::allocation
         const PackingState state = promote({});
         EXPECT_TRUE(state.ranges.empty());
         EXPECT_TRUE(state.bundles.empty());
+        const PackedProblem result = finalize({}, state);
+        EXPECT_TRUE(result.bundles.empty());
+        EXPECT_TRUE(result.connections.empty());
     }
 
     TEST(JitAllocationPacking, SingletonIdsAndIntervalsFollowScanOrder)
@@ -44,7 +47,7 @@ namespace cl::jit::allocation
             const LiveRangeId id(i);
             const PackingRange &range = state.range(id);
             EXPECT_EQ(expected[i], range.interval);
-            ASSERT_EQ(BundleId(i), range.owner);
+            ASSERT_EQ(PackingBundleId(i), range.owner);
             const PackingBundle &bundle = state.bundle(range.owner);
             ASSERT_EQ(1u, bundle.ranges.size());
             EXPECT_EQ(id, bundle.ranges.front());
@@ -55,7 +58,7 @@ namespace cl::jit::allocation
     {
         // Assign IDs in insertion order so the physical sort cannot rely on
         // them.
-        PackingBundle add_ranges(PackingState &state, BundleId owner,
+        PackingBundle add_ranges(PackingState &state, PackingBundleId owner,
                                  std::initializer_list<Interval> intervals)
         {
             PackingBundle bundle;
@@ -72,10 +75,12 @@ namespace cl::jit::allocation
     TEST(JitAllocationPacking, AppendAndPrependTouchingRanges)
     {
         PackingState state;
-        PackingBundle dst = add_ranges(state, BundleId(0), {{5, 7}, {9, 10}});
-        const PackingBundle later = add_ranges(state, BundleId(1), {{10, 12}});
+        PackingBundle dst =
+            add_ranges(state, PackingBundleId(0), {{5, 7}, {9, 10}});
+        const PackingBundle later =
+            add_ranges(state, PackingBundleId(1), {{10, 12}});
         const PackingBundle earlier =
-            add_ranges(state, BundleId(2), {{0, 2}, {3, 5}});
+            add_ranges(state, PackingBundleId(2), {{0, 2}, {3, 5}});
         PackingBundle scratch;
         ASSERT_TRUE(try_merge_ranges(state, dst, later, scratch));
         ASSERT_TRUE(try_merge_ranges(state, dst, earlier, scratch));
@@ -84,17 +89,18 @@ namespace cl::jit::allocation
                                       LiveRangeId(2)}};
         EXPECT_EQ(expected.ranges, dst.ranges);
         EXPECT_TRUE(scratch.ranges.empty());
-        EXPECT_EQ(BundleId(2), state.range(LiveRangeId(3)).owner);
+        EXPECT_EQ(PackingBundleId(2), state.range(LiveRangeId(3)).owner);
     }
 
     TEST(JitAllocationPacking, InterleavedRangesAndInsertionIntoGap)
     {
         PackingState state;
         PackingBundle dst =
-            add_ranges(state, BundleId(0), {{2, 5}, {8, 9}, {11, 12}});
+            add_ranges(state, PackingBundleId(0), {{2, 5}, {8, 9}, {11, 12}});
         const PackingBundle src =
-            add_ranges(state, BundleId(1), {{0, 2}, {6, 8}});
-        const PackingBundle gap = add_ranges(state, BundleId(2), {{9, 11}});
+            add_ranges(state, PackingBundleId(1), {{0, 2}, {6, 8}});
+        const PackingBundle gap =
+            add_ranges(state, PackingBundleId(2), {{9, 11}});
         PackingBundle scratch;
         ASSERT_TRUE(try_merge_ranges(state, dst, src, scratch));
         ASSERT_TRUE(try_merge_ranges(state, dst, gap, scratch));
@@ -102,21 +108,21 @@ namespace cl::jit::allocation
                                       LiveRangeId(4), LiveRangeId(1),
                                       LiveRangeId(5), LiveRangeId(2)}};
         EXPECT_EQ(expected.ranges, dst.ranges);
-        EXPECT_EQ(BundleId(1), state.range(LiveRangeId(4)).owner);
+        EXPECT_EQ(PackingBundleId(1), state.range(LiveRangeId(4)).owner);
     }
 
     TEST(JitAllocationPacking, ConflictPreservesInputsAndScratchCanBeReused)
     {
         PackingState state;
         PackingBundle dst =
-            add_ranges(state, BundleId(0), {{1, 3}, {6, 8}, {11, 14}});
+            add_ranges(state, PackingBundleId(0), {{1, 3}, {6, 8}, {11, 14}});
         const PackingBundle original = dst;
         const PackingBundle immediate =
-            add_ranges(state, BundleId(1), {{1, 2}});
+            add_ranges(state, PackingBundleId(1), {{1, 2}});
         const PackingBundle late_conflict =
-            add_ranges(state, BundleId(2), {{3, 5}, {10, 12}});
+            add_ranges(state, PackingBundleId(2), {{3, 5}, {10, 12}});
         const PackingBundle compatible =
-            add_ranges(state, BundleId(3), {{3, 5}, {8, 10}, {14, 15}});
+            add_ranges(state, PackingBundleId(3), {{3, 5}, {8, 10}, {14, 15}});
         PackingBundle scratch;
         for(const PackingBundle &src: {immediate, late_conflict})
         {
@@ -172,6 +178,21 @@ namespace cl::jit::allocation
             for(size_t count: visits)
                 EXPECT_EQ(1u, count);
         }
+
+        void check_connections(const LiveRangeScan &scan,
+                               const PackedProblem &packed)
+        {
+            ASSERT_EQ(scan.connections.size(), packed.connections.size());
+            for(size_t i = 0; i < scan.connections.size(); ++i)
+            {
+                const Connection &before = scan.connections[i];
+                const BundleConnection &after = packed.connections[i];
+                EXPECT_EQ(scan.occurrence(before.source).anchor,
+                          packed.occurrence(after.source).anchor);
+                EXPECT_EQ(scan.occurrence(before.destination).anchor,
+                          packed.occurrence(after.destination).anchor);
+            }
+        }
     }  // namespace
 
     TEST(JitAllocationPacking, LargerOwnerSurvivesPrependAppendAndBackedge)
@@ -185,10 +206,13 @@ namespace cl::jit::allocation
         const PackingState state = pack(scan);
         check_partition(state);
         const PackingBundle expected{{a, b, c, d}};
-        EXPECT_EQ(expected.ranges, state.bundle(BundleId(1)).ranges);
-        EXPECT_TRUE(state.bundle(BundleId(0)).ranges.empty());
-        EXPECT_TRUE(state.bundle(BundleId(2)).ranges.empty());
-        EXPECT_TRUE(state.bundle(BundleId(3)).ranges.empty());
+        EXPECT_EQ(expected.ranges, state.bundle(PackingBundleId(1)).ranges);
+        EXPECT_TRUE(state.bundle(PackingBundleId(0)).ranges.empty());
+        EXPECT_TRUE(state.bundle(PackingBundleId(2)).ranges.empty());
+        EXPECT_TRUE(state.bundle(PackingBundleId(3)).ranges.empty());
+        const PackedProblem packed = finalize(scan, state);
+        ASSERT_EQ(1u, packed.bundles.size());
+        check_connections(scan, packed);
     }
 
     TEST(JitAllocationPacking, MergingThroughRetiredIdsUpdatesEveryOwner)
@@ -201,9 +225,17 @@ namespace cl::jit::allocation
         const PackingState state = pack(scan);
         check_partition(state);
         const PackingBundle expected{{a, c, b, d}};
-        EXPECT_EQ(expected.ranges, state.bundle(BundleId(0)).ranges);
-        EXPECT_EQ(BundleId(0), state.range(c).owner);
-        EXPECT_EQ(BundleId(0), state.range(d).owner);
+        EXPECT_EQ(expected.ranges, state.bundle(PackingBundleId(0)).ranges);
+        EXPECT_EQ(PackingBundleId(0), state.range(c).owner);
+        EXPECT_EQ(PackingBundleId(0), state.range(d).owner);
+        const PackedProblem packed = finalize(scan, state);
+        check_connections(scan, packed);
+        const auto &os = packed.bundle(BundleId(0)).occurrences;
+        ASSERT_EQ(8u, os.size());
+        size_t index = 0;
+        for(LiveRangeId id: {a, c, b, d})
+            for(const Occurrence &o: scan.range(id).occurrences)
+                EXPECT_EQ(o.anchor, os[index++].anchor);
     }
 
     TEST(JitAllocationPacking, FirstCompatibleRequestWins)
@@ -231,9 +263,67 @@ namespace cl::jit::allocation
             check_partition(state);
             const PackingBundle expected{{winner, c, d}};
             EXPECT_EQ(expected.ranges,
-                      state.bundle(BundleId(winner.value())).ranges);
-            EXPECT_EQ(BundleId(loser.value()), state.range(loser).owner);
+                      state.bundle(PackingBundleId(winner.value())).ranges);
+            EXPECT_EQ(PackingBundleId(loser.value()), state.range(loser).owner);
+            const PackedProblem packed = finalize(scan, state);
+            ASSERT_EQ(2u, packed.bundles.size());
+            check_connections(scan, packed);
+            const auto &connections = packed.connections;
+            EXPECT_EQ(connections[0].source.bundle,
+                      connections[0].destination.bundle);
+            EXPECT_NE(connections[1].source.bundle,
+                      connections[1].destination.bundle);
+            EXPECT_EQ(connections[2].source.bundle,
+                      connections[2].destination.bundle);
             std::swap(scan.connections[0], scan.connections[1]);
         }
+    }
+
+    TEST(JitAllocationPacking,
+         CompactIdsAndPreserveEqualPositionOperandsAfterScanDies)
+    {
+        const PackedProblem packed = [] {
+            using enum AllocationType;
+            using enum OccurrenceKind;
+            using Anchor = OccurrenceAnchor;
+            // B absorbs A, leaving slot zero empty. C stays independent.
+            const LiveRangeScan scan{
+                {{TaggedGPR64,
+                  {{5, Def, Anchor::result(InstructionId(0)), AnyLocation{},
+                    false},
+                   {6, Use, Anchor::operand(InstructionId(3), 1), AnyRegister{},
+                    true},
+                   {6, Use, Anchor::operand(InstructionId(3), 0), AnyRegister{},
+                    true}}},
+                 {TaggedGPR64,
+                  {{1, Def, Anchor::result(InstructionId(1)), AnyLocation{},
+                    false},
+                   {2, Use, Anchor::edge_argument(BlockEdgeId(1), 0),
+                    AnyLocation{}, false}}},
+                 {SIMD64,
+                  {{3, Def, Anchor::result(InstructionId(2)), AnyRegister{},
+                    true}}},
+                 {TaggedGPR64,
+                  {{7, Def, Anchor::result(InstructionId(3)), AnyRegister{},
+                    true}}}},
+                {edge(b, a), {{a, 1}, {d, 0}}}};
+            return finalize(scan, pack(scan));
+        }();
+
+        ASSERT_EQ(2u, packed.bundles.size());
+        const Bundle &first = packed.bundle(BundleId(0));
+        EXPECT_EQ(AllocationType::TaggedGPR64, first.type);
+        EXPECT_EQ(AllocationType::SIMD64, packed.bundle(BundleId(1)).type);
+        ASSERT_EQ(6u, first.occurrences.size());
+        ASSERT_EQ(2u, packed.connections.size());
+        const auto &reuse = packed.connections[1];
+        EXPECT_EQ((BundleOccurrence{BundleId(0), 3}), reuse.source);
+        EXPECT_EQ((BundleOccurrence{BundleId(0), 5}), reuse.destination);
+        EXPECT_EQ(OccurrenceAnchor::operand(InstructionId(3), 1),
+                  packed.occurrence(reuse.source).anchor);
+        EXPECT_EQ(OccurrenceAnchor::operand(InstructionId(3), 0),
+                  first.occurrences[4].anchor);
+        EXPECT_EQ(OccurrenceAnchor::result(InstructionId(3)),
+                  packed.occurrence(reuse.destination).anchor);
     }
 }  // namespace cl::jit::allocation

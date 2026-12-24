@@ -22,7 +22,7 @@ namespace cl::jit::allocation
         {
             const LiveRangeId id(static_cast<uint32_t>(i));
             state.ranges.push_back(
-                {scan.range(id).interval(), BundleId(id.value())});
+                {scan.range(id).interval(), PackingBundleId(id.value())});
             state.bundles.emplace_back().ranges.push_back(id);
         }
         return state;
@@ -82,8 +82,8 @@ namespace cl::jit::allocation
         PackingBundle scratch;
         for(const auto &[source, destination]: scan.connections)
         {
-            BundleId keep = state.range(source.range).owner;
-            BundleId retire = state.range(destination.range).owner;
+            PackingBundleId keep = state.range(source.range).owner;
+            PackingBundleId retire = state.range(destination.range).owner;
             if(keep == retire)
                 continue;
 
@@ -102,5 +102,45 @@ namespace cl::jit::allocation
             smaller.ranges.clear();
         }
         return state;
+    }
+
+    PackedProblem finalize(const LiveRangeScan &scan, const PackingState &state)
+    {
+        PackedProblem result;
+        // Packing partitions the ranges, so each entry is set exactly once
+        // before any connection is translated.
+        std::vector<BundleOccurrence> starts(scan.live_ranges.size(),
+                                             {BundleId(0), 0});
+        for(const PackingBundle &group: state.bundles)
+        {
+            if(group.ranges.empty())
+                continue;
+
+            const BundleId id(static_cast<uint32_t>(result.bundles.size()));
+            Bundle bundle{scan.range(group.ranges.front()).type, {}};
+            size_t count = 0;
+            for(LiveRangeId range: group.ranges)
+                count += scan.range(range).occurrences.size();
+            bundle.occurrences.reserve(count);
+            for(LiveRangeId range: group.ranges)
+            {
+                const auto &occurrences = scan.range(range).occurrences;
+                starts[range.value()] = {id, bundle.occurrences.size()};
+                bundle.occurrences.insert(bundle.occurrences.end(),
+                                          occurrences.begin(),
+                                          occurrences.end());
+            }
+            result.bundles.push_back(std::move(bundle));
+        }
+
+        const auto translate = [&](LiveRangeOccurrence ref) {
+            const BundleOccurrence start = starts[ref.range.value()];
+            return BundleOccurrence{start.bundle, start.index + ref.index};
+        };
+        result.connections.reserve(scan.connections.size());
+        for(const auto &[source, destination]: scan.connections)
+            result.connections.push_back(
+                {translate(source), translate(destination)});
+        return result;
     }
 }  // namespace cl::jit::allocation

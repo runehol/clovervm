@@ -690,7 +690,7 @@ uses two typed lookups.
 
 - `range(LiveRangeId)` gives the cached half-open interval and current
   bundle ID. Only the owner changes during packing.
-- `bundle(BundleId)` gives the sorted range IDs. Each bundle stores them in
+- `bundle(PackingBundleId)` gives the sorted range IDs. Each bundle stores them in
   an `absl::InlinedVector<LiveRangeId, 1>`, so the initial singleton needs
   no separate heap allocation.
 
@@ -750,10 +750,14 @@ by splitting its slice.
 
 ### Finalizing bundles
 
-Once all merge requests have been processed, concatenate the occurrence
-lists of each bundle's ranges in interval order. Each occurrence gets its
-final index at this point. Preserve the order within each range, including
-operands at the same position.
+After the last merge request, [finalization](../src/jit/allocation/packing.cpp)
+skips retired slots and assigns dense `BundleId` values to the surviving
+bundles in slot order. C++ uses distinct types for `PackingBundleId` and
+`BundleId` because compaction can change the indices.
+
+Concatenate the occurrence lists of each bundle's ranges in interval
+order. Each occurrence gets its final index at this point. Preserve the
+order within each range, including operands at the same position.
 
 For example, merging ranges `[A, C]` with `[B]` when `B` fits in the gap
 produces `[A, B, C]`. Flattening writes the definition and uses of `A`,
