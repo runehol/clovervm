@@ -1,0 +1,122 @@
+import CloverJIT.AllocationDifferential.Target
+import CloverJIT.DifferentialFormat
+
+namespace CloverJIT.AllocationDifferential
+
+open Lean (Json)
+open AArch64 Allocation MaterializerDifferential DifferentialFormat
+
+/-- The runner can use targetLaws and pack_correct directly. Feasibility
+    stays separate so fixtures can exercise a blocked allocation. -/
+structure Problem where
+  config : Config
+  scan : LiveRangeScan target
+  valid : config.Valid
+  wellFormed : WellFormed (machine config) scan
+
+def Problem.requests (p : Problem) := p.scan.connections.map Connection.request
+
+def Problem.feasible (p : Problem) : Bool := decide (Feasible (machine p.config) p.scan)
+
+private def register (j : Json) : Decode (Fin 64) := do
+  let n ← j.getNat?
+  if h : n < 64 then return ⟨n, h⟩
+  else throw s!"register out of range: {n}"
+
+private def decodeClass (j : Json) : Decode ClassConfig := do
+  fields j ["allocatable", "saved", "temporary"]
+  let regs ← (← (← j.getObjVal? "allocatable").getArr?).toList.mapM register
+  return ⟨regs, ← register (← j.getObjVal? "saved"), ← register (← j.getObjVal? "temporary")⟩
+
+private def decodeCell (j : Json) : Decode StackCell := do
+  fields j ["byte_offset", "size"]
+  let offset ← (← j.getObjVal? "byte_offset").getInt?
+  let size ← natField j "size"
+  unless [4, 8, 16].contains size do throw "expected a 4, 8 or 16 byte fixed cell"
+  return ⟨offset, size⟩
+
+private def decodeConfig (j : Json) : Decode Config := do
+  fields j ["gpr", "simd", "fixed_cells"]
+  let gpr ← decodeClass (← j.getObjVal? "gpr")
+  let simd ← decodeClass (← j.getObjVal? "simd")
+  let cells ← (← (← j.getObjVal? "fixed_cells").getArr?).toList.mapM decodeCell
+  return ⟨(fun | .gpr => gpr | .simd => simd), cells⟩
+
+private def decodeType (j : Json) : Decode AllocationType := do
+  match ← j.getStr? with
+  | "gpr32" => return .gpr32
+  | "gpr64" => return .gpr64
+  | "tagged_gpr64" => return .taggedGpr64
+  | "simd64" => return .simd64
+  | "simd128" => return .simd128
+  | name => throw s!"unknown allocation type '{name}'"
+
+private def decodeId (j : Json) : Decode Nat := do
+  let n ← j.getNat?
+  unless n < 2^64 do throw "anchor ID outside uint64"
+  return n
+
+private def anchor (j : Json) : Decode OccurrenceAnchor := do
+  match ← j.getArr? with
+  | #[.str "result", id] => return .result ⟨← decodeId id⟩
+  | #[.str "operand", id, i] => return .operand ⟨← decodeId id⟩ (← i.getNat?)
+  | #[.str "temporary", id, i] => return .temporary ⟨← decodeId id⟩ (← i.getNat?)
+  | #[.str "clobber", id, i] => return .clobber ⟨← decodeId id⟩ (← i.getNat?)
+  | #[.str "edge_argument", id, i] => return .edgeArgument ⟨← decodeId id⟩ (← i.getNat?)
+  | _ => throw "invalid occurrence anchor"
+
+private def occurrence (cfg : Config) (t : AllocationType) (j : Json) :
+    Decode (Occurrence target t) := do
+  fields j ["position", "kind", "anchor", "requirement", "benefits_from_register"]
+  let kind ← match ← (← j.getObjVal? "kind").getStr? with
+    | "def" => pure OccurrenceKind.defn
+    | "use" => pure OccurrenceKind.use
+    | k => throw s!"unknown occurrence kind '{k}'"
+  let req : LocationRequirement target t ← match ← (← j.getObjVal? "requirement").getStr? with
+    | "any_location" => pure .anyLocation
+    | "any_register" => pure .anyRegister
+    | name => do
+      let loc ← location (fun n => cfg.fixedCells[n]?.map StackCell.byteOffset) t name
+      unless (machine cfg).validFixed loc do throw s!"invalid fixed location '{name}'"
+      pure (.fixedLocation loc)
+  return ⟨← natField j "position", kind, ← anchor (← j.getObjVal? "anchor"), req,
+    ← (← j.getObjVal? "benefits_from_register").getBool?⟩
+
+private def liveRange (cfg : Config) (j : Json) : Decode (LiveRange target) := do
+  fields j ["type", "occurrences"]
+  let t ← decodeType (← j.getObjVal? "type")
+  let os ← (← (← j.getObjVal? "occurrences").getArr?).toList.mapM (occurrence cfg t)
+  return ⟨t, os⟩
+
+private def connection (j : Json) : Decode Connection := do
+  match ← j.getArr? with
+  | #[.str "block_edge", arg, param] =>
+    let a ← anchor arg
+    let .edgeArgument e _ := a | throw "expected edge argument"
+    return .blockEdge e a (← anchor param)
+  | #[.str "same_as_input", input, result] =>
+    return .sameAsInput (← anchor input) (← anchor result)
+  | _ => throw "invalid connection"
+
+def decodeProblem (j : Json) : Decode Problem := do
+  fields j ["version", "target", "live_ranges", "connections"]
+  unless (← natField j "version") == 1 do throw "unsupported version"
+  let cfg ← decodeConfig (← j.getObjVal? "target")
+  if h : cfg.Valid then
+    let ranges ← (← (← j.getObjVal? "live_ranges").getArr?).toList.mapM (liveRange cfg)
+    let connections ← (← (← j.getObjVal? "connections").getArr?).toList.mapM connection
+    let scan : LiveRangeScan target := ⟨ranges, connections⟩
+    if wf : WellFormed (machine cfg) scan then return ⟨cfg, scan, h, wf⟩
+    else
+      if let some i := ranges.findIdx? (fun r => !decide (WellFormedRange (machine cfg) r)) then
+        throw s!"ill-formed live range {i}"
+      unless scan.anchors.Nodup do throw "duplicate occurrence anchor"
+      if let some i := connections.findIdx? (fun c => !c.valid scan) then
+        throw s!"invalid connection {i}"
+      throw "incompatible bindings on the same edge"
+  else
+    unless (cfg.registers .gpr).Valid do throw "invalid register pool or scratch pair for GPR"
+    unless (cfg.registers .simd).Valid do throw "invalid register pool or scratch pair for SIMD"
+    throw "partially overlapping fixed cells"
+
+end CloverJIT.AllocationDifferential

@@ -385,11 +385,16 @@ check the resulting occurrence order and ownership.
   their class, including assignments to slices without occurrences.
   [Check examples](../proofs/jit/CloverJIT/AllocationDifferential/TargetExamples.lean)
   independently of JSON decoding.
-- [ ] Decode JSON directly into the production target and scan types.
-  Run packing, assignment and transfer derivation without a CFG or a
-  templated test adapter. Compare transfers by position or `BlockEdgeId`
-  before graph attachment.
-- [ ] Define shared fixtures for target, scan, packing requests, selected
+- [x] **7a.2** Decode the [allocation problem](../proofs/jit/README.md#allocation-problem-format-v1)
+  into the concrete Lean target configuration and `LiveRangeScan`.
+  Supply connections in packing order and derive one merge request per
+  connection. Check target validity and scan well-formedness on input.
+  Keep feasibility separate so tests can exercise blocked allocations.
+- [ ] Decode the same JSON directly into the production C++ target and
+  scan types. Run packing, assignment and transfer derivation without a
+  CFG or a templated test adapter. Compare transfers by position or
+  `BlockEdgeId` before graph attachment.
+- [ ] Define shared fixtures for target, scan, ordered connections, selected
   slices, actions and expected observations. Identify slices independently
   of pointers and container layout. Include malformed inputs and rejected
   actions.
@@ -408,7 +413,7 @@ When C++ generates expensive code, export just the allocation problem.
 Use Lean to find out whether different legal choices could have reduced
 the cost. The trace stays in Lean for inspection.
 
-- [ ] Serialize the target, scan, ordered packing requests, frequency
+- [ ] Serialize the target, scan with ordered connections, frequency
   and weight inputs from C++ using the shared fixture format.
 - [ ] Hold packing and the eviction weight function fixed. In Lean,
   enumerate permitted `Place` and `Split` steps for every pending slice.

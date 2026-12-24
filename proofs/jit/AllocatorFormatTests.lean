@@ -1,0 +1,76 @@
+import CloverJIT.AllocationDifferential.Format
+
+open CloverJIT Allocation AllocationDifferential
+
+private def input := include_str "fixtures/allocation.json"
+
+private def parse (text : String) : IO Problem := do
+  match Lean.Json.parse text >>= decodeProblem with
+  | .ok p => return p
+  | .error msg => throw (IO.userError msg)
+
+private def reject (old new msg : String) : IO Unit := do
+  let text := input.replace old new
+  let .ok json := Lean.Json.parse text | throw (IO.userError "invalid test JSON")
+  match decodeProblem json with
+  | .ok _ => throw (IO.userError s!"accepted replacement {old} → {new}")
+  | .error e => unless e.contains msg do throw (IO.userError s!"expected {msg}, got {e}")
+
+-- Both arms target parameter 12. The argument ranges overlap, so only the
+-- first request can join its argument to 12 and the reused result 13.
+private def checkPacking (p : Problem) (first : Nat) : IO Unit := do
+  let bundles := pack p.scan p.requests
+  unless bundles.size == 2 && bundles.any (fun b =>
+      let anchors := b.occurrences.map (·.anchor)
+      anchors.contains (.result ⟨first⟩) && anchors.contains (.result ⟨12⟩) &&
+        anchors.contains (.result ⟨13⟩)) do
+    throw (IO.userError "packing ignored connection order")
+
+def main : IO Unit := do
+  if (Lean.Json.parse "{" >>= decodeProblem).isOk then
+    throw (IO.userError "accepted malformed JSON")
+  let p ← parse input
+  unless p.feasible do throw (IO.userError "expected feasible scan")
+  checkPacking p 10
+  let a := r#"["block_edge", ["edge_argument", 7, 0], ["result", 12]]"#
+  let b := r#"["block_edge", ["edge_argument", 8, 0], ["result", 12]]"#
+  let swapped := ((input.replace a "@").replace b a).replace "@" b
+  checkPacking (← parse swapped) 11
+  let noRegs ← parse (input.replace "[0, 1]" "[]")
+  if noRegs.feasible then throw (IO.userError "empty GPR pool satisfied register demands")
+  let clash ← parse (input.replace r#""position": 3"# r#""position": 1"# |>.replace
+    r#""any_register""# r#""xstack0""#)
+  if clash.feasible then throw (IO.userError "overlapping fixed definitions accepted")
+  for (name, letter) in [("tagged_gpr64", "t"), ("simd64", "d"),
+      ("gpr32", "w"), ("simd128", "q")] do
+    let text := ((input.replace "gpr64" name).replace "xstack0" (letter ++ "stack0")).replace
+      "x0" (letter ++ "0")
+    let size := if letter == "w" then 4 else if letter == "q" then 16 else 8
+    let _ ← parse (text.replace r#""size": 8"# (s!"\"size\": {size}"))
+  let extra := r#"{"type": "gpr64", "occurrences": [
+    {"position": 12, "kind": "def", "anchor": ["temporary", 14, 0],
+     "requirement": "any_register", "benefits_from_register": true}]},
+    {"type": "gpr64", "occurrences": [
+    {"position": 13, "kind": "def", "anchor": ["clobber", 14, 0],
+     "requirement": "x2", "benefits_from_register": false}]},"#
+  let _ ← parse (input.replace r#""live_ranges": ["# (r#""live_ranges": ["# ++ extra))
+  reject r#""version": 1"# r#""version": 2"# "unsupported version"
+  reject r#""version": 1"# r#""version": 1, "requests": []"# "unexpected field"
+  reject "[0, 1]" "[0, 0]" "invalid register"
+  reject "[0, 1]" "[0, 17]" "invalid register"
+  reject "[0, 1]" "[64]" "out of range"
+  reject r#""saved": 16"# r#""saved": 17"# "scratch"
+  reject r#""size": 8"# r#""size": 8}, {"byte_offset": -4, "size": 8"# "overlapping"
+  reject r#""size": 8"# r#""size": 4"# "invalid fixed"
+  reject "xstack0" "xstack1" "unknown stack"
+  reject "x0" "x16" "invalid fixed"
+  reject "x0" "d0" "wrong allocation type"
+  reject "x0" "x01" "noncanonical"
+  reject r#"["result", 11]"# r#"["result", 10]"# "duplicate occurrence anchor"
+  reject r#"["result", 11]"# r#"["result", 18446744073709551616]"# "uint64"
+  reject r#""position": 4"# r#""position": 5"# "ill-formed"
+  reject r#""kind": "use""# r#""kind": "def""# "ill-formed"
+  reject a b "incompatible bindings"
+  reject a (a.replace "12" "45") "invalid connection"
+  reject "same_as_input" "block_edge" "expected edge argument"
+  IO.println "Allocator format tests passed"

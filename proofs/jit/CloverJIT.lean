@@ -108,4 +108,5 @@ import CloverJIT.Allocation.FrameLayoutExamples
 import CloverJIT.Allocation.ReferenceStrategyExamples
 import CloverJIT.AllocationDifferential.Target
 import CloverJIT.AllocationDifferential.TargetExamples
+import CloverJIT.AllocationDifferential.Format
 import CloverJIT.Audit

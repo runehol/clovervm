@@ -29,6 +29,41 @@ the same build. It runs the Python suite and 100 generated comparisons
 at seed 4200. The [full campaign](materializer-differential-format.md#bounded-hypothesis-campaigns)
 uses five seeds and runs separately.
 
+## Allocation problem format v1
+
+The [example](fixtures/allocation.json) contains the entire input to
+packing. Run `lake exe allocator_format_tests` from `proofs/jit` to check the
+[decoder](CloverJIT/AllocationDifferential/Format.lean) and the example.
+The decoder checks `Config.Valid` and `WellFormed`. A well-formed problem
+with conflicting fixed locations or insufficient registers still decodes.
+Use `Problem.feasible` to check it separately.
+
+The four top-level fields are required. Unknown fields are rejected.
+
+- `version` is 1.
+- `target` gives the `gpr` and `simd` pools and a `fixed_cells` array.
+  Each pool gives the ordered `allocatable` register numbers and two
+  distinct reserved numbers, `saved` and `temporary`. Numbers range from
+  0 to 63. Each fixed cell has a signed `byte_offset` and a `size` of 4,
+  8 or 16 bytes. Accesses cover a whole cell.
+- `live_ranges` contains each range's `type` and ordered `occurrences`.
+  An occurrence supplies a numerical `position` (even Early, odd Late),
+  explicit `kind` (`def` or `use`), `anchor`, `requirement` and boolean
+  `benefits_from_register`. Anchors are `["result", instructionId]`,
+  `["edge_argument", edgeId, index]` or `[kind, instructionId, index]`
+  for `operand`, `temporary` and `clobber`. IDs are unsigned 64-bit integers.
+- `connections` lists `["block_edge", argumentAnchor, parameterAnchor]`
+  and `["same_as_input", inputAnchor, resultAnchor]` in packing order.
+  The argument anchor supplies the edge ID. Each connection generates
+  one merge request. In the example, the ranges feeding parameter 12
+  overlap, so reversing the two edge connections changes which one
+  joins the parameter's bundle.
+
+Requirements are `any_location`, `any_register` or a typed fixed location.
+The types `gpr32`, `gpr64`, `tagged_gpr64`, `simd64` and `simd128` use the
+materializer prefixes `w`, `x`, `t`, `d` and `q` respectively. For example,
+`x0` selects GPR 0 and `xstack0` selects the first fixed cell.
+
 ## Materializer differential runner
 
 From `proofs/jit`, run the [v2 example](fixtures/example.json) and compare
