@@ -8,6 +8,24 @@ variable {T : Target} {bs : Array (Bundle T)} {a : AllocationTarget T}
   {s : Assignment bs} {scan : LiveRangeScan T} {frame : FrameLayout T}
   {scratch : Scratch T}
 
+theorem selected_definition (part : s.Partitioned) {i : Fin bs.size}
+    {x : Slice T bs[i].allocationType} {out : Option Position}
+    {r : Run} {k : OccurrenceAnchor} {q : Position}
+    (mem : (x, out) ∈ Slice.withOutgoing (s.slices i))
+    (hr : r ∈ x.runs bs[i].occurrences out) (org : r.origin = .definition k q) :
+    ∃ o ∈ x.selected bs[i].occurrences, o.kind = .defn ∧ o.anchor = k ∧ o.position = q := by
+  have present := List.mem_map_of_mem (f := Run.origin) hr
+  rw [org, (part i).origins mem] at present
+  rcases List.mem_append.mp present with incoming | defs
+  · simp at incoming
+  obtain ⟨o, ho, eq⟩ := List.mem_filterMap.mp defs
+  unfold Occurrence.definitionOrigin at eq
+  split at eq
+  · rename_i kind
+    cases eq
+    exact ⟨o, ho, kind, rfl, rfl⟩
+  · contradiction
+
 /-- A run starting with a definition belongs to the slice that publishes
     the definition's location. An incoming transfer cannot be its origin. -/
 theorem lookup_definition_origin (done : s.Complete) (part : s.Partitioned)
@@ -19,16 +37,8 @@ theorem lookup_definition_origin (done : s.Complete) (part : s.Partitioned)
     (frame : FrameLayout T) :
     (s.occurrenceAssignments frame).lookup k =
       some ⟨bs[i].allocationType, loc.project frame⟩ := by
-  have present := List.mem_map_of_mem (f := Run.origin) hr
-  rw [org, (part i).origins mem] at present
-  rcases List.mem_append.mp present with incoming | defs
-  · simp at incoming
-  obtain ⟨o, ho, eq⟩ := List.mem_filterMap.mp defs
-  unfold Occurrence.definitionOrigin at eq
-  split at eq
-  · cases eq
-    exact lookup_occurrence done part packed ((part i).member_endpoints mem).1 ho assigned frame
-  · contradiction
+  obtain ⟨o, ho, _, rfl, _⟩ := selected_definition part mem hr org
+  exact lookup_occurrence done part packed ((part i).member_endpoints mem).1 ho assigned frame
 
 /-- After the common exit transfers, executing the selected edge establishes
     agreement before the first instruction's transfers in the successor.

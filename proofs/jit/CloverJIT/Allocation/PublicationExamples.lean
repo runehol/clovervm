@@ -9,6 +9,7 @@ import CloverJIT.Allocation.Materialization
 import CloverJIT.Allocation.MaterializedAgreement
 import CloverJIT.Allocation.EntryOrigins
 import CloverJIT.Allocation.EntryAgreement
+import CloverJIT.Allocation.DefinitionWrites
 import CloverJIT.Allocation.UseAgreement
 import CloverJIT.Allocation.Definitions
 import CloverJIT.Allocation.FeasibilityExamples
@@ -48,6 +49,8 @@ example : fan.Valid machine := by decide
 private def fanPub := fan.publish layout (scan := fanScan) (a := machine)
   (by decide) (pack_correct machine fanScan (by decide) []) (by decide) (by decide)
 
+-- The two receiving slices begin at 2, but neither defines a value.
+#guard (fanPub.definitionWrites fanScan 2).isEmpty
 #guard copies fanPub.splits == [(2, [(x 0, x 1), (x 2, x 1)])]
 private theorem fanUnique : fanPub.UniqueDestinations := by constructor <;> decide
 #guard (fanPub.splitSequence fanUnique 2).map (·.assignments.length) == [2]
@@ -305,6 +308,12 @@ private theorem swapPacked : PackingCorrect machine swapScan (pack swapScan []) 
 private theorem swapValid : swap.Valid machine := by decide
 private theorem swapDone : swap.Complete := by decide
 private def swapPub := swap.publish layout (by decide) swapPacked swapValid.1 swapDone
+example :
+    let after := Publication.applyDefinitions (swapPub.definitionWrites swapScan 1) (fun _ => some input.anchor)
+    after (.program (x 0)) = some param.anchor ∧
+    after (.program (x 1)) = some second.anchor ∧
+    after (.program (x 2)) = some input.anchor := by decide
+
 private theorem swapUnique : swapPub.UniqueDestinations := by constructor <;> decide
 
 private theorem swapLayout : FrameLayoutLaws machine swap layout := by

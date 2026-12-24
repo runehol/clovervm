@@ -14,6 +14,7 @@ import CloverJIT.Allocation.Materialization
 import CloverJIT.Allocation.MaterializedAgreement
 import CloverJIT.Allocation.EntryOrigins
 import CloverJIT.Allocation.EntryAgreement
+import CloverJIT.Allocation.DefinitionWrites
 import CloverJIT.Allocation.SplitAgreement
 import CloverJIT.Allocation.Definitions
 import CloverJIT.Allocation.DefinitionAgreement
@@ -1256,3 +1257,19 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.materialized_successor_entry_agreement' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.materialized_successor_entry_agreement
+
+/-- info: 'CloverJIT.Allocation.Assignment.definition_origin' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.definition_origin
+
+/-- info: 'CloverJIT.Allocation.Assignment.selected_definition' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.selected_definition
+
+/-- info: 'CloverJIT.Allocation.Assignment.mem_definitionWrites_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.mem_definitionWrites_iff
+
+/-- info: 'CloverJIT.Allocation.Assignment.published_definitionsApplied' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.published_definitionsApplied

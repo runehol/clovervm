@@ -7,6 +7,36 @@ variable {T : Target} {bs : Array (Bundle T)} {a : AllocationTarget T}
 
 namespace Assignment
 
+/-- Every scanned definition starts a run at its published storage. -/
+theorem definition_origin (packed : PackingCorrect a scan bs)
+    (part : s.Partitioned) (done : s.Complete) {t : T.AllocationType} {o : Occurrence T t}
+    (mem : (⟨t, o⟩ : Entry T) ∈ scan.liveRanges.flatMap LiveRange.entries)
+    (isDef : o.valid a → o.kind = .defn) (frame : FrameLayout T) :
+    ∃ dst : ProgramLocation T t,
+      (s.occurrenceAssignments frame).lookup o.anchor = some ⟨t, dst⟩ ∧
+      (.definition o.anchor o.position, dst.storage) ∈ s.assignedOrigins frame := by
+  obtain ⟨i, _, row⟩ := List.mem_flatMap.mp ((part.conserved packed).mem_iff.mpr mem)
+  obtain ⟨sl, hx, entries⟩ := List.mem_flatMap.mp row
+  obtain ⟨u, hu, eq⟩ := List.mem_map.mp entries
+  cases eq
+  have valid := (packed.valid _ (Array.getElem_mem i.isLt)).occurrence_valid
+    (List.mem_of_mem_drop (List.mem_of_mem_take hu))
+  have defn := isDef valid
+  obtain ⟨loc, assigned⟩ := Option.isSome_iff_exists.mp (complete_iff.mp done i sl hx)
+  have hit := lookup_occurrence done part packed hx hu assigned frame
+  refine ⟨_, hit, ?_⟩
+  rw [← SliceEntry.fst_entries (s.slices i)] at hx
+  obtain ⟨⟨x, out⟩, pair, eq⟩ := List.mem_map.mp hx
+  change x = sl at eq
+  subst x
+  have origin : Origin.definition u.anchor u.position ∈
+      (sl.runs bs[i].occurrences out).map Run.origin := by
+    rw [(part i).origins pair]
+    exact List.mem_append_right _ (List.mem_filterMap.mpr
+      ⟨u, hu, by simp [Occurrence.definitionOrigin, defn]⟩)
+  obtain ⟨run, hr, eq⟩ := List.mem_map.mp origin
+  exact List.mem_map.mpr ⟨_, mem_assignedRuns pair assigned hr, Prod.ext eq rfl⟩
+
 /-- A result endpoint in the scan is a definition. Its published location
     identifies the run beginning at the scanned position. -/
 theorem result_origin (packed : PackingCorrect a scan bs)
@@ -17,29 +47,8 @@ theorem result_origin (packed : PackingCorrect a scan bs)
       (s.occurrenceAssignments frame).lookup (.result id) = some ⟨t, dst⟩ ∧
       (.definition (.result id) p, dst.storage) ∈ s.assignedOrigins frame := by
   obtain ⟨o, anchor, rfl, mem⟩ := scan.endpoint_entry found
-  obtain ⟨i, _, row⟩ := List.mem_flatMap.mp ((part.conserved packed).mem_iff.mpr mem)
-  obtain ⟨sl, hx, entries⟩ := List.mem_flatMap.mp row
-  obtain ⟨u, hu, eq⟩ := List.mem_map.mp entries
-  cases eq
-  have valid := (packed.valid _ (Array.getElem_mem i.isLt)).occurrence_valid
-    (List.mem_of_mem_drop (List.mem_of_mem_take hu))
-  simp [Occurrence.valid, anchor] at valid
-  have defn := valid.2
-  obtain ⟨loc, assigned⟩ := Option.isSome_iff_exists.mp (complete_iff.mp done i sl hx)
-  have hit := lookup_occurrence done part packed hx hu assigned frame
-  rw [anchor] at hit
-  refine ⟨_, hit, ?_⟩
-  rw [← SliceEntry.fst_entries (s.slices i)] at hx
-  obtain ⟨⟨x, out⟩, pair, eq⟩ := List.mem_map.mp hx
-  change x = sl at eq
-  subst x
-  have origin : Origin.definition (.result id) u.position ∈
-      (sl.runs bs[i].occurrences out).map Run.origin := by
-    rw [(part i).origins pair]
-    exact List.mem_append_right _ (List.mem_filterMap.mpr
-      ⟨u, hu, by simp [Occurrence.definitionOrigin, defn, anchor]⟩)
-  obtain ⟨run, hr, eq⟩ := List.mem_map.mp origin
-  exact List.mem_map.mpr ⟨_, mem_assignedRuns pair assigned hr, Prod.ext eq rfl⟩
+  rw [← anchor]
+  exact definition_origin packed part done mem (by simp [Occurrence.valid, anchor]) frame
 
 end Assignment
 

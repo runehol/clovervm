@@ -326,6 +326,10 @@ check the resulting occurrence order and ownership.
   `EdgeValuesAgree`, compose the parallel exit and edge proofs. Apply
   refinement once to the selected arm. The intermediate state can
   disappear when the two phases cancel.
+- [x] [Derive definition writes from the scan and published occurrence map](../proofs/jit/CloverJIT/Allocation/DefinitionWrites.lean).
+  At each numerical position, write the anchors of the ranges defined
+  there. Prove that this update satisfies `DefinitionsApplied` and
+  preserves provenance everywhere else, including scratch storage.
 - [ ] State the end-to-end theorem relative to the scan and the additional
   assumptions needed to relate it to MachineSSA.
 - [x] [Test publication](../proofs/jit/CloverJIT/Allocation/PublicationExamples.lean)
