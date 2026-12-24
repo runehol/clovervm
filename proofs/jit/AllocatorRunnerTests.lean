@@ -5,6 +5,7 @@ open CloverJIT Allocation AllocationDifferential MaterializerDifferential
 
 private def input := include_str "fixtures/allocation.json"
 private def actionInput := include_str "fixtures/allocation-actions.json"
+private def reference := include_str "fixtures/allocation.reference.expected.json"
 private def expected := include_str "fixtures/allocation.expected.json"
 
 private abbrev Req := LocationRequirement target .gpr64
@@ -105,7 +106,8 @@ private def checkSlices (p : Problem) : IO Unit := do
     {"place":{"bundle":0,"slice":2,"location":"x1"}}
   ]"#)
   let s := Assignment.initial bs
-  let steps ← IO.ofExcept (runActions p s (← IO.ofExcept actions.getArr?))
+  let records ← IO.ofExcept (decodeActions p bs (← IO.ofExcept actions.getArr?))
+  let steps := runActions p s records
   let states ← checkSteps (inspectAssignment p s) steps [false, true, true, false, true, true, true]
   let some (.arr #[.arr #[source, x, y]]) := states.back?
     | throw (IO.userError "wrong assignment shape")
@@ -118,10 +120,52 @@ private def checkSlices (p : Problem) : IO Unit := do
     expectField dest "incoming" (toJson 4)
     expectField dest "outgoing" .null
 
+-- Round-trip the emitted JSON through the explicit action runner, including
+-- the successful prefix of a blocked allocation.
+private def checkTrace (j result : Json) : IO (Array Json) := do
+  let trace ← IO.ofExcept (result.getObjVal? "trace")
+  let explicit ← IO.ofExcept (run (j.setObjVal! "actions" trace))
+  let initial ← IO.ofExcept (explicit.getObjVal? "assignment")
+  let steps ← IO.ofExcept (explicit.getObjVal? "steps")
+  let actions ← IO.ofExcept trace.getArr?
+  let states ← checkSteps initial steps (List.replicate actions.size true)
+  expectField result "assignment" (states.back?.getD initial)
+  return states
+
+private def checkReference : IO Unit := do
+  let j ← IO.ofExcept (Lean.Json.parse actionInput)
+  let plain := Json.obj ((← IO.ofExcept j.getObj?).erase "actions")
+  let result ← IO.ofExcept (run j .reference)
+  unless result == (← IO.ofExcept (run plain .reference)) do
+    throw (IO.userError "fixture actions changed the strategy run")
+  expectField result "outcome" (.str "complete")
+  let states ← checkTrace j result
+  let some (.arr #[.arr #[arg], .arr #[dst], .arr #[temp]]) := (states[2]? : Option Json)
+    | throw (IO.userError "missing reference eviction")
+  expectField arg "location" .null
+  expectField dst "location" .null
+  expectField temp "location" (.str "x0")
+  let noRegs ← IO.ofExcept (Lean.Json.parse (actionInput.replace r#""allocatable": [0, 1]"# r#""allocatable": []"#))
+  let blocked ← IO.ofExcept (run noRegs .reference)
+  expectField blocked "feasible" (.bool false)
+  expectField blocked "outcome" (.str "blocked")
+  expectField blocked "blocked" (Json.mkObj [("bundle", toJson 0), ("slice", toJson 1)])
+  let partialStates ← checkTrace noRegs blocked
+  let some (.arr #[.arr #[spilled, pending], _, _]) := partialStates.back?
+    | throw (IO.userError "wrong blocked assignment")
+  expectField spilled "location" (Json.mkObj [("spill", toJson 0), ("size", toJson 8)])
+  expectField pending "location" .null
+  let empty := plain.setObjVal! "live_ranges" (.arr #[])
+  let done ← IO.ofExcept (run empty .reference)
+  expectField done "outcome" (.str "complete")
+  expectField done "trace" (.arr #[])
+  expectField done "assignment" (.arr #[])
+
 def main : IO Unit := IO.FS.withTempDir fun temp => do
   let .ok p := Lean.Json.parse input >>= decodeProblem | throw (IO.userError "invalid fixture")
   checkActions
   checkWeights
+  checkReference
   checkSummary p
   checkSlices p
   let runner := (← IO.appPath).withFileName "allocator_lean"
@@ -133,6 +177,7 @@ def main : IO Unit := IO.FS.withTempDir fun temp => do
         output.stderr.startsWith "allocator_lean: " do
       throw (IO.userError s!"expected failure for {args}")
   reject #[]
+  reject #["--reference"]
   reject #[file.toString]
   for text in ["{", "{}"] do
     IO.FS.writeFile file text
@@ -143,6 +188,13 @@ def main : IO Unit := IO.FS.withTempDir fun temp => do
   let .ok want := Lean.Json.parse expected | throw (IO.userError "invalid expected result")
   unless output.exitCode == 0 && output.stderr.isEmpty && (Lean.Json.parse output.stdout).toOption == some want do
     throw (IO.userError s!"CLI result mismatch: {output.stdout} {output.stderr}")
+  reject #["--unknown", file.toString]
+  let refOutput ← invoke #["--reference", file.toString]
+  let wantRef ← IO.ofExcept (Lean.Json.parse reference)
+  unless refOutput.exitCode == 0 && refOutput.stderr.isEmpty &&
+      (Lean.Json.parse refOutput.stdout).toOption == some wantRef do
+    throw (IO.userError s!"reference result mismatch: {refOutput.stdout} {refOutput.stderr}")
+  let _ ← checkTrace (← IO.ofExcept (Lean.Json.parse input)) wantRef
   IO.FS.writeFile file (input.replace r#""allocatable": [0, 1]"# r#""allocatable": []"#)
   let blocked ← invoke #[file.toString]
   let .ok result := Lean.Json.parse blocked.stdout | throw (IO.userError "infeasible input rejected")
@@ -156,6 +208,7 @@ def main : IO Unit := IO.FS.withTempDir fun temp => do
               input.replace r#""version": 1"# r#""version": 1, "actions": null"#] do
     IO.FS.writeFile file bad
     reject #[file.toString]
+    reject #["--reference", file.toString]
   IO.FS.writeFile file actionInput
   let evict ← invoke #[file.toString]
   unless evict.exitCode == 0 && evict.stderr.isEmpty do throw (IO.userError evict.stderr)

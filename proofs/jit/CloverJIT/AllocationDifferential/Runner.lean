@@ -1,5 +1,7 @@
 import CloverJIT.AllocationDifferential.Format
 import CloverJIT.AllocationDifferential.Requirements
+import CloverJIT.Allocation.Loop
+import CloverJIT.Allocation.ReferenceStrategyProofs
 import Lean.Data.Json
 
 namespace CloverJIT.AllocationDifferential
@@ -60,14 +62,31 @@ def inspectAssignment (p : Problem) {bs : Array (Bundle target)} (s : Assignment
     (Slice.withOutgoing (s.slices i)).map fun (x, out) =>
       inspectSlice p bs[i].occurrences x out)
 
+private def selection {n : Nat} (sl : SliceId n) :=
+  [("bundle", toJson sl.bundle.val), ("slice", toJson sl.index)]
+
+private def action {bs : Array (Bundle target)} (r : StepRecord bs) : Json :=
+  let id := selection r.selected
+  match r.action with
+  | .place loc => Json.mkObj [("place", Json.mkObj (id ++ [("location", location loc)]))]
+  | .split cut => Json.mkObj [("split", Json.mkObj (id ++
+      [("index", toJson cut.index), ("transfer", toJson cut.transfer)]))]
+
+def decodeActions (p : Problem) (bs : Array (Bundle target)) (actions : Array Json) :
+    Except String (Array (StepRecord bs)) := do
+  let mut records := #[]
+  for j in actions do
+    let r ← (decodeAction p.config bs j).mapError fun e => s!"actions[{records.size}]: {e}"
+    records := records.push r
+  return records
+
 /-- A rejected attempt observes the unchanged assignment. Later actions
     resolve their indices against the last successful step. -/
 def runActions (p : Problem) {bs : Array (Bundle target)} (initial : Assignment bs)
-    (actions : Array Json) : Except String Json := do
+    (actions : Array (StepRecord bs)) : Json := Id.run do
   let mut s := initial
   let mut steps := #[]
-  for j in actions do
-    let r ← (decodeAction p.config bs j).mapError fun e => s!"actions[{steps.size}]: {e}"
+  for r in actions do
     let step := s.tryStep (machine p.config) p.weight r.selected r.action
     if let some accepted := step then
       s := accepted.successor
@@ -75,15 +94,36 @@ def runActions (p : Problem) {bs : Array (Bundle target)} (initial : Assignment 
       ("assignment", inspectAssignment p s)])
   return .arr steps
 
-def run (j : Json) : Except String Json := do
+inductive Mode where
+  | inspect
+  | reference
+
+/-- The reference strategy starts from the same packing as inspection.
+    Fixture actions must decode in both modes, but only inspection applies them. -/
+def run (j : Json) (mode : Mode := .inspect) : Except String Json := do
   let obj ← j.getObj?
   let p ← decodeProblem (.obj (obj.erase "actions"))
   let bs := pack p.scan p.requests
-  let initial := Assignment.initial bs
-  let result := Json.mkObj [("feasible", toJson p.feasible), ("bundles", toJson (bs.map bundle)),
-    ("assignment", inspectAssignment p initial)]
-  match obj.get? "actions" with
-  | none => return result
-  | some actions => return result.setObjVal! "steps" (← runActions p initial (← actions.getArr?))
+  let actions ← (obj.get? "actions").mapM fun js => do
+    decodeActions p bs (← js.getArr?)
+  let common := [("feasible", toJson p.feasible), ("bundles", toJson (bs.map bundle))]
+  match mode with
+  | .inspect =>
+    let initial := Assignment.initial bs
+    let result := Json.mkObj (common ++ [("assignment", inspectAssignment p initial)])
+    match actions with
+    | none => return result
+    | some rs => return result.setObjVal! "steps" (runActions p initial rs)
+  | .reference =>
+    let laws := targetLaws p.valid
+    let packed : PackingCorrect (machine p.config) p.scan bs :=
+      pack_correct _ _ p.wellFormed p.requests
+    let strategy := Strategy.reference laws packed.valid p.weight
+    let result := strategy.run laws
+    let outcome := match result.outcome with
+      | .complete => [("outcome", Json.str "complete")]
+      | .blocked sl => [("outcome", Json.str "blocked"), ("blocked", Json.mkObj (selection sl))]
+    return Json.mkObj (common ++ outcome ++ [("trace", toJson (result.trace.map action)),
+      ("assignment", inspectAssignment p result.assignment)])
 
 end CloverJIT.AllocationDifferential

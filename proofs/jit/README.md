@@ -143,6 +143,34 @@ A missing slice, illegal cut or prohibited placement is a rejected attempt.
 An unknown bundle, invalid location spelling or wrong allocation type
 prevents decoding. The CLI fails without emitting any partial result.
 
+### Reference allocation
+
+Run the [reference strategy](CloverJIT/Allocation/ReferenceStrategy.lean)
+from the initial assignment after packing.
+
+```sh
+lake exe allocator_lean --reference fixtures/allocation.json
+```
+
+The runner validates any fixture actions but leaves the strategy to choose
+its own steps. It selects the first pending slice in bundle and slice order,
+tries a required fixed location or probes registers in target order, then
+tries a fresh spill slot if allowed or a legal split otherwise. Placement
+can evict lower-priority occupants.
+
+The [example result](fixtures/allocation.reference.expected.json) contains
+the packed bundles, feasibility, final `assignment` and a `trace` of successful
+actions in fixture format. The example splits bundle 0 at occurrence index 1
+with a transfer at position 4, then makes three placements.
+
+- `outcome: "complete"` means every slice has a location.
+- `outcome: "blocked"` includes a `blocked` object identifying the bundle and
+  current slice for which no legal action exists. The assignment and trace
+  show the state reached before that decision. This is a successful CLI run.
+
+To inspect intermediate assignments, put the trace in the fixture's
+`actions` field and run the default inspection mode.
+
 ## Materializer differential runner
 
 From `proofs/jit`, run the [v2 example](fixtures/example.json) and compare

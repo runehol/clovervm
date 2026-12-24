@@ -4,9 +4,14 @@ open CloverJIT.AllocationDifferential
 
 def main (args : List String) : IO UInt32 := do
   try
-    let [file] := args | throw (IO.userError "expected one input fixture file")
+    let (mode, file) ← match args with
+      | ["--reference", file] => pure (Mode.reference, file)
+      | [file] => do
+        if file.startsWith "--" then throw (IO.userError "expected an input fixture file")
+        pure (Mode.inspect, file)
+      | _ => throw (IO.userError "usage: allocator_lean [--reference] FILE")
     let input ← IO.FS.readFile file
-    match Lean.Json.parse input >>= run with
+    match Lean.Json.parse input >>= (fun j => run j mode) with
     | .error message => throw (IO.userError message)
     | .ok result =>
       IO.println result.compress
