@@ -7,7 +7,7 @@ variable {T : Target} {bs : Array (Bundle T)} {t u : T.AllocationType}
   {s : Assignment bs} {a : AllocationTarget T} {frame : FrameLayout T} {scratch : Scratch T}
 
 /-- Quantify over assigned slices, including bridges with no occurrences.
-    Unused slots and fixed cells outside this allocation impose no obligations. -/
+    Only used locations contribute to the frame layout obligations. -/
 def Assignment.UsesLocation (s : Assignment bs) (loc : Location T t) : Prop :=
   ∃ coverage, (⟨t, loc, coverage⟩ : Occupant T) ∈ s.occupants
 
@@ -21,7 +21,7 @@ theorem Assignment.usesLocation {i : Fin bs.size} {x : Slice T bs[i].allocationT
   exact ⟨x.coverage bs[i].occurrences out, List.mem_flatMap.mpr ⟨i, List.mem_finRange _,
     List.mem_filterMap.mpr ⟨(x, out), mem, by simp [assigned]⟩⟩⟩
 
-/-- Frame layout owns the relationships between stack cells. An ID shared
+/-- Frame layout places spill slots apart from fixed cells. An ID shared
     across allocation types still denotes one whole storage identity.
     The obligations hold even between slices with disjoint lifetimes. -/
 structure FrameLayoutLaws (a : AllocationTarget T) (s : Assignment bs)
@@ -35,10 +35,6 @@ structure FrameLayoutLaws (a : AllocationTarget T) (s : Assignment bs)
   spillFixed : ∀ {t u} {id : SpillSlotId} {cell : T.StackAccess u},
     s.UsesLocation (t := t) (.spill id) → s.UsesLocation (.physical (.stack cell)) →
     ¬ a.interferes (.program (T.stackStorage (frame t id))) (.program (T.stackStorage cell))
-  fixedAlias : ∀ {t u} {x : T.StackAccess t} {y : T.StackAccess u},
-    s.UsesLocation (.physical (.stack x)) → s.UsesLocation (.physical (.stack y)) →
-    a.interferes (.program (T.stackStorage x)) (.program (T.stackStorage y)) →
-    T.stackStorage x = T.stackStorage y
 
 namespace FrameLayoutLaws
 

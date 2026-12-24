@@ -46,7 +46,6 @@ private theorem reuseLaws : FrameLayoutLaws machine reuse layout where
   sameSlot _ x y := (usedSpill x).2.trans (usedSpill y).2.symm
   distinctSlots x y ne := (ne ((usedSpill x).1.trans (usedSpill y).1.symm)).elim
   spillFixed _ y := (noFixed y).elim
-  fixedAlias x := (noFixed x).elim
 
 example : (reuse.occupants.map (Occupant.project layout)).Pairwise
     fun x y => x.conflicts machine y = false :=
@@ -124,12 +123,5 @@ example : ¬ FrameLayoutLaws machine (pair (.spill slot) (.spill ⟨8, 1⟩)) la
 example : ¬ FrameLayoutLaws machine (pair (.spill slot) (.physical (.stack ⟨0⟩))) layout := by
   intro laws
   exact laws.spillFixed (left _ _) (right _ _) (machineLaws.refl _)
-
--- Two different fixed cells cannot partially overlap.
-example : ¬ FrameLayoutLaws machine
-    (pair (.physical (.stack ⟨0⟩)) (.physical (.stack ⟨4⟩))) layout := by
-  intro laws
-  have eq := laws.fixedAlias (left _ _) (right _ _) (Or.inr ⟨by decide, by decide⟩)
-  exact (by decide : (Storage.stack 0 8) ≠ .stack 4 8) eq
 
 end CloverJIT.Allocation.Examples

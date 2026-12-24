@@ -16,7 +16,12 @@ def machineWith (regs : List (Fin 8)) : AllocationTarget target where
   slotSize := AllocationType.width
   validFixed := fun {ty} loc => match loc with
     | .reg r => r.index < 4
-    | .stack s => s.byteOffset % (ty.width : Int) == 0
+    -- The example ABI shares eight-byte cells across classes. Each
+    -- permitted offset has one size, independently of spill layout.
+    | .stack s => decide (
+        (ty.width = 8 ∧ (s.byteOffset = 0 ∨ s.byteOffset = 16)) ∨
+        (ty.width = 4 ∧ s.byteOffset = 8) ∨
+        (ty.width = 16 ∧ s.byteOffset = 32))
   interferes := TransferExamples.interferes
   interferenceDecidable := by
     intro x y

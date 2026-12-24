@@ -29,6 +29,11 @@ theorem machineLaws : TargetLaws machine scratch where
       .program (Storage.reg u.registerClass s.index) at h
     simp at h
     exact ⟨h.1, by simp [target, h.1, h.2]⟩
+  fixedAlias := by
+    intro t u x y hx hy overlap
+    change Storage.stack x.byteOffset t.width = .stack y.byteOffset u.width
+    simp only [machine, machineWith, target, interferes, decide_eq_true_eq] at hx hy overlap
+    congr 1 <;> omega
   registerStack := by
     intro t u r s
     exact fun h => nomatch h
@@ -94,10 +99,26 @@ example : scratch.temporary .taggedGpr64 = scratch.temporary .gpr64 := rfl
 example : ¬ Feasible one ⟨[range [param, { argument 0 with requirement := .anyRegister },
     { argument 0 1 with requirement := .anyRegister }]], []⟩ := by decide
 
--- Fixed cells use physical interference, including partial extent overlap.
+-- The narrow access is aligned but lies inside the eight-byte cell at 0.
+-- Even a later definition cannot make that access a permitted fixed cell.
 def stack32 : Occurrence target .gpr32 :=
   { narrow with requirement := .fixedLocation (.stack ⟨4⟩) }
 def stack64 : Occ := { param with requirement := .fixedLocation (.stack ⟨0⟩) }
 example : ¬ Feasible machine ⟨[range [stack64], ⟨.gpr32, [stack32]⟩], []⟩ := by decide
+
+private def laterCell (offset : Int) : LiveRangeScan target :=
+  let d := { narrow with position := 3, requirement := .fixedLocation (.stack ⟨offset⟩) }
+  ⟨[range [stack64], ⟨.gpr32, [d]⟩], []⟩
+
+example : Feasible machine (laterCell 4) ∧ ¬ WellFormed machine (laterCell 4) := by decide
+example : WellFormed machine (laterCell 8) ∧ Feasible machine (laterCell 8) := by decide
+
+-- Different classes may use the same whole cell at disjoint times.
+private def sharedCell (p : Position) : LiveRangeScan target :=
+  let d := { vector with position := p, requirement := .fixedLocation (.stack ⟨0⟩) }
+  ⟨[range [stack64], ⟨.simd64, [d]⟩], []⟩
+
+example : WellFormed machine (sharedCell 3) ∧ Feasible machine (sharedCell 3) := by decide
+example : WellFormed machine (sharedCell 1) ∧ ¬ Feasible machine (sharedCell 1) := by decide
 
 end CloverJIT.Allocation.Examples

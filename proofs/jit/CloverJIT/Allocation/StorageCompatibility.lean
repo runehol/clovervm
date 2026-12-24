@@ -58,7 +58,7 @@ theorem FrameLayoutLaws.storage_eq (laws : FrameLayoutLaws a s frame)
       | stack c =>
         cases y with
         | reg r => exact (target.registerStack r c (target.symm _ _ alias)).elim
-        | stack => exact laws.fixedAlias hx hy alias
+        | stack => exact target.fixedAlias (physical_valid legal hx) (physical_valid legal hy) alias
 
 theorem Assignment.compatibleStorage (target : TargetLaws a scratch)
     (laws : FrameLayoutLaws a s frame) (legal : s.LocationsLegal a) :
