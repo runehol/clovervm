@@ -312,9 +312,19 @@ check the resulting occurrence order and ownership.
   For a well-formed, feasible scan, arbitrary merge requests and any
   permitted strategy, prove completion, replay and block refinement for
   the same assignment. Frame layout laws apply to that assignment.
-- [ ] Connect the occurrence value-flow results to the materialized
-  transfers. State the end-to-end theorem relative to the scan and the
-  additional assumptions needed to relate it to MachineSSA.
+- [x] [Transport agreement through refinement](../proofs/jit/CloverJIT/Allocation/MaterializedAgreement.lean).
+  Agreement observes program storage only. Use `Refines.values` to carry
+  it from the parallel schedule to the sequential copies at a present
+  materialized position.
+- [x] [Prove materialized instruction uses observe their supplying definitions](../proofs/jit/CloverJIT/Allocation/MaterializedAgreement.lean).
+  Given incoming agreement and matching exit positions, use the actual
+  copies before a body instruction or terminator. Early uses read the
+  resulting state. Late uses read it after the scanned Early definitions
+  apply. Split positions are even, so no transfer intervenes.
+- [ ] Establish successor entry agreement after the materialized copies
+  for the combined exit and selected edge. State the end-to-end theorem
+  relative to the scan and the additional assumptions needed to relate
+  it to MachineSSA.
 - [x] [Test publication](../proofs/jit/CloverJIT/Allocation/PublicationExamples.lean)
   with repeated arguments, a forwarded guard across two splits, swapped
   loop parameters and a branch whose exit transfers cancel on only one

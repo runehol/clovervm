@@ -11,6 +11,7 @@ import CloverJIT.Allocation.IncomingTyping
 import CloverJIT.Allocation.ValidSequences
 import CloverJIT.Allocation.BlockPlacement
 import CloverJIT.Allocation.Materialization
+import CloverJIT.Allocation.MaterializedAgreement
 import CloverJIT.Allocation.EntryOrigins
 import CloverJIT.Allocation.EntryAgreement
 import CloverJIT.Allocation.SplitAgreement
@@ -1227,3 +1228,23 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.allocation_materialize_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.allocation_materialize_sound
+
+/-- info: 'CloverJIT.Allocation.Assignment.Agrees.of_refines' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.Agrees.of_refines
+
+/-- info: 'CloverJIT.Allocation.copies_at' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.copies_at
+
+/-- info: 'CloverJIT.Allocation.Assignment.materialized_instruction_agreement' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.materialized_instruction_agreement
+
+/-- info: 'CloverJIT.Allocation.Assignment.late_agreement' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.late_agreement
+
+/-- info: 'CloverJIT.Allocation.Assignment.materialized_use_observes_definition' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.materialized_use_observes_definition

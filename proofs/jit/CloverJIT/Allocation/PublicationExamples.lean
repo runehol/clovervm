@@ -6,6 +6,7 @@ import CloverJIT.Allocation.IncomingTyping
 import CloverJIT.Allocation.ValidSequences
 import CloverJIT.Allocation.BlockPlacement
 import CloverJIT.Allocation.Materialization
+import CloverJIT.Allocation.MaterializedAgreement
 import CloverJIT.Allocation.EntryOrigins
 import CloverJIT.Allocation.EntryAgreement
 import CloverJIT.Allocation.UseAgreement
@@ -147,6 +148,75 @@ example {V : Type} (values : OccurrenceAnchor → V) (physical : AnyStorage targ
       _ 1 rfl,
     agree 0 (part 2 3 (some 2) (reg 2)) none (.tail _ List.mem_cons_self) _ rfl
       ⟨.incoming 2, 3⟩ List.mem_cons_self ⟨by decide, by decide, .inr rfl⟩ _ 1 rfl⟩
+
+-- Read the second operand from the copies actually attached to the first
+-- body instruction. Only the incoming parameter in x1 is constrained.
+example {V : Type} (values : OccurrenceAnchor → V) (physical : AnyStorage target → V)
+    (inputValue : physical (.program (x 1)) = values param.anchor) :
+    let pub := retained.publish layout (scan := fanScan) (a := machine)
+      (by decide) (pack_correct machine fanScan (by decide) []) (by decide) (by decide)
+    let shape : BlockShape := ⟨[⟨1⟩], .terminal ⟨2⟩⟩
+    let placed := pub.placeBlock (by constructor <;> decide) 0 shape
+    ∃ cs, (materialize placed).atPosition (.body 0) = some cs ∧
+      execute physical (ofCopies scratch cs) (.program (x 2)) = values param.anchor := by
+  intro pub shape placed
+  have before := retained_before (physical := physical) (fun _ => values) inputValue
+  obtain ⟨cs, found, reads⟩ := Assignment.materialized_use_observes_definition
+    machineLaws retainedLayout (by decide) (pack_correct machine fanScan (by decide) [])
+    (by decide) (by decide) 0 shape (by intro arm e hit; cases arm <;> cases hit)
+    0 (by decide) rfl before (range := range [param, input, repeated]) List.mem_cons_self
+    (u := repeated) (.tail _ (.tail _ List.mem_cons_self)) rfl
+  obtain ⟨d, head, loc, _, lookup, read⟩ := reads _ (.inl ⟨rfl, rfl⟩)
+  change some param = some d at head
+  change some ⟨.gpr64, (reg 2).project layout⟩ = some loc at lookup
+  rw [← Option.some.inj head, ← Option.some.inj lookup] at read
+  exact ⟨cs, found, read⟩
+
+-- With no body the terminator receives the copies. The Late operand in
+-- x2 must survive an Early definition in x0.
+private def lateInput : Occ := { input with position := 3 }
+private def earlyResult : Occ := { result with position := 2 }
+private def lateScan : LiveRangeScan target := ⟨[range [param, lateInput], range [earlyResult]], []⟩
+private def lateAssignment : Assignment (pack lateScan []) where
+  slices i := by
+    match i with
+    | ⟨0, _⟩ => exact [part 0 1 none (reg 1), part 1 2 (some 2) (reg 2)]
+    | ⟨1, _⟩ => exact [part 0 1 none (reg 0)]
+    | ⟨n+2, h⟩ => exact False.elim (by change n + 2 < 2 at h; omega)
+
+private theorem lateLayout : FrameLayoutLaws machine lateAssignment layout := by
+  have regs : lateAssignment.occupants =
+      [⟨.gpr64, reg 1, [⟨1, 2⟩]⟩, ⟨.gpr64, reg 2, [⟨2, 4⟩]⟩, ⟨.gpr64, reg 0, [⟨2, 4⟩]⟩] := rfl
+  constructor <;> intros <;>
+    simp only [Assignment.UsesLocation, regs, List.mem_cons, List.not_mem_nil,
+      or_false, reg] at * <;> grind
+
+example {V : Type} (values : OccurrenceAnchor → V) (physical : AnyStorage target → V)
+    (before : lateAssignment.Agrees layout (fun _ => values) physical (Run.availableBefore 2)) :
+    let pub := lateAssignment.publish layout (a := machine) (scan := lateScan)
+      (by decide) (pack_correct machine lateScan (by decide) []) (by decide) (by decide)
+    let shape : BlockShape := ⟨[], .terminal ⟨1⟩⟩
+    let placed := pub.placeBlock (by constructor <;> decide) 0 shape
+    ∃ cs, (materialize placed).atPosition .beforeTerminator = some cs ∧
+      ∃ after, lateAssignment.DefinitionsApplied layout 2 (fun _ => values)
+        (execute physical (ofCopies scratch cs)) after ∧
+        after (.program (x 2)) = values param.anchor ∧
+        after (.program (x 0)) = values earlyResult.anchor := by
+  intro pub shape placed
+  obtain ⟨cs, found, reads⟩ := Assignment.materialized_use_observes_definition
+    machineLaws lateLayout (by decide) (pack_correct machine lateScan (by decide) [])
+    (by decide) (by decide) 0 shape (by intro arm e hit; cases arm <;> cases hit)
+    0 (by decide) rfl before (range := range [param, lateInput]) List.mem_cons_self
+    (u := lateInput) (.tail _ List.mem_cons_self) rfl
+  obtain ⟨after, defs, _⟩ := Assignment.definitionsApplied_exists_unique
+    (s := lateAssignment) (frame := layout) (by decide) 2 (fun _ => values)
+    (execute physical (ofCopies scratch cs))
+  obtain ⟨d, head, loc, _, lookup, read⟩ := reads after (.inr ⟨rfl, defs⟩)
+  change some param = some d at head
+  change some ⟨.gpr64, (reg 2).project layout⟩ = some loc at lookup
+  rw [← Option.some.inj head, ← Option.some.inj lookup] at read
+  exact ⟨cs, found, after, defs, read, defs.writes (i := ⟨1, by decide⟩)
+    (r := ⟨.definition earlyResult.anchor 2, 4⟩) (k := earlyResult.anchor) (by decide) rfl⟩
 
 -- The empty bridge has no anchor. It still contributes a store and a
 -- reload. The argument and parameter already agree, so the edge vanishes.
