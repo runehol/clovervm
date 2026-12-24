@@ -402,7 +402,12 @@ check the resulting occurrence order and ownership.
   slices, actions and expected observations. Identify slices independently
   of pointers and container layout. Include malformed inputs and rejected
   actions.
-- [ ] Build a Lean runner that applies fixture actions and reports coverage,
+- [x] **7b.1** [Inspect packing and the initial assignment](../proofs/jit/README.md#allocator-inspection-runner).
+  Report ordered anchors, slice indices, transfer points, coverage, requirement
+  summary, first incompatible index, splittability, eviction priority and location.
+  Prove that the direct summary accepts exactly the locations satisfying all
+  selected requirements. Check the CLI against the expected JSON fixture.
+- [ ] Extend the Lean runner to apply fixture actions and report updated
   assignments and transfer effects. Follow the existing
   [materializer runner](../proofs/jit/README.md#materializer-differential-runner)
   pattern. Keep serialization outside the proof.

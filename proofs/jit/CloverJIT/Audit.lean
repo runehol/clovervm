@@ -1,3 +1,4 @@
+import CloverJIT.AllocationDifferential.Requirements
 import CloverJIT.AllocationDifferential.Target
 import CloverJIT.Allocation.EdgeDestinations
 import CloverJIT.Allocation.SplitDestinations
@@ -1330,3 +1331,7 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.AllocationDifferential.physicalScratchExcluded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.AllocationDifferential.physicalScratchExcluded
+
+/-- info: 'CloverJIT.AllocationDifferential.summarize_accepts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.AllocationDifferential.summarize_accepts

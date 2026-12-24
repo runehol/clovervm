@@ -24,7 +24,7 @@ independently of the VM.
 
 In [Clang Debug CI](../../.github/workflows/cmake-multi-platform.yml),
 the JIT checks follow the GC checks. The job runs the default Lean build
-and the three suites below, then compares Lean with the C++ runner from
+and the three materializer suites below, then compares Lean with the C++ runner from
 the same build. It runs the Python suite and 100 generated comparisons
 at seed 4200. The [full campaign](materializer-differential-format.md#bounded-hypothesis-campaigns)
 uses five seeds and runs separately.
@@ -71,6 +71,42 @@ Requirements are `any_location`, `any_register` or a typed fixed location.
 The types `gpr32`, `gpr64`, `tagged_gpr64`, `simd64` and `simd128` use the
 materializer prefixes `w`, `x`, `t`, `d` and `q` respectively. For example,
 `x0` selects GPR 0 and `xstack0` selects the first fixed cell.
+
+## Allocator inspection runner
+
+From `proofs/jit`, inspect the initial assignment after packing and run
+the CLI and summary checks.
+
+```sh
+lake exe allocator_lean fixtures/allocation.json
+lake exe allocator_runner_tests
+```
+
+The [runner](CloverJIT/AllocationDifferential/Runner.lean) writes one JSON
+object to stdout. Invalid input produces a diagnostic on stderr and a
+nonzero exit code. Well-formed infeasible problems produce an inspection
+with `feasible` set to false.
+
+In the [expected output](fixtures/allocation.expected.json), `bundles[i]`
+gives the allocation type and ordered anchors. The corresponding
+`assignment[i][j]` describes slice `j` of bundle `i`. Both indices start at
+zero. Initially each bundle has one unassigned slice.
+
+- `begin` and `end` delimit a half-open range of occurrence indices.
+  `incoming` and `outgoing` are optional transfer positions. Each pair in
+  `coverage` is a half-open interval of physical positions.
+- `requirement` gives the intersection of the selected requirements.
+  An empty slice accepts `any_location`. For `incompatible` slices,
+  `first_incompatible` identifies the first conflicting occurrence by
+  index in the bundle. Otherwise the index is null.
+- `splittable`, `rank` and `weight` report the allocator's own calculations.
+  `location` is null until placement. Physical locations use the input
+  spelling. Logical spills use `{"spill": 3, "size": 8}` for slot 3 of the
+  eight-byte size class.
+
+Bundle 0 illustrates why a feasible problem can contain an incompatible
+slice. Its first occurrence requires `xstack0` and occurrence 3 requires
+`x0`. The slice can split to satisfy both.
 
 ## Materializer differential runner
 

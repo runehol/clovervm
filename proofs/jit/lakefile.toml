@@ -1,6 +1,10 @@
 name = "clover_jit"
 version = "0.1.0"
-defaultTargets = ["CloverJIT", "materializer_lean", "materializer_format_tests", "materializer_runner_tests", "materializer_cli_tests", "allocator_format_tests"]
+defaultTargets = [
+  "CloverJIT",
+  "materializer_lean", "materializer_format_tests", "materializer_runner_tests", "materializer_cli_tests",
+  "allocator_lean", "allocator_format_tests", "allocator_runner_tests"
+]
 
 [[lean_lib]]
 name = "CloverJIT"
@@ -28,3 +32,12 @@ needs = ["materializer_lean"]
 [[lean_exe]]
 name = "allocator_format_tests"
 root = "AllocatorFormatTests"
+
+[[lean_exe]]
+name = "allocator_lean"
+root = "AllocatorMain"
+
+[[lean_exe]]
+name = "allocator_runner_tests"
+root = "AllocatorRunnerTests"
+needs = ["allocator_lean"]
