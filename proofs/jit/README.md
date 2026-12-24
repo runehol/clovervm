@@ -49,7 +49,9 @@ Early position, so the largest occurrence position is 2⁶⁴ − 3.
   Each pool gives the ordered `allocatable` register numbers and two
   distinct reserved numbers, `saved` and `temporary`. Numbers range from
   0 to 63. Each fixed cell has a signed `byte_offset` and a `size` of 4,
-  8 or 16 bytes. Accesses cover a whole cell.
+  8 or 16 bytes. The table resolves fixture indices and reserves space for
+  frame layout. Only cells referenced by fixed occurrences participate in
+  `WellFormed`. Those extents must be identical or disjoint regardless of timing.
 - `frequencies` is a nonempty array of `[start, frequency]` pairs.
   Starts are strictly increasing even positions beginning at zero.
   Frequencies range from 1 to 10⁹. Each applies until the next start,

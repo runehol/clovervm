@@ -912,6 +912,14 @@ import CloverJIT.AssemblyProofs
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.ConflictFree.project
 
+/-- info: 'CloverJIT.Allocation.Assignment.LocationsLegal.used_accepts' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.LocationsLegal.used_accepts
+
+/-- info: 'CloverJIT.Allocation.Assignment.LocationsLegal.used_fixedCell' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.LocationsLegal.used_fixedCell
+
 /-- info: 'CloverJIT.Allocation.FrameLayoutLaws.storage_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.FrameLayoutLaws.storage_eq

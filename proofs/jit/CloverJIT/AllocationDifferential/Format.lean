@@ -147,11 +147,11 @@ def decodeProblem (j : Json) : Decode Problem := do
       if let some i := connections.findIdx? (fun c => !c.valid scan) then
         throw s!"invalid connection {i}"
       unless scan.reusedResults.Nodup do throw "duplicate same_as_input destination"
+      unless scan.FixedAlias (machine cfg) do throw "partially overlapping fixed cells"
       throw "incompatible bindings on the same edge"
   else
     unless (cfg.registers .gpr).Valid do throw "invalid register pool or scratch pair for GPR"
-    unless (cfg.registers .simd).Valid do throw "invalid register pool or scratch pair for SIMD"
-    throw "partially overlapping fixed cells"
+    throw "invalid register pool or scratch pair for SIMD"
 
 private def placement (cfg : Config) (t : AllocationType) (j : Json) :
     Decode (Location target t) := do

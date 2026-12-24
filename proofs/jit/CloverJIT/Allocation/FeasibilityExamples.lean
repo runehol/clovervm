@@ -33,11 +33,6 @@ theorem machineLaws : TargetLaws machine scratch where
       .program (Storage.reg u.registerClass s.index) at h
     simp at h
     exact ⟨h.1, by simp [target, h.1, h.2]⟩
-  fixedAlias := by
-    intro t u x y hx hy overlap
-    change Storage.stack x.byteOffset t.width = .stack y.byteOffset u.width
-    simp only [machine, machineWith, target, interferes, decide_eq_true_eq] at hx hy overlap
-    congr 1 <;> omega
   registerStack := by
     intro t u r s
     exact fun h => nomatch h

@@ -17,7 +17,19 @@ example : TargetLaws (machine config) (scratch config) := targetLaws (by decide)
 example : ¬ ClassConfig.Valid ⟨[0, 0], 16, 17⟩ := by decide
 example : ¬ ClassConfig.Valid ⟨[17], 16, 17⟩ := by decide
 example : ¬ ClassConfig.Valid ⟨[], 16, 16⟩ := by decide
-example : ¬ Config.Valid { config with fixedCells := [⟨0, 16⟩, ⟨8, 8⟩] } := by decide
+
+-- Cell compatibility concerns only fixed requirements, even when lifetimes do not overlap.
+private def cells (offset : Int) : Config :=
+  { config with fixedCells := [⟨0, 16⟩, ⟨offset, 8⟩] }
+
+private def fixedScan (offset : Int) : LiveRangeScan target :=
+  ⟨[⟨.simd128, [⟨1, .defn, .result ⟨0⟩, .fixedLocation (.stack ⟨0, 0⟩), false⟩]⟩,
+    ⟨.gpr64, [⟨3, .defn, .result ⟨1⟩, .fixedLocation (.stack ⟨1, offset⟩), false⟩]⟩], []⟩
+
+example : (cells 8).Valid := by decide
+example : ¬ WellFormed (machine (cells 8)) (fixedScan 8) := by decide
+example : ¬ WellFormed (machine (cells 0)) (fixedScan 0) := by decide
+example : WellFormed (machine (cells 16)) (fixedScan 16) := by decide
 
 -- The same number can be available in a different class. An ABI fixed
 -- register may also lie outside the ordinary allocation pool.

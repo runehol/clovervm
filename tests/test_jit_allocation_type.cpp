@@ -1,9 +1,11 @@
 #include "jit/transfer_storage.h"
 
 #include "jit/allocation_publication.h"
+#include "jit/allocation_target.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <variant>
@@ -27,6 +29,60 @@ namespace cl::jit
                 {StackLocationKind::SpillSlot, offset});
         }
     }  // namespace
+
+    TEST(JitAllocationTarget, FixedRegistersMayBeOutsideThePoolButNeverScratch)
+    {
+        constexpr std::array gprs{x1, x0};
+        constexpr std::array simds{d0};
+        const AllocationTarget target(
+            {RegisterClass::GPR, gprs, scratch.gpr},
+            {RegisterClass::SIMD, simds, scratch.simd});
+        for(AllocationType type: {GPR32, GPR64, TaggedGPR64, SIMD64, SIMD128})
+        {
+            const RegisterClass cls = register_class(type);
+            const RegisterClassDefinition &pool = target.register_class(cls);
+            const PhysicalRegister fixed(cls, 2);
+            EXPECT_FALSE(pool.members().contains(fixed));
+            EXPECT_TRUE(target.valid_fixed(type, PhysicalLocation::reg(fixed)));
+            EXPECT_TRUE(target.valid_fixed(type, spill(-8)));
+            EXPECT_FALSE(target.valid_fixed(
+                type,
+                PhysicalLocation::reg(cls == RegisterClass::GPR ? d0 : x0)));
+            EXPECT_FALSE(target.valid_fixed(
+                type, PhysicalLocation::reg(pool.scratch().saved)));
+            EXPECT_FALSE(target.valid_fixed(
+                type, PhysicalLocation::reg(pool.scratch().temporary)));
+            if(cls == RegisterClass::GPR)
+                EXPECT_TRUE(std::ranges::equal(pool.allocation_order(), gprs));
+            else
+                EXPECT_TRUE(std::ranges::equal(pool.allocation_order(), simds));
+        }
+    }
+
+    TEST(JitAllocationTarget, RejectsSwappedRegisterClasses)
+    {
+        const RegisterClassDefinition gpr(RegisterClass::GPR, {}, scratch.gpr);
+        const RegisterClassDefinition simd(RegisterClass::SIMD, {},
+                                           scratch.simd);
+        EXPECT_DEATH((void)AllocationTarget(simd, gpr),
+                     "target register classes");
+    }
+
+    TEST(JitAllocationType, TaggedValuesShareStorageButPreserveTransferType)
+    {
+        EXPECT_EQ(RegisterClass::GPR, register_class(TaggedGPR64));
+        EXPECT_EQ(8, byte_width(TaggedGPR64));
+        const PhysicalLocation reg = PhysicalLocation::reg(x0);
+        const PhysicalLocation cell = spill(-8);
+        EXPECT_EQ(storage(GPR64, reg), storage(TaggedGPR64, reg));
+        EXPECT_EQ(storage(GPR64, cell), storage(TaggedGPR64, cell));
+        const std::array store{Transfer{TaggedGPR64, reg, cell}};
+        const std::array load{Transfer{TaggedGPR64, cell, reg}};
+        const std::array wrong{Transfer{GPR64, cell, reg}};
+        verify_transfer_sequence({store}, {load});
+        EXPECT_DEATH(verify_transfer_sequence({store}, {wrong}),
+                     "inconsistent JIT transfer read type");
+    }
 
     TEST(JitAllocationType, RegisterStorageIgnoresWidth)
     {
@@ -162,14 +218,17 @@ namespace cl::jit
 
     TEST(JitAllocationType, ScratchRolesAreReservedAcrossWidths)
     {
-        for(AllocationType type: {GPR32, GPR64, SIMD64, SIMD128})
+        for(AllocationType type: {GPR32, GPR64, TaggedGPR64, SIMD64, SIMD128})
         {
             const ScratchPair pair = scratch_for(scratch, type);
             const ScratchPair expected =
-                type == GPR32 || type == GPR64 ? scratch.gpr : scratch.simd;
+                type == GPR32 || type == GPR64 || type == TaggedGPR64
+                    ? scratch.gpr
+                    : scratch.simd;
             EXPECT_EQ(expected.saved, pair.saved);
             EXPECT_EQ(expected.temporary, pair.temporary);
-            for(AllocationType other: {GPR32, GPR64, SIMD64, SIMD128})
+            for(AllocationType other:
+                {GPR32, GPR64, TaggedGPR64, SIMD64, SIMD128})
             {
                 EXPECT_FALSE(interferes(
                     storage(type, PhysicalLocation::reg(pair.saved)),

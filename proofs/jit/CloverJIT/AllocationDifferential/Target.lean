@@ -19,22 +19,18 @@ structure StackCell where
   size : Nat
   deriving DecidableEq
 
-def StackCell.storage (cell : StackCell) : Storage := .stack cell.byteOffset cell.size
-
 structure Config where
   registers : RegisterClass → ClassConfig
   fixedCells : List StackCell
 
-/-- Check both pools and all fixed cells once, independently of a scan. -/
 abbrev Config.Valid (cfg : Config) : Prop :=
-  (cfg.registers .gpr).Valid ∧ (cfg.registers .simd).Valid ∧
-    ∀ x ∈ cfg.fixedCells, ∀ y ∈ cfg.fixedCells, partialOverlap x.storage y.storage = false
+  (cfg.registers .gpr).Valid ∧ (cfg.registers .simd).Valid
 
 theorem Config.Valid.pool {cfg : Config} (h : cfg.Valid) (c : RegisterClass) :
     (cfg.registers c).Valid := by
   cases c
   · exact h.1
-  · exact h.2.1
+  · exact h.2
 
 def scratch (cfg : Config) : Scratch target where
   saved t := (t.registerClass, (cfg.registers t.registerClass).saved)
@@ -109,13 +105,6 @@ theorem targetLaws (h : cfg.Valid) : TargetLaws (machine cfg) (scratch cfg) wher
     obtain eq | overlap := hit
     · exact ⟨(Storage.reg.inj eq).1, eq⟩
     · contradiction
-  fixedAlias := by
-    intro t u x y hx hy hit
-    obtain eq | overlap := hit
-    · exact eq
-    · have disjoint := h.2.2 _ (List.mem_of_getElem? (beq_iff_eq.mp hx))
-        _ (List.mem_of_getElem? (beq_iff_eq.mp hy))
-      exact False.elim (Bool.noConfusion (disjoint.symm.trans overlap))
   registerStack := by
     intro t u r s hit
     cases hit <;> contradiction

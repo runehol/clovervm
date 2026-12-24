@@ -20,7 +20,7 @@ The [model](../proofs/jit/CloverJIT/Allocation/Problem.lean),
 
 - [x] Reuse the materializer's target, allocation types and storage identities.
   Define the additional allocator inputs for finite ABI register choices,
-  decidable interference, fixed cells and fresh spill slots by size. Keep
+  decidable interference and fresh spill slots by size. Keep
   logical slot IDs separate from physical frame offsets. Use the shared
   `Target.width` for both fresh slot creation and spill eligibility.
   Frame padding cannot change the size class.
@@ -214,9 +214,10 @@ check the resulting occurrence order and ownership.
   same storage. Prove that projection preserves and reflects interference
   for legal assignments and leaves every pairwise conflict check unchanged.
 - [x] Prove [storage compatibility](../proofs/jit/CloverJIT/Allocation/StorageCompatibility.lean)
-  for all projected assigned locations. Show that every published split and
-  edge transfer uses only that storage, so compatibility holds across complete
-  sequences. Reuse `TargetLaws.scratchSafe` for scratch exclusion.
+  for all projected assigned locations. Trace fixed stack placements back
+  through packing to their occurrences and apply `WellFormed.fixedAlias`.
+  Show that published transfers use only that storage, so compatibility holds
+  across complete sequences. Reuse `TargetLaws.scratchSafe` for scratch exclusion.
 - [x] Prove [every physical interval covers its origin](../proofs/jit/CloverJIT/Allocation/ValidityProofs.lean),
   including an empty slice carrying a value between transfer points.
 - [x] Prove that [assigned runs](../proofs/jit/CloverJIT/Allocation/OriginKeys.lean)
@@ -490,9 +491,15 @@ Hold packing and the eviction weight function fixed throughout the search.
   encoding. Check spill displacement bounds, transition alignment and partial
   overlap in [materializer fixture format v3](../proofs/jit/materializer-differential-format.md).
   Allocator fixtures keep version 1 and use the same displacement bounds.
-- [ ] Construct instruction anchors from `InstructionId` and replace
+- [x] **8a.2** Add `TaggedGPR64` to [allocation types](../src/jit/allocation_type.h)
+  and share register class definitions with the [C++ target](../src/jit/allocation_target.h).
+  Check fixed registers, scratch exclusion, storage identity and typed copies.
+- [ ] **8a.3** Construct instruction anchors from `InstructionId` and replace
   `BlockEdge*` with `BlockEdgeId` in edge argument anchors and connections.
   Check that two arms targeting the same block remain distinguishable.
+  Derive fixed cells from occurrences and check that distinct extents are disjoint.
+- [ ] **8a.4** Decode the shared allocation fixtures in C++ and compare scan
+  validation with Lean before adding packing and assignment actions.
 - [ ] Compute each scanned range's interval once. Pack sorted vectors of
   range IDs without copying occurrences. Compare merge decisions with Lean.
 - [ ] After the last request, flatten each bundle once and build its

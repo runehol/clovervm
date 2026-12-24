@@ -120,8 +120,10 @@ structure Problem where
   scan   : LiveRangeScan
 ```
 
-The target supplies available locations, storage interference, reserved
-scratch registers and spill storage. The remaining input consists of
+The [C++ target](../src/jit/allocation_target.h) owns one register class
+definition per class, including the ordered pool and scratch pair. Fixed
+stack cells come from the scan. Frame layout supplies spill storage.
+The remaining input consists of
 [positions](#position-numbering), [occurrences](#live-ranges-from-scanning)
 and [connections](#connections) carried by the scan.
 
@@ -316,6 +318,7 @@ structure WellFormed (target : Target) (scan : LiveRangeScan) : Prop where
   ranges      : ∀ r ∈ scan.liveRanges, WellFormedRange target r
   anchors     : UniqueAnchors scan
   connections : ValidConnections scan
+  fixedAlias  : CompatibleFixedCells scan
 ```
 
 `WellFormedRange` checks one range in isolation. It has one definition
@@ -325,9 +328,14 @@ and clobbers have no uses. For every use `U` of the definition `D`,
 each individual location requirement must be valid for the target. Joint
 satisfiability belongs to [feasibility](#backend-feasibility-contract).
 
-Only two properties require the full scan.
+Three properties require the full scan.
 
 - **Unique anchors.** Each occurrence anchor is unique across all ranges.
+- **Compatible fixed cells.** Project each fixed stack occurrence to its
+  byte extent using the range's allocation type. Two such extents must be
+  identical or disjoint, even if the occurrences have disjoint lifetimes.
+  [Feasibility](#backend-feasibility-contract) separately checks simultaneous
+  demands on the same storage.
 - **Valid connections.** Each [connection](#connections) resolves to
   occurrences with the required roles and timing. For both `BlockEdge` and
   `SameAsInput`, the live ranges `a` and `b` owning those occurrences must
@@ -1909,10 +1917,13 @@ The offset must fit the frame representation. The slot ID and stack kind
 play no part in physical storage identity.
 
 **Every stack location, including a fixed location, denotes a whole cell.
-Distinct cells have disjoint physical extents.** The backend provides fixed
-cells and frame layout places spill cells outside them. Each access must
-cover its cell exactly, even if the cell is reused at another point in the
-program.
+Distinct cells have disjoint physical extents.** A slice can occupy a
+physical stack cell only if one of its occurrences requires that storage.
+Packing preserves the typed occurrences, so [publication](../proofs/jit/CloverJIT/Allocation/StorageCompatibility.lean)
+can trace that requirement back to the scan and apply `WellFormed.fixedAlias`.
+An empty slice has no such occurrence and must use a logical spill slot
+if assigned to memory. Frame layout keeps spills clear of all reserved
+frame storage, including cells absent from the scan.
 
 For example, GPR64 and SIMD64 accesses can share the cell `[0, 8)` at
 different times. A SIMD128 access to `[0, 16)` would require a different

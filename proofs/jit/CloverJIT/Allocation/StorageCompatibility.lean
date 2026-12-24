@@ -14,10 +14,42 @@ def Assignment.ProjectedStorage (s : Assignment bs) (frame : FrameLayout T)
     (p : T.ProgramStorage) : Prop :=
   ∃ t, ∃ loc : Location T t, s.UsesLocation loc ∧ (loc.project frame).storage = p
 
+theorem WellFormed.fixedAlias (wf : WellFormed a scan) : scan.FixedAlias a :=
+  wf.2.2.2.2.2
+
+/-- A physical stack placement needs a fixed occurrence in the slice.
+    Packing preserves that occurrence and its allocation type. -/
+theorem Assignment.LocationsLegal.used_fixedCell (legal : s.LocationsLegal a)
+    (target : TargetLaws a scratch) (packed : PackingCorrect a scan bs)
+    {cell : T.StackAccess t} (used : s.UsesLocation (.physical (.stack cell))) :
+    T.stackStorage cell ∈ scan.fixedCells := by
+  obtain ⟨x, os, accepts, entries⟩ := legal.used_accepts used
+  simp only [Slice.accepts, Bool.and_eq_true, Bool.false_or, List.any_eq_true,
+    List.all_eq_true] at accepts
+  obtain ⟨⟨_, o, mem, fixed⟩, all⟩ := accepts
+  have same := all o mem
+  have scanned := packed.conserved.mem_iff.mp (entries o
+    (List.mem_of_mem_drop (List.mem_of_mem_take mem)))
+  cases req : o.requirement with
+  | anyLocation | anyRegister => simp [req] at fixed
+  | fixedLocation p =>
+    simp only [req, LocationRequirement.accepts, decide_eq_true_eq] at same
+    cases p with
+    | reg r =>
+      apply False.elim
+      apply target.registerStack r cell
+      change T.registerStorage r = T.stackStorage cell at same
+      rw [same]
+      exact target.refl _
+    | stack c =>
+      change T.stackStorage c = T.stackStorage cell at same
+      exact List.mem_filterMap.mpr ⟨_, scanned, by simp [req, same]⟩
+
 /-- Equal storage is required even when the accesses occur in different
     phases, possibly at different allocation types. -/
 theorem FrameLayoutLaws.storage_eq (laws : FrameLayoutLaws a s frame)
     (target : TargetLaws a scratch) (legal : s.LocationsLegal a)
+    (wf : WellFormed a scan) (packed : PackingCorrect a scan bs)
     {x : Location T t} {y : Location T u} (hx : s.UsesLocation x) (hy : s.UsesLocation y)
     (alias : a.interferes (.program (x.project frame).storage)
       (.program (y.project frame).storage)) :
@@ -45,13 +77,16 @@ theorem FrameLayoutLaws.storage_eq (laws : FrameLayoutLaws a s frame)
       | stack c =>
         cases y with
         | reg r => exact (target.registerStack r c (target.symm _ _ alias)).elim
-        | stack => exact target.fixedAlias (legal.used_valid hx) (legal.used_valid hy) alias
+        | stack =>
+          exact wf.fixedAlias _ (legal.used_fixedCell target packed hx)
+            _ (legal.used_fixedCell target packed hy) alias
 
 theorem Assignment.compatibleStorage (target : TargetLaws a scratch)
-    (laws : FrameLayoutLaws a s frame) (legal : s.LocationsLegal a) :
+    (laws : FrameLayoutLaws a s frame) (legal : s.LocationsLegal a)
+    (wf : WellFormed a scan) (packed : PackingCorrect a scan bs) :
     CompatibleStorage a.interferes (s.ProjectedStorage frame) := by
   rintro _ _ ⟨_, x, hx, rfl⟩ ⟨_, y, hy, rfl⟩ alias
-  exact congrArg AnyStorage.program (laws.storage_eq target legal hx hy alias)
+  exact congrArg AnyStorage.program (laws.storage_eq target legal wf packed hx hy alias)
 
 /-- A successful occurrence lookup names storage from an assigned slice. -/
 theorem Assignment.lookup_storage {anchor : OccurrenceAnchor} {loc : ProgramLocation T t}
@@ -151,7 +186,7 @@ theorem Assignment.compatibleSequence (target : TargetLaws a scratch)
     (published : ∀ phase ∈ seq, ∀ m ∈ phase.assignments,
       (s.publish frame wf packed part done).Contains m) :
     CompatibleStorage a.interferes (Mentions (ofSchedule seq)) := by
-  apply compatible_of_subset (compatibleStorage target laws legal)
+  apply compatible_of_subset (compatibleStorage target laws legal wf packed)
   rintro loc ⟨phase, hp, x, hx, side⟩
   obtain ⟨p, inSeq, rfl⟩ := List.mem_map.mp hp
   obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hx

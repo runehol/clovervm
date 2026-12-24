@@ -23,11 +23,6 @@ structure TargetLaws (a : AllocationTarget T) (scratch : Scratch T) : Prop where
     a.validFixed (.reg r) → a.validFixed (.reg s) →
     a.interferes (.program (T.registerStorage r)) (.program (T.registerStorage s)) →
     a.registerClass t = a.registerClass u ∧ T.registerStorage r = T.registerStorage s
-  /-- Fixed stack accesses name whole cells, even across disjoint lifetimes. -/
-  fixedAlias : ∀ {t u} {x : T.StackAccess t} {y : T.StackAccess u},
-    a.validFixed (.stack x) → a.validFixed (.stack y) →
-    a.interferes (.program (T.stackStorage x)) (.program (T.stackStorage y)) →
-    T.stackStorage x = T.stackStorage y
   registerStack : ∀ {t u} (r : T.ProgramRegisterAccess t) (s : T.StackAccess u),
     ¬ a.interferes (.program (T.registerStorage r)) (.program (T.stackStorage s))
   widthPos : ∀ t, 0 < T.width t

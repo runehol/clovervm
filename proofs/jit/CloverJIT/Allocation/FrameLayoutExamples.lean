@@ -62,13 +62,14 @@ example : (reuse.occupants.map (Occupant.project layout)).Pairwise
     fun x y => x.conflicts machine y = false :=
   Assignment.ConflictFree.project (by decide) machineLaws reuseLaws
 
+private def reuseScan : LiveRangeScan target :=
+  ⟨[range [param], ⟨.simd64, [simd]⟩], []⟩
+
 -- Even without a transfer, both typed accesses to this slot belong to
 -- the set over which publication establishes storage compatibility.
 example : CompatibleStorage machine.interferes (reuse.ProjectedStorage layout) :=
   Assignment.compatibleStorage machineLaws reuseLaws (by decide)
-
-private def reuseScan : LiveRangeScan target :=
-  ⟨[range [param], ⟨.simd64, [simd]⟩], []⟩
+    (scan := reuseScan) (by decide) (pack_correct machine reuseScan (by decide) [])
 
 private def reusePub := reuse.publish layout (a := machine) (scan := reuseScan)
   (by decide) (pack_correct machine reuseScan (by decide) []) (by decide) (by decide)

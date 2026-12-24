@@ -84,6 +84,16 @@ namespace cl::jit::materializer
         check({swap_phase, swap_phase}, {});
     }
 
+    TEST(JitMaterializerComposition, PreservesTaggedReadAcrossUntaggedOverwrite)
+    {
+        const std::array read{Transfer{TaggedGPR64, local, x1},
+                              Transfer{GPR64, x2, alias}};
+        const std::array forward{Transfer{TaggedGPR64, x1, x3}};
+        check({read, forward}, {{TaggedGPR64, local, x1},
+                                {GPR64, x2, alias},
+                                {TaggedGPR64, local, x3}});
+    }
+
     TEST(JitMaterializerComposition, FansOutAfterSimultaneousSwap)
     {
         const std::array fan_out{Transfer{GPR64, x2, x3},

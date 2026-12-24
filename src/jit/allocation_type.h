@@ -12,11 +12,12 @@ namespace cl::jit
     {
         GPR32,
         GPR64,
+        TaggedGPR64,
         SIMD64,
         SIMD128,
     };
 
-    // The current allocator has one eight-byte value type per class.
+    // The legacy allocator has no taggedness information.
     constexpr AllocationType allocation_type_64(RegisterClass cls)
     {
         switch(cls)
@@ -37,6 +38,7 @@ namespace cl::jit
         {
             case AllocationType::GPR32:
             case AllocationType::GPR64:
+            case AllocationType::TaggedGPR64:
                 return RegisterClass::GPR;
             case AllocationType::SIMD64:
             case AllocationType::SIMD128:
@@ -52,6 +54,7 @@ namespace cl::jit
             case AllocationType::GPR32:
                 return 4;
             case AllocationType::GPR64:
+            case AllocationType::TaggedGPR64:
             case AllocationType::SIMD64:
                 return 8;
             case AllocationType::SIMD128:

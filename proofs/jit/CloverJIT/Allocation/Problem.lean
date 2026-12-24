@@ -199,9 +199,27 @@ def LiveRangeScan.reusedResults (s : LiveRangeScan T) : List OccurrenceAnchor :=
     | .sameAsInput _ result => some result
     | .blockEdge .. => none
 
+/-- Compare occurrences from different bundles without erasing any fields. -/
+abbrev Entry (T : Target) := (t : T.AllocationType) × Occurrence T t
+
+def LiveRange.entries (r : LiveRange T) : List (Entry T) :=
+  r.occurrences.map fun o => ⟨r.allocationType, o⟩
+
+def LiveRangeScan.fixedCells (s : LiveRangeScan T) : List T.ProgramStorage :=
+  (s.liveRanges.flatMap LiveRange.entries).filterMap fun e =>
+    match e.2.requirement with
+    | .fixedLocation (.stack cell) => some (T.stackStorage cell)
+    | _ => none
+
+/-- Referenced cells must be identical or disjoint, even across disjoint lifetimes. -/
+abbrev LiveRangeScan.FixedAlias (a : AllocationTarget T) (s : LiveRangeScan T) : Prop :=
+  ∀ x ∈ s.fixedCells, ∀ y ∈ s.fixedCells,
+    a.interferes (.program x) (.program y) → x = y
+
 abbrev WellFormed (a : AllocationTarget T) (s : LiveRangeScan T) : Prop :=
   (∀ r ∈ s.liveRanges, WellFormedRange a r) ∧ s.anchors.Nodup ∧
   (∀ c ∈ s.connections, c.valid s = true) ∧
-  s.edgeBindings.Pairwise EdgeBinding.compatible ∧ s.reusedResults.Nodup
+  s.edgeBindings.Pairwise EdgeBinding.compatible ∧ s.reusedResults.Nodup ∧
+  s.FixedAlias a
 
 end CloverJIT.Allocation

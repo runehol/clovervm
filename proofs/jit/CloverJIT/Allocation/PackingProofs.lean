@@ -187,12 +187,6 @@ theorem PackingInvariant.run (h : PackingInvariant a s bs) (requests : List Merg
   | nil => exact h
   | cons req rest ih => exact ih (h.step req)
 
-/-- Compare occurrences from different bundles without erasing any fields. -/
-abbrev Entry (T : Target) := (t : T.AllocationType) × Occurrence T t
-
-def LiveRange.entries (r : LiveRange T) : List (Entry T) :=
-  r.occurrences.map fun o => ⟨r.allocationType, o⟩
-
 def Bundle.entries (b : Bundle T) : List (Entry T) :=
   b.occurrences.map fun o => ⟨b.allocationType, o⟩
 

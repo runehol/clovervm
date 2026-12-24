@@ -21,12 +21,10 @@ theorem Assignment.usesLocation {i : Fin bs.size} {x : Slice T bs[i].allocationT
   exact ⟨x.coverage bs[i].occurrences out, List.mem_flatMap.mpr ⟨i, List.mem_finRange _,
     List.mem_filterMap.mpr ⟨(x, out), mem, by simp [assigned]⟩⟩⟩
 
-/-- Recover the placement check even for a slice with no occurrences. -/
-theorem Assignment.LocationsLegal.used_valid (legal : s.LocationsLegal a) {loc : Location T t}
-    (used : s.UsesLocation loc) :
-    match loc with
-    | .physical p => a.validFixed p = true
-    | .spill id => id.size = T.width t := by
+theorem Assignment.LocationsLegal.used_accepts (legal : s.LocationsLegal a)
+    {loc : Location T t} (used : s.UsesLocation loc) :
+    ∃ (x : Slice T t) (os : List (Occurrence T t)), x.accepts a os loc ∧
+      ∀ o ∈ os, (⟨t, o⟩ : Entry T) ∈ bs.toList.flatMap Bundle.entries := by
   obtain ⟨coverage, mem⟩ := used
   obtain ⟨i, _, row⟩ := List.mem_flatMap.mp mem
   obtain ⟨⟨x, out⟩, pair, eq⟩ := List.mem_filterMap.mp row
@@ -34,8 +32,19 @@ theorem Assignment.LocationsLegal.used_valid (legal : s.LocationsLegal a) {loc :
     (SliceEntry.fst_entries (s.slices i)) ▸ List.mem_map_of_mem (f := Prod.fst) pair
   obtain ⟨l, assigned, eq⟩ := Option.map_eq_some_iff.mp eq
   cases eq
-  have accepts := legal i x hx l (by simp [assigned])
-  cases l <;> simp only [Slice.accepts, Bool.and_eq_true, beq_iff_eq] at accepts
+  refine ⟨x, bs[i].occurrences, legal i x hx l (by simp [assigned]), ?_⟩
+  intro o ho
+  exact List.mem_flatMap.mpr ⟨bs[i], by simp,
+    List.mem_map_of_mem ho⟩
+
+/-- Recover the placement check even for a slice with no occurrences. -/
+theorem Assignment.LocationsLegal.used_valid (legal : s.LocationsLegal a) {loc : Location T t}
+    (used : s.UsesLocation loc) :
+    match loc with
+    | .physical p => a.validFixed p = true
+    | .spill id => id.size = T.width t := by
+  obtain ⟨_, _, accepts, _⟩ := legal.used_accepts used
+  cases loc <;> simp only [Slice.accepts, Bool.and_eq_true, beq_iff_eq] at accepts
   · exact accepts.1.1
   · exact accepts.1
 
