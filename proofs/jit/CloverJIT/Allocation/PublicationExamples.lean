@@ -2,6 +2,7 @@ import CloverJIT.Allocation.SplitAgreement
 import CloverJIT.Allocation.EdgeOrigins
 import CloverJIT.Allocation.EdgeValues
 import CloverJIT.Allocation.EdgeTyping
+import CloverJIT.Allocation.IncomingTyping
 import CloverJIT.Allocation.EntryOrigins
 import CloverJIT.Allocation.EntryAgreement
 import CloverJIT.Allocation.UseAgreement
@@ -396,6 +397,15 @@ example {σ : Typing target}
       machineLaws exitLayout exitValid.2.2 before,
     -- No binding on this arm. Only the common exit transfer remains.
     check ⟨2⟩ (by decide) machineLaws exitLayout exitValid.2.2 before⟩
+
+-- No external typing assumption is needed for the original two phases.
+example : TypeConsistent (exitPub.splitSequence exitUnique 6) :=
+  Assignment.split_typeConsistent machineLaws exitLayout (by decide) swapPacked
+    exitValid.1 exitValid.2.2 exitDone 6
+
+example : TypeConsistent (arm ⟨1⟩) :=
+  Assignment.exit_edge_typeConsistent machineLaws exitLayout (by decide) swapPacked
+    exitValid.1 exitValid.2.2 exitDone 6 ⟨1⟩ (by decide)
 
 -- Both arms pass x2 twice. Bindings for the arms are interleaved,
 -- and arm 0 visits the two parameters in reverse bundle order.

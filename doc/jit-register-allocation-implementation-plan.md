@@ -289,8 +289,11 @@ check the resulting occurrence order and ownership.
   Given type agreement before exit, prove `TraceReads` for the common
   exit transfers followed by the selected edge using `TraceReads.append_iff`.
   This includes reads that disappear during composition.
-- [ ] Construct a typing that agrees with all available runs before each
-  sequence, discharging the incoming agreement premise for `TypeConsistent`.
+- [x] [Construct the incoming typing](../proofs/jit/CloverJIT/Allocation/IncomingTyping.lean).
+  Before position zero every cell is untyped. Before `p + 1` each occupied
+  cell has the allocation type of its unique occupant at `p`. This witnesses
+  `TypeConsistent` for split sequences and for the common exit transfers
+  followed by any selected edge at that exit.
 - [ ] Apply [materialize_sound](../proofs/jit/CloverJIT/BlockProofs.lean)
   with explicit boundary placement and target assumptions. State the
   end-to-end theorem relative to the scan and the additional assumptions

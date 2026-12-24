@@ -1,4 +1,5 @@
 import CloverJIT.Allocation.DefinitionAgreement
+import CloverJIT.Allocation.IncomingTyping
 import CloverJIT.Allocation.StorageCompatibility
 import CloverJIT.Allocation.FeasibilityExamples
 
@@ -55,6 +56,18 @@ example : (reuse.occupants.map (Occupant.project layout)).Pairwise
 -- the set over which publication establishes storage compatibility.
 example : CompatibleStorage machine.interferes (reuse.ProjectedStorage layout) :=
   Assignment.compatibleStorage machineLaws reuseLaws (by decide)
+
+-- The incoming type belongs to the run ending at the boundary.
+-- At position 2 the SIMD definition has yet to write the shared cell.
+example (loc : AnyStorage target) : reuse.incomingTyping layout 0 loc = none := rfl
+
+example :
+    let cell := AnyStorage.program (T := target) (.stack 0 8)
+    reuse.incomingTyping layout 1 cell = none ∧
+    reuse.incomingTyping layout 2 cell = some .gpr64 ∧
+    reuse.incomingTyping layout 3 cell = some .simd64 ∧
+    reuse.incomingTyping layout 4 cell = some .simd64 ∧
+    reuse.incomingTyping layout 5 cell = none := by decide
 
 -- The same physical slot can have two origins at different positions.
 example : reuse.originKeys layout = [(1, .stack 0 8), (2, .stack 0 8)] := by decide
