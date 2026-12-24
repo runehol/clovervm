@@ -290,10 +290,10 @@ check the resulting occurrence order and ownership.
   exit transfers followed by the selected edge using `TraceReads.append_iff`.
   This includes reads that disappear during composition.
 - [x] [Construct the incoming typing](../proofs/jit/CloverJIT/Allocation/IncomingTyping.lean).
-  Before position zero every cell is untyped. Before `p + 1` each occupied
-  cell has the allocation type of its unique occupant at `p`. This witnesses
-  `TypeConsistent` for split sequences and for the common exit transfers
-  followed by any selected edge at that exit.
+  Instantiate the shared position induction with `expectedType` and an
+  initially untyped state. The resulting state witnesses `TypeConsistent`
+  for split sequences and for the common exit transfers followed by any
+  selected edge. Dead storage may retain its last written type.
 - [x] [Prove sequence validity](../proofs/jit/CloverJIT/Allocation/ValidSequences.lean).
   Combine type consistency and storage compatibility into the materializer's
   `ValidSequence` predicate for standalone splits and complete exit-plus-edge
@@ -343,10 +343,11 @@ check the resulting occurrence order and ownership.
   domain. Instantiate the update with definition anchors for provenance,
   allocation types for typing and supplied values for value agreement.
 - [x] [Prove every use observes its supplying definition](../proofs/jit/CloverJIT/Allocation/Provenance.lean).
-  Start with empty storage and induct over numerical positions. At each
-  position, execute the published split transfers, observe uses, then
-  apply the scanned definitions. Check block parameters under their own
-  anchors and handle incoming edges separately.
+  Prove agreement before every numerical position for arbitrary initial
+  storage and expected values. Execute the published split transfers,
+  observe uses, then apply the scanned definitions. For provenance, start
+  with empty storage and write definition anchors. Block parameters have
+  their own anchors. Check incoming edges separately.
 - [x] [Prove each supplied edge binding delivers its argument’s definition](../proofs/jit/CloverJIT/Allocation/Provenance.lean).
   From provenance after the common exit transfers, execute the selected
   arm’s parallel transfers. Read the published parameter location before

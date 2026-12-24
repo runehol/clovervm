@@ -2014,18 +2014,22 @@ The first equality follows from parallel reads and
 [unique destinations](#destination-uniqueness), including omitted identities.
 The second uses agreement immediately before the transfer. The third uses
 `type(A) = type(B)` within a bundle and `D(A) = D(B)`. The same argument covers
-two choices of `expected`. Values depend only on the definition anchor
-in this execution. For types, `expectedType` returns `some` of the allocation type.
+the following choices of `expected`.
 
 | Domain `V` | What a definition supplies | What agreement establishes |
 |---|---|---|
 | Values | The value produced by this execution of the definition | Each read receives the intended value |
+| `Option OccurrenceAnchor` | `some` of the definition anchor | Each use observes its supplying definition |
 | `Option AllocationType` | `some` of the defining bundle's allocation type | Each read receives its declared type |
 
-For each uninterrupted sequence, give every incoming live storage cell the
-allocation type of its bundle. Set the remaining cells to `none`.
-Non-interference makes this typing well-defined. Before each phase, source
-agreement establishes
+The [same induction over positions](../proofs/jit/CloverJIT/Allocation/Provenance.lean)
+tracks either definition anchors or allocation types. Both start with
+`none` in every cell at position zero. Each step executes the published
+split transfers and then applies the definition writes. Dead storage may
+retain its last type because agreement constrains only available values.
+
+Use the typing reached at the start of each uninterrupted sequence.
+Before each phase, source agreement establishes
 [`PhaseReads`](../proofs/jit/CloverJIT/Refinement.lean). Transfer
 preservation gives agreement for the next phase. Induction over the phases
 yields `TraceReads`, so the initial typing witnesses `TypeConsistent` for

@@ -1182,10 +1182,6 @@ import CloverJIT.AssemblyProofs
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.exit_edge_typing
 
-/-- info: 'CloverJIT.Allocation.Assignment.incomingTyping_agrees' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms CloverJIT.Allocation.Assignment.incomingTyping_agrees
-
 /-- info: 'CloverJIT.Allocation.Assignment.split_typeConsistent' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.split_typeConsistent
@@ -1274,9 +1270,9 @@ import CloverJIT.AssemblyProofs
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.published_definitionsApplied
 
-/-- info: 'CloverJIT.Allocation.Assignment.provenance_before_agrees' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CloverJIT.Allocation.Assignment.state_before_agrees' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms CloverJIT.Allocation.Assignment.provenance_before_agrees
+#print axioms CloverJIT.Allocation.Assignment.state_before_agrees
 
 /-- info: 'CloverJIT.Allocation.Assignment.provenance_after_agrees' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

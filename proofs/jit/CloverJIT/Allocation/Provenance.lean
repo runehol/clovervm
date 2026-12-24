@@ -12,14 +12,21 @@ abbrev Provenance (T : Target) := AnyStorage T → Option OccurrenceAnchor
 
 namespace Publication
 
-/-- Sweep numerical positions starting with empty storage. Block parameters
-    introduce their own anchors. Edge bindings are checked separately. -/
-def provenanceBefore (pub : Publication T) (scan : LiveRangeScan T)
-    (h : pub.UniqueDestinations) : Position → Provenance T
-  | 0 => fun _ => none
+/-- Sweep numerical positions using only the scan and published assignments
+    and transfers. Block parameters are definitions. Check edges separately.
+    Storage retains its last write even when the value is no longer live. -/
+def stateBefore (pub : Publication T) (scan : LiveRangeScan T)
+    (h : pub.UniqueDestinations) {V : Type} (expected : T.AllocationType → OccurrenceAnchor → V)
+    (initial : AnyStorage T → V) : Position → AnyStorage T → V
+  | 0 => initial
   | p + 1 =>
-    let reads := execute (pub.provenanceBefore scan h p) (ofSchedule (pub.splitSequence h p))
-    applyDefinitions (fun _ k => some k) (pub.definitionWrites scan p) reads
+    let before := pub.stateBefore scan h expected initial p
+    let reads := execute before (ofSchedule (pub.splitSequence h p))
+    applyDefinitions expected (pub.definitionWrites scan p) reads
+
+def provenanceBefore (pub : Publication T) (scan : LiveRangeScan T)
+    (h : pub.UniqueDestinations) : Position → Provenance T :=
+  pub.stateBefore scan h (fun _ k => some k) (fun _ => none)
 
 /-- Uses observe the state after simultaneous transfers and before definitions. -/
 def provenanceAfter (pub : Publication T) (scan : LiveRangeScan T)
@@ -55,13 +62,15 @@ end Publication
 
 namespace Assignment
 
-theorem provenance_before_agrees (target : TargetLaws a scratch)
+/-- No run is available before position zero, so the initial state is arbitrary. -/
+theorem state_before_agrees (target : TargetLaws a scratch)
     (laws : FrameLayoutLaws a s frame) (wf : WellFormed a scan)
-    (packed : PackingCorrect a scan bs) (valid : s.Valid a) (done : s.Complete)
-    (p : Position) :
-    let pub := s.publish frame wf packed valid.1 done
-    let h := publish_unique target laws wf packed valid.1 valid.2.2 done
-    s.Agrees frame (fun _ k => some k) (pub.provenanceBefore scan h p)
+    (packed : PackingCorrect a scan bs) (part : s.Partitioned) (free : s.ConflictFree a)
+    (done : s.Complete) {V : Type} (expected : T.AllocationType → OccurrenceAnchor → V)
+    (initial : AnyStorage T → V) (p : Position) :
+    let pub := s.publish frame wf packed part done
+    let h := publish_unique target laws wf packed part free done
+    s.Agrees frame expected (pub.stateBefore scan h expected initial p)
       (Run.availableBefore p) := by
   intro pub h
   induction p with
@@ -69,11 +78,11 @@ theorem provenance_before_agrees (target : TargetLaws a scratch)
     intro i x out mem l assigned r hr available
     exact absurd available.1 (Nat.not_lt_zero _)
   | succ p ih =>
-    have reads := split_preserves_agreement target laws wf packed valid.1 valid.2.2 done ih
-    have unique := originKeys_nodup valid.1 valid.2.2 packed.valid target laws
-    rw [Publication.provenanceBefore]
-    exact definitions_preserve_agreement valid.1 valid.2.2 packed.valid target laws reads
-      (published_definitionsApplied wf packed valid.1 done unique p (fun _ k => some k) _)
+    have reads := split_preserves_agreement target laws wf packed part free done ih
+    have unique := originKeys_nodup part free packed.valid target laws
+    rw [Publication.stateBefore]
+    exact definitions_preserve_agreement part free packed.valid target laws reads
+      (published_definitionsApplied wf packed part done unique p expected _)
 
 theorem provenance_after_agrees (target : TargetLaws a scratch)
     (laws : FrameLayoutLaws a s frame) (wf : WellFormed a scan)
@@ -84,7 +93,8 @@ theorem provenance_after_agrees (target : TargetLaws a scratch)
     s.Agrees frame (fun _ k => some k) (pub.provenanceAfter scan h p)
       (Run.availableAfter p) :=
   split_preserves_agreement target laws wf packed valid.1 valid.2.2 done
-    (provenance_before_agrees target laws wf packed valid done p)
+    (state_before_agrees target laws wf packed valid.1 valid.2.2 done
+      (fun _ k => some k) (fun _ => none) p)
 
 theorem published_uses_observe_definitions (target : TargetLaws a scratch)
     (laws : FrameLayoutLaws a s frame) (wf : WellFormed a scan)

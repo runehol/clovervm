@@ -67,23 +67,32 @@ example : (reuse.occupants.map (Occupant.project layout)).Pairwise
 example : CompatibleStorage machine.interferes (reuse.ProjectedStorage layout) :=
   Assignment.compatibleStorage machineLaws reuseLaws (by decide)
 
--- The incoming type belongs to the run ending at the boundary.
--- At position 2 the SIMD definition has yet to write the shared cell.
-example (loc : AnyStorage target) : reuse.incomingTyping layout 0 loc = none := rfl
+private def reuseScan : LiveRangeScan target :=
+  ⟨[range [param], ⟨.simd64, [simd]⟩], []⟩
+
+private def reusePub := reuse.publish layout (a := machine) (scan := reuseScan)
+  (by decide) (pack_correct machine reuseScan (by decide) []) (by decide) (by decide)
+
+private def typeBefore := reusePub.stateBefore reuseScan (by constructor <;> decide)
+  expectedType (fun _ => none)
+
+-- At 2 the SIMD definition has yet to write the shared cell. At 5 its
+-- value is dead, but nothing has overwritten the last recorded type.
+example (loc : AnyStorage target) : typeBefore 0 loc = none := rfl
 
 example :
     let cell := AnyStorage.program (T := target) (.stack 0 8)
-    reuse.incomingTyping layout 1 cell = none ∧
-    reuse.incomingTyping layout 2 cell = some .gpr64 ∧
-    reuse.incomingTyping layout 3 cell = some .simd64 ∧
-    reuse.incomingTyping layout 4 cell = some .simd64 ∧
-    reuse.incomingTyping layout 5 cell = none := by decide
+    typeBefore 1 cell = none ∧
+    typeBefore 2 cell = some .gpr64 ∧
+    typeBefore 3 cell = some .simd64 ∧
+    typeBefore 4 cell = some .simd64 ∧
+    typeBefore 5 cell = some .simd64 := by decide
 
 -- The same physical slot can have two origins at different positions.
 example : reuse.originKeys layout = [(1, .stack 0 8), (2, .stack 0 8)] := by decide
 example : (reuse.originKeys layout).Nodup :=
   Assignment.originKeys_nodup (by decide) (by decide)
-    (pack_correct machine ⟨[range [param], ⟨.simd64, [simd]⟩], []⟩ (by decide) []).valid
+    (pack_correct machine reuseScan (by decide) []).valid
     machineLaws reuseLaws
 
 -- At position 2 a new SIMD definition may overwrite the GPR value that
@@ -93,13 +102,10 @@ example {V : Type} {values : OccurrenceAnchor → V} {before after : AnyStorage 
     (defs : reuse.DefinitionsApplied layout 2 (fun _ => values) before after) :
     after (.program (.stack 0 8)) = values simd.anchor := by
   have nextAgree := Assignment.definitions_preserve_agreement (by decide) (by decide)
-    (pack_correct machine ⟨[range [param], ⟨.simd64, [simd]⟩], []⟩ (by decide) []).valid
+    (pack_correct machine reuseScan (by decide) []).valid
     machineLaws reuseLaws agree defs
   exact nextAgree ⟨1, by decide⟩ ⟨0, 1, none, some (.spill slot)⟩ none List.mem_cons_self _ rfl
     ⟨.definition simd.anchor 2, 4⟩ List.mem_cons_self ⟨by decide, by decide⟩ _ 2 rfl
-
-private def reuseScan : LiveRangeScan target :=
-  ⟨[range [param], ⟨.simd64, [simd]⟩], []⟩
 
 -- The published definition changes the type of the slot at the boundary.
 example (σ : Typing target) :
