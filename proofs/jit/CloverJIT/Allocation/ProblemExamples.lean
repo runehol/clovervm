@@ -14,6 +14,7 @@ def machineWith (regs : List (Fin 8)) : AllocationTarget target where
   registers := fun _ => regs
   access := fun _ r => ⟨r⟩
   slotSize := AllocationType.width
+  stackOffset := fun access => access.byteOffset
   validFixed := fun {ty} loc => match loc with
     | .reg r => r.index < 4
     -- The example ABI shares eight-byte cells across classes. Each

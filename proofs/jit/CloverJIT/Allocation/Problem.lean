@@ -29,6 +29,8 @@ structure AllocationTarget (T : Target) where
   registers : (c : RegisterClass) → List (Register c)
   access : (ty : T.AllocationType) → Register (registerClass ty) → T.ProgramRegisterAccess ty
   slotSize : T.AllocationType → Nat
+  /-- Signed byte offset from the aligned frame base. -/
+  stackOffset : {ty : T.AllocationType} → T.StackAccess ty → Int
   validFixed : {ty : T.AllocationType} → ProgramLocation T ty → Bool
   interferes : Interference T
   interferenceDecidable : DecidableRel interferes

@@ -21,7 +21,8 @@ private def pair (x : Location target .gpr64) (y : Location target .simd64) :
 
 private def slot : SpillSlotId := ⟨8, 0⟩
 private def reuse := pair (.spill slot) (.spill slot)
-private def layout : FrameLayout target := fun _ _ => ⟨0⟩
+private def atOffset (offset : Int) : FrameLayout target := fun _ _ => ⟨offset⟩
+private def layout := atOffset 0
 
 example : reuse.Valid machine := by decide
 
@@ -29,9 +30,9 @@ private theorem pair_occupants (x : Location target .gpr64) (y : Location target
     (pair x y).occupants = [⟨.gpr64, x, [⟨1, 2⟩]⟩, ⟨.simd64, y, [⟨2, 4⟩]⟩] := by
   rfl
 
-private theorem usedSpill {t : target.AllocationType} {id : SpillSlotId}
+private theorem usedSpill (offset : Int) {t : target.AllocationType} {id : SpillSlotId}
     (used : reuse.UsesLocation (t := t) (.spill id)) :
-    id = slot ∧ target.stackStorage (layout t id) = .stack 0 8 := by
+    id = slot ∧ target.stackStorage (atOffset offset t id) = .stack offset 8 := by
   obtain ⟨_, mem⟩ := used
   rw [reuse, pair_occupants, List.mem_cons, List.mem_singleton] at mem
   rcases mem with h | h <;> cases h <;> exact ⟨rfl, rfl⟩
@@ -42,10 +43,19 @@ private theorem noFixed {t : target.AllocationType} {cell : target.StackAccess t
   rw [reuse, pair_occupants, List.mem_cons, List.mem_singleton] at mem
   rcases mem with h | h <;> cases h
 
-private theorem reuseLaws : FrameLayoutLaws machine reuse layout where
-  sameSlot _ x y := (usedSpill x).2.trans (usedSpill y).2.symm
-  distinctSlots x y ne := (ne ((usedSpill x).1.trans (usedSpill y).1.symm)).elim
+private theorem alignedReuse (offset : Int) (aligned : offset % 8 = 0) :
+    FrameLayoutLaws machine reuse (atOffset offset) where
+  spillAligned x := by
+    rw [(usedSpill offset x).1]
+    exact aligned
+  sameSlot _ x y := (usedSpill offset x).2.trans (usedSpill offset y).2.symm
+  distinctSlots x y ne := (ne ((usedSpill offset x).1.trans (usedSpill offset y).1.symm)).elim
   spillFixed _ y := (noFixed y).elim
+
+private theorem reuseLaws : FrameLayoutLaws machine reuse layout := alignedReuse 0 rfl
+
+-- A negative offset is legal for both classes sharing the eight-byte slot.
+example : FrameLayoutLaws machine reuse (atOffset (-24)) := alignedReuse (-24) (by decide)
 
 example : (reuse.occupants.map (Occupant.project layout)).Pairwise
     fun x y => x.conflicts machine y = false :=
@@ -105,6 +115,11 @@ private theorem left (x : Location target .gpr64) (y : Location target .simd64) 
 private theorem right (x : Location target .gpr64) (y : Location target .simd64) :
     (pair x y).UsesLocation y :=
   ⟨[⟨2, 4⟩], by rw [pair_occupants]; exact .tail _ List.mem_cons_self⟩
+
+-- Even a single spill slot must be aligned when nothing else can alias it.
+example : ¬ FrameLayoutLaws machine reuse (atOffset 1) := by
+  intro laws
+  exact (by decide : (1 : Int) % 8 ≠ 0) (laws.spillAligned (left _ _))
 
 -- An offset chosen by register class would split one logical slot in two.
 private def byClass : FrameLayout target :=

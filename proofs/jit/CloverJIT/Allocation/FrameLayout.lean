@@ -26,6 +26,9 @@ theorem Assignment.usesLocation {i : Fin bs.size} {x : Slice T bs[i].allocationT
     The obligations hold even between slices with disjoint lifetimes. -/
 structure FrameLayoutLaws (a : AllocationTarget T) (s : Assignment bs)
     (frame : FrameLayout T) : Prop where
+  spillAligned : ∀ {t} {id : SpillSlotId},
+    s.UsesLocation (t := t) (.spill id) →
+    a.stackOffset (frame t id) % (id.size : Int) = 0
   sameSlot : ∀ {t u} (id : SpillSlotId),
     s.UsesLocation (t := t) (.spill id) → s.UsesLocation (t := u) (.spill id) →
     T.stackStorage (frame t id) = T.stackStorage (frame u id)
