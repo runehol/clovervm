@@ -438,13 +438,18 @@ the cost. The trace stays in Lean for inspection.
 
 - [ ] Serialize the target, scan with ordered connections, frequency
   and weight inputs from C++ using the shared fixture format.
-- [ ] Hold packing and the eviction weight function fixed. In Lean,
-  enumerate permitted `Place` and `Split` steps for every pending slice.
-  Settle how to count equivalent storage accesses and fresh spill slot
-  names when proving enumeration completeness.
-  Explore small problems exhaustively and report search limits for larger
-  problems.
-- [ ] Score completed paths by estimated frequency-weighted transfer cost.
+
+Hold packing and the eviction weight function fixed throughout the search.
+
+- [x] **7d.1** [Enumerate legal cuts](../proofs/jit/CloverJIT/Allocation/LegalCuts.lean)
+  for a selected slice. Prove membership equivalent to `LegalCut` and rule
+  out duplicates. Keep `findCut` for the reference strategy.
+- [ ] **7d.2** Enumerate permitted placements for a selected slice. Settle
+  how to count equivalent storage accesses and fresh spill slot names when
+  proving enumeration completeness.
+- [ ] **7d.3** Explore permitted steps for every pending slice. Search small
+  problems exhaustively and report search limits for larger problems.
+- [ ] **7d.4** Score completed paths by estimated frequency-weighted transfer cost.
   Show the best path found as a sequence of [slice IDs and actions](../proofs/jit/CloverJIT/Allocation/Strategy.lean)
   so we can inspect which choices avoided expensive transfers.
 - [ ] Use those choices to tune the C++ heuristics. Rerun C++ with its

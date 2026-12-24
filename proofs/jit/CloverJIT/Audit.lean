@@ -40,6 +40,7 @@ import CloverJIT.Allocation.Termination
 import CloverJIT.Allocation.ReferenceStrategyProofs
 import CloverJIT.Allocation.StrategyProofs
 import CloverJIT.Allocation.PlaceProofs
+import CloverJIT.Allocation.LegalCuts
 import CloverJIT.Allocation.SplittabilityProofs
 import CloverJIT.Allocation.SplitProofs
 import CloverJIT.Allocation.ValidityProofs
@@ -587,6 +588,14 @@ import CloverJIT.AssemblyProofs
 #print axioms CloverJIT.Allocation.Assignment.split_preserves_valid
 
 /- Structural splittability and minimum coverage -/
+
+/-- info: 'CloverJIT.Allocation.Slice.mem_legalCuts' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Slice.mem_legalCuts
+
+/-- info: 'CloverJIT.Allocation.Slice.legalCuts_nodup' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Slice.legalCuts_nodup
 
 /-- info: 'CloverJIT.Allocation.Slice.findCut_location' depends on axioms: [propext] -/
 #guard_msgs in

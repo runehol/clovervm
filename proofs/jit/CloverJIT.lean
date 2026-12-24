@@ -57,6 +57,7 @@ import CloverJIT.Allocation.Split
 import CloverJIT.Allocation.SplitProofs
 import CloverJIT.Allocation.SplitExamples
 import CloverJIT.Allocation.Splittability
+import CloverJIT.Allocation.LegalCuts
 import CloverJIT.Allocation.SplittabilityProofs
 import CloverJIT.Allocation.SplittabilityExamples
 import CloverJIT.Allocation.Place

@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.LegalCuts
 import CloverJIT.Allocation.SplittabilityProofs
 import CloverJIT.Allocation.ProblemExamples
 
@@ -59,5 +60,21 @@ private def afterCut := do
 private def placed : Slice target .gpr64 := ⟨1, 2, some 2, some (.physical (.reg ⟨0⟩))⟩
 #guard placed.splittable lateBundle.occurrences (some 4)
 example : ¬ placed.LegalCut lateBundle.occurrences (some 4) ⟨2, some 2⟩ := by decide
+
+-- Enumerate by occurrence index, then transfer position. Different cuts
+-- can share either coordinate, but never both.
+#guard (part 0 3).legalCuts [param, input, repeated] none ==
+  [⟨1, some 2⟩, ⟨2, some 2⟩]
+#guard (part 0 2).legalCuts gap none == [⟨1, some 2⟩, ⟨1, some 4⟩, ⟨1, some 6⟩]
+#guard (part 0 2).legalCuts [param, result] none == [⟨1, none⟩]
+
+-- Outer cuts exclude their adjacent endpoint. An empty slice has both
+-- bounds at one index, while a single use can be trimmed on either side.
+#guard (part 1 1 (some 2)).legalCuts gap (some 6) == [⟨1, some 4⟩]
+#guard (part 1 1 (some 2)).legalCuts gap (some 4) == []
+#guard (part 1 2 (some 2)).legalCuts [param, { input with position := 4 }, argument 0]
+  (some 6) == [⟨1, some 4⟩, ⟨2, some 4⟩]
+#guard readSlice.legalCuts lateBundle.occurrences (some 4) == [⟨2, some 2⟩]
+#guard placed.legalCuts lateBundle.occurrences (some 4) == []
 
 end CloverJIT.Allocation.Examples
