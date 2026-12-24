@@ -450,7 +450,12 @@ Hold packing and the eviction weight function fixed throughout the search.
   Prove soundness, completeness under this naming rule and uniqueness by
   storage. The rule applies only to exhaustive search. Explicit actions may
   still name any fresh slot of the right size.
-- [ ] **7d.3** Explore permitted steps for every pending slice. Search small
+- [x] **7d.3a** [Key assignments](../proofs/jit/CloverJIT/AllocationDifferential/AssignmentKey.lean)
+  by the ordered slice lists of a fixed packing. Keep both indices, the
+  incoming point and exact location, including spill IDs and fixed cell
+  indices. Prove key equality equivalent to assignment equality and check
+  insertion into the visited set.
+- [ ] **7d.3b** Explore permitted steps for every pending slice. Search small
   problems exhaustively and report search limits for larger problems.
 - [ ] **7d.4** Score completed paths by estimated frequency-weighted transfer cost.
   Show the best path found as a sequence of [slice IDs and actions](../proofs/jit/CloverJIT/Allocation/Strategy.lean)

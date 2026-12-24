@@ -1,3 +1,4 @@
+import CloverJIT.AllocationDifferential.AssignmentKey
 import CloverJIT.AllocationDifferential.BundleOrder
 import CloverJIT.AllocationDifferential.FrameLayout
 import CloverJIT.AllocationDifferential.Requirements
@@ -1371,3 +1372,11 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.AllocationDifferential.canonical_correct' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.AllocationDifferential.canonical_correct
+
+/-- info: 'CloverJIT.AllocationDifferential.assignmentKey_eq_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.AllocationDifferential.assignmentKey_eq_iff
+
+/-- info: 'CloverJIT.AllocationDifferential.visited_insert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.AllocationDifferential.visited_insert
