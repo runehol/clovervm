@@ -26,14 +26,16 @@ namespace cl::jit::allocation::differential
         ASSERT_TRUE(feasible(p.target, p.scan));
         ASSERT_EQ(4u, p.scan.live_ranges.size());
         ASSERT_EQ(3u, p.scan.connections.size());
-        EXPECT_EQ(source(p.scan.connections.front()),
+        EXPECT_EQ(p.scan.occurrence(p.scan.connections.front().source).anchor,
                   OccurrenceAnchor::edge_argument(BlockEdgeId(7), 0));
-        EXPECT_EQ(destination(p.scan.connections.front()),
-                  OccurrenceAnchor::result(InstructionId(12)));
-        EXPECT_EQ(source(p.scan.connections.back()),
+        EXPECT_EQ(
+            p.scan.occurrence(p.scan.connections.front().destination).anchor,
+            OccurrenceAnchor::result(InstructionId(12)));
+        EXPECT_EQ(p.scan.occurrence(p.scan.connections.back().source).anchor,
                   OccurrenceAnchor::operand(InstructionId(13), 0));
-        EXPECT_EQ(destination(p.scan.connections.back()),
-                  OccurrenceAnchor::result(InstructionId(13)));
+        EXPECT_EQ(
+            p.scan.occurrence(p.scan.connections.back().destination).anchor,
+            OccurrenceAnchor::result(InstructionId(13)));
         EXPECT_TRUE(
             p.scan.live_ranges[1].occurrences.front().benefits_from_register);
         const auto &req =
@@ -42,8 +44,8 @@ namespace cl::jit::allocation::differential
                   std::get<FixedLocation>(req).location.stack().byte_offset());
         const Problem reversed =
             parse_problem(fixture("allocation-reversed").dump());
-        EXPECT_EQ(source(p.scan.connections[1]),
-                  source(reversed.scan.connections.front()));
+        EXPECT_EQ(p.scan.connections[1].source,
+                  reversed.scan.connections.front().source);
         const Problem blocked =
             parse_problem(fixture("allocation-blocked").dump());
         EXPECT_FALSE(feasible(blocked.target, blocked.scan));
@@ -67,8 +69,9 @@ namespace cl::jit::allocation::differential
         source_anchor = edge;
         const Problem p = parse_problem(j.dump());
         EXPECT_EQ(
-            source(p.scan.connections.front()),
+            p.scan.occurrence(p.scan.connections.front().source).anchor,
             OccurrenceAnchor::edge_argument(BlockEdgeId(max_id), max_index));
+        EXPECT_EQ(1u, p.scan.connections.front().source.index);
         result[1] = max_id + 1;
         EXPECT_THROW(parse_problem(j.dump()), FormatError);
         result[1] = max_id;
@@ -139,6 +142,9 @@ namespace cl::jit::allocation::differential
         EXPECT_THROW(parse_problem("{"), FormatError);
         Json j = fixture();
         auto &reuse = j["connections"][2];
+        reuse[0] = "block_edge";
+        EXPECT_THROW(parse_problem(j.dump()), FormatError);
+        reuse[0] = "same_as_input";
         reuse[2][1] = 12;
         EXPECT_THROW(parse_problem(j.dump()), FormatError);
         reuse[2][1] = 13;

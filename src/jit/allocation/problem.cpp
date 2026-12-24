@@ -64,16 +64,7 @@ namespace cl::jit::allocation
             return true;
         }
 
-        struct Endpoint
-        {
-            Position position;
-            AllocationType type;
-        };
-
-        using Endpoints = absl::flat_hash_map<OccurrenceAnchor, Endpoint>;
-
-        bool valid_connections(const Endpoints &endpoints,
-                               const std::vector<Connection> &connections)
+        bool valid_connections(const LiveRangeScan &scan)
         {
             absl::flat_hash_map<BlockEdgeId, std::pair<Position, Position>>
                 arms;
@@ -81,28 +72,34 @@ namespace cl::jit::allocation
             absl::flat_hash_set<std::pair<BlockEdgeId, InstructionId>>
                 parameters;
             absl::flat_hash_set<InstructionId> reused;
-            for(const Connection &connection: connections)
+            for(const auto &[source, destination]: scan.connections)
             {
-                const auto from = endpoints.find(source(connection));
-                const auto to = endpoints.find(destination(connection));
-                if(from == endpoints.end() || to == endpoints.end() ||
-                   from->second.type != to->second.type)
+                if(!scan.contains(source) || !scan.contains(destination) ||
+                   scan.range(source.range).type !=
+                       scan.range(destination.range).type)
                     return false;
-                const Position p = from->second.position;
-                const Position q = to->second.position;
-                if(p != early(p) || q != late(q))
+                const Occurrence &from = scan.occurrence(source);
+                const Occurrence &to = scan.occurrence(destination);
+                using enum OccurrenceAnchor::Kind;
+                if(to.anchor.kind() != Result ||
+                   from.position != early(from.position) ||
+                   to.position != late(to.position))
                     return false;
-                if(const auto *e = std::get_if<BlockEdge>(&connection))
+                const InstructionId result = to.anchor.instruction_id();
+                if(from.anchor.kind() == EdgeArgument)
                 {
-                    const std::pair positions{p, q};
-                    if(arms.try_emplace(e->edge, positions).first->second !=
+                    const BlockEdgeId edge = from.anchor.edge_id();
+                    const std::pair positions{from.position, to.position};
+                    if(arms.try_emplace(edge, positions).first->second !=
                            positions ||
-                       !arguments.insert(from->first).second ||
-                       !parameters.emplace(e->edge, e->parameter).second)
+                       !arguments.insert(from.anchor).second ||
+                       !parameters.emplace(edge, result).second)
                         return false;
                 }
-                else if(q != late(p) ||
-                        !reused.insert(to->first.instruction_id()).second)
+                else if(from.anchor.kind() != Operand ||
+                        from.anchor.instruction_id() != result ||
+                        to.position != late(from.position) ||
+                        !reused.insert(result).second)
                     return false;
             }
             return true;
@@ -154,7 +151,7 @@ namespace cl::jit::allocation
 
     bool well_formed(const AllocationTarget &target, const LiveRangeScan &scan)
     {
-        Endpoints endpoints;
+        absl::flat_hash_set<OccurrenceAnchor> anchors;
         std::vector<StackExtent> cells;
         for(const LiveRange &range: scan.live_ranges)
         {
@@ -162,9 +159,7 @@ namespace cl::jit::allocation
                 return false;
             for(const Occurrence &o: range.occurrences)
             {
-                if(!endpoints
-                        .emplace(o.anchor, Endpoint{o.position, range.type})
-                        .second)
+                if(!anchors.insert(o.anchor).second)
                     return false;
                 const auto *fixed = std::get_if<FixedLocation>(&o.requirement);
                 if(fixed && fixed->location.is_stack())
@@ -178,7 +173,7 @@ namespace cl::jit::allocation
         for(size_t i = 1; i < cells.size(); ++i)
             if(cells[i - 1] != cells[i] && interferes(cells[i - 1], cells[i]))
                 return false;
-        return valid_connections(endpoints, scan.connections);
+        return valid_connections(scan);
     }
 
     bool feasible(const AllocationTarget &target, const LiveRangeScan &scan)

@@ -4,6 +4,7 @@
 #include "jit/allocation_target.h"
 #include "jit/block_edge_id.h"
 #include "jit/instruction_id.h"
+#include "util/dense_id.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -138,40 +139,44 @@ namespace cl::jit::allocation
         }
     };
 
-    struct BlockEdge
-    {
-        BlockEdgeId edge;
-        size_t argument_index;
-        InstructionId parameter;
-    };
-    struct SameAsInput
-    {
-        InstructionId instruction;
-        size_t operand_index;
-    };
-    using Connection = std::variant<BlockEdge, SameAsInput>;
+    using LiveRangeId = DenseId<LiveRange>;
 
-    inline OccurrenceAnchor source(const Connection &connection)
+    struct LiveRangeOccurrence
     {
-        if(const auto *e = std::get_if<BlockEdge>(&connection))
-            return OccurrenceAnchor::edge_argument(e->edge, e->argument_index);
-        const auto &reuse = std::get<SameAsInput>(connection);
-        return OccurrenceAnchor::operand(reuse.instruction,
-                                         reuse.operand_index);
-    }
+        LiveRangeId range;
+        size_t index;
 
-    inline OccurrenceAnchor destination(const Connection &connection)
+        friend bool operator==(LiveRangeOccurrence,
+                               LiveRangeOccurrence) = default;
+    };
+
+    // The source anchor distinguishes edge arguments from reused operands.
+    struct Connection
     {
-        if(const auto *e = std::get_if<BlockEdge>(&connection))
-            return OccurrenceAnchor::result(e->parameter);
-        return OccurrenceAnchor::result(
-            std::get<SameAsInput>(connection).instruction);
-    }
+        LiveRangeOccurrence source;
+        LiveRangeOccurrence destination;
+    };
 
     struct LiveRangeScan
     {
         std::vector<LiveRange> live_ranges;
         std::vector<Connection> connections;
+
+        const LiveRange &range(LiveRangeId id) const
+        {
+            return live_ranges[id.value()];
+        }
+
+        bool contains(LiveRangeOccurrence ref) const
+        {
+            return ref.range.value() < live_ranges.size() &&
+                   ref.index < range(ref.range).occurrences.size();
+        }
+
+        const Occurrence &occurrence(LiveRangeOccurrence ref) const
+        {
+            return range(ref.range).occurrences[ref.index];
+        }
     };
 
     bool well_formed(const AllocationTarget &target, const LiveRangeScan &scan);

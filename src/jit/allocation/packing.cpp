@@ -15,13 +15,14 @@ namespace cl::jit::allocation
             fatal("JIT live range ID overflow");
 
         PackingState state;
-        state.intervals.reserve(count);
+        state.ranges.reserve(count);
         state.bundles.reserve(count);
         for(size_t i = 0; i < count; ++i)
         {
-            state.intervals.push_back(scan.live_ranges[i].interval());
-            PackingBundle &bundle = state.bundles.emplace_back();
-            bundle.ranges.emplace_back(static_cast<uint32_t>(i));
+            const LiveRangeId id(static_cast<uint32_t>(i));
+            state.ranges.push_back(
+                {scan.range(id).interval(), BundleId(id.value())});
+            state.bundles.emplace_back().ranges.push_back(id);
         }
         return state;
     }

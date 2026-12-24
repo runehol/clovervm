@@ -7,7 +7,7 @@ namespace cl::jit::allocation
     TEST(JitAllocationPacking, EmptyScan)
     {
         const PackingState state = promote({});
-        EXPECT_TRUE(state.intervals.empty());
+        EXPECT_TRUE(state.ranges.empty());
         EXPECT_TRUE(state.bundles.empty());
     }
 
@@ -29,18 +29,22 @@ namespace cl::jit::allocation
              {GPR64, {{9, Def, Anchor::result(c), AnyRegister{}, true}}},
              {SIMD64,
               {{12, Def, Anchor::temporary(d, 0), AnyRegister{}, false}}}},
-            {SameAsInput{c, 0}}};
+            {{{LiveRangeId(0), 1}, {LiveRangeId(2), 0}}}};
 
         const PackingState state = promote(scan);
-        ASSERT_EQ(scan.live_ranges.size(), state.bundles.size());
-        for(size_t i = 0; i < state.bundles.size(); ++i)
-        {
-            const PackingBundle &bundle = state.bundles[i];
-            ASSERT_EQ(1u, bundle.ranges.size());
-            EXPECT_EQ(i, bundle.ranges.front().value());
-        }
         const std::vector<Interval> expected{
             {3, 9}, {0, 10}, {9, 10}, {12, 14}};
-        EXPECT_EQ(expected, state.intervals);
+        ASSERT_EQ(expected.size(), state.ranges.size());
+        ASSERT_EQ(expected.size(), state.bundles.size());
+        for(uint32_t i = 0; i < expected.size(); ++i)
+        {
+            const LiveRangeId id(i);
+            const PackingRange &range = state.range(id);
+            EXPECT_EQ(expected[i], range.interval);
+            ASSERT_EQ(BundleId(i), range.owner);
+            const PackingBundle &bundle = state.bundle(range.owner);
+            ASSERT_EQ(1u, bundle.ranges.size());
+            EXPECT_EQ(id, bundle.ranges.front());
+        }
     }
 }  // namespace cl::jit::allocation

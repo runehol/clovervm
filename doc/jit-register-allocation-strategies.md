@@ -289,9 +289,11 @@ inductive Connection where
 Each connection determines both anchors. The destination is always a
 result. The source is an edge argument or an operand of the instruction
 that defines the result. Lean and the JSON fixtures identify occurrences
-by anchor. The C++ scanner can refer directly to the same occurrences by
-live range ID and index within that range. The index matters because the
-reused operand can precede later uses of the same value.
+by anchor. The [C++ scan](../src/jit/allocation/problem.h) stores each
+endpoint as a live range ID and an index within that range. The index
+matters because the reused operand can precede later uses of the same
+value. The source anchor determines the connection kind. The fixture
+decoder checks the supplied kind and resolves the anchors once.
 
 - **`BlockEdge`** pairs an argument use at block exit with its successor
   parameter definition. The scanner supplies one pair per parameter index on
@@ -683,14 +685,17 @@ Start each [live range](#live-ranges-from-scanning) in a singleton list.
 The range already contains one definition and all its uses, including
 uses through forwarding aliases. Promotion is unconditional.
 
-In C++, number ranges in scan order. Compute each half-open interval once
-and store it in a separate table indexed by `LiveRangeId`. Each temporary
-bundle holds its range IDs in an `absl::InlinedVector<LiveRangeId, 1>`,
-so the initial singleton needs no separate heap allocation.
+In C++, number ranges in scan order. The [packing state](../src/jit/allocation/packing.h)
+uses two typed lookups.
 
-A vector maps each range ID to its current bundle ID. To find the bundles
-for a request, look up the current owner of each endpoint's range.
-The interval table and connections stay fixed throughout packing.
+- `range(LiveRangeId)` gives the cached half-open interval and current
+  bundle ID. Only the owner changes during packing.
+- `bundle(BundleId)` gives the sorted range IDs. Each bundle stores them in
+  an `absl::InlinedVector<LiveRangeId, 1>`, so the initial singleton needs
+  no separate heap allocation.
+
+To find the bundles for a request, look up the current owner of each
+endpoint's range. The connections stay fixed throughout packing.
 
 ### Merging bundles
 

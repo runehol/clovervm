@@ -1,5 +1,6 @@
 #include "format.h"
 
+#include <absl/container/flat_hash_map.h>
 #include <nlohmann/json.hpp>
 
 #include <charconv>
@@ -132,22 +133,41 @@ namespace cl::jit::allocation::differential
             throw FormatError("invalid occurrence anchor");
         }
 
-        Connection connection(const Json &j)
+        void decode_connections(const Json &j, LiveRangeScan &scan)
         {
-            if(array(j).size() != 3)
-                throw FormatError("expected connection with two anchors");
-            const OccurrenceAnchor src = anchor(j[1]);
-            const OccurrenceAnchor dst = anchor(j[2]);
-            using enum OccurrenceAnchor::Kind;
-            if(dst.kind() != Result)
-                throw FormatError("expected result destination");
-            if(j[0] == "block_edge" && src.kind() == EdgeArgument)
-                return BlockEdge{src.edge_id(), src.index(),
-                                 dst.instruction_id()};
-            if(j[0] == "same_as_input" && src.kind() == Operand &&
-               src.instruction_id() == dst.instruction_id())
-                return SameAsInput{src.instruction_id(), src.index()};
-            throw FormatError("invalid connection");
+            const Json &connections = array(j);
+            if(connections.empty())
+                return;
+
+            absl::flat_hash_map<OccurrenceAnchor, LiveRangeOccurrence> refs;
+            for(size_t i = 0; i < scan.live_ranges.size(); ++i)
+            {
+                if(!std::in_range<uint32_t>(i))
+                    throw FormatError("live range ID outside uint32");
+                const LiveRangeId id(static_cast<uint32_t>(i));
+                const auto &occurrences = scan.range(id).occurrences;
+                for(size_t k = 0; k < occurrences.size(); ++k)
+                    refs.emplace(occurrences[k].anchor,
+                                 LiveRangeOccurrence{id, k});
+            }
+
+            scan.connections.reserve(connections.size());
+            for(const Json &c: connections)
+            {
+                if(array(c).size() != 3)
+                    throw FormatError("expected connection with two anchors");
+                const OccurrenceAnchor src = anchor(c[1]);
+                const OccurrenceAnchor dst = anchor(c[2]);
+                using enum OccurrenceAnchor::Kind;
+                if(!((c[0] == "block_edge" && src.kind() == EdgeArgument) ||
+                     (c[0] == "same_as_input" && src.kind() == Operand)))
+                    throw FormatError("connection kind disagrees with source");
+                const auto from = refs.find(src);
+                const auto to = refs.find(dst);
+                if(from == refs.end() || to == refs.end())
+                    throw FormatError("unknown connection endpoint");
+                scan.connections.push_back({from->second, to->second});
+            }
         }
 
         struct TypeName
@@ -250,8 +270,7 @@ namespace cl::jit::allocation::differential
             for(const Json &range: array(input.at("live_ranges")))
                 problem.scan.live_ranges.push_back(
                     live_range(range, problem.fixed_cells));
-            for(const Json &c: array(input.at("connections")))
-                problem.scan.connections.push_back(connection(c));
+            decode_connections(input.at("connections"), problem.scan);
             if(!well_formed(problem.target, problem.scan))
                 throw FormatError("ill-formed allocation problem");
             return problem;

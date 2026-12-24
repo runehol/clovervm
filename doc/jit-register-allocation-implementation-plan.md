@@ -516,10 +516,11 @@ Hold packing and the eviction weight function fixed throughout the search.
   bundle with one ID in an `absl::InlinedVector<LiveRangeId, 1>`. Test an
   empty scan, definitions without uses, repeated uses and Early and Late
   endpoints.
-- [ ] **8b.2** Track the current bundle ID for each range. Represent C++
-  scan endpoints by range ID and occurrence index. Resolve fixture anchors
-  when decoding, preserving the Lean and JSON formats. Check bounds, anchor
-  roles and timing, including a reused operand followed by another use.
+- [x] **8b.2** Store the owner alongside the cached interval in `PackingRange`.
+  Use typed range and bundle accessors. Resolve fixture anchors to range
+  IDs and occurrence indices, deriving connection kind from the source
+  anchor. Check bounds, roles and timing, including a reused operand
+  followed by another use. Keep Lean and the JSON format unchanged.
 - [ ] **8b.3** [Merge sorted vectors](jit-register-allocation-strategies.md#merging-bundles)
   of range IDs. Append physically separated vectors in order. Otherwise
   check for overlap while merging into reusable scratch storage. Test

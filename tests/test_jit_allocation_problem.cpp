@@ -13,6 +13,7 @@ namespace cl::jit::allocation
         using enum OccurrenceKind;
         using Anchor = OccurrenceAnchor;
         constexpr InstructionId a(1), b(2), c(3);
+        constexpr LiveRangeId first(0), second(1), third(2);
         constexpr BlockEdgeId left(1), right(2);
         constexpr RegisterClass gpr = RegisterClass::GPR;
         constexpr RegisterClass simd = RegisterClass::SIMD;
@@ -50,23 +51,24 @@ namespace cl::jit::allocation
                               argument(right, 0)}},
                             {GPR64, {def(b, 9)}},
                             {GPR64, {def(c, 9)}}},
-                           {BlockEdge{left, 0, b}, BlockEdge{left, 1, c},
-                            BlockEdge{right, 0, b}}};
-        EXPECT_TRUE(well_formed(target, scan));
-        EXPECT_EQ(source(scan.connections[0]), Anchor::edge_argument(left, 0));
-        EXPECT_EQ(destination(scan.connections[0]), Anchor::result(b));
-        EXPECT_NE(source(scan.connections[0]), source(scan.connections[2]));
-        EXPECT_EQ(destination(scan.connections[0]),
-                  destination(scan.connections[2]));
-        EXPECT_EQ(scan.live_ranges[0].interval(), (Interval{1, 7}));
-        for(BlockEdge bad:
-            {BlockEdge{left, 1, b}, BlockEdge{left, 0, c},
-             BlockEdge{right, 1, c}, BlockEdge{left, 1, InstructionId(9)}})
-        {
-            scan.connections[1] = bad;
-            EXPECT_FALSE(well_formed(target, scan));
-        }
-        scan.connections[1] = BlockEdge{left, 1, c};
+                           {{{first, 1}, {second, 0}},
+                            {{first, 2}, {third, 0}},
+                            {{first, 3}, {second, 0}}}};
+        ASSERT_TRUE(well_formed(target, scan));
+        EXPECT_EQ(scan.occurrence(scan.connections[0].source).anchor,
+                  Anchor::edge_argument(left, 0));
+        EXPECT_EQ(scan.occurrence(scan.connections[0].destination).anchor,
+                  Anchor::result(b));
+        EXPECT_NE(scan.connections[0].source, scan.connections[2].source);
+        EXPECT_EQ(scan.connections[0].destination,
+                  scan.connections[2].destination);
+        EXPECT_EQ(scan.range(first).interval(), (Interval{1, 7}));
+        scan.connections[1].destination = {second, 0};
+        EXPECT_FALSE(well_formed(target, scan));
+        scan.connections[1].destination = {third, 0};
+        scan.connections[1].source = {first, 1};
+        EXPECT_FALSE(well_formed(target, scan));
+        scan.connections[1].source = {first, 2};
         scan.live_ranges[2].occurrences.front().position = 11;
         EXPECT_FALSE(well_formed(target, scan));
         scan.live_ranges[2].occurrences.front().position = 9;
@@ -82,18 +84,54 @@ namespace cl::jit::allocation
                {4, Use, Anchor::operand(b, 0), AnyRegister{}, true},
                {4, Use, Anchor::operand(b, 1), AnyRegister{}, true}}},
              {TaggedGPR64, {def(b, 5, AnyRegister{})}}},
-            {SameAsInput{b, 1}}};
+            {{{first, 2}, {second, 0}}}};
         EXPECT_TRUE(well_formed(target, scan));
         EXPECT_TRUE(feasible(target, scan));
-        EXPECT_EQ(source(scan.connections.front()), Anchor::operand(b, 1));
-        EXPECT_EQ(destination(scan.connections.front()), Anchor::result(b));
-        scan.connections.push_back(SameAsInput{b, 0});
+        EXPECT_EQ(scan.occurrence(scan.connections.front().source).anchor,
+                  Anchor::operand(b, 1));
+        EXPECT_EQ(scan.occurrence(scan.connections.front().destination).anchor,
+                  Anchor::result(b));
+        scan.connections.push_back({{first, 1}, {second, 0}});
         EXPECT_FALSE(well_formed(target, scan));
         scan.connections.pop_back();
         scan.live_ranges[1].type = GPR64;
         EXPECT_FALSE(well_formed(target, scan));
         scan.live_ranges[1].type = TaggedGPR64;
         scan.live_ranges[1].occurrences[0].position = 7;
+        EXPECT_FALSE(well_formed(target, scan));
+    }
+
+    TEST(JitAllocationProblem, IntermediateUseAndEndpointBounds)
+    {
+        LiveRangeScan scan{
+            {{GPR64,
+              {def(a, 1),
+               {4, Use, Anchor::operand(b, 0), AnyRegister{}, true},
+               {6, Use, Anchor::operand(c, 0), AnyRegister{}, true}}},
+             {GPR64, {def(b, 5)}}},
+            {{{first, 1}, {second, 0}}}};
+        ASSERT_TRUE(well_formed(target, scan));
+        Connection &connection = scan.connections.front();
+        EXPECT_EQ(scan.occurrence(connection.source).anchor,
+                  Anchor::operand(b, 0));
+
+        connection.source = {third, 0};
+        EXPECT_FALSE(well_formed(target, scan));
+        connection.source = {first, 3};
+        EXPECT_FALSE(well_formed(target, scan));
+        connection.source = {first, 1};
+        connection.destination = {third, 0};
+        EXPECT_FALSE(well_formed(target, scan));
+        connection.destination = {second, 1};
+        EXPECT_FALSE(well_formed(target, scan));
+
+        connection.destination = {first, 2};
+        EXPECT_FALSE(well_formed(target, scan));
+        connection.destination = {second, 0};
+        scan.live_ranges[0].occurrences[1].anchor = Anchor::operand(c, 1);
+        EXPECT_FALSE(well_formed(target, scan));
+        scan.live_ranges[0].occurrences = {def(a, 4)};
+        connection.source = {first, 0};
         EXPECT_FALSE(well_formed(target, scan));
     }
 

@@ -9,7 +9,14 @@
 
 namespace cl::jit::allocation
 {
-    using LiveRangeId = DenseId<LiveRange>;
+    struct PackingBundle;
+    using BundleId = DenseId<PackingBundle>;
+
+    struct PackingRange
+    {
+        Interval interval;
+        BundleId owner;
+    };
 
     struct PackingBundle
     {
@@ -18,9 +25,20 @@ namespace cl::jit::allocation
 
     struct PackingState
     {
-        // Indexed by LiveRangeId in scan order, independent of bundle order.
-        std::vector<Interval> intervals;
+        std::vector<PackingRange> ranges;
         std::vector<PackingBundle> bundles;
+
+        PackingRange &range(LiveRangeId id) { return ranges[id.value()]; }
+        const PackingRange &range(LiveRangeId id) const
+        {
+            return ranges[id.value()];
+        }
+
+        PackingBundle &bundle(BundleId id) { return bundles[id.value()]; }
+        const PackingBundle &bundle(BundleId id) const
+        {
+            return bundles[id.value()];
+        }
     };
 
     // Requires a well-formed scan. The scan retains all occurrences.
