@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.EntryAgreement
 import CloverJIT.Allocation.Materialization
 import CloverJIT.Allocation.UseAgreement
 import CloverJIT.Allocation.DefinitionAgreement
@@ -116,6 +117,49 @@ theorem materialized_use_observes_definition (start : Position) (b : BlockShape)
   · rw [pos]
     have parity : p % 2 = 0 := by simp [p, Nat.add_mod, even]
     exact late_agreement target laws packed valid parity earlyAgree defs
+
+variable {predecessor successor : T.AllocationType → OccurrenceAnchor → V}
+
+/-- The parallel exit phase prepares the argument uses. The selected edge
+    supplies the successor parameters from that intermediate state. -/
+theorem exit_edge_preserves_agreement {e : BlockEdgeId} {exit entry : Position}
+    (complete : scan.EntryComplete e exit entry)
+    (passing : scan.EdgeValuesAgree e predecessor successor)
+    (agree : s.Agrees frame predecessor before (Run.availableBefore exit)) :
+    let pub := s.publish frame wf packed valid.1 done
+    let h := publish_unique target laws wf packed valid.1 valid.2.2 done
+    s.Agrees frame successor
+      (execute before (ofSchedule (pub.splitSequence h exit ++ pub.edgeSequence h e)))
+      (Run.availableBefore (entry + 1)) := by
+  intro pub h
+  have afterExit := split_preserves_agreement target laws wf packed valid.1 valid.2.2 done agree
+  rw [ofSchedule, List.map_append, execute, List.foldl_append]
+  exact successor_entry_agreement target laws wf packed valid done complete passing afterExit
+
+/-- Refinement applies to the entire arm. Sequential copies need only
+    establish agreement at entry, even when the two phases cancel. -/
+theorem materialized_successor_entry_agreement (start : Position) (b : BlockShape)
+    (aligned : b.MatchesExit scan start) (arm : Arm) {edge : Edge BlockEdgeId}
+    (selected : b.terminator.atArm arm = some edge) {entry : Position}
+    (complete : scan.EntryComplete edge.moves (b.exitPosition start) entry)
+    (passing : scan.EdgeValuesAgree edge.moves predecessor successor)
+    (agree : s.Agrees frame predecessor before (Run.availableBefore (b.exitPosition start))) :
+    let pub := s.publish frame wf packed valid.1 done
+    let h := publish_unique target laws wf packed valid.1 valid.2.2 done
+    let placed := pub.placeBlock h start b
+    ∃ copies, (materialize placed).atPosition (.edge arm) = some copies ∧
+      s.Agrees frame successor (execute before (ofCopies scratch copies))
+        (Run.availableBefore (entry + 1)) := by
+  intro pub h placed
+  have hit : (schedule placed).atPosition (.edge arm) =
+      some (pub.splitSequence h (b.exitPosition start) ++ pub.edgeSequence h edge.moves) := by
+    rw [Publication.placeBlock_at]
+    simp only [selected, Option.map_some]
+  have sound := CloverJIT.materialize_sound target.scratchSafe target.refl placed
+    (placeBlock_validSchedule target laws wf packed valid done start b aligned)
+  obtain ⟨copies, found, refines⟩ := copies_at sound hit
+  exact ⟨copies, found, Agrees.of_refines refines
+    (exit_edge_preserves_agreement target laws wf packed valid done complete passing agree)⟩
 
 end Assignment
 end CloverJIT.Allocation

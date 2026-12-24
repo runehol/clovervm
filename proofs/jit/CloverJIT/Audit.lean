@@ -1248,3 +1248,11 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.materialized_use_observes_definition' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.materialized_use_observes_definition
+
+/-- info: 'CloverJIT.Allocation.Assignment.exit_edge_preserves_agreement' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.exit_edge_preserves_agreement
+
+/-- info: 'CloverJIT.Allocation.Assignment.materialized_successor_entry_agreement' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.materialized_successor_entry_agreement

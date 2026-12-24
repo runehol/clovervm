@@ -494,6 +494,49 @@ example : ValidSchedule machine.interferes (exitPub.placeBlock exitUnique 0 loop
   Assignment.placeBlock_validSchedule machineLaws exitLayout (by decide) swapPacked
     exitValid exitDone 0 loopShape loopExit
 
+-- Both arms reach the same block. The true arm exchanges the parameters.
+-- On the false arm the two swaps cancel and the incoming state suffices.
+private def loweredLoop := materialize (exitPub.placeBlock exitUnique 0 loopShape)
+
+example (i j : Nat) {before : AnyStorage target → Nat}
+    (agree : exitSwap.Agrees layout (loopValues i j) before (Run.availableBefore 6)) :
+    (∃ cs, loweredLoop.atPosition (.edge .trueEdge) = some cs ∧ cs ≠ [] ∧
+      exitSwap.Agrees layout (loopValues j i) (execute before (ofCopies scratch cs))
+        (Run.availableBefore 2)) ∧
+    loweredLoop.atPosition (.edge .falseEdge) = some [] ∧
+    exitSwap.Agrees layout (loopValues i j) before (Run.availableBefore 2) := by
+  obtain ⟨cs, found, swapped⟩ := Assignment.materialized_successor_entry_agreement
+    machineLaws exitLayout (by decide) swapPacked exitValid exitDone 0 loopShape loopExit
+    .trueEdge (edge := ⟨⟨0⟩, ⟨0⟩⟩) rfl swapEntry (swapValues i j) agree
+  obtain ⟨other, hit, kept⟩ := Assignment.materialized_successor_entry_agreement
+    machineLaws exitLayout (by decide) swapPacked exitValid exitDone 0 loopShape loopExit
+    .falseEdge (edge := ⟨⟨0⟩, ⟨1⟩⟩) rfl keepEntry (keepValues i j) agree
+  change some (lowerSequence (arm ⟨1⟩)) = some other at hit
+  have empty : other = [] := by
+    rw [← Option.some.inj hit, lowerSequence, resolve]
+    change resolvePending (T := target) [] = []
+    rw [resolvePending]
+    rfl
+  subst other
+  have nonempty : cs ≠ [] := by
+    intro eq
+    change some (lowerSequence (arm ⟨0⟩)) = some cs at found
+    have impossible := (Option.some.inj found).trans eq
+    rw [lowerSequence, resolve, resolvePending] at impossible
+    split at impossible
+    · contradiction
+    · contradiction
+  exact ⟨⟨cs, found, nonempty, swapped⟩, hit, kept⟩
+
+example {σ : Typing target}
+    (agree : exitSwap.Agrees layout expectedType σ (Run.availableBefore 6)) :
+    ∃ cs, loweredLoop.atPosition (.edge .trueEdge) = some cs ∧
+      exitSwap.Agrees layout expectedType (execute σ (ofCopies scratch cs))
+        (Run.availableBefore 2) :=
+  Assignment.materialized_successor_entry_agreement machineLaws exitLayout (by decide)
+    swapPacked exitValid exitDone 0 loopShape loopExit .trueEdge (edge := ⟨⟨0⟩, ⟨0⟩⟩)
+    rfl swapEntry (swapScan.edge_types_agree ⟨0⟩) agree
+
 private theorem loopAligned : ∀ (i : Nat) (b : BlockShape), [loopShape][i]? = some b →
     b.MatchesExit swapScan (([loopShape].take i).map BlockShape.width).sum := by
   intro i b hit

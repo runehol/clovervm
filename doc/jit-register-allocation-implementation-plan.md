@@ -321,10 +321,13 @@ check the resulting occurrence order and ownership.
   copies before a body instruction or terminator. Early uses read the
   resulting state. Late uses read it after the scanned Early definitions
   apply. Split positions are even, so no transfer intervenes.
-- [ ] Establish successor entry agreement after the materialized copies
-  for the combined exit and selected edge. State the end-to-end theorem
-  relative to the scan and the additional assumptions needed to relate
-  it to MachineSSA.
+- [x] [Establish successor entry agreement after materialization](../proofs/jit/CloverJIT/Allocation/MaterializedAgreement.lean).
+  Given incoming agreement, matching exits, `EntryComplete` and
+  `EdgeValuesAgree`, compose the parallel exit and edge proofs. Apply
+  refinement once to the selected arm. The intermediate state can
+  disappear when the two phases cancel.
+- [ ] State the end-to-end theorem relative to the scan and the additional
+  assumptions needed to relate it to MachineSSA.
 - [x] [Test publication](../proofs/jit/CloverJIT/Allocation/PublicationExamples.lean)
   with repeated arguments, a forwarded guard across two splits, swapped
   loop parameters and a branch whose exit transfers cancel on only one
