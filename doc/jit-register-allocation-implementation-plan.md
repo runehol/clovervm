@@ -340,6 +340,10 @@ check the resulting occurrence order and ownership.
   arm’s parallel transfers. Read the published parameter location before
   introducing the parameter’s local anchor. Cover identity transfers and
   backedges without assuming agreement at the exit.
+- [x] [Prove published location legality](../proofs/jit/CloverJIT/Allocation/PublicationProofs.lean).
+  Look up every scanned occurrence by anchor. Its published location has
+  the range’s allocation type and satisfies the occurrence’s requirement
+  after projection, including when a spill becomes a stack access.
 - [ ] State the end-to-end theorem relative to the scan and the additional
   assumptions needed to relate it to MachineSSA.
 - [x] [Test publication](../proofs/jit/CloverJIT/Allocation/PublicationExamples.lean)

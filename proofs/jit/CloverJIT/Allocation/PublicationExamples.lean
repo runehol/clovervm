@@ -797,4 +797,27 @@ private def samePub := sameSlot.publish layout (scan := gapScan) (a := machine)
   (by decide) (pack_correct machine gapScan (by decide) []) (by decide) (by decide)
 #guard samePub.splits.isEmpty && samePub.edges.isEmpty
 
+-- A spilled definition supplies both a register use and a fixed use.
+private def requirementsScan : LiveRangeScan target :=
+  ⟨[range [param, input, fixed repeated 2]], []⟩
+private def requirementsAssignment := single [param, input, fixed repeated 2]
+  [part 0 1 none (.spill ⟨8, 0⟩), part 1 2 (some 2) (reg 0), part 2 3 (some 2) (reg 2)]
+private def requirementsPub := requirementsAssignment.publish layout (a := machine)
+  (scan := requirementsScan) (by decide) (pack_correct machine requirementsScan (by decide) [])
+  (by decide) (by decide)
+
+example : requirementsPub.LocationsLegal machine requirementsScan :=
+  Assignment.published_locations_legal (s := requirementsAssignment) (by decide)
+    (pack_correct machine requirementsScan (by decide) []) (by decide) (by decide) (by decide) layout
+
+-- A different allocatable register still violates the fixed use.
+example : ¬ requirementsPub.LocationsLegal machine
+    ⟨[range [param, input, fixed repeated 1]], []⟩ := by
+  intro legal
+  obtain ⟨loc, hit, accepted⟩ := legal _ List.mem_cons_self (fixed repeated 1)
+    (.tail _ (.tail _ List.mem_cons_self))
+  change some (⟨.gpr64, (reg 2).project layout⟩ : PhysicalLocation target) = some ⟨.gpr64, loc⟩ at hit
+  cases Option.some.inj hit
+  contradiction
+
 end CloverJIT.Allocation.Examples

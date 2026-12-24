@@ -51,6 +51,43 @@ theorem Assignment.lookup_occurrence (done : s.Complete) (part : s.Partitioned)
   simp only [assigned]
   exact List.mem_map.mpr ⟨o, ho, rfl⟩
 
+/-- A logical spill can satisfy only AnyLocation. Its projected stack
+    access has the same allocation type. Physical assignments are unchanged. -/
+private theorem accepts_project {req : LocationRequirement T ty} {loc : Location T ty}
+    (accepted : req.accepts a loc) (frame : FrameLayout T) :
+    req.accepts a (.physical (loc.project frame)) := by
+  cases loc with
+  | physical => exact accepted
+  | spill => cases req <;> simp [LocationRequirement.accepts] at *
+
+/-- Check every scanned occurrence against the published map. The lookup
+    must return the allocation type of its range as well as a legal location. -/
+def Publication.LocationsLegal (pub : Publication T) (a : AllocationTarget T)
+    (scan : LiveRangeScan T) : Prop :=
+  ∀ r ∈ scan.liveRanges, ∀ o ∈ r.occurrences, ∃ loc : ProgramLocation T r.allocationType,
+    pub.occurrences.lookup o.anchor = some ⟨r.allocationType, loc⟩ ∧
+    o.requirement.accepts a (.physical loc)
+
+theorem Assignment.published_locations_legal (wf : WellFormed a scan)
+    (packed : PackingCorrect a scan bs) (part : s.Partitioned) (legal : s.LocationsLegal a)
+    (done : s.Complete) (frame : FrameLayout T) :
+    (s.publish frame wf packed part done).LocationsLegal a scan := by
+  suffices ∀ e ∈ s.ownedEntries, ∃ loc : ProgramLocation T e.fst,
+      (s.occurrenceAssignments frame).lookup e.snd.anchor = some ⟨e.fst, loc⟩ ∧
+      e.snd.requirement.accepts a (.physical loc) by
+    intro r hr o ho
+    exact this ⟨r.allocationType, o⟩ ((part.conserved packed).mem_iff.mpr
+      (List.mem_flatMap.mpr ⟨r, hr, List.mem_map.mpr ⟨o, ho, rfl⟩⟩))
+  intro e entry
+  obtain ⟨i, _, row⟩ := List.mem_flatMap.mp entry
+  obtain ⟨x, hx, entries⟩ := List.mem_flatMap.mp row
+  obtain ⟨u, hu, rfl⟩ := List.mem_map.mp entries
+  obtain ⟨loc, assigned⟩ := Option.isSome_iff_exists.mp (complete_iff.mp done i x hx)
+  have accepted := legal i x hx loc (by simp [assigned])
+  simp only [Slice.accepts, Bool.and_eq_true, List.all_eq_true] at accepted
+  exact ⟨_, lookup_occurrence done part packed hx hu assigned frame,
+    accepts_project (accepted.2 u hu) frame⟩
+
 theorem LiveRangeScan.endpoint_entry {anchor : OccurrenceAnchor} {p : Position}
     (found : scan.endpoint anchor = some (p, ty)) :
     ∃ o : Occurrence T ty, o.anchor = anchor ∧ o.position = p ∧
