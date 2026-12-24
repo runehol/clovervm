@@ -5,7 +5,7 @@ defines the algorithm. This checklist tracks the replacement allocator separatel
 from the [existing allocator ledger](jit-register-allocation-progress.md).
 
 Build executable mechanisms in Lean first. Prove their guarantees for every
-permitted strategy, then replay the same decisions in C++. Keep the existing
+permitted strategy, then compare Lean and C++ on shared fixtures. Keep the existing
 allocator in production until the replacement passes the integration checks.
 Check off a task when its implementation and accompanying checks land.
 
@@ -386,38 +386,36 @@ check the resulting occurrence order and ownership.
   slices, actions and expected observations. Identify slices independently
   of pointers and container layout. Include malformed inputs and rejected
   actions.
-- [ ] Build a Lean runner that replays decisions and reports coverage,
+- [ ] Build a Lean runner that applies fixture actions and reports coverage,
   assignments and transfer effects. Follow the existing
   [materializer runner](../proofs/jit/README.md#materializer-differential-runner)
   pattern. Keep serialization outside the proof.
-- [ ] Add a C++ runner alongside each mechanism below. Compare identical
-  decision traces step by step, then compare published effects. Save
+- [ ] Add a C++ runner alongside each mechanism below. Compare both runners
+  after each fixture action, then compare published effects. Save
   minimized discrepancies as fixtures. Independent strategies may produce
   different legal assignments.
 
 ### Explore allocation paths to improve heuristics
 
-Use the comparison runners to investigate a JIT failure or expensive
-generated code. The question is which decisions the C++ allocator could
-have made differently on the same input.
+When C++ generates expensive code, export just the allocation problem.
+Use Lean to find out whether different legal choices could have reduced
+the cost. The trace stays in Lean for inspection.
 
-- [ ] Serialize the allocation problem from C++ using the shared fixture
-  format. Include the target, scan, ordered packing requests, frequency
-  and weight inputs, and the actual decision trace up to completion or
-  failure. Replay it in Lean to check that the two runs agree.
+- [ ] Serialize the target, scan, ordered packing requests, frequency
+  and weight inputs from C++ using the shared fixture format.
 - [ ] Hold packing and the eviction weight function fixed. In Lean,
   enumerate permitted `Place` and `Split` steps for every pending slice.
-  Prove the enumeration complete up to renaming fresh spill slots.
-  Explore small problems exhaustively. For larger cases, replay a prefix
-  and explore alternatives from a suspected decision.
+  Settle how to count equivalent storage accesses and fresh spill slot
+  names when proving enumeration completeness.
+  Explore small problems exhaustively and report search limits for larger
+  problems.
 - [ ] Score completed paths by estimated frequency-weighted transfer cost.
-  Retain the best trace found as a sequence of [slice IDs and actions](../proofs/jit/CloverJIT/Allocation/Strategy.lean).
-  Report the search limits and the first divergence from the C++ trace.
-- [ ] Replay the best trace through the C++ allocation mechanisms on the
-  original graph. Materialize the result and inspect the generated code.
-  Use the differing decisions to tune the heuristics, then rerun C++ with
-  its own strategy to verify the improvement. Evaluate changes to eviction
-  weights separately because they change which steps are permitted.
+  Show the best path found as a sequence of [slice IDs and actions](../proofs/jit/CloverJIT/Allocation/Strategy.lean)
+  so we can inspect which choices avoided expensive transfers.
+- [ ] Use those choices to tune the C++ heuristics. Rerun C++ with its
+  own strategy on the original input and inspect the generated code to
+  verify the improvement. Evaluate changes to eviction weights separately
+  because they change which steps are permitted.
 
 ## 8. C++ mechanisms and strategy
 
@@ -441,7 +439,7 @@ have made differently on the same input.
 - [ ] Implement constraint and pressure splits, loop boundary costs,
   bisection and trimming. Compare optimized searches with exhaustive
   legal cuts on small inputs. Confirm every chosen action is permitted.
-- [ ] Run shared fixtures and generated traces with fixed seeds. Include
+- [ ] Run shared fixtures and generated cases with fixed seeds. Include
   boundary cases for integer arithmetic and compare results with Lean.
 
 ## 9. Integrate and replace the existing allocator
@@ -471,10 +469,12 @@ have made differently on the same input.
 - [ ] Adapt the emitter, printer and verifier. Check the destructive-input
   move after boundary transfers and lookups for branch operands and
   temporaries. Verify schedule ownership through materialization.
+
 ### Verify and switch over
 
-- [ ] Replay replacement scanner output and allocation decisions against
-  Lean. Run the [allocator regressions](../tests/test_jit_register_allocator.cpp),
+- [ ] Run both allocators on replacement scanner output and compare
+  published effects for shared fixture actions.
+  Run the [allocator regressions](../tests/test_jit_register_allocator.cpp),
   materializer comparisons and end-to-end JIT tests with both pipelines.
   Compare observable behavior even when the chosen locations differ.
 - [ ] Once these checks pass, switch the production driver to the replacement.
