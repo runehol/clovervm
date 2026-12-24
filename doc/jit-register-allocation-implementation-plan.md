@@ -264,6 +264,10 @@ check the resulting occurrence order and ownership.
   Each parameter receives its argument's contents from the state after
   common exit transfers. An omitted identity retains its storage because
   no other binding on that arm can write it.
+- [x] [Connect edge bindings to predecessor values](../proofs/jit/CloverJIT/Allocation/EdgeValues.lean).
+  Recover the argument use and its live range from the scan. Given
+  agreement after the common exit transfers, each parameter receives
+  the value of that range's definition in this predecessor execution.
 - [ ] Relate the predecessor and successor value environments on each
   supplied edge binding, allowing repeated executions of the same block.
 - [ ] Establish the entry invariant independently for each edge. Validate

@@ -5,6 +5,7 @@ import CloverJIT.Allocation.StorageCompatibility
 import CloverJIT.Allocation.PublishedSequences
 import CloverJIT.Allocation.SplitOrigins
 import CloverJIT.Allocation.EdgeOrigins
+import CloverJIT.Allocation.EdgeValues
 import CloverJIT.Allocation.SplitAgreement
 import CloverJIT.Allocation.Definitions
 import CloverJIT.Allocation.DefinitionAgreement
@@ -1115,3 +1116,15 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.edge_binding_effect' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.edge_binding_effect
+
+/-- info: 'CloverJIT.Allocation.LiveRangeScan.edge_argument' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.LiveRangeScan.edge_argument
+
+/-- info: 'CloverJIT.Allocation.Assignment.edge_use_value' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.edge_use_value
+
+/-- info: 'CloverJIT.Allocation.Assignment.edge_binding_value' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.edge_binding_value

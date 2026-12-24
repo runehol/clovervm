@@ -1,5 +1,6 @@
 import CloverJIT.Allocation.SplitAgreement
 import CloverJIT.Allocation.EdgeOrigins
+import CloverJIT.Allocation.EdgeValues
 import CloverJIT.Allocation.UseAgreement
 import CloverJIT.Allocation.Definitions
 import CloverJIT.Allocation.FeasibilityExamples
@@ -166,21 +167,68 @@ private def swapScan : LiveRangeScan target :=
     [.blockEdge ⟨0⟩ (argument 0).anchor second.anchor, edge 0 1, edge 1,
      .blockEdge ⟨1⟩ (argument 1 1).anchor second.anchor]⟩
 
-private def swapBundles := pack swapScan (swapScan.connections.map Connection.request)
-private def swap : Assignment swapBundles where
+private def swapWith (requests : List MergeRequest) : Assignment (pack swapScan requests) where
   slices i :=
-    let loc : Location target swapBundles[i].allocationType :=
+    let loc : Location target (pack swapScan requests)[i].allocationType :=
       .physical (.reg ⟨if i.val == 0 then 0 else 1⟩)
-    [{ Slice.whole swapBundles[i] with location := some loc }]
+    [{ Slice.whole (pack swapScan requests)[i] with location := some loc }]
 
 #guard Id.run do
+  let requests := swapScan.connections.map Connection.request
+  let swap := swapWith requests
   if valid : swap.Valid machine then
     if done : swap.Complete then
       let pub := swap.publish layout (scan := swapScan) (a := machine)
         (by decide) (pack_correct machine swapScan (by decide) _) valid.1 done
-      return swapBundles.size == 2 && pub.splits.isEmpty &&
+      return (pack swapScan requests).size == 2 && pub.splits.isEmpty &&
         copies pub.edges == [(⟨0⟩, [(x 1, x 0), (x 0, x 1)])]
   return false
+
+-- The value proof uses the same two bundles directly, without asking
+-- the kernel to reduce the failed merge attempts checked above.
+private def swap := swapWith []
+private theorem swapPacked : PackingCorrect machine swapScan (pack swapScan []) :=
+  pack_correct machine swapScan (by decide) _
+private theorem swapValid : swap.Valid machine := by decide
+private theorem swapDone : swap.Complete := by decide
+private def swapPub := swap.publish layout (by decide) swapPacked swapValid.1 swapDone
+private theorem swapUnique : swapPub.UniqueDestinations := by constructor <;> decide
+
+private theorem swapLayout : FrameLayoutLaws machine swap layout := by
+  have regs : swap.occupants =
+      [⟨.gpr64, reg 0, [⟨1, 7⟩]⟩, ⟨.gpr64, reg 1, [⟨1, 7⟩]⟩] := rfl
+  constructor <;> intros <;>
+    simp only [Assignment.UsesLocation, regs, List.mem_cons, List.not_mem_nil,
+      or_false, reg] at * <;> grind
+
+-- The same predecessor values feed both arms. The swap reads both old
+-- parameter values, while the other arm has no emitted moves.
+example {V : Type} {values : OccurrenceAnchor → V} {before : AnyStorage target → V}
+    (agree : swap.Agrees layout (fun _ => values) before (Run.availableAfter 6)) :
+    let after := fun e => execute before (ofSchedule (swapPub.edgeSequence swapUnique e))
+    after ⟨0⟩ (.program (x 1)) = values param.anchor ∧
+    after ⟨0⟩ (.program (x 0)) = values second.anchor ∧
+    after ⟨1⟩ (.program (x 0)) = values param.anchor ∧
+    after ⟨1⟩ (.program (x 1)) = values second.anchor := by
+  obtain ⟨d, head, dst, _, hit, val⟩ :=
+    Assignment.edge_use_value machineLaws swapLayout (by decide) swapPacked
+      swapValid.1 swapValid.2.2 swapDone (e := ⟨0⟩) (param := second.anchor)
+    (r := range [param, argument 0, argument 1]) (u := argument 0)
+    List.mem_cons_self (.tail _ List.mem_cons_self) rfl (by decide) agree
+  change some param = some d at head
+  change some ⟨.gpr64, (reg 1).project layout⟩ = some dst at hit
+  rw [← Option.some.inj head, ← Option.some.inj hit] at val
+  obtain ⟨d', head', dst', _, hit', val'⟩ :=
+    Assignment.edge_use_value machineLaws swapLayout (by decide) swapPacked
+      swapValid.1 swapValid.2.2 swapDone (e := ⟨0⟩) (param := param.anchor)
+    (r := range [second, argument 0 1, argument 1 1]) (u := argument 0 1)
+    (.tail _ List.mem_cons_self) (.tail _ List.mem_cons_self) rfl (by decide) agree
+  change some second = some d' at head'
+  change some ⟨.gpr64, (reg 0).project layout⟩ = some dst' at hit'
+  rw [← Option.some.inj head', ← Option.some.inj hit'] at val'
+  -- Arm 1 leaves both registers unchanged. Its x0 reads the same incoming
+  -- source as arm 0's x1, and conversely for x1.
+  exact ⟨val, val', val, val'⟩
 
 -- Both arms pass x2 twice. Bindings for the arms are interleaved,
 -- and arm 0 visits the two parameters in reverse bundle order.

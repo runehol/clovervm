@@ -86,6 +86,7 @@ import CloverJIT.Allocation.StorageCompatibility
 import CloverJIT.Allocation.PublishedSequences
 import CloverJIT.Allocation.SplitOrigins
 import CloverJIT.Allocation.EdgeOrigins
+import CloverJIT.Allocation.EdgeValues
 import CloverJIT.Allocation.SplitAgreement
 import CloverJIT.Allocation.Definitions
 import CloverJIT.Allocation.DefinitionAgreement
