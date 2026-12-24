@@ -56,6 +56,9 @@ private def checkFrequencies (p : Problem) : IO Unit := do
   reject runs "[[0, 1000000001]]" "frequency outside"
 
 private def checkIntegerBounds (p : Problem) : IO Unit := do
+  let _ ← parse ((input.replace "13" "4294967295").replace "7, 0" "4294967295, 0")
+  reject "13" "4294967296" "uint32"
+  reject "7, 0" "4294967296, 0" "uint32"
   let max := "18446744073709551615"
   let overflow := "18446744073709551616"
   let _ ← parse (input.replace "13, 0" ("13, " ++ max))
@@ -144,7 +147,6 @@ def main : IO Unit := do
   reject "x0" "d0" "wrong allocation type"
   reject "x0" "x01" "noncanonical"
   reject r#"["result", 11]"# r#"["result", 10]"# "duplicate occurrence anchor"
-  reject r#"["result", 11]"# r#"["result", 18446744073709551616]"# "uint64"
   reject r#""position": 4"# r#""position": 5"# "ill-formed"
   reject r#""kind": "use""# r#""kind": "def""# "ill-formed"
   reject a b "incompatible bindings"

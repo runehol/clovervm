@@ -38,10 +38,17 @@ The decoder checks `Config.Valid` and `WellFormed`. A well-formed problem
 with conflicting fixed locations or insufficient registers still decodes.
 Use `Problem.feasible` to check it separately.
 
+The [C++ problem decoder](../../tests/allocation_differential/format.cpp)
+reads the same five fields into an allocation target, fixed cells, frequency
+intervals and a live range scan. It checks well-formedness before returning.
+The caller checks feasibility separately. The problem decoder takes only the
+problem fields. Action decoding belongs to the runner.
+
 The five problem fields below are required. Fixtures can also supply an
 optional [actions array](#explicit-allocation-actions). Unknown fields are rejected.
-Problem and action integers must fit unsigned 64 bits, except for signed
-32-bit frame offsets in bytes. Each occurrence must also leave room for the next
+Instruction and edge IDs fit unsigned 32 bits, including in action anchors.
+Frame offsets are signed 32-bit byte displacements. Other integers must fit
+unsigned 64 bits. Each occurrence must also leave room for the next
 Early position, so the largest occurrence position is 2⁶⁴ − 3.
 
 - `version` is 1.

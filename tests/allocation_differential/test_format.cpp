@@ -1,0 +1,178 @@
+#include "format.h"
+
+#include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
+
+#include <fstream>
+#include <limits>
+#include <string>
+
+namespace cl::jit::allocation::differential
+{
+    namespace
+    {
+        using Json = nlohmann::json;
+
+        Json fixture(const std::string &name = "allocation")
+        {
+            std::ifstream file("proofs/jit/fixtures/" + name + ".json");
+            return Json::parse(file);
+        }
+    }  // namespace
+
+    TEST(JitAllocatorFormat, DecodesSharedProblemAndConnectionOrder)
+    {
+        const Problem p = parse_problem(fixture().dump());
+        ASSERT_TRUE(feasible(p.target, p.scan));
+        ASSERT_EQ(4u, p.scan.live_ranges.size());
+        ASSERT_EQ(3u, p.scan.connections.size());
+        EXPECT_EQ(source(p.scan.connections.front()),
+                  OccurrenceAnchor::edge_argument(BlockEdgeId(7), 0));
+        EXPECT_EQ(destination(p.scan.connections.front()),
+                  OccurrenceAnchor::result(InstructionId(12)));
+        EXPECT_EQ(source(p.scan.connections.back()),
+                  OccurrenceAnchor::operand(InstructionId(13), 0));
+        EXPECT_EQ(destination(p.scan.connections.back()),
+                  OccurrenceAnchor::result(InstructionId(13)));
+        EXPECT_TRUE(
+            p.scan.live_ranges[1].occurrences.front().benefits_from_register);
+        const auto &req =
+            p.scan.live_ranges.front().occurrences.front().requirement;
+        EXPECT_EQ(-8,
+                  std::get<FixedLocation>(req).location.stack().byte_offset());
+        const Problem reversed =
+            parse_problem(fixture("allocation-reversed").dump());
+        EXPECT_EQ(source(p.scan.connections[1]),
+                  source(reversed.scan.connections.front()));
+        const Problem blocked =
+            parse_problem(fixture("allocation-blocked").dump());
+        EXPECT_FALSE(feasible(blocked.target, blocked.scan));
+        EXPECT_THROW(
+            parse_problem(fixture("allocation-duplicate-anchor").dump()),
+            FormatError);
+    }
+
+    TEST(JitAllocatorFormat, BoundsOwnersSeparatelyFromIndices)
+    {
+        Json j = fixture();
+        auto &ranges = j["live_ranges"];
+        auto &result = ranges[0]["occurrences"][0]["anchor"];
+        auto &edge = ranges[0]["occurrences"][1]["anchor"];
+        auto &source_anchor = j["connections"][0][1];
+        constexpr uint64_t max_id = std::numeric_limits<uint32_t>::max();
+        constexpr uint64_t max_index = std::numeric_limits<uint64_t>::max();
+        result[1] = max_id;
+        edge[1] = max_id;
+        edge[2] = max_index;
+        source_anchor = edge;
+        const Problem p = parse_problem(j.dump());
+        EXPECT_EQ(
+            source(p.scan.connections.front()),
+            OccurrenceAnchor::edge_argument(BlockEdgeId(max_id), max_index));
+        result[1] = max_id + 1;
+        EXPECT_THROW(parse_problem(j.dump()), FormatError);
+        result[1] = max_id;
+        edge[1] = max_id + 1;
+        source_anchor = edge;
+        EXPECT_THROW(parse_problem(j.dump()), FormatError);
+    }
+
+    TEST(JitAllocatorFormat, ChecksPoolBeforeConstructingTarget)
+    {
+        Json j = fixture();
+        auto &pool = j["target"]["gpr"];
+        for(const Json &bad:
+            {Json{0, 0}, Json{16}, Json{17}, Json{64}, Json{-1}})
+        {
+            pool["allocatable"] = bad;
+            EXPECT_THROW(parse_problem(j.dump()), FormatError);
+        }
+        pool["allocatable"] = Json::array();
+        pool["temporary"] = 16;
+        EXPECT_THROW(parse_problem(j.dump()), FormatError);
+    }
+
+    TEST(JitAllocatorFormat, ChecksCellSizeAndSignedDisplacement)
+    {
+        Json j = fixture();
+        auto &cell = j["target"]["fixed_cells"][0];
+        for(int32_t offset: {std::numeric_limits<int32_t>::min(),
+                             std::numeric_limits<int32_t>::max()})
+        {
+            cell["byte_offset"] = offset;
+            const Problem p = parse_problem(j.dump());
+            EXPECT_EQ(offset, p.fixed_cells.front().byte_offset);
+        }
+        for(const Json &bad: {Json(-2147483649LL), Json(2147483648ULL),
+                              Json(std::numeric_limits<uint64_t>::max())})
+        {
+            cell["byte_offset"] = bad;
+            EXPECT_THROW(parse_problem(j.dump()), FormatError);
+        }
+        cell["byte_offset"] = 0;
+        cell["size"] = 4;
+        EXPECT_THROW(parse_problem(j.dump()), FormatError);
+        j["live_ranges"][0]["occurrences"][0]["requirement"] = "any_location";
+        EXPECT_NO_THROW(parse_problem(j.dump()));
+    }
+
+    TEST(JitAllocatorFormat, CoalescesOnlyAfterCheckingEachStart)
+    {
+        Json j = fixture();
+        auto &fs = j["frequencies"];
+        fs = {{0, 1}, {6, 1}, {8, 1000000000}};
+        const std::vector<Frequency> expected{{0, 1}, {8, 1000000000}};
+        EXPECT_EQ(expected, parse_problem(j.dump()).frequencies);
+        for(int start: {4, 6, 7})
+        {
+            fs[2][0] = start;
+            EXPECT_THROW(parse_problem(j.dump()), FormatError);
+        }
+        fs = {{0, 1000000001}};
+        EXPECT_THROW(parse_problem(j.dump()), FormatError);
+        fs = Json::array();
+        EXPECT_THROW(parse_problem(j.dump()), FormatError);
+    }
+
+    TEST(JitAllocatorFormat, RejectsMalformedProblemAndConnections)
+    {
+        EXPECT_THROW(parse_problem("{"), FormatError);
+        Json j = fixture();
+        auto &reuse = j["connections"][2];
+        reuse[2][1] = 12;
+        EXPECT_THROW(parse_problem(j.dump()), FormatError);
+        reuse[2][1] = 13;
+        reuse[1][0] = "edge_argument";
+        EXPECT_THROW(parse_problem(j.dump()), FormatError);
+        reuse[1][0] = "operand";
+        j["unexpected"] = 1;
+        EXPECT_THROW(parse_problem(j.dump()), FormatError);
+    }
+
+    TEST(JitAllocatorFormat, ChecksTypedLocations)
+    {
+        Json j = fixture("allocation-reload");
+        auto &range = j["live_ranges"][0];
+        auto &cell = j["target"]["fixed_cells"][0];
+        auto &use = range["occurrences"][1]["requirement"];
+        for(const auto &[name, letter]: {std::pair{"gpr32", "w"},
+                                         {"gpr64", "x"},
+                                         {"tagged_gpr64", "t"},
+                                         {"simd64", "d"},
+                                         {"simd128", "q"}})
+        {
+            range["type"] = name;
+            cell["size"] = *letter == 'w' ? 4 : *letter == 'q' ? 16 : 8;
+            range["occurrences"][0]["requirement"] =
+                std::string(letter) + "stack0";
+            use = std::string(letter) + "0";
+            EXPECT_NO_THROW(parse_problem(j.dump()));
+        }
+        for(const char *bad:
+            {"x0", "q30", "q31", "q64", "q01", "qstack1", "q", "q-1"})
+        {
+            use = bad;
+            EXPECT_THROW(parse_problem(j.dump()), FormatError);
+        }
+    }
+}  // namespace cl::jit::allocation::differential

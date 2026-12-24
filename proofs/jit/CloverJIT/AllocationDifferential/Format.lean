@@ -86,13 +86,18 @@ private def decodeType (j : Json) : Decode AllocationType := do
   | "simd128" => return .simd128
   | name => throw s!"unknown allocation type '{name}'"
 
+private def ownerId (j : Json) : Decode Nat := do
+  let n ← j.getNat?
+  unless n < 2^32 do throw "instruction or edge ID outside uint32"
+  return n
+
 private def anchor (j : Json) : Decode OccurrenceAnchor := do
   match ← j.getArr? with
-  | #[.str "result", id] => return .result ⟨← uint64 id⟩
-  | #[.str "operand", id, i] => return .operand ⟨← uint64 id⟩ (← uint64 i)
-  | #[.str "temporary", id, i] => return .temporary ⟨← uint64 id⟩ (← uint64 i)
-  | #[.str "clobber", id, i] => return .clobber ⟨← uint64 id⟩ (← uint64 i)
-  | #[.str "edge_argument", id, i] => return .edgeArgument ⟨← uint64 id⟩ (← uint64 i)
+  | #[.str "result", id] => return .result ⟨← ownerId id⟩
+  | #[.str "operand", id, i] => return .operand ⟨← ownerId id⟩ (← uint64 i)
+  | #[.str "temporary", id, i] => return .temporary ⟨← ownerId id⟩ (← uint64 i)
+  | #[.str "clobber", id, i] => return .clobber ⟨← ownerId id⟩ (← uint64 i)
+  | #[.str "edge_argument", id, i] => return .edgeArgument ⟨← ownerId id⟩ (← uint64 i)
   | _ => throw "invalid occurrence anchor"
 
 private def occurrence (cfg : Config) (t : AllocationType) (j : Json) :

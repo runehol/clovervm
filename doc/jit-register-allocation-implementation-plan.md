@@ -499,10 +499,13 @@ Hold packing and the eviction weight function fixed throughout the search.
   connection. Check well-formedness and feasibility independently.
   Check that two arms targeting the same block remain distinguishable.
   Derive fixed cells from occurrences and check that distinct extents are disjoint.
-- [ ] **8a.4** Decode the shared allocation fixtures in C++ and compare scan
-  validation with Lean before adding packing and assignment actions.
-  Check that instruction and edge IDs fit the 32-bit C++ IDs before
-  conversion. The Lean fixture format accepts 64-bit IDs.
+- [x] **8a.4a** Decode shared allocation problems in
+  [C++](../tests/allocation_differential/format.cpp). Check unsigned 32-bit
+  instruction and edge IDs in both decoders. Keep indices and positions
+  unsigned 64-bit. Accept well-formed problems even when infeasible.
+- [ ] **8a.4b** Compare C++ scan validation with Lean on shared fixtures
+  before adding packing and assignment actions. Distinguish rejection,
+  well-formed but infeasible input and feasible input.
 - [ ] Compute each scanned range's interval once. Pack sorted vectors of
   range IDs without copying occurrences. Compare merge decisions with Lean.
 - [ ] After the last request, flatten each bundle once and build its

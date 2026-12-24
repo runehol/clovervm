@@ -127,6 +127,7 @@ set_source_files_properties(test_gc_no_exceptions.cpp PROPERTIES
 
 add_subdirectory(gc_differential)
 add_subdirectory(materializer_differential)
+add_subdirectory(allocation_differential)
 
 target_link_libraries(test_clovervm PRIVATE gtest_main)
 target_link_libraries(test_clovervm PRIVATE libclovervm_objects)
