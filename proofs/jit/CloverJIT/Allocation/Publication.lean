@@ -67,8 +67,8 @@ def splitMoves (frame : FrameLayout T) (xs : List (Slice T ty)) :=
     Connection → Option (BlockEdgeId × Transfer T)
   | .sameAsInput .. => none
   | .blockEdge e arg param => do
-    let ⟨t, src⟩ ← table.lookup arg
-    let ⟨u, dst⟩ ← table.lookup param
+    let ⟨t, src⟩ ← table.lookup (.edgeArgument e arg)
+    let ⟨u, dst⟩ ← table.lookup (.result param)
     if eq : t = u then some (e, ⟨u, dst, eq ▸ src⟩) else none
 
 def edgeMove (table : OccurrenceAssignments T) (c : Connection) :=

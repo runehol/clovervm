@@ -39,7 +39,7 @@ example : ¬ ValidPartition groups [sl 0 2, sl 2 3 (some 2)] := by decide
 
 -- Compose the two stages on an actual merged bundle.
 private def scan : LiveRangeScan target :=
-  ⟨[range [param, input], range [result]], [.sameAsInput input.anchor result.anchor]⟩
+  ⟨[range [param, input], range [result]], [.sameAsInput ⟨1⟩ 0]⟩
 private def packed := pack scan (scan.connections.map Connection.request)
 
 example : (Assignment.initial packed).Partitioned :=

@@ -54,14 +54,14 @@ theorem edge_origin {m : Transfer T}
 
 /-- Each supplied argument–parameter pair is satisfied in the state after
     the selected edge. All arguments read the state after common exit moves. -/
-theorem edge_binding_effect {arg param : OccurrenceAnchor}
+theorem edge_binding_effect {arg : Nat} {param : InstructionId}
     (binding : Connection.blockEdge e arg param ∈ scan.connections)
     {V : Type} (before : AnyStorage T → V) :
     let pub := s.publish frame wf packed part done
     let h := publish_unique target laws wf packed part free done
     ∃ t, ∃ src dst : ProgramLocation T t,
-      pub.occurrences.lookup arg = some ⟨t, src⟩ ∧
-      pub.occurrences.lookup param = some ⟨t, dst⟩ ∧
+      pub.occurrences.lookup (.edgeArgument e arg) = some ⟨t, src⟩ ∧
+      pub.occurrences.lookup (.result param) = some ⟨t, dst⟩ ∧
       execute before (ofSchedule (pub.edgeSequence h e)) (.program dst.storage) =
         before (.program src.storage) := by
   intro pub h

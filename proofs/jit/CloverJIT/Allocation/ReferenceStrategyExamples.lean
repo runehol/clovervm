@@ -180,7 +180,7 @@ example : Feasible machine pressure := by decide
 -- Exercise the scan theorem with a successful merge and a later split.
 private def merged : LiveRangeScan target :=
   ⟨[range [param, fixed input 0], range [fixed result 1]],
-    [.sameAsInput input.anchor result.anchor]⟩
+    [.sameAsInput ⟨1⟩ 0]⟩
 private def requests := merged.connections.map Connection.request
 private theorem mergedWF : WellFormed machine merged := by decide
 private def mergedStrategy :=

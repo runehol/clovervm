@@ -68,10 +68,12 @@ Early position, so the largest occurrence position is 2⁶⁴ − 3.
   for `operand`, `temporary` and `clobber`.
 - `connections` lists `["block_edge", argumentAnchor, parameterAnchor]`
   and `["same_as_input", inputAnchor, resultAnchor]` in packing order.
-  The argument anchor supplies the edge ID. Each connection generates
-  one merge request. In the example, the ranges feeding parameter 12
-  overlap, so reversing the two edge connections changes which one
-  joins the parameter's bundle.
+  An edge connects an edge argument to a parameter result. A reused
+  operand and its result must name the same instruction. The decoder
+  retains only the IDs and index needed to reconstruct both anchors.
+  Each connection generates one merge request. In the example, the ranges
+  feeding parameter 12 overlap, so reversing the two edge connections
+  changes which one joins the parameter's bundle.
 
 Requirements are `any_location`, `any_register` or a typed fixed location.
 The types `gpr32`, `gpr64`, `tagged_gpr64`, `simd64` and `simd128` use the

@@ -98,9 +98,16 @@ structure LiveRange (T : Target) where
   occurrences : List (Occurrence T allocationType)
 
 inductive Connection where
-  | blockEdge (edge : BlockEdgeId) (argument parameter : OccurrenceAnchor)
-  | sameAsInput (input result : OccurrenceAnchor)
+  | blockEdge (edge : BlockEdgeId) (argumentIndex : Nat) (parameter : InstructionId)
+  | sameAsInput (instruction : InstructionId) (operandIndex : Nat)
   deriving DecidableEq, Repr
+
+def Connection.source : Connection → OccurrenceAnchor
+  | .blockEdge e i _ => .edgeArgument e i
+  | .sameAsInput id i => .operand id i
+
+def Connection.destination : Connection → OccurrenceAnchor
+  | .blockEdge _ _ id | .sameAsInput id _ => .result id
 
 structure LiveRangeScan (T : Target) where
   liveRanges : List (LiveRange T)
@@ -161,15 +168,14 @@ def LiveRangeScan.endpoint (s : LiveRangeScan T) (anchor : OccurrenceAnchor) :
     (r.occurrences.find? (·.anchor == anchor)).map fun o => (o.position, r.allocationType)
 
 def Connection.valid (s : LiveRangeScan T) : Connection → Bool
-  | .blockEdge e (.edgeArgument e' i) (.result id) =>
-    match s.endpoint (.edgeArgument e' i), s.endpoint (.result id) with
-    | some (p, t), some (q, u) => e == e' && t == u && p == early p && q == late q
+  | .blockEdge e i id =>
+    match s.endpoint (.edgeArgument e i), s.endpoint (.result id) with
+    | some (p, t), some (q, u) => t == u && p == early p && q == late q
     | _, _ => false
-  | .sameAsInput (.operand id i) (.result id') =>
-    match s.endpoint (.operand id i), s.endpoint (.result id') with
-    | some (p, t), some (q, u) => id == id' && t == u && p == early p && q == late p
+  | .sameAsInput id i =>
+    match s.endpoint (.operand id i), s.endpoint (.result id) with
+    | some (p, t), some (q, u) => t == u && p == early p && q == late p
     | _, _ => false
-  | _ => false
 
 /-- Resolve positions once per edge binding before comparing bindings.
     Connection.valid separately rejects missing or ill-typed endpoints. -/
@@ -183,7 +189,9 @@ structure EdgeBinding where
 def LiveRangeScan.edgeBindings (s : LiveRangeScan T) : List EdgeBinding :=
   s.connections.filterMap fun
     | .sameAsInput .. => none
-    | .blockEdge e x y => do
+    | .blockEdge e i id => do
+      let x := OccurrenceAnchor.edgeArgument e i
+      let y := OccurrenceAnchor.result id
       let (p, _) ← s.endpoint x
       let (q, _) ← s.endpoint y
       return ⟨e, x, y, p, q⟩
@@ -194,9 +202,9 @@ abbrev EdgeBinding.compatible (x y : EdgeBinding) : Prop :=
   x.edge ≠ y.edge ∨ (x.argument ≠ y.argument ∧ x.parameter ≠ y.parameter ∧
     x.exitPosition = y.exitPosition ∧ x.entryPosition = y.entryPosition)
 
-def LiveRangeScan.reusedResults (s : LiveRangeScan T) : List OccurrenceAnchor :=
+def LiveRangeScan.reusedResults (s : LiveRangeScan T) : List InstructionId :=
   s.connections.filterMap fun
-    | .sameAsInput _ result => some result
+    | .sameAsInput id _ => some id
     | .blockEdge .. => none
 
 /-- Compare occurrences from different bundles without erasing any fields. -/

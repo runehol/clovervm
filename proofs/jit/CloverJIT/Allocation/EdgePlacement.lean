@@ -79,7 +79,7 @@ theorem Assignment.published_edge_placed (target : TargetLaws a scratch)
     split at move
     · contradiction
     cases move
-    obtain ⟨_, p, q, _, _, left, right⟩ := Connection.edge_endpoints ok
-    exact ⟨⟨key, arg, param, p, q⟩, List.mem_filterMap.mpr ⟨_, hc, by simp [left, right]⟩, rfl⟩
+    obtain ⟨p, q, _, left, right⟩ := Connection.edge_endpoints ok
+    exact ⟨⟨key, .edgeArgument key arg, .result param, p, q⟩, List.mem_filterMap.mpr ⟨_, hc, by simp [left, right]⟩, rfl⟩
 
 end CloverJIT.Allocation

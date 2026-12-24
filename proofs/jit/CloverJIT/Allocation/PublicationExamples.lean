@@ -309,8 +309,8 @@ example : ¬ missingEdge.EntryComplete ⟨0⟩ 6 1 := by
 private def second : Occ := { param with anchor := .result ⟨5⟩ }
 private def swapScan : LiveRangeScan target :=
   ⟨[range [param, argument 0, argument 1], range [second, argument 0 1, argument 1 1]],
-    [.blockEdge ⟨0⟩ (argument 0).anchor second.anchor, edge 0 1, edge 1,
-     .blockEdge ⟨1⟩ (argument 1 1).anchor second.anchor]⟩
+    [.blockEdge ⟨0⟩ 0 ⟨5⟩, edge 0 1, edge 1,
+     .blockEdge ⟨1⟩ 1 ⟨5⟩]⟩
 
 private def swapWith (requests : List MergeRequest) : Assignment (pack swapScan requests) where
   slices i :=
@@ -364,17 +364,17 @@ example {V : Type} {values : OccurrenceAnchor → V} {before : AnyStorage target
     after ⟨1⟩ (.program (x 1)) = values second.anchor := by
   obtain ⟨d, head, dst, _, hit, val⟩ :=
     Assignment.edge_use_value machineLaws swapLayout (by decide) swapPacked
-      swapValid.1 swapValid.2.2 swapDone (e := ⟨0⟩) (param := second.anchor)
+      swapValid.1 swapValid.2.2 swapDone (e := ⟨0⟩) (arg := 0) (param := ⟨5⟩)
     (r := range [param, argument 0, argument 1]) (u := argument 0)
-    List.mem_cons_self (.tail _ List.mem_cons_self) rfl (by decide) agree
+    List.mem_cons_self (.tail _ List.mem_cons_self) rfl rfl (by decide) agree
   change some param = some d at head
   change some ⟨.gpr64, (reg 1).project layout⟩ = some dst at hit
   rw [← Option.some.inj head, ← Option.some.inj hit] at val
   obtain ⟨d', head', dst', _, hit', val'⟩ :=
     Assignment.edge_use_value machineLaws swapLayout (by decide) swapPacked
-      swapValid.1 swapValid.2.2 swapDone (e := ⟨0⟩) (param := param.anchor)
+      swapValid.1 swapValid.2.2 swapDone (e := ⟨0⟩) (arg := 1) (param := ⟨0⟩)
     (r := range [second, argument 0 1, argument 1 1]) (u := argument 0 1)
-    (.tail _ List.mem_cons_self) (.tail _ List.mem_cons_self) rfl (by decide) agree
+    (.tail _ List.mem_cons_self) (.tail _ List.mem_cons_self) rfl rfl (by decide) agree
   change some second = some d' at head'
   change some ⟨.gpr64, (reg 0).project layout⟩ = some dst' at hit'
   rw [← Option.some.inj head', ← Option.some.inj hit'] at val'
@@ -748,8 +748,8 @@ example :
 private def repeatedScan : LiveRangeScan target :=
   ⟨[range [param], range [second],
     range [result, argument 0, argument 0 1, argument 1, argument 1 1]],
-    [.blockEdge ⟨0⟩ (argument 0).anchor second.anchor, edge 1, edge 0 1,
-     .blockEdge ⟨1⟩ (argument 1 1).anchor second.anchor]⟩
+    [.blockEdge ⟨0⟩ 0 ⟨5⟩, edge 1, edge 0 1,
+     .blockEdge ⟨1⟩ 1 ⟨5⟩]⟩
 
 example : repeatedScan.EdgesPresent [loopShape] := loopPresent (by decide)
 
@@ -813,7 +813,7 @@ private def guardPub := guardSlices.publish layout (scan := guardScan) (a := mac
 -- connection contributes no edge move, even with different locations.
 private def twoScan : LiveRangeScan target :=
   ⟨[range [param, input], range [second, repeated], range [result]],
-    [.sameAsInput input.anchor result.anchor]⟩
+    [.sameAsInput ⟨1⟩ 0]⟩
 
 private def twoWith (left right : Fin 8) : Assignment (pack twoScan []) where
   slices i := by

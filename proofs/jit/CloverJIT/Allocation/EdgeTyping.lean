@@ -40,8 +40,8 @@ theorem edge_read (agree : s.Agrees frame expectedType σ (Run.availableAfter ex
       Publication.edgeTransfer_binding done part packed valid frame
     rw [resolved] at hit
     cases hit
-    obtain ⟨_, p, q, _, _, left, right⟩ := Connection.edge_endpoints valid
-    have binding : (⟨e, arg, param, p, q⟩ : EdgeBinding) ∈ scan.edgeBindings :=
+    obtain ⟨p, q, _, left, right⟩ := Connection.edge_endpoints valid
+    have binding : (⟨e, .edgeArgument e arg, .result param, p, q⟩ : EdgeBinding) ∈ scan.edgeBindings :=
       List.mem_filterMap.mpr ⟨_, hc, by simp [left, right]⟩
     obtain ⟨_, r, hr, u, hu, anchor, pos, use⟩ := LiveRangeScan.edge_argument wf binding
     rw [← atExit _ binding rfl, ← pos] at agree

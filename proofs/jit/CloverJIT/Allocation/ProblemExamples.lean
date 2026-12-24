@@ -65,7 +65,7 @@ def argument (e : Nat) (i : Nat := 0) : Occ :=
   ⟨6, .use, .edgeArgument ⟨e⟩ i, .anyLocation, false⟩
 
 def edge (e : Nat) (i : Nat := 0) : Connection :=
-  .blockEdge ⟨e⟩ (argument e i).anchor param.anchor
+  .blockEdge ⟨e⟩ i ⟨0⟩
 
 def loopScan : LiveRangeScan target :=
   ⟨[range [param, input, repeated, recovery, argument 0, argument 1]], [edge 0, edge 1]⟩
@@ -80,7 +80,7 @@ example : ¬ WellFormed machine
 def twoBindings (entry : Position) : LiveRangeScan target :=
   let second := { param with anchor := .result ⟨3⟩, position := entry }
   ⟨[range [param, argument 0, argument 0 1], range [second]],
-    [edge 0, .blockEdge ⟨0⟩ (argument 0 1).anchor second.anchor]⟩
+    [edge 0, .blockEdge ⟨0⟩ 1 ⟨3⟩]⟩
 
 example : WellFormed machine (twoBindings 1) := by decide
 example : ¬ WellFormed machine (twoBindings 9) := by decide
@@ -88,15 +88,15 @@ example : ¬ WellFormed machine (twoBindings 9) := by decide
 def other : Occurrence target .simd64 := ⟨9, .defn, .result ⟨2⟩, .anyLocation, false⟩
 example : ¬ WellFormed machine
     ⟨[range [param, argument 0], ⟨.simd64, [other]⟩],
-      [.blockEdge ⟨0⟩ (argument 0).anchor other.anchor]⟩ := by decide
+      [.blockEdge ⟨0⟩ 0 ⟨2⟩]⟩ := by decide
 
 -- The reused input stays live. Packing can decline this valid connection.
 def result : Occ := ⟨3, .defn, .result ⟨1⟩, .anyRegister, true⟩
 def destructive : LiveRangeScan target :=
   ⟨[range [param, input, argument 0], range [result]],
-    [.sameAsInput input.anchor result.anchor]⟩
+    [.sameAsInput ⟨1⟩ 0]⟩
 example : WellFormed machine destructive := by decide
 example : ¬ WellFormed machine
-    { destructive with connections := [.sameAsInput input.anchor param.anchor] } := by decide
+    { destructive with connections := [.sameAsInput ⟨1⟩ 1] } := by decide
 
 end CloverJIT.Allocation.Examples

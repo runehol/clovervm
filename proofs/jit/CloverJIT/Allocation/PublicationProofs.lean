@@ -113,39 +113,39 @@ theorem Assignment.lookup_endpoint (done : s.Complete) (part : s.Partitioned)
   exact ⟨_, lookup_occurrence done part packed hx hu e frame⟩
 
 /-- Both endpoints of a valid edge have the same allocation type. -/
-theorem Connection.edge_endpoints {e : BlockEdgeId} {arg param : OccurrenceAnchor}
+theorem Connection.edge_endpoints {e : BlockEdgeId} {arg : Nat} {param : InstructionId}
     (valid : (Connection.blockEdge e arg param).valid scan = true) :
-    ∃ id p q t, param = .result id ∧ scan.endpoint arg = some (p, t) ∧
-      scan.endpoint param = some (q, t) := by
-  cases arg <;> cases param <;> simp only [Connection.valid] at valid <;> try contradiction
+    ∃ p q t, scan.endpoint (.edgeArgument e arg) = some (p, t) ∧
+      scan.endpoint (.result param) = some (q, t) := by
+  simp only [Connection.valid] at valid
   split at valid
   · rename_i p t q u left right
     simp only [Bool.and_eq_true, beq_iff_eq] at valid
-    obtain ⟨⟨⟨_, rfl⟩, _⟩, _⟩ := valid
-    exact ⟨_, p, q, t, rfl, left, right⟩
+    obtain ⟨⟨rfl, _⟩, _⟩ := valid
+    exact ⟨p, q, t, left, right⟩
   · contradiction
 
 namespace Publication
 
 /-- A valid edge binding is resolved at its common type. This includes identities. -/
 theorem edgeTransfer_binding (done : s.Complete) (part : s.Partitioned)
-    (packed : PackingCorrect a scan bs) {e : BlockEdgeId} {arg param : OccurrenceAnchor}
+    (packed : PackingCorrect a scan bs) {e : BlockEdgeId} {arg : Nat} {param : InstructionId}
     (valid : (Connection.blockEdge e arg param).valid scan = true) (frame : FrameLayout T) :
     let table := s.occurrenceAssignments frame
-    ∃ t, ∃ src dst : ProgramLocation T t, table.lookup arg = some ⟨t, src⟩ ∧
-      table.lookup param = some ⟨t, dst⟩ ∧
+    ∃ t, ∃ src dst : ProgramLocation T t, table.lookup (.edgeArgument e arg) = some ⟨t, src⟩ ∧
+      table.lookup (.result param) = some ⟨t, dst⟩ ∧
       edgeTransfer table (.blockEdge e arg param) = some (e, ⟨t, dst, src⟩) := by
-  obtain ⟨_, _, _, _, _, left, right⟩ := Connection.edge_endpoints valid
+  obtain ⟨_, _, _, left, right⟩ := Connection.edge_endpoints valid
   obtain ⟨src, hsrc⟩ := Assignment.lookup_endpoint done part packed left frame
   obtain ⟨dst, hdst⟩ := Assignment.lookup_endpoint done part packed right frame
   exact ⟨_, src, dst, hsrc, hdst, by simp [edgeTransfer, hsrc, hdst]⟩
 
 theorem edgeMove_binding (done : s.Complete) (part : s.Partitioned)
-    (packed : PackingCorrect a scan bs) {e : BlockEdgeId} {arg param : OccurrenceAnchor}
+    (packed : PackingCorrect a scan bs) {e : BlockEdgeId} {arg : Nat} {param : InstructionId}
     (valid : (Connection.blockEdge e arg param).valid scan = true) (frame : FrameLayout T) :
     let table := s.occurrenceAssignments frame
-    ∃ t, ∃ src dst : ProgramLocation T t, table.lookup arg = some ⟨t, src⟩ ∧
-      table.lookup param = some ⟨t, dst⟩ ∧
+    ∃ t, ∃ src dst : ProgramLocation T t, table.lookup (.edgeArgument e arg) = some ⟨t, src⟩ ∧
+      table.lookup (.result param) = some ⟨t, dst⟩ ∧
       edgeMove table (.blockEdge e arg param) = move e src dst := by
   obtain ⟨t, src, dst, left, right, resolved⟩ := edgeTransfer_binding done part packed valid frame
   refine ⟨t, src, dst, left, right, ?_⟩

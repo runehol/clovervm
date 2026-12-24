@@ -87,6 +87,6 @@ private def mixedTags : LiveRangeScan target :=
 example : WellFormed machine mixedTags := by decide
 #guard packedAnchors mixedTags [outer] == packedAnchors mixedTags []
 example : ¬ WellFormed machine { mixedTags with
-    connections := [.blockEdge ⟨0⟩ (argument 0).anchor lastDef.anchor] } := by decide
+    connections := [.blockEdge ⟨0⟩ 0 ⟨3⟩] } := by decide
 
 end CloverJIT.Allocation.Examples

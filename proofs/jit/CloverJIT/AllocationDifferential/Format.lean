@@ -123,11 +123,14 @@ private def liveRange (cfg : Config) (j : Json) : Decode (LiveRange target) := d
 private def connection (j : Json) : Decode Connection := do
   match ← j.getArr? with
   | #[.str "block_edge", arg, param] =>
-    let a ← anchor arg
-    let .edgeArgument e _ := a | throw "expected edge argument"
-    return .blockEdge e a (← anchor param)
+    let .edgeArgument e i ← anchor arg | throw "expected edge argument"
+    let .result id ← anchor param | throw "expected parameter result"
+    return .blockEdge e i id
   | #[.str "same_as_input", input, result] =>
-    return .sameAsInput (← anchor input) (← anchor result)
+    let .operand id i ← anchor input | throw "expected reused operand"
+    let .result dst ← anchor result | throw "expected instruction result"
+    unless id == dst do throw "same_as_input instruction mismatch"
+    return .sameAsInput id i
   | _ => throw "invalid connection"
 
 def decodeProblem (j : Json) : Decode Problem := do

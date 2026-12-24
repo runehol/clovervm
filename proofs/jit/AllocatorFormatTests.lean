@@ -81,6 +81,7 @@ private def checkIntegerBounds (p : Problem) : IO Unit := do
 
 private def checkReusedInputs : IO Unit := do
   let reuse := r#"["same_as_input", ["operand", 13, 0], ["result", 13]]"#
+  reject reuse (reuse.replace r#"["result", 13]"# r#"["result", 14]"#) "instruction mismatch"
   reject reuse (reuse ++ ", " ++ reuse) "duplicate same_as_input destination"
   let use := r#"{"position": 8, "kind": "use", "anchor": ["operand", 13, 0],
        "requirement": "x0", "benefits_from_register": true}"#
@@ -149,4 +150,5 @@ def main : IO Unit := do
   reject a b "incompatible bindings"
   reject a (a.replace "12" "45") "invalid connection"
   reject "same_as_input" "block_edge" "expected edge argument"
+  reject a (a.replace r#"["result", 12]"# r#"["operand", 12, 0]"#) "expected parameter result"
   IO.println "Allocator format tests passed"

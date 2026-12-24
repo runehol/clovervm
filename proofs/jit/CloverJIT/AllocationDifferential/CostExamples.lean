@@ -26,7 +26,7 @@ private def arg (edge index : Nat) : Occurrence target .gpr64 :=
   ⟨4, .use, .edgeArgument ⟨edge⟩ index, .anyLocation, false⟩
 
 private def edge (e i dst : Nat) : Connection :=
-  .blockEdge ⟨e⟩ (.edgeArgument ⟨e⟩ i) (.result ⟨dst⟩)
+  .blockEdge ⟨e⟩ i ⟨dst⟩
 
 -- Arm 0 swaps registers at frequency min(10, 1). Arm 1 stores at
 -- min(10, 100). Its other argument already occupies the right register.
@@ -97,7 +97,7 @@ private def destructive : Problem where
   scan := ⟨[⟨.gpr64, [defAt 0 1 (.reg 1),
               ⟨2, .use, .operand ⟨1⟩ 0, .fixedLocation (.reg 1), true⟩]⟩,
             ⟨.gpr64, [defAt 1 3 (.reg 0)]⟩],
-           [.sameAsInput (.operand ⟨1⟩ 0) (.result ⟨1⟩)]⟩
+           [.sameAsInput ⟨1⟩ 0]⟩
   wellFormed := by decide
 
 #guard (pack destructive.scan destructive.requests).size == 1
@@ -112,7 +112,7 @@ private def reuse : Problem where
   scan := ⟨[⟨.gpr64, [defAt 0 1 (.reg 1),
               ⟨2, .use, .operand ⟨1⟩ 0, .anyRegister, true⟩]⟩,
             ⟨.gpr64, [⟨3, .defn, .result ⟨1⟩, .anyRegister, true⟩]⟩],
-           [.sameAsInput (.operand ⟨1⟩ 0) (.result ⟨1⟩)]⟩
+           [.sameAsInput ⟨1⟩ 0]⟩
   wellFormed := by decide
 
 #guard Id.run do

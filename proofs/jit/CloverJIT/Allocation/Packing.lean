@@ -81,8 +81,7 @@ structure MergeRequest where
   left : OccurrenceAnchor
   right : OccurrenceAnchor
 
-def Connection.request : Connection → MergeRequest
-  | .blockEdge _ x y | .sameAsInput x y => ⟨x, y⟩
+def Connection.request (c : Connection) : MergeRequest := ⟨c.source, c.destination⟩
 
 /-- Removing the first owner makes a repeated or same-bundle request a no-op.
     A failed lookup or merge leaves the entire original partition intact. -/

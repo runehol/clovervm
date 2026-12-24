@@ -64,13 +64,13 @@ private theorem edge_origin (wf : WellFormed a scan) (packed : PackingCorrect a 
     {e : BlockEdgeId} {m : Transfer T}
     (binding : edgeTransfer (s.occurrenceAssignments frame) c = some (e, m)) :
     ∃ arg param p q t, c = .blockEdge e arg param ∧
-      scan.endpoint arg = some (p, t) ∧ scan.endpoint param = some (q, t) ∧
-      (.definition param q, m.dst.storage) ∈ s.assignedOrigins frame := by
+      scan.endpoint (.edgeArgument e arg) = some (p, t) ∧ scan.endpoint (.result param) = some (q, t) ∧
+      (.definition (.result param) q, m.dst.storage) ∈ s.assignedOrigins frame := by
   have valid := wf.2.2.1 c hc
   cases c with
   | sameAsInput => contradiction
   | blockEdge edge arg param =>
-    obtain ⟨id, p, q, t, rfl, left, right⟩ := Connection.edge_endpoints valid
+    obtain ⟨p, q, t, left, right⟩ := Connection.edge_endpoints valid
     obtain ⟨src, hsrc⟩ := Assignment.lookup_endpoint done part packed left frame
     obtain ⟨dst, hdst, origin⟩ := Assignment.result_origin packed part done right frame
     simp [edgeTransfer, hsrc, hdst] at binding
@@ -91,8 +91,8 @@ theorem edgeKeys_nodup (wf : WellFormed a scan) (packed : PackingCorrect a scan 
   obtain ⟨rfl, same⟩ := Prod.mk.inj eq
   obtain ⟨arg, param, p, q, t, rfl, ha, hp, om⟩ := edge_origin wf packed part done hx left
   obtain ⟨arg', param', p', q', u, rfl, ha', hp', on'⟩ := edge_origin wf packed part done hy right
-  have compat := pair ⟨e, arg, param, p, q⟩ (by simp [ha, hp])
-    ⟨e, arg', param', p', q'⟩ (by simp [ha', hp'])
+  have compat := pair ⟨e, .edgeArgument e arg, .result param, p, q⟩ (by simp [ha, hp])
+    ⟨e, .edgeArgument e arg', .result param', p', q'⟩ (by simp [ha', hp'])
   simp only [EdgeBinding.compatible, ne_eq, not_true_eq_false, false_or] at compat
   rw [same, compat.2.2.2] at om
   exact compat.2.1 (Assignment.definitionAnchor_eq unique om on')

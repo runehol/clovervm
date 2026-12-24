@@ -47,7 +47,9 @@ private def edgeFrequencies (p : Problem) : List (BlockEdgeId × Nat) :=
 private def reusedInputs (p : Problem) : List (OccurrenceAnchor × OccurrenceAnchor × Nat) :=
   p.scan.connections.filterMap fun
     | .blockEdge .. => none
-    | .sameAsInput input result => do
+    | c@(.sameAsInput ..) => do
+      let input := c.source
+      let result := c.destination
       let (pos, _) ← p.scan.endpoint input
       return (input, result, p.frequencies.lookup pos)
 

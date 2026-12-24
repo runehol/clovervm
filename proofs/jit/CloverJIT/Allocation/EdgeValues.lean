@@ -12,7 +12,8 @@ variable {T : Target} {bs : Array (Bundle T)} {a : AllocationTarget T}
     This needs no assignment or packing decisions. -/
 theorem LiveRangeScan.edge_argument (wf : WellFormed a scan)
     {b : EdgeBinding} (hb : b ∈ scan.edgeBindings) :
-    Connection.blockEdge b.edge b.argument b.parameter ∈ scan.connections ∧
+    (∃ i id, b.argument = .edgeArgument b.edge i ∧ b.parameter = .result id ∧
+      Connection.blockEdge b.edge i id ∈ scan.connections) ∧
     ∃ r ∈ scan.liveRanges, ∃ u ∈ r.occurrences,
       u.anchor = b.argument ∧ u.position = b.exitPosition ∧ u.kind = .use := by
   obtain ⟨c, hc, hit⟩ := List.mem_filterMap.mp hb
@@ -20,19 +21,18 @@ theorem LiveRangeScan.edge_argument (wf : WellFormed a scan)
   cases c with
   | sameAsInput => contradiction
   | blockEdge e arg param =>
-    obtain ⟨id, p, q, ty, rfl, left, right⟩ := Connection.edge_endpoints valid
+    obtain ⟨p, q, ty, left, right⟩ := Connection.edge_endpoints valid
     simp [left, right] at hit
     subst b
     obtain ⟨o, anchor, pos, entry⟩ := scan.endpoint_entry left
     obtain ⟨r, hr, row⟩ := List.mem_flatMap.mp entry
     obtain ⟨u, hu, eq⟩ := List.mem_map.mp row
     cases eq
-    refine ⟨hc, r, hr, u, hu, anchor, pos, ?_⟩
+    refine ⟨⟨arg, param, rfl, rfl, hc⟩, r, hr, u, hu, anchor, pos, ?_⟩
     obtain ⟨d, uses, os, defn, ok, _, rest, _⟩ := (wf.1 _ hr).decompose
     rw [os] at hu
     rcases List.mem_cons.mp hu with rfl | hu
-    · cases arg <;> try contradiction
-      simp [Occurrence.valid, anchor, defn] at ok
+    · simp [Occurrence.valid, anchor, defn] at ok
     · exact (rest _ hu).1
 
 /-- Passing arguments on one arm relates two executions. Only the supplied
@@ -59,15 +59,16 @@ variable (target : TargetLaws a scratch) (laws : FrameLayoutLaws a s frame)
 
 /-- The use proof and the edge effect identify the same source by lookup
     of the argument anchor, independently of the parameter's allocation. -/
-theorem edge_use_value {e : BlockEdgeId} {param : OccurrenceAnchor}
+theorem edge_use_value {e : BlockEdgeId} {arg : Nat} {param : InstructionId}
     {r : LiveRange T} (hr : r ∈ scan.liveRanges)
     {u : Occurrence T r.allocationType} (hu : u ∈ r.occurrences) (use : u.kind = .use)
-    (binding : Connection.blockEdge e u.anchor param ∈ scan.connections)
+    (anchor : u.anchor = .edgeArgument e arg)
+    (binding : Connection.blockEdge e arg param ∈ scan.connections)
     (agree : s.Agrees frame expected before (Run.availableAfter u.position)) :
     let pub := s.publish frame wf packed part done
     let h := publish_unique target laws wf packed part free done
     ∃ d, r.occurrences.head? = some d ∧ ∃ dst : PhysicalLocation T,
-      dst.1 = r.allocationType ∧ pub.occurrences.lookup param = some dst ∧
+      dst.1 = r.allocationType ∧ pub.occurrences.lookup (.result param) = some dst ∧
       execute before (ofSchedule (pub.edgeSequence h e)) (.program dst.2.storage) =
         expected r.allocationType d.anchor := by
   intro pub h
@@ -75,6 +76,7 @@ theorem edge_use_value {e : BlockEdgeId} {param : OccurrenceAnchor}
     use_observes_definition wf packed part done hr hu use agree
   obtain ⟨t, src, dst, left, right, effect⟩ :=
     edge_binding_effect target laws wf packed part free done binding before
+  rw [anchor] at lookup
   cases Option.some.inj (lookup.symm.trans left)
   exact ⟨d, head, ⟨t, dst⟩, ty, right, effect.trans read⟩
 
@@ -92,10 +94,11 @@ theorem edge_binding_value {b : EdgeBinding} (hb : b ∈ scan.edgeBindings)
         execute before (ofSchedule (pub.edgeSequence h b.edge)) (.program dst.2.storage) =
           expected r.allocationType d.anchor := by
   obtain ⟨binding, r, hr, u, hu, anchor, pos, use⟩ := LiveRangeScan.edge_argument wf hb
-  rw [← anchor] at binding
+  obtain ⟨i, id, arg, param, supplied⟩ := binding
   rw [← pos] at agree
-  exact ⟨r, hr, u, hu, anchor, pos, use,
-    edge_use_value target laws wf packed part free done hr hu use binding agree⟩
+  refine ⟨r, hr, u, hu, anchor, pos, use, ?_⟩
+  rw [param]
+  exact edge_use_value target laws wf packed part free done hr hu use (anchor.trans arg) supplied agree
 
 /-- Parameter agreement follows for each supplied binding independently of
     whether the scanner supplied every live-in value at the successor. -/
