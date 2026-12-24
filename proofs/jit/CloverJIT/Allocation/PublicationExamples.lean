@@ -5,6 +5,7 @@ import CloverJIT.Allocation.EdgeTyping
 import CloverJIT.Allocation.IncomingTyping
 import CloverJIT.Allocation.ValidSequences
 import CloverJIT.Allocation.BlockPlacement
+import CloverJIT.Allocation.Materialization
 import CloverJIT.Allocation.EntryOrigins
 import CloverJIT.Allocation.EntryAgreement
 import CloverJIT.Allocation.UseAgreement
@@ -422,6 +423,40 @@ private theorem loopExit : loopShape.MatchesExit swapScan 0 := by
 example : ValidSchedule machine.interferes (exitPub.placeBlock exitUnique 0 loopShape) :=
   Assignment.placeBlock_validSchedule machineLaws exitLayout (by decide) swapPacked
     exitValid exitDone 0 loopShape loopExit
+
+private theorem loopAligned : ∀ (i : Nat) (b : BlockShape), [loopShape][i]? = some b →
+    b.MatchesExit swapScan (([loopShape].take i).map BlockShape.width).sum := by
+  intro i b hit
+  cases i with
+  | zero => cases hit; exact loopExit
+  | succ i => simp at hit
+
+-- The exit swap cancels on only one arm. Both arms retain their effects.
+example :
+    let placed := exitPub.placeBlock exitUnique 0 loopShape
+    Block.map effect (Block.map ofSchedule (schedule placed)) =
+      Block.map effect (Block.map (ofCopies scratch) (materialize placed)) := by
+  have sound := Assignment.materialize_sound machineLaws exitLayout (by decide)
+    swapPacked exitValid exitDone [loopShape] loopAligned
+  exact (sound _ List.mem_cons_self).effects
+
+-- The same scan permits other placements. Use the actual strategy result
+-- for both the frame layout premise and the block being lowered.
+example {w : Weight target} (strategy : Strategy machine w (pack swapScan []))
+    (laws : FrameLayoutLaws machine (strategy.run machineLaws).assignment layout) :
+    let r := strategy.run machineLaws
+    let complete := allocation_complete machineLaws (by decide)
+      (scan := swapScan) (by decide) [] strategy
+    let valid := complete.2.1
+    let done := complete.2.2.1
+    let pub := r.assignment.publish layout (by decide) swapPacked valid.1 done
+    let h := Assignment.publish_unique machineLaws laws (by decide) swapPacked valid.1 valid.2.2 done
+    let placed := pub.placeBlock h 0 loopShape
+    Block.Refines (Block.map ofSchedule (schedule placed))
+      (Block.map (ofCopies scratch) (materialize placed)) := by
+  obtain ⟨_, _, _, _, sound⟩ := allocation_materialize_sound machineLaws
+    (scan := swapScan) (by decide) (by decide) [] strategy laws [loopShape] loopAligned
+  exact sound _ List.mem_cons_self
 
 example : ¬ loopShape.MatchesExit swapScan 2 := by
   intro aligned

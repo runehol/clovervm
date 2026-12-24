@@ -10,6 +10,7 @@ import CloverJIT.Allocation.EdgeTyping
 import CloverJIT.Allocation.IncomingTyping
 import CloverJIT.Allocation.ValidSequences
 import CloverJIT.Allocation.BlockPlacement
+import CloverJIT.Allocation.Materialization
 import CloverJIT.Allocation.EntryOrigins
 import CloverJIT.Allocation.EntryAgreement
 import CloverJIT.Allocation.SplitAgreement
@@ -1218,3 +1219,11 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.placeBlocks_validSchedule' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.placeBlocks_validSchedule
+
+/-- info: 'CloverJIT.Allocation.Assignment.materialize_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.materialize_sound
+
+/-- info: 'CloverJIT.Allocation.allocation_materialize_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.allocation_materialize_sound
