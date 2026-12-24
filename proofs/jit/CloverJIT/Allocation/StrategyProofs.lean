@@ -7,6 +7,19 @@ namespace CloverJIT.Allocation
 variable {T : Target} {bs : Array (Bundle T)} {a : AllocationTarget T} {w : Weight T}
   {s : Assignment bs} {sl : SliceId bs.size}
 
+theorem eraseDups_nodup {K : Type} [DecidableEq K] (xs : List K) : xs.eraseDups.Nodup := by
+  suffices ∀ n, xs.length ≤ n → xs.eraseDups.Nodup from this _ (Nat.le_refl _)
+  intro n
+  induction n generalizing xs with
+  | zero => cases xs <;> simp
+  | succ n ih =>
+    cases xs with
+    | nil => simp
+    | cons x xs =>
+      intro le
+      rw [List.eraseDups_cons, List.nodup_cons]
+      exact ⟨by simp, ih _ (Nat.le_trans (List.length_filter_le _ _) (Nat.le_of_succ_le_succ le))⟩
+
 namespace Assignment
 
 theorem unassigned_iff :

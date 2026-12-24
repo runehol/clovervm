@@ -225,22 +225,9 @@ theorem split_binding (h : ValidPartition b ss) (wf : WellFormedBundle a b)
 
 variable {K : Type} [DecidableEq K]
 
-private theorem distinct (xs : List K) : xs.eraseDups.Nodup := by
-  suffices ∀ n, xs.length ≤ n → xs.eraseDups.Nodup from this _ (Nat.le_refl _)
-  intro n
-  induction n generalizing xs with
-  | zero => cases xs <;> simp
-  | succ n ih =>
-    cases xs with
-    | nil => simp
-    | cons x xs =>
-      intro le
-      rw [List.eraseDups_cons, List.nodup_cons]
-      exact ⟨by simp, ih _ (Nat.le_trans (List.length_filter_le _ _) (Nat.le_of_succ_le_succ le))⟩
-
 theorem group_keys (moves : List (K × Transfer T)) :
     ((group moves).map Prod.fst).Nodup := by
-  simpa [group, Function.comp_def] using distinct (moves.map Prod.fst)
+  simpa [group, Function.comp_def] using eraseDups_nodup (moves.map Prod.fst)
 
 theorem group_lookup (moves : List (K × Transfer T)) (k : K) :
     (group moves).lookup k =

@@ -444,9 +444,12 @@ Hold packing and the eviction weight function fixed throughout the search.
 - [x] **7d.1** [Enumerate legal cuts](../proofs/jit/CloverJIT/Allocation/LegalCuts.lean)
   for a selected slice. Prove membership equivalent to `LegalCut` and rule
   out duplicates. Keep `findCut` for the reference strategy.
-- [ ] **7d.2** Enumerate permitted placements for a selected slice. Settle
-  how to count equivalent storage accesses and fresh spill slot names when
-  proving enumeration completeness.
+- [x] **7d.2** [Enumerate permitted placements](../proofs/jit/CloverJIT/Allocation/LegalPlacements.lean)
+  for a pending slice. Count physical accesses by storage identity. Try each
+  distinct used spill ID of the right size and one fresh ID from `freshSlot`.
+  Prove soundness, completeness under this naming rule and uniqueness by
+  storage. The rule applies only to exhaustive search. Explicit actions may
+  still name any fresh slot of the right size.
 - [ ] **7d.3** Explore permitted steps for every pending slice. Search small
   problems exhaustively and report search limits for larger problems.
 - [ ] **7d.4** Score completed paths by estimated frequency-weighted transfer cost.

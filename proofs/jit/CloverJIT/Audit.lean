@@ -38,6 +38,7 @@ import CloverJIT.Allocation.Ownership
 import CloverJIT.Allocation.Loop
 import CloverJIT.Allocation.Termination
 import CloverJIT.Allocation.ReferenceStrategyProofs
+import CloverJIT.Allocation.LegalPlacements
 import CloverJIT.Allocation.StrategyProofs
 import CloverJIT.Allocation.PlaceProofs
 import CloverJIT.Allocation.LegalCuts
@@ -706,6 +707,18 @@ import CloverJIT.AssemblyProofs
 #print axioms CloverJIT.Allocation.Strategy.initial_valid
 
 /- Reference selection and completeness of finite placement and cut probes -/
+
+/-- info: 'CloverJIT.Allocation.Assignment.legalPlacements_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.legalPlacements_sound
+
+/-- info: 'CloverJIT.Allocation.Assignment.legalPlacements_complete' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.legalPlacements_complete
+
+/-- info: 'CloverJIT.Allocation.Assignment.legalPlacements_nodup' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.legalPlacements_nodup
 
 /-- info: 'CloverJIT.Allocation.ReferenceStrategy.select' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

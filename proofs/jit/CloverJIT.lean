@@ -70,6 +70,8 @@ import CloverJIT.Allocation.Ownership
 import CloverJIT.Allocation.StrategyExamples
 import CloverJIT.Allocation.ReferenceStrategy
 import CloverJIT.Allocation.ReferenceStrategyProofs
+import CloverJIT.Allocation.LegalPlacements
+import CloverJIT.Allocation.LegalPlacementsExamples
 import CloverJIT.Allocation.Termination
 import CloverJIT.Allocation.Loop
 import CloverJIT.Allocation.Progress
