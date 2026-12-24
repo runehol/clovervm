@@ -1130,6 +1130,10 @@ import CloverJIT.AssemblyProofs
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.edge_binding_value
 
+/-- info: 'CloverJIT.Allocation.Assignment.edge_parameter_agreement' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.edge_parameter_agreement
+
 /-- info: 'CloverJIT.Allocation.Assignment.same_index' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.same_index

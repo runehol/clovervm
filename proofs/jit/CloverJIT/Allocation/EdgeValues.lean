@@ -35,6 +35,14 @@ theorem LiveRangeScan.edge_argument (wf : WellFormed a scan)
       simp [Occurrence.valid, anchor, defn] at ok
     · exact (rest _ hu).1
 
+/-- Passing arguments on one arm relates two executions. Only the supplied
+    parameters are constrained, even when both executions use the same anchors. -/
+def LiveRangeScan.EdgeValuesAgree (scan : LiveRangeScan T) (edge : BlockEdgeId)
+    (predecessor successor : OccurrenceAnchor → V) : Prop :=
+  ∀ b ∈ scan.edgeBindings, b.edge = edge →
+    ∀ r ∈ scan.liveRanges, b.argument ∈ r.occurrences.map Occurrence.anchor →
+      ∀ d, r.occurrences.head? = some d → successor b.parameter = predecessor d.anchor
+
 namespace Assignment
 
 variable (target : TargetLaws a scratch) (laws : FrameLayoutLaws a s frame)
@@ -80,6 +88,22 @@ theorem edge_binding_value {b : EdgeBinding} (hb : b ∈ scan.edgeBindings)
   rw [← pos] at agree
   exact ⟨r, hr, u, hu, anchor, pos, use,
     edge_use_value target laws wf packed part free done hr hu use binding agree⟩
+
+/-- Parameter agreement follows for each supplied binding independently of
+    whether the scanner supplied every live-in value at the successor. -/
+theorem edge_parameter_agreement {b : EdgeBinding} (hb : b ∈ scan.edgeBindings)
+    {successor : OccurrenceAnchor → V}
+    (passing : scan.EdgeValuesAgree b.edge values successor)
+    (agree : s.Agrees frame (fun _ => values) before (Run.availableAfter b.exitPosition)) :
+    let pub := s.publish frame wf packed part done
+    let h := publish_unique target laws wf packed part free done
+    ∃ dst : PhysicalLocation T, pub.occurrences.lookup b.parameter = some dst ∧
+      execute before (ofSchedule (pub.edgeSequence h b.edge)) (.program dst.2.storage) =
+        successor b.parameter := by
+  obtain ⟨r, hr, u, hu, anchor, _, _, d, head, dst, _, hit, read⟩ :=
+    edge_binding_value target laws wf packed part free done hb agree
+  have value := passing b hb rfl r hr (List.mem_map.mpr ⟨u, hu, anchor⟩) d head
+  exact ⟨dst, hit, read.trans value.symm⟩
 
 end Assignment
 end CloverJIT.Allocation

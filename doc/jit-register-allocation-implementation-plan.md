@@ -273,8 +273,10 @@ check the resulting occurrence order and ownership.
   the final partition that every run covering entry starts with a
   parameter definition supplied by that edge, including when the
   partition contains empty slices.
-- [ ] Relate the predecessor and successor value environments on each
-  supplied edge binding, allowing repeated executions of the same block.
+- [x] [Prove successor parameter agreement](../proofs/jit/CloverJIT/Allocation/EdgeValues.lean).
+  `EdgeValuesAgree` relates the two executions on the selected arm. Each
+  supplied parameter's published location then holds its successor value.
+  This per-binding result does not require entry completeness.
 - [ ] Establish the entry invariant independently for each edge. Validate
   complete sequences with `TraceReads.append_iff`, including reads later
   eliminated by composing exit and edge transfers.

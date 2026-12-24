@@ -267,6 +267,46 @@ example {V : Type} {values : OccurrenceAnchor → V} {before : AnyStorage target
   -- source as arm 0's x1, and conversely for x1.
   exact ⟨val, val', val, val'⟩
 
+-- Re-entering the same block reuses both anchors. Arm 0 swaps the
+-- parameter values on each traversal and arm 1 leaves them unchanged.
+private def loopValues (i j : Nat) (k : OccurrenceAnchor) : Nat :=
+  if k = param.anchor then i else if k = second.anchor then j else 0
+
+private theorem swapValues (i j : Nat) :
+    swapScan.EdgeValuesAgree ⟨0⟩ (loopValues i j) (loopValues j i) := by
+  simp [LiveRangeScan.EdgeValuesAgree, swapScan, LiveRangeScan.edgeBindings,
+    LiveRangeScan.endpoint, edge, range, argument, second, param, loopValues]
+
+example : swapScan.EdgeValuesAgree ⟨0⟩ (loopValues 10 20) (loopValues 20 10) :=
+  swapValues 10 20
+
+example : swapScan.EdgeValuesAgree ⟨0⟩ (loopValues 20 10) (loopValues 10 20) :=
+  swapValues 20 10
+
+example : swapScan.EdgeValuesAgree ⟨1⟩ (loopValues 10 20) (loopValues 10 20) := by
+  simp [LiveRangeScan.EdgeValuesAgree, swapScan, LiveRangeScan.edgeBindings,
+    LiveRangeScan.endpoint, edge, range, argument, second, param, loopValues]
+
+example : ¬ swapScan.EdgeValuesAgree ⟨0⟩ (loopValues 10 20) (loopValues 10 20) := by
+  intro passing
+  have wrong := passing ⟨⟨0⟩, (argument 0).anchor, second.anchor, 6, 1⟩ List.mem_cons_self rfl
+    (range [param, argument 0, argument 1]) List.mem_cons_self
+    (.tail _ List.mem_cons_self) param rfl
+  contradiction
+
+-- The published destination of the first binding receives the successor's
+-- value for the second parameter, even though the anchor also exists before.
+example {before : AnyStorage target → Nat}
+    (agree : swap.Agrees layout (fun _ => loopValues 10 20) before (Run.availableAfter 6)) :
+    execute before (ofSchedule (swapPub.edgeSequence swapUnique ⟨0⟩)) (.program (x 1)) = 10 := by
+  obtain ⟨dst, hit, read⟩ := Assignment.edge_parameter_agreement machineLaws swapLayout
+    (by decide) swapPacked swapValid.1 swapValid.2.2 swapDone
+    (b := ⟨⟨0⟩, (argument 0).anchor, second.anchor, 6, 1⟩) List.mem_cons_self
+    (swapValues 10 20) agree
+  change some ⟨.gpr64, (reg 1).project layout⟩ = some dst at hit
+  rw [← Option.some.inj hit] at read
+  exact read
+
 -- Both arms pass x2 twice. Bindings for the arms are interleaved,
 -- and arm 0 visits the two parameters in reverse bundle order.
 private def repeatedScan : LiveRangeScan target :=
