@@ -15,7 +15,7 @@ namespace cl::jit::allocation
 {
     using Position = uint64_t;
 
-    constexpr Position early(Position p) { return p - p % 2; }
+    constexpr Position early(Position p) { return p & ~Position{1}; }
     constexpr Position late(Position p) { return early(p) + 1; }
     constexpr Position next(Position p) { return early(p) + 2; }
 

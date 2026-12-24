@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <bitset>
 #include <limits>
+#include <span>
 
 namespace cl::jit::allocation
 {
@@ -17,44 +18,48 @@ namespace cl::jit::allocation
         {
             if(range.occurrences.empty())
                 return false;
-            const Occurrence &def = range.occurrences.front();
-            Position previous = def.position;
-            for(const Occurrence &o: range.occurrences)
-            {
+            const auto valid_occurrence = [&](const Occurrence &o) {
                 // Leave room for the exclusive end of the instruction.
-                if(o.position >= std::numeric_limits<Position>::max() - 1 ||
-                   o.position < previous)
+                if(o.position >= std::numeric_limits<Position>::max() - 1)
                     return false;
-                previous = o.position;
                 const auto *fixed = std::get_if<FixedLocation>(&o.requirement);
-                if(fixed && !target.valid_fixed(range.type, fixed->location))
+                return !fixed ||
+                       target.valid_fixed(range.type, fixed->location);
+            };
+
+            using enum OccurrenceAnchor::Kind;
+            const Occurrence &def = range.occurrences.front();
+            const auto uses = std::span(range.occurrences).subspan(1);
+            if(def.kind != OccurrenceKind::Def || !valid_occurrence(def))
+                return false;
+            if(def.anchor.kind() != Result)
+            {
+                if(!uses.empty())
                     return false;
-                using enum OccurrenceAnchor::Kind;
-                if(&o == &def)
-                {
-                    if(o.kind != OccurrenceKind::Def)
-                        return false;
-                    if(o.anchor.kind() == Result)
-                        continue;
-                    if(range.occurrences.size() != 1)
-                        return false;
-                    const bool fixed_register =
-                        fixed && fixed->location.is_register();
-                    if(o.anchor.kind() == Temporary)
-                        return o.position == early(o.position) &&
-                               (fixed_register ||
-                                std::holds_alternative<AnyRegister>(
-                                    o.requirement));
-                    return o.anchor.kind() == Clobber &&
-                           o.position == late(o.position) && fixed_register;
-                }
-                if(o.kind != OccurrenceKind::Use ||
-                   early(o.position) < next(def.position))
+                const auto *fixed =
+                    std::get_if<FixedLocation>(&def.requirement);
+                const bool fixed_register =
+                    fixed && fixed->location.is_register();
+                if(def.anchor.kind() == Temporary)
+                    return def.position == early(def.position) &&
+                           (fixed_register ||
+                            std::holds_alternative<AnyRegister>(
+                                def.requirement));
+                return def.anchor.kind() == Clobber &&
+                       def.position == late(def.position) && fixed_register;
+            }
+
+            Position earliest = next(def.position);
+            for(const Occurrence &use: uses)
+            {
+                if(use.kind != OccurrenceKind::Use || use.position < earliest ||
+                   !valid_occurrence(use))
                     return false;
-                if(o.anchor.kind() != Operand &&
-                   !(o.anchor.kind() == EdgeArgument &&
-                     o.position == early(o.position)))
+                if(use.anchor.kind() != Operand &&
+                   !(use.anchor.kind() == EdgeArgument &&
+                     use.position == early(use.position)))
                     return false;
+                earliest = use.position;
             }
             return true;
         }
