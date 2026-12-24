@@ -1,3 +1,4 @@
+import CloverJIT.AllocationDifferential.Target
 import CloverJIT.Allocation.EdgeDestinations
 import CloverJIT.Allocation.SplitDestinations
 import CloverJIT.Allocation.OriginKeys
@@ -46,8 +47,8 @@ import CloverJIT.Allocation.ProblemProofs
 import CloverJIT.AssemblyProofs
 
 /- Guard the exact transitive axiom dependencies of the public claims.
-   AssemblyProofs imports the block and verifier proof chains. The runner
-   and concrete examples are outside this audit.
+   AssemblyProofs imports the block and verifier proof chains. The JSON
+   adapters and executable examples are outside this audit.
 
    Classical.choice enters through optimalRequirements (deciding an existential
    over program storage), List.perm_iff_count in the write check, and
@@ -1317,3 +1318,15 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.Assignment.published_edge_placed' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.published_edge_placed
+
+/- Concrete differential target. The shared partialOverlap predicate
+   brings in Classical.choice through Boolean inequality on Int offsets.
+   The abstract allocator theorems above remain independent of it. -/
+
+/-- info: 'CloverJIT.AllocationDifferential.targetLaws' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.AllocationDifferential.targetLaws
+
+/-- info: 'CloverJIT.AllocationDifferential.physicalScratchExcluded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.AllocationDifferential.physicalScratchExcluded

@@ -378,6 +378,13 @@ check the resulting occurrence order and ownership.
 
 ## 7. Lean and C++ comparison
 
+- [x] **7a.1** Reuse the materializer's storage and access types in the
+  [concrete allocation target](../proofs/jit/CloverJIT/AllocationDifferential/Target.lean).
+  Prove the target laws for every valid configuration and show that all
+  legally assigned registers exclude both physical scratch registers in
+  their class, including assignments to slices without occurrences.
+  [Check examples](../proofs/jit/CloverJIT/AllocationDifferential/TargetExamples.lean)
+  independently of JSON decoding.
 - [ ] Decode JSON directly into the production target and scan types.
   Run packing, assignment and transfer derivation without a CFG or a
   templated test adapter. Compare transfers by position or `BlockEdgeId`
