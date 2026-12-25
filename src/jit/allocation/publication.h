@@ -6,8 +6,6 @@
 
 #include <absl/container/flat_hash_map.h>
 
-#include <vector>
-
 namespace cl::jit::allocation
 {
     struct AllocationState;
@@ -21,7 +19,7 @@ namespace cl::jit::allocation
         struct Publication
         {
             OccurrenceAssignments assignments;
-            absl::flat_hash_map<Position, std::vector<Transfer>> splits;
+            absl::flat_hash_map<Position, ParallelTransfer> splits;
         };
 
         // Requires a complete assignment. The publication owns its tables.

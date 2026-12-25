@@ -167,7 +167,7 @@ namespace cl::jit
             ASSERT_EQ(1u, phases.size());
             std::optional<int32_t> reload;
             std::optional<int32_t> store;
-            for(const Transfer &transfer: phases.front())
+            for(const Transfer &transfer: phases.front().get())
             {
                 if(register_class(transfer.type) == reload_class &&
                    transfer.source.is_stack())
@@ -1471,9 +1471,9 @@ namespace cl::jit
         auto check = [](TransferSequence sequence, PhysicalLocation source,
                         PhysicalLocation destination) {
             ASSERT_EQ(1u, sequence.size());
-            ASSERT_EQ(1u, sequence.front().size());
+            ASSERT_EQ(1u, sequence.front().get().size());
             EXPECT_EQ((Transfer{AllocationType::SIMD64, source, destination}),
-                      sequence.front().front());
+                      sequence.front().get().front());
         };
         const auto &schedule = published.transfers();
         auto start = schedule.entry(entry);
@@ -1483,10 +1483,10 @@ namespace cl::jit
         check(schedule.edge(right), incoming, reg);
         check(start, incoming, local);
         ASSERT_FALSE(start.empty());
-        ASSERT_FALSE(start.front().empty());
+        ASSERT_FALSE(start.front().get().empty());
         EXPECT_EQ(StackLocationKind::IncomingParameter,
-                  start.front().front().source.stack().kind());
-        EXPECT_EQ(start.front().data(), schedule.entry(entry).front().data());
+                  start.front().get().front().source.stack().kind());
+        EXPECT_EQ(&start.front().get(), &schedule.entry(entry).front().get());
         EXPECT_TRUE(schedule.entry(exit).empty());
         EXPECT_TRUE(schedule.before(ret.id()).empty());
         EXPECT_TRUE(schedule.exit(exit).empty());
@@ -2196,11 +2196,11 @@ namespace cl::jit
                                         constraints, published);
             auto phases = published.transfers().before(call.id());
             ASSERT_EQ(1u, phases.size());
-            ASSERT_EQ(1u, phases.front().size());
+            ASSERT_EQ(1u, phases.front().get().size());
             EXPECT_EQ(
                 (Transfer{AllocationType::GPR64Raw, PhysicalLocation::reg(x1),
                           PhysicalLocation::reg(x1)}),
-                phases.front().front());
+                phases.front().get().front());
             EXPECT_TRUE(materializer::compose_transfers(phases).empty());
         };
         verify({request});
@@ -2258,10 +2258,10 @@ namespace cl::jit
                       ret, BareReturnInstruction::return_value_operand_index));
         auto phases = published->transfers().before(call.id());
         ASSERT_EQ(1u, phases.size());
-        ASSERT_EQ(1u, phases[0].size());
+        ASSERT_EQ(1u, phases[0].get().size());
         EXPECT_EQ((Transfer{AllocationType::GPR64Raw, PhysicalLocation::reg(x2),
                             PhysicalLocation::reg(x1)}),
-                  phases[0][0]);
+                  phases[0].get()[0]);
     }
 
     TEST(JitRegisterAllocator, SpillsFixedOperandCopyCarrierAcrossTrustedCall)
@@ -2353,19 +2353,19 @@ namespace cl::jit
         const auto &schedule = published.transfers();
         auto phases = schedule.before(call.id());
         ASSERT_EQ(2u, phases.size());
-        ASSERT_EQ(1u, phases[0].size());
-        ASSERT_EQ(1u, phases[1].size());
+        ASSERT_EQ(1u, phases[0].get().size());
+        ASSERT_EQ(1u, phases[1].get().size());
         auto spill =
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -40});
         auto source = allocation.locations().physical_location_for(BundleId(0));
         EXPECT_EQ((Transfer{AllocationType::GPR64Raw, source, spill}),
-                  phases[0][0]);
-        ASSERT_TRUE(phases[0][0].destination.is_stack());
+                  phases[0].get()[0]);
+        ASSERT_TRUE(phases[0].get()[0].destination.is_stack());
         EXPECT_EQ(StackLocationKind::SpillSlot,
-                  phases[0][0].destination.stack().kind());
+                  phases[0].get()[0].destination.stack().kind());
         EXPECT_EQ((Transfer{AllocationType::GPR64Raw, spill,
                             PhysicalLocation::reg(x1)}),
-                  phases[1][0]);
+                  phases[1].get()[0]);
         auto composed = materializer::compose_transfers(phases);
         ASSERT_FALSE(composed.empty());
         for(const Transfer &transfer: composed)
@@ -2374,10 +2374,10 @@ namespace cl::jit
         }
         auto reload = schedule.before(return_instruction.id());
         ASSERT_EQ(1u, reload.size());
-        ASSERT_EQ(1u, reload[0].size());
+        ASSERT_EQ(1u, reload[0].get().size());
         EXPECT_EQ((Transfer{AllocationType::GPR64Raw, spill,
                             PhysicalLocation::reg(x0)}),
-                  reload[0][0]);
+                  reload[0].get()[0]);
 
         auto *rebuilt = output.graph->normal_entry_block();
         ASSERT_EQ(5u, rebuilt->instruction_ids().size());

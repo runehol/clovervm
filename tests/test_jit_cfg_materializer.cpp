@@ -174,12 +174,12 @@ namespace cl::jit
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -8});
         const PhysicalLocation destination =
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -16});
-        const std::array reload{Transfer{AllocationType::GPR64Raw, source,
-                                         PhysicalLocation::reg(x(1))}};
-        const std::array copy{move(x(2), x(1))};
-        const std::array store{Transfer{AllocationType::GPR64Raw,
-                                        PhysicalLocation::reg(x(2)),
-                                        destination}};
+        const ParallelTransfer reload{
+            {AllocationType::GPR64Raw, source, PhysicalLocation::reg(x(1))}};
+        const ParallelTransfer copy{move(x(2), x(1))};
+        const ParallelTransfer store{{AllocationType::GPR64Raw,
+                                      PhysicalLocation::reg(x(2)),
+                                      destination}};
         Schedule schedule;
         schedule.entries[entry] = {reload, reload};
         schedule.instructions[ret.id()] = {copy, store};
@@ -218,10 +218,10 @@ namespace cl::jit
         auto a = PhysicalLocation::stack({StackLocationKind::SpillSlot, -56});
         auto b =
             PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -16});
-        const std::array simd{move(v(1), v(2)), move(v(2), v(1))};
-        const std::array gpr{Transfer{AllocationType::GPR64Raw, b, a},
-                             Transfer{AllocationType::GPR64Raw, a, b}};
-        const std::array last{move(x(3), x(0))};
+        const ParallelTransfer simd{move(v(1), v(2)), move(v(2), v(1))};
+        const ParallelTransfer gpr{{AllocationType::GPR64Raw, b, a},
+                                   {AllocationType::GPR64Raw, a, b}};
+        const ParallelTransfer last{move(x(3), x(0))};
         Schedule schedule;
         schedule.entries[entry] = {simd};
         schedule.instructions[value.id()] = {gpr};
@@ -279,11 +279,11 @@ namespace cl::jit
         auto jump = builder.emplace_instruction<UnconditionalBranchInstruction>(
             loop, back);
         auto *original = builder.finalize();
-        const std::array before{move(x(4), x(3))};
-        const std::array exit{move(x(1), x(0))};
-        const std::array taken{move(x(2), x(1))};
-        const std::array other{move(x(3), x(1))};
-        const std::array repeat{move(v(5), v(4))};
+        const ParallelTransfer before{move(x(4), x(3))};
+        const ParallelTransfer exit{move(x(1), x(0))};
+        const ParallelTransfer taken{move(x(2), x(1))};
+        const ParallelTransfer other{move(x(3), x(1))};
+        const ParallelTransfer repeat{move(v(5), v(4))};
         Schedule schedule;
         schedule.instructions[branch.id()] = {before};
         schedule.exits[entry] = {exit};
@@ -345,7 +345,7 @@ namespace cl::jit
         EXPECT_EQ(back, loop->block_successor_edges()[0]);
         EXPECT_EQ(2u, back->arguments().size());
 
-        const std::array swap{move(x(1), x(0)), move(x(0), x(1))};
+        const ParallelTransfer swap{move(x(1), x(0)), move(x(0), x(1))};
         Schedule cancelled;
         cancelled.exits[loop] = {swap};
         cancelled.edges[back] = {swap};
@@ -392,11 +392,11 @@ namespace cl::jit
             target, TaggedValueRef(value));
         ControlFlowGraph *original = builder.finalize();
 
-        const std::array swap{move(x(1), x(0)), move(x(0), x(1))};
-        const std::array before{move(x(4), x(3))};
-        const std::array exit{move(x(1), x(0))};
-        const std::array taken{move(x(2), x(1))};
-        const std::array repeat{move(v(5), v(4))};
+        const ParallelTransfer swap{move(x(1), x(0)), move(x(0), x(1))};
+        const ParallelTransfer before{move(x(4), x(3))};
+        const ParallelTransfer exit{move(x(1), x(0))};
+        const ParallelTransfer taken{move(x(2), x(1))};
+        const ParallelTransfer repeat{move(v(5), v(4))};
         Schedule mixed;
         mixed.entries[entry] = {swap};
         mixed.instructions[jump.id()] = {swap, before};
@@ -433,13 +433,13 @@ namespace cl::jit
             PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -8});
         const PhysicalLocation b =
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -16});
-        const std::array incoming{
-            Transfer{GPR64Raw, PhysicalLocation::reg(x(1)), a},
-            Transfer{SIMD64, a, PhysicalLocation::reg(v(0))},
-            Transfer{SIMD64, PhysicalLocation::reg(v(1)), b},
-            Transfer{GPR64Raw, b, PhysicalLocation::reg(x(2))}};
-        const std::array before{Transfer{SIMD64, PhysicalLocation::reg(v(0)),
-                                         PhysicalLocation::reg(v(2))}};
+        const ParallelTransfer incoming{
+            {GPR64Raw, PhysicalLocation::reg(x(1)), a},
+            {SIMD64, a, PhysicalLocation::reg(v(0))},
+            {SIMD64, PhysicalLocation::reg(v(1)), b},
+            {GPR64Raw, b, PhysicalLocation::reg(x(2))}};
+        const ParallelTransfer before{
+            {SIMD64, PhysicalLocation::reg(v(0)), PhysicalLocation::reg(v(2))}};
         Schedule schedule;
         schedule.entries[entry] = {incoming};
         schedule.instructions[value.id()] = {before};
@@ -490,10 +490,8 @@ namespace cl::jit
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -56});
         const PhysicalLocation b =
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -64});
-        const std::array swap{Transfer{GPR64Raw, b, alias},
-                              Transfer{SIMD64, a, b}};
-        const std::array undo{Transfer{SIMD64, b, a},
-                              Transfer{GPR64Raw, alias, b}};
+        const ParallelTransfer swap{{GPR64Raw, b, alias}, {SIMD64, a, b}};
+        const ParallelTransfer undo{{SIMD64, b, a}, {GPR64Raw, alias, b}};
         Schedule schedule;
         schedule.exits[entry] = {swap};
         schedule.edges[yes] = {undo};
@@ -540,9 +538,9 @@ namespace cl::jit
         for(AllocationType type:
             {AllocationType::GPR32Raw, AllocationType::SIMD128})
         {
-            const std::array phase{
-                Transfer{type, PhysicalLocation::reg({register_class(type), 0}),
-                         PhysicalLocation::reg({register_class(type), 1})}};
+            const ParallelTransfer phase{
+                {type, PhysicalLocation::reg({register_class(type), 0}),
+                 PhysicalLocation::reg({register_class(type), 1})}};
             Schedule schedule;
             schedule.entries[entry] = {phase};
             EXPECT_DEATH(
@@ -580,7 +578,7 @@ namespace cl::jit
                 PhysicalLocation::reg({register_class(type), 0});
             const PhysicalLocation b =
                 PhysicalLocation::reg({register_class(type), 1});
-            const std::array swap{Transfer{type, a, b}, Transfer{type, b, a}};
+            const ParallelTransfer swap{{type, a, b}, {type, b, a}};
 
             Schedule before;
             before.instructions[jump.id()] = {swap, swap};

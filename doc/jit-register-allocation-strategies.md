@@ -2401,12 +2401,12 @@ instruction.
 | Individual successor edge | `edge(edge)` | `edge.moves` |
 
 The proposed [published schedule](../src/jit/allocation_publication.h)
-stores one `std::vector<Transfer>` per populated point. Remove the
+stores one `ParallelTransfer` per populated point. Remove the
 separate fixed operand copy phase.
 Each [fixed use](#fixed-locations) already owns its required location
 through its slice. The [C++ schedule interface](../src/jit/transfer_schedule.h)
-returns an empty sequence or a single parallel phase borrowing that
-vector. Keep the vectors stable and the original graph alive throughout
+returns an empty sequence or a single reference to that vector.
+Keep the vectors stable and the original graph alive throughout
 [materialization](../src/jit/cfg_materializer.h). Exit and edge remain
 distinct queries, so their composition can still contain two phases.
 

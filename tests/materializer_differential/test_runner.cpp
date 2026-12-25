@@ -23,10 +23,7 @@ namespace cl::jit::differential
         {
             ASSERT_EQ(expected.size(), actual.size());
             for(size_t i = 0; i < expected.size(); ++i)
-            {
-                EXPECT_EQ(expected[i].size(), actual[i].size());
-                EXPECT_EQ(expected[i].data(), actual[i].data());
-            }
+                EXPECT_EQ(&expected[i], &actual[i].get());
         }
     }  // namespace
 

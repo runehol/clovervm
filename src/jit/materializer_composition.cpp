@@ -20,7 +20,7 @@ namespace cl::jit::materializer
             for(auto phase = phases.rbegin(); phase != phases.rend(); ++phase)
             {
                 const Storage key = storage(type, location);
-                for(const Transfer &transfer: *phase)
+                for(const Transfer &transfer: phase->get())
                 {
                     if(transfer.type == type &&
                        destination_storage(transfer) == key)
@@ -35,10 +35,10 @@ namespace cl::jit::materializer
         }
     }  // namespace
 
-    std::vector<Transfer> compose_transfers(const TransferSequence &phases)
+    ParallelTransfer compose_transfers(const TransferSequence &phases)
     {
-        std::vector<Transfer> result;
-        for(ParallelTransfer phase: phases)
+        ParallelTransfer result;
+        for(const ParallelTransfer &phase: phases)
         {
             for(const Transfer &transfer: phase)
             {

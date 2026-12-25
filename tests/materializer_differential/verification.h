@@ -9,7 +9,7 @@
 
 namespace cl::jit::differential
 {
-    using Phase = std::vector<Transfer>;
+    using Phase = ParallelTransfer;
     using Sequence = std::vector<Phase>;
 
     struct Origin

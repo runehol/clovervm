@@ -19,7 +19,7 @@ namespace cl::jit::allocation::detail
         };
 
         template <typename Key>
-        void add_transfer(absl::flat_hash_map<Key, std::vector<Transfer>> &sets,
+        void add_transfer(absl::flat_hash_map<Key, ParallelTransfer> &sets,
                           Key key, AllocationType type, PhysicalLocation source,
                           PhysicalLocation destination)
         {

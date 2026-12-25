@@ -1069,7 +1069,7 @@ namespace cl::jit
             }
         }
 
-        void verify_transfer_registers(ParallelTransfer phase,
+        void verify_transfer_registers(const ParallelTransfer &phase,
                                        const AllocationConstraints &constraints)
         {
             for(const Transfer &transfer: phase)
@@ -1098,11 +1098,11 @@ namespace cl::jit
 
         struct ExpectedTransfers
         {
-            std::vector<Transfer> regular;
-            std::vector<Transfer> fixed;
+            ParallelTransfer regular;
+            ParallelTransfer fixed;
         };
 
-        void verify_phase(ParallelTransfer expected,
+        void verify_phase(const ParallelTransfer &expected,
                           const TransferSequence &actual, size_t &index)
         {
             if(expected.empty())
@@ -1111,7 +1111,7 @@ namespace cl::jit
             }
             if(index >= actual.size() ||
                !std::ranges::equal(
-                   expected, actual[index],
+                   expected, actual[index].get(),
                    [](const Transfer &a, const Transfer &b) {
                        return a.type == b.type &&
                               same_location(a.source, b.source) &&
@@ -1150,7 +1150,7 @@ namespace cl::jit
         size_t phase_id = 0;
         for(const TransferSequence *part: {&first, &second})
         {
-            for(ParallelTransfer phase: *part)
+            for(const ParallelTransfer &phase: *part)
             {
                 ++phase_id;
                 // The first read infers the incoming type. All other reads
@@ -1234,7 +1234,7 @@ namespace cl::jit
             {
                 fatal("unexpected published JIT transfer phase");
             }
-            for(ParallelTransfer phase: actual)
+            for(const ParallelTransfer &phase: actual)
             {
                 verify_transfer_registers(phase, constraints);
             }

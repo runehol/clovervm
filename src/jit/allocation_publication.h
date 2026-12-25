@@ -9,7 +9,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <utility>
-#include <vector>
 
 namespace cl::jit
 {
@@ -39,8 +38,8 @@ namespace cl::jit
 
     class PublishedAllocation;
 
-    // Keys borrow original CFG identities. Phase spans borrow immutable
-    // transfer storage owned by the schedule, independent of the allocator.
+    // Keys borrow original CFG identities. Sequences borrow immutable
+    // phase vectors owned by the schedule, independent of the allocator.
     class ResolvedTransferSchedule
     {
     public:
@@ -72,8 +71,8 @@ namespace cl::jit
         TransferSequence lookup(TransferPoint point) const;
         struct Phases
         {
-            std::vector<Transfer> regular;
-            std::vector<Transfer> fixed_operand_copies;
+            ParallelTransfer regular;
+            ParallelTransfer fixed_operand_copies;
         };
 
         absl::flat_hash_map<TransferPoint, Phases> points_;

@@ -2178,15 +2178,16 @@ struct Transfer
     PhysicalLocation destination;
 };
 
-using ParallelTransfer = std::span<const Transfer>;
-using TransferSequence = absl::InlinedVector<ParallelTransfer, 2>;
+using ParallelTransfer = std::vector<Transfer>;
+using TransferSequence =
+    absl::InlinedVector<std::reference_wrapper<const ParallelTransfer>, 2>;
 ```
 
 `entry(block)`, `before(id)`, `exit(block)` and `edge(edge)` return ordered
-sequences by value. Each owns its phase descriptors and borrows immutable
-transfers from the provider throughout materialization. This supports
-concatenation without copying transfers or borrowing a local descriptor
-array. Query exit once per branch and each arm by its original `BlockEdge *`,
+sequences by value. The provider owns each parallel phase and keeps its
+vector alive, immutable and at a stable address throughout materialization.
+Concatenating sequences copies only references to those vectors.
+Query exit once per branch and each arm by its original `BlockEdge *`,
 even when targets coincide.
 
 [`compose_transfers`](../src/jit/materializer_composition.cpp) takes the complete

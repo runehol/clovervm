@@ -135,8 +135,7 @@ namespace cl::jit
         };
         for(const BundleTransferSet &set: allocation.transfers().sets())
         {
-            std::vector<Transfer> &regular =
-                schedule.points_[set.point].regular;
+            ParallelTransfer &regular = schedule.points_[set.point].regular;
             regular.reserve(set.transfers.size());
             for(const BundleTransfer &transfer: set.transfers)
             {

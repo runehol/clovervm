@@ -185,7 +185,7 @@ namespace cl::jit::materializer
 
     Copies lower_transfers(const TransferSequence &phases)
     {
-        const std::vector<Transfer> normalized = compose_transfers(phases);
+        const ParallelTransfer normalized = compose_transfers(phases);
         std::vector<PendingAssignment> pending;
         pending.reserve(normalized.size());
         for(const Transfer &transfer: normalized)

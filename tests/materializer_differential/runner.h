@@ -40,7 +40,7 @@ namespace cl::jit::differential
     };
 
     // The session owns the graph. Keep the decoded fixture alive and unchanged
-    // while using the schedule or any phase spans returned by its queries.
+    // while using the schedule or any phase references returned by its queries.
     FixtureInput build_input(CompilationSession &session,
                              const Fixture &fixture);
     FixtureInput build_input(CompilationSession &, const Fixture &&) = delete;

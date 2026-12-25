@@ -2,7 +2,6 @@
 
 #include <gtest/gtest.h>
 
-#include <array>
 #include <cstddef>
 #include <type_traits>
 #include <variant>
@@ -77,7 +76,8 @@ namespace cl::jit::materializer
 
     TEST(JitMaterializerResolver, EmptyAndCancellingSchedules)
     {
-        const std::array swap{write(GPR64Raw, x1, x2), write(GPR64Raw, x2, x1)};
+        const ParallelTransfer swap{write(GPR64Raw, x1, x2),
+                                    write(GPR64Raw, x2, x1)};
         check({}, {});
         check({swap, swap}, {});
     }
@@ -85,8 +85,9 @@ namespace cl::jit::materializer
     TEST(JitMaterializerResolver,
          ReadingAliasedSlotPrecedesOverwriteAcrossClasses)
     {
-        const std::array phase{write(GPR64Raw, alias, x1), write(SIMD64, d0, a),
-                               write(SIMD64, b, d1), write(GPR64Raw, x2, b)};
+        const ParallelTransfer phase{write(GPR64Raw, alias, x1),
+                                     write(SIMD64, d0, a), write(SIMD64, b, d1),
+                                     write(GPR64Raw, x2, b)};
         check({phase}, {{SIMD64, LoadStack{d0, a}},
                         {GPR64Raw, LoadStack{x2, b}},
                         {GPR64Raw, StoreStack{alias, x1}},
@@ -95,7 +96,8 @@ namespace cl::jit::materializer
 
     TEST(JitMaterializerResolver, CycleSaveUsesReaderTypeAndStackKind)
     {
-        const std::array phase{write(GPR64Raw, alias, b), write(SIMD64, b, a)};
+        const ParallelTransfer phase{write(GPR64Raw, alias, b),
+                                     write(SIMD64, b, a)};
         check({phase}, {{SIMD64, LoadStack{saved, a}},
                         {GPR64Raw, LoadStack{temp, b}},
                         {GPR64Raw, StoreStack{alias, temp}},
@@ -104,9 +106,9 @@ namespace cl::jit::materializer
 
     TEST(JitMaterializerResolver, WidthChangesAndInterleavedCycles)
     {
-        const std::array phase{write(GPR64Raw, x1, x2), write(GPR32Raw, x0, x3),
-                               write(GPR32Raw, x2, x1),
-                               write(GPR64Raw, x3, x0)};
+        const ParallelTransfer phase{
+            write(GPR64Raw, x1, x2), write(GPR32Raw, x0, x3),
+            write(GPR32Raw, x2, x1), write(GPR64Raw, x3, x0)};
         check({phase}, {{GPR32Raw, Mov{saved, x1}},
                         {GPR64Raw, Mov{x1, x2}},
                         {GPR32Raw, Mov{x2, saved}},
@@ -117,8 +119,9 @@ namespace cl::jit::materializer
 
     TEST(JitMaterializerResolver, InterleavedCyclesUseTheirOwnScratchClass)
     {
-        const std::array phase{write(SIMD64, d0, d1), write(GPR64Raw, x1, x2),
-                               write(GPR64Raw, x2, x1), write(SIMD64, d1, d0)};
+        const ParallelTransfer phase{
+            write(SIMD64, d0, d1), write(GPR64Raw, x1, x2),
+            write(GPR64Raw, x2, x1), write(SIMD64, d1, d0)};
         check({phase}, {{SIMD64, Mov{saved, d0}},
                         {SIMD64, Mov{d0, d1}},
                         {SIMD64, Mov{d1, saved}},
@@ -129,7 +132,8 @@ namespace cl::jit::materializer
 
     TEST(JitMaterializerResolver, StackSwapKeepsSavedLiveAcrossTemporary)
     {
-        const std::array phase{write(GPR64Raw, a, b), write(GPR64Raw, b, a)};
+        const ParallelTransfer phase{write(GPR64Raw, a, b),
+                                     write(GPR64Raw, b, a)};
         check({phase}, {{GPR64Raw, LoadStack{saved, a}},
                         {GPR64Raw, LoadStack{temp, b}},
                         {GPR64Raw, StoreStack{a, temp}},
@@ -138,8 +142,9 @@ namespace cl::jit::materializer
 
     TEST(JitMaterializerResolver, ReadyRegisterTiesAndLastReader)
     {
-        const std::array phase{write(GPR64Raw, x0, x1), write(GPR64Raw, x1, x2),
-                               write(SIMD128, d0, d1), write(GPR64Raw, x3, x1)};
+        const ParallelTransfer phase{
+            write(GPR64Raw, x0, x1), write(GPR64Raw, x1, x2),
+            write(SIMD128, d0, d1), write(GPR64Raw, x3, x1)};
         check({phase}, {{GPR64Raw, Mov{x0, x1}},
                         {SIMD128, Mov{d0, d1}},
                         {GPR64Raw, Mov{x3, x1}},
@@ -148,8 +153,9 @@ namespace cl::jit::materializer
 
     TEST(JitMaterializerResolver, StoreReleasesLoadBeforeStackCopy)
     {
-        const std::array phase{write(GPR64Raw, b, alias),
-                               write(GPR64Raw, c, x0), write(GPR64Raw, x0, a)};
+        const ParallelTransfer phase{write(GPR64Raw, b, alias),
+                                     write(GPR64Raw, c, x0),
+                                     write(GPR64Raw, x0, a)};
         check({phase}, {{GPR64Raw, StoreStack{c, x0}},
                         {GPR64Raw, LoadStack{x0, a}},
                         {GPR64Raw, StoreStack{b, x0}}});
@@ -157,8 +163,9 @@ namespace cl::jit::materializer
 
     TEST(JitMaterializerResolver, ComposedLoadFeedsRegisterAndStack)
     {
-        const std::array first{write(SIMD64, d0, a)};
-        const std::array second{write(SIMD64, d1, d0), write(SIMD64, b, d0)};
+        const ParallelTransfer first{write(SIMD64, d0, a)};
+        const ParallelTransfer second{write(SIMD64, d1, d0),
+                                      write(SIMD64, b, d0)};
         check({first, second}, {{SIMD64, LoadStack{d0, a}},
                                 {SIMD64, Mov{d1, d0}},
                                 {SIMD64, StoreStack{b, d0}}});
@@ -166,8 +173,9 @@ namespace cl::jit::materializer
 
     TEST(JitMaterializerResolver, LoadReuseImmediatelyReleasesAliasedWriter)
     {
-        const std::array phase{write(SIMD64, a, d0), write(GPR64Raw, x0, alias),
-                               write(GPR64Raw, b, a)};
+        const ParallelTransfer phase{write(SIMD64, a, d0),
+                                     write(GPR64Raw, x0, alias),
+                                     write(GPR64Raw, b, a)};
         check({phase}, {{GPR64Raw, LoadStack{x0, alias}},
                         {SIMD64, StoreStack{a, d0}},
                         {GPR64Raw, StoreStack{b, x0}}});
@@ -175,9 +183,9 @@ namespace cl::jit::materializer
 
     TEST(JitMaterializerResolver, ReadyStackCopyBeforeBlockedCycle)
     {
-        const std::array phase{write(GPR64Raw, x0, a),
-                               write(GPR64Raw, alias, x0),
-                               write(GPR64Raw, b, a)};
+        const ParallelTransfer phase{write(GPR64Raw, x0, a),
+                                     write(GPR64Raw, alias, x0),
+                                     write(GPR64Raw, b, a)};
         check({phase}, {{GPR64Raw, LoadStack{temp, a}},
                         {GPR64Raw, StoreStack{b, temp}},
                         {GPR64Raw, Mov{saved, x0}},

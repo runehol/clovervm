@@ -77,9 +77,9 @@ namespace cl::jit
         const PhysicalLocation cell = spill(-8);
         EXPECT_EQ(storage(GPR64Raw, reg), storage(GPR64Tagged, reg));
         EXPECT_EQ(storage(GPR64Raw, cell), storage(GPR64Tagged, cell));
-        const std::array store{Transfer{GPR64Tagged, reg, cell}};
-        const std::array load{Transfer{GPR64Tagged, cell, reg}};
-        const std::array wrong{Transfer{GPR64Raw, cell, reg}};
+        const ParallelTransfer store{{GPR64Tagged, reg, cell}};
+        const ParallelTransfer load{{GPR64Tagged, cell, reg}};
+        const ParallelTransfer wrong{{GPR64Raw, cell, reg}};
         verify_transfer_sequence({store}, {load});
         EXPECT_DEATH(verify_transfer_sequence({store}, {wrong}),
                      "inconsistent JIT transfer read type");
@@ -143,10 +143,10 @@ namespace cl::jit
     {
         const PhysicalLocation alias =
             PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -8});
-        const std::array swap{Transfer{GPR64Raw, spill(-8), spill(-16)},
-                              Transfer{SIMD64, spill(-16), alias}};
-        const std::array undo{Transfer{SIMD64, spill(-8), spill(-16)},
-                              Transfer{GPR64Raw, spill(-16), alias}};
+        const ParallelTransfer swap{{GPR64Raw, spill(-8), spill(-16)},
+                                    {SIMD64, spill(-16), alias}};
+        const ParallelTransfer undo{{SIMD64, spill(-8), spill(-16)},
+                                    {GPR64Raw, spill(-16), alias}};
         verify_transfer_sequence({swap}, {undo});
         verify_transfer_sequence({}, {swap, undo});
         EXPECT_DEATH(verify_transfer_sequence({swap}, {swap}),
@@ -155,9 +155,9 @@ namespace cl::jit
 
     TEST(JitTransferSequence, ConflictingFirstReadsIncludeIdentities)
     {
-        const std::array reads{
-            Transfer{GPR64Raw, spill(0), spill(0)},
-            Transfer{SIMD64, spill(0), PhysicalLocation::reg(d0)}};
+        const ParallelTransfer reads{
+            {GPR64Raw, spill(0), spill(0)},
+            {SIMD64, spill(0), PhysicalLocation::reg(d0)}};
         EXPECT_DEATH(verify_transfer_sequence({}, {reads}),
                      "inconsistent JIT transfer read type");
     }
@@ -166,10 +166,10 @@ namespace cl::jit
     {
         const PhysicalLocation a = PhysicalLocation::reg(x0);
         const PhysicalLocation b = PhysicalLocation::reg(x1);
-        const std::array narrow{Transfer{GPR32Raw, spill(0), a}};
-        const std::array widen{Transfer{GPR64Raw, spill(8), a}};
-        const std::array read{Transfer{GPR64Raw, a, b}};
-        const std::array discard{Transfer{GPR64Raw, spill(16), b}};
+        const ParallelTransfer narrow{{GPR32Raw, spill(0), a}};
+        const ParallelTransfer widen{{GPR64Raw, spill(8), a}};
+        const ParallelTransfer read{{GPR64Raw, a, b}};
+        const ParallelTransfer discard{{GPR64Raw, spill(16), b}};
         verify_transfer_sequence({narrow}, {widen, read});
         EXPECT_DEATH(verify_transfer_sequence({narrow}, {read, discard}),
                      "inconsistent JIT transfer read type");
@@ -179,31 +179,31 @@ namespace cl::jit
     {
         const PhysicalLocation alias =
             PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -8});
-        const std::array writes{
-            Transfer{GPR64Raw, PhysicalLocation::reg(x0), spill(-8)},
-            Transfer{SIMD64, PhysicalLocation::reg(d0), alias}};
+        const ParallelTransfer writes{
+            {GPR64Raw, PhysicalLocation::reg(x0), spill(-8)},
+            {SIMD64, PhysicalLocation::reg(d0), alias}};
         EXPECT_DEATH(verify_transfer_sequence({writes}, {}),
                      "duplicate JIT transfer destination");
         const PhysicalLocation reg = PhysicalLocation::reg(x0);
-        const std::array widths{Transfer{GPR32Raw, spill(0), reg},
-                                Transfer{GPR64Raw, spill(8), reg}};
+        const ParallelTransfer widths{{GPR32Raw, spill(0), reg},
+                                      {GPR64Raw, spill(8), reg}};
         EXPECT_DEATH(verify_transfer_sequence({}, {widths}),
                      "duplicate JIT transfer destination");
     }
 
     TEST(JitTransferSequence, OverlapIncludesCancelledAndDiscardedAccesses)
     {
-        const std::array swap{Transfer{SIMD128, spill(0), spill(16)},
-                              Transfer{SIMD128, spill(16), spill(0)}};
-        const std::array adjacent{
-            Transfer{GPR64Raw, spill(32), PhysicalLocation::reg(x0)}};
+        const ParallelTransfer swap{{SIMD128, spill(0), spill(16)},
+                                    {SIMD128, spill(16), spill(0)}};
+        const ParallelTransfer adjacent{
+            {GPR64Raw, spill(32), PhysicalLocation::reg(x0)}};
         verify_transfer_sequence({swap, swap}, {adjacent});
-        const std::array partial{
-            Transfer{SIMD128, PhysicalLocation::reg(d0), spill(8)}};
+        const ParallelTransfer partial{
+            {SIMD128, PhysicalLocation::reg(d0), spill(8)}};
         EXPECT_DEATH(verify_transfer_sequence({swap, swap}, {partial}),
                      "overlapping JIT transfer extents");
-        const std::array narrow{
-            Transfer{GPR32Raw, spill(0), PhysicalLocation::reg(x0)}};
+        const ParallelTransfer narrow{
+            {GPR32Raw, spill(0), PhysicalLocation::reg(x0)}};
         EXPECT_DEATH(verify_transfer_sequence({narrow, adjacent}, {swap}),
                      "overlapping JIT transfer extents");
     }

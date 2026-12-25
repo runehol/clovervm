@@ -8,7 +8,8 @@
 #include <absl/container/inlined_vector.h>
 
 #include <concepts>
-#include <span>
+#include <functional>
+#include <vector>
 
 namespace cl::jit
 {
@@ -23,14 +24,14 @@ namespace cl::jit
         friend bool operator==(const Transfer &, const Transfer &) = default;
     };
 
-    // Destinations are unique by storage within a phase. The sequence
-    // owns its phase descriptors and borrows the transfers.
-    using ParallelTransfer = std::span<const Transfer>;
-    using TransferSequence = absl::InlinedVector<ParallelTransfer, 2>;
+    // Destinations are unique by storage within a parallel phase.
+    using ParallelTransfer = std::vector<Transfer>;
+    using TransferSequence =
+        absl::InlinedVector<std::reference_wrapper<const ParallelTransfer>, 2>;
 
-    // Queries return owned phase descriptors. The provider keeps the transfers
-    // they reference alive and stable throughout materialization.
-    // An absent point returns an empty sequence.
+    // Queries return ordered references by value. The provider keeps the
+    // phase vectors alive, immutable and at stable addresses throughout
+    // materialization. An absent point returns an empty sequence.
     template <typename Schedule>
     concept TransferSchedule =
         requires(const Schedule &schedule, const Block *block, InstructionId id,

@@ -103,7 +103,7 @@ namespace cl::jit
         private:
             static void verify_machine_widths(const TransferSequence &sequence)
             {
-                for(ParallelTransfer phase: sequence)
+                for(const ParallelTransfer &phase: sequence)
                 {
                     for(const Transfer &transfer: phase)
                     {

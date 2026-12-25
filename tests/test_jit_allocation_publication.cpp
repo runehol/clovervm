@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <optional>
-#include <vector>
 
 namespace cl::jit::allocation
 {
@@ -53,8 +52,8 @@ namespace cl::jit::allocation
         EXPECT_EQ(4u, published.assignments.size());
         EXPECT_EQ(x1, published.assignments.at(A::operand(call, 1)));
         ASSERT_EQ(1u, published.splits.size());
-        const std::vector<Transfer> expected{{GPR64Tagged, x1, x0},
-                                             {GPR64Tagged, x1, x2}};
+        const ParallelTransfer expected{{GPR64Tagged, x1, x0},
+                                        {GPR64Tagged, x1, x2}};
         EXPECT_TRUE(
             std::ranges::is_permutation(expected, published.splits.at(2)));
     }
@@ -75,8 +74,8 @@ namespace cl::jit::allocation
                   assign(test::target, problem, uniform, state));
         const auto published = detail::publish(problem, state);
         ASSERT_EQ(1u, published.splits.size());
-        const std::vector<Transfer> expected{{GPR64Raw, x0, x1},
-                                             {GPR64Tagged, x1, x0}};
+        const ParallelTransfer expected{{GPR64Raw, x0, x1},
+                                        {GPR64Tagged, x1, x0}};
         EXPECT_TRUE(
             std::ranges::is_permutation(expected, published.splits.at(2)));
     }
