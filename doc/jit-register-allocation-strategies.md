@@ -2027,6 +2027,9 @@ order. The index is stable within the size class. Each lookup constructs a
 `PhysicalLocation` with stack kind `SpillSlot` on demand. Reusing a slot
 leaves the boundary unchanged. The caller computes the spill extent,
 including padding, as `int64_t(initial_boundary) - final_boundary`.
+With the JIT's zero initial boundary, `AssignedProblem::managed_frame_spill_extent()`
+divides `-int64_t(final_boundary)` by `sizeof(Value)` to report runtime slots.
+Even at `INT32_MIN`, the extent fits in a `uint32_t` (2²⁸ eight-byte slots).
 
 Check representability before narrowing to a signed 32-bit displacement.
 Overflow leaves the boundary and vectors unchanged and indicates a layout error,

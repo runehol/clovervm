@@ -868,10 +868,10 @@ with a compatible header and only spills below FP.
   supported calls. Keep the packed problem and completed state together in
   the internal `AssignedProblem`. Map `AssignmentStatus::Blocked` to
   `UnsatisfiableRegisterConstraints` at the driver boundary.
-- [ ] **9c.3** Derive the below-FP extent in bytes as `-int64_t(final_boundary)`.
-  Check conversion to runtime units. Distinguish frame overflow from a
-  blocked assignment. Eliminate `RequiresSplittingOrSpilling` from the
-  replacement path.
+- [x] **9c.3** Derive the below-FP extent in bytes as `-int64_t(final_boundary)`.
+  Report the extent in `Value` slots, including alignment padding. Test
+  conversion at `INT32_MIN`. An unrepresentable spill offset produces
+  `FrameOffsetOverflow` in the replacement driver.
 - [ ] **9c.4** Run allocation on regression graphs, including unboxed
   values across clobbers and graphs without interpreter state metadata.
 

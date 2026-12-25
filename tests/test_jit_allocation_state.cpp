@@ -1,5 +1,6 @@
 #include "bytecode/code_object.h"
 #include "jit/allocation/allocation_state.h"
+#include "jit/allocation/allocator_internal.h"
 #include "jit/allocation/split.h"
 #include "jit/transfer_storage.h"
 
@@ -243,6 +244,33 @@ namespace cl::jit::allocation
         ASSERT_EQ(2u, region.count(SIMD64));
         EXPECT_EQ(first, storage(SIMD64, region.slot(SIMD64, 0)));
         EXPECT_EQ(-16, region.boundary());
+    }
+
+    TEST(JitAllocationState, ManagedFrameExtentCountsValueSlotsAndPadding)
+    {
+        using enum AllocationType;
+        detail::AssignedProblem assigned{{}, AllocationState(0)};
+        SpillRegion &region = assigned.state.spill_region;
+        EXPECT_EQ(0u, assigned.managed_frame_spill_extent());
+
+        const auto first = region.allocate(GPR64Tagged);
+        ASSERT_TRUE(first);
+        EXPECT_EQ(1u, assigned.managed_frame_spill_extent());
+        EXPECT_EQ(*first, region.slot(SIMD64, 0));
+        EXPECT_EQ(1u, assigned.managed_frame_spill_extent());
+
+        // Alignment leaves eight bytes between the two spills.
+        ASSERT_TRUE(region.allocate(SIMD128));
+        EXPECT_EQ(4u, assigned.managed_frame_spill_extent());
+        ASSERT_TRUE(region.allocate(SIMD64));
+        EXPECT_EQ(5u, assigned.managed_frame_spill_extent());
+    }
+
+    TEST(JitAllocationState, ManagedFrameExtentAtLowestByteOffset)
+    {
+        constexpr int32_t lowest = std::numeric_limits<int32_t>::min();
+        detail::AssignedProblem assigned{{}, AllocationState(lowest)};
+        EXPECT_EQ(268435456u, assigned.managed_frame_spill_extent());
     }
 
     TEST(JitAllocationState, FreshSpillsGrowDownwardWithAlignment)
