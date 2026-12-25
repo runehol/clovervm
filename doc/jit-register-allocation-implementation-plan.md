@@ -588,26 +588,92 @@ Hold packing and the eviction weight function fixed throughout the search.
   [Mutate each slice field](../tests/allocation_differential/test_packing.py)
   to check that the comparison detects mismatches.
 
-### Assignment and strategy
+### 8e. Splitting
 
-- [ ] Implement placement, splitting and the pending queue.
-- [ ] Supply the spill-region boundary before assignment. Allocate aligned,
-  downward-growing physical offsets for fresh slots, check displacement
-  overflow and report the resulting extent. Check correspondence with
+- [x] **8e.1** Check arbitrary cuts with [`legal_cut`](../src/jit/allocation/split.cpp)
+  using the index and timing rules in [Lean's `LegalCut`](../proofs/jit/CloverJIT/Allocation/Split.lean).
+  [Enumerate candidates](../tests/test_jit_allocation_split.cpp) on small
+  slices and check that `find_cut` returns a legal cut exactly when one exists.
+- [ ] **8e.2** Derive both children's bounds. Check cached outgoing points
+  against adjacency, including repeated incoming and outgoing boundaries.
+- [ ] **8e.3** Require an active, unassigned parent. Construct both children
+  and replace its ID in the ordered partition. Rejection leaves state unchanged.
+- [ ] **8e.4** Find the owning slice by [binary search on exclusive ends](jit-register-allocation-strategies.md#looking-up-an-occurrence-during-assignment).
+  Check consecutive empty slices against a linear scan.
+- [ ] **8e.5** Run split actions through both differential runners. Compare
+  acceptance and the complete partition after each attempt, continuing after
+  rejected cuts.
+
+### 8f. Location eligibility and spill storage
+
+- [ ] **8f.1** Check location eligibility using the cached requirement summary.
+  Compare with the individual occurrences, including incompatible summaries,
+  fixed stack cells and registers outside the allocatable pool.
+- [ ] **8f.2** Supply the spill-region boundary before assignment. Allocate
+  aligned, downward-growing physical offsets for fresh slots, check signed
+  displacement overflow and report the resulting extent.
+- [ ] **8f.3** Create and enumerate spill slots by size class. Reusing an
+  existing slot must leave the frame extent unchanged.
+- [ ] **8f.4** Check correspondence with
   [Lean's logical slots](jit-register-allocation-strategies.md#spill-slot-frame-layout)
   through a stable mapping that preserves and reflects interference.
-- [ ] Implement sorted occupancy vectors per physical location, resumable
-  probes and filtered placement. Compare conflicts with brute-force
-  interference after each step, including multi-interval victims and
-  generation counter wrap.
-- [ ] Implement the [allocation strategy](jit-register-allocation-strategies.md#allocation-strategy).
-  Cover merge order, frequency estimates, integer weights, selection,
-  move preferences, register rotation, spill reuse and eviction ties.
-- [ ] Implement constraint and pressure splits, loop boundary costs,
-  bisection and trimming. Compare optimized searches with exhaustive
-  legal cuts on small inputs. Confirm every chosen action is permitted.
-- [ ] Run shared fixtures and generated cases with fixed seeds. Include
-  boundary cases for integer arithmetic and compare results with Lean.
+
+### 8g. Occupancy and conflict enumeration
+
+- [ ] **8g.1** Maintain a [sorted occupancy vector](jit-register-allocation-strategies.md#occupancy-by-physical-location)
+  per physical storage location with clipped intervals and owning slice IDs.
+- [ ] **8g.2** Implement a resumable overlap iterator over clipped coverage
+  and occupancy. Test gaps, touching intervals and resumption after a match.
+- [ ] **8g.3** Use the iterator for conflict-free probes and first conflicts.
+  Save the first match and cursor for subsequent searches.
+- [ ] **8g.4** [Deduplicate conflicting slices](jit-register-allocation-strategies.md#tracking-conflicting-slices)
+  with one generation per decision. Test repeated hits and counter wrap.
+- [ ] **8g.5** Compare first conflicts and complete conflict sets with
+  brute-force interference on shared fixtures and generated cases.
+
+### 8h. Placement and eviction
+
+- [ ] **8h.1** Check [placement permission](../proofs/jit/CloverJIT/Allocation/Place.lean)
+  before mutation. Every victim must have strictly lower priority. Ordinary
+  spill slots must be free, while fixed stack cells permit eviction.
+- [ ] **8h.2** Install conflict-free placements, including the fast path for
+  a single interval.
+- [ ] **8h.3** Combine eviction and placement in a [filtered merge](jit-register-allocation-strategies.md#updating-occupancy-during-placement).
+  Clear each victim once and remove all its intervals, including those
+  outside the incoming slice's coverage.
+- [ ] **8h.4** Reconstruct occupancy from active assignments after each step
+  in tests and compare it with the maintained vectors.
+- [ ] **8h.5** Compare mixed `Place` and `Split` sequences with
+  [Lean](../proofs/jit/CloverJIT/AllocationDifferential/Runner.lean).
+  Compare acceptance and state after every attempt. Rejection must preserve
+  assignments, partitions, occupancy and frame extent.
+
+### 8i. Pending queue and allocation strategy
+
+- [ ] **8i.1** Implement the pending queue and [slice selection](jit-register-allocation-strategies.md#slice-selection).
+  Enqueue children and each evicted slice once. Check selection separately
+  from eviction priority.
+- [ ] **8i.2** Use execution frequency estimates for [merge order](jit-register-allocation-strategies.md#merge-order)
+  and accumulate register and spill-slot preferences from split points,
+  block edges and reused operands.
+- [ ] **8i.3** Order probes by move benefit, rotate within preference groups
+  and select conflict-free placements, including spill-slot reuse.
+- [ ] **8i.4** Select eviction candidates by lowest maximum victim priority,
+  then fewest victims and probe order.
+- [ ] **8i.5** Decide whether to spill or split. Use unscaled benefit for
+  zero-benefit decisions and test integer rounding and saturation boundaries.
+- [ ] **8i.6** Split incompatible requirements at the longest compatible
+  prefix and choose the latest legal transfer point.
+- [ ] **8i.7** Implement pressure-driven searches for the longest free prefix
+  and earliest availability, with bisection and singleton trimming as fallbacks.
+- [ ] **8i.8** Compare cuts at enclosing loop boundaries using transfer and
+  crossing-connection costs. Check optimized searches against exhaustive
+  legal cuts on small inputs.
+- [ ] **8i.9** Complete the allocation loop. Report a blocked state only
+  after ruling out permitted steps for the selected pending slice.
+- [ ] **8i.10** Validate C++ strategy choices against Lean on shared fixtures
+  and generated cases with fixed seeds. Check that every chosen action is
+  permitted and produces the same state. Heuristic choices may differ.
 
 ## 9. Integrate and replace the existing allocator
 

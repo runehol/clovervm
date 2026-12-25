@@ -16,8 +16,12 @@ namespace cl::jit::allocation
         friend bool operator==(Cut, Cut) = default;
     };
 
-    // For valid bounds, return a fallback cut iff the slice is splittable.
+    // Structural checks use valid bounds and are independent of placement.
     // Applying a cut also requires the slice to be unassigned.
+    bool legal_cut(const Bundle &bundle, const SliceBounds &bounds,
+                   const Cut &cut);
+
+    // Return a fallback cut iff the slice is splittable.
     std::optional<Cut> find_cut(const Bundle &bundle,
                                 const SliceBounds &bounds);
 }  // namespace cl::jit::allocation

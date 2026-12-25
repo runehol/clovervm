@@ -122,6 +122,13 @@ namespace cl::jit::allocation
         LocationRequirement requirement;
         bool benefits_from_register;
 
+        // Earliest transfer boundary at which a cut may follow this occurrence.
+        Position order_position() const
+        {
+            return kind == OccurrenceKind::Use ? early(position)
+                                               : next(position);
+        }
+
         Interval minimum_coverage() const
         {
             if(kind == OccurrenceKind::Use)
