@@ -1,3 +1,4 @@
+#include "jit/allocation/frequency.h"
 #include "jit/allocation/numbering.h"
 
 #include "jit/compilation_session.h"
@@ -20,6 +21,7 @@ namespace cl::jit::allocation
             Block *entry = builder.emplace_block();
             Block *loop = builder.emplace_block();
             Block *done = builder.emplace_block();
+            builder.set_loop_depth(loop, 1);
             const auto a =
                 builder.emplace_parameter<ParameterInstruction>(entry);
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -89,6 +91,38 @@ namespace cl::jit::allocation
                   blocks);
         EXPECT_EQ((std::vector<Position>{0, 8, 14}), starts);
         EXPECT_EQ((std::vector<Position>{6, 12, 18}), exits);
+    }
+
+    TEST(JitAllocationNumbering, FrequenciesChangeAtBlockStarts)
+    {
+        CompilationSession session{cl::test::compiler_thread()};
+        const ControlFlowGraph &graph = *loop_graph(session);
+        std::vector<Frequency> frequencies;
+        for_each_numbered_block(
+            graph, [&](const Block &block, BlockPositions p) {
+                append_frequency(frequencies, p.start,
+                                 block_frequency(block.loop_depth()));
+            });
+        EXPECT_EQ((std::vector<Frequency>{{0, 1}, {8, 10}, {14, 1}}),
+                  frequencies);
+        EXPECT_EQ(1u, frequency_at(frequencies, 7));
+        EXPECT_EQ(10u, frequency_at(frequencies, 8));
+        EXPECT_EQ(10u, frequency_at(frequencies, 12));
+        EXPECT_EQ(1u, frequency_at(frequencies, 14));
+    }
+
+    TEST(JitAllocationNumbering, CoalescesEqualFrequenciesAfterDepthCap)
+    {
+        std::vector<Frequency> frequencies;
+        append_frequency(frequencies, 0, block_frequency(1));
+        append_frequency(frequencies, 6, block_frequency(1));
+        append_frequency(frequencies, 12, block_frequency(2));
+        append_frequency(frequencies, 18, block_frequency(9));
+        append_frequency(frequencies, 24, block_frequency(10));
+        append_frequency(frequencies, 30, block_frequency(1));
+        EXPECT_EQ((std::vector<Frequency>{
+                      {0, 10}, {12, 100}, {18, 1'000'000'000}, {30, 10}}),
+                  frequencies);
     }
 
     TEST(JitAllocationNumbering, PropagatesFirstErrorWithoutVisitingNextBlock)

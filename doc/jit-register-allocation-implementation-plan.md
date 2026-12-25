@@ -807,7 +807,8 @@ with a compatible header and only spills below FP.
   `Result<void, Error>` and propagate the first failure.
   Test parameter definitions, first instructions, terminators, block exits
   and edge arguments, including a block containing only a terminator.
-- [ ] **9a.2** Build coalesced frequency intervals from block loop depths.
+- [x] **9a.2** Build [coalesced frequency intervals](../src/jit/allocation/frequency.h)
+  from block loop depths.
 - [ ] **9a.3** Derive the allocation target, register order and scratch
   exclusions from backend constraints.
 - [ ] **9a.4** Map value representations to allocation types. Distinguish
