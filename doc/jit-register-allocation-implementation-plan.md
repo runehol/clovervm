@@ -836,10 +836,11 @@ with a compatible header and only spills below FP.
 - [x] **9b.4** Keep the reused input Early and the other inputs and
   result Late. Record the `SameAsInput` connection from the selected
   operand occurrence to the result using range IDs and occurrence indices.
-- [ ] **9b.5** Match the recorded argument and parameter endpoints by
+- [x] **9b.5** Match the recorded argument and parameter endpoints by
   parameter ID after the single numbered traversal. Build connections
   without revisiting instructions or searching occurrence lists. Retain
-  `BlockEdgeId` in the argument anchor and discard the temporary records.
+  `BlockEdgeId` in the argument anchor. Return the completed scan and
+  frequency intervals from `scan_live_ranges`, discarding temporary records.
 - [ ] **9b.6** Supply intrinsic benefit bits and connection frequencies.
   Use the lower block frequency for an edge and the instruction's block
   frequency for a reused operand.

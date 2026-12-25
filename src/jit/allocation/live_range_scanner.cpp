@@ -1,9 +1,12 @@
 #include "jit/allocation/live_range_scanner.h"
 
+#include "jit/allocation/numbering.h"
+#include "jit/allocation_constraints.h"
 #include "jit/compilation_storage.h"
 #include "jit/register_allocator.h"
 #include "runtime/fatal.h"
 
+#include <absl/container/flat_hash_map.h>
 #include <absl/container/inlined_vector.h>
 
 #include <cassert>
@@ -14,6 +17,66 @@
 
 namespace cl::jit::allocation
 {
+    namespace
+    {
+        class LiveRangeScanner
+        {
+        public:
+            // The graph and its constraint overrides must outlive the scanner.
+            LiveRangeScanner(const ControlFlowGraph &graph,
+                             const AllocationConstraints &constraints);
+            Result<ScanResult, RegisterAllocationError> scan();
+
+        private:
+            using Status = Result<void, RegisterAllocationError>;
+            struct EdgeArgument
+            {
+                LiveRangeOccurrence source;
+                InstructionId parameter;
+            };
+
+            void connect_edges();
+            void begin_block(const Block &block, BlockPositions positions);
+            void scan_edge_arguments(const Block &block, Position exit);
+            void require_all_overrides_consumed() const;
+
+            Status scan_instruction(Instruction instruction, Position position);
+            void scan_reservations(
+                const InstructionAllocationConstraints &constraints,
+                Position position);
+            LiveRangeOccurrence add_range(AllocationType type,
+                                          Position position,
+                                          OccurrenceAnchor anchor,
+                                          LocationRequirement requirement);
+            void map_program_value(InstructionId definition, LiveRangeId range);
+            const InstructionAllocationConstraints *
+            take_override(InstructionId id);
+            LiveRangeOccurrence define(Instruction instruction,
+                                       Position position,
+                                       LocationRequirement requirement);
+            LiveRangeOccurrence use(InstructionId definition, Position position,
+                                    OccurrenceAnchor anchor,
+                                    LocationRequirement requirement);
+
+            ScanResult result_;
+            absl::flat_hash_map<InstructionId, LiveRangeOccurrence> parameters_;
+            std::vector<EdgeArgument> arguments_;
+
+            const ControlFlowGraph &graph_;
+            absl::flat_hash_map<InstructionId,
+                                const InstructionAllocationConstraints *>
+                overrides_;
+            absl::flat_hash_map<InstructionId, LiveRangeId> value_ranges_;
+        };
+    }  // namespace
+
+    Result<ScanResult, RegisterAllocationError>
+    scan_live_ranges(const ControlFlowGraph &graph,
+                     const AllocationConstraints &constraints)
+    {
+        return LiveRangeScanner(graph, constraints).scan();
+    }
+
     LiveRangeScanner::LiveRangeScanner(const ControlFlowGraph &graph,
                                        const AllocationConstraints &constraints)
         : graph_(graph)
@@ -46,7 +109,7 @@ namespace cl::jit::allocation
                   "outside the graph");
     }
 
-    LiveRangeScanner::Status LiveRangeScanner::scan_blocks()
+    Result<ScanResult, RegisterAllocationError> LiveRangeScanner::scan()
     {
         CL_TRY(for_each_numbered_block(
             graph_,
@@ -59,7 +122,9 @@ namespace cl::jit::allocation
                 return Status::ok();
             }));
         require_all_overrides_consumed();
-        return Status::ok();
+        connect_edges();
+        return Result<ScanResult, RegisterAllocationError>::ok(
+            std::move(result_));
     }
 
     void LiveRangeScanner::map_program_value(InstructionId definition,
@@ -74,7 +139,7 @@ namespace cl::jit::allocation
                                 OccurrenceAnchor anchor,
                                 LocationRequirement requirement)
     {
-        auto &ranges = result.scan.live_ranges;
+        auto &ranges = result_.scan.live_ranges;
         if(!std::in_range<uint32_t>(ranges.size()))
             fatal("too many JIT live ranges");
         const LiveRangeId id(static_cast<uint32_t>(ranges.size()));
@@ -105,7 +170,7 @@ namespace cl::jit::allocation
         if(it == value_ranges_.end())
             fatal("JIT allocator use has no definition in this block");
         const LiveRangeId id = it->second;
-        auto &occurrences = result.scan.live_ranges[id.value()].occurrences;
+        auto &occurrences = result_.scan.live_ranges[id.value()].occurrences;
         if(!std::in_range<OccurrenceIndex>(occurrences.size()))
             fatal("too many JIT live range occurrences");
         const auto index = static_cast<OccurrenceIndex>(occurrences.size());
@@ -274,7 +339,7 @@ namespace cl::jit::allocation
                     fatal("JIT SameAsInput has no scanned input occurrence");
                 const auto destination =
                     define(instruction, late(position), AnyRegister{});
-                result.scan.connections.push_back(
+                result_.scan.connections.push_back(
                     {*reused_source, destination});
                 return Status::ok();
             }
@@ -296,7 +361,7 @@ namespace cl::jit::allocation
                                        BlockPositions positions)
     {
         value_ranges_.clear();
-        append_frequency(result.frequencies, positions.start,
+        append_frequency(result_.frequencies, positions.start,
                          block_frequency(block.loop_depth()));
         for(Instruction parameter: block.parameters())
         {
@@ -314,7 +379,7 @@ namespace cl::jit::allocation
                     requirement_for(override->result_override()->requirement);
             const auto endpoint =
                 define(parameter, positions.parameters(), requirement);
-            if(!parameters.emplace(parameter.id(), endpoint).second)
+            if(!parameters_.emplace(parameter.id(), endpoint).second)
                 fatal("duplicate JIT block parameter");
         }
     }
@@ -334,8 +399,21 @@ namespace cl::jit::allocation
                         OccurrenceAnchor::edge_argument(edge->id(), i),
                         AnyLocation{});
                 // A forward target may not have a range yet.
-                arguments.push_back({source, targets[i]});
+                arguments_.push_back({source, targets[i]});
             }
+        }
+    }
+
+    void LiveRangeScanner::connect_edges()
+    {
+        auto &connections = result_.scan.connections;
+        connections.reserve(connections.size() + arguments_.size());
+        for(const EdgeArgument &argument: arguments_)
+        {
+            const auto it = parameters_.find(argument.parameter);
+            if(it == parameters_.end())
+                fatal("JIT edge targets an unknown block parameter");
+            connections.push_back({argument.source, it->second});
         }
     }
 }  // namespace cl::jit::allocation
