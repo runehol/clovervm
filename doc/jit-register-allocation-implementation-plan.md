@@ -572,10 +572,15 @@ Hold packing and the eviction weight function fixed throughout the search.
 
 ### 8d. Initial slices
 
-- [ ] Define `Slice` with `SliceBounds` and cached properties. Create one
-  initial slice per bundle and determine splittability.
-- [ ] Calculate eviction rank and weight at slice creation.
-- [ ] Compare initial assignments with Lean.
+- [x] **8d.1** Implement [`find_cut`](../src/jit/allocation/split.cpp) following
+  [Lean's fallback cut](../proofs/jit/CloverJIT/Allocation/Splittability.lean).
+  [Test](../tests/test_jit_allocation_split.cpp) interior cuts, empty slices,
+  singleton definitions and singleton uses.
+- [ ] **8d.2** Calculate eviction rank and weight from the bounds, splittability
+  and immutable bundle tables.
+- [ ] **8d.3** Define `Slice` with `SliceBounds` and cached properties. Create
+  one unassigned slice per bundle and calculate its priority at creation.
+- [ ] **8d.4** Compare complete initial assignments with Lean.
 
 ### Assignment and strategy
 

@@ -203,6 +203,8 @@ add_library(libclovervm_objects OBJECT
     jit/allocation/requirements.cpp
     jit/allocation/requirements.h
     jit/allocation/slice_bounds.h
+    jit/allocation/split.cpp
+    jit/allocation/split.h
     jit/allocation_type.h
     jit/allocation_bundles.cpp
     jit/allocation_print.cpp
