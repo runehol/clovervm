@@ -60,9 +60,14 @@ namespace cl::jit::allocation
             const SliceCoverage view = slice_coverage(bundle, bounds);
             ASSERT_EQ(expected.size(),
                       view.last_interval - view.first_interval + 1);
+            Position length = 0;
             for(size_t i = 0; i < expected.size(); ++i)
+            {
+                length += expected[i].stop - expected[i].start;
                 EXPECT_EQ(expected[i],
                           view.interval(bundle, view.first_interval + i));
+            }
+            EXPECT_EQ(length, view.length(bundle));
         }
     }  // namespace
 
@@ -73,6 +78,7 @@ namespace cl::jit::allocation
         const Bundle &bundle = problem.bundles.front();
         check_coverage(bundle, {0, 8, std::nullopt, std::nullopt});
         check_coverage(bundle, {1, 7, 2, 22});
+        check_coverage(bundle, {4, 7, 12, 22});
         check_coverage(bundle, {3, 4, std::nullopt, 14});
         check_coverage(bundle, {7, 8, 22, std::nullopt});
     }

@@ -2904,12 +2904,12 @@ do not give the occupied length when the bundle has gaps.
 
 ### Constant-time coverage length and register benefit
 
-During [finalization](#finalizing-bundles), compute two cumulative
-quantities in a forward pass over the indexed occurrence array.
+During [finalization](#finalizing-bundles), build two cumulative tables.
 
-- `gaps[k]` counts the total length of gaps between bundle intervals
-  preceding occurrence `k`, including the gap immediately before its
-  interval. All occurrences in one interval share this count.
+- `gaps[k]` counts the total unoccupied length between the first interval
+  and the start of interval `k`. Store one entry per coverage interval.
+  Start at zero. Each time we append an interval, add its start minus
+  the previous interval's exclusive end. Touching intervals add zero.
 - `prefixBenefit[k]` sums the [estimated frequencies](#estimating-execution-frequency)
   of occurrences marked `benefitsFromRegister` at indices strictly below
   `k`. Start at zero and include a final entry after the last occurrence.
@@ -2920,11 +2920,12 @@ occurrence count and the depth-nine cap, the largest possible sum is
 when subtracting two entries. Apply the [eviction weight scale](#eviction-weight-and-transfer-cost)
 only after subtraction.
 
-For a nonempty slice with occurrence indices `[i, j)` and physical
-endpoints `[start, end)`, compute
+For a slice with occurrence indices `[i, j)`, take the inclusive interval
+indices `first` and `last` and physical endpoints `[start, end)` from
+[`SliceCoverage`](../src/jit/allocation/coverage.h).
 
 ```text
-coverageLength = (end − start) − (gaps[j − 1] − gaps[i])
+coverageLength = (end − start) − (gaps[last] − gaps[first])
 benefit        = prefixBenefit[j] − prefixBenefit[i]
 ```
 
@@ -2934,8 +2935,8 @@ example, a bundle covering `[0, 10)`, `[15, 20)` and `[30, 40)` has
 cumulative gap lengths 0, 5 and 15. Clipping to `[4, 34)` gives
 `(34 − 4) − (15 − 0) = 15` occupied positions.
 
-An empty slice lies within one interval. Use `end − start` directly
-without indexing `gaps`. The benefit formula still gives zero since
+An empty slice lies within one interval, so `first = last` and the gap
+terms cancel. Its length is `end − start` and its benefit is zero since
 `i = j`.
 
 ### Constant-time requirement queries

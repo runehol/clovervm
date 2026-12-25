@@ -67,6 +67,8 @@ namespace cl::jit::allocation
         std::vector<Occurrence> occurrences;
         // One interval per definition, even when adjacent intervals touch.
         std::vector<Interval> coverage;
+        // Total unoccupied length before each interval, starting at zero.
+        std::vector<Position> gaps;
         std::vector<uint32_t> interval_by_occurrence;
     };
 

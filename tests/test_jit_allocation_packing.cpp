@@ -234,6 +234,8 @@ namespace cl::jit::allocation
         const std::vector<Interval> intervals{
             {1, 3}, {5, 7}, {9, 11}, {13, 15}};
         EXPECT_EQ(intervals, packed.bundle(BundleId(0)).coverage);
+        EXPECT_EQ((std::vector<Position>{0, 2, 4, 6}),
+                  packed.bundle(BundleId(0)).gaps);
         EXPECT_EQ((std::vector<uint32_t>{0, 0, 1, 1, 2, 2, 3, 3}),
                   packed.bundle(BundleId(0)).interval_by_occurrence);
         ASSERT_EQ(8u, os.size());
@@ -321,10 +323,12 @@ namespace cl::jit::allocation
         EXPECT_EQ(AllocationType::SIMD64, packed.bundle(BundleId(1)).type);
         EXPECT_EQ((std::vector<Interval>{{3, 4}}),
                   packed.bundle(BundleId(1)).coverage);
+        EXPECT_EQ((std::vector<Position>{0}), packed.bundle(BundleId(1)).gaps);
         EXPECT_EQ((std::vector<uint32_t>{0}),
                   packed.bundle(BundleId(1)).interval_by_occurrence);
         EXPECT_EQ((std::vector<Interval>{{1, 3}, {5, 7}, {7, 8}}),
                   first.coverage);
+        EXPECT_EQ((std::vector<Position>{0, 2, 2}), first.gaps);
         EXPECT_EQ((std::vector<uint32_t>{0, 0, 1, 1, 1, 2}),
                   first.interval_by_occurrence);
         ASSERT_EQ(6u, first.occurrences.size());

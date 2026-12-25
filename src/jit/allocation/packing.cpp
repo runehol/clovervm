@@ -117,13 +117,16 @@ namespace cl::jit::allocation
                 continue;
 
             const BundleId id(static_cast<uint32_t>(result.bundles.size()));
-            Bundle bundle{scan.range(group.ranges.front()).type, {}, {}, {}};
+            Bundle bundle{
+                scan.range(group.ranges.front()).type, {}, {}, {}, {}};
             size_t count = 0;
             for(LiveRangeId range: group.ranges)
                 count += scan.range(range).occurrences.size();
             bundle.occurrences.reserve(count);
             bundle.coverage.reserve(group.ranges.size());
+            bundle.gaps.reserve(group.ranges.size());
             bundle.interval_by_occurrence.reserve(count);
+            Position gaps = 0;
             for(LiveRangeId range: group.ranges)
             {
                 const auto &occurrences = scan.range(range).occurrences;
@@ -131,7 +134,14 @@ namespace cl::jit::allocation
                 // The interval index is bounded by the original range IDs.
                 const auto index =
                     static_cast<uint32_t>(bundle.coverage.size());
-                bundle.coverage.push_back(state.range(range).interval);
+                const Interval interval = state.range(range).interval;
+                if(!bundle.coverage.empty())
+                {
+                    assert(bundle.coverage.back().stop <= interval.start);
+                    gaps += interval.start - bundle.coverage.back().stop;
+                }
+                bundle.gaps.push_back(gaps);
+                bundle.coverage.push_back(interval);
                 bundle.interval_by_occurrence.insert(
                     bundle.interval_by_occurrence.end(), occurrences.size(),
                     index);

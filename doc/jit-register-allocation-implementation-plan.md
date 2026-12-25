@@ -553,7 +553,9 @@ Hold packing and the eviction weight function fixed throughout the search.
   For an empty slice `[k, k)`, derive the interval from occurrence `k`.
   Compare clipped intervals with a direct scan in
   [slice coverage tests](../tests/test_jit_slice_coverage.cpp).
-- [ ] **8c.3** Precompute cumulative gaps for constant-time coverage length.
+- [x] **8c.3** Precompute [cumulative gaps](jit-register-allocation-strategies.md#constant-time-coverage-length-and-register-benefit)
+  per interval. Check constant-time `SliceCoverage::length` against the
+  sum of interval lengths from a direct scan.
 - [ ] **8c.4** Build frequency-weighted register benefit prefix sums.
 - [ ] **8c.5** Construct `nextChange` in one backwards pass.
 - [ ] **8c.6** Use it for requirement summaries and the first incompatible

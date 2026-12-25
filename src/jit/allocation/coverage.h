@@ -18,6 +18,12 @@ namespace cl::jit::allocation
         Position start;
         Position stop;
 
+        Position length(const Bundle &bundle) const
+        {
+            return (stop - start) -
+                   (bundle.gaps[last_interval] - bundle.gaps[first_interval]);
+        }
+
         Interval interval(const Bundle &bundle, size_t index) const
         {
             assert(first_interval <= index && index <= last_interval);
