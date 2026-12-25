@@ -92,6 +92,9 @@ namespace
                         case cl::jit::RegisterAllocationError::
                             UnsupportedEntryArity:
                             return "UnsupportedEntryArity";
+                        case cl::jit::RegisterAllocationError::
+                            UnsatisfiableRegisterConstraints:
+                            return "UnsatisfiableRegisterConstraints";
                     }
                 }
                 else

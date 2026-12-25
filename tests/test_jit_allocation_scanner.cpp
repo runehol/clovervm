@@ -2,10 +2,13 @@
 
 #include "allocation_differential/format.h"
 #include "jit/aarch64_allocation_constraints.h"
+#include "jit/allocation/allocator_internal.h"
 #include "jit/allocation/packing.h"
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
+#include "jit/register_allocator.h"
+#include "jit_allocation_reference.h"
 #include "jit_allocation_target.h"
 #include "runtime/trusted_handler.h"
 #include "test_helpers.h"
@@ -186,7 +189,41 @@ namespace cl::jit::allocation
                 EXPECT_EQ(a.frequency, b.frequency);
             }
         }
+
+        void check_allocation(const ControlFlowGraph &graph,
+                              const AllocationConstraints &constraints,
+                              const ScanResult &scanned)
+        {
+            check_round_trip(constraints.target(), scanned);
+            const auto assigned = detail::allocate(graph, constraints);
+            ASSERT_TRUE(assigned);
+            const auto &[problem, state] = assigned.value();
+            EXPECT_TRUE(state.pending.empty());
+            test::check_assignment(constraints.target(), problem, state);
+        }
     }  // namespace
+
+    TEST(JitAllocationDriver, ReportsUnsatisfiableEntryConstraints)
+    {
+        CompilationSession session{cl::test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        const auto first =
+            builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(first));
+        const auto &graph = *builder.finalize();
+
+        // All three parameters require registers at entry. Only two are
+        // available.
+        const AllocationConstraints constraints(test::target, {});
+        const auto assigned = detail::allocate(graph, constraints);
+        ASSERT_TRUE(assigned.has_error());
+        EXPECT_EQ(RegisterAllocationError::UnsatisfiableRegisterConstraints,
+                  assigned.error());
+    }
 
     TEST(JitAllocationScanner, DistinguishesBothArmsAtSharedJoin)
     {
@@ -216,7 +253,7 @@ namespace cl::jit::allocation
         ASSERT_TRUE(scanned);
         LiveRangeScan scan = scanned.value().scan;
         ASSERT_TRUE(check_scan(graph, constraints, scan));
-        check_round_trip(constraints.target(), scanned.value());
+        check_allocation(graph, constraints, scanned.value());
         ASSERT_EQ(4u, scan.connections.size());
 
         // Both corruptions still satisfy the allocator's input contract.
@@ -255,7 +292,7 @@ namespace cl::jit::allocation
         ASSERT_TRUE(scanned);
         const LiveRangeScan &scan = scanned.value().scan;
         ASSERT_TRUE(check_scan(graph, constraints, scan));
-        check_round_trip(constraints.target(), scanned.value());
+        check_allocation(graph, constraints, scanned.value());
         EXPECT_EQ((std::vector<Frequency>{{0, 1}, {6, 10}}),
                   scanned.value().frequencies);
         ASSERT_EQ(3u, scan.live_ranges.size());
@@ -331,7 +368,7 @@ namespace cl::jit::allocation
         ASSERT_TRUE(scanned);
         const LiveRangeScan &scan = scanned.value().scan;
         ASSERT_TRUE(check_scan(graph, constraints, scan));
-        check_round_trip(constraints.target(), scanned.value());
+        check_allocation(graph, constraints, scanned.value());
         ASSERT_EQ(2u, scan.connections.size());
         const Connection &reuse = scan.connections[0];
         const Connection &branch = scan.connections[1];
@@ -368,7 +405,7 @@ namespace cl::jit::allocation
         const auto scanned = allocation::scan_live_ranges(graph, constraints);
         ASSERT_TRUE(scanned);
         ASSERT_TRUE(check_scan(graph, constraints, scanned.value().scan));
-        check_round_trip(constraints.target(), scanned.value());
+        check_allocation(graph, constraints, scanned.value());
         const auto &ranges = scanned.value().scan.live_ranges;
         ASSERT_EQ(3u, ranges.size());
         EXPECT_EQ(AllocationType::GPR64Tagged, ranges[0].type);
@@ -409,7 +446,7 @@ namespace cl::jit::allocation
         ASSERT_TRUE(scanned);
         const auto &scan = scanned.value().scan;
         ASSERT_TRUE(check_scan(graph, constraints, scan));
-        check_round_trip(constraints.target(), scanned.value());
+        check_allocation(graph, constraints, scanned.value());
         ASSERT_EQ(2u, scan.live_ranges.size());
         const auto &input = scan.live_ranges[0].occurrences;
         ASSERT_EQ(3u, input.size());
@@ -458,7 +495,7 @@ namespace cl::jit::allocation
         ASSERT_TRUE(scanned);
         const auto &scan = scanned.value().scan;
         ASSERT_TRUE(check_scan(graph, constraints, scan));
-        check_round_trip(constraints.target(), scanned.value());
+        check_allocation(graph, constraints, scanned.value());
         ASSERT_EQ(2u, scan.live_ranges.size());
         const auto &input = scan.live_ranges[0].occurrences;
         ASSERT_EQ(6u, input.size());
@@ -532,7 +569,7 @@ namespace cl::jit::allocation
         ASSERT_TRUE(scanned);
         const LiveRangeScan &scan = scanned.value().scan;
         ASSERT_TRUE(check_scan(graph, constraints, scan));
-        check_round_trip(constraints.target(), scanned.value());
+        check_allocation(graph, constraints, scanned.value());
         const auto check = [&](Instruction parameter,
                                PhysicalLocation expected) {
             const auto it = std::ranges::find(
@@ -583,7 +620,7 @@ namespace cl::jit::allocation
         ASSERT_TRUE(scanned);
         const LiveRangeScan &scan = scanned.value().scan;
         ASSERT_TRUE(check_scan(graph, constraints, scan));
-        check_round_trip(constraints.target(), scanned.value());
+        check_allocation(graph, constraints, scanned.value());
         const auto &input = scan.live_ranges.front().occurrences;
         ASSERT_EQ(3u, input.size());
         for(uint8_t i = 1; i <= 2; ++i)
@@ -643,7 +680,7 @@ namespace cl::jit::allocation
         ASSERT_TRUE(scanned);
         const LiveRangeScan &scan = scanned.value().scan;
         ASSERT_TRUE(check_scan(graph, constraints, scan));
-        check_round_trip(constraints.target(), scanned.value());
+        check_allocation(graph, constraints, scanned.value());
         const auto &ranges = scan.live_ranges;
         ASSERT_EQ(3u, ranges.size());
         for(size_t i = 0; i < 2; ++i)
@@ -706,7 +743,7 @@ namespace cl::jit::allocation
             ASSERT_TRUE(scanned);
             const LiveRangeScan &scan = scanned.value().scan;
             ASSERT_TRUE(check_scan(graph, constraints, scan));
-            check_round_trip(constraints.target(), scanned.value());
+            check_allocation(graph, constraints, scanned.value());
             ASSERT_EQ(1u, scan.connections.size());
             const Connection &reuse = scan.connections.front();
             const Occurrence &source = scan.occurrence(reuse.source);

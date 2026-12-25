@@ -195,6 +195,8 @@ add_library(libclovervm_objects OBJECT
     jit/allocation_target.h
     jit/allocation/allocation_state.cpp
     jit/allocation/allocation_state.h
+    jit/allocation/allocator.cpp
+    jit/allocation/allocator_internal.h
     jit/allocation/assignment.cpp
     jit/allocation/assignment.h
     jit/allocation/frequency.h

@@ -23,6 +23,7 @@ namespace cl::jit
         MissingBytecodeStateOrder,
         FrameOffsetOverflow,
         UnsupportedEntryArity,
+        UnsatisfiableRegisterConstraints,
     };
 
     struct FixedOperandCopyFixup

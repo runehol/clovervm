@@ -862,10 +862,12 @@ with a compatible header and only spills below FP.
   `BytecodeStateOrder`. Verify zero extent without spills, offsets −8
   and −16 for the first two eight-byte slots, disjointness from every
   header cell and reuse without growing the frame.
-- [ ] **9c.2** Run `order_connections_for_packing`, `pack`, `finalize`
-  and `assign` on the scan. Pass zero as the initial spill boundary.
-  Allow ordinary splits and spills across
-  supported calls without a call-local policy or canonical stack homes.
+- [x] **9c.2** Connect scanning, packing and assignment in
+  [`detail::allocate`](../src/jit/allocation/allocator.cpp). Order connections before
+  packing and start spills at zero. Use ordinary splits and spills across
+  supported calls. Keep the packed problem and completed state together in
+  the internal `AssignedProblem`. Map `AssignmentStatus::Blocked` to
+  `UnsatisfiableRegisterConstraints` at the driver boundary.
 - [ ] **9c.3** Derive the below-FP extent in bytes as `-int64_t(final_boundary)`.
   Check conversion to runtime units. Distinguish frame overflow from a
   blocked assignment. Eliminate `RequiresSplittingOrSpilling` from the
@@ -883,7 +885,9 @@ with a compatible header and only spills below FP.
   entry, independently of packing and subsequent splits.
 - [ ] **9d.4** Omit identity transfers and construct parallel sets.
 - [ ] **9d.5** Reuse 9a.1 to attach transfers to instructions and block
-  exits. Resolve edge IDs to original graph edges. Test a concrete CFG.
+  exits. Resolve edge IDs to original graph edges. Have the driver invoke
+  publication directly and return only the occurrence map, parallel transfer
+  schedule and frame extent. Test a concrete CFG.
 - [ ] **9d.6** [Compare complete publications](#compare-allocation-mechanisms)
   against Lean for fixture sequences and problems from the new scanner.
 

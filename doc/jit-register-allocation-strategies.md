@@ -1804,8 +1804,9 @@ at boundaries in the original graph.
 Lean resolves slot IDs through the same [frame layout](#spill-slot-frame-layout)
 for both outputs. C++ publication will read the physical locations already
 recorded in `slice_assignments`. Both outputs own their tables. Only the attached
-schedule borrows block and edge pointers. Once publication finishes,
-discard the bundles and assignment.
+schedule borrows block and edge pointers. The driver calls publication
+directly on its internal `AssignedProblem`. It releases the bundles and
+assignment before returning the two outputs and the frame extent.
 
 [`Publication.AgreesWithScan`](../proofs/jit/CloverJIT/Allocation/Correctness.lean)
 relates these outputs to the scan. Each occurrence has exactly one legal
