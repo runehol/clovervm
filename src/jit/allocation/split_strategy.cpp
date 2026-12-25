@@ -5,6 +5,33 @@
 
 namespace cl::jit::allocation
 {
+    uint64_t cut_cost(const Bundle &bundle, const Slice &slice, const Cut &cut,
+                      std::span<const Frequency> frequencies)
+    {
+        assert(legal_cut(bundle, slice.bounds, cut));
+        uint64_t cost =
+            cut.transfer ? frequency_at(frequencies, *cut.transfer) : 0;
+        const OccurrenceIndex begin = slice.bounds.begin_idx;
+        const OccurrenceIndex end = slice.bounds.end_idx;
+        const OccurrenceIndex k = cut.index;
+        const bool scan_left = k - begin <= end - k;
+        const auto entries =
+            scan_left ? bundle.incident(begin, k) : bundle.incident(k, end);
+        const OccurrenceIndex other_begin = scan_left ? k : begin;
+        const OccurrenceIndex other_end = scan_left ? end : k;
+
+        // Each crossing has exactly one endpoint in the smaller child.
+        // Exclude connections separated by packing or an earlier cut.
+        for(const IncidentConnection &entry: entries)
+        {
+            const BundleOccurrence other = entry.other;
+            if(other.bundle == slice.bundle && other_begin <= other.index &&
+               other.index < other_end)
+                cost += entry.frequency;
+        }
+        return cost;
+    }
+
     std::optional<Cut>
     longest_free_prefix(const Bundle &bundle, const Slice &slice,
                         std::span<const ConflictProbe> conflicts)

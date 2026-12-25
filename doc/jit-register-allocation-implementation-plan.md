@@ -771,9 +771,12 @@ so the tests can populate occupancy through real placements and evictions.
   overlap iterators and advancing the shared cursor.
 - [x] **8i.7d** Compose the pressure-driven searches with occurrence-count
   bisection and single-occurrence trimming as fallbacks.
-- [ ] **8i.8** Compare cuts at enclosing loop boundaries using transfer and
-  crossing-connection costs. Check optimized searches against exhaustive
-  legal cuts on small inputs.
+- [x] **8i.8a** Estimate cut cost from the transfer and connections crossing
+  the cut. Compare the smaller-child traversal against a full connection scan.
+- [ ] **8i.8b** Find alternative occurrence cuts at transitions to lower
+  execution frequencies on either side of the baseline cut.
+- [ ] **8i.8c** Compare candidate costs and integrate loop-aware selection
+  with the split searches. Check against exhaustive legal cuts on small inputs.
 - [ ] **8i.9** Complete the allocation loop. Start the rotation counter at
   zero and advance it once per decision. Report a blocked state only
   after ruling out permitted steps for the selected pending slice.

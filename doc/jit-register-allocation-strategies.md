@@ -2881,6 +2881,12 @@ Stop at the first option that yields a legal cut.
    A [Late use already at minimum coverage](#splitting-a-late-use-at-minimum-coverage)
    can still shed its outgoing continuation at Early.
 
+Use the [frequency intervals](#estimating-execution-frequency) to approximate
+enclosing loop boundaries. Walk outward from the proposed cut, considering
+each transition to a new lower frequency on that side. Adjacent loops with
+the same frequency may be indistinguishable. This affects the candidates
+considered by the strategy and leaves cut legality unchanged.
+
 For the first three options, compare the proposed cut with the following
 legal alternatives at enclosing loop boundaries. Minimize the
 [estimated cost](#cost-of-a-split) among these candidates, then apply the
@@ -2917,8 +2923,9 @@ cost(cut) = frequency of the new split transfer, if any
 Use the containing block's frequency for a new split transfer. A cut
 between live ranges contributes zero to this term.
 
-For the second term, choose the child with fewer occurrences (either on
-a tie). Visit each [connection](#connections) incident to its occurrences
+For the second term, [`cut_cost`](../src/jit/allocation/split_strategy.cpp)
+chooses the child with fewer occurrences (either on a tie). Visit each
+[connection](#connections) incident to its occurrences
 in either direction. Add its frequency only if the other endpoint lies
 in the other child's index range in the same bundle. Use the edge
 frequency for `BlockEdge` and the instruction frequency for `SameAsInput`.

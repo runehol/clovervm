@@ -4,12 +4,18 @@
 #include "jit/allocation/split.h"
 
 #include <cassert>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <variant>
 
 namespace cl::jit::allocation
 {
+    // Estimate the moves introduced by a legal cut if the children receive
+    // different locations. Frequencies use the scanner's capped estimates.
+    uint64_t cut_cost(const Bundle &bundle, const Slice &slice, const Cut &cut,
+                      std::span<const Frequency> frequencies);
+
     // The first incompatible occurrence ends the longest compatible prefix.
     inline Cut constraint_cut(const Bundle &bundle, const Slice &slice)
     {

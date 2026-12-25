@@ -576,6 +576,90 @@ namespace cl::jit::allocation
         }
     }
 
+    TEST(JitAllocationSplit, CutCostMatchesFullConnectionScan)
+    {
+        using A = OccurrenceAnchor;
+        using enum OccurrenceKind;
+        using enum AllocationType;
+        constexpr Frequency frequencies[] = {{0, 1}, {4, 10}, {16, 1}};
+        const LiveRangeId a(0), b(1), c(2), d(3), result(4), external(5);
+        const auto def = [](uint32_t id, Position p) {
+            return Occurrence{p, Def, A::result(InstructionId(id)),
+                              AnyLocation{}, false};
+        };
+        const auto arg = [](uint32_t edge, Position p) {
+            return Occurrence{p, Use, A::edge_argument(BlockEdgeId(edge), 0),
+                              AnyLocation{}, false};
+        };
+        // A enters the B/C loop, B exits to D, and D reuses its parameter.
+        // Another argument feeding B overlaps A and cannot join the bundle.
+        const LiveRangeScan scan{{{GPR64, {def(0, 1), arg(0, 2)}},
+                                  {GPR64, {def(1, 5), arg(1, 8), arg(2, 8)}},
+                                  {GPR64, {def(2, 11), arg(3, 14)}},
+                                  {GPR64,
+                                   {def(3, 17),
+                                    {20, Use, A::operand(InstructionId(4), 0),
+                                     AnyRegister{}, true}}},
+                                  {GPR64, {def(4, 21)}},
+                                  {GPR64, {def(5, 1), arg(4, 2)}}},
+                                 {{{a, 1}, {b, 0}, 1},
+                                  {{b, 1}, {c, 0}, 10},
+                                  {{b, 2}, {d, 0}, 1},
+                                  {{c, 1}, {b, 0}, 10},
+                                  {{d, 1}, {result, 0}, 1},
+                                  {{external, 1}, {b, 0}, 1}}};
+        ASSERT_TRUE(well_formed(test::target, scan));
+        const PackedProblem problem =
+            finalize(test::target, scan, pack(scan), frequencies);
+        ASSERT_EQ(2u, problem.bundles.size());
+        const BundleId id(0);
+        const Bundle &bundle = problem.bundle(id);
+        ASSERT_EQ(10u, bundle.occurrences.size());
+        const Slice whole =
+            make_slice(test::target, problem, id, {0, 10, {}, {}});
+        EXPECT_EQ(1u, cut_cost(bundle, whole, {2, {}}, frequencies));
+        EXPECT_EQ(21u, cut_cost(bundle, whole, {5, {}}, frequencies));
+        EXPECT_EQ(1u, cut_cost(bundle, whole, {9, {}}, frequencies));
+
+        // Use the original anchors and connections, independent of the
+        // packed incident tables. Check every cut before and after a split.
+        const auto check = [&](const Slice &slice) {
+            for(const Cut &cut: enumerate_cuts(bundle, slice.bounds))
+            {
+                const auto [left, right] = split_bounds(slice.bounds, cut);
+                const auto contains = [&](const SliceBounds &child,
+                                          LiveRangeOccurrence ref) {
+                    const auto anchor = scan.occurrence(ref).anchor;
+                    for(OccurrenceIndex i = child.begin_idx; i < child.end_idx;
+                        ++i)
+                        if(bundle.occurrences[i].anchor == anchor)
+                            return true;
+                    return false;
+                };
+                uint64_t expected = 0;
+                if(cut.transfer)
+                    for(const Frequency &entry: frequencies)
+                        if(entry.start <= *cut.transfer)
+                            expected = entry.frequency;
+                for(const Connection &connection: scan.connections)
+                {
+                    const auto [from, to, frequency] = connection;
+                    if((contains(left, from) && contains(right, to)) ||
+                       (contains(right, from) && contains(left, to)))
+                        expected += frequency;
+                }
+                EXPECT_EQ(expected, cut_cost(bundle, slice, cut, frequencies));
+            }
+        };
+        check(whole);
+        for(const Cut &cut: enumerate_cuts(bundle, whole.bounds))
+        {
+            const auto [left, right] = split_bounds(whole.bounds, cut);
+            check(make_slice(test::target, problem, id, left));
+            check(make_slice(test::target, problem, id, right));
+        }
+    }
+
     TEST(JitAllocationSplit, PressurePrefersPrefixThenAvailabilityThenBisection)
     {
         const PackedProblem problem = pack_example();
