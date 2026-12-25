@@ -435,7 +435,7 @@ runner packs the problem, constructs its own initial assignment and applies
 the actions directly. Keep all serialization and observation in the runners.
 The production allocator needs no tracing hooks.
 
-- [ ] Compare one acceptance bit per attempt and one final assignment.
+- [x] Compare one acceptance bit per attempt and one final assignment.
   A rejected action leaves the state unchanged and execution continues.
   Compare active slices in partition order within each bundle, matching
   bundles by first anchor. Omit retired IDs and intermediate snapshots.
@@ -726,9 +726,11 @@ so the tests can populate occupancy through real placements and evictions.
   Execute mixed `Place` and `Split` actions in the [C++ runner](../tests/allocation_differential/main.cpp)
   using current partition indices. Report acceptance for every action and
   logical spill indices in the final assignment.
-- [ ] **8h.5c** Extend [mechanism comparisons](#compare-allocation-mechanisms)
-  to mixed fixtures covering eviction, rejection, retry and spill reuse.
-  Compare acceptance and the final assignment against Lean.
+- [x] **8h.5c** Extend [mechanism comparisons](#compare-allocation-mechanisms)
+  to [mixed actions](../tests/allocation_differential/test_splits.py) covering
+  eviction, rejection, retry and spill reuse. Check explicit expected decisions
+  and compare the final C++ assignment against Lean. Identify fixed cells by
+  offset and width and spill slots by size class and logical index.
 
 ### 8i.2–8i.10. Allocation strategy
 

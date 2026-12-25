@@ -1,4 +1,4 @@
-"""Run the same split requests through Lean and the C++ allocator."""
+"""Run the same split and placement requests through Lean and the C++ allocator."""
 
 from copy import deepcopy
 from itertools import product
@@ -76,6 +76,63 @@ class SplitTests(unittest.TestCase):
                 self.assertEqual(compare.compare(data), "rejected")
 
 
+def place(bundle, location, slot=0):
+    return {"place": {"bundle": ["result", bundle], "slice": slot, "location": location}}
+
+
+class PlacementTests(unittest.TestCase):
+    def test_shared_histories(self):
+        for name, bits in (
+                # The full-instruction temporary evicts both half-instruction
+                # occupants. One retry is blocked and both succeed on x1.
+                ("allocation-actions", [True, True, True, True, True, False, True, True]),
+                ("allocation-fanout", [False, True, True, False, True, True, True]),
+                ("allocation-spill-reuse", [True, True, True])):
+            with self.subTest(name=name):
+                self.assertEqual(compare.compare_actions(fixture(name)), ("feasible", bits))
+
+    def test_equal_priority_and_assigned_split(self):
+        data = fixture("allocation-actions")
+        # Two identical, splittable ranges have equal eviction weight.
+        other = deepcopy(data["live_ranges"][0])
+        for o in other["occurrences"]:
+            o["anchor"][1] += 2
+        data["live_ranges"] = [data["live_ranges"][0], other]
+        data["actions"] = [place(0, "x0"), place(2, "x0"), cut(0, 0, 1, 2),
+                           cut(2, 0, 1, 2), place(2, "x1", 1)]
+        self.assertEqual(compare.compare_actions(data),
+                         ("feasible", [True, False, False, True, True]))
+
+    def test_spill_width_freshness_and_interference(self):
+        data = fixture("allocation-spill-reuse")
+        # The SIMD definition now overlaps the first GPR definition.
+        data["live_ranges"][1]["occurrences"][0]["position"] = 1
+        slot = {"spill": 0, "size": 8}
+        next_slot = {"spill": 1, "size": 8}
+        data["actions"] = [place(1, next_slot), place(1, {"spill": 0, "size": 4}),
+                           place(1, slot), place(2, slot), place(2, next_slot),
+                           place(4, slot)]
+        self.assertEqual(compare.compare_actions(data),
+                         ("feasible", [False, False, True, False, True, True]))
+
+    def test_fixed_cell_alias_and_retry(self):
+        data = fixture("allocation-reload")
+        data["target"]["fixed_cells"] *= 2
+        # Lean retains index 1, C++ serializes the first matching offset.
+        data["live_ranges"][0]["occurrences"][0]["requirement"] = "xstack1"
+        data["actions"] = [cut(0, 0, 1, 2), place(0, "xstack1"),
+                           place(0, "x1", 1), place(0, "x0", 1)]
+        self.assertEqual(compare.compare_actions(data),
+                         ("feasible", [True, True, False, True]))
+
+    def test_invalid_placement_format(self):
+        data = fixture("allocation-reload")
+        for bad in ("d0", "t0", "xstack1", {"spill": -1, "size": 8}):
+            with self.subTest(location=bad):
+                data["actions"] = [cut(0, 0, 1, 2), place(0, bad)]
+                self.assertEqual(compare.compare_actions(data), ("rejected", []))
+
+
 class SplitComparisonTests(unittest.TestCase):
     def setUp(self):
         data = fixture("allocation-fanout")
@@ -99,6 +156,23 @@ class SplitComparisonTests(unittest.TestCase):
                             ([0, True, True], ValueError)):
             with self.subTest(bits=bits), self.assertRaises(error):
                 self.compare_report(dict(self.report, accepted=bits))
+
+    def test_detects_changed_and_malformed_locations(self):
+        self.problem = fixture("allocation-fanout")
+        steps = fixture("allocation-fanout.expected")["steps"]
+        self.report.update(accepted=[s["accepted"] for s in steps],
+                           assignment=steps[-1]["assignment"])
+        self.compare_report(self.report)
+        for location, error in (({"spill": 1, "size": 8}, AssertionError),
+                                ("x0", AssertionError), (None, AssertionError),
+                                ("d0", ValueError), ("any_register", ValueError),
+                                ({"spill": False, "size": 8}, ValueError),
+                                ({"spill": 0, "size": 4}, ValueError),
+                                ({"spill": 0, "size": 8.0}, ValueError)):
+            with self.subTest(location=location), self.assertRaises(error):
+                modified = deepcopy(self.report)
+                modified["assignment"][0][0]["location"] = location
+                self.compare_report(modified)
 
     def test_partition_order_and_child_fields(self):
         for change in ("missing", "extra", "order", "incoming", "outgoing", "weight"):

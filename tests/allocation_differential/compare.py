@@ -1,4 +1,4 @@
-"""Compare scan validation, split acceptance and final allocation partitions."""
+"""Compare scan validation, action acceptance and final allocation partitions."""
 
 import argparse
 import json
@@ -29,19 +29,31 @@ SLICE_FIELDS = {"begin", "end", "incoming", "outgoing", "coverage", "requirement
                 "first_incompatible", "splittable", "rank", "weight", "location"}
 
 
-def canonical_requirement(req, ty, cells):
-    if req in ("any_location", "any_register", "incompatible"):
-        return req
+def canonical_physical(location, ty, cells):
     prefix, width = TYPES[ty]
-    match = re.fullmatch(prefix + r"(stack)?(0|[1-9][0-9]*)", req) if isinstance(req, str) else None
+    match = re.fullmatch(prefix + r"(stack)?(0|[1-9][0-9]*)", location) if isinstance(location, str) else None
     if not match:
-        raise ValueError(f"invalid requirement for {ty}: {req}")
+        raise ValueError(f"invalid location for {ty}: {location}")
     index = int(match[2])
     if not match[1]:
-        return req
+        if index >= 64:
+            raise ValueError(f"register out of range: {location}")
+        return location
     if index >= len(cells) or cells[index]["size"] != width:
-        raise ValueError(f"invalid fixed cell for {ty}: {req}")
+        raise ValueError(f"invalid fixed cell for {ty}: {location}")
     return ("stack", cells[index]["byte_offset"], width)
+
+
+def canonical_location(location, ty, cells):
+    if location is None:
+        return None
+    if not isinstance(location, dict):
+        return canonical_physical(location, ty, cells)
+    if (set(location) != {"spill", "size"} or type(location["size"]) is not int or
+            location["size"] != TYPES[ty][1] or type(location["spill"]) is not int or
+            not 0 <= location["spill"] < 2**64):
+        raise ValueError(f"invalid spill for {ty}: {location}")
+    return ("spill", location["size"], location["spill"])
 
 
 def canonical_slice(record, ty, cells):
@@ -56,9 +68,10 @@ def canonical_slice(record, ty, cells):
         point = record[field]
         if point is not None and (type(point) is not int or point < 0 or point % 2):
             raise ValueError(f"invalid {field}: {point}")
-    if record["location"] is not None:
-        raise ValueError("split-only actions must leave slices unassigned")
-    requirement = canonical_requirement(record["requirement"], ty, cells)
+    location = canonical_location(record["location"], ty, cells)
+    requirement = record["requirement"]
+    if requirement not in ("any_location", "any_register", "incompatible"):
+        requirement = canonical_physical(requirement, ty, cells)
     conflict = record["first_incompatible"]
     if requirement == "incompatible":
         if type(conflict) is not int or conflict < 0:
@@ -73,7 +86,7 @@ def canonical_slice(record, ty, cells):
                 any(type(x) is not int or x < 0 for x in interval) or
                 interval[0] >= interval[1]):
             raise ValueError(f"invalid interval: {interval}")
-    return dict(record, requirement=requirement)
+    return dict(record, requirement=requirement, location=location)
 
 
 def canonical_bundles(bundles, assignment, cells):
@@ -109,7 +122,7 @@ def canonical_bundles(bundles, assignment, cells):
     return sorted(result, key=lambda bundle: bundle["anchors"][0])
 
 
-def run(executable, path, cells=(), attempts=0):
+def run(executable, path, cells=(), actions=()):
     args = [executable, "--compact", path] if executable == LEAN else [executable, path]
     proc = subprocess.run(args, capture_output=True, text=True, timeout=15)
     if proc.returncode == 1 and not proc.stdout:
@@ -124,11 +137,16 @@ def run(executable, path, cells=(), attempts=0):
         raise ValueError(f"{executable} returned invalid feasibility: {proc.stdout}")
     status = "feasible" if result["feasible"] else "infeasible"
     accepted = result.get("accepted")
-    if (not isinstance(accepted, list) or len(accepted) != attempts or
+    if (not isinstance(accepted, list) or len(accepted) != len(actions) or
             any(type(bit) is not bool for bit in accepted)):
-        raise ValueError(f"{executable} expected {attempts} acceptance bits: {accepted}")
+        raise ValueError(f"{executable} expected {len(actions)} acceptance bits: {accepted}")
     bundles = canonical_bundles(result.get("bundles"), result.get("assignment"), cells)
-    if not any(accepted):
+    # Even an eviction leaves the incoming slice assigned.
+    placed = any(ok and "place" in action for ok, action in zip(accepted, actions))
+    assigned = any(s["location"] is not None for b in bundles for s in b["slices"])
+    if assigned != placed:
+        raise ValueError("assigned locations disagree with accepted placements")
+    if not any(ok and "split" in action for ok, action in zip(accepted, actions)):
         for bundle in bundles:
             slices = bundle["slices"]
             if len(slices) != 1 or slices[0]["incoming"] is not None or slices[0]["outgoing"] is not None:
@@ -138,15 +156,16 @@ def run(executable, path, cells=(), attempts=0):
 
 def compare_actions(problem):
     actions = problem.get("actions", [])
-    attempts = len(actions) if isinstance(actions, list) else 0
+    if not isinstance(actions, list):
+        actions = []
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "problem.json"
         path.write_text(json.dumps(problem))
         # Let the two decoders decide whether a malformed target is rejected.
         target = problem.get("target")
         cells = target.get("fixed_cells", []) if isinstance(target, dict) else []
-        lean_status, lean_bits, lean = run(LEAN, path, cells, attempts)
-        cpp_status, cpp_bits, cpp = run(CPP, path, cells, attempts)
+        lean_status, lean_bits, lean = run(LEAN, path, cells, actions)
+        cpp_status, cpp_bits, cpp = run(CPP, path, cells, actions)
     if cpp_status != lean_status:
         raise AssertionError(f"C++ {cpp_status}, Lean {lean_status}: {problem}")
     for i, (actual, expected) in enumerate(zip(cpp_bits, lean_bits)):
