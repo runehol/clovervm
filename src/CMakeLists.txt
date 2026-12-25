@@ -218,6 +218,7 @@ add_library(libclovervm_objects OBJECT
     jit/allocation/slice_bounds.h
     jit/allocation/split.cpp
     jit/allocation/split.h
+    jit/allocation/split_strategy.cpp
     jit/allocation/split_strategy.h
     jit/allocation_type.h
     jit/allocation_bundles.cpp

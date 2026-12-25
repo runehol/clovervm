@@ -7,6 +7,8 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
+#include <optional>
 #include <variant>
 #include <vector>
 
@@ -338,6 +340,97 @@ namespace cl::jit::allocation
         check_cuts(b, {3, 4, 6, 10}, {{3, 8}, {4, 8}});
         check_cuts(b, {3, 4, 8, 10}, {{4, 8}});
         check_cuts(b, {4, 5, 12, std::nullopt}, {});
+    }
+
+    TEST(JitAllocationSplit, LongestFreePrefixMatchesEveryLegalCut)
+    {
+        using A = OccurrenceAnchor;
+        using enum OccurrenceKind;
+        constexpr Frequency uniform[] = {{0, 1}};
+        // Two intervals [0,13) and [15,19), including repeated Early uses,
+        // a Late use and an independent Late definition after a gap.
+        const LiveRangeScan scan{
+            {{AllocationType::GPR64,
+              {{0, Def, A::result(InstructionId(0)), AnyRegister{}, true},
+               {6, Use, A::operand(InstructionId(1), 0), AnyRegister{}, true},
+               {6, Use, A::operand(InstructionId(1), 1), AnyRegister{}, true},
+               {9, Use, A::operand(InstructionId(2), 0), AnyRegister{}, true},
+               {12, Use, A::edge_argument(BlockEdgeId(0), 0), AnyRegister{},
+                true}}},
+             {AllocationType::GPR64,
+              {{15, Def, A::result(InstructionId(3)), AnyRegister{}, true},
+               {18, Use, A::operand(InstructionId(4), 0), AnyRegister{},
+                true}}}},
+            {{{LiveRangeId(0), 4}, {LiveRangeId(1), 0}}}};
+        const PackedProblem problem =
+            finalize(test::target, scan, pack(scan), uniform);
+        ASSERT_EQ(1u, problem.bundles.size());
+        const Bundle &bundle = problem.bundles.front();
+        const auto x0 = PhysicalLocation::reg(test::gprs[0]);
+        const auto x1 = PhysicalLocation::reg(test::gprs[1]);
+        const auto cell =
+            PhysicalLocation::stack({StackLocationKind::IncomingParameter, 16});
+        const SliceBounds cases[] = {
+            {0, 7, {}, {}}, {0, 1, {}, 6}, {1, 3, 2, 8},  {2, 4, 6, 12},
+            {3, 4, 6, 8},   {3, 7, 8, {}}, {6, 7, 16, {}}};
+        for(const SliceBounds &bounds: cases)
+        {
+            const Slice slice =
+                make_slice(test::target, problem, BundleId(0), bounds);
+            const auto &coverage = slice.coverage;
+            EXPECT_FALSE(longest_free_prefix(bundle, slice, {}));
+
+            // Enumerate cuts in increasing occurrence and transfer order.
+            std::vector<Cut> cuts;
+            for(OccurrenceIndex k = bounds.begin_idx; k <= bounds.end_idx; ++k)
+            {
+                if(legal_cut(bundle, bounds, {k, std::nullopt}))
+                    cuts.push_back({k, std::nullopt});
+                for(Position p = coverage.start; p <= coverage.stop; ++p)
+                    if(legal_cut(bundle, bounds, {k, p}))
+                        cuts.push_back({k, p});
+            }
+            std::vector<Position> positions;
+            for(IntervalIndex i = coverage.first_interval;
+                i <= coverage.last_interval; ++i)
+            {
+                const Interval interval = coverage.interval(bundle, i);
+                for(Position p = interval.start; p < interval.stop; ++p)
+                    positions.push_back(p);
+            }
+            for(Position a: positions)
+                for(Position b: positions)
+                {
+                    SCOPED_TRACE(::testing::Message()
+                                 << bounds.begin_idx << ".." << bounds.end_idx
+                                 << " conflicts " << a << ", " << b);
+                    OccupancyTable occupancy;
+                    occupancy.get_or_create(x0).push_back(
+                        {{a, a + 1}, SliceId(0)});
+                    occupancy.get_or_create(x1).push_back(
+                        {{b, b + 1}, SliceId(1)});
+                    occupancy.get_or_create(cell).push_back(
+                        {{coverage.stop - 1, coverage.stop}, SliceId(2)});
+                    const auto conflict = [&](PhysicalLocation location) {
+                        return std::get<ConflictProbe>(
+                            probe(bundle, coverage, occupancy, location));
+                    };
+                    const std::array probes{conflict(x0), conflict(x1),
+                                            conflict(cell)};
+                    std::optional<Cut> expected;
+                    for(const Cut &cut: cuts)
+                    {
+                        const auto left = slice_coverage(
+                            bundle, split_bounds(bounds, cut).left);
+                        for(PhysicalLocation reg: {x0, x1})
+                            if(std::holds_alternative<FreePlacement>(
+                                   probe(bundle, left, occupancy, reg)))
+                                expected = cut;
+                    }
+                    EXPECT_EQ(expected,
+                              longest_free_prefix(bundle, slice, probes));
+                }
+        }
     }
 
     TEST(JitAllocationSplit, ConstraintCutsKeepLongestCompatiblePrefixes)

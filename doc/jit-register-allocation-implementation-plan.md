@@ -763,8 +763,14 @@ so the tests can populate occupancy through real placements and evictions.
   zero-benefit decisions and test integer rounding and saturation boundaries.
 - [x] **8i.6** [Split incompatible requirements](../src/jit/allocation/split_strategy.h)
   at the longest compatible prefix and choose the latest legal transfer point.
-- [ ] **8i.7** Implement pressure-driven searches for the longest free prefix
-  and earliest availability, with bisection and singleton trimming as fallbacks.
+- [x] **8i.7a** [Find the longest conflict-free prefix](../src/jit/allocation/split_strategy.cpp)
+  with one binary search. Compare against exhaustive legal cuts on small slices.
+- [ ] **8i.7b** Advance a shared occurrence cursor to the first legal cut
+  whose right child starts at or after a requested position.
+- [ ] **8i.7c** Find the earliest available register by resuming the saved
+  overlap iterators and advancing the shared cursor.
+- [ ] **8i.7d** Compose the pressure-driven searches with occurrence-count
+  bisection and single-occurrence trimming as fallbacks.
 - [ ] **8i.8** Compare cuts at enclosing loop boundaries using transfer and
   crossing-connection costs. Check optimized searches against exhaustive
   legal cuts on small inputs.
