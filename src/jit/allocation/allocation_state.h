@@ -65,6 +65,18 @@ namespace cl::jit::allocation
         EvictionPriority maximum;
     };
 
+    // The candidate is eligible and has at least one conflicting owner.
+    inline bool permits_eviction(PhysicalLocation location,
+                                 EvictionPriority incoming,
+                                 const ConflictSummary &conflicts)
+    {
+        assert(conflicts.count != 0);
+        if(location.is_stack() &&
+           location.stack().kind() == StackLocationKind::SpillSlot)
+            return false;
+        return conflicts.maximum < incoming;
+    }
+
     struct AllocationState
     {
         explicit AllocationState(int32_t spill_boundary)

@@ -673,24 +673,30 @@ Hold packing and the eviction weight function fixed throughout the search.
   with one generation per decision. [Summarize each candidate](../src/jit/allocation/allocation_state.cpp)
   by distinct owner count and maximum eviction priority. Test repeated hits,
   independent probe resumption, stamp growth and counter wrap.
-- [ ] **8g.5** Compare first conflicts and complete conflict sets with
-  brute-force interference on shared fixtures and generated cases.
+
+The brute-force comparison originally planned for 8g.5 moves to 8h.4
+so the tests can populate occupancy through real placements and evictions.
 
 ### 8h. Placement and eviction
 
-- [ ] **8h.1** Check [placement permission](../proofs/jit/CloverJIT/Allocation/Place.lean)
-  before mutation. Every victim must have strictly lower priority. Ordinary
-  spill slots must be free, while fixed stack cells permit eviction.
+- [x] **8h.1** Check [eviction permission](../src/jit/allocation/allocation_state.h)
+  for an eligible candidate with conflicts. As in [Lean](../proofs/jit/CloverJIT/Allocation/Place.lean),
+  registers and fixed stack cells permit eviction only when the maximum
+  victim priority is strictly below the incoming priority. Ordinary spill
+  slots must be free.
 - [ ] **8h.2** Install conflict-free placements, including the fast path for
   a single interval.
 - [ ] **8h.3** Combine eviction and placement in a [filtered merge](jit-register-allocation-strategies.md#updating-occupancy-during-placement).
   Clear each victim once and remove all its intervals, including those
   outside the incoming slice's coverage.
 - [ ] **8h.4** Reconstruct occupancy from active assignments after each step
-  in tests and compare it with the maintained vectors.
-  Check locally that rejected placements preserve assignments, partitions,
-  occupancy and frame extent.
-- [ ] **8h.5** Extend [mechanism comparisons](#compare-allocation-mechanisms)
+  and compare it with the maintained vectors. On shared fixtures and generated
+  cases, check first conflicts, ordered intersections, distinct owners and
+  maximum priority against brute-force interference.
+- [ ] **8h.5** Add `can_place` to validate arbitrary placement requests.
+  The production strategy can use its existing checks directly. Check locally
+  that rejected placements preserve assignments, partitions, occupancy and
+  frame extent. Extend [mechanism comparisons](#compare-allocation-mechanisms)
   to mixed `Place` and `Split` fixtures, including eviction, retry and spill
   reuse. Compare acceptance and the final assignment.
 

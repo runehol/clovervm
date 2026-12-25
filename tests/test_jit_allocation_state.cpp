@@ -339,6 +339,11 @@ namespace cl::jit::allocation
         const ConflictSummary left = state.summarize_conflicts(*first);
         EXPECT_EQ(2u, left.count);
         EXPECT_EQ(state.slice(b).priority, left.maximum);
+        // The first owner is evictable, but the second has fixed priority.
+        const EvictionPriority incoming{
+            EvictionRank::UnsplittableFullInstruction, 0};
+        EXPECT_TRUE(state.slice(a).priority < incoming);
+        EXPECT_FALSE(permits_eviction(first->location, incoming, left));
         EXPECT_TRUE(marks.marked(a));
         EXPECT_TRUE(marks.marked(b));
         EXPECT_FALSE(marks.marked(c));
@@ -350,6 +355,37 @@ namespace cl::jit::allocation
         EXPECT_TRUE(marks.marked(a));
         EXPECT_TRUE(marks.marked(b));
         EXPECT_TRUE(marks.marked(c));
+    }
+
+    TEST(JitAllocationState, EvictionRequiresStrictlyHigherPriority)
+    {
+        using enum EvictionRank;
+        const PhysicalLocation reg = PhysicalLocation::reg(test::gprs[0]);
+        const EvictionPriority half{UnsplittableHalfInstruction, 0};
+        const EvictionPriority full{UnsplittableFullInstruction, 0};
+        EXPECT_TRUE(permits_eviction(reg, full, {2, half}));
+        EXPECT_FALSE(permits_eviction(reg, half, {1, full}));
+        EXPECT_FALSE(permits_eviction(reg, full, {1, full}));
+
+        const ConflictSummary flexible{1, {Flexible, 10}};
+        EXPECT_TRUE(permits_eviction(reg, half, flexible));
+        EXPECT_TRUE(permits_eviction(reg, {Flexible, 11}, flexible));
+        EXPECT_FALSE(permits_eviction(reg, {Flexible, 10}, flexible));
+        EXPECT_FALSE(permits_eviction(reg, {Flexible, 9}, flexible));
+    }
+
+    TEST(JitAllocationState, OnlyFixedStackCellsPermitEviction)
+    {
+        using enum StackLocationKind;
+        const PhysicalLocation spill = PhysicalLocation::stack({SpillSlot, -8});
+        const PhysicalLocation fixed =
+            PhysicalLocation::stack({IncomingParameter, 16});
+        const EvictionPriority incoming{EvictionRank::UnsplittableFixed, 0};
+        const ConflictSummary lower{1, {EvictionRank::Flexible, 1}};
+        EXPECT_FALSE(
+            permits_eviction(spill, {EvictionRank::Flexible, 2}, lower));
+        EXPECT_TRUE(permits_eviction(fixed, incoming, lower));
+        EXPECT_FALSE(permits_eviction(fixed, incoming, {1, incoming}));
     }
 
     TEST(JitAllocationState, ConflictMarksResetAndGrowBetweenDecisions)
