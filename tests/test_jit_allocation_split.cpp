@@ -68,6 +68,29 @@ namespace cl::jit::allocation
             return finalize(test::target, scan, pack(scan), uniform);
         }
 
+        // Five block-local ranges with room for skipped blocks between them.
+        PackedProblem pack_chain()
+        {
+            using A = OccurrenceAnchor;
+            using enum OccurrenceKind;
+            LiveRangeScan scan;
+            for(uint32_t i = 0; i < 5; ++i)
+            {
+                const Position start = 16 * i;
+                scan.live_ranges.push_back(
+                    {AllocationType::GPR64,
+                     {{start + 1, Def, A::result(InstructionId(i)),
+                       AnyRegister{}, true},
+                      {start + 6, Use, A::edge_argument(BlockEdgeId(i), 0),
+                       AnyRegister{}, true}}});
+                if(i != 0)
+                    scan.connections.push_back(
+                        {{LiveRangeId(i - 1), 1}, {LiveRangeId(i), 0}});
+            }
+            constexpr Frequency uniform[] = {{0, 1}};
+            return finalize(test::target, scan, pack(scan), uniform);
+        }
+
         void check_children(const SliceBounds &parent, const Cut &cut,
                             std::optional<Position> successor_incoming)
         {
@@ -574,6 +597,62 @@ namespace cl::jit::allocation
                               longest_free_prefix(bundle, slice, probes));
                 }
         }
+    }
+
+    TEST(JitAllocationSplit, LoopCutsVisitSuccessivelyColderBoundaries)
+    {
+        using enum Direction;
+        const PackedProblem problem = pack_chain();
+        ASSERT_EQ(1u, problem.bundles.size());
+        const Bundle &bundle = problem.bundles.front();
+        const SliceBounds whole{0, 10, {}, {}};
+        constexpr Frequency frequencies[] = {
+            {0, 1}, {16, 10}, {32, 100}, {48, 10}, {64, 1}};
+        // No transfer at the alternatives, even though the baseline has one.
+        LoopCutCursor earlier(bundle, whole, {5, 36}, frequencies, Earlier);
+        EXPECT_EQ((Cut{4, {}}), earlier.next());
+        EXPECT_EQ((Cut{2, {}}), earlier.next());
+        EXPECT_FALSE(earlier.next());
+        LoopCutCursor later(bundle, whole, {5, 36}, frequencies, Later);
+        EXPECT_EQ((Cut{6, {}}), later.next());
+        EXPECT_EQ((Cut{8, {}}), later.next());
+        EXPECT_FALSE(later.next());
+
+        // At the boundary itself, start each walk in its adjacent block.
+        const SliceBounds middle{2, 8, {}, {}};
+        LoopCutCursor left(bundle, middle, {4, {}}, frequencies, Earlier);
+        EXPECT_FALSE(left.next());
+        LoopCutCursor right(bundle, middle, {4, {}}, frequencies, Later);
+        EXPECT_EQ((Cut{6, {}}), right.next());
+        EXPECT_FALSE(right.next());
+        // An outer cut can leave no occurrences on the requested side.
+        const SliceBounds clipped{1, 9, 2, 68};
+        EXPECT_FALSE(
+            LoopCutCursor(bundle, clipped, {1, 4}, frequencies, Earlier)
+                .next());
+        EXPECT_FALSE(
+            LoopCutCursor(bundle, clipped, {9, 66}, frequencies, Later).next());
+    }
+
+    TEST(JitAllocationSplit, LoopCutsSkipDuplicateGapsAndHotterDetours)
+    {
+        using enum Direction;
+        const PackedProblem problem = pack_chain();
+        const Bundle &bundle = problem.bundles.front();
+        const SliceBounds whole{0, 10, {}, {}};
+        // Two drops in each gap next to the middle block. Re-entering
+        // frequency 10 after a hotter detour is not another new low.
+        constexpr Frequency frequencies[] = {{0, 1},     {16, 10},  {24, 100},
+                                             {32, 1000}, {40, 100}, {48, 10},
+                                             {56, 100},  {60, 10}};
+        LoopCutCursor earlier(bundle, whole, {5, 36}, frequencies, Earlier);
+        EXPECT_EQ((Cut{4, {}}), earlier.next());
+        EXPECT_EQ((Cut{2, {}}), earlier.next());
+        EXPECT_FALSE(earlier.next());
+        LoopCutCursor later(bundle, whole, {5, 36}, frequencies, Later);
+        EXPECT_EQ((Cut{6, {}}), later.next());
+        EXPECT_FALSE(later.next());
+        EXPECT_FALSE(later.next());
     }
 
     TEST(JitAllocationSplit, CutCostMatchesFullConnectionScan)

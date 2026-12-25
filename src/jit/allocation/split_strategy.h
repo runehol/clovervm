@@ -4,6 +4,7 @@
 #include "jit/allocation/split.h"
 
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -15,6 +16,34 @@ namespace cl::jit::allocation
     // different locations. Frequencies use the scanner's capped estimates.
     uint64_t cut_cost(const Bundle &bundle, const Slice &slice, const Cut &cut,
                       std::span<const Frequency> frequencies);
+
+    enum class Direction : uint8_t
+    {
+        Earlier,
+        Later
+    };
+
+    // Borrow the bundle and frequency intervals. Visit distinct interior
+    // cuts on one side of the baseline, nearest first.
+    class LoopCutCursor
+    {
+    public:
+        LoopCutCursor(const Bundle &bundle, const SliceBounds &bounds,
+                      const Cut &baseline,
+                      std::span<const Frequency> frequencies,
+                      Direction direction);
+
+        std::optional<Cut> next();
+
+    private:
+        const Bundle &bundle_;
+        std::span<const Frequency> frequencies_;
+        Direction direction_;
+        OccurrenceIndex begin_;
+        OccurrenceIndex end_;
+        size_t interval_ = 0;
+        uint64_t coldest_ = 1;
+    };
 
     // The first incompatible occurrence ends the longest compatible prefix.
     inline Cut constraint_cut(const Bundle &bundle, const Slice &slice)

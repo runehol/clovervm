@@ -5,6 +5,80 @@
 
 namespace cl::jit::allocation
 {
+    LoopCutCursor::LoopCutCursor(const Bundle &bundle,
+                                 const SliceBounds &bounds, const Cut &baseline,
+                                 std::span<const Frequency> frequencies,
+                                 Direction direction)
+        : bundle_(bundle), frequencies_(frequencies), direction_(direction),
+          begin_(direction == Direction::Earlier ? bounds.begin_idx
+                                                 : baseline.index),
+          end_(direction == Direction::Earlier ? baseline.index
+                                               : bounds.end_idx)
+    {
+        assert(legal_cut(bundle, bounds, baseline));
+        assert(!frequencies.empty() && frequencies.front().start == 0);
+        if(end_ - begin_ < 2)
+            return;
+
+        // A baseline between independent values can straddle two frequencies.
+        const auto adjacent =
+            direction == Direction::Earlier ? end_ - 1 : begin_;
+        const Position start = bundle.occurrences[adjacent].position;
+        const auto after =
+            std::ranges::upper_bound(frequencies, start, {}, &Frequency::start);
+        interval_ = static_cast<size_t>(after - frequencies.begin() - 1);
+        coldest_ = frequencies[interval_].frequency;
+    }
+
+    std::optional<Cut> LoopCutCursor::next()
+    {
+        const auto &occurrences = bundle_.occurrences;
+        while(coldest_ > 1 && end_ - begin_ >= 2)
+        {
+            Position boundary;
+            if(direction_ == Direction::Earlier)
+            {
+                if(interval_ == 0)
+                    break;
+                boundary = frequencies_[interval_].start;
+                if(boundary <= occurrences[begin_].position)
+                    break;
+                --interval_;
+            }
+            else
+            {
+                if(interval_ + 1 == frequencies_.size())
+                    break;
+                boundary = frequencies_[interval_ + 1].start;
+                if(boundary > occurrences[end_ - 1].position)
+                    break;
+                ++interval_;
+            }
+
+            const uint64_t frequency = frequencies_[interval_].frequency;
+            if(frequency >= coldest_)
+                continue;
+            coldest_ = frequency;
+
+            // Shrinking the search range excludes previous cuts even when
+            // several colder boundaries fall in the same coverage gap.
+            const auto first = occurrences.begin();
+            const auto right =
+                std::ranges::lower_bound(first + begin_, first + end_, boundary,
+                                         {}, &Occurrence::position);
+            const auto index = static_cast<OccurrenceIndex>(right - first);
+            if(index == begin_ || index == end_ ||
+               right->kind != OccurrenceKind::Def)
+                continue;
+            if(direction_ == Direction::Earlier)
+                end_ = index;
+            else
+                begin_ = index;
+            return cut_before(bundle_, index);
+        }
+        return std::nullopt;
+    }
+
     uint64_t cut_cost(const Bundle &bundle, const Slice &slice, const Cut &cut,
                       std::span<const Frequency> frequencies)
     {

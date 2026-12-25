@@ -2882,8 +2882,12 @@ Stop at the first option that yields a legal cut.
    can still shed its outgoing continuation at Early.
 
 Use the [frequency intervals](#estimating-execution-frequency) to approximate
-enclosing loop boundaries. Walk outward from the proposed cut, considering
-each transition to a new lower frequency on that side. Adjacent loops with
+enclosing loop boundaries. On each side of the proposed cut, start at
+the adjacent occurrence and [walk the frequency intervals](../src/jit/allocation/split_strategy.cpp)
+outward. At each new low, binary search the remaining occurrences for
+the first one at or after the boundary. Only emit interior cuts before
+definitions. Several boundaries in a gap can yield the same cut, so
+exclude that index from the rest of the search. Adjacent loops with
 the same frequency may be indistinguishable. This affects the candidates
 considered by the strategy and leaves cut legality unchanged.
 
