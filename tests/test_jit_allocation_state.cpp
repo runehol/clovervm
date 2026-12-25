@@ -309,6 +309,74 @@ namespace cl::jit::allocation
                   flexible.priority);
     }
 
+    TEST(JitAllocationState, SummarizesDistinctOwnersAcrossCandidates)
+    {
+        const PackedProblem problem = pack_example();
+        AllocationState state(0);
+        const SliceId a = state.add_slice(make_slice(
+            test::target, problem, BundleId(0), {0, 1, std::nullopt, 4}));
+        const SliceId b =
+            state.add_slice(make_slice(test::target, problem, BundleId(1),
+                                       {0, 1, std::nullopt, std::nullopt}));
+        const SliceId c =
+            state.add_slice(make_slice(test::target, problem, BundleId(2),
+                                       {0, 1, std::nullopt, std::nullopt}));
+        const PhysicalLocation x0 = PhysicalLocation::reg(test::gprs[0]);
+        const PhysicalLocation x1 = PhysicalLocation::reg(test::gprs[1]);
+        state.slice_assignments = {x0, x0, x1};
+        state.occupancy.get_or_create(x0) = {{{1, 4}, a}, {{13, 14}, b}};
+        state.occupancy.get_or_create(x1) = {{{17, 18}, c}};
+
+        // Both intervals intersect a, including the saved first conflict.
+        Bundle bundle{};
+        bundle.coverage = {{1, 2}, {3, 18}};
+        const SliceCoverage coverage{0, 1, 1, 18};
+        auto first = probe(bundle, coverage, state.occupancy, x0);
+        const auto second = probe(bundle, coverage, state.occupancy, x1);
+        ASSERT_TRUE(first && second);
+        ConflictMarks &marks = state.conflict_marks;
+        marks.begin_decision(state.slices.size());
+        const ConflictSummary left = state.summarize_conflicts(*first);
+        EXPECT_EQ(2u, left.count);
+        EXPECT_EQ(state.slice(b).priority, left.maximum);
+        EXPECT_TRUE(marks.marked(a));
+        EXPECT_TRUE(marks.marked(b));
+        EXPECT_FALSE(marks.marked(c));
+        EXPECT_EQ((OccupiedInterval{{3, 4}, a}), first->remaining.next());
+
+        const ConflictSummary right = state.summarize_conflicts(*second);
+        EXPECT_EQ(1u, right.count);
+        EXPECT_EQ(state.slice(c).priority, right.maximum);
+        EXPECT_TRUE(marks.marked(a));
+        EXPECT_TRUE(marks.marked(b));
+        EXPECT_TRUE(marks.marked(c));
+    }
+
+    TEST(JitAllocationState, ConflictMarksResetAndGrowBetweenDecisions)
+    {
+        ConflictMarks marks;
+        marks.begin_decision(1);
+        EXPECT_TRUE(marks.mark(SliceId(0)));
+        EXPECT_FALSE(marks.mark(SliceId(0)));
+        marks.begin_decision(2);
+        EXPECT_FALSE(marks.marked(SliceId(0)));
+        EXPECT_FALSE(marks.marked(SliceId(1)));
+        EXPECT_TRUE(marks.mark(SliceId(1)));
+    }
+
+    TEST(JitAllocationState, ConflictGenerationWrapClearsStaleMarks)
+    {
+        ConflictMarks marks;
+        marks.begin_decision(2);
+        EXPECT_TRUE(marks.mark(SliceId(0)));
+        marks.generation = std::numeric_limits<uint32_t>::max();
+        EXPECT_TRUE(marks.mark(SliceId(1)));
+        marks.begin_decision(2);
+        EXPECT_EQ(1u, marks.generation);
+        EXPECT_TRUE(marks.mark(SliceId(0)));
+        EXPECT_TRUE(marks.mark(SliceId(1)));
+    }
+
     TEST(JitAllocationState, SliceIdsSurviveGrowthOfBothVectors)
     {
         const PackedProblem problem = pack_example();

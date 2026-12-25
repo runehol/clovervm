@@ -669,8 +669,10 @@ Hold packing and the eviction weight function fixed throughout the search.
 - [x] **8g.3** [Probe an eligible location](../src/jit/allocation/overlap.h)
   for occupancy. Return no conflict if free. Otherwise save the candidate
   location, first clipped intersection and remaining iterator in `ConflictProbe`.
-- [ ] **8g.4** [Deduplicate conflicting slices](jit-register-allocation-strategies.md#tracking-conflicting-slices)
-  with one generation per decision. Test repeated hits and counter wrap.
+- [x] **8g.4** [Deduplicate conflicting slices](jit-register-allocation-strategies.md#tracking-conflicting-slices)
+  with one generation per decision. [Summarize each candidate](../src/jit/allocation/allocation_state.cpp)
+  by distinct owner count and maximum eviction priority. Test repeated hits,
+  independent probe resumption, stamp growth and counter wrap.
 - [ ] **8g.5** Compare first conflicts and complete conflict sets with
   brute-force interference on shared fixtures and generated cases.
 

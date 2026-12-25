@@ -11,6 +11,33 @@
 
 namespace cl::jit::allocation
 {
+    void ConflictMarks::begin_decision(size_t slice_count)
+    {
+        stamps.resize(slice_count, 0);
+        if(++generation == 0)
+        {
+            std::ranges::fill(stamps, 0);
+            generation = 1;
+        }
+    }
+
+    ConflictSummary AllocationState::summarize_conflicts(ConflictProbe probe)
+    {
+        const SliceId first = probe.first.owner;
+        assert(!conflict_marks.marked(first));
+        conflict_marks.mark(first);
+        ConflictSummary summary{1, slice(first).priority};
+        while(const auto hit = probe.remaining.next())
+        {
+            if(!conflict_marks.mark(hit->owner))
+                continue;
+            ++summary.count;
+            summary.maximum =
+                std::max(summary.maximum, slice(hit->owner).priority);
+        }
+        return summary;
+    }
+
     Slice make_slice(const AllocationTarget &target,
                      const PackedProblem &problem, BundleId id,
                      const SliceBounds &bounds)
