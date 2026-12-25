@@ -3171,6 +3171,9 @@ intervals, copy the unchanged prefix into scratch storage and merge the
 remaining entries with the slice's clipped intervals.
 
 When evicting, `Place` combines eviction and insertion in one filtered merge.
+Remove the selected slice from the pending queue first. A victim with
+lower eviction priority can have higher allocation priority and would
+otherwise displace the selected slice from the heap root.
 Merge the location's occupancy vector and the selected slice's clipped
 intervals in start order into a reusable scratch vector owned by the
 assignment. Skip every entry whose owner carries the

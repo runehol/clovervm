@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <optional>
 #include <variant>
 
@@ -39,6 +40,60 @@ namespace cl::jit::allocation
                     false}}}},
                 {{{LiveRangeId(0), 1}, {LiveRangeId(1), 0}}}};
             return finalize(test::target, scan, pack(scan), frequencies);
+        }
+
+        PackedProblem eviction_problem()
+        {
+            using A = OccurrenceAnchor;
+            using enum OccurrenceKind;
+            constexpr Frequency frequencies[] = {{0, 1}};
+            LiveRangeScan scan;
+            const auto define = [&](Position p, LocationRequirement req,
+                                    bool benefit) {
+                const auto id = InstructionId(
+                    static_cast<uint32_t>(scan.live_ranges.size()));
+                scan.live_ranges.push_back(
+                    {AllocationType::GPR64,
+                     {{p, Def, A::result(id), req, benefit}}});
+            };
+            const auto connect = [&](Position p) {
+                const auto next =
+                    static_cast<uint32_t>(scan.live_ranges.size());
+                scan.live_ranges.back().occurrences.push_back(
+                    {p, Use, A::edge_argument(BlockEdgeId(next), 0),
+                     AnyLocation{}, false});
+                scan.connections.push_back(
+                    {{LiveRangeId(next - 1), 1}, {LiveRangeId(next), 0}});
+            };
+            // Bundle 0 has two conflicts and two intervals outside the probe.
+            define(1, AnyLocation{}, true);
+            connect(4);
+            define(9, AnyLocation{}, false);
+            connect(12);
+            define(17, AnyLocation{}, false);
+            connect(20);
+            define(25, AnyLocation{}, false);
+            define(13, AnyLocation{}, false);
+            // Bundle 2 has shorter coverage but higher benefit density.
+            define(10, AnyLocation{}, true);
+            connect(14);
+            define(19, AnyLocation{}, true);
+            define(11, FixedLocation{PhysicalLocation::reg(test::gprs[1])},
+                   false);
+            define(15, AnyLocation{}, false);
+            define(27, AnyLocation{}, false);
+            EXPECT_TRUE(well_formed(test::target, scan));
+            return finalize(test::target, scan, pack(scan), frequencies);
+        }
+
+        ConflictSummary conflicts(AllocationState &state,
+                                  const PackedProblem &problem, SliceId id,
+                                  PhysicalLocation location)
+        {
+            const Slice &slice = state.slice(id);
+            return state.summarize_conflicts(std::get<ConflictProbe>(
+                probe(problem.bundle(slice.bundle), slice.coverage,
+                      state.occupancy, location)));
         }
 
         void install_free(AllocationState &state, const PackedProblem &problem,
@@ -109,5 +164,84 @@ namespace cl::jit::allocation
         ASSERT_EQ(1u, state.pending.size());
         EXPECT_EQ(state.owning_slice({BundleId(3), 0}), state.pending.top());
         EXPECT_EQ(1u, state.spill_region.count(AllocationType::GPR64));
+    }
+
+    TEST(JitAllocationPlace, EvictsWholeOwnerForSingleInterval)
+    {
+        const PackedProblem problem = eviction_problem();
+        AllocationState state =
+            initial_allocation_state(test::target, problem, 0);
+        const auto x1 = PhysicalLocation::reg(test::gprs[1]);
+        const SliceId victim = state.owning_slice({BundleId(0), 0});
+        const SliceId fixed = state.owning_slice({BundleId(3), 0});
+        install_free(state, problem, victim, x1, 0);
+        ASSERT_EQ(fixed, state.pending.top());
+        state.conflict_marks.begin_decision(state.slices.size());
+        const ConflictSummary summary = conflicts(state, problem, fixed, x1);
+        ASSERT_EQ(1u, summary.count);
+        ASSERT_TRUE(permits_eviction(x1, state.slice(fixed).eviction_priority,
+                                     summary));
+        place(state, problem, fixed, x1);
+        const Occupancy expected{{{11, 12}, fixed}};
+        EXPECT_EQ(expected, state.occupancy.lookup(x1));
+        EXPECT_EQ(x1, state.slice_assignment(fixed));
+        EXPECT_FALSE(state.slice_assignment(victim));
+        ASSERT_EQ(5u, state.pending.size());
+        EXPECT_EQ(victim, state.pending.top());
+    }
+
+    TEST(JitAllocationPlace, RequeuesEachVictimOnceAndPreservesOtherLocations)
+    {
+        const PackedProblem problem = eviction_problem();
+        AllocationState state =
+            initial_allocation_state(test::target, problem, 0);
+        const auto x0 = PhysicalLocation::reg(test::gprs[0]);
+        const auto x1 = PhysicalLocation::reg(test::gprs[1]);
+        const SliceId long_victim = state.owning_slice({BundleId(0), 0});
+        const SliceId short_victim = state.owning_slice({BundleId(1), 0});
+        const SliceId incoming = state.owning_slice({BundleId(2), 0});
+        const SliceId fixed = state.owning_slice({BundleId(3), 0});
+        const SliceId gap = state.owning_slice({BundleId(4), 0});
+        const SliceId tail = state.owning_slice({BundleId(5), 0});
+        install_free(state, problem, long_victim, x0, 0);
+        install_free(state, problem, short_victim, x0, 2);
+        install_free(state, problem, gap, x0, 3);
+        install_free(state, problem, tail, x0, 6);
+        install_free(state, problem, fixed, x1, 0);
+        ASSERT_EQ(incoming, state.pending.top());
+        EXPECT_GT(state.slice(long_victim).allocation_priority,
+                  state.slice(incoming).allocation_priority);
+        const EvictionPriority incoming_eviction_priority =
+            state.slice(incoming).eviction_priority;
+        state.conflict_marks.begin_decision(state.slices.size());
+        const ConflictSummary rejected =
+            conflicts(state, problem, incoming, x1);
+        ASSERT_FALSE(
+            permits_eviction(x1, incoming_eviction_priority, rejected));
+        const ConflictSummary accepted =
+            conflicts(state, problem, incoming, x0);
+        ASSERT_EQ(2u, accepted.count);
+        ASSERT_TRUE(permits_eviction(x0, incoming_eviction_priority, accepted));
+        place(state, problem, incoming, x0);
+
+        const Occupancy expected{{{10, 15}, incoming},
+                                 {{15, 16}, gap},
+                                 {{19, 20}, incoming},
+                                 {{27, 28}, tail}};
+        const Occupancy unchanged{{{11, 12}, fixed}};
+        EXPECT_EQ(expected, state.occupancy.lookup(x0));
+        EXPECT_EQ(unchanged, state.occupancy.lookup(x1));
+        EXPECT_EQ(x1, state.slice_assignment(fixed));
+        for(SliceId id: {incoming, gap, tail})
+            EXPECT_EQ(x0, state.slice_assignment(id));
+        EXPECT_TRUE(state.occupancy_scratch.empty());
+        ASSERT_EQ(2u, state.pending.size());
+        for(SliceId id: {long_victim, short_victim})
+        {
+            EXPECT_FALSE(state.slice_assignment(id));
+            EXPECT_EQ(id, state.pending.top());
+            state.pending.remove(id);
+        }
+        EXPECT_TRUE(state.pending.empty());
     }
 }  // namespace cl::jit::allocation

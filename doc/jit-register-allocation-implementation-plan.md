@@ -702,9 +702,11 @@ so the tests can populate occupancy through real placements and evictions.
 
 ### 8h.3–8h.5. Eviction and verification
 
-- [ ] **8h.3** Combine eviction and placement in a [filtered merge](jit-register-allocation-strategies.md#updating-occupancy-during-placement).
-  Clear and requeue each victim once through `AllocationState`. Remove all
-  its intervals, including those outside the incoming slice's coverage.
+- [x] **8h.3** Share the [sorted merge](../src/jit/allocation/place.cpp)
+  between conflict-free placement and [eviction](jit-register-allocation-strategies.md#updating-occupancy-during-placement).
+  Remove the incoming slice from the queue before requeueing each victim
+  once. Remove all victim intervals, including those outside the incoming
+  slice's coverage.
 - [ ] **8h.4** Reconstruct occupancy from active assignments after each step
   and compare it with the maintained vectors. On shared fixtures and generated
   cases, check first conflicts, ordered intersections, distinct owners and
