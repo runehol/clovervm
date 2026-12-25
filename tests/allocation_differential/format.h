@@ -1,23 +1,16 @@
 #ifndef CL_ALLOCATOR_DIFFERENTIAL_FORMAT_H
 #define CL_ALLOCATOR_DIFFERENTIAL_FORMAT_H
 
+#include "jit/allocation/frequency.h"
 #include "jit/allocation/problem.h"
 #include "jit/transfer_storage.h"
 
-#include <cstdint>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
 
 namespace cl::jit::allocation::differential
 {
-    struct Frequency
-    {
-        Position start;
-        uint64_t frequency;
-        friend bool operator==(Frequency, Frequency) = default;
-    };
-
     struct Problem
     {
         AllocationTarget target;

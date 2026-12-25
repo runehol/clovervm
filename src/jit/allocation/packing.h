@@ -1,12 +1,15 @@
 #ifndef CL_JIT_ALLOCATION_PACKING_H
 #define CL_JIT_ALLOCATION_PACKING_H
 
+#include "jit/allocation/frequency.h"
 #include "jit/allocation/problem.h"
+#include "jit/allocation/slice_bounds.h"
 #include "util/dense_id.h"
 
 #include <absl/container/inlined_vector.h>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace cl::jit::allocation
@@ -70,7 +73,16 @@ namespace cl::jit::allocation
         // Total unoccupied length before each interval, starting at zero.
         std::vector<Position> gaps;
         std::vector<uint32_t> interval_by_occurrence;
+        // Entry k sums the marked occurrences strictly before k.
+        std::vector<uint64_t> prefix_benefit;
     };
+
+    inline uint64_t register_benefit(const Bundle &bundle,
+                                     const SliceBounds &bounds)
+    {
+        return bundle.prefix_benefit[bounds.end_idx] -
+               bundle.prefix_benefit[bounds.begin_idx];
+    }
 
     using BundleId = DenseId<Bundle>;
 
@@ -102,8 +114,9 @@ namespace cl::jit::allocation
     };
 
     // Requires the packing state for this scan. Final IDs skip retired slots.
-    PackedProblem finalize(const LiveRangeScan &scan,
-                           const PackingState &state);
+    // Frequencies start at zero, with increasing starts and counts in 1..10^9.
+    PackedProblem finalize(const LiveRangeScan &scan, const PackingState &state,
+                           std::span<const Frequency> frequencies);
 }  // namespace cl::jit::allocation
 
 #endif  // CL_JIT_ALLOCATION_PACKING_H

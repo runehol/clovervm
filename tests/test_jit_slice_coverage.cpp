@@ -10,6 +10,9 @@ namespace cl::jit::allocation
 {
     namespace
     {
+        constexpr Frequency frequencies[] = {{0, 1},     {4, 10},     {6, 100},
+                                             {10, 1000}, {14, 10000}, {24, 1}};
+
         PackedProblem pack_example()
         {
             using enum AllocationType;
@@ -35,7 +38,7 @@ namespace cl::jit::allocation
                     true}}}},
                 {{{LiveRangeId(0), 2}, {LiveRangeId(1), 0}},
                  {{LiveRangeId(1), 2}, {LiveRangeId(2), 0}}}};
-            return finalize(scan, pack(scan));
+            return finalize(scan, pack(scan), frequencies);
         }
 
         // Reconstruct each run directly, independently of the bundle tables.
@@ -70,6 +73,57 @@ namespace cl::jit::allocation
             EXPECT_EQ(length, view.length(bundle));
         }
     }  // namespace
+
+    TEST(JitSliceCoverage, RegisterBenefitMatchesDirectScan)
+    {
+        const PackedProblem problem = pack_example();
+        const Bundle &bundle = problem.bundles.front();
+        ASSERT_EQ(bundle.occurrences.size() + 1, bundle.prefix_benefit.size());
+        EXPECT_EQ(0u, bundle.prefix_benefit.front());
+        for(size_t begin = 0; begin < bundle.occurrences.size(); ++begin)
+        {
+            uint64_t expected = 0;
+            for(size_t end = begin; end < bundle.occurrences.size(); ++end)
+            {
+                const Occurrence &o = bundle.occurrences[end];
+                if(o.benefits_from_register)
+                {
+                    uint64_t frequency = 0;
+                    for(const Frequency &f: frequencies)
+                    {
+                        if(f.start > o.position)
+                            break;
+                        frequency = f.frequency;
+                    }
+                    expected += frequency;
+                }
+                EXPECT_EQ(expected, register_benefit(bundle, {begin, end + 1,
+                                                              std::nullopt,
+                                                              std::nullopt}));
+            }
+        }
+        EXPECT_EQ(0u, register_benefit(bundle, {4, 4, 12, 14}));
+    }
+
+    TEST(JitSliceCoverage, RegisterBenefitIsExactAbove32Bits)
+    {
+        using A = OccurrenceAnchor;
+        LiveRange range{AllocationType::GPR64,
+                        {{1, OccurrenceKind::Def, A::result(InstructionId(0)),
+                          AnyRegister{}, true}}};
+        for(size_t i = 0; i < 4; ++i)
+            range.occurrences.push_back({2, OccurrenceKind::Use,
+                                         A::operand(InstructionId(1), i),
+                                         AnyRegister{}, true});
+        const LiveRangeScan scan{{range}, {}};
+        constexpr Frequency hot[] = {{0, 1000000000}};
+        const PackedProblem problem = finalize(scan, pack(scan), hot);
+        const Bundle &bundle = problem.bundles.front();
+        EXPECT_EQ(5000000000ULL,
+                  register_benefit(bundle, {0, 5, std::nullopt, std::nullopt}));
+        EXPECT_EQ(1000000000ULL,
+                  register_benefit(bundle, {4, 5, 2, std::nullopt}));
+    }
 
     TEST(JitSliceCoverage, ClipsOuterIntervalsAndPreservesGaps)
     {

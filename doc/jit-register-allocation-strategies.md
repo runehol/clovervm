@@ -2490,9 +2490,12 @@ The vector belongs to the strategy and stays separate from `LiveRangeScan`.
 Connection order already determines packing when comparing fixtures.
 
 The [Lean reference calculation](../proofs/jit/CloverJIT/Allocation/Frequency.lean)
-sums the marked occurrences directly. C++ can use the same lookup while
-building the immutable benefit prefix sums, then compute each slice's
-benefit by subtraction.
+sums the marked occurrences directly. C++ passes the frequency table to
+[`finalize`](../src/jit/allocation/packing.cpp) and caches the current
+frequency and the next interval boundary for each bundle. Occurrences are
+ordered, so only a marked occurrence at or beyond that boundary needs a
+binary search. Search the remaining entries to skip intervening blocks.
+Each slice then computes its benefit by subtraction.
 
 Below the depth cap, entry and exit usually cost less than a backedge.
 An edge directly between sibling loops can receive too much weight because
@@ -2849,10 +2852,12 @@ slice and immutable inputs.
 
 ### Constant-time slice creation
 
-For a packed bundle with `n` occurrences, building the interval list,
+For a packed bundle with `n` occurrences, the interval list,
 occurrence-to-interval index, cumulative gaps, benefit prefix sums and
-[`nextChange` table](#constant-time-requirement-queries)
-takes O(n) time and space. All descendants share these tables.
+[`nextChange` table](#constant-time-requirement-queries) take O(n) space.
+Building them takes O(n + m log b) time for `m` misses in the
+[frequency cache](#estimating-execution-frequency) and `b` frequency
+entries. All descendants share these tables.
 
 **Creating a slice takes O(1) time once the cut is known.** Its indices
 and endpoints give a [clipped coverage view](#clipping-bundle-coverage).

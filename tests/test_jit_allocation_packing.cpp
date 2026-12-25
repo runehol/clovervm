@@ -7,12 +7,17 @@
 
 namespace cl::jit::allocation
 {
+    namespace
+    {
+        constexpr Frequency uniform[] = {{0, 1}};
+    }
+
     TEST(JitAllocationPacking, EmptyScan)
     {
         const PackingState state = promote({});
         EXPECT_TRUE(state.ranges.empty());
         EXPECT_TRUE(state.bundles.empty());
-        const PackedProblem result = finalize({}, state);
+        const PackedProblem result = finalize({}, state, uniform);
         EXPECT_TRUE(result.bundles.empty());
         EXPECT_TRUE(result.connections.empty());
     }
@@ -210,7 +215,7 @@ namespace cl::jit::allocation
         EXPECT_TRUE(state.bundle(PackingBundleId(0)).ranges.empty());
         EXPECT_TRUE(state.bundle(PackingBundleId(2)).ranges.empty());
         EXPECT_TRUE(state.bundle(PackingBundleId(3)).ranges.empty());
-        const PackedProblem packed = finalize(scan, state);
+        const PackedProblem packed = finalize(scan, state, uniform);
         ASSERT_EQ(1u, packed.bundles.size());
         check_connections(scan, packed);
     }
@@ -228,7 +233,7 @@ namespace cl::jit::allocation
         EXPECT_EQ(expected.ranges, state.bundle(PackingBundleId(0)).ranges);
         EXPECT_EQ(PackingBundleId(0), state.range(c).owner);
         EXPECT_EQ(PackingBundleId(0), state.range(d).owner);
-        const PackedProblem packed = finalize(scan, state);
+        const PackedProblem packed = finalize(scan, state, uniform);
         check_connections(scan, packed);
         const auto &os = packed.bundle(BundleId(0)).occurrences;
         const std::vector<Interval> intervals{
@@ -272,7 +277,7 @@ namespace cl::jit::allocation
             EXPECT_EQ(expected.ranges,
                       state.bundle(PackingBundleId(winner.value())).ranges);
             EXPECT_EQ(PackingBundleId(loser.value()), state.range(loser).owner);
-            const PackedProblem packed = finalize(scan, state);
+            const PackedProblem packed = finalize(scan, state, uniform);
             ASSERT_EQ(2u, packed.bundles.size());
             check_connections(scan, packed);
             const auto &connections = packed.connections;
@@ -314,7 +319,7 @@ namespace cl::jit::allocation
                   {{7, Def, Anchor::result(InstructionId(3)), AnyRegister{},
                     true}}}},
                 {edge(b, a), {{a, 1}, {d, 0}}}};
-            return finalize(scan, pack(scan));
+            return finalize(scan, pack(scan), uniform);
         }();
 
         ASSERT_EQ(2u, packed.bundles.size());

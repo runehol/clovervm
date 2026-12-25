@@ -2,6 +2,7 @@
 
 #include "runtime/fatal.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -104,8 +105,10 @@ namespace cl::jit::allocation
         return state;
     }
 
-    PackedProblem finalize(const LiveRangeScan &scan, const PackingState &state)
+    PackedProblem finalize(const LiveRangeScan &scan, const PackingState &state,
+                           std::span<const Frequency> frequencies)
     {
+        assert(!frequencies.empty() && frequencies.front().start == 0);
         PackedProblem result;
         // Packing partitions the ranges, so each entry is set exactly once
         // before any connection is translated.
@@ -118,14 +121,21 @@ namespace cl::jit::allocation
 
             const BundleId id(static_cast<uint32_t>(result.bundles.size()));
             Bundle bundle{
-                scan.range(group.ranges.front()).type, {}, {}, {}, {}};
+                scan.range(group.ranges.front()).type, {}, {}, {}, {}, {}};
             size_t count = 0;
             for(LiveRangeId range: group.ranges)
                 count += scan.range(range).occurrences.size();
+            // A 32-bit count times the maximum frequency fits in uint64_t.
+            if(!std::in_range<uint32_t>(count))
+                fatal("JIT bundle occurrence count overflow");
             bundle.occurrences.reserve(count);
             bundle.coverage.reserve(group.ranges.size());
             bundle.gaps.reserve(group.ranges.size());
             bundle.interval_by_occurrence.reserve(count);
+            bundle.prefix_benefit.reserve(count + 1);
+            bundle.prefix_benefit.push_back(0);
+            auto next_frequency = frequencies.begin() + 1;
+            uint64_t frequency = frequencies.front().frequency;
             Position gaps = 0;
             for(LiveRangeId range: group.ranges)
             {
@@ -145,9 +155,26 @@ namespace cl::jit::allocation
                 bundle.interval_by_occurrence.insert(
                     bundle.interval_by_occurrence.end(), occurrences.size(),
                     index);
-                bundle.occurrences.insert(bundle.occurrences.end(),
-                                          occurrences.begin(),
-                                          occurrences.end());
+                for(const Occurrence &o: occurrences)
+                {
+                    bundle.occurrences.push_back(o);
+                    uint64_t benefit = bundle.prefix_benefit.back();
+                    if(o.benefits_from_register)
+                    {
+                        // Positions increase within a bundle. Skip any
+                        // intervening blocks without walking the gap.
+                        if(next_frequency != frequencies.end() &&
+                           o.position >= next_frequency->start)
+                        {
+                            next_frequency = std::ranges::upper_bound(
+                                next_frequency, frequencies.end(), o.position,
+                                {}, &Frequency::start);
+                            frequency = (next_frequency - 1)->frequency;
+                        }
+                        benefit += frequency;
+                    }
+                    bundle.prefix_benefit.push_back(benefit);
+                }
             }
             result.bundles.push_back(std::move(bundle));
         }

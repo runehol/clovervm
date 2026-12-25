@@ -81,7 +81,8 @@ namespace
     Json inspect(const differential::Problem &problem)
     {
         const auto &scan = problem.scan;
-        const PackedProblem packed = finalize(scan, pack(scan));
+        const PackedProblem packed =
+            finalize(scan, pack(scan), problem.frequencies);
         verify_connections(scan, packed);
         Json bundles = Json::array();
         Json assignment = Json::array();
