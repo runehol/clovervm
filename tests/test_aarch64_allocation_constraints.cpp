@@ -106,8 +106,9 @@ namespace cl::jit
         AllocationConstraints constraints =
             make_aarch64_allocation_constraints(*graph);
 
-        ASSERT_EQ(2u, constraints.register_classes().size());
-        const RegisterClassDefinition &gprs = constraints.register_classes()[0];
+        const AllocationTarget &target = constraints.target();
+        const RegisterClassDefinition &gprs =
+            target.register_class(RegisterClass::GPR);
         EXPECT_EQ(RegisterClass::GPR, gprs.register_class());
         EXPECT_EQ(24u, gprs.members().size());
         EXPECT_TRUE(gprs.members().contains(x(0)));
@@ -131,11 +132,12 @@ namespace cl::jit
         for(PhysicalRegister reg: gprs.allocation_order())
             EXPECT_EQ(reg.number() >= 19,
                       gprs.requires_preservation().contains(reg));
-        auto scratch = constraints.materialization_scratch();
+        auto scratch = target.materialization_scratch();
         EXPECT_EQ(x(16), scratch.gpr.saved);
         EXPECT_EQ(x(17), scratch.gpr.temporary);
 
-        const RegisterClassDefinition &simd = constraints.register_classes()[1];
+        const RegisterClassDefinition &simd =
+            target.register_class(RegisterClass::SIMD);
         EXPECT_EQ(RegisterClass::SIMD, simd.register_class());
         EXPECT_EQ(22u, simd.members().size());
         EXPECT_TRUE(simd.members().contains(v(0)));
@@ -151,6 +153,22 @@ namespace cl::jit
         EXPECT_EQ(0u, simd.requires_preservation().size());
         EXPECT_EQ(v(30), scratch.simd.saved);
         EXPECT_EQ(v(31), scratch.simd.temporary);
+
+        for(AllocationType type:
+            {AllocationType::GPR32, AllocationType::GPR64,
+             AllocationType::TaggedGPR64, AllocationType::SIMD64,
+             AllocationType::SIMD128})
+        {
+            const ScratchPair pair = scratch_for(scratch, type);
+            EXPECT_FALSE(
+                target.valid_fixed(type, PhysicalLocation::reg(pair.saved)));
+            EXPECT_FALSE(target.valid_fixed(
+                type, PhysicalLocation::reg(pair.temporary)));
+            for(PhysicalRegister reg:
+                target.register_class(register_class(type)).allocation_order())
+                EXPECT_TRUE(
+                    target.valid_fixed(type, PhysicalLocation::reg(reg)));
+        }
 
         ASSERT_EQ(4u, constraints.instruction_overrides().size());
         std::array<Instruction, 3> parameters = {first, second, third};

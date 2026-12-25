@@ -384,7 +384,7 @@ namespace cl::jit
         ControlFlowGraph *graph = builder.finalize();
 
         AllocationConstraints constraints(
-            make_aarch64_allocation_constraints(*graph).register_classes(),
+            make_aarch64_allocation_constraints(*graph).target(),
             {{argument,
               {},
               ResultConstraint{
@@ -460,7 +460,7 @@ namespace cl::jit
         const PhysicalLocation spill = PhysicalLocation::stack(
             {StackLocationKind::SpillSlot, spill_offset * 8});
         AllocationConstraints constraints(
-            make_aarch64_allocation_constraints(*graph).register_classes(),
+            make_aarch64_allocation_constraints(*graph).target(),
             {{owner,
               {{owner.side_exit_arguments_operand_index, AccessTiming::Late,
                 LocationRequirement::fixed(spill)}}}});

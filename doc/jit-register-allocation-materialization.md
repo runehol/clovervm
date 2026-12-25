@@ -2158,7 +2158,7 @@ for every successful allocation.
 
 ```cpp
 auto output = materialize_cfg(session, graph, published.transfers(),
-                              constraints.materialization_scratch());
+                              constraints.target().materialization_scratch());
 ```
 
 The [schedule](../src/jit/transfer_schedule.h) is the materializer’s only

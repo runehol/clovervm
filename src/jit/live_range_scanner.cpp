@@ -76,7 +76,8 @@ namespace cl::jit
                 fatal("unresolved SameAsInput in JIT allocator preparation");
             }
 
-            const auto &definition = constraints.register_class(expected_class);
+            const auto &definition =
+                constraints.target().register_class(expected_class);
 
             if(requirement.kind() == LocationRequirement::Kind::AnyRegister)
             {

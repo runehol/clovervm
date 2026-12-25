@@ -611,7 +611,7 @@ namespace cl::jit
             {
                 PhysicalRegister reg = location.reg();
                 const RegisterClassDefinition &definition =
-                    constraints.register_class(bundle.register_class);
+                    constraints.target().register_class(bundle.register_class);
                 if(reg.register_class() != bundle.register_class ||
                    !definition.members().contains(reg))
                 {
@@ -1086,7 +1086,8 @@ namespace cl::jit
                     {
                         fatal("JIT transfer register class mismatch");
                     }
-                    auto scratch = constraints.register_class(cls).scratch();
+                    auto scratch =
+                        constraints.target().register_class(cls).scratch();
                     if(reg == scratch.saved || reg == scratch.temporary)
                     {
                         fatal("JIT transfer uses a reserved scratch register");

@@ -246,7 +246,8 @@ namespace cl::jit
                     {
                         std::optional<PhysicalRegister> selected;
                         for(PhysicalRegister candidate:
-                            constraints_.register_class(bundle.register_class)
+                            constraints_.target()
+                                .register_class(bundle.register_class)
                                 .allocation_order())
                         {
                             if(probe_register(candidate, bundle).fits())
@@ -311,7 +312,8 @@ namespace cl::jit
                         std::optional<RegisterProbe> eviction_probe;
                         std::optional<PressureSplitCandidate> split_candidate;
                         for(PhysicalRegister candidate:
-                            constraints_.register_class(bundle.register_class)
+                            constraints_.target()
+                                .register_class(bundle.register_class)
                                 .allocation_order())
                         {
                             RegisterProbe probe =

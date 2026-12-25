@@ -812,8 +812,9 @@ with a compatible header and only spills below FP.
 - [x] **9a.2b** Annotate [Core blocks](../src/jit/core_bytecode_translator.cpp)
   in reverse bytecode order, counting each loop header once even when
   short-circuit conditions produce multiple backedges.
-- [ ] **9a.3** Derive the allocation target, register order and scratch
-  exclusions from backend constraints.
+- [x] **9a.3** Store the [allocation target](../src/jit/allocation_target.h)
+  in the backend constraints. Share register order, preservation sets and
+  scratch exclusions between both allocators and the materializer.
 - [ ] **9a.4** Map value representations to allocation types. Distinguish
   tagged values, raw pointers and unboxed floats.
 

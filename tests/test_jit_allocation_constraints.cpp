@@ -119,20 +119,20 @@ namespace cl::jit
         std::array order = {x0, x1};
         RegisterClassDefinition gpr(RegisterClass::GPR, order, gpr_scratch);
         RegisterClassDefinition simd(RegisterClass::SIMD, {}, simd_scratch);
-        EXPECT_DEATH((void)AllocationConstraints({}, {}),
-                     "missing JIT register class definition");
-        EXPECT_DEATH((void)AllocationConstraints({gpr}, {}),
-                     "missing JIT register class definition");
-        EXPECT_DEATH((void)AllocationConstraints({simd}, {}),
-                     "missing JIT register class definition");
-        EXPECT_DEATH((void)AllocationConstraints({gpr, gpr}, {}),
-                     "duplicate JIT register class definition");
+        static_assert(!std::is_default_constructible_v<AllocationTarget>);
+        static_assert(!std::is_constructible_v<AllocationTarget,
+                                               RegisterClassDefinition>);
+        EXPECT_DEATH((void)AllocationTarget(gpr, gpr),
+                     "target register classes");
+        EXPECT_DEATH((void)AllocationTarget(simd, simd),
+                     "target register classes");
 
-        AllocationConstraints constraints({simd, gpr}, {});
-        EXPECT_TRUE(constraints.register_class(RegisterClass::SIMD)
+        AllocationConstraints constraints({gpr, simd}, {});
+        EXPECT_TRUE(constraints.target()
+                        .register_class(RegisterClass::SIMD)
                         .allocation_order()
                         .empty());
-        auto scratch = constraints.materialization_scratch();
+        auto scratch = constraints.target().materialization_scratch();
         EXPECT_EQ(gpr_scratch.saved, scratch.gpr.saved);
         EXPECT_EQ(gpr_scratch.temporary, scratch.gpr.temporary);
         EXPECT_EQ(simd_scratch.saved, scratch.simd.saved);

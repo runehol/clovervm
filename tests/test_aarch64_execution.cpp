@@ -913,7 +913,7 @@ def delete_equality():
             ResultConstraint{
                 AccessTiming::Late,
                 LocationRequirement::fixed(PhysicalLocation::reg(x0))});
-        AllocationConstraints constraints(platform.register_classes(),
+        AllocationConstraints constraints(platform.target(),
                                           std::move(overrides));
         Result<AllocationAndCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(session, *graph, constraints);
@@ -1035,7 +1035,7 @@ def delete_equality():
         };
         pin(left, x1);
         pin(right, x2);
-        AllocationConstraints constraints(platform.register_classes(),
+        AllocationConstraints constraints(platform.target(),
                                           std::move(overrides));
         Result<AllocationAndCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(session, *graph, constraints);
@@ -1106,12 +1106,10 @@ def delete_equality():
             std::vector<ProgramValueUseConstraint>{
                 {BareReturnInstruction::return_value_operand_index,
                  AccessTiming::Early, fixed(x0)}});
-        std::vector<RegisterClassDefinition> classes;
-        classes.emplace_back(RegisterClass::GPR, registers, scratch);
-        classes.emplace_back(RegisterClass::SIMD,
-                             std::span<const PhysicalRegister>{}, simd_scratch);
-        AllocationConstraints constraints(std::move(classes),
-                                          std::move(overrides));
+        AllocationConstraints constraints(
+            {{RegisterClass::GPR, registers, scratch},
+             {RegisterClass::SIMD, {}, simd_scratch}},
+            std::move(overrides));
 
         Result<AllocationAndCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(session, *graph, constraints);
@@ -3704,10 +3702,10 @@ def replace_equal():
                 builder.emplace_instruction<ConditionalBranchInstruction>(
                     entry, TaggedValueRef(comparison), yes, no);
             ControlFlowGraph *graph = builder.finalize();
-            AllocationConstraints target =
+            AllocationConstraints platform =
                 make_aarch64_allocation_constraints(*graph);
             for(const InstructionAllocationConstraints &constraint:
-                target.instruction_overrides())
+                platform.instruction_overrides())
             {
                 if(constraint.instruction_id() == comparison.id())
                 {
@@ -3729,7 +3727,7 @@ def replace_equal():
                                            {branch.condition_operand_index,
                                             AccessTiming::Early, fixed(x3)}});
             }
-            AllocationConstraints constraints(target.register_classes(),
+            AllocationConstraints constraints(platform.target(),
                                               std::move(overrides));
             Result<AllocationAndCFG, RegisterAllocationError> allocation =
                 allocate_and_materialize(session, *graph, constraints);
@@ -3814,10 +3812,10 @@ def replace_equal():
 
         // Move lhs out of x0 and overwrite it with rhs. Looking up the
         // definition of lhs at the comparison would compare rhs to itself.
-        AllocationConstraints target =
+        AllocationConstraints platform =
             make_aarch64_allocation_constraints(*graph);
         std::vector<InstructionAllocationConstraints> overrides =
-            target.instruction_overrides();
+            platform.instruction_overrides();
         for(InstructionAllocationConstraints &constraint: overrides)
         {
             if(constraint.instruction_id() == comparison.id())
@@ -3831,7 +3829,7 @@ def replace_equal():
                     constraint.result_override(), constraint.temporaries());
             }
         }
-        AllocationConstraints constraints(target.register_classes(),
+        AllocationConstraints constraints(platform.target(),
                                           std::move(overrides));
         Result<AllocationAndCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(session, *graph, constraints);

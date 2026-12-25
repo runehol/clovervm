@@ -3,7 +3,6 @@
 #include "jit/compilation_storage.h"
 #include "runtime/fatal.h"
 
-#include <array>
 #include <cstddef>
 #include <utility>
 #include <vector>
@@ -135,35 +134,6 @@ namespace cl::jit
             AccessTiming::Late,
             LocationRequirement::any_register(
                 register_class_for_representation(representation))};
-    }
-
-    AllocationConstraints::AllocationConstraints(
-        std::vector<RegisterClassDefinition> register_classes,
-        std::vector<InstructionAllocationConstraints> instruction_overrides)
-        : register_classes_(std::move(register_classes)),
-          instruction_overrides_(std::move(instruction_overrides))
-    {
-        std::array<bool, static_cast<size_t>(RegisterClass::Count)> seen{};
-        for(const RegisterClassDefinition &definition: register_classes_)
-        {
-            size_t index = static_cast<size_t>(definition.register_class());
-            require_constraint(!seen[index],
-                               "duplicate JIT register class definition");
-            seen[index] = true;
-        }
-        require_constraint(register_classes_.size() == seen.size(),
-                           "missing JIT register class definition");
-    }
-
-    const RegisterClassDefinition &
-    AllocationConstraints::register_class(RegisterClass cls) const
-    {
-        for(const auto &definition: register_classes_)
-        {
-            if(definition.register_class() == cls)
-                return definition;
-        }
-        fatal("invalid JIT register class");
     }
 
     InstructionAllocationConstraints::InstructionAllocationConstraints(

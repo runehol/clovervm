@@ -142,7 +142,7 @@ namespace cl::jit
                         {branch.condition_operand_index, AccessTiming::Early,
                          LocationRequirement::fixed(
                              PhysicalLocation::reg({RegisterClass::GPR, 1}))}});
-        AllocationConstraints constraints(platform.register_classes(),
+        AllocationConstraints constraints(platform.target(),
                                           std::move(overrides));
         Result<AllocationAndCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(session, *graph, constraints);
@@ -211,7 +211,7 @@ namespace cl::jit
                                  {StackLocationKind::SpillSlot, -7}))}});
             }
         }
-        AllocationConstraints constraints(platform.register_classes(),
+        AllocationConstraints constraints(platform.target(),
                                           std::move(overrides));
         Result<AllocationAndCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(session, *graph, constraints);

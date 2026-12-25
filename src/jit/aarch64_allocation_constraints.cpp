@@ -440,13 +440,11 @@ namespace cl::jit
             if(reg.number() >= 19 && reg.number() <= 28)
                 preserved_gprs.insert(reg);
 
-        std::vector<RegisterClassDefinition> register_classes;
-        register_classes.emplace_back(RegisterClass::GPR, GPRAllocationOrder,
-                                      GPRScratchRegisters, preserved_gprs);
-        register_classes.emplace_back(RegisterClass::SIMD, SIMDAllocationOrder,
-                                      SIMDScratchRegisters);
-        return AllocationConstraints(std::move(register_classes),
-                                     std::move(overrides));
+        AllocationTarget target(
+            {RegisterClass::GPR, GPRAllocationOrder, GPRScratchRegisters,
+             preserved_gprs},
+            {RegisterClass::SIMD, SIMDAllocationOrder, SIMDScratchRegisters});
+        return AllocationConstraints(std::move(target), std::move(overrides));
     }
 
 }  // namespace cl::jit

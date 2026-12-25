@@ -37,6 +37,11 @@ namespace cl::jit
             fatal("invalid JIT register class");
         }
 
+        MaterializationScratch materialization_scratch() const
+        {
+            return {gpr_.scratch(), simd_.scratch()};
+        }
+
         bool valid_fixed(AllocationType type, PhysicalLocation location) const
         {
             // The scan checks compatibility of the referenced stack extents.

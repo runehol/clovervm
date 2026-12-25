@@ -211,8 +211,9 @@ x86-64 XMM0/YMM0/ZMM0 -> { SIMD, 0 }
 Each class reserves two distinct scratch registers. The constructor checks
 that both belong to the class and are absent from the allocation order.
 This keeps them out of `members()` and unavailable to bundles and fixed
-instruction constraints. `AllocationConstraints::materialization_scratch()`
-returns both pairs by class, independent of definition order.
+instruction constraints. `AllocationConstraints::target()`
+exposes the same `AllocationTarget` to both allocators. Its
+`materialization_scratch()` returns both pairs to the materializer.
 
 The emitter converts a `PhysicalRegister` to the target instruction's required
 view. A partial-width x86 definition still occupies and conflicts on the whole

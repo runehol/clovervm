@@ -1,6 +1,7 @@
 #ifndef CL_JIT_ALLOCATION_CONSTRAINTS_H
 #define CL_JIT_ALLOCATION_CONSTRAINTS_H
 
+#include "jit/allocation_target.h"
 #include "jit/instruction.h"
 #include "jit/physical_location.h"
 #include "runtime/fatal.h"
@@ -209,21 +210,14 @@ namespace cl::jit
     {
     public:
         AllocationConstraints(
-            std::vector<RegisterClassDefinition> register_classes,
-            std::vector<InstructionAllocationConstraints>
-                instruction_overrides);
-
-        const RegisterClassDefinition &register_class(RegisterClass cls) const;
-        MaterializationScratch materialization_scratch() const
+            AllocationTarget target,
+            std::vector<InstructionAllocationConstraints> instruction_overrides)
+            : target_(std::move(target)),
+              instruction_overrides_(std::move(instruction_overrides))
         {
-            return {register_class(RegisterClass::GPR).scratch(),
-                    register_class(RegisterClass::SIMD).scratch()};
         }
 
-        const std::vector<RegisterClassDefinition> &register_classes() const
-        {
-            return register_classes_;
-        }
+        const AllocationTarget &target() const { return target_; }
 
         const std::vector<InstructionAllocationConstraints> &
         instruction_overrides() const
@@ -232,7 +226,7 @@ namespace cl::jit
         }
 
     private:
-        std::vector<RegisterClassDefinition> register_classes_;
+        AllocationTarget target_;
         std::vector<InstructionAllocationConstraints> instruction_overrides_;
     };
 
