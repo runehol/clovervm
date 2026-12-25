@@ -1,3 +1,4 @@
+#include "bytecode/code_object.h"
 #include "jit/allocation/allocation_state.h"
 #include "jit/allocation/split.h"
 #include "jit/transfer_storage.h"
@@ -209,6 +210,39 @@ namespace cl::jit::allocation
         EXPECT_EQ(expected, entries);
         EXPECT_EQ((OccupiedInterval{{14, 16}, SliceId(4)}),
                   occupied_interval(bundle, {2, 2, 14, 16}, 2, SliceId(4)));
+    }
+
+    TEST(JitAllocationState, ZeroBoundaryKeepsSpillsBelowFrameHeader)
+    {
+        using enum AllocationType;
+        const PackedProblem problem = pack_example();
+        AllocationState state =
+            initial_allocation_state(test::target, problem, 0);
+        SpillRegion &region = state.spill_region;
+        EXPECT_EQ(0, region.boundary());
+
+        const auto tagged = region.allocate(GPR64Tagged);
+        const auto unboxed = region.allocate(SIMD64);
+        ASSERT_TRUE(tagged && unboxed);
+        const Storage first = storage(GPR64Tagged, *tagged);
+        const Storage second = storage(SIMD64, *unboxed);
+        EXPECT_EQ(Storage(StackExtent{-8, 8}), first);
+        EXPECT_EQ(Storage(StackExtent{-16, 8}), second);
+        EXPECT_EQ(-16, region.boundary());
+
+        for(int32_t i = 0; i < FrameHeaderSize; ++i)
+        {
+            const int64_t slot = FrameHeaderPreviousFpOffset + i;
+            const StackExtent header{slot * int64_t(sizeof(Value)),
+                                     sizeof(Value)};
+            EXPECT_FALSE(interferes(first, header));
+            EXPECT_FALSE(interferes(second, header));
+        }
+
+        // A later SIMD value can reuse the first eight-byte slot.
+        ASSERT_EQ(2u, region.count(SIMD64));
+        EXPECT_EQ(first, storage(SIMD64, region.slot(SIMD64, 0)));
+        EXPECT_EQ(-16, region.boundary());
     }
 
     TEST(JitAllocationState, FreshSpillsGrowDownwardWithAlignment)

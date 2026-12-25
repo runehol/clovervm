@@ -858,11 +858,13 @@ with a compatible header and only spills below FP.
 
 ### 9c. Driver and spill allocation
 
-- [ ] **9c.1** Initialize the spill boundary at zero independently of
-  `BytecodeStateOrder`. Verify zero extent without spills and offsets
-  −8 and −16 for the first two eight-byte slots. Keep the header intact.
+- [x] **9c.1** Test the zero spill boundary independently of
+  `BytecodeStateOrder`. Verify zero extent without spills, offsets −8
+  and −16 for the first two eight-byte slots, disjointness from every
+  header cell and reuse without growing the frame.
 - [ ] **9c.2** Run `order_connections_for_packing`, `pack`, `finalize`
-  and `assign` on the scan. Allow ordinary splits and spills across
+  and `assign` on the scan. Pass zero as the initial spill boundary.
+  Allow ordinary splits and spills across
   supported calls without a call-local policy or canonical stack homes.
 - [ ] **9c.3** Derive the below-FP extent in bytes as `-int64_t(final_boundary)`.
   Check conversion to runtime units. Distinguish frame overflow from a
