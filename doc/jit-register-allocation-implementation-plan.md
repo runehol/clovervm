@@ -849,8 +849,10 @@ with a compatible header and only spills below FP.
   and feasibility. Compare occurrence anchors and their supplying definitions
   against MachineSSA. Check connections against incoming block edges and
   destructive input constraints independently of scan order.
-- [ ] **9b.7b** Export scanned problems to the differential JSON format
+- [x] **9b.7b** Export scanned problems to the differential JSON format
   in test code, including referenced fixed cells and connection anchors.
+  The caller orders connections for packing before serialization. Round-trip
+  the representative scans through the C++ decoder.
 - [ ] **9b.7c** Compare exported problems with Lean through packing and
   initial assignment. Require the reference strategy to complete.
 

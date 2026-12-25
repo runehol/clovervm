@@ -20,28 +20,8 @@
 
 namespace
 {
-    using cl::jit::AllocationType;
     using namespace cl::jit::allocation;
     using Json = nlohmann::json;
-
-    Json anchor(OccurrenceAnchor a)
-    {
-        using enum OccurrenceAnchor::Kind;
-        switch(a.kind())
-        {
-            case Operand:
-                return {"operand", a.instruction_id().value(), a.index()};
-            case Result:
-                return {"result", a.instruction_id().value()};
-            case Temporary:
-                return {"temporary", a.instruction_id().value(), a.index()};
-            case Clobber:
-                return {"clobber", a.instruction_id().value(), a.index()};
-            case EdgeArgument:
-                return {"edge_argument", a.edge_id().value(), a.index()};
-        }
-        throw std::logic_error("unknown packed occurrence anchor");
-    }
 
     void verify_connections(const LiveRangeScan &scan,
                             const PackedProblem &packed)
@@ -86,24 +66,6 @@ namespace
         }
         if(!expected.empty())
             throw std::logic_error("packing lost connection endpoints");
-    }
-
-    std::string physical(const differential::Problem &problem,
-                         AllocationType type,
-                         cl::jit::PhysicalLocation location)
-    {
-        const std::string prefix(1, differential::type_name(type).prefix);
-        const auto storage = cl::jit::storage(type, location);
-        if(location.is_register())
-            return prefix + std::to_string(location.reg().number());
-
-        // Multiple fixture indices can denote the same physical extent.
-        const auto &cells = problem.fixed_cells;
-        const auto it =
-            std::ranges::find(cells, std::get<cl::jit::StackExtent>(storage));
-        if(it == cells.end())
-            throw std::logic_error("unknown fixed stack extent");
-        return prefix + "stack" + std::to_string(it - cells.begin());
     }
 
     Json inspect_slice(const differential::Problem &problem,
@@ -154,7 +116,8 @@ namespace
                     {"spill", i}, {"size", cl::jit::byte_width(bundle.type)}};
             }
             else
-                result["location"] = physical(problem, bundle.type, *location);
+                result["location"] = differential::encode_location(
+                    problem.fixed_cells, bundle.type, *location);
         }
 
         if(const auto *conflict = std::get_if<Incompatible>(&slice.requirement))
@@ -166,7 +129,8 @@ namespace
         {
             const auto &req = std::get<LocationRequirement>(slice.requirement);
             if(const auto *fixed = req.fixed_location_if())
-                result["requirement"] = physical(problem, bundle.type, *fixed);
+                result["requirement"] = differential::encode_location(
+                    problem.fixed_cells, bundle.type, *fixed);
             else
                 result["requirement"] =
                     req.kind() == LocationRequirement::Kind::AnyRegister
@@ -227,7 +191,7 @@ namespace
                 if(definitions == 0 ||
                    bundle.interval_by_occurrence.at(i) != definitions - 1)
                     throw std::logic_error("incorrect occurrence interval");
-                anchors.push_back(anchor(o.anchor));
+                anchors.push_back(differential::encode_anchor(o.anchor));
             }
             if(definitions != bundle.coverage.size() ||
                bundle.interval_by_occurrence.size() !=

@@ -59,6 +59,27 @@ namespace cl::jit::allocation::differential
             FormatError);
     }
 
+    TEST(JitAllocatorFormat, ExportsOnlyDistinctReferencedStackExtents)
+    {
+        Json input = fixture();
+        input["target"]["fixed_cells"].push_back(
+            {{"byte_offset", -16}, {"size", 8}});
+        input["live_ranges"][1]["occurrences"][0]["requirement"] =
+            "any_location_prefer_register";
+        const Problem p = parse_problem(input.dump());
+        ScanResult result{p.scan, p.frequencies};
+        auto &occurrences = result.scan.live_ranges.front().occurrences;
+        occurrences.front().requirement =
+            LocationRequirement::fixed(PhysicalLocation::stack(
+                {StackLocationKind::IncomingParameter, -8}));
+        occurrences.back().requirement =
+            LocationRequirement::fixed(PhysicalLocation::stack(
+                {StackLocationKind::OutgoingCallArgument, -8}));
+        input["live_ranges"][0]["occurrences"][1]["requirement"] = "xstack0";
+        input["target"]["fixed_cells"].erase(1);
+        EXPECT_EQ(input, Json::parse(serialize_problem(p.target, result)));
+    }
+
     TEST(JitAllocatorFormat, EstimatesConnectionsWithoutReorderingFixture)
     {
         Json input = fixture();

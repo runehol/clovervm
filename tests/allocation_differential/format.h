@@ -3,13 +3,16 @@
 
 #include "placement.h"
 
-#include "jit/allocation/frequency.h"
+#include "jit/allocation/live_range_scanner.h"
 #include "jit/allocation/problem.h"
 #include "jit/transfer_storage.h"
+
+#include <nlohmann/json_fwd.hpp>
 
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <variant>
 #include <vector>
@@ -53,6 +56,15 @@ namespace cl::jit::allocation::differential
     };
 
     TypeName type_name(AllocationType type);
+
+    nlohmann::json encode_anchor(OccurrenceAnchor anchor);
+    std::string encode_location(const std::vector<StackExtent> &cells,
+                                AllocationType type, PhysicalLocation location);
+
+    // Preserve the caller's packing order. Only referenced fixed cells
+    // are part of the exported allocation problem.
+    std::string serialize_problem(const AllocationTarget &target,
+                                  const ScanResult &result);
 
     // Decode version 1 problems with optional place and split actions. Resolve
     // bundle anchors after packing and check slice indices when each action

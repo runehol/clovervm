@@ -1,4 +1,4 @@
-add_library(allocator_format OBJECT format.cpp format.h placement.cpp placement.h)
+add_library(allocator_format OBJECT export.cpp format.cpp format.h placement.cpp placement.h)
 target_link_libraries(allocator_format PRIVATE
     libclovervm_objects nlohmann_json::nlohmann_json project_options project_warnings)
 enable_sanitizers(allocator_format)
