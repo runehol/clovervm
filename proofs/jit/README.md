@@ -229,7 +229,7 @@ occurrence costs one unit. Each load and store costs four. Split and edge
 phases are lowered independently, so cancellations across phases can make
 the actual emitted sequence shorter.
 
-### Differential scan validation
+### Differential scan validation and packing
 
 After building Lean and the Debug C++ targets, run these commands from the
 repository root.
@@ -241,9 +241,15 @@ python3 tests/allocation_differential/compare.py proofs/jit/fixtures/allocation-
 
 The [comparison harness](../../tests/allocation_differential/compare.py)
 removes the optional `actions` field and passes the same problem to
-`allocator_lean` and `allocator_cpp`. It compares rejection or the Boolean
-`feasible` result. A fixture with an unknown bundle in an action still has
-a valid scan. The tests also check expected outcomes for targeted mutations.
+`allocator_lean` and `allocator_cpp`. A fixture with an unknown bundle in
+an action still has a valid scan. Both runners must agree on rejection.
+For accepted scans, including infeasible ones, the harness compares
+`feasible` and the packed bundles. It sorts the outer bundle lists by
+first anchor and checks each allocation type and exact sequence of anchors.
+The C++ runner also resolves both endpoints of every translated connection
+and checks their anchors against the scan. A translation failure is a
+runner error, distinct from rejecting the input.
+
 Set `ALLOCATOR_CPP` to use a binary outside `build-debug`.
 
 ### Shared allocator fixtures

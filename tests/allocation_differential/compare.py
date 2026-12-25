@@ -1,4 +1,4 @@
-"""Compare scan validation on the problem portion of an allocator fixture."""
+"""Compare scan validation and packed bundles before assignment actions."""
 
 import argparse
 import json
@@ -22,19 +22,46 @@ def unique_object(pairs):
     return result
 
 
+def canonical_bundles(bundles):
+    if not isinstance(bundles, list):
+        raise ValueError("expected a bundle list")
+    seen = set()
+    for bundle in bundles:
+        if not isinstance(bundle, dict) or set(bundle) != {"type", "anchors"}:
+            raise ValueError(f"invalid bundle: {bundle}")
+        if bundle["type"] not in ("gpr32", "gpr64", "tagged_gpr64", "simd64", "simd128"):
+            raise ValueError(f"invalid allocation type: {bundle}")
+        anchors = bundle["anchors"]
+        if not isinstance(anchors, list) or not anchors:
+            raise ValueError(f"missing bundle anchors: {bundle}")
+        for anchor in anchors:
+            if (not isinstance(anchor, list) or not anchor or
+                    anchor[0] not in ("result", "operand", "temporary", "clobber", "edge_argument") or
+                    len(anchor) != (2 if anchor[0] == "result" else 3) or
+                    any(type(i) is not int or i < 0 for i in anchor[1:])):
+                raise ValueError(f"invalid anchor: {anchor}")
+            key = tuple(anchor)
+            if key in seen:
+                raise ValueError(f"duplicate anchor: {anchor}")
+            seen.add(key)
+    # Only the order of bundles is incidental. Indices within a bundle are stable.
+    return sorted(bundles, key=lambda bundle: bundle["anchors"][0])
+
+
 def run(executable, path):
     proc = subprocess.run([executable, path], capture_output=True, text=True, timeout=15)
     if proc.returncode == 1 and not proc.stdout:
         message = proc.stderr.strip()
         prefix = executable.name + ": "
         if message.startswith(prefix) and message[len(prefix):].strip() and "\n" not in message:
-            return "rejected"
+            return "rejected", None
     if proc.returncode != 0 or proc.stderr:
         raise RuntimeError(f"{executable} exited {proc.returncode}: {proc.stderr} {proc.stdout}")
     result = json.loads(proc.stdout, object_pairs_hook=unique_object)
     if not isinstance(result, dict) or type(result.get("feasible")) is not bool:
         raise ValueError(f"{executable} returned invalid feasibility: {proc.stdout}")
-    return "feasible" if result["feasible"] else "infeasible"
+    status = "feasible" if result["feasible"] else "infeasible"
+    return status, canonical_bundles(result.get("bundles"))
 
 
 def compare(fixture):
@@ -48,7 +75,7 @@ def compare(fixture):
         cpp = run(CPP, path)
     if cpp != lean:
         raise AssertionError(f"C++ {cpp}, Lean {lean}: {problem}")
-    return cpp
+    return cpp[0]
 
 
 if __name__ == "__main__":

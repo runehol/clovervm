@@ -503,7 +503,7 @@ Hold packing and the eviction weight function fixed throughout the search.
   [C++](../tests/allocation_differential/format.cpp). Check unsigned 32-bit
   instruction and edge IDs in both decoders. Keep indices and positions
   unsigned 64-bit. Accept well-formed problems even when infeasible.
-- [x] **8a.4b** Compare [C++ scan validation with Lean](../proofs/jit/README.md#differential-scan-validation)
+- [x] **8a.4b** Compare [C++ scan validation with Lean](../proofs/jit/README.md#differential-scan-validation-and-packing)
   on shared fixtures and targeted mutations in Debug CI
   before adding packing and assignment actions. Distinguish rejection,
   well-formed but infeasible input and feasible input.
@@ -537,9 +537,10 @@ Hold packing and the eviction weight function fixed throughout the search.
   starting index of every range, then translate all connection endpoints
   once. Verify that each endpoint still denotes the same anchor, including
   pairs now in one bundle. Discard temporary packing state.
-- [ ] **8b.6** Extend differential validation to compare allocation types
-  and ordered anchors with Lean, ordering finished bundles by first anchor
-  for comparison. Check competing request orders and merges into gaps.
+- [x] **8b.6** Compare allocation types and ordered anchors with Lean,
+  ordering finished bundles by first anchor for comparison. Verify both
+  translated endpoints against the scan in the C++ runner. Check competing
+  request orders, merges into gaps and [output mutations](../tests/allocation_differential/test_packing.py).
 
 ### 8c. Immutable bundle tables
 
