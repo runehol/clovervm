@@ -123,8 +123,10 @@ present. This leaves occurrence order within each bundle unchanged.
   index in the bundle. Otherwise the index is null.
 - `splittable`, `rank` and `weight` report the allocator's own calculations.
   `location` is null until placement. Physical locations use the input
-  spelling. Logical spills use `{"spill": 3, "size": 8}` for slot 3 of the
-  eight-byte size class.
+  spelling. Logical spills use `{"spill": 0, "size": 8}` for the first
+  eight-byte slot. Each size class starts at zero. A placement may reuse
+  an available slot or create the next slot in that class. Skipping an
+  index rejects the action and leaves the assignment unchanged.
 
 Bundle 0 illustrates why a feasible problem can contain an incompatible
 slice. Its first occurrence requires `xstack0` and occurrence 3 requires

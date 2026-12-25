@@ -16,11 +16,6 @@ def Action.placementKey : Action T ty → Option (T.ProgramStorage ⊕ SpillSlot
 
 namespace Assignment
 
-/-- Only the exhaustive strategy restricts the name of a newly introduced slot. -/
-def CanonicalPlacement (s : Assignment bs) : Location T ty → Prop
-  | .physical _ => True
-  | .spill id => id ∈ s.usedSlots ∨ id = freshSlot T ty s.usedSlots
-
 private def candidates (s : Assignment bs) (a : AllocationTarget T)
     (xs : List (Occurrence T ty)) : List (Location T ty) :=
   let physical := (ReferenceStrategy.physical a xs).map Location.physical
@@ -41,17 +36,18 @@ def legalPlacements (s : Assignment bs) (a : AllocationTarget T) (w : Weight T)
 
 theorem legalPlacements_sound {step : PermittedStep a w s sl}
     (h : step ∈ s.legalPlacements a w sl) :
-    ∃ loc, step.action = .place loc ∧ s.CanonicalPlacement loc := by
+    ∃ loc, step.action = .place loc ∧ s.canonicalPlacement loc := by
   unfold legalPlacements at h
   split at h
   · contradiction
   obtain ⟨loc, mem, ok⟩ := List.mem_filterMap.mp h
   refine ⟨loc, tryStep_action ok, ?_⟩
   cases loc with
-  | physical => trivial
+  | physical => rfl
   | spill id =>
     unfold candidates at mem
     split at mem <;> simp at mem
+    simp only [canonicalPlacement, decide_eq_true_eq]
     exact mem.imp_left And.left
 
 private theorem same_kind {scratch : Scratch T} (laws : TargetLaws a scratch)
@@ -125,11 +121,11 @@ private theorem spill_properties {x : Slice T ty} {os : List (Occurrence T ty)} 
   have req := List.all_eq_true.mp all o ho
   cases h : o.requirement <;> simp [h, LocationRequirement.accepts] at req ⊢
 
-/-- Every permitted placement under the fresh-name rule is represented,
+/-- Every permitted placement is represented,
     up to physical storage identity. Existing spill IDs are preserved exactly. -/
 theorem legalPlacements_complete {scratch : Scratch T} (laws : TargetLaws a scratch)
     (wf : WellFormedBundle a bs[sl.bundle]) (pending : s.Unassigned sl)
-    {loc : Location T bs[sl.bundle].allocationType} (canonical : s.CanonicalPlacement loc)
+    {loc : Location T bs[sl.bundle].allocationType}
     (ok : s.tryStep a w sl (.place loc) ≠ none) :
     ∃ step ∈ s.legalPlacements a w sl, step.action.placementKey = some loc.key := by
   unfold Unassigned at pending
@@ -151,7 +147,7 @@ theorem legalPlacements_complete {scratch : Scratch T} (laws : TargetLaws a scra
       refine ⟨.spill id, ?_, rfl, ok⟩
       simp only [candidates, ite_eq_left can]
       simp [size]
-      exact canonical
+      simpa [canonicalPlacement] using ((Bool.and_eq_true _ _).mp success.2).1
     | physical l =>
       have valid := fun o (h : o ∈ x.selected bs[sl.bundle].occurrences) =>
         wf.occurrence_valid (List.mem_of_mem_drop (List.mem_of_mem_take h))

@@ -114,7 +114,10 @@ private theorem index_lt_next {slot : SpillSlotId} {used : List SpillSlotId}
 
 theorem freshSlot_not_mem (T : Target)
     (t : T.AllocationType) (used : List SpillSlotId) :
-    freshSlot T t used ∉ used := fun h =>
-  Nat.lt_irrefl (nextSlotIndex used) (index_lt_next h)
+    freshSlot T t used ∉ used := by
+  intro h
+  have mem : freshSlot T t used ∈ used.filter (fun id => id.size == T.width t) :=
+    List.mem_filter.mpr ⟨h, Nat.beq_refl _⟩
+  exact Nat.lt_irrefl _ (index_lt_next mem)
 
 end CloverJIT.Allocation

@@ -466,9 +466,8 @@ Hold packing and the eviction weight function fixed throughout the search.
 - [x] **7d.2** [Enumerate permitted placements](../proofs/jit/CloverJIT/Allocation/LegalPlacements.lean)
   for a pending slice. Count physical accesses by storage identity. Try each
   distinct used spill ID of the right size and one fresh ID from `freshSlot`.
-  Prove soundness, completeness under this naming rule and uniqueness by
-  storage. The rule applies only to exhaustive search. Explicit actions may
-  still name any fresh slot of the right size.
+  Prove soundness, completeness and uniqueness by storage. `Place` enforces
+  the same naming rule for all strategies and explicit actions.
 - [x] **7d.3a** [Key assignments](../proofs/jit/CloverJIT/AllocationDifferential/AssignmentKey.lean)
   by the ordered slice lists of a fixed packing. Keep both indices, the
   incoming point and exact location, including spill IDs and fixed cell
@@ -647,7 +646,10 @@ Hold packing and the eviction weight function fixed throughout the search.
 - [x] **8f.3** [Store offsets by access width](../src/jit/allocation/spill_region.h).
   Enumerate matching candidates with `count(type)` and `slot(type, index)`
   for `accepts`. Construct physical locations on demand without growing the frame.
-- [ ] **8f.4** Check correspondence with
+- [x] **8f.4a** Restrict Lean `Place` to existing slots or the next index
+  within the requested size class. Prove freshness and placement enumeration
+  completeness without an extra naming assumption.
+- [ ] **8f.4b** Check correspondence with
   [Lean's logical slots](jit-register-allocation-strategies.md#spill-slot-frame-layout)
   through a stable mapping that preserves and reflects interference.
 

@@ -21,11 +21,12 @@ theorem permits_same_storage {l r : ProgramLocation T ty} (eq : l.storage = r.st
     cases y with
     | mk t loc ys =>
       cases loc <;> simp [Occupant.conflicts, Location.interferes, eq]
-  simp only [permits, SliceEntry.victim, same]
+  simp only [permits, canonicalPlacement, SliceEntry.victim, same]
 
 theorem permits_fresh (s : Assignment bs) (a : AllocationTarget T) (w : Weight T)
     (t : T.AllocationType) (cov : List Interval) (p : Priority) :
     s.permits a w ⟨t, .spill (freshSlot T t s.usedSlots), cov⟩ p := by
+  refine (Bool.and_eq_true _ _).mpr ⟨by simp [canonicalPlacement], ?_⟩
   apply List.all_eq_true.mpr
   intro j hj
   apply List.all_eq_true.mpr

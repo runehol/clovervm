@@ -7,7 +7,7 @@ open TransferExamples
 
 private def weight : Weight target := fun _ _ => 0
 
--- Two disjoint slices share slot 3. Slot 1 conflicts with the selected
+-- Two disjoint slices share slot 0. Slot 1 conflicts with the selected
 -- slice, and a narrow spill is in a different size class.
 private def flexible (n : Nat) : Occ :=
   { param with position := n, anchor := .result ⟨n⟩ }
@@ -18,21 +18,23 @@ private abbrev slots : Array (Bundle target) :=
     ⟨.simd64, [⟨5, .defn, .result ⟨11⟩, .anyLocation, false⟩]⟩]
 
 private def occupied := do
-  let s ← (Assignment.initial slots).place machine weight 0 0 (.spill ⟨8, 3⟩)
-  let s ← s.place machine weight 1 0 (.spill ⟨8, 3⟩)
+  let s ← (Assignment.initial slots).place machine weight 0 0 (.spill ⟨8, 0⟩)
+  let s ← s.place machine weight 1 0 (.spill ⟨8, 0⟩)
   let s ← s.place machine weight 2 0 (.spill ⟨8, 1⟩)
-  s.place machine weight 3 0 (.spill ⟨4, 2⟩)
+  s.place machine weight 3 0 (.spill ⟨4, 0⟩)
 
 #guard occupied.any fun s =>
   let steps := s.legalPlacements machine weight ⟨4, 0⟩
   let spills := steps.filterMap fun step => match step.action with
     | .place (.spill id) => some id
     | _ => none
-  steps.length == 6 && spills == [⟨8, 3⟩, ⟨8, 4⟩] &&
+  steps.length == 6 && spills == [⟨8, 0⟩, ⟨8, 2⟩] &&
     (s.legalPlacements machine weight ⟨0, 0⟩).isEmpty &&
     (s.legalPlacements machine weight ⟨4, 1⟩).isEmpty &&
-    -- Explicit actions may still name another fresh slot.
-    (s.place machine weight 4 0 (.spill ⟨8, 99⟩)).isSome
+    -- Explicit actions cannot skip fresh slots.
+    (s.place machine weight 4 0 (.spill ⟨8, 99⟩)).isNone
+
+#guard freshSlot target .gpr32 [⟨8, 3⟩, ⟨4, 0⟩] == ⟨4, 1⟩
 
 -- A fixed clobber can evict the temporary. In the reverse order only
 -- the three remaining registers are available to the temporary.

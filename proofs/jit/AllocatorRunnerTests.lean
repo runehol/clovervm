@@ -104,13 +104,13 @@ private def checkSlices (result : Json) : IO Unit := do
   let states ← checkSteps (← IO.ofExcept (result.getObjVal? "assignment"))
     (← IO.ofExcept (result.getObjVal? "steps")) [false, true, true, false, true, true, true]
   let pub ← IO.ofExcept (result.getObjVal? "publication")
-  -- One fixed cell precedes spill 3. Both transfers read that same incoming slot.
+  -- One fixed cell precedes spill 0. Both transfers read that same incoming slot.
   expectField pub "splits" (← IO.ofExcept (Lean.Json.parse
-    r#"[{"position":4,"moves":[["x0","xstack4"],["x1","xstack4"]]}]"#))
+    r#"[{"position":4,"moves":[["x0","xstack1"],["x1","xstack1"]]}]"#))
   let some (.arr #[.arr #[source, x, y]]) := states.back?
     | throw (IO.userError "wrong assignment shape")
   expectField source "outgoing" (toJson 4)
-  expectField source "location" (Json.mkObj [("spill", toJson 3), ("size", toJson 8)])
+  expectField source "location" (Json.mkObj [("spill", toJson 0), ("size", toJson 8)])
   expectField x "requirement" (.str "x0")
   expectField x "rank" (toJson 3)
   expectField y "location" (.str "x1")
@@ -215,11 +215,19 @@ private def checkSpillPublication (result : Json) : IO Unit := do
   expectField pub "occurrences" (← IO.ofExcept (Lean.Json.parse
     r#"[[["result",1],"xstack1"],[["result",2],"dstack1"],[["result",4],"tstack1"]]"#))
   let single ← withRanges (.arr #[rangeAt "gpr64" 1])
-  for (index, fits) in [(268435455, true), (268435456, false)] do
+  let action := fun (index : Nat) =>
     let place := Json.mkObj [("bundle", Json.arr #[.str "result", toJson 1]),
       ("slice", toJson 0), ("location", Json.mkObj [("spill", toJson index), ("size", toJson 8)])]
-    let actions := Json.arr #[Json.mkObj [("place", place)]]
-    let out ← IO.ofExcept (run (single.setObjVal! "actions" actions))
+    Json.mkObj [("place", place)]
+  let sparse ← IO.ofExcept (run (single.setObjVal! "actions" (.arr #[action 3, action 0])))
+  let _ ← checkSteps (← IO.ofExcept (sparse.getObjVal? "assignment"))
+    (← IO.ofExcept (sparse.getObjVal? "steps")) [false, true]
+  -- Move the base to the displacement limit while still requesting slot zero.
+  let cfg ← IO.ofExcept (single.getObjVal? "target")
+  for (offset, fits) in [(2147483632, true), (2147483640, false)] do
+    let cells := Json.arr #[Json.mkObj [("byte_offset", toJson offset), ("size", toJson 8)]]
+    let problem := single.setObjVal! "target" (cfg.setObjVal! "fixed_cells" cells)
+    let out ← IO.ofExcept (run (problem.setObjVal! "actions" (.arr #[action 0])))
     unless (out.getObjVal? "publication").isOk == fits do throw (IO.userError "spill displacement")
     unless fits do expectField out "publication_error" (.str "frame_offset_overflow")
   for (ty, size) in [("gpr32", 4), ("simd128", 16)] do

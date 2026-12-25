@@ -1129,11 +1129,12 @@ the slice's [physical coverage](#physical-coverage) is disjoint from the
 occupied intervals of that slot. Check all intervals, preserving gaps.
 Touching intervals are disjoint. Bundle membership plays no role.
 
-The strategy can reuse an available slot or choose a fresh ID in the same
-class. `Place` records the ID and adds the slice's intervals to the slot's
-occupancy. A spill placement never evicts another slice. Creating a fresh
-slot is part of `Place`, so the strategy need only consider the finite set
-of existing slots and one fresh candidate.
+`Place` accepts an available existing slot or the next index in the
+requested size class. Each class starts at zero and advances independently.
+Lean computes the next index as one past the largest assigned index in
+that class, or zero if none exists. A spill placement never evicts another
+slice and only unassigned slices can split, so a slot stays in use once
+created. This gives the same numbering as appending to the C++ offset vector.
 
 The replacement C++ allocator will apply [frame layout](#spill-slot-frame-layout)
 when it creates a slot. Reuse selects the existing physical location.
@@ -1583,7 +1584,7 @@ both the selected slice and each non-evictable blocker.
 
 Suppose every occurrence permits arbitrary spill storage. A finite
 assignment uses only finitely many slot IDs. Each size class has an
-unbounded supply, so choose an unused ID in the required class. The new
+unbounded supply, so the next index in the required class is fresh. The new
 slot conflicts with no assigned location, and `Place` needs no eviction.
 This also covers an empty slice.
 

@@ -90,7 +90,7 @@ theorem mem_successors_iff {step : PermittedStep a w s sl} :
 theorem successors_sound {step : PermittedStep a w s sl}
     (mem : ⟨sl, step⟩ ∈ s.successors a w) :
     match step.action with
-    | .place loc => s.CanonicalPlacement loc
+    | .place loc => s.canonicalPlacement loc = true
     | .split _ => True := by
   rcases mem_successors_iff.mp mem with placed | ⟨c, eq⟩
   · obtain ⟨l, eq, canonical⟩ := legalPlacements_sound placed
@@ -100,16 +100,15 @@ theorem successors_sound {step : PermittedStep a w s sl}
     trivial
 
 /-- Splits are exact by mem_successors_iff. Placements are exhaustive by
-    storage identity under the canonical fresh-slot rule. -/
+    storage identity. -/
 theorem successors_place_complete {scratch : Scratch T} (laws : TargetLaws a scratch)
     (wf : WellFormedBundle a bs[sl.bundle]) (step : PermittedStep a w s sl)
-    {loc : Location T bs[sl.bundle].allocationType} (eq : step.action = .place loc)
-    (canonical : s.CanonicalPlacement loc) :
+    {loc : Location T bs[sl.bundle].allocationType} (eq : step.action = .place loc) :
     ∃ r : PermittedStep a w s sl, ⟨sl, r⟩ ∈ s.successors a w ∧
       r.action.placementKey = some loc.key := by
   have hit := tryStep_self step
   rw [eq] at hit
-  obtain ⟨r, mem, key⟩ := legalPlacements_complete laws wf step.unassigned canonical
+  obtain ⟨r, mem, key⟩ := legalPlacements_complete laws wf step.unassigned
     (w := w) (by rw [hit]; simp)
   exact ⟨r, mem_successors_iff.mpr (.inl mem), key⟩
 

@@ -165,7 +165,8 @@ theorem permits_victim {inc : Occupant T} {p : Priority} (ok : s.permits a w inc
     (mem : z ∈ s.entries j) (hit : z.victim a inc bs[j].occurrences) :
     (∃ l, inc.location = .physical l) ∧
       (z.1.priority w bs[j].occurrences z.2).lower p := by
-  have check := List.all_eq_true.mp (List.all_eq_true.mp ok j (List.mem_finRange j)) z mem
+  have conflicts := ((Bool.and_eq_true _ _).mp ok).2
+  have check := List.all_eq_true.mp (List.all_eq_true.mp conflicts j (List.mem_finRange j)) z mem
   rw [hit] at check
   cases h : inc.location <;> simp [h] at check ⊢
   exact check

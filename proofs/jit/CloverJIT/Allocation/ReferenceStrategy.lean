@@ -4,13 +4,6 @@ namespace CloverJIT.Allocation
 
 variable {T : Target} {ty : T.AllocationType} {bs : Array (Bundle T)}
 
-/-- Freshness depends only on assigned slot IDs, so skip coverage computation. -/
-def Assignment.usedSlots (s : Assignment bs) : List SpillSlotId :=
-  (List.finRange bs.size).flatMap fun i =>
-    (s.slices i).filterMap fun x => match x.location with
-      | some (.spill id) => some id
-      | _ => none
-
 namespace ReferenceStrategy
 
 /-- Scan in bundle order, then in current slice order. -/

@@ -108,6 +108,7 @@ theorem permits_fixed (laws : TargetLaws a scratch) (packed : PackingCorrect a s
     (scanned : (⟨_, o⟩ : Entry T) ∈ scan.liveRanges.flatMap LiveRange.entries)
     (req : o.requirement = .fixedLocation l) (w : Weight T) :
     s.permits a w ⟨_, .physical l, [o.minimumCoverage]⟩ ⟨3, 0⟩ := by
+  refine (Bool.and_eq_true _ _).mpr ⟨rfl, ?_⟩
   apply List.all_eq_true.mpr
   intro k _
   apply List.all_eq_true.mpr

@@ -58,7 +58,7 @@ def nextSlotIndex : List SpillSlotId → Nat
 
 def freshSlot (T : Target) (t : T.AllocationType)
     (used : List SpillSlotId) : SpillSlotId :=
-  ⟨T.width t, nextSlotIndex used⟩
+  ⟨T.width t, nextSlotIndex (used.filter fun id => id.size == T.width t)⟩
 
 structure BlockEdgeId where
   index : Nat

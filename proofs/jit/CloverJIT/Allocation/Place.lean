@@ -65,11 +65,25 @@ variable {bs : Array (Bundle T)}
 def entries (s : Assignment bs) (i : Fin bs.size) : List (SliceEntry T bs[i].allocationType) :=
   Slice.withOutgoing (s.slices i)
 
+/-- Freshness depends only on assigned slot IDs, so skip coverage computation. -/
+def usedSlots (s : Assignment bs) : List SpillSlotId :=
+  (List.finRange bs.size).flatMap fun i =>
+    (s.slices i).filterMap fun x => match x.location with
+      | some (.spill id) => some id
+      | _ => none
+
+/-- Reuse an existing slot or append the next slot of this width. -/
+def canonicalPlacement (s : Assignment bs) : Location T ty → Bool
+  | .physical _ => true
+  | .spill id =>
+    let used := s.usedSlots
+    decide (id ∈ used ∨ id = freshSlot T ty used)
+
 /-- Ordinary spill slots must be free. A fixed stack cell follows the
     same strict priority rule as a register. -/
 def permits (s : Assignment bs) (a : AllocationTarget T) (w : Weight T)
     (incoming : Occupant T) (p : Priority) : Bool :=
-  (List.finRange bs.size).all fun j =>
+  s.canonicalPlacement incoming.location && (List.finRange bs.size).all fun j =>
     (s.entries j).all fun e =>
       !e.victim a incoming bs[j].occurrences ||
         match incoming.location with

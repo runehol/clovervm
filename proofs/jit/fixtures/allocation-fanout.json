@@ -37,8 +37,8 @@
     {"split": {"bundle": ["result", 0], "slice": 0, "index": 1, "transfer": 3}},
     {"split": {"bundle": ["result", 0], "slice": 0, "index": 1, "transfer": 4}},
     {"split": {"bundle": ["result", 0], "slice": 1, "index": 2, "transfer": 4}},
-    {"place": {"bundle": ["result", 0], "slice": 0, "location": {"spill": 3, "size": 4}}},
-    {"place": {"bundle": ["result", 0], "slice": 0, "location": {"spill": 3, "size": 8}}},
+    {"place": {"bundle": ["result", 0], "slice": 0, "location": {"spill": 0, "size": 4}}},
+    {"place": {"bundle": ["result", 0], "slice": 0, "location": {"spill": 0, "size": 8}}},
     {"place": {"bundle": ["result", 0], "slice": 1, "location": "x0"}},
     {"place": {"bundle": ["result", 0], "slice": 2, "location": "x1"}}
   ]
