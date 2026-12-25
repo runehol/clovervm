@@ -115,13 +115,17 @@ namespace cl::jit
         RegisterClassDefinition(
             RegisterClass register_class,
             std::span<const PhysicalRegister> allocation_order,
-            ScratchPair scratch);
+            ScratchPair scratch, RegisterSet requires_preservation = {});
 
         RegisterClass register_class() const { return register_class_; }
         const RegisterSet &members() const { return members_; }
         const std::vector<PhysicalRegister> &allocation_order() const
         {
             return allocation_order_;
+        }
+        const RegisterSet &requires_preservation() const
+        {
+            return requires_preservation_;
         }
         ScratchPair scratch() const { return scratch_; }
 
@@ -130,6 +134,7 @@ namespace cl::jit
         RegisterSet members_;
         std::vector<PhysicalRegister> allocation_order_;
         ScratchPair scratch_;
+        RegisterSet requires_preservation_;
     };
 
 }  // namespace cl::jit

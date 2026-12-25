@@ -747,8 +747,14 @@ so the tests can populate occupancy through real placements and evictions.
   vector of location benefits from current assignments on each decision.
   [Test](../tests/test_jit_allocation_preferences.cpp) repeated receivers,
   empty slices, internal connections, eviction and reassignment.
-- [ ] **8i.3** Order probes by move benefit, rotate within preference groups
-  and select conflict-free placements, including spill-slot reuse.
+- [x] **8i.3a** [Order register probes](jit-register-allocation-strategies.md#register-probe-order).
+  Sort only positive preferences. Use the target preservation set and current
+  occupancy to group the rest. Rotate ties independently with one shared
+  `uint64_t` decision counter.
+- [ ] **8i.3b** Incorporate existing spill slots for deferred slices,
+  including register and slot tie-breaks and first-fit reuse.
+- [ ] **8i.3c** Probe in order, return the first free placement and retain
+  failed probes for eviction and pressure-driven splitting where needed.
 - [ ] **8i.4** Select eviction candidates by lowest maximum eviction priority,
   then fewest victims and probe order.
 - [ ] **8i.5** Decide whether to spill or split. Use unscaled benefit for
@@ -760,7 +766,8 @@ so the tests can populate occupancy through real placements and evictions.
 - [ ] **8i.8** Compare cuts at enclosing loop boundaries using transfer and
   crossing-connection costs. Check optimized searches against exhaustive
   legal cuts on small inputs.
-- [ ] **8i.9** Complete the allocation loop. Report a blocked state only
+- [ ] **8i.9** Complete the allocation loop. Start the rotation counter at
+  zero and advance it once per decision. Report a blocked state only
   after ruling out permitted steps for the selected pending slice.
 - [ ] **8i.10** Exercise the C++ strategy on shared fixtures and generated
   cases with fixed seeds. Check preconditions in Debug builds and require

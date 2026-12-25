@@ -2692,8 +2692,10 @@ For `BlockEdge` and `SameAsInput`,
 [look up the other occurrence](#looking-up-an-occurrence-during-assignment)
 in its bundle's slice vector.
 
-Probe eligible locations in descending order of benefit.
-Prefer a register over a spill slot on equal benefit. Break ties among
+Probe eligible locations with positive move benefit first, in descending
+benefit order. Among zero-benefit locations, try those with no new
+[preservation cost](#preserving-callee-saved-registers) first.
+Prefer a register over a spill slot when both benefit and cost tie. Break ties among
 registers using the [register probe order](#register-probe-order) and
 among [spill slots](#spill-slot-selection) by lowest slot ID.
 
@@ -2732,21 +2734,60 @@ its coverage overlaps `B`'s. The ordinary
 [interference check](#storage-interference-and-slice-conflicts) rules out
 keeping both in `x0`.
 
+### Preserving callee-saved registers
+
+**Preserve every callee-saved register with a nonempty occupancy vector
+in the final allocation.** This conservative policy includes temporaries,
+clobbers and fixed inputs, even when the function only reads an incoming
+value. The backend can determine the preservation set without inspecting
+individual instructions or transfers.
+
+The backend supplies a `RegisterSet` of allocatable registers requiring
+preservation in each [register class](../src/jit/physical_register.h).
+Charge the same one-time cost for each such register whose **entire**
+occupancy vector is empty. A register occupied elsewhere in the function
+already incurs that cost, even if it is free throughout the selected slice.
+Caller-saved registers and stack slots incur no register preservation cost.
+
+Once a register becomes occupied, it stays occupied. A successful `Place`
+installs the incoming slice even when it evicts every previous occupant.
+`Split` only replaces an unassigned slice. Thus the first placement pays
+the cost once per function. No separate record of previously used registers
+is needed.
+
+Every positive move benefit comes from an already assigned neighbor, so
+the corresponding register is already occupied. The cost can therefore
+only lower the score of a register with zero move benefit. It affects
+probe order alone. Eligibility and eviction priority stay unchanged.
+
 ### Register probe order
 
-For equal move-elimination benefits, follow the target's preference groups
-in order. **Rotate the allocation order within each group independently.**
-For each nonempty group, start at the following index and wrap around.
+For a flexible register choice, [build the probe order](../src/jit/allocation/probe_order.cpp)
+from the target's allocation order, the current occupancy and the collected
+preferences. Ignore preferences outside this register pool. A fixed
+requirement bypasses this ordering.
+
+1. Sort only registers with positive benefit, highest benefit first.
+   Each distinct benefit forms a tie group.
+2. Collect the remaining registers that incur no new preservation cost in
+   one group. This includes already occupied callee-saved registers.
+3. Collect the remaining unused registers requiring preservation in the
+   last group.
+
+Within each group, start with the backend's allocation order. The strategy
+uses a single `uint64_t` counter starting at zero per allocation run. Rotate
+each nonempty group independently using the same counter, then advance it
+once per allocation decision regardless of the outcome.
 
 ```text
-offset = (bundleId + firstCoveragePosition) % groupSize
+offset = rotation_counter % group_size
 ```
 
-When all benefits are zero, probe the entire preferred group before
-trying the next group. Rotation spreads the first probes across registers
-without changing the target's group order. The bundle ID and the start of
-the slice's first physical interval determine the offset, so requeuing a
-slice requires no additional state.
+For groups of three and two registers, the starting offsets over six
+decisions are `0 1 2 0 1 2` and `0 1 0 1 0 1`. Rotating the entire pool
+before skipping lower-priority registers would favor the first register in
+the preferred group. The counter belongs to the strategy and plays no role
+in eviction priority or termination.
 
 ### Spill-slot selection
 

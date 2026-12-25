@@ -127,6 +127,10 @@ namespace cl::jit
         ASSERT_EQ(24u, gprs.allocation_order().size());
         EXPECT_EQ(x(0), gprs.allocation_order().front());
         EXPECT_EQ(x(28), gprs.allocation_order().back());
+        EXPECT_EQ(8u, gprs.requires_preservation().size());
+        for(PhysicalRegister reg: gprs.allocation_order())
+            EXPECT_EQ(reg.number() >= 19,
+                      gprs.requires_preservation().contains(reg));
         auto scratch = constraints.materialization_scratch();
         EXPECT_EQ(x(16), scratch.gpr.saved);
         EXPECT_EQ(x(17), scratch.gpr.temporary);
@@ -144,6 +148,7 @@ namespace cl::jit
         ASSERT_EQ(22u, simd.allocation_order().size());
         EXPECT_EQ(v(0), simd.allocation_order().front());
         EXPECT_EQ(v(29), simd.allocation_order().back());
+        EXPECT_EQ(0u, simd.requires_preservation().size());
         EXPECT_EQ(v(30), scratch.simd.saved);
         EXPECT_EQ(v(31), scratch.simd.temporary);
 

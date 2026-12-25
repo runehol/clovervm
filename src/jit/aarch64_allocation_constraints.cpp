@@ -435,9 +435,14 @@ namespace cl::jit
             }
         }
 
+        RegisterSet preserved_gprs;
+        for(PhysicalRegister reg: GPRAllocationOrder)
+            if(reg.number() >= 19 && reg.number() <= 28)
+                preserved_gprs.insert(reg);
+
         std::vector<RegisterClassDefinition> register_classes;
         register_classes.emplace_back(RegisterClass::GPR, GPRAllocationOrder,
-                                      GPRScratchRegisters);
+                                      GPRScratchRegisters, preserved_gprs);
         register_classes.emplace_back(RegisterClass::SIMD, SIMDAllocationOrder,
                                       SIMDScratchRegisters);
         return AllocationConstraints(std::move(register_classes),
