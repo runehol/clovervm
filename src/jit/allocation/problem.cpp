@@ -72,8 +72,10 @@ namespace cl::jit::allocation
             absl::flat_hash_set<std::pair<BlockEdgeId, InstructionId>>
                 parameters;
             absl::flat_hash_set<InstructionId> reused;
-            for(const auto &[source, destination]: scan.connections)
+            for(const Connection &connection: scan.connections)
             {
+                const auto &source = connection.source;
+                const auto &destination = connection.destination;
                 if(!scan.contains(source) || !scan.contains(destination) ||
                    scan.range(source.range).type !=
                        scan.range(destination.range).type)

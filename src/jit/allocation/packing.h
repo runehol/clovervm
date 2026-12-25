@@ -58,6 +58,10 @@ namespace cl::jit::allocation
                                         const PackingBundle &source,
                                         PackingBundle &scratch);
 
+    // Strategy step before pack(). Differential fixtures supply their own
+    // order.
+    void order_connections_for_packing(LiveRangeScan &scan);
+
     // Process a well-formed scan in supplied connection order. Retired
     // bundles keep their slots so surviving bundle IDs remain stable.
     PackingState pack(const LiveRangeScan &scan);
@@ -98,6 +102,7 @@ namespace cl::jit::allocation
     {
         BundleOccurrence source;
         BundleOccurrence destination;
+        uint64_t frequency;
     };
 
     // Assignment and publication share this immutable, owning representation.

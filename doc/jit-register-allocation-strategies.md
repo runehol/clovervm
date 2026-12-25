@@ -294,6 +294,9 @@ endpoint as a live range ID and an index within that range. The index
 matters because the reused operand can precede later uses of the same
 value. The source anchor determines the connection kind. The fixture
 decoder checks the supplied kind and resolves the anchors once.
+The replacement C++ live-range scanner also records an estimated execution
+frequency on each connection when it constructs it. This guides the
+[strategy](#merge-order) and has no effect on connection validity.
 
 - **`BlockEdge`** pairs an argument use at block exit with its successor
   parameter definition. The scanner supplies one pair per parameter index on
@@ -2521,9 +2524,16 @@ During numbering, record each block's starting position and estimated
 frequency in a sorted vector. Coalesce adjacent blocks with equal
 frequency. A binary search for the last start at or before a position
 gives its frequency, including at split points with no occurrence.
-Look up an edge's two endpoints at the argument and parameter positions.
-The vector belongs to the strategy and stays separate from `LiveRangeScan`.
-Connection order already determines packing when comparing fixtures.
+The vector stays separate from `LiveRangeScan`. It supplies occurrence
+benefits and split-point costs. The live-range scanner already knows the
+blocks when it constructs each connection. For a `BlockEdge` it records
+the lower of the argument and parameter block frequencies. For
+`SameAsInput` it records the instruction's block frequency.
+
+The [differential decoder](../tests/allocation_differential/format.cpp)
+reconstructs these estimates from the fixture's frequency intervals.
+Taking the minimum at both endpoint positions works for both kinds of
+connection because a reused input and its result occupy the same instruction.
 
 The [Lean reference calculation](../proofs/jit/CloverJIT/Allocation/Frequency.lean)
 sums the marked occurrences directly. C++ passes the frequency table to
@@ -2539,11 +2549,17 @@ the estimate uses only the depths of its endpoints.
 
 ### Merge order
 
-Sort all individual `BlockEdge` and `SameAsInput` connections together
-once by decreasing estimated execution frequency. Use the edge frequency
-for `BlockEdge` and the instruction frequency for `SameAsInput`. Visit each
-connection in that order and [attempt to merge](#merging-bundles) the
+Before [packing](../src/jit/allocation/packing.cpp), the production strategy
+stable-sorts the scan's connection vector in place by decreasing frequency.
+Both connection kinds compete in one order. Ties retain scanner order.
+The differential runner skips this sort because fixtures specify the merge
+order for both implementations.
+
+Visit each connection once and [attempt to merge](#merging-bundles) the
 current bundles of its endpoints. Keep the order fixed as bundles merge.
+Finalization translates both endpoints and retains the frequency on every
+packed connection, including successful merges. Assignment reuses it for
+[placement preferences](#placement-preferences) and cut costs.
 
 ### Eviction weight and transfer cost
 

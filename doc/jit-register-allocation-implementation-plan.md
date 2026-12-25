@@ -734,9 +734,14 @@ so the tests can populate occupancy through real placements and evictions.
 
 ### 8i.2–8i.10. Allocation strategy
 
-- [ ] **8i.2** Use execution frequency estimates for [merge order](jit-register-allocation-strategies.md#merge-order)
-  and accumulate register and spill-slot preferences from split points,
-  block edges and reused operands.
+- [x] **8i.2a** Attach execution frequencies to connections. Stable-sort
+  the scan's connections in place for production [merge order](jit-register-allocation-strategies.md#merge-order).
+  Derive frequencies from position intervals in the differential decoder
+  and preserve fixture order. Carry frequencies through finalization.
+- [ ] **8i.2b** Index packed connections by occurrence at both endpoints
+  for placement preferences and cut costs.
+- [ ] **8i.2c** Accumulate register and spill-slot preferences from split
+  points, block edges and reused operands using current slice assignments.
 - [ ] **8i.3** Order probes by move benefit, rotate within preference groups
   and select conflict-free placements, including spill-slot reuse.
 - [ ] **8i.4** Select eviction candidates by lowest maximum eviction priority,
@@ -771,6 +776,11 @@ so the tests can populate occupancy through real placements and evictions.
   and occurrence indices directly for both kinds of connection. Remove
   the separate occurrence and constraint tables and the second pass for
   edge affinities.
+- [ ] Populate each connection's frequency directly in the replacement
+  live-range scanner. Use the lower of the source and destination block
+  frequencies for a block edge and the instruction's block frequency for a
+  reused operand. Run `order_connections_for_packing` before `pack` in the
+  production pipeline.
 - [ ] Derive the allocation type from the value representation in the
   replacement scanner. Carry `TaggedGPR64` through C++ packing, slicing and
   transfers. Publication can identify live roots from the bundle type

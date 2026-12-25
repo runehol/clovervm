@@ -3,6 +3,7 @@
 #include <absl/container/flat_hash_map.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <charconv>
 #include <initializer_list>
 #include <limits>
@@ -133,8 +134,9 @@ namespace cl::jit::allocation::differential
             throw FormatError("invalid occurrence anchor");
         }
 
-        void decode_connections(const Json &j, LiveRangeScan &scan)
+        void decode_connections(const Json &j, Problem &problem)
         {
+            LiveRangeScan &scan = problem.scan;
             const Json &connections = array(j);
             if(connections.empty())
                 return;
@@ -166,7 +168,15 @@ namespace cl::jit::allocation::differential
                 const auto to = refs.find(dst);
                 if(from == refs.end() || to == refs.end())
                     throw FormatError("unknown connection endpoint");
-                scan.connections.push_back({from->second, to->second});
+                // SameAsInput endpoints are in the same instruction, so the
+                // edge frequency formula also gives the instruction frequency.
+                const auto frequency = [&](LiveRangeOccurrence ref) {
+                    return frequency_at(problem.frequencies,
+                                        scan.occurrence(ref).position);
+                };
+                scan.connections.push_back(
+                    {from->second, to->second,
+                     std::min(frequency(from->second), frequency(to->second))});
             }
         }
 
@@ -345,7 +355,7 @@ namespace cl::jit::allocation::differential
             for(const Json &range: array(input.at("live_ranges")))
                 problem.scan.live_ranges.push_back(
                     live_range(range, problem.fixed_cells));
-            decode_connections(input.at("connections"), problem.scan);
+            decode_connections(input.at("connections"), problem);
             if(!well_formed(problem.target, problem.scan))
                 throw FormatError("ill-formed allocation problem");
             problem.packed = finalize(problem.target, problem.scan,

@@ -55,7 +55,8 @@ namespace
         {
             const auto &before = scan.connections[i];
             const auto &after = packed.connections[i];
-            if(scan.occurrence(before.source).anchor !=
+            if(before.frequency != after.frequency ||
+               scan.occurrence(before.source).anchor !=
                    resolved(after.source) ||
                scan.occurrence(before.destination).anchor !=
                    resolved(after.destination))

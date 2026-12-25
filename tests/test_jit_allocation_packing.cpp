@@ -194,6 +194,7 @@ namespace cl::jit::allocation
             {
                 const Connection &before = scan.connections[i];
                 const BundleConnection &after = packed.connections[i];
+                EXPECT_EQ(before.frequency, after.frequency);
                 EXPECT_EQ(scan.occurrence(before.source).anchor,
                           packed.occurrence(after.source).anchor);
                 EXPECT_EQ(scan.occurrence(before.destination).anchor,
@@ -252,6 +253,25 @@ namespace cl::jit::allocation
         for(LiveRangeId id: {a, c, b, d})
             for(const Occurrence &o: scan.range(id).occurrences)
                 EXPECT_EQ(o.anchor, os[index++].anchor);
+    }
+
+    TEST(JitAllocationPacking, HotterConnectionWinsAndTiesKeepScanOrder)
+    {
+        // A and B overlap, so only one can join C. D can join either way.
+        LiveRangeScan scan{{edge_range(a, 1, 4), edge_range(b, 3, 6),
+                            edge_range(c, 9, 10), edge_range(d, 13, 14)},
+                           {edge(a, c), edge(b, c), edge(c, d)}};
+        scan.connections[1].frequency = 100;
+        scan.connections[2].frequency = 100;
+        order_connections_for_packing(scan);
+        EXPECT_EQ(b, scan.connections[0].source.range);
+        EXPECT_EQ(c, scan.connections[1].source.range);
+        EXPECT_EQ(a, scan.connections[2].source.range);
+        const PackingState state = pack(scan);
+        EXPECT_NE(state.range(a).owner, state.range(c).owner);
+        EXPECT_EQ(state.range(b).owner, state.range(c).owner);
+        EXPECT_EQ(state.range(c).owner, state.range(d).owner);
+        check_connections(scan, finalize(test::target, scan, state, uniform));
     }
 
     TEST(JitAllocationPacking, FirstCompatibleRequestWins)

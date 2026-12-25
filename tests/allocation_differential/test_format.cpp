@@ -57,6 +57,24 @@ namespace cl::jit::allocation::differential
             FormatError);
     }
 
+    TEST(JitAllocatorFormat, EstimatesConnectionsWithoutReorderingFixture)
+    {
+        Json input = fixture();
+        // Both edges leave at 4 and enter at 7. The reused input is at 8.
+        input["frequencies"] = {{0, 1}, {4, 100}, {6, 10}, {8, 1000}};
+        const Problem p = parse_problem(input.dump());
+        ASSERT_EQ(3u, p.scan.connections.size());
+        EXPECT_EQ(10u, p.scan.connections[0].frequency);
+        EXPECT_EQ(10u, p.scan.connections[1].frequency);
+        EXPECT_EQ(1000u, p.scan.connections[2].frequency);
+        ASSERT_EQ(3u, p.packed.connections.size());
+        for(size_t i = 0; i < p.scan.connections.size(); ++i)
+            EXPECT_EQ(p.scan.connections[i].frequency,
+                      p.packed.connections[i].frequency);
+        const Problem original = parse_problem(fixture().dump());
+        EXPECT_EQ(1u, original.scan.connections.front().frequency);
+    }
+
     TEST(JitAllocatorFormat, GeneratedHistoriesOnSharedProblems)
     {
         for(const char *name: {"allocation", "allocation-reversed",

@@ -165,6 +165,9 @@ namespace cl::jit::allocation
     {
         LiveRangeOccurrence source;
         LiveRangeOccurrence destination;
+        // Estimated executions per invocation. Straight-line code defaults to
+        // one.
+        uint64_t frequency = 1;
     };
 
     struct LiveRangeScan

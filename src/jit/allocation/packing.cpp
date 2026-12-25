@@ -78,12 +78,20 @@ namespace cl::jit::allocation
         return true;
     }
 
+    void order_connections_for_packing(LiveRangeScan &scan)
+    {
+        std::ranges::stable_sort(scan.connections, std::ranges::greater{},
+                                 &Connection::frequency);
+    }
+
     PackingState pack(const LiveRangeScan &scan)
     {
         PackingState state = promote(scan);
         PackingBundle scratch;
-        for(const auto &[source, destination]: scan.connections)
+        for(const Connection &connection: scan.connections)
         {
+            const auto &source = connection.source;
+            const auto &destination = connection.destination;
             PackingBundleId keep = state.range(source.range).owner;
             PackingBundleId retire = state.range(destination.range).owner;
             if(keep == retire)
@@ -189,9 +197,9 @@ namespace cl::jit::allocation
             return BundleOccurrence{start.bundle, start.index + ref.index};
         };
         result.connections.reserve(scan.connections.size());
-        for(const auto &[source, destination]: scan.connections)
+        for(const auto &[source, destination, frequency]: scan.connections)
             result.connections.push_back(
-                {translate(source), translate(destination)});
+                {translate(source), translate(destination), frequency});
         return result;
     }
 }  // namespace cl::jit::allocation
