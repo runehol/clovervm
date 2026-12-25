@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <vector>
 
@@ -31,7 +32,39 @@ namespace cl::jit
         {
             translate_block(bytecode_block);
         }
+        annotate_loop_depths();
         return builder_.finalize();
+    }
+
+    void CoreBytecodeTranslator::annotate_loop_depths()
+    {
+        if(loop_jump_sources_.empty())
+            return;
+
+        // In reverse bytecode order the first jump to a header is its
+        // last backedge. Short-circuit conditions can have several.
+        std::vector<bool> headers(decoder_.blocks().size());
+        uint32_t depth = 0;
+        for(const BytecodeBlock &block: std::views::reverse(decoder_.blocks()))
+        {
+            if(!loop_jump_sources_.empty() &&
+               loop_jump_sources_.back() == block.id())
+            {
+                loop_jump_sources_.pop_back();
+                // The decoder puts the jump target after any fallthrough.
+                const BytecodeBlockId header = block.successors().back();
+                if(header <= block.id() && !headers[header])
+                {
+                    headers[header] = true;
+                    ++depth;
+                }
+            }
+            // Include both endpoints, even for a single-block loop.
+            builder_.set_loop_depth(builder_.block_at(block.id()), depth);
+            if(headers[block.id()])
+                --depth;
+        }
+        assert(depth == 0);
     }
 
     CoreBytecodeTranslator::State
@@ -777,8 +810,10 @@ namespace cl::jit
                                    FrameHeaderReturnPcOffset))));
                 return;
 
-            case Bytecode::Jump:
             case Bytecode::LoopJump:
+                loop_jump_sources_.push_back(bytecode_block.id());
+                [[fallthrough]];
+            case Bytecode::Jump:
                 {
                     assert(bytecode_block.successors().size() == 1);
                     BlockEdge *edge = make_state_edge(
@@ -789,10 +824,12 @@ namespace cl::jit
                     return;
                 }
 
-            case Bytecode::JumpIfTrue:
             case Bytecode::LoopJumpIfTrue:
-            case Bytecode::JumpIfFalse:
             case Bytecode::LoopJumpIfFalse:
+                loop_jump_sources_.push_back(bytecode_block.id());
+                [[fallthrough]];
+            case Bytecode::JumpIfTrue:
+            case Bytecode::JumpIfFalse:
                 {
                     assert(inputs.size() == 1);
                     assert(bytecode_block.successors().size() == 2);

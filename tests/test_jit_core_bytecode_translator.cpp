@@ -1637,6 +1637,54 @@ namespace cl::jit
         EXPECT_EQ(graph->blocks()[1], branch.false_edge()->target());
     }
 
+    TEST(JitCoreBytecodeTranslator, CountsEachShortCircuitLoopHeaderOnce)
+    {
+        TranslatorFixture fixture;
+        CodeObject *module =
+            fixture.context.compile_file(L"def f(a, b, c, d):\n"
+                                         L"    while a or b:\n"
+                                         L"        if c:\n"
+                                         L"            a += 1\n"
+                                         L"        else:\n"
+                                         L"            while c or d:\n"
+                                         L"                d -= 1\n"
+                                         L"        b -= 1\n"
+                                         L"    return a\n");
+        CodeObject *code =
+            module->constant_table[0].value().get_ptr<CodeObject>();
+        CoreBytecodeTranslator translator(fixture.context.vm(), *code,
+                                          fixture.graph_builder);
+        const ControlFlowGraph *graph = translator.translate();
+        std::vector<uint32_t> depths;
+        for(const Block *block: graph->blocks())
+            depths.push_back(block->loop_depth());
+        // Both bottom tests jump back to the same header in each loop.
+        EXPECT_EQ((std::vector<uint32_t>{0, 0, 1, 1, 1, 1, 2, 2, 1, 1, 0}),
+                  depths);
+    }
+
+    TEST(JitCoreBytecodeTranslator, UnconditionalAndFalseBackedges)
+    {
+        TranslatorFixture fixture;
+        auto &code = fixture.code_builder;
+        code.emit_lda_smi(0, 0).value();
+        JumpTarget outer(&code);
+        outer.resolve().value();
+        code.emit_lda_true(0).value();
+        JumpTarget inner(&code);
+        inner.resolve().value();
+        code.emit_lda_false(0).value();
+        code.emit_loop_jump_if_false(0, inner).value();
+        code.emit_loop_jump(0, outer).value();
+
+        const ControlFlowGraph *graph = fixture.translate();
+        ASSERT_EQ(4u, graph->blocks().size());
+        EXPECT_EQ(0u, graph->blocks()[0]->loop_depth());
+        EXPECT_EQ(1u, graph->blocks()[1]->loop_depth());
+        EXPECT_EQ(2u, graph->blocks()[2]->loop_depth());
+        EXPECT_EQ(1u, graph->blocks()[3]->loop_depth());
+    }
+
     TEST(JitCoreBytecodeTranslator,
          SequentialBoundaryAndLoopBackedgeCarryCompleteState)
     {
@@ -1653,6 +1701,9 @@ namespace cl::jit
         ASSERT_EQ(3u, graph->blocks().size());
         Block *entry = graph->blocks()[0];
         Block *loop_block = graph->blocks()[1];
+        EXPECT_EQ(0u, entry->loop_depth());
+        EXPECT_EQ(1u, loop_block->loop_depth());
+        EXPECT_EQ(0u, graph->blocks()[2]->loop_depth());
 
         UnconditionalBranchInstruction entry_branch =
             entry->instruction_at(entry->instructions().size() - 1)

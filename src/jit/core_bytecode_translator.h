@@ -45,6 +45,7 @@ namespace cl::jit
                                                 size_t state_position);
 
         void translate_block(const BytecodeBlock &bytecode_block);
+        void annotate_loop_depths();
         void translate_sequential_instruction(
             Block *block, const BytecodeInstruction &instruction, State &state);
         void translate_control_instruction(
@@ -115,6 +116,7 @@ namespace cl::jit
         const CodeObject &code_object_;
         GraphBuilder &builder_;
         BytecodeDecoder decoder_;
+        std::vector<BytecodeBlockId> loop_jump_sources_;
         BytecodeStateTracker<ProgramValueRef> state_tracker_;
     };
 

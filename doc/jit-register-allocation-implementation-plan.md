@@ -809,6 +809,9 @@ with a compatible header and only spills below FP.
   and edge arguments, including a block containing only a terminator.
 - [x] **9a.2** Build [coalesced frequency intervals](../src/jit/allocation/frequency.h)
   from block loop depths.
+- [x] **9a.2b** Annotate [Core blocks](../src/jit/core_bytecode_translator.cpp)
+  in reverse bytecode order, counting each loop header once even when
+  short-circuit conditions produce multiple backedges.
 - [ ] **9a.3** Derive the allocation target, register order and scratch
   exclusions from backend constraints.
 - [ ] **9a.4** Map value representations to allocation types. Distinguish
