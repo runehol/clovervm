@@ -576,8 +576,9 @@ Hold packing and the eviction weight function fixed throughout the search.
   [Lean's fallback cut](../proofs/jit/CloverJIT/Allocation/Splittability.lean).
   [Test](../tests/test_jit_allocation_split.cpp) interior cuts, empty slices,
   singleton definitions and singleton uses.
-- [ ] **8d.2** Calculate eviction rank and weight from the bounds, splittability
-  and immutable bundle tables.
+- [x] **8d.2** Calculate [eviction priority](../src/jit/allocation/priority.cpp)
+  from the bounds, splittability and immutable bundle tables. [Test](../tests/test_jit_allocation_priority.cpp)
+  all four ranks, ordering, gap exclusion, rounding and saturation.
 - [ ] **8d.3** Define `Slice` with `SliceBounds` and cached properties. Create
   one unassigned slice per bundle and calculate its priority at creation.
 - [ ] **8d.4** Compare complete initial assignments with Lean.
