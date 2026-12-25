@@ -474,6 +474,7 @@ template <> struct fmt::formatter<cl::CodeObject>
                 disassemble_operator_cache(code_obj, out, pc++);
                 break;
 
+            case cl::Bytecode::GetItemFrom:
             case cl::Bytecode::SetItem:
                 fmt::format_to(out, " ");
                 disassemble_reg(code_obj, out, pc++);

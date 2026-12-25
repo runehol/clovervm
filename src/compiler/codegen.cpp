@@ -2076,8 +2076,8 @@ namespace cl
             std::optional<int8_t> immediate = check_binary_acc_smi_immediate(
                 kind.operator_kind, entry, children[1]);
 
-            CL_TRY(code_obj->emit_ldar(source_offset, key_reg.reg));
-            CL_TRY(code_obj->emit_get_item(source_offset, receiver_reg.reg));
+            CL_TRY(code_obj->emit_get_item_from(source_offset, receiver_reg.reg,
+                                                key_reg.reg));
 
             if(immediate.has_value())
             {
@@ -3457,9 +3457,19 @@ namespace cl
                     {
                         ScopedRegister receiver_reg =
                             CL_TRY(codegen_node_into_a_register(children[0]));
-                        CL_TRY(codegen_node(children[1]));
-                        CL_TRY(code_obj->emit_get_item(source_offset,
-                                                       receiver_reg.reg));
+                        ValueLocation key = CL_TRY(
+                            codegen_node_into_value_location(children[1]));
+                        if(key.is_register())
+                        {
+                            CL_TRY(code_obj->emit_get_item_from(
+                                source_offset, receiver_reg.reg,
+                                key.register_index));
+                        }
+                        else
+                        {
+                            CL_TRY(code_obj->emit_get_item(source_offset,
+                                                           receiver_reg.reg));
+                        }
                         break;
                     }
                     CL_TRY(codegen_binary_expression(node_idx));

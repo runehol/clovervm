@@ -3939,6 +3939,19 @@ namespace cl
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
+    static INTERP_CC Value op_get_item_from(PARAMS)
+    {
+        Value receiver = fp[int8_t(pc[1])];
+        Value key = fp[int8_t(pc[2])];
+        uint8_t cache_idx = pc[3];
+        DispatchTableEntry next_dispatch_fun =
+            dispatch_cached_direct_binary_operator(
+                thread, fp, pc, dispatch, code_object, accumulator,
+                OperatorDispatchTableId::GetItem, cache_idx, receiver, key,
+                pc + bytecode_length(Bytecode::GetItemFrom));
+        MUSTTAIL return next_dispatch_fun(ARGS);
+    }
+
     static INTERP_CC Value op_set_item(PARAMS)
     {
         int8_t receiver_reg = pc[1];
@@ -7576,6 +7589,7 @@ namespace cl
         SET_TABLE_ENTRY(Bytecode::StoreAttr, op_store_attr);
         SET_TABLE_ENTRY(Bytecode::DelAttr, op_del_attr);
         SET_TABLE_ENTRY(Bytecode::GetItem, op_get_item);
+        SET_TABLE_ENTRY(Bytecode::GetItemFrom, op_get_item_from);
         SET_TABLE_ENTRY(Bytecode::SetItem, op_set_item);
         SET_TABLE_ENTRY(Bytecode::DelItem, op_del_item);
         SET_TABLE_ENTRY(Bytecode::CallSpecialMethod0, op_call_special_method0);

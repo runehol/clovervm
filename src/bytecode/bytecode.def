@@ -316,5 +316,6 @@ CL_BYTECODE(CreateFunctionWithDefaultsAndClosure, ConstantRegisterRegister,
 CL_BYTECODE(MovSmi, RegisterSmi8, Sequential, None)
 CL_BYTECODE(LdaGlobalTo, ConstantModuleGlobalReadCacheRegister, Sequential,
             None)
+CL_BYTECODE(GetItemFrom, RegisterRegisterOperatorCache, Sequential, None)
 
 CL_BYTECODE(Invalid, Invalid, Invalid, None)

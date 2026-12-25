@@ -366,6 +366,12 @@ namespace cl
                 effects.destination_accumulator();
                 break;
 
+            case Bytecode::GetItemFrom:
+                effects.source_register(0);
+                effects.source_register(1);
+                effects.destination_accumulator();
+                break;
+
             case Bytecode::SetItem:
                 effects.source_register(0);
                 effects.source_register(1);
