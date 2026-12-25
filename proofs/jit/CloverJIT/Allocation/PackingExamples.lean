@@ -23,8 +23,8 @@ example : WellFormed machine touching := by decide
 
 -- The outer intervals touch neither end of the middle group. The second
 -- request names an occurrence whose original owner has already merged.
-private def middle : Occ := ⟨5, .defn, .result ⟨2⟩, .anyRegister, true⟩
-private def lastDef : Occ := ⟨9, .defn, .result ⟨3⟩, .anyRegister, true⟩
+private def middle : Occ := ⟨5, .defn, .result ⟨2⟩, .anyRegister⟩
+private def lastDef : Occ := ⟨9, .defn, .result ⟨3⟩, .anyRegister⟩
 private def gap : LiveRangeScan target :=
   ⟨[range [param, input, repeated], range [middle], range [lastDef]], []⟩
 private def outer : MergeRequest := ⟨lastDef.anchor, param.anchor⟩
@@ -72,7 +72,7 @@ example : WellFormed machine fixedPair := by decide
 
 -- The same register class does not suffice for different allocation widths.
 private def widths : LiveRangeScan target :=
-  ⟨[range [param], ⟨.gpr32Raw, [⟨9, .defn, lastDef.anchor, .anyRegister, true⟩]⟩], []⟩
+  ⟨[range [param], ⟨.gpr32Raw, [⟨9, .defn, lastDef.anchor, .anyRegister⟩]⟩], []⟩
 example : WellFormed machine widths := by decide
 #guard packedAnchors widths [outer] == packedAnchors widths []
 #guard packedAnchors gap [⟨.result ⟨99⟩, param.anchor⟩] == packedAnchors gap []
@@ -83,7 +83,7 @@ example : WellFormed machine widths := by decide
 -- Only the difference in taggedness prevents this merge and edge binding.
 private def mixedTags : LiveRangeScan target :=
   ⟨[range [param, argument 0],
-    ⟨.gpr64Tagged, [⟨9, .defn, lastDef.anchor, .anyLocation, false⟩]⟩], []⟩
+    ⟨.gpr64Tagged, [⟨9, .defn, lastDef.anchor, .anyLocation .none⟩]⟩], []⟩
 example : WellFormed machine mixedTags := by decide
 #guard packedAnchors mixedTags [outer] == packedAnchors mixedTags []
 example : ¬ WellFormed machine { mixedTags with

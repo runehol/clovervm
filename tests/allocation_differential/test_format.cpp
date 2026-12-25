@@ -41,8 +41,9 @@ namespace cl::jit::allocation::differential
         EXPECT_EQ(
             p.scan.occurrence(p.scan.connections.back().destination).anchor,
             OccurrenceAnchor::result(InstructionId(13)));
-        EXPECT_TRUE(
-            p.scan.live_ranges[1].occurrences.front().benefits_from_register);
+        EXPECT_TRUE(p.scan.live_ranges[1]
+                        .occurrences.front()
+                        .requirement.benefits_from_register());
         const auto &req =
             p.scan.live_ranges.front().occurrences.front().requirement;
         EXPECT_EQ(-8, req.fixed_location().stack().byte_offset());

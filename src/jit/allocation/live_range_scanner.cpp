@@ -145,7 +145,7 @@ namespace cl::jit::allocation
         const LiveRangeId id(static_cast<uint32_t>(ranges.size()));
         ranges.push_back({type, {}});
         ranges.back().occurrences.push_back(
-            {position, OccurrenceKind::Def, anchor, requirement, false});
+            {position, OccurrenceKind::Def, anchor, requirement});
         return {id, 0};
     }
 
@@ -175,7 +175,7 @@ namespace cl::jit::allocation
             fatal("too many JIT live range occurrences");
         const auto index = static_cast<OccurrenceIndex>(occurrences.size());
         occurrences.push_back(
-            {position, OccurrenceKind::Use, anchor, requirement, false});
+            {position, OccurrenceKind::Use, anchor, requirement});
         return {id, index};
     }
 

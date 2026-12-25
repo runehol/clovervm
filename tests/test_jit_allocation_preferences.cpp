@@ -37,11 +37,11 @@ namespace cl::jit::allocation
             const LiveRangeScan scan{
                 {{GPR64Raw,
                   {{1, Def, A::result(InstructionId(0)),
-                    LocationRequirement::any_location(), false},
+                    LocationRequirement::any_location()},
                    {6, Use, A::operand(InstructionId(1), 0),
-                    LocationRequirement::any_location(), false},
+                    LocationRequirement::any_location()},
                    {6, Use, A::operand(InstructionId(1), 1),
-                    LocationRequirement::any_location(), false}}}},
+                    LocationRequirement::any_location()}}}},
                 {}};
             return finalize(test::target, scan, pack(scan), frequencies);
         }
@@ -108,12 +108,12 @@ namespace cl::jit::allocation
         const LiveRangeScan scan{
             {{GPR64Raw,
               {{1, Def, A::result(InstructionId(0)),
-                LocationRequirement::any_location(), false},
+                LocationRequirement::any_location()},
                {6, Use, A::operand(reuse, 0),
-                LocationRequirement::any_register(), true}}},
+                LocationRequirement::any_register()}}},
              {GPR64Raw,
-              {{7, Def, A::result(reuse), LocationRequirement::any_register(),
-                true}}}},
+              {{7, Def, A::result(reuse),
+                LocationRequirement::any_register()}}}},
             {{{LiveRangeId(0), 1}, {LiveRangeId(1), 0}, 100}}};
         const auto problem =
             finalize(test::target, scan, pack(scan), frequencies);
@@ -144,19 +144,18 @@ namespace cl::jit::allocation
             scan.live_ranges.push_back(
                 {GPR64Raw,
                  {{1, Def, A::result(InstructionId(i)),
-                   LocationRequirement::any_location(), false},
+                   LocationRequirement::any_location()},
                   {4, Use, A::edge_argument(BlockEdgeId(i), 0),
-                   LocationRequirement::any_location(), false}}});
+                   LocationRequirement::any_location()}}});
             scan.connections.push_back(
                 {{LiveRangeId(i), 1}, {LiveRangeId(6), 0}, i + 1});
         }
-        scan.live_ranges.push_back(
-            {GPR64Raw,
-             {{7, Def, A::result(InstructionId(6)),
-               LocationRequirement::any_location(), false}}});
+        scan.live_ranges.push_back({GPR64Raw,
+                                    {{7, Def, A::result(InstructionId(6)),
+                                      LocationRequirement::any_location()}}});
         scan.live_ranges.push_back({GPR64Raw,
                                     {{3, Def, A::result(InstructionId(7)),
-                                      LocationRequirement::fixed(x0), false}}});
+                                      LocationRequirement::fixed(x0)}}});
         ASSERT_TRUE(well_formed(test::target, scan));
         const auto problem =
             finalize(test::target, scan, promote(scan), frequencies);

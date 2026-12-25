@@ -21,7 +21,7 @@ def Occurrence.rank (o : Occurrence T ty) : Nat :=
   match o.requirement with
   | .fixedLocation _ => 3
   | .anyRegister => if o.minimumCoverage.length = 2 then 2 else 1
-  | .anyLocation => 0
+  | .anyLocation _ => 0
 
 /-- Only a nonempty unsplittable slice has a mandatory occurrence.
     Its sole occurrence determines its entire minimum coverage. -/

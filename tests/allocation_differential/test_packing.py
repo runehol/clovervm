@@ -11,7 +11,7 @@ import compare
 
 def occurrence(position, kind, anchor, requirement="any_location"):
     return {"position": position, "kind": kind, "anchor": anchor,
-            "requirement": requirement, "benefits_from_register": False}
+            "requirement": requirement}
 
 
 def problem(ranges, edges):
@@ -40,7 +40,6 @@ class PackingTests(unittest.TestCase):
                 ("gpr64_tagged", 9, "tstack1"), ("gpr32_raw", 11, "w0"),
                 ("simd128", 13, "q0"), ("simd64", 15, "d0")]):
             definition = occurrence(pos, "def", ["result", i], req)
-            definition["benefits_from_register"] = True
             data["live_ranges"].append({"type": ty, "occurrences": [definition]})
         self.assertEqual(compare.compare(data), "feasible")
 
@@ -48,7 +47,7 @@ class PackingTests(unittest.TestCase):
         data = problem([(1, 2), (9, 12), (19, 22)], [(0, 1), (1, 2)])
         data["frequencies"] = [[0, 1], [8, 10], [18, 1000000000]]
         for live_range in data["live_ranges"]:
-            live_range["occurrences"][0]["benefits_from_register"] = True
+            live_range["occurrences"][0]["requirement"] = "any_location_prefer_register"
         data["live_ranges"][0]["occurrences"][1]["requirement"] = "x0"
         data["live_ranges"][2]["occurrences"][0]["requirement"] = "x1"
         self.assertEqual(compare.compare(data), "feasible")

@@ -14,15 +14,13 @@
           "position": 1,
           "kind": "def",
           "anchor": ["result", 0],
-          "requirement": "any_location",
-          "benefits_from_register": false
+          "requirement": "any_location"
         },
         {
           "position": 2,
           "kind": "use",
           "anchor": ["operand", 1, 0],
-          "requirement": "any_register",
-          "benefits_from_register": true
+          "requirement": "any_register"
         }
       ]
     },
@@ -32,8 +30,7 @@
         "position": 3,
         "kind": "def",
         "anchor": ["result", 1],
-        "requirement": "any_register",
-        "benefits_from_register": true
+        "requirement": "any_register"
       }]
     },
     {
@@ -42,8 +39,7 @@
         "position": 2,
         "kind": "def",
         "anchor": ["temporary", 1, 0],
-        "requirement": "any_register",
-        "benefits_from_register": true
+        "requirement": "any_register"
       }]
     }
   ],

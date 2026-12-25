@@ -112,16 +112,16 @@ example : ¬ Feasible one ⟨[range [param, input, repeated]], []⟩ := by decid
 example : Feasible one ⟨[range [param, input, recovery]], []⟩ := by decide
 
 -- Different widths share one class. A SIMD register with the same number is independent.
-def narrow : Occurrence target .gpr32Raw := ⟨1, .defn, .result ⟨7⟩, .anyRegister, true⟩
+def narrow : Occurrence target .gpr32Raw := ⟨1, .defn, .result ⟨7⟩, .anyRegister⟩
 def wide : Occ := { param with requirement := .anyRegister }
-def vector : Occurrence target .simd64 := ⟨1, .defn, .result ⟨8⟩, .anyRegister, true⟩
+def vector : Occurrence target .simd64 := ⟨1, .defn, .result ⟨8⟩, .anyRegister⟩
 example : ¬ Feasible one ⟨[range [wide], ⟨.gpr32Raw, [narrow]⟩], []⟩ := by decide
 example : Feasible one ⟨[range [wide], ⟨.simd64, [vector]⟩], []⟩ := by decide
 example : ¬ Feasible one ⟨[range [fixed param 0], ⟨.gpr32Raw, [narrow]⟩], []⟩ := by decide
 
 -- Tagged and untagged values compete for the same registers and spill cells.
 private def rootDef : Occurrence target .gpr64Tagged :=
-  ⟨1, .defn, .result ⟨9⟩, .anyRegister, true⟩
+  ⟨1, .defn, .result ⟨9⟩, .anyRegister⟩
 example : ¬ Feasible one ⟨[range [wide], ⟨.gpr64Tagged, [rootDef]⟩], []⟩ := by decide
 example : freshSlot target .gpr64Tagged [] = freshSlot target .gpr64Raw [] := rfl
 example : scratch.saved .gpr64Tagged = scratch.saved .gpr64Raw := rfl

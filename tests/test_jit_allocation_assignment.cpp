@@ -28,9 +28,9 @@ namespace cl::jit::allocation
         LiveRange definition(uint32_t id, Position position,
                              LocationRequirement requirement)
         {
-            return {GPR64Raw,
-                    {{position, Def, A::result(InstructionId(id)), requirement,
-                      false}}};
+            return {
+                GPR64Raw,
+                {{position, Def, A::result(InstructionId(id)), requirement}}};
         }
     }  // namespace
 
@@ -64,11 +64,11 @@ namespace cl::jit::allocation
     {
         const LiveRangeScan scan{{{GPR64Raw,
                                    {{1, Def, A::result(InstructionId(0)),
-                                     LocationRequirement::fixed(x0), true},
+                                     LocationRequirement::fixed(x0)},
                                     {4, Use, A::operand(InstructionId(1), 0),
-                                     LocationRequirement::fixed(x1), true},
+                                     LocationRequirement::fixed(x1)},
                                     {8, Use, A::operand(InstructionId(2), 0),
-                                     LocationRequirement::fixed(x0), true}}}},
+                                     LocationRequirement::fixed(x0)}}}},
                                  {}};
         ASSERT_TRUE(feasible(test::target, scan));
         const auto problem = finalize(test::target, scan, pack(scan), uniform);
@@ -87,16 +87,15 @@ namespace cl::jit::allocation
     {
         // The long slice takes the only SIMD register first. The minimal
         // definition evicts it, forcing the continuation through memory.
-        const LiveRangeScan scan{
-            {{SIMD64,
-              {{1, Def, A::result(InstructionId(0)),
-                LocationRequirement::any_register(), true},
-               {8, Use, A::operand(InstructionId(2), 0),
-                LocationRequirement::any_register(), true}}},
-             {SIMD64,
-              {{3, Def, A::result(InstructionId(1)),
-                LocationRequirement::any_register(), true}}}},
-            {}};
+        const LiveRangeScan scan{{{SIMD64,
+                                   {{1, Def, A::result(InstructionId(0)),
+                                     LocationRequirement::any_register()},
+                                    {8, Use, A::operand(InstructionId(2), 0),
+                                     LocationRequirement::any_register()}}},
+                                  {SIMD64,
+                                   {{3, Def, A::result(InstructionId(1)),
+                                     LocationRequirement::any_register()}}}},
+                                 {}};
         ASSERT_TRUE(feasible(test::target, scan));
         const auto problem = finalize(test::target, scan, pack(scan), uniform);
         auto state = initial_allocation_state(test::target, problem, 0);
@@ -127,14 +126,14 @@ namespace cl::jit::allocation
             const LiveRangeScan scan{
                 {{GPR64Raw,
                   {{1, Def, A::result(InstructionId(1)),
-                    LocationRequirement::fixed(cell), false},
+                    LocationRequirement::fixed(cell)},
                    {12, Use, A::operand(InstructionId(6), 0),
-                    LocationRequirement::any_location(), false}}},
+                    LocationRequirement::any_location()}}},
                  {GPR64Raw,
                   {{3, Def, A::result(InstructionId(2)),
-                    LocationRequirement::fixed(x0), true},
+                    LocationRequirement::fixed(x0)},
                    {6, Use, A::operand(InstructionId(3), 0),
-                    LocationRequirement::fixed(cell), false}}}},
+                    LocationRequirement::fixed(cell)}}}},
                 {}};
             ASSERT_TRUE(well_formed(test::target, scan));
             ASSERT_TRUE(feasible(test::target, scan));
@@ -213,7 +212,9 @@ namespace cl::jit::allocation
                     case 1:
                         return LocationRequirement::any_register();
                     default:
-                        return LocationRequirement::any_location();
+                        return LocationRequirement::any_location(
+                            rng() % 2 ? RegisterPreference::PreferRegister
+                                      : RegisterPreference::None);
                 }
             }
 
@@ -225,8 +226,7 @@ namespace cl::jit::allocation
                 const auto type = reg.register_class() == RegisterClass::GPR
                                       ? GPR64Raw
                                       : SIMD64;
-                scan.live_ranges.push_back(
-                    {type, {{p, Def, anchor, req, rng() % 2 != 0}}});
+                scan.live_ranges.push_back({type, {{p, Def, anchor, req}}});
                 if(anchor.kind() == A::Kind::Result)
                     values(reg).push_back(id);
                 return {id, 0};
@@ -239,8 +239,7 @@ namespace cl::jit::allocation
                 auto &occurrences = scan.live_ranges[id.value()].occurrences;
                 const auto index =
                     static_cast<OccurrenceIndex>(occurrences.size());
-                occurrences.push_back(
-                    {p, Use, anchor, requirement(reg), rng() % 2 != 0});
+                occurrences.push_back({p, Use, anchor, requirement(reg)});
                 return {id, index};
             }
 

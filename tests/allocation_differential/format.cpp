@@ -222,6 +222,9 @@ namespace cl::jit::allocation::differential
         {
             if(name == "any_location")
                 return LocationRequirement::any_location();
+            if(name == "any_location_prefer_register")
+                return LocationRequirement::any_location(
+                    RegisterPreference::PreferRegister);
             if(name == "any_register")
                 return LocationRequirement::any_register();
             const auto location =
@@ -297,8 +300,7 @@ namespace cl::jit::allocation::differential
                 throw FormatError("live range occurrence count outside uint32");
             for(const Json &o: occurrences)
             {
-                fields(o, {"position", "kind", "anchor", "requirement",
-                           "benefits_from_register"});
+                fields(o, {"position", "kind", "anchor", "requirement"});
                 const Json &kind = o.at("kind");
                 if(kind != "def" && kind != "use")
                     throw FormatError("invalid occurrence kind");
@@ -308,8 +310,7 @@ namespace cl::jit::allocation::differential
                      anchor(o.at("anchor")),
                      requirement(
                          o.at("requirement").get_ref<const std::string &>(),
-                         type, cells),
-                     o.at("benefits_from_register").get<bool>()});
+                         type, cells)});
             }
             return range;
         }

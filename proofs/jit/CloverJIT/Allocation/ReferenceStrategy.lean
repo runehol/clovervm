@@ -34,7 +34,7 @@ def physical (a : AllocationTarget T) (xs : List (Occurrence T ty)) :
 
 def spillable (xs : List (Occurrence T ty)) : Bool :=
   xs.all fun o => match o.requirement with
-    | .anyLocation => true
+    | .anyLocation _ => true
     | _ => false
 
 /-- Probe in target order. Compute a fresh spill ID only on the spill

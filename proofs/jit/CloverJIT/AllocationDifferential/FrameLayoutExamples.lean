@@ -19,7 +19,7 @@ example : cfg.Valid := by decide
 #guard (frameLayout cfg .simd64 ⟨8, 4⟩).byteOffset == 56
 
 private def bundle (t : target.AllocationType) (p : Nat) : Bundle target :=
-  ⟨t, [⟨p, .defn, .result ⟨p⟩, .anyLocation, false⟩]⟩
+  ⟨t, [⟨p, .defn, .result ⟨p⟩, .anyLocation .none⟩]⟩
 
 -- All three types can reuse the same slot over disjoint lifetimes.
 private def reuse : Assignment #[bundle .gpr64Raw 1, bundle .gpr64Tagged 2, bundle .simd64 4] :=

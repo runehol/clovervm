@@ -21,11 +21,11 @@ private def priority (xs : List Occ) (p q : Option Position := none) :=
 #guard priority [param] == ⟨0, 0⟩
 #guard priority [] (some 2) (some 4) == ⟨0, 0⟩
 #guard priority [param, input] == ⟨0, 1⟩
-#guard priority [clobber, { result with position := 5 }] == ⟨0, 1⟩
+#guard priority [clobber, { result with position := 5 }] == ⟨0, 2⟩
 
 -- Minimum coverage is insufficient for rank two when a Late use can split.
 private def lateRead : Occ :=
-  { recovery with requirement := .anyRegister, benefitsFromRegister := true }
+  { recovery with requirement := .anyRegister }
 #guard priority [lateRead] (some 2) == ⟨2, 0⟩
 #guard priority [lateRead] (some 2) (some 4) == ⟨0, 1⟩
 
@@ -72,7 +72,7 @@ private def blocked := occupied.bind fun s =>
 
 -- A rank-zero slice can displace a colder sibling, but never an equal.
 private abbrev siblings : Array (Bundle target) :=
-  #[⟨.gpr64Raw, [param, { input with requirement := .anyLocation }, recovery]⟩]
+  #[⟨.gpr64Raw, [param, { input with requirement := .anyLocation .preferRegister }, recovery]⟩]
 private def siblingsState := (Assignment.initial siblings).split 0 0 ⟨2, some 2⟩
 private def cold (w : Weight target) := siblingsState.bind fun s =>
   s.place machine w 0 1 (.physical (.reg ⟨0⟩))

@@ -25,16 +25,15 @@ namespace cl::jit::allocation
         {
             return {GPR64Raw,
                     {{p, Def, A::result(InstructionId(id)),
-                      LocationRequirement::any_location(), false}}};
+                      LocationRequirement::any_location()}}};
         }
 
         LiveRange through(uint32_t id, LocationRequirement first,
                           LocationRequirement last)
         {
             return {GPR64Raw,
-                    {{1, Def, A::result(InstructionId(id)), first, false},
-                     {8, Use, A::operand(InstructionId(id + 100), 0), last,
-                      false}}};
+                    {{1, Def, A::result(InstructionId(id)), first},
+                     {8, Use, A::operand(InstructionId(id + 100), 0), last}}};
         }
     }  // namespace
 
@@ -46,6 +45,10 @@ namespace cl::jit::allocation
                                     LocationRequirement::any_register()),
                             definition(4, 7)},
                            {}};
+        // Minimal register demands block eviction by the flexible slice.
+        for(size_t i = 0; i < 3; ++i)
+            scan.live_ranges[i].occurrences.front().requirement =
+                LocationRequirement::any_register();
         // A non-deferred search retains the x0 miss even when x1 is free.
         scan.live_ranges.back().occurrences.front().requirement =
             LocationRequirement::any_register();
@@ -66,7 +69,7 @@ namespace cl::jit::allocation
         auto &saved = search.conflicts[1];
         EXPECT_EQ(x0, saved.location);
         EXPECT_EQ(SliceId(0), saved.current.owner);
-        // Equal flexible priorities prohibit eviction. The original iterator
+        // After eviction fails, the original iterator
         // must still report the second conflict after both summaries.
         EXPECT_FALSE(search.choose_eviction(state, SliceId(3)));
         ASSERT_EQ(2u, search.conflicts.size());
@@ -88,15 +91,12 @@ namespace cl::jit::allocation
     {
         LiveRangeScan scan{{definition(0, 3), definition(1, 7),
                             through(2, LocationRequirement::any_register(),
-                                    LocationRequirement::any_register()),
+                                    LocationRequirement::any_location()),
                             through(3, LocationRequirement::any_register(),
                                     LocationRequirement::any_register())},
                            {}};
         // x0 has two zero-weight owners. x1 has one owner with half the
         // incoming weight. Both permit eviction and x1 is probed first.
-        scan.live_ranges[2].occurrences.front().benefits_from_register = true;
-        for(auto &o: scan.live_ranges[3].occurrences)
-            o.benefits_from_register = true;
         const auto problem =
             finalize(test::target, scan, pack(scan), frequencies);
         auto state = initial_allocation_state(test::target, problem, 0);
@@ -131,9 +131,7 @@ namespace cl::jit::allocation
                            {{{LiveRangeId(0), 1}, {LiveRangeId(1), 0}}}};
         scan.live_ranges[0].occurrences.push_back(
             {4, Use, A::edge_argument(BlockEdgeId(0), 0),
-             LocationRequirement::any_location(), false});
-        scan.live_ranges.back().occurrences.front().benefits_from_register =
-            true;
+             LocationRequirement::any_location()});
         const auto problem =
             finalize(test::target, scan, pack(scan), frequencies);
         auto state = initial_allocation_state(test::target, problem, 0);
@@ -233,7 +231,9 @@ namespace cl::jit::allocation
                                     LocationRequirement::fixed(x1)),
                             definition(3, 3), definition(4, 5)},
                            {}};
-        scan.live_ranges[1].occurrences.front().benefits_from_register = true;
+        scan.live_ranges[1].occurrences.front().requirement =
+            LocationRequirement::any_location(
+                RegisterPreference::PreferRegister);
         scan.live_ranges[1].occurrences.back().position = 2052;
         scan.live_ranges[3].occurrences.front().requirement =
             LocationRequirement::any_register();
@@ -260,7 +260,9 @@ namespace cl::jit::allocation
         for(uint32_t i: {1u, 2u})
             scan.live_ranges[i].occurrences.front().requirement =
                 LocationRequirement::any_register();
-        scan.live_ranges[3].occurrences.back().benefits_from_register = true;
+        scan.live_ranges[3].occurrences.back().requirement =
+            LocationRequirement::any_location(
+                RegisterPreference::PreferRegister);
         const auto problem =
             finalize(test::target, scan, pack(scan), frequencies);
         auto state = initial_allocation_state(test::target, problem, 0);

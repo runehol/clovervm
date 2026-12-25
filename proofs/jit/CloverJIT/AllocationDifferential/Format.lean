@@ -102,13 +102,14 @@ private def anchor (j : Json) : Decode OccurrenceAnchor := do
 
 private def occurrence (cfg : Config) (t : AllocationType) (j : Json) :
     Decode (Occurrence target t) := do
-  fields j ["position", "kind", "anchor", "requirement", "benefits_from_register"]
+  fields j ["position", "kind", "anchor", "requirement"]
   let kind ← match ← (← j.getObjVal? "kind").getStr? with
     | "def" => pure OccurrenceKind.defn
     | "use" => pure OccurrenceKind.use
     | k => throw s!"unknown occurrence kind '{k}'"
   let req : LocationRequirement target t ← match ← (← j.getObjVal? "requirement").getStr? with
-    | "any_location" => pure .anyLocation
+    | "any_location" => pure (.anyLocation .none)
+    | "any_location_prefer_register" => pure (.anyLocation .preferRegister)
     | "any_register" => pure .anyRegister
     | name => do
       let loc ← location (fun n => cfg.fixedCells[n]?.map StackCell.byteOffset) t name
@@ -116,8 +117,7 @@ private def occurrence (cfg : Config) (t : AllocationType) (j : Json) :
       pure (.fixedLocation loc)
   let position ← uint64Field j "position"
   unless next position < 2^64 do throw "next position outside uint64"
-  return ⟨position, kind, ← anchor (← j.getObjVal? "anchor"), req,
-    ← (← j.getObjVal? "benefits_from_register").getBool?⟩
+  return ⟨position, kind, ← anchor (← j.getObjVal? "anchor"), req⟩
 
 private def liveRange (cfg : Config) (j : Json) : Decode (LiveRange target) := do
   fields j ["type", "occurrences"]

@@ -87,14 +87,14 @@ private def checkReusedInputs : IO Unit := do
   reject reuse (reuse.replace r#"["result", 13]"# r#"["result", 14]"#) "instruction mismatch"
   reject reuse (reuse ++ ", " ++ reuse) "duplicate same_as_input destination"
   let use := r#"{"position": 8, "kind": "use", "anchor": ["operand", 13, 0],
-       "requirement": "x0", "benefits_from_register": true}"#
+       "requirement": "x0"}"#
   reject reuse (reuse ++ ", " ++ reuse.replace "13, 0" "13, 1")
     "duplicate same_as_input destination" (input.replace use (use ++ ", " ++ use.replace "13, 0" "13, 1"))
   -- The same live range can supply a reused operand at another instruction.
   let laterUse := (use.replace "13, 0" "14, 0").replace "8" "10"
   let laterResult := r#"{"type": "gpr64_raw", "occurrences": [
     {"position": 11, "kind": "def", "anchor": ["result", 14],
-     "requirement": "any_register", "benefits_from_register": true}]},"#
+     "requirement": "any_register"}]},"#
   let repeated := (input.replace use (use ++ ", " ++ laterUse)).replace
     reuse (reuse ++ ", " ++ reuse.replace "13" "14")
   let _ ← parse (repeated.replace r#""live_ranges": ["# (r#""live_ranges": ["# ++ laterResult))
@@ -125,10 +125,10 @@ def main : IO Unit := do
     let _ ← parse (text.replace r#""size": 8"# (s!"\"size\": {size}"))
   let extra := r#"{"type": "gpr64_raw", "occurrences": [
     {"position": 12, "kind": "def", "anchor": ["temporary", 14, 0],
-     "requirement": "any_register", "benefits_from_register": true}]},
+     "requirement": "any_register"}]},
     {"type": "gpr64_raw", "occurrences": [
     {"position": 13, "kind": "def", "anchor": ["clobber", 14, 0],
-     "requirement": "x2", "benefits_from_register": false}]},"#
+     "requirement": "x2"}]},"#
   let _ ← parse (input.replace r#""live_ranges": ["# (r#""live_ranges": ["# ++ extra))
   reject r#""version": 1"# r#""version": 2"# "unsupported version"
   reject r#""version": 1"# r#""version": 1, "requests": []"# "unexpected field"

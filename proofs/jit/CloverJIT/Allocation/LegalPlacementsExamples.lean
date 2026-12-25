@@ -14,8 +14,8 @@ private def flexible (n : Nat) : Occ :=
 
 private abbrev slots : Array (Bundle target) :=
   #[⟨.gpr64Raw, [flexible 1]⟩, ⟨.gpr64Raw, [flexible 3]⟩,
-    ⟨.gpr64Raw, [flexible 5]⟩, ⟨.gpr32Raw, [⟨1, .defn, .result ⟨10⟩, .anyLocation, false⟩]⟩,
-    ⟨.simd64, [⟨5, .defn, .result ⟨11⟩, .anyLocation, false⟩]⟩]
+    ⟨.gpr64Raw, [flexible 5]⟩, ⟨.gpr32Raw, [⟨1, .defn, .result ⟨10⟩, .anyLocation .none⟩]⟩,
+    ⟨.simd64, [⟨5, .defn, .result ⟨11⟩, .anyLocation .none⟩]⟩]
 
 private def occupied := do
   let s ← (Assignment.initial slots).place machine weight 0 0 (.spill ⟨8, 0⟩)

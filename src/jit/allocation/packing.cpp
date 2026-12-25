@@ -233,7 +233,7 @@ namespace cl::jit::allocation
                 {
                     bundle.occurrences.push_back(o);
                     RegisterBenefit benefit = bundle.prefix_benefit.back();
-                    if(o.benefits_from_register)
+                    if(o.requirement.benefits_from_register())
                     {
                         // Positions increase within a bundle. Skip any
                         // intervening blocks without walking the gap.

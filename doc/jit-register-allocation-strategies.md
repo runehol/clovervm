@@ -244,16 +244,18 @@ structure Occurrence where
   kind                 : OccurrenceKind
   anchor               : OccurrenceAnchor
   requirement          : LocationRequirement
-  benefitsFromRegister : Bool
 
 structure LiveRange where
   allocationType : AllocationType
   occurrences    : List Occurrence
 ```
 
-The scanner supplies one bit per occurrence, `benefitsFromRegister`,
-for the [eviction weight](#eviction-weight-and-transfer-cost). The bit
-has no effect on which locations the occurrence permits.
+The [eviction weight](#eviction-weight-and-transfer-cost) derives register
+benefit from the requirement. Register-only requirements contribute benefit,
+including fixed registers, temporaries and clobbers. Fixed stack locations
+contribute none. Only `AnyLocation` carries a preference. The backend can
+select `PreferRegister` when keeping a value in a register saves work.
+The default is `None`. Both choices allow the same placements.
 
 **Block membership is a scanner invariant.** The scanner guarantees that all
 occurrences in a live range belong to one block. The allocator uses their
@@ -809,8 +811,8 @@ the immutable occurrences.
 packing.** Establish it once, before creating the initial assignment.
 
 - Every scanned occurrence appears at exactly one bundle index, with no
-  extra occurrences. All occurrence fields survive unchanged, including
-  the scanner's register benefit bit. Its bundle has the allocation type of its live range.
+  extra occurrences. All fields survive unchanged, including the preference
+  on an `AnyLocation` requirement. The bundle retains the live range's type.
 - Each definition retains exactly its uses in order.
 - Every resulting bundle satisfies
   [`WellFormedBundle`](#well-formed-bundles).
@@ -948,7 +950,9 @@ separate `fixed_constraints` list.
 
 A slice accepts the intersection of its occurrences' requirements within
 the bundle's allocation type. Incoming and outgoing split points impose
-no constraints, so only the immutable occurrence list matters.
+no constraints, so only the immutable occurrence list matters. The summary
+discards register preferences. They affect the benefit prefix sum alone
+during bundle finalization.
 
 | Summary | Locations accepted |
 |---|---|
@@ -1335,7 +1339,7 @@ evictionPriority(slice) = (structuralRank(slice), evictionWeight(slice))
 
 **Calculate eviction priority once when creating a slice.** Its indices
 and endpoints determine its occurrences, splittability and physical
-coverage. The scanner's benefit bits and the estimated frequencies stay
+coverage. The requirements and estimated frequencies stay
 fixed for the allocation run. None of these inputs depends on the
 assigned location.
 
@@ -2616,10 +2620,10 @@ Taking the minimum at both endpoint positions works for both kinds of
 connection because a reused input and its result occupy the same instruction.
 
 The [Lean reference calculation](../proofs/jit/CloverJIT/Allocation/Frequency.lean)
-sums the marked occurrences directly. C++ passes the frequency table to
+sums frequencies for beneficial occurrences directly. C++ passes the frequency table to
 [`finalize`](../src/jit/allocation/packing.cpp) and caches the current
 frequency and the next interval boundary for each bundle. Occurrences are
-ordered, so only a marked occurrence at or beyond that boundary needs a
+ordered, so only a beneficial occurrence at or beyond that boundary needs a
 binary search. Search the remaining entries to skip intervening blocks.
 Each slice then computes its benefit by subtraction.
 
@@ -2662,11 +2666,9 @@ positive coverage length, rounding down, then saturate the quotient to
 order. Rounding can give a positive benefit zero weight, so use the
 unscaled benefit for [zero-benefit decisions](#choosing-a-step).
 
-The allocator sums the estimated execution frequencies of marked
-occurrences. For example, the scanner marks an `AnyLocation` arithmetic
-input on x86 when register residency saves a memory read. It leaves an
-`AnyLocation` recovery use unmarked when stack residency costs nothing
-on the normal path. An empty slice has no occurrences and therefore
+The AArch64 backend prefers a register for the previous frame pointer
+read by `Return`, since this saves a load. Recovery inputs have no
+preference because stack residency costs nothing on the normal path. An empty slice has no occurrences and therefore
 has zero weight.
 
 **Transfer cost** guides the choice among legal placements. Estimate the
@@ -3174,7 +3176,7 @@ During [finalization](#finalizing-bundles), build two cumulative tables.
   Start at zero. Each time we append an interval, add its start minus
   the previous interval's exclusive end. Touching intervals add zero.
 - `prefixBenefit[k]` sums the [estimated frequencies](#estimating-execution-frequency)
-  of occurrences marked `benefitsFromRegister` at indices strictly below
+  of occurrences satisfying `benefitsFromRegister` at indices strictly below
   `k`. Start at zero and include a final entry after the last occurrence.
 
 Store `prefixBenefit` as exact, unscaled `uint64_t` sums. With a 32-bit
@@ -3599,7 +3601,7 @@ Compare [clipped coverage](#clipping-bundle-coverage) with the occurrence
 scan for slices crossing gaps, empty slices and siblings retaining uses
 at the same split point. Compare the
 [constant-time queries](#constant-time-coverage-length-and-register-benefit)
-with direct sums of interval lengths and marked occurrence frequencies.
+with direct sums of interval lengths and frequencies of beneficial occurrences.
 
 Check that fixed stack cells and logical spill slots both permit strictly
 higher-priority placements to evict occupants. Replacing the last occupant

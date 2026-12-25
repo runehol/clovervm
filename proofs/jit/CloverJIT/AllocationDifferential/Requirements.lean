@@ -14,11 +14,11 @@ private def intersect (a : AllocationTarget target) :
   | .fixedLocation x, r => if r.accepts a (.physical x) then some (.fixedLocation x) else none
   | r, .fixedLocation x => if r.accepts a (.physical x) then some (.fixedLocation x) else none
   | .anyRegister, _ | _, .anyRegister => some .anyRegister
-  | .anyLocation, .anyLocation => some .anyLocation
+  | .anyLocation _, .anyLocation _ => some (.anyLocation .none)
 
 /-- An error carries the first incompatible index in the immutable bundle. -/
 def summarize (a : AllocationTarget target) (index : Nat)
-    (os : List (Occurrence target t)) (r : LocationRequirement target t := .anyLocation) :
+    (os : List (Occurrence target t)) (r : LocationRequirement target t := .anyLocation .none) :
     Except Nat (LocationRequirement target t) :=
   match os with
   | [] => .ok r
@@ -44,7 +44,7 @@ theorem summarize_accepts (a : AllocationTarget target) (index : Nat)
   suffices ∀ r : LocationRequirement target t,
       ((summarize a index os r).toOption.any fun q => q.accepts a loc) =
         (r.accepts a loc && os.all fun o => o.requirement.accepts a loc) by
-    simpa [LocationRequirement.accepts] using this .anyLocation
+    simpa [LocationRequirement.accepts] using this (.anyLocation .none)
   induction os generalizing index with
   | nil => simp [summarize, Except.toOption]
   | cons o rest ih =>

@@ -30,15 +30,16 @@ namespace cl::jit::allocation
             const LiveRangeScan scan{
                 {{AllocationType::GPR64Raw,
                   {{1, Def, A::result(InstructionId(0)),
-                    LocationRequirement::any_location(), false},
-                   {4, Use, A::edge_argument(BlockEdgeId(0), 0), x0, true}}},
+                    LocationRequirement::any_location()},
+                   {4, Use, A::edge_argument(BlockEdgeId(0), 0), x0}}},
                  {AllocationType::GPR64Raw,
-                  {{9, Def, A::result(InstructionId(1)), x1, true}}},
+                  {{9, Def, A::result(InstructionId(1)), x1}}},
                  {AllocationType::GPR64Raw,
-                  {{11, Def, A::result(InstructionId(2)), x0, true}}},
+                  {{11, Def, A::result(InstructionId(2)), x0}}},
                  {AllocationType::GPR64Tagged,
                   {{13, Def, A::result(InstructionId(3)),
-                    LocationRequirement::any_location(), true}}}},
+                    LocationRequirement::any_location(
+                        RegisterPreference::PreferRegister)}}}},
                 {{{LiveRangeId(0), 1}, {LiveRangeId(1), 0}}}};
             return finalize(test::target, scan, pack(scan), frequencies);
         }
@@ -104,20 +105,20 @@ namespace cl::jit::allocation
         const LiveRangeScan scan{
             {{AllocationType::GPR64Raw,
               {{1, Def, A::result(InstructionId(0)),
-                LocationRequirement::any_location(), false}}},
+                LocationRequirement::any_location()}}},
              {AllocationType::GPR64Raw,
               {{3, Def, A::result(InstructionId(1)),
-                LocationRequirement::any_register(), false}}},
+                LocationRequirement::any_register()}}},
              {AllocationType::GPR64Raw,
               {{5, Def, A::result(InstructionId(2)),
-                LocationRequirement::any_location(), true},
+                LocationRequirement::any_location(
+                    RegisterPreference::PreferRegister)},
                {2052, Use, A::operand(InstructionId(3), 0),
-                LocationRequirement::any_location(), false}}},
+                LocationRequirement::any_location()}}},
              {AllocationType::GPR64Raw,
               {{7, Def, A::clobber(InstructionId(4), 0),
                 LocationRequirement::fixed(
-                    PhysicalLocation::reg(test::gprs[0])),
-                false}}}},
+                    PhysicalLocation::reg(test::gprs[0]))}}}},
             {}};
         const PackedProblem problem =
             finalize(test::target, scan, pack(scan), frequencies);

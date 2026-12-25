@@ -13,8 +13,7 @@
         "position": 1,
         "kind": "def",
         "anchor": ["result", 1],
-        "requirement": "any_location",
-        "benefits_from_register": false
+        "requirement": "any_location"
       }]
     },
     {
@@ -23,8 +22,7 @@
         "position": 2,
         "kind": "def",
         "anchor": ["result", 2],
-        "requirement": "any_location",
-        "benefits_from_register": false
+        "requirement": "any_location"
       }]
     },
     {
@@ -33,8 +31,7 @@
         "position": 4,
         "kind": "def",
         "anchor": ["result", 4],
-        "requirement": "any_location",
-        "benefits_from_register": false
+        "requirement": "any_location"
       }]
     }
   ],

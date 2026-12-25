@@ -47,7 +47,7 @@ def Slice.coverage (s : Slice T ty) (os : List (Occurrence T ty)) (out : Option 
 /-- Fixed locations are compared by storage at the slice's allocation type. -/
 def LocationRequirement.accepts (a : AllocationTarget T) :
     LocationRequirement T ty → Location T ty → Bool
-  | .anyLocation, _ => true
+  | .anyLocation _, _ => true
   | .anyRegister, .physical (.reg r) => decide (T.registerStorage r ∈ a.registerStorage ty)
   | .fixedLocation x, .physical y => decide (x.storage = y.storage)
   | _, _ => false

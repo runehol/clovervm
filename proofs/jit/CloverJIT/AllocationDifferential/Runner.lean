@@ -40,7 +40,7 @@ private def location : Location target t → Json
   | .spill id => Json.mkObj [("spill", toJson id.index), ("size", toJson id.size)]
 
 private def requirement : LocationRequirement target t → Json
-  | .anyLocation => .str "any_location"
+  | .anyLocation _ => .str "any_location"
   | .anyRegister => .str "any_register"
   | .fixedLocation p => physical p
 

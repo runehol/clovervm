@@ -37,12 +37,12 @@ def machineWith (regs : List (Fin 8)) : AllocationTarget target where
 def machine := machineWith [0, 1, 2, 3]
 
 abbrev Occ := Occurrence target .gpr64Raw
-def param : Occ := ⟨1, .defn, .result ⟨0⟩, .anyLocation, false⟩
-def input : Occ := ⟨2, .use, .operand ⟨1⟩ 0, .anyRegister, true⟩
+def param : Occ := ⟨1, .defn, .result ⟨0⟩, .anyLocation .none⟩
+def input : Occ := ⟨2, .use, .operand ⟨1⟩ 0, .anyRegister⟩
 def repeated : Occ := { input with anchor := .operand ⟨1⟩ 1 }
-def recovery : Occ := ⟨3, .use, .operand ⟨1⟩ 2, .anyLocation, false⟩
-def clobber : Occ := ⟨3, .defn, .clobber ⟨1⟩ 0, .fixedLocation (.reg ⟨0⟩), false⟩
-def temp : Occ := ⟨2, .defn, .temporary ⟨1⟩ 0, .anyRegister, true⟩
+def recovery : Occ := ⟨3, .use, .operand ⟨1⟩ 2, .anyLocation .none⟩
+def clobber : Occ := ⟨3, .defn, .clobber ⟨1⟩ 0, .fixedLocation (.reg ⟨0⟩)⟩
+def temp : Occ := ⟨2, .defn, .temporary ⟨1⟩ 0, .anyRegister⟩
 def range (os : List Occ) : LiveRange target := ⟨.gpr64Raw, os⟩
 
 example : WellFormedRange machine (range [clobber]) := by decide
@@ -62,7 +62,7 @@ example : ¬ WellFormedRange machine
 
 -- Both arms pass the same value back to the same parameter.
 def argument (e : Nat) (i : Nat := 0) : Occ :=
-  ⟨6, .use, .edgeArgument ⟨e⟩ i, .anyLocation, false⟩
+  ⟨6, .use, .edgeArgument ⟨e⟩ i, .anyLocation .none⟩
 
 def edge (e : Nat) (i : Nat := 0) : Connection :=
   .blockEdge ⟨e⟩ i ⟨0⟩
@@ -85,13 +85,13 @@ def twoBindings (entry : Position) : LiveRangeScan target :=
 example : WellFormed machine (twoBindings 1) := by decide
 example : ¬ WellFormed machine (twoBindings 9) := by decide
 
-def other : Occurrence target .simd64 := ⟨9, .defn, .result ⟨2⟩, .anyLocation, false⟩
+def other : Occurrence target .simd64 := ⟨9, .defn, .result ⟨2⟩, .anyLocation .none⟩
 example : ¬ WellFormed machine
     ⟨[range [param, argument 0], ⟨.simd64, [other]⟩],
       [.blockEdge ⟨0⟩ 0 ⟨2⟩]⟩ := by decide
 
 -- The reused input stays live. Packing can decline this valid connection.
-def result : Occ := ⟨3, .defn, .result ⟨1⟩, .anyRegister, true⟩
+def result : Occ := ⟨3, .defn, .result ⟨1⟩, .anyRegister⟩
 def destructive : LiveRangeScan target :=
   ⟨[range [param, input, argument 0], range [result]],
     [.sameAsInput ⟨1⟩ 0]⟩

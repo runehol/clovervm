@@ -23,8 +23,8 @@ private def cells (offset : Int) : Config :=
   { config with fixedCells := [⟨0, 16⟩, ⟨offset, 8⟩] }
 
 private def fixedScan (offset : Int) : LiveRangeScan target :=
-  ⟨[⟨.simd128, [⟨1, .defn, .result ⟨0⟩, .fixedLocation (.stack ⟨0, 0⟩), false⟩]⟩,
-    ⟨.gpr64Raw, [⟨3, .defn, .result ⟨1⟩, .fixedLocation (.stack ⟨1, offset⟩), false⟩]⟩], []⟩
+  ⟨[⟨.simd128, [⟨1, .defn, .result ⟨0⟩, .fixedLocation (.stack ⟨0, 0⟩)⟩]⟩,
+    ⟨.gpr64Raw, [⟨3, .defn, .result ⟨1⟩, .fixedLocation (.stack ⟨1, offset⟩)⟩]⟩], []⟩
 
 example : (cells 8).Valid := by decide
 example : ¬ WellFormed (machine (cells 8)) (fixedScan 8) := by decide

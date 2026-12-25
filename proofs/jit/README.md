@@ -69,8 +69,7 @@ Early position, so the largest occurrence position is 2⁶⁴ − 3.
   uses the frequency at each marked occurrence's position.
 - `live_ranges` contains each range's `type` and ordered `occurrences`.
   An occurrence supplies a numerical `position` (even Early, odd Late),
-  explicit `kind` (`def` or `use`), `anchor`, `requirement` and boolean
-  `benefits_from_register`. Anchors are `["result", instructionId]`,
+  explicit `kind` (`def` or `use`), `anchor` and `requirement`. Anchors are `["result", instructionId]`,
   `["edge_argument", edgeId, index]` or `[kind, instructionId, index]`
   for `operand`, `temporary` and `clobber`.
 - `connections` lists `["block_edge", argumentAnchor, parameterAnchor]`
@@ -82,7 +81,10 @@ Early position, so the largest occurrence position is 2⁶⁴ − 3.
   feeding parameter 12 overlap, so reversing the two edge connections
   changes which one joins the parameter's bundle.
 
-Requirements are `any_location`, `any_register` or a typed fixed location.
+Requirements are `any_location`, `any_location_prefer_register`, `any_register`
+or a typed fixed location. The two flexible forms accept identical locations.
+Only the second contributes register benefit. Register-only requirements
+always contribute benefit and fixed stack locations never do.
 The types `gpr32_raw`, `gpr64_raw`, `gpr64_tagged`, `simd64` and `simd128` use the
 materializer prefixes `w`, `x`, `t`, `d` and `q` respectively. For example,
 `x0` selects GPR 0 and `xstack0` selects the first fixed cell.

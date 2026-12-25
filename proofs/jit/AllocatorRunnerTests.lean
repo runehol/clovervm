@@ -11,15 +11,17 @@ private def expected := include_str "fixtures/allocation.expected.json"
 private abbrev Req := LocationRequirement target .gpr64Raw
 
 private def occ (r : Req) : Occurrence target .gpr64Raw :=
-  ⟨4, .use, .operand ⟨1⟩ 0, r, true⟩
+  ⟨4, .use, .operand ⟨1⟩ 0, r⟩
 
 private def checkSummary (p : Problem) : IO Unit := do
   let summarizeAt := fun (rs : List Req) => summarize (machine p.config) 2 (rs.map occ)
   let reg : Req := .fixedLocation (.reg 1)
   let outside : Req := .fixedLocation (.reg 2)
   let stack : Req := .fixedLocation (.stack ⟨0, -8⟩)
-  let .ok .anyLocation := summarizeAt [] | throw (IO.userError "empty slice")
-  let .ok (.fixedLocation (.reg r)) := summarizeAt [.anyRegister, reg, reg, .anyLocation]
+  let .ok (.anyLocation .none) := summarizeAt [] | throw (IO.userError "empty slice")
+  let .ok (.anyLocation .none) := summarizeAt [.anyLocation .preferRegister]
+    | throw (IO.userError "preference leaked into summary")
+  let .ok (.fixedLocation (.reg r)) := summarizeAt [.anyRegister, reg, reg, .anyLocation .none]
     | throw (IO.userError "lost fixed register")
   unless r.val == 1 do throw (IO.userError "wrong fixed register")
   let .ok (.fixedLocation (.stack cell)) := summarizeAt [stack, .fixedLocation (.stack ⟨1, -8⟩)]
@@ -208,8 +210,7 @@ private def checkReference (blockedInput blocked : Json) : IO Unit := do
 private def checkSpillPublication (result : Json) : IO Unit := do
   let rangeAt := fun (t : String) (i : Nat) =>
     let defn := Json.mkObj [("kind", .str "def"), ("position", toJson i),
-      ("anchor", .arr #[.str "result", toJson i]), ("requirement", .str "any_location"),
-      ("benefits_from_register", .bool false)]
+      ("anchor", .arr #[.str "result", toJson i]), ("requirement", .str "any_location")]
     Json.mkObj [("type", .str t), ("occurrences", .arr #[defn])]
   let pub ← IO.ofExcept (result.getObjVal? "publication")
   expectField pub "occurrences" (← IO.ofExcept (Lean.Json.parse

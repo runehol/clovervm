@@ -27,7 +27,7 @@ class SplitTests(unittest.TestCase):
         template = data["live_ranges"][0]
         template["occurrences"].append({
             "position": 9, "kind": "use", "anchor": ["operand", 2, 0],
-            "requirement": "any_register", "benefits_from_register": True})
+            "requirement": "any_register"})
         ranges, actions = [], []
         candidates = product(range(6), [None, *range(13)])
         for i, (index, transfer) in enumerate(candidates):
@@ -133,7 +133,7 @@ class PlacementTests(unittest.TestCase):
         data = fixture("allocation-spill-reuse")
         hotter = data["live_ranges"][1]["occurrences"][0]
         hotter["position"] = 1
-        hotter["benefits_from_register"] = True
+        hotter["requirement"] = "any_location_prefer_register"
         slot = {"spill": 0, "size": 8}
         data["actions"] = [place(1, slot), place(2, slot), place(1, slot),
                            place(1, {"spill": 1, "size": 8}), place(4, slot)]

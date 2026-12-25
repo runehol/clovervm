@@ -76,8 +76,13 @@ inductive OccurrenceKind where
   | use | defn
   deriving DecidableEq, Repr
 
+inductive RegisterPreference where
+  | none
+  | preferRegister
+  deriving DecidableEq, Repr
+
 inductive LocationRequirement (T : Target) (ty : T.AllocationType) where
-  | anyLocation
+  | anyLocation (preference : RegisterPreference)
   | anyRegister
   | fixedLocation (loc : ProgramLocation T ty)
 
@@ -86,7 +91,12 @@ structure Occurrence (T : Target) (ty : T.AllocationType) where
   kind : OccurrenceKind
   anchor : OccurrenceAnchor
   requirement : LocationRequirement T ty
-  benefitsFromRegister : Bool
+
+def Occurrence.benefitsFromRegister (o : Occurrence T ty) : Bool :=
+  match o.requirement with
+  | .anyLocation preference => preference == .preferRegister
+  | .anyRegister | .fixedLocation (.reg _) => true
+  | .fixedLocation (.stack _) => false
 
 def Occurrence.minimumCoverage (o : Occurrence T ty) : Interval :=
   match o.kind with

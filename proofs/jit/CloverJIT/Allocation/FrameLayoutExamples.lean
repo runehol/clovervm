@@ -10,7 +10,7 @@ open TransferExamples
 
 -- The first definition occupies [1,2), the second [2,4).
 private def simd : Occurrence target .simd64 :=
-  ⟨2, .defn, .result ⟨1⟩, .anyLocation, false⟩
+  ⟨2, .defn, .result ⟨1⟩, .anyLocation .none⟩
 
 private def pair (x : Location target .gpr64Raw) (y : Location target .simd64) :
     Assignment (T := target) #[⟨.gpr64Raw, [param]⟩, ⟨.simd64, [simd]⟩] where
@@ -131,7 +131,7 @@ private theorem right (x : Location target .gpr64Raw) (y : Location target .simd
 -- Padding the four-byte access to the next eight-byte frame boundary
 -- leaves both its logical slot size and its physical access width intact.
 private def narrowScan : LiveRangeScan target :=
-  ⟨[range [param], ⟨.gpr32Raw, [⟨2, .defn, .result ⟨1⟩, .anyLocation, false⟩]⟩], []⟩
+  ⟨[range [param], ⟨.gpr32Raw, [⟨2, .defn, .result ⟨1⟩, .anyLocation .none⟩]⟩], []⟩
 
 private def narrowPair (id : SpillSlotId) : Assignment (pack narrowScan []) where
   slices i := [{ Slice.whole (pack narrowScan [])[i] with

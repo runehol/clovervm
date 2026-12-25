@@ -64,7 +64,7 @@ namespace cl::jit::allocation::test
                        LocationRequirement::Kind::FixedLocation &&
                    !find_cut(bundle, bounds))
                     return {AllocationGroup::Fixed, 0};
-                if(o.benefits_from_register ||
+                if(o.requirement.benefits_from_register() ||
                    o.requirement.kind() !=
                        LocationRequirement::Kind::AnyLocation)
                     defer = false;

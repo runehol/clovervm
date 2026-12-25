@@ -20,10 +20,10 @@ private def stackCopy : ParallelTransfer target :=
   return c == ⟨0, 1, 1, 0, 0⟩ && c.cost == 8 && c.cost { load := 2, store := 3 } == 5
 
 private def defAt (id pos : Nat) (loc : Loc) : Occurrence target .gpr64Raw :=
-  ⟨pos, .defn, .result ⟨id⟩, .fixedLocation loc, false⟩
+  ⟨pos, .defn, .result ⟨id⟩, .fixedLocation loc⟩
 
 private def arg (edge index : Nat) : Occurrence target .gpr64Raw :=
-  ⟨4, .use, .edgeArgument ⟨edge⟩ index, .anyLocation, false⟩
+  ⟨4, .use, .edgeArgument ⟨edge⟩ index, .anyLocation .none⟩
 
 private def edge (e i dst : Nat) : Connection :=
   .blockEdge ⟨e⟩ i ⟨dst⟩
@@ -60,7 +60,7 @@ private def reload : Problem where
   valid := by decide
   frequencies := #[⟨0, 1⟩, ⟨2, 10⟩]
   scan := ⟨[⟨.gpr64Raw, [defAt 0 1 (slot 0),
-    ⟨2, .use, .operand ⟨1⟩ 0, .fixedLocation (.reg 0), false⟩]⟩], []⟩
+    ⟨2, .use, .operand ⟨1⟩ 0, .fixedLocation (.reg 0)⟩]⟩], []⟩
   wellFormed := by decide
 
 #guard Id.run do
@@ -76,7 +76,7 @@ private def cooling : Problem where
   valid := by decide
   frequencies := #[⟨0, 10⟩, ⟨4, 1⟩]
   scan := ⟨[⟨.gpr64Raw, [defAt 0 1 (slot 0),
-    ⟨4, .use, .operand ⟨1⟩ 0, .fixedLocation (.reg 0), false⟩]⟩], []⟩
+    ⟨4, .use, .operand ⟨1⟩ 0, .fixedLocation (.reg 0)⟩]⟩], []⟩
   wellFormed := by decide
 
 #guard Id.run do
@@ -95,7 +95,7 @@ private def destructive : Problem where
   valid := by decide
   frequencies := #[⟨0, 1⟩, ⟨2, 10⟩]
   scan := ⟨[⟨.gpr64Raw, [defAt 0 1 (.reg 1),
-              ⟨2, .use, .operand ⟨1⟩ 0, .fixedLocation (.reg 1), true⟩]⟩,
+              ⟨2, .use, .operand ⟨1⟩ 0, .fixedLocation (.reg 1)⟩]⟩,
             ⟨.gpr64Raw, [defAt 1 3 (.reg 0)]⟩],
            [.sameAsInput ⟨1⟩ 0]⟩
   wellFormed := by decide
@@ -110,8 +110,8 @@ private def reuse : Problem where
   valid := by decide
   frequencies := #[⟨0, 1⟩]
   scan := ⟨[⟨.gpr64Raw, [defAt 0 1 (.reg 1),
-              ⟨2, .use, .operand ⟨1⟩ 0, .anyRegister, true⟩]⟩,
-            ⟨.gpr64Raw, [⟨3, .defn, .result ⟨1⟩, .anyRegister, true⟩]⟩],
+              ⟨2, .use, .operand ⟨1⟩ 0, .anyRegister⟩]⟩,
+            ⟨.gpr64Raw, [⟨3, .defn, .result ⟨1⟩, .anyRegister⟩]⟩],
            [.sameAsInput ⟨1⟩ 0]⟩
   wellFormed := by decide
 
@@ -124,20 +124,20 @@ private def reuse : Problem where
   let some dst := pub.occurrences.lookup (.result ⟨1⟩) | return false
   return !r.limitReached && best.score == 0 && dst.snd.storage == .reg .gpr 1
 
--- A fixed stack cell holds a marked definition and two marked uses.
+-- Only the two flexible uses benefit from registers. The definition is fixed on the stack.
 -- The unmarked recovery argument contributes nothing.
 private def marked : Problem where
   config := cfg
   valid := by decide
   frequencies := #[⟨0, 1⟩, ⟨4, 10⟩]
-  scan := ⟨[⟨.gpr64Raw, [{ defAt 0 1 (slot 0) with benefitsFromRegister := true },
-              ⟨4, .use, .operand ⟨1⟩ 0, .anyLocation, true⟩,
-              ⟨4, .use, .operand ⟨1⟩ 1, .anyLocation, true⟩,
-              ⟨5, .use, .operand ⟨1⟩ 2, .anyLocation, false⟩]⟩], []⟩
+  scan := ⟨[⟨.gpr64Raw, [defAt 0 1 (slot 0),
+              ⟨4, .use, .operand ⟨1⟩ 0, .anyLocation .preferRegister⟩,
+              ⟨4, .use, .operand ⟨1⟩ 1, .anyLocation .preferRegister⟩,
+              ⟨5, .use, .operand ⟨1⟩ 2, .anyLocation .none⟩]⟩], []⟩
   wellFormed := by decide
 
 #guard (referenceCounts marked).any fun c =>
-  c == ⟨0, 0, 0, 0, 21⟩ && c.cost == 21 && c.cost { stackOccurrence := 3 } == 63
+  c == ⟨0, 0, 0, 0, 20⟩ && c.cost == 20 && c.cost { stackOccurrence := 3 } == 60
 
 -- Two simultaneous definitions compete for one register. Spilling the
 -- first, unmarked definition leaves the register for the marked one.
@@ -145,8 +145,8 @@ private def pressure : Problem where
   config := { cfg with registers := fun _ => ⟨[0], 16, 17⟩ }
   valid := by decide
   frequencies := #[⟨0, 10⟩]
-  scan := ⟨[⟨.gpr64Raw, [⟨1, .defn, .result ⟨0⟩, .anyLocation, false⟩]⟩,
-            ⟨.gpr64Raw, [⟨1, .defn, .result ⟨1⟩, .anyLocation, true⟩]⟩], []⟩
+  scan := ⟨[⟨.gpr64Raw, [⟨1, .defn, .result ⟨0⟩, .anyLocation .none⟩]⟩,
+            ⟨.gpr64Raw, [⟨1, .defn, .result ⟨1⟩, .anyLocation .preferRegister⟩]⟩], []⟩
   wellFormed := by decide
 
 #guard Id.run do

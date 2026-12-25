@@ -179,7 +179,6 @@ namespace cl::jit::allocation
         OccurrenceKind kind;
         OccurrenceAnchor anchor;
         LocationRequirement requirement;
-        bool benefits_from_register;
 
         // Earliest transfer boundary at which a cut may follow this occurrence.
         Position order_position() const

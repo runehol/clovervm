@@ -25,12 +25,12 @@ namespace cl::jit::allocation
             range.occurrences.push_back(
                 {1, OccurrenceKind::Def,
                  OccurrenceAnchor::result(InstructionId(0)),
-                 LocationRequirement::any_location(), false});
+                 LocationRequirement::any_location()});
             for(OccurrenceIndex i = 1; i < count; ++i)
                 range.occurrences.push_back(
                     {2, OccurrenceKind::Use,
                      OccurrenceAnchor::operand(InstructionId(1), i - 1),
-                     LocationRequirement::any_location(), false});
+                     LocationRequirement::any_location()});
             return range;
         }
     }  // namespace

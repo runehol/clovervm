@@ -31,15 +31,14 @@ namespace cl::jit::allocation
                 {{AllocationType::GPR64Raw,
                   {{1, Def, A::result(InstructionId(0)),
                     LocationRequirement::fixed(
-                        PhysicalLocation::reg(test::gprs[0])),
-                    true},
+                        PhysicalLocation::reg(test::gprs[0]))},
                    {7, Use, A::operand(InstructionId(1), 0),
-                    LocationRequirement::any_register(), true},
+                    LocationRequirement::any_register()},
                    {10, Use, A::edge_argument(BlockEdgeId(0), 0),
-                    LocationRequirement::any_register(), true}}},
+                    LocationRequirement::any_register()}}},
                  {AllocationType::GPR64Raw,
                   {{15, Def, A::result(InstructionId(2)),
-                    LocationRequirement::any_register(), true}}}},
+                    LocationRequirement::any_register()}}}},
                 {{{LiveRangeId(0), 2}, {LiveRangeId(1), 0}}}};
             return finalize(test::target, scan, pack(scan), uniform);
         }
@@ -85,15 +84,15 @@ namespace cl::jit::allocation
         const LiveRangeScan scan{
             {{AllocationType::GPR64Raw,
               {{2, Def, A::temporary(InstructionId(0), 0),
-                LocationRequirement::any_register(), true}}},
+                LocationRequirement::any_register()}}},
              {AllocationType::GPR64Raw,
               {{5, Def, A::result(InstructionId(1)),
-                LocationRequirement::any_location(), true}}},
+                LocationRequirement::any_location(
+                    RegisterPreference::PreferRegister)}}},
              {AllocationType::GPR64Raw,
               {{7, Def, A::result(InstructionId(2)),
                 LocationRequirement::fixed(PhysicalLocation::stack(
-                    {StackLocationKind::IncomingParameter, 0})),
-                true}}}},
+                    {StackLocationKind::IncomingParameter, 0}))}}}},
             {}};
         const PackedProblem problem =
             finalize(test::target, scan, pack(scan), uniform);
