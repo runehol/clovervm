@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <optional>
 #include <vector>
 
 namespace cl::jit::allocation
@@ -48,7 +49,7 @@ namespace cl::jit::allocation
                   packed.bundles.front().next_change);
     }
 
-    TEST(JitAllocationPacking, NextChangeMatchesForwardScan)
+    TEST(JitAllocationPacking, NextChangeAndSummaryMatchForwardScan)
     {
         // Model accepted locations independently as bits for x0, x1, the
         // non-pool register x2, two stack cells and an arbitrary spill.
@@ -74,7 +75,9 @@ namespace cl::jit::allocation
                 FixedLocation{PhysicalLocation::stack({IncomingParameter, 8})},
                 0b010000}};
         constexpr OccurrenceIndex n = 4;
-        LiveRange range = make_range(n);
+        constexpr Frequency uniform[] = {{0, 1}};
+        LiveRangeScan scan{{make_range(n)}, {}};
+        const PackingState state = pack(scan);
         std::array<unsigned, n> masks;
         // Enumerate every four-occurrence sequence, including repetitions.
         size_t count = 1;
@@ -87,11 +90,14 @@ namespace cl::jit::allocation
             {
                 const Choice &choice = choices[code % choices.size()];
                 code /= choices.size();
-                range.occurrences[i].requirement = choice.requirement;
+                scan.live_ranges.front().occurrences[i].requirement =
+                    choice.requirement;
                 masks[i] = choice.accepted;
             }
-            const auto table =
-                build_next_change(test::target, range.occurrences);
+            const PackedProblem packed =
+                finalize(test::target, scan, state, uniform);
+            const Bundle &bundle = packed.bundles.front();
+            const auto &table = bundle.next_change;
             ASSERT_EQ(n, table.size());
             for(OccurrenceIndex i = 0; i < n; ++i)
             {
@@ -100,6 +106,51 @@ namespace cl::jit::allocation
                     ++j;
                 ASSERT_EQ(j, table[i])
                     << "sequence " << sequence << ", index " << i;
+            }
+
+            for(OccurrenceIndex begin = 0; begin <= n; ++begin)
+            {
+                for(OccurrenceIndex end = begin; end <= n; ++end)
+                {
+                    SCOPED_TRACE(::testing::Message()
+                                 << "sequence " << sequence << ", range ["
+                                 << begin << ", " << end << ")");
+                    unsigned accepted = 0b111111;
+                    const FixedLocation *first_fixed = nullptr;
+                    OccurrenceIndex j = begin;
+                    for(; j < end; ++j)
+                    {
+                        accepted &= masks[j];
+                        if(!accepted)
+                            break;
+                        if(!first_fixed)
+                            first_fixed = std::get_if<FixedLocation>(
+                                &bundle.occurrences[j].requirement);
+                    }
+                    const RequirementSummary result =
+                        summarize(test::target, bundle,
+                                  {begin, end, std::nullopt, std::nullopt});
+                    if(j < end)
+                    {
+                        ASSERT_TRUE(
+                            std::holds_alternative<Incompatible>(result));
+                        ASSERT_EQ(j, std::get<Incompatible>(result).index);
+                        continue;
+                    }
+                    const auto *r = std::get_if<LocationRequirement>(&result);
+                    ASSERT_NE(nullptr, r);
+                    if(first_fixed)
+                    {
+                        const auto *fixed = std::get_if<FixedLocation>(r);
+                        ASSERT_NE(nullptr, fixed);
+                        ASSERT_TRUE(first_fixed->location.exactly_matches(
+                            fixed->location));
+                    }
+                    else if(accepted == 0b000011)
+                        ASSERT_TRUE(std::holds_alternative<AnyRegister>(*r));
+                    else
+                        ASSERT_TRUE(std::holds_alternative<AnyLocation>(*r));
+                }
             }
         }
     }

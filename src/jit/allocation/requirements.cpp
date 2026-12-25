@@ -71,4 +71,27 @@ namespace cl::jit::allocation
         }
         return next_change;
     }
+
+    RequirementSummary summarize(const AllocationTarget &target,
+                                 const Bundle &bundle,
+                                 const SliceBounds &bounds)
+    {
+        assert(bounds.begin_idx <= bounds.end_idx &&
+               bounds.end_idx <= bundle.occurrences.size());
+        if(bounds.begin_idx == bounds.end_idx)
+            return LocationRequirement{AnyLocation{}};
+
+        // Each compatible change tightens the summary to exactly the
+        // requirement at the new index. Its next_change is ready to use.
+        OccurrenceIndex i = bounds.begin_idx;
+        while(bundle.next_change[i] < bounds.end_idx)
+        {
+            const OccurrenceIndex j = bundle.next_change[i];
+            if(!intersect(target, bundle.occurrences[i].requirement,
+                          bundle.occurrences[j].requirement))
+                return Incompatible{j};
+            i = j;
+        }
+        return bundle.occurrences[i].requirement;
+    }
 }  // namespace cl::jit::allocation

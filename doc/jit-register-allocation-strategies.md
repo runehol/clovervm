@@ -2951,47 +2951,55 @@ the first later occurrence whose requirement changes `req[i]` under
 intersection, or the bundle length `n` if none does. A change can tighten
 the summary or make it `Incompatible`.
 
-The same traversal builds the table and answers queries on a slice
-`[beginIdx, endIdx)`. A query starts at the first occurrence
-of the slice, or returns `AnyLocation` immediately for an empty slice.
+[Finalization](../src/jit/allocation/requirements.cpp) fills the table
+from right to left. Each jump reads an entry already computed.
 
 ```text
-firstChange(r, j, limit):
-    while j < limit and intersect(r, req[j]) == r:
-        j = nextChange[j]
-    return min(j, limit)
-
 for i from n − 1 down to 0:
-    nextChange[i] = firstChange(req[i], i + 1, n)
-
-summarize(beginIdx, endIdx):
-    r = AnyLocation
-    j = beginIdx
-    while j < endIdx:
-        r = intersect(r, req[j])
-        if r == Incompatible:
-            return (Incompatible, j)
-        j = firstChange(r, j + 1, endIdx)
-    return (r, none)
+    j = i + 1
+    while j < n and intersect(req[i], req[j]) == req[i]:
+        j = nextChange[j]
+    nextChange[i] = j
 ```
 
-**Why a jump is safe.** When `req[j]` leaves `r` unchanged, every location
-accepted by `r` satisfies `req[j]`. Every occurrence skipped by
-`nextChange[j]` accepts all locations satisfying `req[j]`, so it also leaves
-`r` unchanged. The backwards pass reads only entries already computed.
-Clamping at `endIdx` keeps the query within the slice.
+**Why a jump is safe.** When `req[j]` leaves `req[i]` unchanged, every
+location accepted by `req[i]` satisfies `req[j]`. Each skipped requirement
+accepts all locations satisfying `req[j]`, so it also leaves `req[i]`
+unchanged.
 
-**Why the traversal is bounded.** Each jump in `firstChange` skips
-requirements that leave `r` unchanged. Among these, each successive
-visited requirement strictly tightens the preceding one. They can
-therefore visit at most `AnyLocation`, `AnyRegister` and one fixed
-location, in that order. Distinct fixed locations conflict.
-A fixed stack cell or a non-allocatable fixed register conflicts with
-`AnyRegister` immediately. Thus each table entry takes constant work, and
-the entire pass takes linear time. A query also takes constant time because
-each change of the running summary follows the same bounded progression.
-The first incompatible index, when present, is the
-[constraint-driven cut](#constraint-driven-splits).
+**Query the slice by following the links directly.** Start at the first
+occurrence. At each visited index `i`, the intersection so far is exactly
+`req[i]`. The next change either conflicts with that requirement or
+tightens it to exactly the requirement at the new index. This follows
+from the three allowed forms. A compatible change from `AnyLocation`
+accepts the new requirement, and `AnyRegister` can tighten only to a
+fixed register in the allocatable pool. A fixed location cannot tighten
+further. Repeated references to the same storage leave the first spelling
+intact.
+
+```text
+summarize(beginIdx, endIdx):
+    if beginIdx == endIdx:
+        return AnyLocation
+    i = beginIdx
+    while nextChange[i] < endIdx:
+        j = nextChange[i]
+        if intersect(req[i], req[j]) == Incompatible:
+            return Incompatible(j)
+        i = j
+    return req[i]
+```
+
+A link at or beyond the exclusive end finishes the query without reading
+the destination. A conflict returns the absolute bundle index of the first
+incompatible occurrence, which gives the [constraint-driven cut](#constraint-driven-splits).
+
+**Bounds.** While building an entry, the requirements skipped by successive
+jumps all accept `req[i]` and strictly tighten along the chain. At most
+three jumps are possible, through `AnyLocation`, `AnyRegister` and a fixed
+location. Construction takes linear time. A query takes at most two
+successful tightenings and one failed intersection, independent of the
+slice length.
 
 ### Looking up an occurrence during assignment
 

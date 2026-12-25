@@ -562,8 +562,9 @@ Hold packing and the eviction weight function fixed throughout the search.
 - [x] **8c.5** Construct [`nextChange`](../src/jit/allocation/requirements.cpp)
   in one backwards pass using the target's register pool. Compare every
   entry with a [forward scan](../tests/test_jit_allocation_requirements.cpp).
-- [ ] **8c.6** Use it for requirement summaries and the first incompatible
-  occurrence.
+- [x] **8c.6** Follow [`nextChange` links](jit-register-allocation-strategies.md#constant-time-requirement-queries)
+  directly to find the requirement summary or first incompatible occurrence.
+  Compare every subrange of the four-occurrence test sequences with a direct scan.
 - [ ] **8c.7** Compare accelerated queries with direct scans, including
   empty occurrence slices. Verify that slices share the finished tables.
 
