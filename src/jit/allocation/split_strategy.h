@@ -3,12 +3,10 @@
 
 #include "jit/allocation/split.h"
 
-#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
-#include <variant>
 
 namespace cl::jit::allocation
 {
@@ -45,14 +43,9 @@ namespace cl::jit::allocation
         uint64_t coldest_ = 1;
     };
 
-    // The first incompatible occurrence ends the longest compatible prefix.
-    inline Cut constraint_cut(const Bundle &bundle, const Slice &slice)
-    {
-        const auto &conflict = std::get<Incompatible>(slice.requirement);
-        assert(slice.bounds.begin_idx < conflict.index &&
-               conflict.index < slice.bounds.end_idx);
-        return cut_before(bundle, conflict.index);
-    }
+    // Start with the longest compatible prefix and consider cheaper entries.
+    Cut constraint_cut(const Bundle &bundle, const Slice &slice,
+                       std::span<const Frequency> frequencies);
 
     // Requires the saved probes from an unsuccessful free search for this
     // nonempty slice. Leave their iterators intact for the availability search.
@@ -88,7 +81,8 @@ namespace cl::jit::allocation
     // Requires a nonempty, splittable slice with compatible requirements.
     // May consume the probes. Discard them before applying the cut.
     Cut pressure_cut(const Bundle &bundle, const Slice &slice,
-                     std::span<ConflictProbe> conflicts);
+                     std::span<ConflictProbe> conflicts,
+                     std::span<const Frequency> frequencies);
 }  // namespace cl::jit::allocation
 
 #endif  // CL_JIT_ALLOCATION_SPLIT_STRATEGY_H

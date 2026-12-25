@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <variant>
 
 namespace cl::jit::allocation
 {
@@ -190,6 +191,37 @@ namespace cl::jit::allocation
         return cut;
     }
 
+    namespace
+    {
+        // Queries advance in position order. With no register candidates
+        // the whole remaining slice is unavailable.
+        std::optional<Position>
+        occupied_until(Position start, Position stop,
+                       std::span<ConflictProbe> conflicts)
+        {
+            Position earliest_end = stop;
+            for(ConflictProbe &probe: conflicts)
+            {
+                if(!probe.location.is_register())
+                    continue;
+                // A new occupant may start exactly where the last one ended.
+                while(probe.current.interval.stop <= start)
+                {
+                    const auto hit = probe.remaining.next();
+                    if(!hit)
+                        return std::nullopt;
+                    probe.current = *hit;
+                }
+                if(probe.current.interval.start > start)
+                    return std::nullopt;
+                earliest_end =
+                    std::min(earliest_end, probe.current.interval.stop);
+            }
+
+            return earliest_end;
+        }
+    }  // namespace
+
     std::optional<Cut> earliest_available(const Bundle &bundle,
                                           const Slice &slice,
                                           std::span<ConflictProbe> conflicts)
@@ -201,36 +233,77 @@ namespace cl::jit::allocation
             const Position start =
                 cut->transfer ? *cut->transfer
                               : bundle.occurrences[cut->index].position;
-            Position earliest_end = slice.coverage.stop;
-            for(ConflictProbe &probe: conflicts)
-            {
-                if(!probe.location.is_register())
-                    continue;
-                // A new occupant may start exactly where the last one ended.
-                while(probe.current.interval.stop <= start)
-                {
-                    const auto hit = probe.remaining.next();
-                    if(!hit)
-                        return cut;
-                    probe.current = *hit;
-                }
-                if(probe.current.interval.start > start)
-                    return cut;
-                earliest_end =
-                    std::min(earliest_end, probe.current.interval.stop);
-            }
-
-            // No candidate register, or all occupied through the end.
-            if(earliest_end == slice.coverage.stop)
+            const auto end =
+                occupied_until(start, slice.coverage.stop, conflicts);
+            if(!end)
+                return cut;
+            if(*end == slice.coverage.stop)
                 break;
-            assert(earliest_end > start);
-            from = earliest_end;
+            assert(*end > start);
+            from = *end;
         }
         return std::nullopt;
     }
 
     namespace
     {
+        enum class Refinement
+        {
+            Prefix,
+            Availability,
+            Bisection
+        };
+
+        Cut refine(const Bundle &bundle, const Slice &slice, Cut baseline,
+                   std::span<const Frequency> frequencies, Refinement mode,
+                   std::span<ConflictProbe> conflicts = {})
+        {
+            if(frequencies.size() == 1)
+                return baseline;
+
+            const SliceBounds &bounds = slice.bounds;
+            const auto smaller_child = [&](Cut cut) {
+                return std::min(cut.index - bounds.begin_idx,
+                                bounds.end_idx - cut.index);
+            };
+            Cut best = baseline;
+            std::optional<uint64_t> best_cost;
+            const auto visit = [&](Direction direction) {
+                LoopCutCursor cursor(bundle, bounds, baseline, frequencies,
+                                     direction);
+                while(const auto candidate = cursor.next())
+                {
+                    // Earlier prefixes already fit. Later exits must have a
+                    // register free at the independent definition's start.
+                    if(mode == Refinement::Availability &&
+                       occupied_until(
+                           bundle.occurrences[candidate->index].position,
+                           slice.coverage.stop, conflicts))
+                        continue;
+
+                    if(!best_cost)
+                        best_cost =
+                            cut_cost(bundle, slice, baseline, frequencies);
+                    const uint64_t cost =
+                        cut_cost(bundle, slice, *candidate, frequencies);
+                    // Each direction visits nearest first. Only bisection
+                    // compares candidates from opposite directions on a tie.
+                    if(cost < *best_cost ||
+                       (cost == *best_cost && mode == Refinement::Bisection &&
+                        smaller_child(*candidate) > smaller_child(best)))
+                    {
+                        best = *candidate;
+                        best_cost = cost;
+                    }
+                }
+            };
+            if(mode != Refinement::Availability)
+                visit(Direction::Earlier);
+            if(mode != Refinement::Prefix)
+                visit(Direction::Later);
+            return best;
+        }
+
         Cut trim_singleton(const Bundle &bundle, const Slice &slice)
         {
             const SliceBounds &bounds = slice.bounds;
@@ -252,8 +325,19 @@ namespace cl::jit::allocation
         }
     }  // namespace
 
+    Cut constraint_cut(const Bundle &bundle, const Slice &slice,
+                       std::span<const Frequency> frequencies)
+    {
+        const auto &conflict = std::get<Incompatible>(slice.requirement);
+        assert(slice.bounds.begin_idx < conflict.index &&
+               conflict.index < slice.bounds.end_idx);
+        return refine(bundle, slice, cut_before(bundle, conflict.index),
+                      frequencies, Refinement::Prefix);
+    }
+
     Cut pressure_cut(const Bundle &bundle, const Slice &slice,
-                     std::span<ConflictProbe> conflicts)
+                     std::span<ConflictProbe> conflicts,
+                     std::span<const Frequency> frequencies)
     {
         const auto &bounds = slice.bounds;
         assert(slice.splittable && bounds.begin_idx < bounds.end_idx);
@@ -262,14 +346,18 @@ namespace cl::jit::allocation
         {
             if(const auto prefix =
                    longest_free_prefix(bundle, slice, conflicts))
-                return *prefix;
+                return refine(bundle, slice, *prefix, frequencies,
+                              Refinement::Prefix);
             if(const auto available =
                    earliest_available(bundle, slice, conflicts))
-                return *available;
+                return refine(bundle, slice, *available, frequencies,
+                              Refinement::Availability, conflicts);
         }
         const OccurrenceIndex count = bounds.end_idx - bounds.begin_idx;
         if(count >= 2)
-            return cut_before(bundle, bounds.begin_idx + count / 2);
+            return refine(bundle, slice,
+                          cut_before(bundle, bounds.begin_idx + count / 2),
+                          frequencies, Refinement::Bisection);
         return trim_singleton(bundle, slice);
     }
 }  // namespace cl::jit::allocation

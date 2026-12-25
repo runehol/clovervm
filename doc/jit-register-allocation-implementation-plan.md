@@ -775,8 +775,9 @@ so the tests can populate occupancy through real placements and evictions.
   the cut. Compare the smaller-child traversal against a full connection scan.
 - [x] **8i.8b** Find alternative occurrence cuts at transitions to lower
   execution frequencies on either side of the baseline cut.
-- [ ] **8i.8c** Compare candidate costs and integrate loop-aware selection
-  with the split searches. Check against exhaustive legal cuts on small inputs.
+- [x] **8i.8c** Share earlier-entry refinement between compatible and
+  conflict-free prefixes. Check register availability at later exits and
+  favor balanced bisection on ties. Compare with exhaustive cuts on small inputs.
 - [ ] **8i.9** Complete the allocation loop. Start the rotation counter at
   zero and advance it once per decision. Report a blocked state only
   after ruling out permitted steps for the selected pending slice.

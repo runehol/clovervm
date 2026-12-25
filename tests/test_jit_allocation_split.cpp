@@ -7,9 +7,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -69,7 +71,7 @@ namespace cl::jit::allocation
         }
 
         // Five block-local ranges with room for skipped blocks between them.
-        PackedProblem pack_chain()
+        LiveRangeScan chain_scan()
         {
             using A = OccurrenceAnchor;
             using enum OccurrenceKind;
@@ -87,6 +89,12 @@ namespace cl::jit::allocation
                     scan.connections.push_back(
                         {{LiveRangeId(i - 1), 1}, {LiveRangeId(i), 0}});
             }
+            return scan;
+        }
+
+        PackedProblem pack_chain()
+        {
+            const LiveRangeScan scan = chain_scan();
             constexpr Frequency uniform[] = {{0, 1}};
             return finalize(test::target, scan, pack(scan), uniform);
         }
@@ -739,8 +747,124 @@ namespace cl::jit::allocation
         }
     }
 
+    TEST(JitAllocationSplit, ConstraintsAndPressurePreferTheSameColderEntry)
+    {
+        constexpr Frequency frequencies[] = {
+            {0, 1}, {16, 10}, {32, 100}, {48, 10}, {64, 1}};
+        LiveRangeScan scan = chain_scan();
+        scan.connections[1].frequency = scan.connections[2].frequency = 10;
+        const SliceBounds bounds{0, 10, {}, {}};
+        const BundleId id(0);
+        const auto problem =
+            finalize(test::target, scan, pack(scan), frequencies);
+        const Bundle &bundle = problem.bundle(id);
+        const Slice slice = make_slice(test::target, problem, id, bounds);
+        const auto x0 = PhysicalLocation::reg(test::gprs[0]);
+        OccupancyTable occupancy;
+        occupancy.get_or_create(x0).push_back({{38, 39}, SliceId(0)});
+        std::array conflicts{std::get<ConflictProbe>(
+            probe(bundle, slice.coverage, occupancy, x0))};
+        ASSERT_EQ((Cut{5, 38}), longest_free_prefix(bundle, slice, conflicts));
+        EXPECT_EQ((Cut{2, {}}),
+                  pressure_cut(bundle, slice, conflicts, frequencies));
+
+        scan.live_ranges[0].occurrences[0].requirement = FixedLocation{x0};
+        scan.live_ranges[2].occurrences[1].requirement =
+            FixedLocation{PhysicalLocation::reg(test::gprs[1])};
+        const auto fixed =
+            finalize(test::target, scan, pack(scan), frequencies);
+        const Slice incompatible = make_slice(test::target, fixed, id, bounds);
+        ASSERT_EQ(5u, std::get<Incompatible>(incompatible.requirement).index);
+        const Cut chosen =
+            constraint_cut(fixed.bundle(id), incompatible, frequencies);
+        EXPECT_EQ((Cut{2, {}}), chosen);
+        EXPECT_TRUE(std::holds_alternative<LocationRequirement>(
+            make_slice(test::target, fixed, id,
+                       split_bounds(bounds, chosen).left)
+                .requirement));
+    }
+
+    TEST(JitAllocationSplit, LoopExitsRequireAvailabilityAndPreferEarlierTies)
+    {
+        constexpr Frequency frequencies[] = {
+            {0, 1}, {16, 10}, {32, 100}, {48, 10}, {64, 1}};
+        LiveRangeScan scan = chain_scan();
+        scan.connections[1].frequency = scan.connections[2].frequency = 10;
+        const auto problem =
+            finalize(test::target, scan, pack(scan), frequencies);
+        const Bundle &bundle = problem.bundle(BundleId(0));
+        const Slice slice =
+            make_slice(test::target, problem, BundleId(0), {0, 10, {}, {}});
+        const auto x0 = PhysicalLocation::reg(test::gprs[0]);
+        const auto x1 = PhysicalLocation::reg(test::gprs[1]);
+        // Try every pair of occupancies at both exits. The first free
+        // position inside the loop is 36. Neither exit is free in all cases.
+        for(unsigned a = 0; a < 4; ++a)
+            for(unsigned b = 0; b < 4; ++b)
+            {
+                OccupancyTable occupancy;
+                const auto conflict = [&](PhysicalLocation reg, unsigned mask) {
+                    auto &entries = occupancy.get_or_create(reg);
+                    entries.push_back({{1, 35}, SliceId(0)});
+                    if(mask & 1)
+                        entries.push_back({{49, 50}, SliceId(1)});
+                    if(mask & 2)
+                        entries.push_back({{65, 66}, SliceId(2)});
+                    return std::get<ConflictProbe>(
+                        probe(bundle, slice.coverage, occupancy, reg));
+                };
+                std::array probes{conflict(x0, a), conflict(x1, b)};
+                Cut expected{5, 36};
+                if(!(a & b & 2))
+                    expected = {8, {}};
+                else if(!(a & b & 1))
+                    expected = {6, {}};
+                EXPECT_EQ(expected,
+                          pressure_cut(bundle, slice, probes, frequencies));
+            }
+        // Equal connection costs leave the earliest viable exit in place.
+        const auto tied = pack_chain();
+        const Slice other =
+            make_slice(test::target, tied, BundleId(0), slice.bounds);
+        OccupancyTable occupancy;
+        occupancy.get_or_create(x0).push_back({{1, 35}, SliceId(0)});
+        std::array probes{std::get<ConflictProbe>(
+            probe(tied.bundle(BundleId(0)), other.coverage, occupancy, x0))};
+        EXPECT_EQ((Cut{6, {}}), pressure_cut(tied.bundle(BundleId(0)), other,
+                                             probes, frequencies));
+    }
+
+    TEST(JitAllocationSplit, LoopBisectionMatchesAllCutsOnNestedChain)
+    {
+        constexpr Frequency frequencies[] = {
+            {0, 1}, {16, 10}, {32, 100}, {48, 10}, {64, 1}};
+        LiveRangeScan scan = chain_scan();
+        scan.connections[1].frequency = scan.connections[2].frequency = 10;
+        const auto problem =
+            finalize(test::target, scan, pack(scan), frequencies);
+        const Bundle &bundle = problem.bundle(BundleId(0));
+        const SliceBounds cases[] = {
+            {0, 10, {}, {}}, {1, 10, 2, {}}, {0, 9, {}, 68}, {2, 8, {}, {}}};
+        for(const SliceBounds &bounds: cases)
+        {
+            const Slice slice =
+                make_slice(test::target, problem, BundleId(0), bounds);
+            const Cut chosen = pressure_cut(bundle, slice, {}, frequencies);
+            ASSERT_TRUE(legal_cut(bundle, bounds, chosen));
+            const auto score = [&](Cut cut) {
+                const auto left = cut.index - bounds.begin_idx;
+                const auto right = bounds.end_idx - cut.index;
+                return std::pair{cut_cost(bundle, slice, cut, frequencies),
+                                 std::max(left, right) - std::min(left, right)};
+            };
+            for(Cut cut: enumerate_cuts(bundle, bounds))
+                EXPECT_LE(score(chosen), score(cut));
+        }
+    }
+
     TEST(JitAllocationSplit, PressurePrefersPrefixThenAvailabilityThenBisection)
     {
+        constexpr Frequency uniform[] = {{0, 1}};
         const PackedProblem problem = pack_example();
         const Bundle &bundle = problem.bundles.front();
         const Slice slice =
@@ -751,22 +875,23 @@ namespace cl::jit::allocation
             occupancy.get_or_create(x0).push_back({occupied, SliceId(0)});
             std::array conflicts{std::get<ConflictProbe>(
                 probe(bundle, slice.coverage, occupancy, x0))};
-            return pressure_cut(bundle, slice, conflicts);
+            return pressure_cut(bundle, slice, conflicts, uniform);
         };
 
         // A right child could start at 2, but the prefix takes precedence.
         EXPECT_EQ((Cut{4, 10}), choose({11, 13}));
         EXPECT_EQ((Cut{4, 12}), choose({1, 11}));
         EXPECT_EQ((Cut{3, 8}), choose({1, 19}));
-        EXPECT_EQ((Cut{3, 8}), pressure_cut(bundle, slice, {}));
+        EXPECT_EQ((Cut{3, 8}), pressure_cut(bundle, slice, {}, uniform));
 
         // The midpoint is relative to the slice. Here it separates values.
         const Slice tail =
             make_slice(test::target, problem, BundleId(0), {4, 7, 12, {}});
-        EXPECT_EQ((Cut{5, std::nullopt}), pressure_cut(bundle, tail, {}));
+        EXPECT_EQ((Cut{5, std::nullopt}),
+                  pressure_cut(bundle, tail, {}, uniform));
         const Slice def =
             make_slice(test::target, problem, BundleId(0), {5, 6, {}, 18});
-        EXPECT_EQ((Cut{6, 14}), pressure_cut(bundle, def, {}));
+        EXPECT_EQ((Cut{6, 14}), pressure_cut(bundle, def, {}, uniform));
     }
 
     TEST(JitAllocationSplit, PressureMinimizesRetainedSingletonCoverage)
@@ -815,7 +940,8 @@ namespace cl::jit::allocation
                             expected = cut;
                         }
                     }
-                    EXPECT_EQ(expected, pressure_cut(bundle, slice, {}));
+                    EXPECT_EQ(expected,
+                              pressure_cut(bundle, slice, {}, uniform));
                 }
         }
     }
@@ -852,7 +978,7 @@ namespace cl::jit::allocation
             const Slice &slice = state.slice(parent);
             ASSERT_TRUE(
                 std::holds_alternative<Incompatible>(slice.requirement));
-            const Cut cut = constraint_cut(bundle, slice);
+            const Cut cut = constraint_cut(bundle, slice, uniform);
             ASSERT_EQ(expected, cut);
             ASSERT_TRUE(legal_cut(bundle, slice.bounds, cut));
             const auto [left, right] =

@@ -2841,7 +2841,7 @@ index and transfer point are legal.
 
 #### Constraint-driven splits
 
-**Choose the longest prefix with compatible location requirements.**
+**Start with the longest prefix with compatible location requirements.**
 The [requirement query](#constant-time-requirement-queries) returns the
 index of the first occurrence that makes the intersection empty. Cut
 immediately before that occurrence. Since each occurrence is individually
@@ -2851,7 +2851,12 @@ occurrences of the same value, choose the latest legal transfer point,
 `Early` of the first incompatible use. A cut before an independent
 definition requires no transfer.
 
-For example, in `Def(x0), Use(AnyRegister), Use(x1)`, the prefix keeps
+Compare this baseline with earlier loop entries using the same
+[cut cost](#cost-of-a-split) and longest-prefix tie-break as the
+conflict-free prefix search. Every shorter prefix remains compatible.
+The right child may still require another constraint-driven split.
+
+For example, in `Def(x0), Use(AnyRegister), Use(x1)`, the baseline keeps
 the definition and the flexible use. Ignore other slices when choosing
 both the cut and the transfer point. If a clobber occupies `x0` before
 the transfer, leave that interference to pressure-driven splitting.
@@ -2881,6 +2886,8 @@ Stop at the first option that yields a legal cut.
    A [Late use already at minimum coverage](#splitting-a-late-use-at-minimum-coverage)
    can still shed its outgoing continuation at Early.
 
+#### Loop-aware cut selection
+
 Use the [frequency intervals](#estimating-execution-frequency) to approximate
 enclosing loop boundaries. On each side of the proposed cut, start at
 the adjacent occurrence and [walk the frequency intervals](../src/jit/allocation/split_strategy.cpp)
@@ -2891,18 +2898,20 @@ exclude that index from the rest of the search. Adjacent loops with
 the same frequency may be indistinguishable. This affects the candidates
 considered by the strategy and leaves cut legality unchanged.
 
-For the first three options, compare the proposed cut with the following
-legal alternatives at enclosing loop boundaries. Minimize the
+For both kinds of split, [compare the baseline](../src/jit/allocation/split_strategy.cpp)
+with legal alternatives at enclosing loop boundaries. Score the baseline
+only when the first viable alternative appears. Singleton trims remain
+unchanged. Minimize the
 [estimated cost](#cost-of-a-split) among these candidates, then apply the
 tie-break for that option.
 
 | Option | Additional candidates | Tie-break |
 |---|---|---|
-| Conflict-free prefix | Earlier loop entries leaving a conflict-free prefix | Longest prefix |
+| Compatible or conflict-free prefix | Earlier loop entries | Longest prefix |
 | Earliest available register | Later loop exits with a register free at the right child's start | Earliest start |
 | Bisection | Loop entries and exits | Smallest difference in child occurrence counts |
 
-**The last two options make the search complete.** Empty slices qualify
+**Bisection and singleton trimming make pressure splitting complete.** Empty slices qualify
 for the spill fallback. A nonempty slice reaching this search is
 splittable. With two or more occurrences [any interior index works](#constant-time-splittability).
 With one occurrence the same test supplies a legal trim.
