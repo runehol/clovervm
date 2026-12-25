@@ -129,7 +129,7 @@ private def finish (p : Problem) {bs : Array (Bundle target)}
     resolve their indices against the last successful step. -/
 private def runActions (p : Problem) {bs : Array (Bundle target)}
     (initial : {s : Assignment bs // s.Valid (machine p.config)})
-    (actions : Array (StepRecord bs)) :
+    (actions : Array (StepRecord bs)) (observe : Bool → Assignment bs → Json) :
     {s : Assignment bs // s.Valid (machine p.config)} × Json := Id.run do
   let mut s := initial
   let mut steps := #[]
@@ -137,8 +137,7 @@ private def runActions (p : Problem) {bs : Array (Bundle target)}
     let step := s.val.tryStep (machine p.config) p.weight r.selected r.action
     if let some accepted := step then
       s := ⟨accepted.successor, accepted.preserves_valid (targetLaws p.valid) s.property⟩
-    steps := steps.push (Json.mkObj [("accepted", toJson step.isSome),
-      ("assignment", inspectAssignment p s.val)])
+    steps := steps.push (observe step.isSome s.val)
   return (s, .arr steps)
 
 private def scoreFields (c : CostCounts) : List (String × Json) :=
@@ -177,11 +176,12 @@ private def searchFields (p : Problem) {bs : Array (Bundle target)}
 
 inductive Mode where
   | inspect
+  | compact
   | reference
   | search (limit : Nat)
 
 /-- All modes use the same packing and validate fixture actions.
-    Only inspection applies them. -/
+    Inspection and compact comparison apply them. -/
 def run (j : Json) (mode : Mode := .inspect) : Except String Json := do
   let obj ← j.getObj?
   let p ← decodeProblem (.obj (obj.erase "actions"))
@@ -203,8 +203,14 @@ def run (j : Json) (mode : Mode := .inspect) : Except String Json := do
     match actions with
     | none => return finish p packed initial valid result
     | some rs =>
-      let (final, steps) := runActions p ⟨initial, valid⟩ rs
+      let (final, steps) := runActions p ⟨initial, valid⟩ rs fun accepted s =>
+        Json.mkObj [("accepted", toJson accepted), ("assignment", inspectAssignment p s)]
       return finish p packed final.val final.property (result.setObjVal! "steps" steps)
+  | .compact =>
+    let (final, accepted) := runActions p ⟨Assignment.initial bs, Assignment.initial_valid packed.valid⟩
+      (actions.getD #[]) fun ok _ => toJson ok
+    return Json.mkObj (common ++ [("accepted", accepted),
+      ("assignment", inspectAssignment p final.val)])
   | .reference =>
     let laws := targetLaws p.valid
     let strategy := Strategy.reference laws packed.valid p.weight

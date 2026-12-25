@@ -238,6 +238,17 @@ private def checkSpillPublication (result : Json) : IO Unit := do
     expectField x "location" (Json.mkObj [("spill", toJson 0), ("size", toJson size)])
     let _ ← checkTrace noRegs spilled
 
+private def compactExpected (report : Json) : IO Json := do
+  let mut final ← IO.ofExcept (report.getObjVal? "assignment")
+  let mut accepted := #[]
+  if let .ok (.arr steps) := report.getObjVal? "steps" then
+    for step in steps do
+      accepted := accepted.push (← IO.ofExcept (step.getObjVal? "accepted"))
+      final ← IO.ofExcept (step.getObjVal? "assignment")
+  return Json.mkObj [("feasible", ← IO.ofExcept (report.getObjVal? "feasible")),
+    ("bundles", ← IO.ofExcept (report.getObjVal? "bundles")),
+    ("accepted", .arr accepted), ("assignment", final)]
+
 def main : IO Unit := IO.FS.withTempDir fun temp => do
   let .ok p := Lean.Json.parse input >>= decodeProblem | throw (IO.userError "invalid fixture")
   checkActions
@@ -253,6 +264,7 @@ def main : IO Unit := IO.FS.withTempDir fun temp => do
         output.stderr.startsWith "allocator_lean: " do
       throw (IO.userError s!"expected failure for {args}")
   reject #[]
+  reject #["--compact"]
   reject #["--reference"]
   reject #[file.toString]
   for text in ["{", "{}"] do
@@ -273,7 +285,18 @@ def main : IO Unit := IO.FS.withTempDir fun temp => do
     let actual ← IO.ofExcept (Lean.Json.parse output.stdout)
     unless actual == want do throw (IO.userError s!"{name} mismatch: {actual.compress}")
     return actual
-  let _ ← check "packing" input expected #[]
+  let checkCompact := fun (text : String) (report : Json) => do
+    let want ← compactExpected report
+    let _ ← check "compact" text want.compress #["--compact"]
+    pure ()
+  let initial ← check "packing" input expected #[]
+  checkCompact input initial
+  let plain ← IO.ofExcept (Lean.Json.parse input)
+  checkCompact (plain.setObjVal! "actions" (.arr #[])).compress initial
+  let fanout ← IO.ofExcept (Lean.Json.parse (include_str "fixtures/allocation-fanout.json"))
+  let actions ← IO.ofExcept (fanout.getObjVal? "actions" >>= Json.getArr?)
+  let splits := fanout.setObjVal! "actions" (.arr (actions.extract 0 3))
+  checkCompact splits.compress (← IO.ofExcept (run splits))
   let _ ← check "reversed packing" (include_str "fixtures/allocation-reversed.json")
     (include_str "fixtures/allocation-reversed.expected.json") #[]
   let ref ← check "reference" input reference #["--reference"]
@@ -335,9 +358,11 @@ def main : IO Unit := IO.FS.withTempDir fun temp => do
               input.replace r#""version": 1"# r#""version": 1, "actions": null"#] do
     IO.FS.writeFile file bad
     reject #[file.toString]
+    reject #["--compact", file.toString]
     reject #["--reference", file.toString]
     reject #["--search", "100", file.toString]
   let report ← check "eviction" actionInput (include_str "fixtures/allocation-actions.expected.json") #[]
+  checkCompact actionInput report
   let states ← checkSteps (← IO.ofExcept (report.getObjVal? "assignment"))
     (← IO.ofExcept (report.getObjVal? "steps")) [true, true, true, true, true, false, true, true]
   let some (.arr #[.arr #[early, arg], .arr #[dst], .arr #[temp]]) := (states[4]? : Option Json)

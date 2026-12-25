@@ -5,8 +5,9 @@ defines the algorithm. This checklist tracks the replacement allocator separatel
 from the [existing allocator ledger](jit-register-allocation-progress.md).
 
 Build executable mechanisms in Lean first. Prove their guarantees for every
-permitted strategy, then compare Lean and C++ on shared fixtures. Keep the existing
-allocator in production until the replacement passes the integration checks.
+permitted strategy, then exercise the Lean and C++ mechanisms with the same
+fixture actions. Keep the existing allocator in production until the replacement
+passes the integration checks.
 Check off a task when its implementation and accompanying checks land.
 
 ## 1. Scanned problem and minimum coverage
@@ -426,10 +427,27 @@ check the resulting occurrence order and ownership.
   and expected observations as JSON. Check packing order, repeated splits,
   eviction and retry, spill reuse, blocked allocation and decoding failures
   through the Lean CLI.
-- [ ] Add a C++ runner alongside each mechanism below. Compare both runners
-  after each fixture action, then compare published effects. Save
-  minimized discrepancies as fixtures. Independent strategies may produce
-  different legal assignments.
+
+### Compare allocation mechanisms
+
+Give both test runners the same problem and ordered fixture actions. Each
+runner packs the problem, constructs its own initial assignment and applies
+the actions directly. Keep all serialization and observation in the runners.
+The production allocator needs no tracing hooks.
+
+- [ ] Compare one acceptance bit per attempt and one final assignment.
+  A rejected action leaves the state unchanged and execution continues.
+  Compare active slices in partition order within each bundle, matching
+  bundles by first anchor. Omit retired IDs and intermediate snapshots.
+  With no actions, the final state is the initial assignment.
+- [ ] For complete assignments, include the published allocation in the
+  final comparison once C++ publication is available. Compare locations by
+  anchor and typed parallel transfers by position or `BlockEdgeId` before
+  graph attachment. Preserve phase order and ignore move order within a
+  parallel set. Normalize spill locations using the mapping from 8f.4.
+  Use eight-byte spills until the Lean fixture layout supports other widths.
+- [ ] Diagnose discrepancies by rerunning shorter action prefixes. Save
+  minimized failing problems and actions as regression fixtures.
 
 ### Explore allocation paths to improve heuristics
 
@@ -603,9 +621,17 @@ Hold packing and the eviction weight function fixed throughout the search.
   unassigned parent in the partition. Retired IDs remain readable.
 - [x] **8e.4** Find the [owning slice](../src/jit/allocation/allocation_state.cpp) by [binary search on exclusive ends](jit-register-allocation-strategies.md#looking-up-an-occurrence-during-assignment).
   Check consecutive empty slices against a linear scan.
-- [ ] **8e.5** Run split actions through both differential runners. Compare
-  acceptance and the complete partition after each attempt, continuing after
-  rejected cuts.
+- [ ] **8e.5** [Compare split actions](#compare-allocation-mechanisms).
+  - [x] **8e.5a** Add `--compact` to the [Lean runner](../proofs/jit/CloverJIT/AllocationDifferential/Runner.lean).
+    Reuse the action loop and serialize only acceptance bits and the final
+    assignment for differential tests. Preserve the existing inspection mode.
+  - [ ] **8e.5b** Decode split fixtures in the [C++ runner](../tests/allocation_differential/main.cpp).
+    Resolve the first anchor to a bundle and the current partition index to
+    a slice ID. Call `can_split` before `split`. Report the same compact result.
+  - [ ] **8e.5c** Extend the [comparator](../tests/allocation_differential/compare.py)
+    to check acceptance and final partitions. Cover independent definitions,
+    repeated points, empty slices, invalid cuts followed by valid cuts,
+    changing partition indices and different bundle orders.
 
 ### 8f. Location eligibility and spill storage
 
@@ -646,10 +672,11 @@ Hold packing and the eviction weight function fixed throughout the search.
   outside the incoming slice's coverage.
 - [ ] **8h.4** Reconstruct occupancy from active assignments after each step
   in tests and compare it with the maintained vectors.
-- [ ] **8h.5** Compare mixed `Place` and `Split` sequences with
-  [Lean](../proofs/jit/CloverJIT/AllocationDifferential/Runner.lean).
-  Compare acceptance and state after every attempt. Rejection must preserve
-  assignments, partitions, occupancy and frame extent.
+  Check locally that rejected placements preserve assignments, partitions,
+  occupancy and frame extent.
+- [ ] **8h.5** Extend [mechanism comparisons](#compare-allocation-mechanisms)
+  to mixed `Place` and `Split` fixtures, including eviction, retry and spill
+  reuse. Compare acceptance and the final assignment.
 
 ### 8i. Pending queue and allocation strategy
 
@@ -674,9 +701,10 @@ Hold packing and the eviction weight function fixed throughout the search.
   legal cuts on small inputs.
 - [ ] **8i.9** Complete the allocation loop. Report a blocked state only
   after ruling out permitted steps for the selected pending slice.
-- [ ] **8i.10** Validate C++ strategy choices against Lean on shared fixtures
-  and generated cases with fixed seeds. Check that every chosen action is
-  permitted and produces the same state. Heuristic choices may differ.
+- [ ] **8i.10** Exercise the C++ strategy on shared fixtures and generated
+  cases with fixed seeds. Check preconditions in Debug builds and require
+  completion on feasible inputs. Independent strategies may make different
+  legal choices.
 
 ## 9. Integrate and replace the existing allocator
 
@@ -712,9 +740,9 @@ Hold packing and the eviction weight function fixed throughout the search.
 
 ### Verify and switch over
 
-- [ ] Run both allocators on replacement scanner output and compare
-  published effects for shared fixture actions.
-  Run the [allocator regressions](../tests/test_jit_register_allocator.cpp),
+- [ ] [Compare final publications](#compare-allocation-mechanisms) for
+  complete fixture sequences, including problems from the replacement scanner.
+- [ ] Run the [allocator regressions](../tests/test_jit_register_allocator.cpp),
   materializer comparisons and end-to-end JIT tests with both pipelines.
   Compare observable behavior even when the chosen locations differ.
 - [ ] Once these checks pass, switch the production driver to the replacement.
