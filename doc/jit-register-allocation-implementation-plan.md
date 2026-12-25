@@ -767,7 +767,7 @@ so the tests can populate occupancy through real placements and evictions.
   with one binary search. Compare against exhaustive legal cuts on small slices.
 - [x] **8i.7b** Advance a shared occurrence cursor to the first legal cut
   whose right child starts at or after a requested position.
-- [ ] **8i.7c** Find the earliest available register by resuming the saved
+- [x] **8i.7c** Find the earliest available register by resuming the saved
   overlap iterators and advancing the shared cursor.
 - [ ] **8i.7d** Compose the pressure-driven searches with occurrence-count
   bisection and single-occurrence trimming as fallbacks.

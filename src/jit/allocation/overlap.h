@@ -77,7 +77,8 @@ namespace cl::jit::allocation
     struct ConflictProbe
     {
         PhysicalLocation location;
-        OccupiedInterval first;
+        // Initially the first intersection. Availability search advances it.
+        OccupiedInterval current;
         OverlapIterator remaining;
     };
 

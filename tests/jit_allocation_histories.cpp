@@ -78,7 +78,7 @@ namespace cl::jit::allocation::test
             const auto *conflict = std::get_if<ConflictProbe>(&result);
             ASSERT_NE(nullptr, conflict);
             ASSERT_EQ(location, conflict->location);
-            ASSERT_EQ(expected.front(), conflict->first);
+            ASSERT_EQ(expected.front(), conflict->current);
             OverlapIterator it = conflict->remaining;
             for(size_t i = 1; i < expected.size(); ++i)
                 ASSERT_EQ(expected[i], it.next());

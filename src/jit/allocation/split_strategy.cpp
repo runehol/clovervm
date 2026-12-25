@@ -17,7 +17,7 @@ namespace cl::jit::allocation
         Position limit = slice.coverage.start;
         for(const ConflictProbe &probe: conflicts)
             if(probe.location.is_register())
-                limit = std::max(limit, probe.first.interval.start);
+                limit = std::max(limit, probe.current.interval.start);
         if(limit == slice.coverage.start)
             return std::nullopt;
 
@@ -87,5 +87,44 @@ namespace cl::jit::allocation
         const Cut cut{index_, transfer};
         assert(legal_cut(bundle_, bounds_, cut));
         return cut;
+    }
+
+    std::optional<Cut> earliest_available(const Bundle &bundle,
+                                          const Slice &slice,
+                                          std::span<ConflictProbe> conflicts)
+    {
+        CutCursor cursor(bundle, slice.bounds);
+        Position from = slice.coverage.start;
+        while(const auto cut = cursor.advance_to(from))
+        {
+            const Position start =
+                cut->transfer ? *cut->transfer
+                              : bundle.occurrences[cut->index].position;
+            Position earliest_end = slice.coverage.stop;
+            for(ConflictProbe &probe: conflicts)
+            {
+                if(!probe.location.is_register())
+                    continue;
+                // A new occupant may start exactly where the last one ended.
+                while(probe.current.interval.stop <= start)
+                {
+                    const auto hit = probe.remaining.next();
+                    if(!hit)
+                        return cut;
+                    probe.current = *hit;
+                }
+                if(probe.current.interval.start > start)
+                    return cut;
+                earliest_end =
+                    std::min(earliest_end, probe.current.interval.stop);
+            }
+
+            // No candidate register, or all occupied through the end.
+            if(earliest_end == slice.coverage.stop)
+                break;
+            assert(earliest_end > start);
+            from = earliest_end;
+        }
+        return std::nullopt;
     }
 }  // namespace cl::jit::allocation

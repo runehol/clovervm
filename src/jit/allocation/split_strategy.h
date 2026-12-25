@@ -43,6 +43,12 @@ namespace cl::jit::allocation
         SliceBounds bounds_;
         OccurrenceIndex index_;
     };
+
+    // Consume the saved register probes in place. Only the first position
+    // of the right child needs to be free.
+    std::optional<Cut> earliest_available(const Bundle &bundle,
+                                          const Slice &slice,
+                                          std::span<ConflictProbe> conflicts);
 }  // namespace cl::jit::allocation
 
 #endif  // CL_JIT_ALLOCATION_SPLIT_STRATEGY_H

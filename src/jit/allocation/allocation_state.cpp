@@ -46,7 +46,7 @@ namespace cl::jit::allocation
 
     ConflictSummary AllocationState::summarize_conflicts(ConflictProbe probe)
     {
-        const SliceId first = probe.first.owner;
+        const SliceId first = probe.current.owner;
         assert(!conflict_marks.marked(first));
         conflict_marks.mark(first);
         ConflictSummary summary{1, slice(first).eviction_priority};

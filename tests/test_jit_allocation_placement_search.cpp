@@ -60,7 +60,7 @@ namespace cl::jit::allocation
         EXPECT_EQ(x1, search.conflicts[0].location);
         auto &saved = search.conflicts[1];
         EXPECT_EQ(x0, saved.location);
-        EXPECT_EQ(SliceId(0), saved.first.owner);
+        EXPECT_EQ(SliceId(0), saved.current.owner);
         // Equal flexible priorities prohibit eviction. The original iterator
         // must still report the second conflict after both summaries.
         EXPECT_FALSE(search.choose_eviction(state, SliceId(3)));

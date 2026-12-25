@@ -47,11 +47,11 @@ namespace cl::jit::allocation
             std::get<ConflictProbe>(probe(bundle, coverage, occupancy, stack));
 
         EXPECT_TRUE(other.location.exactly_matches(stack));
-        EXPECT_EQ((OccupiedInterval{{14, 22}, SliceId(5)}), other.first);
+        EXPECT_EQ((OccupiedInterval{{14, 22}, SliceId(5)}), other.current);
         EXPECT_FALSE(other.remaining.next());
 
         EXPECT_TRUE(saved.location.exactly_matches(reg));
-        EXPECT_EQ((OccupiedInterval{{2, 8}, SliceId(3)}), saved.first);
+        EXPECT_EQ((OccupiedInterval{{2, 8}, SliceId(3)}), saved.current);
         auto eviction = saved.remaining;
         EXPECT_EQ((OccupiedInterval{{14, 16}, SliceId(3)}), eviction.next());
         EXPECT_EQ((OccupiedInterval{{18, 22}, SliceId(4)}), eviction.next());
