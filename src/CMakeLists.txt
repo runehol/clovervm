@@ -237,6 +237,7 @@ add_library(libclovervm_objects OBJECT
     jit/bundle_location_assignments.h
     jit/bundle_splitter.cpp
     jit/block_fixed_point.h
+    jit/block_id.h
     jit/block_order.cpp
     jit/block_order.h
     jit/block_parameter_join.cpp
@@ -252,6 +253,7 @@ add_library(libclovervm_objects OBJECT
     jit/constant_folding.h
     jit/control_flow_graph.cpp
     jit/control_flow_graph.h
+    jit/control_flow_graph_id.h
     jit/core_bytecode_translator.cpp
     jit/core_bytecode_translator.h
     jit/core_ir_optimization.cpp
@@ -297,7 +299,6 @@ add_library(libclovervm_objects OBJECT
     jit/machine_address.h
     jit/machine_address_internal.h
     jit/machine_code_emitter.h
-    jit/object_pool.h
     jit/platform_code_memory.h
     jit/physical_register.cpp
     jit/physical_register.h
@@ -306,7 +307,6 @@ add_library(libclovervm_objects OBJECT
     jit/register_allocator.cpp
     jit/register_assigner.cpp
     jit/register_allocator_internal.h
-    jit/serial.h
     jit/side_exit_binding.h
     jit/side_exit_region.cpp
     jit/side_exit_region.h

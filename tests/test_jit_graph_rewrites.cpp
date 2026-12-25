@@ -2440,7 +2440,7 @@ namespace cl::jit
                     return RewriteResult::replace({first, second},
                                                   TaggedValueRef(second));
                 }
-                if(block.serial() == exit->serial() &&
+                if(block.id() == exit->id() &&
                    instruction.kind() == InstructionKind::Const)
                 {
                     EXPECT_EQ(2u, entry->instructions().size());

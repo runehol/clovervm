@@ -93,6 +93,23 @@ namespace cl::jit
                        *storage, static_cast<HeapObject *>(validity)));
     }
 
+    ControlFlowGraph *CompilationStorage::make_graph(ThreadState &thread,
+                                                     IRLevel ir_level)
+    {
+        if(graphs_.size() > std::numeric_limits<uint32_t>::max())
+            fatal("too many JIT control flow graphs");
+        const ControlFlowGraphId id(static_cast<uint32_t>(graphs_.size()));
+        return &graphs_.emplace_back(id, this, thread, ir_level);
+    }
+
+    Block *CompilationStorage::make_block()
+    {
+        if(blocks_.size() > std::numeric_limits<uint32_t>::max())
+            fatal("too many JIT blocks");
+        const BlockId id(static_cast<uint32_t>(blocks_.size()));
+        return &blocks_.emplace_back(id);
+    }
+
     BlockEdge *CompilationStorage::make_block_edge(
         Block *source, Block *target,
         std::span<const ProgramValueRef> arguments)

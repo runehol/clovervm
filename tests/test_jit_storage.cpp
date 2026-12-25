@@ -3,7 +3,6 @@
 #include "jit/graph_builder.h"
 #include "jit/instruction.h"
 #include "jit/instruction_reconstruction.h"
-#include "jit/object_pool.h"
 #include "object_model/validity_cell.h"
 #include "object_model/value.h"
 #include "runtime/thread_state.h"
@@ -12,6 +11,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <ranges>
 #include <type_traits>
@@ -44,40 +44,29 @@ namespace cl::jit
             return erase_trusted_handler_target(test_trusted_unary_handler);
         }
 
-        class DirectTestObject
-        {
-        public:
-            using Serial = TypedSerial<DirectTestObject>;
-
-            DirectTestObject(Serial serial, int value)
-                : serial_(serial), value_(value)
-            {
-            }
-
-            Serial serial() const { return serial_; }
-            int value() const { return value_; }
-
-        private:
-            Serial serial_;
-            int value_;
-        };
     }  // namespace
 
-    TEST(JitObjectPool, AssignsDenseSerialsAndKeepsAddressesStable)
+    TEST(JitCompilationStorage, GraphAndBlockIdentitiesSurviveStorageGrowth)
     {
-        ObjectPool<DirectTestObject> pool;
-        DirectTestObject *first = pool.make(10);
-        DirectTestObject *second = pool.make(20);
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::Core);
+        Block *entry = builder.emplace_block();
+        const auto value =
+            builder.emplace_instruction<ConstInstruction>(entry, Value::None());
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        ControlFlowGraph *graph = builder.finalize();
 
-        for(int value = 0; value < 1024; ++value)
+        for(size_t i = 0; i < 1024; ++i)
         {
-            pool.make(value);
+            GraphBuilder other(session, IRLevel::Core);
+            other.emplace_block();
         }
 
-        EXPECT_EQ(0u, first->serial().value());
-        EXPECT_EQ(10, first->value());
-        EXPECT_EQ(1u, second->serial().value());
-        EXPECT_EQ(20, second->value());
+        EXPECT_EQ(ControlFlowGraphId(0), graph->id());
+        EXPECT_EQ(entry, graph->normal_entry_block());
+        EXPECT_EQ(BlockId(0), entry->id());
+        EXPECT_EQ(session.storage(), entry->storage());
     }
 
     TEST(JitCompilationStorage, UsesOneDenseIdentitySequencePerObjectKind)
@@ -98,8 +87,8 @@ namespace cl::jit
             builder.make_instruction<ConditionalBranchInstruction>(
                 TaggedValueRef(first_instruction), first_edge, second_edge);
 
-        EXPECT_EQ(0u, first_block->serial().value());
-        EXPECT_EQ(1u, second_block->serial().value());
+        EXPECT_EQ(BlockId(0), first_block->id());
+        EXPECT_EQ(BlockId(1), second_block->id());
         EXPECT_EQ(0u, first_instruction.id().value());
         EXPECT_EQ(1u, second_instruction.id().value());
         EXPECT_EQ(0u, first_edge->id().value());

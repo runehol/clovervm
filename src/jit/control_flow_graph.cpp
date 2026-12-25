@@ -36,11 +36,10 @@ namespace cl::jit
         return storage()->instruction(parameter_ids_.at(index));
     }
 
-    ControlFlowGraph::ControlFlowGraph(Serial serial,
+    ControlFlowGraph::ControlFlowGraph(ControlFlowGraphId id,
                                        CompilationStorage *storage,
                                        ThreadState &thread, IRLevel ir_level)
-        : serial_(serial), storage_(storage), thread_(thread),
-          ir_level_(ir_level)
+        : id_(id), storage_(storage), thread_(thread), ir_level_(ir_level)
     {
         assert(storage_ != nullptr);
     }

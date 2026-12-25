@@ -2,9 +2,10 @@
 #define CL_JIT_CONTROL_FLOW_GRAPH_H
 
 #include "jit/block_edge_id.h"
+#include "jit/block_id.h"
 #include "jit/bytecode_state.h"
+#include "jit/control_flow_graph_id.h"
 #include "jit/instruction.h"
-#include "jit/serial.h"
 
 #include <cassert>
 #include <cstdint>
@@ -57,14 +58,12 @@ namespace cl::jit
     class Block
     {
     public:
-        using Serial = TypedSerial<Block>;
-
-        explicit Block(Serial serial, ControlFlowGraph *graph = nullptr)
-            : serial_(serial), graph_(graph)
+        explicit Block(BlockId id, ControlFlowGraph *graph = nullptr)
+            : id_(id), graph_(graph)
         {
         }
 
-        Serial serial() const { return serial_; }
+        BlockId id() const { return id_; }
         uint32_t loop_depth() const { return loop_depth_; }
         CompilationStorage *storage();
         const CompilationStorage *storage() const;
@@ -128,7 +127,7 @@ namespace cl::jit
             predecessor_edges_.push_back(edge);
         }
 
-        Serial serial_;
+        BlockId id_;
         ControlFlowGraph *graph_;
         uint32_t loop_depth_ = 0;
         std::vector<InstructionId> parameter_ids_;
@@ -169,9 +168,7 @@ namespace cl::jit
     class ControlFlowGraph
     {
     public:
-        using Serial = TypedSerial<ControlFlowGraph>;
-
-        ControlFlowGraph(Serial serial, CompilationStorage *storage,
+        ControlFlowGraph(ControlFlowGraphId id, CompilationStorage *storage,
                          ThreadState &thread, IRLevel ir_level);
         ~ControlFlowGraph();
 
@@ -180,7 +177,7 @@ namespace cl::jit
         ControlFlowGraph(ControlFlowGraph &&) = delete;
         ControlFlowGraph &operator=(ControlFlowGraph &&) = delete;
 
-        Serial serial() const { return serial_; }
+        ControlFlowGraphId id() const { return id_; }
         CompilationStorage *storage() { return storage_; }
         const CompilationStorage *storage() const { return storage_; }
         IRLevel ir_level() const { return ir_level_; }
@@ -217,7 +214,7 @@ namespace cl::jit
 
         void rebuild_predecessor_edge_index();
 
-        Serial serial_;
+        ControlFlowGraphId id_;
         CompilationStorage *storage_;
         ThreadState &thread_;
         IRLevel ir_level_;

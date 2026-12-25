@@ -5,7 +5,6 @@
 #include "jit/instruction.h"
 #include "jit/instruction_attribute_pool.h"
 #include "jit/instruction_operand_table.h"
-#include "jit/object_pool.h"
 #include "jit/side_exit_region.h"
 
 #include <span>
@@ -65,10 +64,7 @@ namespace cl::jit
 
         CompilationStorage() = default;
 
-        template <typename... Args> Block *make_block(Args &&...args)
-        {
-            return blocks_.make(std::forward<Args>(args)...);
-        }
+        Block *make_block();
 
         BlockEdge *
         make_block_edge(Block *source, Block *target,
@@ -105,10 +101,7 @@ namespace cl::jit
             return T(this, id);
         }
 
-        ControlFlowGraph *make_graph(ThreadState &thread, IRLevel ir_level)
-        {
-            return graphs_.make(this, thread, ir_level);
-        }
+        ControlFlowGraph *make_graph(ThreadState &thread, IRLevel ir_level);
 
         InstructionId next_instruction_id() const;
         BlockEdgeId next_block_edge_id() const;
@@ -118,8 +111,8 @@ namespace cl::jit
         instruction_operands(uint32_t offset, size_t count) const;
         void poison_instruction(InstructionId id);
 
-        ObjectPool<ControlFlowGraph> graphs_;
-        ObjectPool<Block> blocks_;
+        std::deque<ControlFlowGraph> graphs_;
+        std::deque<Block> blocks_;
         std::deque<BlockEdge> block_edges_;
         std::deque<SideExitRegion> side_exit_regions_;
         std::vector<InstructionEntry> instructions_;

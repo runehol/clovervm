@@ -58,8 +58,8 @@ public:
 private:
     std::vector<InstructionEntry> instructions_;
     InstructionOperandTable instruction_operands_;
-    ObjectPool<ControlFlowGraph> graphs_;
-    ObjectPool<Block> blocks_;
+    std::deque<ControlFlowGraph> graphs_;
+    std::deque<Block> blocks_;
     std::deque<BlockEdge> block_edges_;
 };
 ```

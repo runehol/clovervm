@@ -1031,13 +1031,13 @@ the body vector's order and avoids a graph-wide instruction-placement index.
 
 Compilation behavior must not depend on pointer addresses or hash-table
 iteration order. Passes traverse blocks, instructions, edges, and worklists in
-defined orders, using typed IDs or allocation serials as stable tie-breakers.
+defined orders, using typed IDs as stable tie-breakers.
 Blocks and block edges remain stable-address CFG objects because they are
 comparatively few and manipulated directly; block edges also receive compact
 `BlockEdgeId`s for encoded instruction attributes.
 
 IR instructions, partition anchors, frame states, and related compilation
-objects have compilation-scoped lifetime. Their views, serials, and IDs remain
+objects have compilation-scoped lifetime. Their views and IDs remain
 valid for that lifetime. The indexed instruction storage and compilation-owned
 lifetime are specified in
 [JIT Instruction Representation](jit-instruction-representation.md).
@@ -1070,7 +1070,7 @@ discards the temporary session and emitter storage.
 An instruction's operation kind, results, bytecode origin, semantic descriptor,
 guard obligations, partition IDs, payload shape, and attributes are fixed when
 the instruction is constructed. A transformation changes any of these semantic
-properties by constructing a replacement instruction with a new serial.
+properties by constructing a replacement instruction with a new `InstructionId`.
 Program-value and Snapshot operands are likewise exposed read-only. When a def
 changes, schema-generated reconstruction rebuilds each affected later
 instruction with resolved operands. Block edges, runtime metadata, immediates,
