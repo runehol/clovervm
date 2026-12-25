@@ -765,7 +765,7 @@ so the tests can populate occupancy through real placements and evictions.
   at the longest compatible prefix and choose the latest legal transfer point.
 - [x] **8i.7a** [Find the longest conflict-free prefix](../src/jit/allocation/split_strategy.cpp)
   with one binary search. Compare against exhaustive legal cuts on small slices.
-- [ ] **8i.7b** Advance a shared occurrence cursor to the first legal cut
+- [x] **8i.7b** Advance a shared occurrence cursor to the first legal cut
   whose right child starts at or after a requested position.
 - [ ] **8i.7c** Find the earliest available register by resuming the saved
   overlap iterators and advancing the shared cursor.

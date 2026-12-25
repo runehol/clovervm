@@ -24,6 +24,25 @@ namespace cl::jit::allocation
     std::optional<Cut>
     longest_free_prefix(const Bundle &bundle, const Slice &slice,
                         std::span<const ConflictProbe> conflicts);
+
+    // Borrow the immutable bundle for the duration of the search.
+    class CutCursor
+    {
+    public:
+        CutCursor(const Bundle &bundle, const SliceBounds &bounds)
+            : bundle_(bundle), bounds_(bounds), index_(bounds.begin_idx)
+        {
+        }
+
+        // Requests must be nondecreasing. Return the first legal cut whose
+        // right child starts at or after p, breaking ties by occurrence index.
+        std::optional<Cut> advance_to(Position p);
+
+    private:
+        const Bundle &bundle_;
+        SliceBounds bounds_;
+        OccurrenceIndex index_;
+    };
 }  // namespace cl::jit::allocation
 
 #endif  // CL_JIT_ALLOCATION_SPLIT_STRATEGY_H

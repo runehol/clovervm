@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <variant>
 #include <vector>
@@ -61,11 +62,9 @@ namespace cl::jit::allocation
                       right.outgoing);
         }
 
-        void check_cuts(const Bundle &bundle, const SliceBounds &bounds,
-                        const std::vector<Cut> &expected)
+        std::vector<Cut> enumerate_cuts(const Bundle &bundle,
+                                        const SliceBounds &bounds)
         {
-            SCOPED_TRACE(::testing::Message() << "slice [" << bounds.begin_idx
-                                              << ", " << bounds.end_idx << ")");
             // Include out-of-slice indices, odd positions and points beyond
             // the last interval, as well as every cut without a transfer.
             std::vector<Cut> accepted;
@@ -77,6 +76,15 @@ namespace cl::jit::allocation
                     if(legal_cut(bundle, bounds, {k, p}))
                         accepted.push_back({k, p});
             }
+            return accepted;
+        }
+
+        void check_cuts(const Bundle &bundle, const SliceBounds &bounds,
+                        const std::vector<Cut> &expected)
+        {
+            SCOPED_TRACE(::testing::Message() << "slice [" << bounds.begin_idx
+                                              << ", " << bounds.end_idx << ")");
+            const auto accepted = enumerate_cuts(bundle, bounds);
             EXPECT_EQ(expected, accepted);
             // These fixtures have no repeated incoming point after the parent.
             for(const Cut &cut: accepted)
@@ -342,6 +350,56 @@ namespace cl::jit::allocation
         check_cuts(b, {4, 5, 12, std::nullopt}, {});
     }
 
+    TEST(JitAllocationSplit, CursorMatchesExhaustiveCutsForAdvancesAndJumps)
+    {
+        const PackedProblem problem = pack_example();
+        const Bundle &bundle = problem.bundles.front();
+        const SliceBounds cases[] = {
+            {0, 7, {}, {}}, {0, 1, {}, 6},  {1, 1, 2, 6},   {1, 1, 2, 4},
+            {1, 3, 2, 8},   {1, 3, 6, 8},   {2, 4, 6, 12},  {3, 4, 6, 8},
+            {3, 4, 8, 10},  {4, 5, 12, {}}, {4, 6, 12, 18}, {6, 7, 14, {}}};
+        for(const SliceBounds &bounds: cases)
+        {
+            const auto cuts = enumerate_cuts(bundle, bounds);
+            CutCursor cursor(bundle, bounds);
+            for(Position p = 0; p <= bundle.coverage.back().stop + 1; ++p)
+            {
+                SCOPED_TRACE(::testing::Message()
+                             << bounds.begin_idx << ".." << bounds.end_idx
+                             << " at " << p);
+                std::optional<Cut> expected;
+                Position best = UINT64_MAX;
+                for(const Cut &cut: cuts)
+                {
+                    const auto right = split_bounds(bounds, cut).right;
+                    const Position start = slice_coverage(bundle, right).start;
+                    if(start >= p && start < best)
+                    {
+                        best = start;
+                        expected = cut;
+                    }
+                }
+                EXPECT_EQ(expected, cursor.advance_to(p));
+                EXPECT_EQ(expected, cursor.advance_to(p));
+                EXPECT_EQ(expected, CutCursor(bundle, bounds).advance_to(p));
+            }
+            EXPECT_FALSE(cursor.advance_to(UINT64_MAX));
+        }
+    }
+
+    TEST(JitAllocationSplit, CursorJumpsToLateDefinitionAndReusesUseIndex)
+    {
+        const PackedProblem problem = pack_example();
+        const Bundle &bundle = problem.bundles.front();
+        CutCursor cursor(bundle, {0, 7, {}, {}});
+        EXPECT_EQ((Cut{1, 2}), cursor.advance_to(0));
+        EXPECT_EQ((Cut{5, std::nullopt}), cursor.advance_to(13));
+        EXPECT_EQ((Cut{6, 14}), cursor.advance_to(14));
+        EXPECT_EQ((Cut{6, 16}), cursor.advance_to(15));
+        EXPECT_EQ((Cut{6, 18}), cursor.advance_to(18));
+        EXPECT_FALSE(cursor.advance_to(19));
+    }
+
     TEST(JitAllocationSplit, LongestFreePrefixMatchesEveryLegalCut)
     {
         using A = OccurrenceAnchor;
@@ -380,16 +438,7 @@ namespace cl::jit::allocation
             const auto &coverage = slice.coverage;
             EXPECT_FALSE(longest_free_prefix(bundle, slice, {}));
 
-            // Enumerate cuts in increasing occurrence and transfer order.
-            std::vector<Cut> cuts;
-            for(OccurrenceIndex k = bounds.begin_idx; k <= bounds.end_idx; ++k)
-            {
-                if(legal_cut(bundle, bounds, {k, std::nullopt}))
-                    cuts.push_back({k, std::nullopt});
-                for(Position p = coverage.start; p <= coverage.stop; ++p)
-                    if(legal_cut(bundle, bounds, {k, p}))
-                        cuts.push_back({k, p});
-            }
+            const auto cuts = enumerate_cuts(bundle, bounds);
             std::vector<Position> positions;
             for(IntervalIndex i = coverage.first_interval;
                 i <= coverage.last_interval; ++i)

@@ -42,4 +42,50 @@ namespace cl::jit::allocation
         assert(legal_cut(bundle, bounds, cut));
         return cut;
     }
+
+    std::optional<Cut> CutCursor::advance_to(Position p)
+    {
+        const auto &[begin, end, incoming, outgoing] = bounds_;
+        const auto &occurrences = bundle_.occurrences;
+        const auto latest_start = [](const Occurrence &o) {
+            return o.minimum_coverage().start;
+        };
+
+        // A leading cut needs room strictly after the incoming point.
+        // Empty slices share this lower bound with the trailing cut.
+        if(index_ == begin && index_ < end &&
+           (!incoming || *incoming >= latest_start(occurrences[index_])))
+            ++index_;
+
+        // Stay at the same index while a later transfer there is possible.
+        // Try its immediate successor before searching across a larger jump.
+        if(index_ < end && latest_start(occurrences[index_]) < p)
+        {
+            ++index_;
+            if(index_ < end && latest_start(occurrences[index_]) < p)
+            {
+                const auto first = occurrences.begin();
+                const auto it = std::ranges::lower_bound(
+                    first + index_ + 1, first + end, p, {}, latest_start);
+                index_ = static_cast<OccurrenceIndex>(it - first);
+            }
+        }
+
+        if(index_ < end && occurrences[index_].kind == OccurrenceKind::Def)
+            return cut_before(bundle_, index_);
+        if(index_ == end && (!outgoing || p >= *outgoing))
+            return std::nullopt;
+
+        // p is bounded by an even use position or a strict outgoing bound,
+        // so rounding up cannot overflow. Definitions above may start Late.
+        const Position lower = index_ == begin
+                                   ? next(*incoming)
+                                   : occurrences[index_ - 1].order_position();
+        const Position transfer = std::max(lower, early(p + 1));
+        if(index_ == end && transfer >= *outgoing)
+            return std::nullopt;
+        const Cut cut{index_, transfer};
+        assert(legal_cut(bundle_, bounds_, cut));
+        return cut;
+    }
 }  // namespace cl::jit::allocation
