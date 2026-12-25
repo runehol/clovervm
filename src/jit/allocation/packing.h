@@ -7,6 +7,7 @@
 #include "util/dense_id.h"
 
 #include <absl/container/inlined_vector.h>
+#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -66,6 +67,25 @@ namespace cl::jit::allocation
     // bundles keep their slots so surviving bundle IDs remain stable.
     PackingState pack(const LiveRangeScan &scan);
 
+    struct Bundle;
+    using BundleId = DenseId<Bundle>;
+
+    struct BundleOccurrence
+    {
+        BundleId bundle;
+        OccurrenceIndex index;
+
+        friend bool operator==(BundleOccurrence, BundleOccurrence) = default;
+    };
+
+    struct IncidentConnection
+    {
+        BundleOccurrence other;
+        uint64_t frequency;
+    };
+
+    using ConnectionOffset = uint32_t;
+
     struct Bundle
     {
         AllocationType type;
@@ -79,6 +99,19 @@ namespace cl::jit::allocation
         std::vector<RegisterBenefit> prefix_benefit;
         // First later requirement that changes this one, or occurrences.size().
         std::vector<OccurrenceIndex> next_change;
+
+        // One row per occurrence and a final end offset. A slice spans
+        // consecutive rows, including both entries of any internal connection.
+        std::vector<ConnectionOffset> connection_offsets;
+        std::vector<IncidentConnection> connections;
+
+        std::span<const IncidentConnection> incident(OccurrenceIndex begin,
+                                                     OccurrenceIndex end) const
+        {
+            const ConnectionOffset start = connection_offsets[begin];
+            return std::span(connections)
+                .subspan(start, connection_offsets[end] - start);
+        }
     };
 
     inline RegisterBenefit register_benefit(const Bundle &bundle,
@@ -88,28 +121,10 @@ namespace cl::jit::allocation
                bundle.prefix_benefit[bounds.begin_idx];
     }
 
-    using BundleId = DenseId<Bundle>;
-
-    struct BundleOccurrence
-    {
-        BundleId bundle;
-        OccurrenceIndex index;
-
-        friend bool operator==(BundleOccurrence, BundleOccurrence) = default;
-    };
-
-    struct BundleConnection
-    {
-        BundleOccurrence source;
-        BundleOccurrence destination;
-        uint64_t frequency;
-    };
-
     // Assignment and publication share this immutable, owning representation.
     struct PackedProblem
     {
         std::vector<Bundle> bundles;
-        std::vector<BundleConnection> connections;
 
         const Bundle &bundle(BundleId id) const { return bundles[id.value()]; }
         const Occurrence &occurrence(BundleOccurrence ref) const

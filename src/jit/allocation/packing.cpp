@@ -7,6 +7,8 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <ranges>
 #include <utility>
 
 namespace cl::jit::allocation
@@ -114,6 +116,65 @@ namespace cl::jit::allocation
         return state;
     }
 
+    namespace
+    {
+        void index_connections(PackedProblem &packed, const LiveRangeScan &scan,
+                               std::span<const BundleOccurrence> starts)
+        {
+            const auto translate = [&](LiveRangeOccurrence ref) {
+                const BundleOccurrence start = starts[ref.range.value()];
+                return BundleOccurrence{start.bundle, start.index + ref.index};
+            };
+            const auto count = [&](LiveRangeOccurrence ref) {
+                const auto [id, index] = translate(ref);
+                auto &degree =
+                    packed.bundles[id.value()].connection_offsets[index];
+                if(degree == std::numeric_limits<ConnectionOffset>::max())
+                    fatal("JIT occurrence connection count overflow");
+                ++degree;
+            };
+            for(const Connection &connection: scan.connections)
+            {
+                count(connection.source);
+                count(connection.destination);
+            }
+
+            // Prefix sums give row ends. The extra zero count leaves the
+            // final offset equal to the total number of entries.
+            for(Bundle &bundle: packed.bundles)
+            {
+                uint64_t total = 0;
+                for(ConnectionOffset &offset: bundle.connection_offsets)
+                {
+                    total += offset;
+                    if(!std::in_range<ConnectionOffset>(total))
+                        fatal("JIT bundle connection count overflow");
+                    offset = static_cast<ConnectionOffset>(total);
+                }
+                bundle.connections.resize(total, {{BundleId(0), 0}, 0});
+            }
+
+            // Fill backwards to preserve scan order within each row. Each
+            // row end becomes its start, without a separate cursor array.
+            const auto insert = [&](BundleOccurrence here,
+                                    BundleOccurrence other,
+                                    uint64_t frequency) {
+                Bundle &bundle = packed.bundles[here.bundle.value()];
+                const ConnectionOffset offset =
+                    --bundle.connection_offsets[here.index];
+                bundle.connections[offset] = {other, frequency};
+            };
+            for(const Connection &connection:
+                std::views::reverse(scan.connections))
+            {
+                const BundleOccurrence from = translate(connection.source);
+                const BundleOccurrence to = translate(connection.destination);
+                insert(from, to, connection.frequency);
+                insert(to, from, connection.frequency);
+            }
+        }
+    }  // namespace
+
     PackedProblem finalize(const AllocationTarget &target,
                            const LiveRangeScan &scan, const PackingState &state,
                            std::span<const Frequency> frequencies)
@@ -140,6 +201,7 @@ namespace cl::jit::allocation
             if(!std::in_range<OccurrenceIndex>(count))
                 fatal("JIT bundle occurrence count overflow");
             bundle.occurrences.reserve(count);
+            bundle.connection_offsets.resize(count + 1);
             bundle.coverage.reserve(group.ranges.size());
             bundle.gaps.reserve(group.ranges.size());
             bundle.interval_by_occurrence.reserve(count);
@@ -192,14 +254,7 @@ namespace cl::jit::allocation
             result.bundles.push_back(std::move(bundle));
         }
 
-        const auto translate = [&](LiveRangeOccurrence ref) {
-            const BundleOccurrence start = starts[ref.range.value()];
-            return BundleOccurrence{start.bundle, start.index + ref.index};
-        };
-        result.connections.reserve(scan.connections.size());
-        for(const auto &[source, destination, frequency]: scan.connections)
-            result.connections.push_back(
-                {translate(source), translate(destination), frequency});
+        index_connections(result, scan, starts);
         return result;
     }
 }  // namespace cl::jit::allocation

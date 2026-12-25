@@ -551,8 +551,8 @@ Hold packing and the eviction weight function fixed throughout the search.
 - [x] **8b.5** [Finalize bundles](jit-register-allocation-strategies.md#finalizing-bundles).
   Compact surviving slots from `PackingBundleId` to `BundleId` and flatten
   each surviving vector once. Record the final bundle ID and
-  starting index of every range, then translate all connection endpoints
-  once. Verify that each endpoint still denotes the same anchor, including
+  starting index of every range, then translate connection endpoints
+  during finalization. Verify that each endpoint still denotes the same anchor, including
   pairs now in one bundle. Discard temporary packing state.
 - [x] **8b.6** Compare allocation types and ordered anchors with Lean,
   ordering finished bundles by first anchor for comparison. Verify both
@@ -738,8 +738,10 @@ so the tests can populate occupancy through real placements and evictions.
   the scan's connections in place for production [merge order](jit-register-allocation-strategies.md#merge-order).
   Derive frequencies from position intervals in the differential decoder
   and preserve fixture order. Carry frequencies through finalization.
-- [ ] **8i.2b** Index packed connections by occurrence at both endpoints
-  for placement preferences and cut costs.
+- [x] **8i.2b** Build a flat [incident connection index](jit-register-allocation-strategies.md#finalizing-bundles)
+  per bundle. Store the opposite endpoint and frequency at both ends in
+  place of a separate packed connection vector. Check both directions
+  against the scan and test contiguous queries over occurrence ranges.
 - [ ] **8i.2c** Accumulate register and spill-slot preferences from split
   points, block edges and reused operands using current slice assignments.
 - [ ] **8i.3** Order probes by move benefit, rotate within preference groups
@@ -789,7 +791,8 @@ so the tests can populate occupancy through real placements and evictions.
   the replacement scanner. Supply allocation types, ABI entry locations
   and benefit bits. Check representative AArch64 scans.
 - [ ] Derive the published allocation from the completed state and packed
-  problem. Use the assigned physical locations directly and connect
+  problem. Recover each block edge binding once from the incident entry
+  at its edge argument. Use the assigned physical locations directly and connect
   [publication](../src/jit/allocation_publication.cpp) to the shared graph
   numbering traversal. Match transfers by
   `BlockEdgeId` to the original edge pointers during attachment. Test this

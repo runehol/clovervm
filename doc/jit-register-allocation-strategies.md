@@ -768,18 +768,29 @@ then those of `B`, then those of `C`. Each occurrence is written once.
 
 **Keep every connection, including those whose merge succeeded.** While
 flattening, record each range's final bundle ID and the index of its first
-occurrence. Translate both endpoints of each connection exactly once.
+occurrence. Resolve both endpoints during finalization using this table.
 
 ```text
 (range, index) → (finalBundle[range], beginIdx[range] + index)
 ```
 
-The translated connections are immutable. A later cut between two ranges
-can separate an edge argument and a parameter without creating a split
-point. Publication still needs the edge transfer. It reads the edge ID
-from the argument's anchor. A separated `SameAsInput` pair still guides
-placement. Both endpoints retain their original anchors in the occurrence
-vector, so the connection needs no separate copy.
+Each [bundle](../src/jit/allocation/packing.h) stores a flat array of
+`IncidentConnection` entries. Each endpoint gets one entry containing the
+other endpoint's bundle ID and occurrence index, plus the frequency. A
+parameter can have several entries, one for each incoming edge. The same
+representation covers endpoints that merged into one bundle. A later cut
+can separate them without creating a split point.
+
+For a bundle with `n` occurrences, `connection_offsets` has `n + 1` entries.
+The entries incident to occurrences in `[i, j)` occupy the contiguous span
+`[connection_offsets[i], connection_offsets[j])`. Getting this span takes
+constant time even for an empty slice. Iteration visits only its entries.
+
+Count the entries per occurrence, then take inclusive prefix sums to get
+row ends. Fill the rows backwards in reverse connection order. Each end
+becomes the row's starting offset and the final sentinel retains the total
+entry count. This preserves scan order within each row in linear time.
+The immutable index replaces the packed connection vector.
 
 At finalization C++ also builds the [slice query tables](#constant-time-slice-creation)
 once per finished bundle. Lean derives the same quantities directly from
@@ -1764,8 +1775,15 @@ its two indices coincide.
 
 ## Publishing the result
 
-Publication reads the immutable bundles, completed assignment and supplied
-connections. It produces two outputs for code generation. The emitter
+Publication reads the immutable bundles and completed assignment. Lean
+uses the supplied connections directly. C++ can recover each block edge
+binding once from the [incident entries](#finalizing-bundles) at an
+`EdgeArgument` occurrence. Its anchor supplies the edge ID and argument
+index. The other endpoint identifies the parameter. After building the
+occurrence map, look up both locations and omit identity transfers. Skip
+reverse entries at results and all `SameAsInput` entries.
+
+Publication produces two outputs for code generation. The emitter
 looks up individual occurrences in the [assignment map](#occurrence-assignments).
 The materializer reads the [parallel transfer schedule](#parallel-transfer-schedule)
 at boundaries in the original graph.
@@ -2557,8 +2575,8 @@ order for both implementations.
 
 Visit each connection once and [attempt to merge](#merging-bundles) the
 current bundles of its endpoints. Keep the order fixed as bundles merge.
-Finalization translates both endpoints and retains the frequency on every
-packed connection, including successful merges. Assignment reuses it for
+Finalization retains the frequency at both endpoints, including successful
+merges. Assignment reuses it for
 [placement preferences](#placement-preferences) and cut costs.
 
 ### Eviction weight and transfer cost
@@ -2665,7 +2683,9 @@ in a register.
 ### Placement preferences
 
 **Accumulate benefits for registers and spill slots in one traversal.**
-Visit each potential move involving the selected slice once. If the other
+Visit the slice's split points and [incident entries](#finalizing-bundles).
+An internal connection appears twice, but both endpoints belong to the
+unassigned slice and contribute nothing. For each external move, if the other
 endpoint is assigned, add the move's estimated execution frequency to the
 benefit of that location. Unassigned endpoints contribute nothing.
 For `BlockEdge` and `SameAsInput`,

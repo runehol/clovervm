@@ -3,6 +3,7 @@
 #include "jit/allocation/allocation_state.h"
 #include "jit/allocation/split.h"
 
+#include <absl/container/flat_hash_map.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -15,6 +16,7 @@
 #include <string>
 #include <utility>
 #include <variant>
+#include <vector>
 
 namespace
 {
@@ -44,25 +46,46 @@ namespace
     void verify_connections(const LiveRangeScan &scan,
                             const PackedProblem &packed)
     {
-        if(scan.connections.size() != packed.connections.size())
-            throw std::logic_error("packing changed connection count");
-        const auto resolved = [&](BundleOccurrence ref) {
-            return packed.bundles.at(ref.bundle.value())
-                .occurrences.at(ref.index)
-                .anchor;
-        };
-        for(size_t i = 0; i < scan.connections.size(); ++i)
+        using Neighbor = std::pair<OccurrenceAnchor, uint64_t>;
+        absl::flat_hash_map<OccurrenceAnchor, std::vector<Neighbor>> expected;
+        for(const auto &[source, destination, frequency]: scan.connections)
         {
-            const auto &before = scan.connections[i];
-            const auto &after = packed.connections[i];
-            if(before.frequency != after.frequency ||
-               scan.occurrence(before.source).anchor !=
-                   resolved(after.source) ||
-               scan.occurrence(before.destination).anchor !=
-                   resolved(after.destination))
-                throw std::logic_error("packing changed connection " +
-                                       std::to_string(i));
+            const auto from = scan.occurrence(source).anchor;
+            const auto to = scan.occurrence(destination).anchor;
+            expected[from].emplace_back(to, frequency);
+            expected[to].emplace_back(from, frequency);
         }
+        for(const Bundle &bundle: packed.bundles)
+        {
+            const auto &offsets = bundle.connection_offsets;
+            if(offsets.size() != bundle.occurrences.size() + 1 ||
+               offsets.front() != 0 ||
+               offsets.back() != bundle.connections.size() ||
+               !std::ranges::is_sorted(offsets))
+                throw std::logic_error("invalid connection offsets");
+            for(OccurrenceIndex i = 0; i < bundle.occurrences.size(); ++i)
+            {
+                const auto here = bundle.occurrences[i].anchor;
+                const auto row = bundle.incident(i, i + 1);
+                const auto it = expected.find(here);
+                if(it == expected.end() && row.empty())
+                    continue;
+                if(it == expected.end() || row.size() != it->second.size())
+                    throw std::logic_error("packing changed connection count");
+                for(size_t k = 0; k < row.size(); ++k)
+                {
+                    const auto [other, frequency] = row[k];
+                    const auto &occurrences =
+                        packed.bundles.at(other.bundle.value()).occurrences;
+                    if(Neighbor{occurrences.at(other.index).anchor,
+                                frequency} != it->second[k])
+                        throw std::logic_error("packing changed connection");
+                }
+                expected.erase(it);
+            }
+        }
+        if(!expected.empty())
+            throw std::logic_error("packing lost connection endpoints");
     }
 
     std::string physical(const differential::Problem &problem,

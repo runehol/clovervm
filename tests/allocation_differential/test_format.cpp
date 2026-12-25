@@ -67,10 +67,12 @@ namespace cl::jit::allocation::differential
         EXPECT_EQ(10u, p.scan.connections[0].frequency);
         EXPECT_EQ(10u, p.scan.connections[1].frequency);
         EXPECT_EQ(1000u, p.scan.connections[2].frequency);
-        ASSERT_EQ(3u, p.packed.connections.size());
-        for(size_t i = 0; i < p.scan.connections.size(); ++i)
-            EXPECT_EQ(p.scan.connections[i].frequency,
-                      p.packed.connections[i].frequency);
+        const Bundle &merged = p.packed.bundle(BundleId(0));
+        const auto neighbors = merged.incident(2, 4);
+        ASSERT_EQ(3u, neighbors.size());
+        EXPECT_EQ(10u, neighbors[0].frequency);
+        EXPECT_EQ(10u, neighbors[1].frequency);
+        EXPECT_EQ(1000u, neighbors[2].frequency);
         const Problem original = parse_problem(fixture().dump());
         EXPECT_EQ(1u, original.scan.connections.front().frequency);
     }

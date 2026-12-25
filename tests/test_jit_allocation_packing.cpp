@@ -21,7 +21,6 @@ namespace cl::jit::allocation
         EXPECT_TRUE(state.bundles.empty());
         const PackedProblem result = finalize(test::target, {}, state, uniform);
         EXPECT_TRUE(result.bundles.empty());
-        EXPECT_TRUE(result.connections.empty());
     }
 
     TEST(JitAllocationPacking, SingletonIdsAndIntervalsFollowScanOrder)
@@ -189,17 +188,31 @@ namespace cl::jit::allocation
         void check_connections(const LiveRangeScan &scan,
                                const PackedProblem &packed)
         {
-            ASSERT_EQ(scan.connections.size(), packed.connections.size());
-            for(size_t i = 0; i < scan.connections.size(); ++i)
+            size_t entries = 0;
+            for(const Bundle &bundle: packed.bundles)
             {
-                const Connection &before = scan.connections[i];
-                const BundleConnection &after = packed.connections[i];
-                EXPECT_EQ(before.frequency, after.frequency);
-                EXPECT_EQ(scan.occurrence(before.source).anchor,
-                          packed.occurrence(after.source).anchor);
-                EXPECT_EQ(scan.occurrence(before.destination).anchor,
-                          packed.occurrence(after.destination).anchor);
+                entries += bundle.connections.size();
+                for(OccurrenceIndex i = 0; i < bundle.occurrences.size(); ++i)
+                {
+                    const auto row = bundle.incident(i, i + 1);
+                    const auto here = bundle.occurrences[i].anchor;
+                    size_t k = 0;
+                    for(const auto &[src, dst, frequency]: scan.connections)
+                    {
+                        const auto from = scan.occurrence(src).anchor;
+                        const auto to = scan.occurrence(dst).anchor;
+                        if(here != from && here != to)
+                            continue;
+                        ASSERT_LT(k, row.size());
+                        EXPECT_EQ(here == from ? to : from,
+                                  packed.occurrence(row[k].other).anchor);
+                        EXPECT_EQ(frequency, row[k].frequency);
+                        ++k;
+                    }
+                    EXPECT_EQ(k, row.size());
+                }
             }
+            EXPECT_EQ(2 * scan.connections.size(), entries);
         }
     }  // namespace
 
@@ -305,13 +318,15 @@ namespace cl::jit::allocation
                 finalize(test::target, scan, state, uniform);
             ASSERT_EQ(2u, packed.bundles.size());
             check_connections(scan, packed);
-            const auto &connections = packed.connections;
-            EXPECT_EQ(connections[0].source.bundle,
-                      connections[0].destination.bundle);
-            EXPECT_NE(connections[1].source.bundle,
-                      connections[1].destination.bundle);
-            EXPECT_EQ(connections[2].source.bundle,
-                      connections[2].destination.bundle);
+            // The parameter receives both edges, one internal and one external.
+            const auto &merged = packed.bundle(BundleId(winner.value()));
+            const auto edges = merged.incident(2, 3);
+            ASSERT_EQ(2u, edges.size());
+            EXPECT_EQ(winner.value(), edges[0].other.bundle.value());
+            EXPECT_EQ(loser.value(), edges[1].other.bundle.value());
+            EXPECT_EQ(4u, merged.incident(1, 4).size());
+            EXPECT_TRUE(merged.incident(2, 2).empty());
+            EXPECT_TRUE(merged.incident(5, 5).empty());
             std::swap(scan.connections[0], scan.connections[1]);
         }
     }
@@ -362,15 +377,19 @@ namespace cl::jit::allocation
         EXPECT_EQ((std::vector<IntervalIndex>{0, 0, 1, 1, 1, 2}),
                   first.interval_by_occurrence);
         ASSERT_EQ(6u, first.occurrences.size());
-        ASSERT_EQ(2u, packed.connections.size());
-        const auto &reuse = packed.connections[1];
-        EXPECT_EQ((BundleOccurrence{BundleId(0), 3}), reuse.source);
-        EXPECT_EQ((BundleOccurrence{BundleId(0), 5}), reuse.destination);
+        const auto reuse = first.incident(3, 4);
+        ASSERT_EQ(1u, reuse.size());
+        EXPECT_EQ((BundleOccurrence{BundleId(0), 5}), reuse.front().other);
+        const auto reverse = first.incident(5, 6);
+        ASSERT_EQ(1u, reverse.size());
+        EXPECT_EQ((BundleOccurrence{BundleId(0), 3}), reverse.front().other);
+        EXPECT_TRUE(first.incident(4, 5).empty());
+        EXPECT_TRUE(packed.bundle(BundleId(1)).incident(0, 1).empty());
         EXPECT_EQ(OccurrenceAnchor::operand(InstructionId(3), 1),
-                  packed.occurrence(reuse.source).anchor);
+                  packed.occurrence(reverse.front().other).anchor);
         EXPECT_EQ(OccurrenceAnchor::operand(InstructionId(3), 0),
                   first.occurrences[4].anchor);
         EXPECT_EQ(OccurrenceAnchor::result(InstructionId(3)),
-                  packed.occurrence(reuse.destination).anchor);
+                  packed.occurrence(reuse.front().other).anchor);
     }
 }  // namespace cl::jit::allocation
