@@ -93,6 +93,7 @@ class PackingTests(unittest.TestCase):
 class ComparisonTests(unittest.TestCase):
     def setUp(self):
         self.report = json.loads((compare.FIXTURES / "allocation.expected.json").read_text())
+        self.report["accepted"] = []
 
     def compare_report(self, modified, cells=()):
         def success(report):

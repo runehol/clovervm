@@ -20,7 +20,10 @@ class ValidationTests(unittest.TestCase):
             expected = {"allocation-blocked": "infeasible",
                         "allocation-duplicate-anchor": "rejected"}.get(name, "feasible")
             with self.subTest(name=name):
-                self.assertEqual(compare.compare(fixture(name)), expected)
+                problem = fixture(name)
+                # Test the scan independently of any placement or invalid action.
+                problem.pop("actions", None)
+                self.assertEqual(compare.compare(problem), expected)
 
     def test_capacity(self):
         # Early operand, Late result and a temporary spanning both phases.

@@ -253,15 +253,17 @@ unknown bundle fails the fixture. A missing slice or illegal cut adds
 are unsupported in the C++ runner until milestone 8h.5.
 
 The [comparison harness](../../tests/allocation_differential/compare.py)
-removes the optional `actions` field and passes the same problem to
-`allocator_lean` and `allocator_cpp`. A fixture with an unknown bundle in
-an action still has a valid scan. Both runners must agree on rejection.
-For accepted scans, including infeasible ones, the harness compares
-`feasible` and the packed bundles. It sorts the outer bundle lists by
-first anchor and checks each allocation type and exact sequence of anchors.
-It pairs each bundle with its initial slice before sorting. The C++ runner
-reads the actual partition, cached slice properties and assignment. The
-harness compares bounds, split points, coverage, requirement, first
+passes the same problem and split actions to `allocator_lean --compact` and
+`allocator_cpp`. Both runners must agree on fixture rejection. For decoded
+fixtures, the harness compares feasibility, one acceptance bit per attempt
+and the final assignment. With no actions this checks the initial state.
+It pairs each bundle with its active partition before sorting bundles by
+first anchor. Occurrence and slice order within each bundle must match.
+The [split tests](../../tests/allocation_differential/test_splits.py) batch
+independent candidate cuts in one fixture and use separate sequences to
+exercise changing partition indices.
+
+The harness compares bounds, split points, coverage, requirement, first
 incompatible occurrence, splittability, eviction rank, weight and location.
 Touching intervals remain distinct. Fixed stack requirements compare by
 byte offset and width because different fixture indices can name the same
