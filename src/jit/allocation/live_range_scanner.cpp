@@ -189,14 +189,14 @@ namespace cl::jit::allocation
             switch(req.kind())
             {
                 case Kind::AnyRegister:
-                    return AnyRegister{};
+                    return LocationRequirement::any_register();
                 case Kind::AnyLocation:
-                    return AnyLocation{};
+                    return LocationRequirement::any_location();
                 case Kind::FixedLocation:
-                    return FixedLocation{req.fixed_location()};
+                    return LocationRequirement::fixed(req.fixed_location());
                 case Kind::FixedOperandCopy:
-                    return FixedLocation{PhysicalLocation::reg(
-                        req.fixed_operand_copy_register())};
+                    return LocationRequirement::fixed(PhysicalLocation::reg(
+                        req.fixed_operand_copy_register()));
                 case Kind::SameAsInput:
                     fatal("unhandled JIT SameAsInput constraint");
             }
@@ -230,9 +230,10 @@ namespace cl::jit::allocation
             {
                 const PhysicalRegister reg(cls, n);
                 if(clobbers.contains(reg))
-                    add_range(allocation_type_64(cls), late(position),
-                              OccurrenceAnchor::clobber(id, index++),
-                              FixedLocation{PhysicalLocation::reg(reg)});
+                    add_range(
+                        allocation_type_64(cls), late(position),
+                        OccurrenceAnchor::clobber(id, index++),
+                        LocationRequirement::fixed(PhysicalLocation::reg(reg)));
             }
     }
 
@@ -301,7 +302,7 @@ namespace cl::jit::allocation
                                                          : late(position),
                             OccurrenceAnchor::operand(instruction.id(), index),
                             input ? requirement_for(input->requirement)
-                                  : LocationRequirement{AnyRegister{}});
+                                  : LocationRequirement::any_register());
                     if(reused_operand == index)
                         reused_source = endpoint;
                     if(forwarding && index == 0)
@@ -338,7 +339,8 @@ namespace cl::jit::allocation
                 if(!reused_source)
                     fatal("JIT SameAsInput has no scanned input occurrence");
                 const auto destination =
-                    define(instruction, late(position), AnyRegister{});
+                    define(instruction, late(position),
+                           LocationRequirement::any_register());
                 result_.scan.connections.push_back(
                     {*reused_source, destination});
                 return Status::ok();
@@ -371,9 +373,10 @@ namespace cl::jit::allocation
                 fatal(
                     "JIT block parameters cannot have temporaries or clobbers");
 
-            LocationRequirement requirement = AnyLocation{};
+            LocationRequirement requirement =
+                LocationRequirement::any_location();
             if(&block == graph_.normal_entry_block())
-                requirement = AnyRegister{};
+                requirement = LocationRequirement::any_register();
             if(override && override->result_override())
                 requirement =
                     requirement_for(override->result_override()->requirement);
@@ -397,7 +400,7 @@ namespace cl::jit::allocation
                 const auto source =
                     use(args[i].instruction_id(), exit,
                         OccurrenceAnchor::edge_argument(edge->id(), i),
-                        AnyLocation{});
+                        LocationRequirement::any_location());
                 // A forward target may not have a range yet.
                 arguments_.push_back({source, targets[i]});
             }

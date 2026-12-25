@@ -23,9 +23,9 @@ namespace cl::jit::allocation
 
         LiveRange definition(uint32_t id, Position p)
         {
-            return {
-                GPR64Raw,
-                {{p, Def, A::result(InstructionId(id)), AnyLocation{}, false}}};
+            return {GPR64Raw,
+                    {{p, Def, A::result(InstructionId(id)),
+                      LocationRequirement::any_location(), false}}};
         }
 
         LiveRange through(uint32_t id, LocationRequirement first,
@@ -40,12 +40,15 @@ namespace cl::jit::allocation
 
     TEST(JitPlacementSearch, CallerDiscardsProbesAfterEachDecision)
     {
-        LiveRangeScan scan{
-            {definition(0, 3), definition(1, 7), definition(2, 5),
-             through(3, AnyRegister{}, AnyRegister{}), definition(4, 7)},
-            {}};
+        LiveRangeScan scan{{definition(0, 3), definition(1, 7),
+                            definition(2, 5),
+                            through(3, LocationRequirement::any_register(),
+                                    LocationRequirement::any_register()),
+                            definition(4, 7)},
+                           {}};
         // A non-deferred search retains the x0 miss even when x1 is free.
-        scan.live_ranges.back().occurrences.front().requirement = AnyRegister{};
+        scan.live_ranges.back().occurrences.front().requirement =
+            LocationRequirement::any_register();
         const auto problem =
             finalize(test::target, scan, pack(scan), frequencies);
         auto state = initial_allocation_state(test::target, problem, 0);
@@ -84,8 +87,10 @@ namespace cl::jit::allocation
     TEST(JitPlacementSearch, LowerMaximumOutweighsFewerVictims)
     {
         LiveRangeScan scan{{definition(0, 3), definition(1, 7),
-                            through(2, AnyRegister{}, AnyRegister{}),
-                            through(3, AnyRegister{}, AnyRegister{})},
+                            through(2, LocationRequirement::any_register(),
+                                    LocationRequirement::any_register()),
+                            through(3, LocationRequirement::any_register(),
+                                    LocationRequirement::any_register())},
                            {}};
         // x0 has two zero-weight owners. x1 has one owner with half the
         // incoming weight. Both permit eviction and x1 is probed first.
@@ -121,11 +126,12 @@ namespace cl::jit::allocation
     {
         LiveRangeScan scan{{definition(0, 1), definition(1, 7),
                             definition(2, 3), definition(3, 5),
-                            through(4, AnyRegister{}, AnyRegister{})},
+                            through(4, LocationRequirement::any_register(),
+                                    LocationRequirement::any_register())},
                            {{{LiveRangeId(0), 1}, {LiveRangeId(1), 0}}}};
         scan.live_ranges[0].occurrences.push_back(
-            {4, Use, A::edge_argument(BlockEdgeId(0), 0), AnyLocation{},
-             false});
+            {4, Use, A::edge_argument(BlockEdgeId(0), 0),
+             LocationRequirement::any_location(), false});
         scan.live_ranges.back().occurrences.front().benefits_from_register =
             true;
         const auto problem =
@@ -158,11 +164,14 @@ namespace cl::jit::allocation
     {
         const auto cell =
             PhysicalLocation::stack({StackLocationKind::IncomingParameter, 16});
-        const LiveRangeScan scan{
-            {definition(0, 3), through(1, FixedLocation{x0}, AnyRegister{}),
-             through(2, FixedLocation{x0}, FixedLocation{x1}),
-             through(3, FixedLocation{cell}, AnyLocation{})},
-            {}};
+        const LiveRangeScan scan{{definition(0, 3),
+                                  through(1, LocationRequirement::fixed(x0),
+                                          LocationRequirement::any_register()),
+                                  through(2, LocationRequirement::fixed(x0),
+                                          LocationRequirement::fixed(x1)),
+                                  through(3, LocationRequirement::fixed(cell),
+                                          LocationRequirement::any_location())},
+                                 {}};
         const auto problem =
             finalize(test::target, scan, pack(scan), frequencies);
         auto state = initial_allocation_state(test::target, problem, 0);
@@ -187,7 +196,9 @@ namespace cl::jit::allocation
     {
         const LiveRangeScan scan{
             {definition(0, 3), definition(1, 5), definition(2, 7),
-             through(3, AnyLocation{}, AnyLocation{}), definition(4, 11)},
+             through(3, LocationRequirement::any_location(),
+                     LocationRequirement::any_location()),
+             definition(4, 11)},
             {}};
         const auto problem =
             finalize(test::target, scan, pack(scan), frequencies);
@@ -214,15 +225,20 @@ namespace cl::jit::allocation
 
     TEST(JitPlacementSearch, FallbackUsesUnscaledBenefitAndRequirement)
     {
-        LiveRangeScan scan{{through(0, AnyLocation{}, AnyLocation{}),
-                            through(1, AnyLocation{}, AnyLocation{}),
-                            through(2, FixedLocation{x0}, FixedLocation{x1}),
+        LiveRangeScan scan{{through(0, LocationRequirement::any_location(),
+                                    LocationRequirement::any_location()),
+                            through(1, LocationRequirement::any_location(),
+                                    LocationRequirement::any_location()),
+                            through(2, LocationRequirement::fixed(x0),
+                                    LocationRequirement::fixed(x1)),
                             definition(3, 3), definition(4, 5)},
                            {}};
         scan.live_ranges[1].occurrences.front().benefits_from_register = true;
         scan.live_ranges[1].occurrences.back().position = 2052;
-        scan.live_ranges[3].occurrences.front().requirement = AnyRegister{};
-        scan.live_ranges[4].occurrences.front().requirement = FixedLocation{x0};
+        scan.live_ranges[3].occurrences.front().requirement =
+            LocationRequirement::any_register();
+        scan.live_ranges[4].occurrences.front().requirement =
+            LocationRequirement::fixed(x0);
         const auto problem =
             finalize(test::target, scan, pack(scan), frequencies);
         const auto state = initial_allocation_state(test::target, problem, 0);
@@ -238,10 +254,12 @@ namespace cl::jit::allocation
     {
         LiveRangeScan scan{{definition(0, 3), definition(1, 8),
                             definition(2, 8),
-                            through(3, AnyLocation{}, AnyLocation{})},
+                            through(3, LocationRequirement::any_location(),
+                                    LocationRequirement::any_location())},
                            {}};
         for(uint32_t i: {1u, 2u})
-            scan.live_ranges[i].occurrences.front().requirement = AnyRegister{};
+            scan.live_ranges[i].occurrences.front().requirement =
+                LocationRequirement::any_register();
         scan.live_ranges[3].occurrences.back().benefits_from_register = true;
         const auto problem =
             finalize(test::target, scan, pack(scan), frequencies);
@@ -274,9 +292,11 @@ namespace cl::jit::allocation
 
     TEST(JitPlacementSearch, DeferredSearchNeverGrowsTheFrame)
     {
-        const LiveRangeScan scan{{definition(0, 3), definition(1, 5),
-                                  through(2, AnyLocation{}, AnyLocation{})},
-                                 {}};
+        const LiveRangeScan scan{
+            {definition(0, 3), definition(1, 5),
+             through(2, LocationRequirement::any_location(),
+                     LocationRequirement::any_location())},
+            {}};
         const auto problem =
             finalize(test::target, scan, pack(scan), frequencies);
         PlacementSearch search;

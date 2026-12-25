@@ -18,24 +18,25 @@ namespace cl::jit::allocation
         using test::gpr;
         using test::target;
 
-        FixedLocation reg(uint8_t n)
+        LocationRequirement reg(uint8_t n)
         {
-            return {PhysicalLocation::reg({gpr, n})};
+            return LocationRequirement::fixed(PhysicalLocation::reg({gpr, n}));
         }
-        FixedLocation cell(int32_t offset)
+        LocationRequirement cell(int32_t offset)
         {
-            return {PhysicalLocation::stack(
-                {StackLocationKind::IncomingParameter, offset})};
+            return LocationRequirement::fixed(PhysicalLocation::stack(
+                {StackLocationKind::IncomingParameter, offset}));
         }
-        Occurrence def(InstructionId id, Position p,
-                       LocationRequirement req = AnyLocation{})
+        Occurrence
+        def(InstructionId id, Position p,
+            LocationRequirement req = LocationRequirement::any_location())
         {
             return {p, Def, Anchor::result(id), req, false};
         }
         Occurrence argument(BlockEdgeId edge, size_t index)
         {
-            return {6, Use, Anchor::edge_argument(edge, index), AnyLocation{},
-                    false};
+            return {6, Use, Anchor::edge_argument(edge, index),
+                    LocationRequirement::any_location(), false};
         }
     }  // namespace
 
@@ -76,9 +77,11 @@ namespace cl::jit::allocation
         LiveRangeScan scan{
             {{GPR64Tagged,
               {def(a, 1),
-               {4, Use, Anchor::operand(b, 0), AnyRegister{}, true},
-               {4, Use, Anchor::operand(b, 1), AnyRegister{}, true}}},
-             {GPR64Tagged, {def(b, 5, AnyRegister{})}}},
+               {4, Use, Anchor::operand(b, 0),
+                LocationRequirement::any_register(), true},
+               {4, Use, Anchor::operand(b, 1),
+                LocationRequirement::any_register(), true}}},
+             {GPR64Tagged, {def(b, 5, LocationRequirement::any_register())}}},
             {{{first, 2}, {second, 0}}}};
         EXPECT_TRUE(well_formed(target, scan));
         EXPECT_TRUE(feasible(target, scan));
@@ -98,13 +101,14 @@ namespace cl::jit::allocation
 
     TEST(JitAllocationProblem, IntermediateUseAndEndpointBounds)
     {
-        LiveRangeScan scan{
-            {{GPR64Raw,
-              {def(a, 1),
-               {4, Use, Anchor::operand(b, 0), AnyRegister{}, true},
-               {6, Use, Anchor::operand(c, 0), AnyRegister{}, true}}},
-             {GPR64Raw, {def(b, 5)}}},
-            {{{first, 1}, {second, 0}}}};
+        LiveRangeScan scan{{{GPR64Raw,
+                             {def(a, 1),
+                              {4, Use, Anchor::operand(b, 0),
+                               LocationRequirement::any_register(), true},
+                              {6, Use, Anchor::operand(c, 0),
+                               LocationRequirement::any_register(), true}}},
+                            {GPR64Raw, {def(b, 5)}}},
+                           {{{first, 1}, {second, 0}}}};
         ASSERT_TRUE(well_formed(target, scan));
         Connection &connection = scan.connections.front();
         EXPECT_EQ(scan.occurrence(connection.source).anchor,
@@ -132,8 +136,8 @@ namespace cl::jit::allocation
 
     TEST(JitAllocationProblem, RangeAndAnchorInvariants)
     {
-        const Occurrence use{4, Use, Anchor::operand(b, 0), AnyRegister{},
-                             true};
+        const Occurrence use{4, Use, Anchor::operand(b, 0),
+                             LocationRequirement::any_register(), true};
         EXPECT_TRUE(well_formed(target, {}));
         EXPECT_FALSE(well_formed(target, {{{GPR64Raw, {}}}, {}}));
         EXPECT_FALSE(well_formed(target, {{{GPR64Raw, {use}}}, {}}));
@@ -161,7 +165,8 @@ namespace cl::jit::allocation
             {{GPR64Tagged,
               {def(a, 1), {4, Use, Anchor::operand(b, 0), reg(0), true}}},
              {GPR64Raw,
-              {{4, Def, Anchor::temporary(b, 0), AnyRegister{}, false}}},
+              {{4, Def, Anchor::temporary(b, 0),
+                LocationRequirement::any_register(), false}}},
              {GPR64Raw, {{5, Def, Anchor::clobber(b, 0), reg(1), false}}}},
             {}};
         ASSERT_TRUE(well_formed(target, scan));
@@ -169,7 +174,7 @@ namespace cl::jit::allocation
         Occurrence &clobber = scan.live_ranges[2].occurrences[0];
         clobber.requirement = reg(0);
         EXPECT_TRUE(feasible(target, scan));
-        clobber.requirement = AnyRegister{};
+        clobber.requirement = LocationRequirement::any_register();
         EXPECT_FALSE(well_formed(target, scan));
         clobber.requirement = reg(0);
         clobber.position = 4;
@@ -181,15 +186,17 @@ namespace cl::jit::allocation
 
     TEST(JitAllocationProblem, CountEachDemandOnceInItsClass)
     {
-        LiveRangeScan scan{{{GPR64Raw, {def(a, 3, AnyRegister{})}},
-                            {GPR64Tagged, {def(b, 3, AnyRegister{})}},
-                            {SIMD64, {def(c, 3, AnyRegister{})}}},
-                           {}};
+        LiveRangeScan scan{
+            {{GPR64Raw, {def(a, 3, LocationRequirement::any_register())}},
+             {GPR64Tagged, {def(b, 3, LocationRequirement::any_register())}},
+             {SIMD64, {def(c, 3, LocationRequirement::any_register())}}},
+            {}};
         ASSERT_TRUE(well_formed(target, scan));
         EXPECT_TRUE(feasible(target, scan));
         scan.live_ranges[2].type = GPR64Raw;
         EXPECT_FALSE(feasible(target, scan));
-        scan.live_ranges[2].occurrences[0].requirement = AnyLocation{};
+        scan.live_ranges[2].occurrences[0].requirement =
+            LocationRequirement::any_location();
         EXPECT_TRUE(feasible(target, scan));
         for(auto &range: scan.live_ranges)
             range.occurrences[0].requirement = reg(8);

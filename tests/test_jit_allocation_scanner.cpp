@@ -66,11 +66,9 @@ namespace cl::jit::allocation
         EXPECT_EQ(7u, scan.occurrence(second).position);
         EXPECT_EQ(OccurrenceAnchor::result(a.id()),
                   scan.occurrence(input).anchor);
-        EXPECT_EQ(fixed,
-                  std::get<FixedLocation>(scan.occurrence(input).requirement)
-                      .location);
-        EXPECT_TRUE(std::holds_alternative<AnyLocation>(
-            scan.occurrence(first).requirement));
+        EXPECT_EQ(fixed, scan.occurrence(input).requirement.fixed_location());
+        EXPECT_TRUE(scan.occurrence(first).requirement.kind() ==
+                    LocationRequirement::Kind::AnyLocation);
 
         ASSERT_EQ(4u, scan.connections.size());
         const auto check = [&](size_t i, LiveRangeId range,
@@ -86,7 +84,8 @@ namespace cl::jit::allocation
                       use.anchor);
             EXPECT_EQ(exit, use.position);
             EXPECT_EQ(OccurrenceKind::Use, use.kind);
-            EXPECT_TRUE(std::holds_alternative<AnyLocation>(use.requirement));
+            EXPECT_TRUE(use.requirement.kind() ==
+                        LocationRequirement::Kind::AnyLocation);
         };
         check(0, input.range, 1, forward, 0, 4);
         check(1, input.range, 2, forward, 1, 4);
@@ -162,8 +161,8 @@ namespace cl::jit::allocation
         for(const LiveRange &range: ranges)
         {
             EXPECT_EQ(OccurrenceKind::Def, range.occurrences.front().kind);
-            EXPECT_TRUE(std::holds_alternative<AnyRegister>(
-                range.occurrences.front().requirement));
+            EXPECT_TRUE(range.occurrences.front().requirement.kind() ==
+                        LocationRequirement::Kind::AnyRegister);
         }
     }
 
@@ -196,16 +195,17 @@ namespace cl::jit::allocation
         ASSERT_EQ(3u, input.size());
         EXPECT_EQ(OccurrenceAnchor::operand(op.id(), 1), input[1].anchor);
         EXPECT_EQ(2u, input[1].position);
-        EXPECT_TRUE(std::holds_alternative<AnyRegister>(input[1].requirement));
+        EXPECT_TRUE(input[1].requirement.kind() ==
+                    LocationRequirement::Kind::AnyRegister);
         EXPECT_EQ(OccurrenceAnchor::operand(op.id(), 0), input[2].anchor);
         EXPECT_EQ(3u, input[2].position);
-        EXPECT_TRUE(std::holds_alternative<AnyLocation>(input[2].requirement));
+        EXPECT_TRUE(input[2].requirement.kind() ==
+                    LocationRequirement::Kind::AnyLocation);
         const auto &output = scan.live_ranges[1].occurrences;
         ASSERT_EQ(2u, output.size());
         EXPECT_EQ(OccurrenceAnchor::result(op.id()), output[0].anchor);
         EXPECT_EQ(2u, output[0].position);
-        EXPECT_EQ(fixed,
-                  std::get<FixedLocation>(output[0].requirement).location);
+        EXPECT_EQ(fixed, output[0].requirement.fixed_location());
     }
 
     TEST(JitAllocationScanner, GuardAliasesInputAndKeepsLateRecoveryReads)
@@ -248,11 +248,11 @@ namespace cl::jit::allocation
                       input[i].anchor);
             EXPECT_EQ(position, input[i].position);
             if(position == late(position))
-                EXPECT_TRUE(
-                    std::holds_alternative<AnyLocation>(input[i].requirement));
+                EXPECT_TRUE(input[i].requirement.kind() ==
+                            LocationRequirement::Kind::AnyLocation);
             else
-                EXPECT_TRUE(
-                    std::holds_alternative<AnyRegister>(input[i].requirement));
+                EXPECT_TRUE(input[i].requirement.kind() ==
+                            LocationRequirement::Kind::AnyRegister);
         };
         check(1, guard, 0, 2);
         check(2, guard, guard.side_exit_arguments_operand_index, 3);
@@ -263,11 +263,12 @@ namespace cl::jit::allocation
         ASSERT_EQ(2u, output.size());
         EXPECT_EQ(OccurrenceAnchor::result(add.id()), output[0].anchor);
         EXPECT_EQ(5u, output[0].position);
-        EXPECT_TRUE(std::holds_alternative<AnyRegister>(output[0].requirement));
+        EXPECT_TRUE(output[0].requirement.kind() ==
+                    LocationRequirement::Kind::AnyRegister);
         EXPECT_EQ(OccurrenceAnchor::operand(ret.id(), 0), output[1].anchor);
         EXPECT_EQ(6u, output[1].position);
-        EXPECT_TRUE(
-            std::holds_alternative<FixedLocation>(output[1].requirement));
+        EXPECT_TRUE(output[1].requirement.kind() ==
+                    LocationRequirement::Kind::FixedLocation);
     }
 
     TEST(JitAllocationScanner, UsesAArch64EntryLocations)
@@ -308,8 +309,7 @@ namespace cl::jit::allocation
             ASSERT_NE(scan.live_ranges.end(), it);
             const Occurrence &def = it->occurrences.front();
             EXPECT_EQ(1u, def.position);
-            EXPECT_EQ(expected,
-                      std::get<FixedLocation>(def.requirement).location);
+            EXPECT_EQ(expected, def.requirement.fixed_location());
         };
         check(argument, PhysicalLocation::reg({RegisterClass::GPR, 0}));
         check(accumulator, PhysicalLocation::reg({RegisterClass::GPR, 20}));
@@ -348,9 +348,8 @@ namespace cl::jit::allocation
                           call.id(), call.arguments_operand_index + i - 1),
                       input[i].anchor);
             EXPECT_EQ(2u, input[i].position);
-            EXPECT_EQ(
-                PhysicalRegister(RegisterClass::GPR, i),
-                std::get<FixedLocation>(input[i].requirement).location.reg());
+            EXPECT_EQ(PhysicalRegister(RegisterClass::GPR, i),
+                      input[i].requirement.fixed_location().reg());
         }
         RegisterSet expected;
         for(const auto &constraint: constraints.instruction_overrides())
@@ -366,8 +365,7 @@ namespace cl::jit::allocation
                       def.anchor);
             EXPECT_EQ(1u, range.occurrences.size());
             EXPECT_EQ((Interval{3, 4}), range.interval());
-            const PhysicalRegister reg =
-                std::get<FixedLocation>(def.requirement).location.reg();
+            const PhysicalRegister reg = def.requirement.fixed_location().reg();
             EXPECT_EQ(allocation_type_64(reg.register_class()), range.type);
             seen.insert(reg);
         }
@@ -412,12 +410,11 @@ namespace cl::jit::allocation
             EXPECT_EQ((Interval{2, 4}), range.interval());
         }
         EXPECT_EQ(AllocationType::GPR64Raw, ranges[1].type);
-        EXPECT_TRUE(std::holds_alternative<AnyRegister>(
-            ranges[1].occurrences.front().requirement));
+        EXPECT_TRUE(ranges[1].occurrences.front().requirement.kind() ==
+                    LocationRequirement::Kind::AnyRegister);
         EXPECT_EQ(AllocationType::SIMD64, ranges[2].type);
-        EXPECT_EQ(fixed, std::get<FixedLocation>(
-                             ranges[2].occurrences.front().requirement)
-                             .location);
+        EXPECT_EQ(fixed,
+                  ranges[2].occurrences.front().requirement.fixed_location());
     }
 
     namespace
@@ -471,8 +468,8 @@ namespace cl::jit::allocation
             EXPECT_EQ(2u, source.position);
             EXPECT_EQ(OccurrenceAnchor::result(op.id()), result.anchor);
             EXPECT_EQ(3u, result.position);
-            EXPECT_TRUE(
-                std::holds_alternative<AnyRegister>(result.requirement));
+            EXPECT_TRUE(result.requirement.kind() ==
+                        LocationRequirement::Kind::AnyRegister);
             const auto it = std::ranges::find(
                 scan.live_ranges, OccurrenceAnchor::result(c.id()),
                 [](const LiveRange &range) {
@@ -482,8 +479,7 @@ namespace cl::jit::allocation
             const auto &other = it->occurrences.back();
             EXPECT_EQ(OccurrenceAnchor::operand(op.id(), 0), other.anchor);
             EXPECT_EQ(3u, other.position);
-            EXPECT_EQ(fixed,
-                      std::get<FixedLocation>(other.requirement).location);
+            EXPECT_EQ(fixed, other.requirement.fixed_location());
 
             const PackingState state = pack(scan);
             EXPECT_EQ(scenario == ReusedInput::Dying,

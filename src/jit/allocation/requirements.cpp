@@ -13,33 +13,33 @@ namespace cl::jit::allocation
                   const LocationRequirement &left,
                   const LocationRequirement &right)
         {
-            if(std::holds_alternative<AnyLocation>(left))
+            if(left.kind() == LocationRequirement::Kind::AnyLocation)
                 return right;
-            if(std::holds_alternative<AnyLocation>(right))
+            if(right.kind() == LocationRequirement::Kind::AnyLocation)
                 return left;
 
-            const auto *a = std::get_if<FixedLocation>(&left);
-            const auto *b = std::get_if<FixedLocation>(&right);
+            const auto *a = left.fixed_location_if();
+            const auto *b = right.fixed_location_if();
             if(a && b)
             {
                 // Both have the bundle's type. Keep the first spelling of
                 // the same physical cell, as in Lean.
-                if(a->location.aliases(b->location))
+                if(a->aliases(*b))
                     return left;
                 return std::nullopt;
             }
             if(!a && !b)
-                return AnyRegister{};
+                return LocationRequirement::any_register();
 
             // AnyRegister excludes fixed ABI registers outside the pool.
             const auto &fixed = a ? *a : *b;
-            if(fixed.location.is_register())
+            if(fixed.is_register())
             {
-                const PhysicalRegister reg = fixed.location.reg();
+                const PhysicalRegister reg = fixed.reg();
                 if(target.register_class(reg.register_class())
                        .members()
                        .contains(reg))
-                    return fixed;
+                    return LocationRequirement::fixed(fixed);
             }
             return std::nullopt;
         }
@@ -61,8 +61,8 @@ namespace cl::jit::allocation
                 const auto combined =
                     intersect(target, r, occurrences[j].requirement);
                 // A compatible intersection cannot change one fixed location
-                // into another, so the variant tag suffices here.
-                if(!combined || combined->index() != r.index())
+                // into another, so the kind suffices here.
+                if(!combined || combined->kind() != r.kind())
                     break;
                 // Everything skipped accepts all locations accepted by r.
                 j = next_change[j];
@@ -79,7 +79,7 @@ namespace cl::jit::allocation
         assert(bounds.begin_idx <= bounds.end_idx &&
                bounds.end_idx <= bundle.occurrences.size());
         if(bounds.begin_idx == bounds.end_idx)
-            return LocationRequirement{AnyLocation{}};
+            return LocationRequirement::any_location();
 
         // Each compatible change tightens the summary to exactly the
         // requirement at the new index. Its next_change is ready to use.
@@ -92,7 +92,11 @@ namespace cl::jit::allocation
                 return Incompatible{j};
             i = j;
         }
-        return bundle.occurrences[i].requirement;
+        // Preferences affect occurrence weights only.
+        const auto &requirement = bundle.occurrences[i].requirement;
+        if(requirement.kind() == LocationRequirement::Kind::AnyLocation)
+            return LocationRequirement::any_location();
+        return requirement;
     }
 
     bool accepts(const AllocationTarget &target, AllocationType type,
@@ -104,10 +108,10 @@ namespace cl::jit::allocation
 
         // Only a fixed requirement can select a non-pool ABI register
         // or a reserved stack cell.
-        if(const auto *fixed = std::get_if<FixedLocation>(req))
-            return fixed->location.aliases(location);
+        if(const auto *fixed = req->fixed_location_if())
+            return fixed->aliases(location);
         if(location.is_stack())
-            return std::holds_alternative<AnyLocation>(*req) &&
+            return req->kind() == LocationRequirement::Kind::AnyLocation &&
                    location.stack().kind() == StackLocationKind::SpillSlot;
         return target.register_class(register_class(type))
             .members()

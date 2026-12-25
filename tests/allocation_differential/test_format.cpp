@@ -45,8 +45,7 @@ namespace cl::jit::allocation::differential
             p.scan.live_ranges[1].occurrences.front().benefits_from_register);
         const auto &req =
             p.scan.live_ranges.front().occurrences.front().requirement;
-        EXPECT_EQ(-8,
-                  std::get<FixedLocation>(req).location.stack().byte_offset());
+        EXPECT_EQ(-8, req.fixed_location().stack().byte_offset());
         const Problem reversed =
             parse_problem(fixture("allocation-reversed").dump());
         EXPECT_EQ(p.scan.connections[1].source,

@@ -34,8 +34,8 @@ namespace cl::jit::allocation
         };
 
         // A splittable slice can also require a single fixed location.
-        if(const auto *fixed = std::get_if<FixedLocation>(requirement))
-            return try_location(fixed->location);
+        if(const auto *fixed = requirement->fixed_location_if())
+            return try_location(*fixed);
 
         collect_preferences(problem, state, id, frequencies, preferences);
         order.build(target.register_class(register_class(bundle.type)),
@@ -86,7 +86,7 @@ namespace cl::jit::allocation
         if(slice.splittable)
             return Fallback::Split;
         const auto *req = std::get_if<LocationRequirement>(&slice.requirement);
-        if(req && std::holds_alternative<AnyLocation>(*req))
+        if(req && req->kind() == LocationRequirement::Kind::AnyLocation)
             return Fallback::Spill;
         return Fallback::Blocked;
     }

@@ -128,15 +128,15 @@ namespace cl::jit::allocation::test
             if(!req)
                 return;
             std::vector<PhysicalLocation> candidates;
-            if(const auto *fixed = std::get_if<FixedLocation>(req))
-                candidates.push_back(fixed->location);
+            if(const auto *fixed = req->fixed_location_if())
+                candidates.push_back(*fixed);
             else
             {
                 const auto &regs =
                     target.register_class(register_class(bundle.type));
                 for(PhysicalRegister reg: regs.allocation_order())
                     candidates.push_back(PhysicalLocation::reg(reg));
-                if(std::holds_alternative<AnyLocation>(*req))
+                if(req->kind() == LocationRequirement::Kind::AnyLocation)
                 {
                     for(size_t i = 0; i < state.spill_region.count(bundle.type);
                         ++i)

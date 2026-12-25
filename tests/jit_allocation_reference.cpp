@@ -60,11 +60,13 @@ namespace cl::jit::allocation::test
             for(OccurrenceIndex i = bounds.begin_idx; i < bounds.end_idx; ++i)
             {
                 const Occurrence &o = bundle.occurrences[i];
-                if(std::holds_alternative<FixedLocation>(o.requirement) &&
+                if(o.requirement.kind() ==
+                       LocationRequirement::Kind::FixedLocation &&
                    !find_cut(bundle, bounds))
                     return {AllocationGroup::Fixed, 0};
                 if(o.benefits_from_register ||
-                   !std::holds_alternative<AnyLocation>(o.requirement))
+                   o.requirement.kind() !=
+                       LocationRequirement::Kind::AnyLocation)
                     defer = false;
             }
             if(defer)
@@ -116,13 +118,14 @@ namespace cl::jit::allocation::test
             {
                 SCOPED_TRACE(i);
                 const auto &requirement = bundle.occurrences[i].requirement;
-                if(const auto *fixed = std::get_if<FixedLocation>(&requirement))
+                if(const auto *fixed = requirement.fixed_location_if())
                 {
-                    EXPECT_TRUE(location.aliases(fixed->location));
+                    EXPECT_TRUE(location.aliases(*fixed));
                     EXPECT_TRUE(target.valid_fixed(bundle.type, location));
                     pinned = true;
                 }
-                else if(std::holds_alternative<AnyRegister>(requirement))
+                else if(requirement.kind() ==
+                        LocationRequirement::Kind::AnyRegister)
                     EXPECT_TRUE(allocatable);
             }
             // Even an empty slice needs a pool register or a matching spill
@@ -160,9 +163,8 @@ namespace cl::jit::allocation::test
         {
             const Bundle &bundle = problem.bundles[i];
             for(const Occurrence &o: bundle.occurrences)
-                if(const auto *fixed =
-                       std::get_if<FixedLocation>(&o.requirement))
-                    expected.try_emplace(fixed->location);
+                if(const auto *fixed = o.requirement.fixed_location_if())
+                    expected.try_emplace(*fixed);
             // Mirror ValidPartition, including the order across slice
             // boundaries.
             const auto &ids = state.bundle_partitions[i].slices;

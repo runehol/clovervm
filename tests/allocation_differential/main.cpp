@@ -165,13 +165,13 @@ namespace
         else
         {
             const auto &req = std::get<LocationRequirement>(slice.requirement);
-            if(const auto *fixed = std::get_if<FixedLocation>(&req))
-                result["requirement"] =
-                    physical(problem, bundle.type, fixed->location);
+            if(const auto *fixed = req.fixed_location_if())
+                result["requirement"] = physical(problem, bundle.type, *fixed);
             else
-                result["requirement"] = std::holds_alternative<AnyRegister>(req)
-                                            ? "any_register"
-                                            : "any_location";
+                result["requirement"] =
+                    req.kind() == LocationRequirement::Kind::AnyRegister
+                        ? "any_register"
+                        : "any_location";
         }
         return result;
     }

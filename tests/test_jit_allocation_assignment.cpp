@@ -45,10 +45,11 @@ namespace cl::jit::allocation
 
     TEST(JitAssignment, RotatesOncePerDecisionIncludingFixedPlacements)
     {
-        const LiveRangeScan scan{{definition(0, 1, FixedLocation{x0}),
-                                  definition(1, 3, AnyRegister{}),
-                                  definition(2, 5, AnyRegister{})},
-                                 {}};
+        const LiveRangeScan scan{
+            {definition(0, 1, LocationRequirement::fixed(x0)),
+             definition(1, 3, LocationRequirement::any_register()),
+             definition(2, 5, LocationRequirement::any_register())},
+            {}};
         const auto problem = finalize(test::target, scan, pack(scan), uniform);
         auto state = initial_allocation_state(test::target, problem, 0);
         ASSERT_EQ(Complete, assign(test::target, problem, uniform, state));
@@ -61,14 +62,14 @@ namespace cl::jit::allocation
 
     TEST(JitAssignment, RepeatedConstraintSplits)
     {
-        const LiveRangeScan scan{
-            {{GPR64Raw,
-              {{1, Def, A::result(InstructionId(0)), FixedLocation{x0}, true},
-               {4, Use, A::operand(InstructionId(1), 0), FixedLocation{x1},
-                true},
-               {8, Use, A::operand(InstructionId(2), 0), FixedLocation{x0},
-                true}}}},
-            {}};
+        const LiveRangeScan scan{{{GPR64Raw,
+                                   {{1, Def, A::result(InstructionId(0)),
+                                     LocationRequirement::fixed(x0), true},
+                                    {4, Use, A::operand(InstructionId(1), 0),
+                                     LocationRequirement::fixed(x1), true},
+                                    {8, Use, A::operand(InstructionId(2), 0),
+                                     LocationRequirement::fixed(x0), true}}}},
+                                 {}};
         ASSERT_TRUE(feasible(test::target, scan));
         const auto problem = finalize(test::target, scan, pack(scan), uniform);
         auto state = initial_allocation_state(test::target, problem, 0);
@@ -88,10 +89,13 @@ namespace cl::jit::allocation
         // definition evicts it, forcing the continuation through memory.
         const LiveRangeScan scan{
             {{SIMD64,
-              {{1, Def, A::result(InstructionId(0)), AnyRegister{}, true},
-               {8, Use, A::operand(InstructionId(2), 0), AnyRegister{}, true}}},
+              {{1, Def, A::result(InstructionId(0)),
+                LocationRequirement::any_register(), true},
+               {8, Use, A::operand(InstructionId(2), 0),
+                LocationRequirement::any_register(), true}}},
              {SIMD64,
-              {{3, Def, A::result(InstructionId(1)), AnyRegister{}, true}}}},
+              {{3, Def, A::result(InstructionId(1)),
+                LocationRequirement::any_register(), true}}}},
             {}};
         ASSERT_TRUE(feasible(test::target, scan));
         const auto problem = finalize(test::target, scan, pack(scan), uniform);
@@ -122,15 +126,15 @@ namespace cl::jit::allocation
             // splits and exposes its mandatory use at position 6.
             const LiveRangeScan scan{
                 {{GPR64Raw,
-                  {{1, Def, A::result(InstructionId(1)), FixedLocation{cell},
-                    false},
-                   {12, Use, A::operand(InstructionId(6), 0), AnyLocation{},
-                    false}}},
+                  {{1, Def, A::result(InstructionId(1)),
+                    LocationRequirement::fixed(cell), false},
+                   {12, Use, A::operand(InstructionId(6), 0),
+                    LocationRequirement::any_location(), false}}},
                  {GPR64Raw,
-                  {{3, Def, A::result(InstructionId(2)), FixedLocation{x0},
-                    true},
+                  {{3, Def, A::result(InstructionId(2)),
+                    LocationRequirement::fixed(x0), true},
                    {6, Use, A::operand(InstructionId(3), 0),
-                    FixedLocation{cell}, false}}}},
+                    LocationRequirement::fixed(cell), false}}}},
                 {}};
             ASSERT_TRUE(well_formed(test::target, scan));
             ASSERT_TRUE(feasible(test::target, scan));
@@ -144,9 +148,10 @@ namespace cl::jit::allocation
 
     TEST(JitAssignment, InfeasibleFixedConflictIsBlocked)
     {
-        const LiveRangeScan scan{{definition(0, 1, FixedLocation{x0}),
-                                  definition(1, 1, FixedLocation{x0})},
-                                 {}};
+        const LiveRangeScan scan{
+            {definition(0, 1, LocationRequirement::fixed(x0)),
+             definition(1, 1, LocationRequirement::fixed(x0))},
+            {}};
         ASSERT_TRUE(well_formed(test::target, scan));
         ASSERT_FALSE(feasible(test::target, scan));
         const auto problem = finalize(test::target, scan, pack(scan), uniform);
@@ -159,10 +164,11 @@ namespace cl::jit::allocation
 
     TEST(JitAssignment, FrameOverflowLeavesFailedSlicePending)
     {
-        const LiveRangeScan scan{{definition(0, 1, FixedLocation{x0}),
-                                  definition(1, 1, FixedLocation{x1}),
-                                  definition(2, 1, AnyLocation{})},
-                                 {}};
+        const LiveRangeScan scan{
+            {definition(0, 1, LocationRequirement::fixed(x0)),
+             definition(1, 1, LocationRequirement::fixed(x1)),
+             definition(2, 1, LocationRequirement::any_location())},
+            {}};
         ASSERT_TRUE(feasible(test::target, scan));
         const auto problem = finalize(test::target, scan, pack(scan), uniform);
         auto state = initial_allocation_state(test::target, problem, INT32_MIN);
@@ -202,11 +208,12 @@ namespace cl::jit::allocation
                 switch(rng() % 3)
                 {
                     case 0:
-                        return FixedLocation{PhysicalLocation::reg(reg)};
+                        return LocationRequirement::fixed(
+                            PhysicalLocation::reg(reg));
                     case 1:
-                        return AnyRegister{};
+                        return LocationRequirement::any_register();
                     default:
-                        return AnyLocation{};
+                        return LocationRequirement::any_location();
                 }
             }
 
@@ -258,11 +265,13 @@ namespace cl::jit::allocation
                     switch(rng() % 5)
                     {
                         case 0:
-                            define(reg, p, A::temporary(id, i), AnyRegister{});
+                            define(reg, p, A::temporary(id, i),
+                                   LocationRequirement::any_register());
                             break;
                         case 1:
                             define(reg, late(p), A::clobber(id, i),
-                                   FixedLocation{PhysicalLocation::reg(reg)});
+                                   LocationRequirement::fixed(
+                                       PhysicalLocation::reg(reg)));
                             break;
                         default:
                             use(reg, read, A::operand(id, operand++));

@@ -29,18 +29,21 @@ namespace cl::jit::allocation
             constexpr Frequency uniform[] = {{0, 1}};
             const LiveRangeScan scan{
                 {{AllocationType::GPR64Raw,
-                  {{1, Def, A::result(InstructionId(0)), AnyRegister{}, true},
-                   {6, Use, A::operand(InstructionId(1), 0), AnyRegister{},
-                    true},
-                   {6, Use, A::operand(InstructionId(1), 1), AnyRegister{},
-                    true},
-                   {9, Use, A::operand(InstructionId(2), 0), AnyRegister{},
-                    true},
-                   {12, Use, A::operand(reuse, 0), AnyRegister{}, true}}},
+                  {{1, Def, A::result(InstructionId(0)),
+                    LocationRequirement::any_register(), true},
+                   {6, Use, A::operand(InstructionId(1), 0),
+                    LocationRequirement::any_register(), true},
+                   {6, Use, A::operand(InstructionId(1), 1),
+                    LocationRequirement::any_register(), true},
+                   {9, Use, A::operand(InstructionId(2), 0),
+                    LocationRequirement::any_register(), true},
+                   {12, Use, A::operand(reuse, 0),
+                    LocationRequirement::any_register(), true}}},
                  {AllocationType::GPR64Raw,
-                  {{13, Def, A::result(reuse), AnyRegister{}, true},
-                   {18, Use, A::operand(InstructionId(4), 0), AnyRegister{},
-                    true}}}},
+                  {{13, Def, A::result(reuse),
+                    LocationRequirement::any_register(), true},
+                   {18, Use, A::operand(InstructionId(4), 0),
+                    LocationRequirement::any_register(), true}}}},
                 {{{LiveRangeId(0), 4}, {LiveRangeId(1), 0}}}};
             return finalize(test::target, scan, pack(scan), uniform);
         }
@@ -70,19 +73,21 @@ namespace cl::jit::allocation
             // a Late use and an independent Late definition after a gap.
             const LiveRangeScan scan{
                 {{AllocationType::GPR64Raw,
-                  {{0, Def, A::result(InstructionId(0)), AnyRegister{}, true},
-                   {6, Use, A::operand(InstructionId(1), 0), AnyRegister{},
-                    true},
-                   {6, Use, A::operand(InstructionId(1), 1), AnyRegister{},
-                    true},
-                   {9, Use, A::operand(InstructionId(2), 0), AnyRegister{},
-                    true},
-                   {12, Use, A::edge_argument(BlockEdgeId(0), 0), AnyRegister{},
-                    true}}},
+                  {{0, Def, A::result(InstructionId(0)),
+                    LocationRequirement::any_register(), true},
+                   {6, Use, A::operand(InstructionId(1), 0),
+                    LocationRequirement::any_register(), true},
+                   {6, Use, A::operand(InstructionId(1), 1),
+                    LocationRequirement::any_register(), true},
+                   {9, Use, A::operand(InstructionId(2), 0),
+                    LocationRequirement::any_register(), true},
+                   {12, Use, A::edge_argument(BlockEdgeId(0), 0),
+                    LocationRequirement::any_register(), true}}},
                  {AllocationType::GPR64Raw,
-                  {{15, Def, A::result(InstructionId(3)), AnyRegister{}, true},
-                   {18, Use, A::operand(InstructionId(4), 0), AnyRegister{},
-                    true}}}},
+                  {{15, Def, A::result(InstructionId(3)),
+                    LocationRequirement::any_register(), true},
+                   {18, Use, A::operand(InstructionId(4), 0),
+                    LocationRequirement::any_register(), true}}}},
                 {{{LiveRangeId(0), 4}, {LiveRangeId(1), 0}}}};
             return finalize(test::target, scan, pack(scan), uniform);
         }
@@ -99,9 +104,9 @@ namespace cl::jit::allocation
                 scan.live_ranges.push_back(
                     {AllocationType::GPR64Raw,
                      {{start + 1, Def, A::result(InstructionId(i)),
-                       AnyRegister{}, true},
+                       LocationRequirement::any_register(), true},
                       {start + 6, Use, A::edge_argument(BlockEdgeId(i), 0),
-                       AnyRegister{}, true}}});
+                       LocationRequirement::any_register(), true}}});
                 if(i != 0)
                     scan.connections.push_back(
                         {{LiveRangeId(i - 1), 1}, {LiveRangeId(i), 0}});
@@ -285,8 +290,8 @@ namespace cl::jit::allocation
             EXPECT_EQ(1u, s.bounds.begin_idx);
             EXPECT_EQ(1u, s.bounds.end_idx);
             EXPECT_FALSE(s.splittable);
-            EXPECT_TRUE(std::holds_alternative<AnyLocation>(
-                std::get<LocationRequirement>(s.requirement)));
+            EXPECT_TRUE(std::get<LocationRequirement>(s.requirement).kind() ==
+                        LocationRequirement::Kind::AnyLocation);
         }
         const SliceCoverage &left = state.slice(middle.left).coverage;
         const SliceCoverage &right = state.slice(middle.right).coverage;
@@ -303,9 +308,9 @@ namespace cl::jit::allocation
         const LiveRangeScan scan{
             {{AllocationType::GPR64Raw,
               {{1, OccurrenceKind::Def, A::result(InstructionId(0)),
-                AnyRegister{}, true},
+                LocationRequirement::any_register(), true},
                {10, OccurrenceKind::Use, A::operand(InstructionId(1), 0),
-                AnyRegister{}, true}}}},
+                LocationRequirement::any_register(), true}}}},
             {}};
         const PackedProblem problem =
             finalize(test::target, scan, pack(scan), uniform);
@@ -402,10 +407,14 @@ namespace cl::jit::allocation
         constexpr Frequency uniform[] = {{0, 1}};
         const LiveRangeScan scan{
             {{AllocationType::GPR64Raw,
-              {{1, Def, A::result(InstructionId(0)), AnyRegister{}, true},
-               {4, Use, A::operand(call, 0), AnyRegister{}, true},
-               {4, Use, A::operand(call, 1), AnyRegister{}, true},
-               {4, Use, A::operand(call, 2), AnyRegister{}, true}}}},
+              {{1, Def, A::result(InstructionId(0)),
+                LocationRequirement::any_register(), true},
+               {4, Use, A::operand(call, 0),
+                LocationRequirement::any_register(), true},
+               {4, Use, A::operand(call, 1),
+                LocationRequirement::any_register(), true},
+               {4, Use, A::operand(call, 2),
+                LocationRequirement::any_register(), true}}}},
             {}};
         const PackedProblem problem =
             finalize(test::target, scan, pack(scan), uniform);
@@ -700,29 +709,30 @@ namespace cl::jit::allocation
         const LiveRangeId a(0), b(1), c(2), d(3), result(4), external(5);
         const auto def = [](uint32_t id, Position p) {
             return Occurrence{p, Def, A::result(InstructionId(id)),
-                              AnyLocation{}, false};
+                              LocationRequirement::any_location(), false};
         };
         const auto arg = [](uint32_t edge, Position p) {
             return Occurrence{p, Use, A::edge_argument(BlockEdgeId(edge), 0),
-                              AnyLocation{}, false};
+                              LocationRequirement::any_location(), false};
         };
         // A enters the B/C loop, B exits to D, and D reuses its parameter.
         // Another argument feeding B overlaps A and cannot join the bundle.
-        const LiveRangeScan scan{{{GPR64Raw, {def(0, 1), arg(0, 2)}},
-                                  {GPR64Raw, {def(1, 5), arg(1, 8), arg(2, 8)}},
-                                  {GPR64Raw, {def(2, 11), arg(3, 14)}},
-                                  {GPR64Raw,
-                                   {def(3, 17),
-                                    {20, Use, A::operand(InstructionId(4), 0),
-                                     AnyRegister{}, true}}},
-                                  {GPR64Raw, {def(4, 21)}},
-                                  {GPR64Raw, {def(5, 1), arg(4, 2)}}},
-                                 {{{a, 1}, {b, 0}, 1},
-                                  {{b, 1}, {c, 0}, 10},
-                                  {{b, 2}, {d, 0}, 1},
-                                  {{c, 1}, {b, 0}, 10},
-                                  {{d, 1}, {result, 0}, 1},
-                                  {{external, 1}, {b, 0}, 1}}};
+        const LiveRangeScan scan{
+            {{GPR64Raw, {def(0, 1), arg(0, 2)}},
+             {GPR64Raw, {def(1, 5), arg(1, 8), arg(2, 8)}},
+             {GPR64Raw, {def(2, 11), arg(3, 14)}},
+             {GPR64Raw,
+              {def(3, 17),
+               {20, Use, A::operand(InstructionId(4), 0),
+                LocationRequirement::any_register(), true}}},
+             {GPR64Raw, {def(4, 21)}},
+             {GPR64Raw, {def(5, 1), arg(4, 2)}}},
+            {{{a, 1}, {b, 0}, 1},
+             {{b, 1}, {c, 0}, 10},
+             {{b, 2}, {d, 0}, 1},
+             {{c, 1}, {b, 0}, 10},
+             {{d, 1}, {result, 0}, 1},
+             {{external, 1}, {b, 0}, 1}}};
         ASSERT_TRUE(well_formed(test::target, scan));
         const PackedProblem problem =
             finalize(test::target, scan, pack(scan), frequencies);
@@ -796,9 +806,10 @@ namespace cl::jit::allocation
         EXPECT_EQ((Cut{2, {}}),
                   pressure_cut(bundle, slice, conflicts, frequencies));
 
-        scan.live_ranges[0].occurrences[0].requirement = FixedLocation{x0};
+        scan.live_ranges[0].occurrences[0].requirement =
+            LocationRequirement::fixed(x0);
         scan.live_ranges[2].occurrences[1].requirement =
-            FixedLocation{PhysicalLocation::reg(test::gprs[1])};
+            LocationRequirement::fixed(PhysicalLocation::reg(test::gprs[1]));
         const auto fixed =
             finalize(test::target, scan, pack(scan), frequencies);
         const Slice incompatible = make_slice(test::target, fixed, id, bounds);
@@ -931,11 +942,12 @@ namespace cl::jit::allocation
         {
             const LiveRangeScan scan{
                 {{AllocationType::GPR64Raw,
-                  {{1, Def, A::result(InstructionId(0)), AnyRegister{}, true},
-                   {use, Use, A::operand(InstructionId(1), 0), AnyRegister{},
-                    true},
-                   {16, Use, A::operand(InstructionId(2), 0), AnyRegister{},
-                    true}}}},
+                  {{1, Def, A::result(InstructionId(0)),
+                    LocationRequirement::any_register(), true},
+                   {use, Use, A::operand(InstructionId(1), 0),
+                    LocationRequirement::any_register(), true},
+                   {16, Use, A::operand(InstructionId(2), 0),
+                    LocationRequirement::any_register(), true}}}},
                 {}};
             const PackedProblem problem =
                 finalize(test::target, scan, pack(scan), uniform);
@@ -978,17 +990,21 @@ namespace cl::jit::allocation
     {
         using A = OccurrenceAnchor;
         using enum OccurrenceKind;
-        const FixedLocation x0{PhysicalLocation::reg(test::gprs[0])};
-        const FixedLocation x1{PhysicalLocation::reg(test::gprs[1])};
+        const auto x0 =
+            LocationRequirement::fixed(PhysicalLocation::reg(test::gprs[0]));
+        const auto x1 =
+            LocationRequirement::fixed(PhysicalLocation::reg(test::gprs[1]));
         constexpr InstructionId reuse(3);
         constexpr Frequency uniform[] = {{0, 1}};
         const LiveRangeScan scan{
             {{AllocationType::GPR64Raw,
               {{1, Def, A::result(InstructionId(0)), x0, true},
-               {6, Use, A::operand(InstructionId(1), 0), AnyRegister{}, true},
+               {6, Use, A::operand(InstructionId(1), 0),
+                LocationRequirement::any_register(), true},
                {6, Use, A::operand(InstructionId(1), 1), x1, true},
                {9, Use, A::operand(InstructionId(2), 0), x0, true},
-               {12, Use, A::operand(reuse, 0), AnyRegister{}, true}}},
+               {12, Use, A::operand(reuse, 0),
+                LocationRequirement::any_register(), true}}},
              {AllocationType::GPR64Raw,
               {{13, Def, A::result(reuse), x1, true}}}},
             {{{LiveRangeId(0), 4}, {LiveRangeId(1), 0}}}};
@@ -1053,8 +1069,8 @@ namespace cl::jit::allocation
         const LiveRangeScan scan{
             {{AllocationType::GPR64Raw,
               {{2, OccurrenceKind::Def,
-                OccurrenceAnchor::temporary(InstructionId(0), 0), AnyRegister{},
-                false}}}},
+                OccurrenceAnchor::temporary(InstructionId(0), 0),
+                LocationRequirement::any_register(), false}}}},
             {}};
         const PackedProblem temp =
             finalize(test::target, scan, pack(scan), uniform);

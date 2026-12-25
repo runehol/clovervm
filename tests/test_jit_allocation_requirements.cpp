@@ -13,9 +13,10 @@ namespace cl::jit::allocation
 {
     namespace
     {
-        FixedLocation reg(uint8_t n)
+        LocationRequirement reg(uint8_t n)
         {
-            return {PhysicalLocation::reg({test::gpr, n})};
+            return LocationRequirement::fixed(
+                PhysicalLocation::reg({test::gpr, n}));
         }
 
         LiveRange make_range(OccurrenceIndex count)
@@ -23,16 +24,29 @@ namespace cl::jit::allocation
             LiveRange range{AllocationType::GPR64Raw, {}};
             range.occurrences.push_back(
                 {1, OccurrenceKind::Def,
-                 OccurrenceAnchor::result(InstructionId(0)), AnyLocation{},
-                 false});
+                 OccurrenceAnchor::result(InstructionId(0)),
+                 LocationRequirement::any_location(), false});
             for(OccurrenceIndex i = 1; i < count; ++i)
                 range.occurrences.push_back(
                     {2, OccurrenceKind::Use,
                      OccurrenceAnchor::operand(InstructionId(1), i - 1),
-                     AnyLocation{}, false});
+                     LocationRequirement::any_location(), false});
             return range;
         }
     }  // namespace
+
+#ifndef NDEBUG
+    TEST(JitAllocationRequirementDeathTest, ChecksUnionMemberBeforeReading)
+    {
+        const auto any = LocationRequirement::any_register();
+        EXPECT_DEATH((void)any.register_preference(), "AnyLocation");
+        EXPECT_DEATH((void)any.fixed_location(), "FixedLocation");
+        const auto fixed = reg(0);
+        EXPECT_DEATH((void)fixed.register_preference(), "AnyLocation");
+        const auto flexible = LocationRequirement::any_location();
+        EXPECT_DEATH((void)flexible.fixed_location(), "FixedLocation");
+    }
+#endif
 
     TEST(JitAllocationPacking, NextChangeSkipsCompatibleRequirements)
     {
@@ -40,7 +54,7 @@ namespace cl::jit::allocation
         LiveRangeScan scan{{make_range(5)}, {}};
         auto &os = scan.live_ranges.front().occurrences;
         os[0].requirement = reg(0);
-        os[2].requirement = AnyRegister{};
+        os[2].requirement = LocationRequirement::any_register();
         os[3].requirement = reg(0);
         os[4].requirement = reg(1);
         const PackedProblem packed =
@@ -60,27 +74,30 @@ namespace cl::jit::allocation
         };
         using enum StackLocationKind;
         const std::array candidates{
-            reg(0).location,
-            reg(1).location,
-            reg(2).location,
+            reg(0).fixed_location(),
+            reg(1).fixed_location(),
+            reg(2).fixed_location(),
             PhysicalLocation::stack({IncomingParameter, 0}),
             PhysicalLocation::stack({IncomingParameter, 8}),
             PhysicalLocation::stack({SpillSlot, -8})};
         const std::array choices{
-            Choice{AnyLocation{}, 0b111111},
-            Choice{AnyRegister{}, 0b000011},
+            Choice{LocationRequirement::any_location(), 0b111111},
+            Choice{LocationRequirement::any_location(
+                       RegisterPreference::PreferRegister),
+                   0b111111},
+            Choice{LocationRequirement::any_register(), 0b000011},
             Choice{reg(0), 0b000001},
             Choice{reg(1), 0b000010},
             Choice{reg(2), 0b000100},
-            Choice{
-                FixedLocation{PhysicalLocation::stack({IncomingParameter, 0})},
-                0b001000},
-            Choice{FixedLocation{
-                       PhysicalLocation::stack({OutgoingCallArgument, 0})},
+            Choice{LocationRequirement::fixed(
+                       PhysicalLocation::stack({IncomingParameter, 0})),
                    0b001000},
-            Choice{
-                FixedLocation{PhysicalLocation::stack({IncomingParameter, 8})},
-                0b010000}};
+            Choice{LocationRequirement::fixed(
+                       PhysicalLocation::stack({OutgoingCallArgument, 0})),
+                   0b001000},
+            Choice{LocationRequirement::fixed(
+                       PhysicalLocation::stack({IncomingParameter, 8})),
+                   0b010000}};
         constexpr OccurrenceIndex n = 4;
         constexpr Frequency uniform[] = {{0, 1}};
         LiveRangeScan scan{{make_range(n)}, {}};
@@ -123,7 +140,7 @@ namespace cl::jit::allocation
                                  << "sequence " << sequence << ", range ["
                                  << begin << ", " << end << ")");
                     unsigned accepted = 0b111111;
-                    const FixedLocation *first_fixed = nullptr;
+                    const PhysicalLocation *first_fixed = nullptr;
                     OccurrenceIndex j = begin;
                     for(; j < end; ++j)
                     {
@@ -131,8 +148,8 @@ namespace cl::jit::allocation
                         if(!accepted)
                             break;
                         if(!first_fixed)
-                            first_fixed = std::get_if<FixedLocation>(
-                                &bundle.occurrences[j].requirement);
+                            first_fixed = bundle.occurrences[j]
+                                              .requirement.fixed_location_if();
                     }
                     const RequirementSummary result =
                         summarize(test::target, bundle,
@@ -158,15 +175,20 @@ namespace cl::jit::allocation
                     ASSERT_NE(nullptr, r);
                     if(first_fixed)
                     {
-                        const auto *fixed = std::get_if<FixedLocation>(r);
+                        const auto *fixed = r->fixed_location_if();
                         ASSERT_NE(nullptr, fixed);
-                        ASSERT_TRUE(first_fixed->location.exactly_matches(
-                            fixed->location));
+                        ASSERT_TRUE(first_fixed->exactly_matches(*fixed));
                     }
                     else if(accepted == 0b000011)
-                        ASSERT_TRUE(std::holds_alternative<AnyRegister>(*r));
+                        ASSERT_TRUE(r->kind() ==
+                                    LocationRequirement::Kind::AnyRegister);
                     else
-                        ASSERT_TRUE(std::holds_alternative<AnyLocation>(*r));
+                    {
+                        ASSERT_EQ(LocationRequirement::Kind::AnyLocation,
+                                  r->kind());
+                        EXPECT_EQ(RegisterPreference::None,
+                                  r->register_preference());
+                    }
                 }
             }
         }
@@ -174,11 +196,11 @@ namespace cl::jit::allocation
 
     TEST(JitAllocationPacking, FlexibleRequirementsUseOnlyTheTypedRegisterPool)
     {
-        const PhysicalLocation x0 = reg(0).location;
+        const PhysicalLocation x0 = reg(0).fixed_location();
         const PhysicalLocation d0 = PhysicalLocation::reg(test::simds[0]);
         for(const LocationRequirement &req:
-            {LocationRequirement{AnyLocation{}},
-             LocationRequirement{AnyRegister{}}})
+            {LocationRequirement::any_location(),
+             LocationRequirement::any_register()})
         {
             const RequirementSummary summary = req;
             for(AllocationType type:

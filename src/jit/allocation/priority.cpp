@@ -17,9 +17,9 @@ namespace cl::jit::allocation
 
             assert(bounds.end_idx == bounds.begin_idx + 1);
             const Occurrence &o = bundle.occurrences[bounds.begin_idx];
-            if(std::holds_alternative<FixedLocation>(o.requirement))
+            if(o.requirement.kind() == LocationRequirement::Kind::FixedLocation)
                 return UnsplittableFixed;
-            if(std::holds_alternative<AnyLocation>(o.requirement))
+            if(o.requirement.kind() == LocationRequirement::Kind::AnyLocation)
                 return Flexible;
 
             const Interval interval = o.minimum_coverage();

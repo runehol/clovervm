@@ -221,14 +221,14 @@ namespace cl::jit::allocation::differential
                                         const std::vector<StackExtent> &cells)
         {
             if(name == "any_location")
-                return AnyLocation{};
+                return LocationRequirement::any_location();
             if(name == "any_register")
-                return AnyRegister{};
+                return LocationRequirement::any_register();
             const auto location =
                 fixed_location(type.type, physical(name, type, cells));
             if(!location)
                 throw FormatError("wrong-sized fixed cell");
-            return FixedLocation{*location};
+            return LocationRequirement::fixed(*location);
         }
 
         PlacementRequest placement(const Json &j, AllocationType type,

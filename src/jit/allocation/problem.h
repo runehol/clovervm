@@ -4,12 +4,13 @@
 #include "jit/allocation_target.h"
 #include "jit/block_edge_id.h"
 #include "jit/instruction_id.h"
+#include "jit/register_preference.h"
 #include "util/dense_id.h"
 
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
-#include <variant>
 #include <vector>
 
 namespace cl::jit::allocation
@@ -101,18 +102,76 @@ namespace cl::jit::allocation
         Use,
         Def
     };
-    struct AnyLocation
+
+    class LocationRequirement
     {
+    public:
+        enum class Kind : uint8_t
+        {
+            AnyLocation,
+            AnyRegister,
+            FixedLocation
+        };
+        static LocationRequirement
+        any_location(RegisterPreference preference = RegisterPreference::None)
+        {
+            return LocationRequirement(preference);
+        }
+        static LocationRequirement any_register()
+        {
+            return LocationRequirement();
+        }
+        static LocationRequirement fixed(PhysicalLocation location)
+        {
+            return LocationRequirement(location);
+        }
+
+        Kind kind() const { return kind_; }
+        RegisterPreference register_preference() const
+        {
+            assert(kind_ == Kind::AnyLocation);
+            return preference_;
+        }
+        PhysicalLocation fixed_location() const
+        {
+            assert(kind_ == Kind::FixedLocation);
+            return location_;
+        }
+        const PhysicalLocation *fixed_location_if() const
+        {
+            return kind_ == Kind::FixedLocation ? &location_ : nullptr;
+        }
+        bool benefits_from_register() const
+        {
+            switch(kind_)
+            {
+                case Kind::AnyLocation:
+                    return preference_ == RegisterPreference::PreferRegister;
+                case Kind::AnyRegister:
+                    return true;
+                case Kind::FixedLocation:
+                    return location_.is_register();
+            }
+            __builtin_unreachable();
+        }
+
+    private:
+        LocationRequirement() : kind_(Kind::AnyRegister) {}
+        explicit LocationRequirement(RegisterPreference preference)
+            : kind_(Kind::AnyLocation), preference_(preference)
+        {
+        }
+        explicit LocationRequirement(PhysicalLocation location)
+            : kind_(Kind::FixedLocation), location_(location)
+        {
+        }
+        Kind kind_;
+        union
+        {
+            RegisterPreference preference_;
+            PhysicalLocation location_;
+        };
     };
-    struct AnyRegister
-    {
-    };
-    struct FixedLocation
-    {
-        PhysicalLocation location;
-    };
-    using LocationRequirement =
-        std::variant<AnyLocation, AnyRegister, FixedLocation>;
 
     struct Occurrence
     {

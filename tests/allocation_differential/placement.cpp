@@ -73,7 +73,7 @@ namespace cl::jit::allocation::differential
         const auto [size, slot] = std::get<SpillRequest>(request);
         const auto *req = std::get_if<LocationRequirement>(&summary);
         if(size != byte_width(type) || !req ||
-           !std::holds_alternative<AnyLocation>(*req))
+           req->kind() != LocationRequirement::Kind::AnyLocation)
             return false;
         SpillRegion &region = state.spill_region;
         if(slot < region.count(type))

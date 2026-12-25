@@ -32,15 +32,23 @@ namespace cl::jit::allocation
         // Scan order differs from physical order. A and B deliberately overlap.
         const LiveRangeScan scan{
             {{GPR64Raw,
-              {{3, Def, Anchor::result(a), AnyLocation{}, false},
-               {8, Use, Anchor::operand(c, 0), AnyRegister{}, true},
-               {8, Use, Anchor::operand(c, 1), AnyRegister{}, true}}},
+              {{3, Def, Anchor::result(a), LocationRequirement::any_location(),
+                false},
+               {8, Use, Anchor::operand(c, 0),
+                LocationRequirement::any_register(), true},
+               {8, Use, Anchor::operand(c, 1),
+                LocationRequirement::any_register(), true}}},
              {GPR64Tagged,
-              {{0, Def, Anchor::result(b), AnyRegister{}, true},
-               {9, Use, Anchor::operand(c, 2), AnyRegister{}, true}}},
-             {GPR64Raw, {{9, Def, Anchor::result(c), AnyRegister{}, true}}},
+              {{0, Def, Anchor::result(b), LocationRequirement::any_register(),
+                true},
+               {9, Use, Anchor::operand(c, 2),
+                LocationRequirement::any_register(), true}}},
+             {GPR64Raw,
+              {{9, Def, Anchor::result(c), LocationRequirement::any_register(),
+                true}}},
              {SIMD64,
-              {{12, Def, Anchor::temporary(d, 0), AnyRegister{}, false}}}},
+              {{12, Def, Anchor::temporary(d, 0),
+                LocationRequirement::any_register(), false}}}},
             {{{LiveRangeId(0), 1}, {LiveRangeId(2), 0}}}};
 
         const PackingState state = promote(scan);
@@ -154,10 +162,10 @@ namespace cl::jit::allocation
                 AllocationType::GPR64Raw,
                 {{start, OccurrenceKind::Def,
                   OccurrenceAnchor::result(InstructionId(id.value())),
-                  AnyLocation{}, false},
+                  LocationRequirement::any_location(), false},
                  {exit, OccurrenceKind::Use,
                   OccurrenceAnchor::edge_argument(BlockEdgeId(id.value()), 0),
-                  AnyLocation{}, false}}};
+                  LocationRequirement::any_location(), false}}};
         }
 
         Connection edge(LiveRangeId from, LiveRangeId to)
@@ -295,14 +303,14 @@ namespace cl::jit::allocation
                             {AllocationType::GPR64Raw,
                              {{7, OccurrenceKind::Def,
                                OccurrenceAnchor::result(InstructionId(2)),
-                               AnyLocation{}, false},
+                               LocationRequirement::any_location(), false},
                               {8, OccurrenceKind::Use,
                                OccurrenceAnchor::operand(InstructionId(3), 0),
-                               AnyRegister{}, true}}},
+                               LocationRequirement::any_register(), true}}},
                             {AllocationType::GPR64Raw,
                              {{9, OccurrenceKind::Def,
                                OccurrenceAnchor::result(InstructionId(3)),
-                               AnyRegister{}, true}}}},
+                               LocationRequirement::any_register(), true}}}},
                            {edge(a, c), edge(b, c), {{c, 1}, {d, 0}}}};
         for(int order = 0; order < 2; ++order)
         {
@@ -341,23 +349,23 @@ namespace cl::jit::allocation
             // B absorbs A, leaving slot zero empty. C stays independent.
             const LiveRangeScan scan{
                 {{GPR64Tagged,
-                  {{5, Def, Anchor::result(InstructionId(0)), AnyLocation{},
-                    false},
-                   {6, Use, Anchor::operand(InstructionId(3), 1), AnyRegister{},
-                    true},
-                   {6, Use, Anchor::operand(InstructionId(3), 0), AnyRegister{},
-                    true}}},
+                  {{5, Def, Anchor::result(InstructionId(0)),
+                    LocationRequirement::any_location(), false},
+                   {6, Use, Anchor::operand(InstructionId(3), 1),
+                    LocationRequirement::any_register(), true},
+                   {6, Use, Anchor::operand(InstructionId(3), 0),
+                    LocationRequirement::any_register(), true}}},
                  {GPR64Tagged,
-                  {{1, Def, Anchor::result(InstructionId(1)), AnyLocation{},
-                    false},
+                  {{1, Def, Anchor::result(InstructionId(1)),
+                    LocationRequirement::any_location(), false},
                    {2, Use, Anchor::edge_argument(BlockEdgeId(1), 0),
-                    AnyLocation{}, false}}},
+                    LocationRequirement::any_location(), false}}},
                  {SIMD64,
-                  {{3, Def, Anchor::result(InstructionId(2)), AnyRegister{},
-                    true}}},
+                  {{3, Def, Anchor::result(InstructionId(2)),
+                    LocationRequirement::any_register(), true}}},
                  {GPR64Tagged,
-                  {{7, Def, Anchor::result(InstructionId(3)), AnyRegister{},
-                    true}}}},
+                  {{7, Def, Anchor::result(InstructionId(3)),
+                    LocationRequirement::any_register(), true}}}},
                 {edge(b, a), {{a, 1}, {d, 0}}}};
             return finalize(test::target, scan, pack(scan), uniform);
         }();

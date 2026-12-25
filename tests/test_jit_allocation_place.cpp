@@ -26,21 +26,22 @@ namespace cl::jit::allocation
             // the next bundle in the gap.
             const LiveRangeScan scan{
                 {{GPR64Raw,
-                  {{1, Def, A::result(InstructionId(0)), AnyLocation{}, false},
-                   {4, Use, A::edge_argument(BlockEdgeId(0), 0), AnyLocation{},
-                    false}}},
+                  {{1, Def, A::result(InstructionId(0)),
+                    LocationRequirement::any_location(), false},
+                   {4, Use, A::edge_argument(BlockEdgeId(0), 0),
+                    LocationRequirement::any_location(), false}}},
                  {GPR64Raw,
-                  {{9, Def, A::result(InstructionId(1)), AnyLocation{},
-                    false}}},
+                  {{9, Def, A::result(InstructionId(1)),
+                    LocationRequirement::any_location(), false}}},
                  {GPR64Raw,
-                  {{5, Def, A::result(InstructionId(2)), AnyLocation{},
-                    false}}},
+                  {{5, Def, A::result(InstructionId(2)),
+                    LocationRequirement::any_location(), false}}},
                  {GPR64Raw,
-                  {{11, Def, A::result(InstructionId(3)), AnyLocation{},
-                    false}}},
+                  {{11, Def, A::result(InstructionId(3)),
+                    LocationRequirement::any_location(), false}}},
                  {GPR64Raw,
-                  {{7, Def, A::result(InstructionId(4)), AnyLocation{},
-                    false}}}},
+                  {{7, Def, A::result(InstructionId(4)),
+                    LocationRequirement::any_location(), false}}}},
                 {{{LiveRangeId(0), 1}, {LiveRangeId(1), 0}}}};
             return finalize(test::target, scan, pack(scan), frequencies);
         }
@@ -64,27 +65,29 @@ namespace cl::jit::allocation
                     static_cast<uint32_t>(scan.live_ranges.size());
                 scan.live_ranges.back().occurrences.push_back(
                     {p, Use, A::edge_argument(BlockEdgeId(next), 0),
-                     AnyLocation{}, false});
+                     LocationRequirement::any_location(), false});
                 scan.connections.push_back(
                     {{LiveRangeId(next - 1), 1}, {LiveRangeId(next), 0}});
             };
             // Bundle 0 has two conflicts and two intervals outside the probe.
-            define(1, AnyLocation{}, true);
+            define(1, LocationRequirement::any_location(), true);
             connect(4);
-            define(9, AnyLocation{}, false);
+            define(9, LocationRequirement::any_location(), false);
             connect(12);
-            define(17, AnyLocation{}, false);
+            define(17, LocationRequirement::any_location(), false);
             connect(20);
-            define(25, AnyLocation{}, false);
-            define(13, AnyLocation{}, false);
+            define(25, LocationRequirement::any_location(), false);
+            define(13, LocationRequirement::any_location(), false);
             // Bundle 2 has shorter coverage but higher benefit density.
-            define(10, AnyLocation{}, true);
+            define(10, LocationRequirement::any_location(), true);
             connect(14);
-            define(19, AnyLocation{}, true);
-            define(11, FixedLocation{PhysicalLocation::reg(test::gprs[1])},
+            define(19, LocationRequirement::any_location(), true);
+            define(11,
+                   LocationRequirement::fixed(
+                       PhysicalLocation::reg(test::gprs[1])),
                    false);
-            define(15, AnyLocation{}, false);
-            define(27, AnyLocation{}, false);
+            define(15, LocationRequirement::any_location(), false);
+            define(27, LocationRequirement::any_location(), false);
             EXPECT_TRUE(well_formed(test::target, scan));
             return finalize(test::target, scan, pack(scan), frequencies);
         }
@@ -225,15 +228,16 @@ namespace cl::jit::allocation
         constexpr Frequency frequencies[] = {{0, 1}};
         const auto cell =
             PhysicalLocation::stack({StackLocationKind::IncomingParameter, 16});
-        const LiveRangeScan scan{{{AllocationType::GPR64Raw,
-                                   {{1, Def, A::result(InstructionId(0)),
-                                     FixedLocation{cell}, false},
-                                    {6, Use, A::operand(InstructionId(3), 0),
-                                     AnyLocation{}, false}}},
-                                  {AllocationType::GPR64Raw,
-                                   {{3, Def, A::result(InstructionId(1)),
-                                     FixedLocation{cell}, false}}}},
-                                 {}};
+        const LiveRangeScan scan{
+            {{AllocationType::GPR64Raw,
+              {{1, Def, A::result(InstructionId(0)),
+                LocationRequirement::fixed(cell), false},
+               {6, Use, A::operand(InstructionId(3), 0),
+                LocationRequirement::any_location(), false}}},
+             {AllocationType::GPR64Raw,
+              {{3, Def, A::result(InstructionId(1)),
+                LocationRequirement::fixed(cell), false}}}},
+            {}};
         const PackedProblem problem =
             finalize(test::target, scan, pack(scan), frequencies);
         AllocationState state =

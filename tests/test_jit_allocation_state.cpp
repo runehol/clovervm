@@ -22,20 +22,23 @@ namespace cl::jit::allocation
             using A = OccurrenceAnchor;
             using enum OccurrenceKind;
             constexpr Frequency frequencies[] = {{0, 1}, {8, 10}};
-            const FixedLocation x0{PhysicalLocation::reg(test::gprs[0])};
-            const FixedLocation x1{PhysicalLocation::reg(test::gprs[1])};
+            const auto x0 = LocationRequirement::fixed(
+                PhysicalLocation::reg(test::gprs[0]));
+            const auto x1 = LocationRequirement::fixed(
+                PhysicalLocation::reg(test::gprs[1]));
             // The edge joins disjoint ranges with incompatible fixed locations.
             const LiveRangeScan scan{
                 {{AllocationType::GPR64Raw,
-                  {{1, Def, A::result(InstructionId(0)), AnyLocation{}, false},
+                  {{1, Def, A::result(InstructionId(0)),
+                    LocationRequirement::any_location(), false},
                    {4, Use, A::edge_argument(BlockEdgeId(0), 0), x0, true}}},
                  {AllocationType::GPR64Raw,
                   {{9, Def, A::result(InstructionId(1)), x1, true}}},
                  {AllocationType::GPR64Raw,
                   {{11, Def, A::result(InstructionId(2)), x0, true}}},
                  {AllocationType::GPR64Tagged,
-                  {{13, Def, A::result(InstructionId(3)), AnyLocation{},
-                    true}}}},
+                  {{13, Def, A::result(InstructionId(3)),
+                    LocationRequirement::any_location(), true}}}},
                 {{{LiveRangeId(0), 1}, {LiveRangeId(1), 0}}}};
             return finalize(test::target, scan, pack(scan), frequencies);
         }
@@ -100,16 +103,21 @@ namespace cl::jit::allocation
         constexpr Frequency frequencies[] = {{0, 1}};
         const LiveRangeScan scan{
             {{AllocationType::GPR64Raw,
-              {{1, Def, A::result(InstructionId(0)), AnyLocation{}, false}}},
+              {{1, Def, A::result(InstructionId(0)),
+                LocationRequirement::any_location(), false}}},
              {AllocationType::GPR64Raw,
-              {{3, Def, A::result(InstructionId(1)), AnyRegister{}, false}}},
+              {{3, Def, A::result(InstructionId(1)),
+                LocationRequirement::any_register(), false}}},
              {AllocationType::GPR64Raw,
-              {{5, Def, A::result(InstructionId(2)), AnyLocation{}, true},
-               {2052, Use, A::operand(InstructionId(3), 0), AnyLocation{},
-                false}}},
+              {{5, Def, A::result(InstructionId(2)),
+                LocationRequirement::any_location(), true},
+               {2052, Use, A::operand(InstructionId(3), 0),
+                LocationRequirement::any_location(), false}}},
              {AllocationType::GPR64Raw,
               {{7, Def, A::clobber(InstructionId(4), 0),
-                FixedLocation{PhysicalLocation::reg(test::gprs[0])}, false}}}},
+                LocationRequirement::fixed(
+                    PhysicalLocation::reg(test::gprs[0])),
+                false}}}},
             {}};
         const PackedProblem problem =
             finalize(test::target, scan, pack(scan), frequencies);
@@ -390,15 +398,15 @@ namespace cl::jit::allocation
         const Slice &fixed = whole(BundleId(1));
         EXPECT_FALSE(fixed.splittable);
         const auto &req = std::get<LocationRequirement>(fixed.requirement);
-        EXPECT_EQ(PhysicalLocation::reg(test::gprs[0]),
-                  std::get<FixedLocation>(req).location);
+        EXPECT_EQ(PhysicalLocation::reg(test::gprs[0]), req.fixed_location());
         EXPECT_EQ((EvictionPriority{EvictionRank::UnsplittableFixed, 0}),
                   fixed.eviction_priority);
 
         const Slice &flexible = whole(BundleId(2));
         EXPECT_FALSE(flexible.splittable);
-        EXPECT_TRUE(std::holds_alternative<AnyLocation>(
-            std::get<LocationRequirement>(flexible.requirement)));
+        EXPECT_TRUE(
+            std::get<LocationRequirement>(flexible.requirement).kind() ==
+            LocationRequirement::Kind::AnyLocation);
         EXPECT_EQ((EvictionPriority{EvictionRank::Flexible, 10240}),
                   flexible.eviction_priority);
     }

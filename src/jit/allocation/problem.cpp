@@ -22,9 +22,8 @@ namespace cl::jit::allocation
                 // Leave room for the exclusive end of the instruction.
                 if(o.position >= std::numeric_limits<Position>::max() - 1)
                     return false;
-                const auto *fixed = std::get_if<FixedLocation>(&o.requirement);
-                return !fixed ||
-                       target.valid_fixed(range.type, fixed->location);
+                const auto *fixed = o.requirement.fixed_location_if();
+                return !fixed || target.valid_fixed(range.type, *fixed);
             };
 
             using enum OccurrenceAnchor::Kind;
@@ -36,15 +35,13 @@ namespace cl::jit::allocation
             {
                 if(!uses.empty())
                     return false;
-                const auto *fixed =
-                    std::get_if<FixedLocation>(&def.requirement);
-                const bool fixed_register =
-                    fixed && fixed->location.is_register();
+                const auto *fixed = def.requirement.fixed_location_if();
+                const bool fixed_register = fixed && fixed->is_register();
                 if(def.anchor.kind() == Temporary)
                     return def.position == early(def.position) &&
                            (fixed_register ||
-                            std::holds_alternative<AnyRegister>(
-                                def.requirement));
+                            def.requirement.kind() ==
+                                LocationRequirement::Kind::AnyRegister);
                 return def.anchor.kind() == Clobber &&
                        def.position == late(def.position) && fixed_register;
             }
@@ -119,13 +116,13 @@ namespace cl::jit::allocation
             size_t late_only = 0;
             size_t full = 0;
 
-            bool add(Interval interval, const FixedLocation *fixed)
+            bool add(Interval interval, const PhysicalLocation *fixed)
             {
                 const bool first = interval.start == early(interval.start);
                 const bool second = interval.stop == next(interval.start);
                 if(fixed)
                 {
-                    const size_t n = fixed->location.reg().number();
+                    const size_t n = fixed->reg().number();
                     if((first && fixed_early[n]) || (second && fixed_late[n]))
                         return false;
                     if(first)
@@ -163,10 +160,10 @@ namespace cl::jit::allocation
             {
                 if(!anchors.insert(o.anchor).second)
                     return false;
-                const auto *fixed = std::get_if<FixedLocation>(&o.requirement);
-                if(fixed && fixed->location.is_stack())
-                    cells.push_back(std::get<StackExtent>(
-                        storage(range.type, fixed->location)));
+                const auto *fixed = o.requirement.fixed_location_if();
+                if(fixed && fixed->is_stack())
+                    cells.push_back(
+                        std::get<StackExtent>(storage(range.type, *fixed)));
             }
         }
 
@@ -194,17 +191,16 @@ namespace cl::jit::allocation
             const RegisterClass cls = register_class(range.type);
             for(const Occurrence &o: range.occurrences)
             {
-                if(std::holds_alternative<AnyLocation>(o.requirement))
+                if(o.requirement.kind() ==
+                   LocationRequirement::Kind::AnyLocation)
                     continue;
                 const Interval interval = o.minimum_coverage();
-                const auto *fixed = std::get_if<FixedLocation>(&o.requirement);
-                if(fixed && fixed->location.is_stack())
+                const auto *fixed = o.requirement.fixed_location_if();
+                if(fixed && fixed->is_stack())
                 {
                     // Well-formedness rules out partial aliases.
                     for(Position p = interval.start; p < interval.stop; ++p)
-                        if(!fixed_cells
-                                .emplace(p,
-                                         fixed->location.stack().byte_offset())
+                        if(!fixed_cells.emplace(p, fixed->stack().byte_offset())
                                 .second)
                             return false;
                 }

@@ -73,7 +73,7 @@ namespace cl::jit::allocation
                 return {AllocationGroup::Fixed, 0};
             const auto *req = std::get_if<LocationRequirement>(&summary);
             // A positive benefit can round down to zero in the eviction weight.
-            if(req && std::holds_alternative<AnyLocation>(*req) &&
+            if(req && req->kind() == LocationRequirement::Kind::AnyLocation &&
                register_benefit(bundle, bounds) == 0)
                 return {AllocationGroup::Deferred, 0};
             return {AllocationGroup::Normal, coverage.length(bundle)};
