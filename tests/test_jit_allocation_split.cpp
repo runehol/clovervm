@@ -132,6 +132,7 @@ namespace cl::jit::allocation
         EXPECT_FALSE(state.slice(first.left).bounds.outgoing);
         EXPECT_FALSE(state.slice(first.right).bounds.incoming);
         const PhysicalLocation x0 = PhysicalLocation::reg(test::gprs[0]);
+        state.pending.remove(first.right);
         state.slice_assignments[first.right.value()] = x0;
 
         // Split the first slice, then the middle, reusing the incoming point.
@@ -151,7 +152,8 @@ namespace cl::jit::allocation
         EXPECT_FALSE(use.bounds.outgoing);
         EXPECT_EQ(6u, state.slice(third.right).bounds.incoming);
         EXPECT_FALSE(use.splittable);
-        EXPECT_EQ(EvictionRank::UnsplittableHalfInstruction, use.priority.rank);
+        EXPECT_EQ(EvictionRank::UnsplittableHalfInstruction,
+                  use.eviction_priority.rank);
         EXPECT_EQ(7u, state.slices.size());
         EXPECT_EQ(7u, state.slice(root).bounds.end_idx);
         EXPECT_EQ(5u, state.slice(second.right).bounds.end_idx);
@@ -232,6 +234,7 @@ namespace cl::jit::allocation
         const SliceId root = ids.front();
         const SplitResult children =
             split(test::target, problem, state, root, {2, 6});
+        state.pending.remove(children.left);
         state.slice_assignments[children.left.value()] =
             PhysicalLocation::reg(test::gprs[0]);
         const auto partition = ids;

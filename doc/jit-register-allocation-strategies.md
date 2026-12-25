@@ -41,8 +41,8 @@ endpoints.
 
 The strategy selects an unassigned slice and returns a permitted step or
 evidence that neither operation is legal for that slice. `Place` assigns a
-location, evicting lower-priority conflicts if necessary. `Split` replaces the
-slice with two unassigned slices. A `blocked` decision ends allocation with
+location and may evict occupants with lower eviction priority. `Split`
+replaces the slice with two unassigned slices. A `blocked` decision ends allocation with
 failure.
 
 ```text
@@ -1095,7 +1095,7 @@ operations on an unassigned slice.
 
 | Step | Required evidence | Effect |
 |---|---|---|
-| `Place(sl, location)` | The location satisfies all requirements of `sl`, respects target restrictions and has only strictly lower-priority conflicts. A spill slot must have no conflicts | Unassign exactly those occupants and assign `sl` to the location in one step |
+| `Place(sl, location)` | The location satisfies all requirements of `sl`, respects target restrictions and has only conflicts with strictly lower eviction priority. A spill slot must have no conflicts | Unassign exactly those occupants and assign `sl` to the location in one step |
 | `Split(sl, cut)` | The index and any required transfer point satisfy the [cut rules](#linear-splits) | Replace `sl` with an unassigned prefix and suffix in the same bundle |
 
 `Place` evicts all conflicting slices and assigns the selected slice
@@ -1293,13 +1293,13 @@ definition connected by the edge.
 
 ### Eviction priority
 
-Compare priorities lexicographically, with structural rank first. A
+Compare eviction priorities lexicographically, with structural rank first. A
 placement may evict occupants only if **every** conflict has strictly
-lower priority than the selected slice. Equal priorities forbid eviction.
+lower eviction priority than the selected slice. Ties forbid eviction.
 [Spill slots](#placing-a-spilled-slice) must still be free.
 
 ```text
-priority(slice) = (structuralRank(slice), weight(slice))
+evictionPriority(slice) = (structuralRank(slice), evictionWeight(slice))
 ```
 
 | Rank | Slice | Weight |
@@ -1315,10 +1315,9 @@ coverage. The scanner's benefit bits and the estimated frequencies stay
 fixed for the allocation run. None of these inputs depends on the
 assigned location.
 
-Priority stability therefore follows from the representation. Placement
-and eviction change only the locations of existing slices. A split
-replaces the parent with two children, each with its own newly computed
-priority. All other slices keep their priorities.
+Placement and eviction preserve eviction priority. A split replaces the
+parent with two children and computes eviction priority only for those
+children.
 
 A hot splittable slice can evict a colder splittable slice without first
 splitting itself. Structural rank takes precedence, so the
@@ -1386,7 +1385,7 @@ slot always suffices. Neither case can yield `blocked`.
 Otherwise the slice has [exactly one occurrence](#corollary-of-the-splittability-predicate).
 Its candidates are one fixed location or all ABI-allocatable registers of
 its class. To justify `blocked`, show that each candidate has at least one
-conflicting occupant whose [priority](#eviction-priority) is at least that
+conflicting occupant whose [eviction priority](#eviction-priority) is at least that
 of the selected slice. Both the candidate set and the assignment are finite.
 
 Any fallback after trying preferred choices belongs inside `choose`.
@@ -1525,9 +1524,9 @@ a binary number, most significant bit first. The empty list gives zero.
 
 - `Split` adds one slice to the partition, decreasing the remaining budget
   by one. The new bit count and ordering do not matter.
-- `Place` preserves the partition and every priority, so each slice keeps
+- `Place` preserves the partition and all eviction priorities, so each slice keeps
   its bit position. The selected slice changes from `1` to `0`. Only
-  strictly lower-priority occupants can be evicted, so every change from
+  occupants with strictly lower eviction priority can be evicted, so every change from
   `0` to `1` occurs to its right. Clearing a bit of value `2^k` outweighs
   even setting all lower bits, whose values sum to `2^k − 1`.
 
@@ -2502,7 +2501,7 @@ apply independently of these cost estimates.
 | Placement | Whether to place the slice and which legal location to use, including any evictions |
 | Split | If splitting, which occurrence index and, when required, which transfer point to use |
 
-Packing finishes before assignment begins. During assignment, queue order
+Packing finishes before assignment begins. During assignment, allocation priority
 determines which slice gets a turn. Eviction priority determines which
 occupants it can displace. Neither determines which register to try first.
 
@@ -2607,6 +2606,17 @@ nonempty group in this order.
 Apply the same order to children of a split and to evicted slices. A newly
 isolated rank-3 child immediately joins the first group.
 
+The C++ allocator computes allocation priority once at slice creation.
+Each entry in the pending binary heap caches that priority alongside the
+slice ID. The smallest ID wins ties within a group after comparing coverage
+in the normal group. Heap comparisons need no access to the slice vector.
+
+Every active unassigned slice appears exactly once in the queue between
+decisions. Selection peeks at the root. Placement removes the selected
+slice and splitting replaces it with both children. Eviction requeues
+each victim once. Explicit fixture actions may select a different slice,
+in which case removal uses a linear search and rebuilds the heap.
+
 ### Choosing a step
 
 Check the [requirement summary](#slice-location-requirements) first.
@@ -2620,7 +2630,7 @@ following steps in order.
    include existing spill slots of the right size class. Take the first
    conflict-free candidate in [preference order](#placement-preferences).
    If none is free, **place a freely spillable slice with zero intrinsic
-   benefit in a fresh spill slot immediately**. Its priority is `(0, 0)`,
+   benefit in a fresh spill slot immediately**. Its eviction priority is `(0, 0)`,
    so it cannot evict any occupant. This includes every empty slice.
 2. **Evict and place.** If a candidate permits eviction, use the
    [eviction tie-breaks](#choosing-evictions). The displaced slices return
@@ -2704,13 +2714,13 @@ Allocate a fresh slot only if no existing slot fits.
 ### Choosing evictions
 
 A register or a required fixed stack cell permits eviction exactly when
-every conflict has strictly lower [priority](#eviction-priority) than the
+every conflict has strictly lower [eviction priority](#eviction-priority) than the
 selected slice. An ordinary spill slot must be free. A fixed requirement
 gives only one candidate, so no tie-break is needed.
 
 When several registers permit eviction, prefer
 
-1. The lowest maximum priority among the conflicting slices.
+1. The lowest maximum eviction priority among the conflicting slices.
 2. The fewest distinct conflicting slices if the maxima are equal.
 3. The earliest register in [probe order](#register-probe-order) if both
    measures tie.
@@ -2886,7 +2896,7 @@ pointers into either object's vectors.
 
 | Vector | Index | Contents |
 |---|---|---|
-| `slices` | `SliceId` | Immutable bundle ID, bounds, coverage, requirement summary, splittability and eviction priority |
+| `slices` | `SliceId` | Immutable bundle ID, bounds, coverage, requirement summary, splittability, allocation priority and eviction priority |
 | `slice_assignments` | `SliceId` | Optional `PhysicalLocation` |
 | `bundle_partitions` | `BundleId` | A `BundlePartition` containing slice IDs in occurrence order |
 
@@ -2917,7 +2927,7 @@ and endpoints give a [clipped coverage view](#clipping-bundle-coverage).
 The tables give the occupied length, benefit and requirement summary
 without scanning occurrences. Together with the
 [splittability test](#constant-time-splittability), these determine
-[queue priority](#slice-selection) and [eviction priority](#eviction-priority)
+[allocation priority](#slice-selection) and [eviction priority](#eviction-priority)
 in constant time, including for empty slices.
 
 This bound covers constructing the slice and its cached properties.
@@ -3141,7 +3151,7 @@ unchanged throughout the decision. Discard all iterators before applying
 **Use one generation per allocation decision.** During
 [eviction analysis](#choosing-evictions), stamp each conflicting slice
 when first encountered, including the saved first conflict. Update the
-candidate's conflict count and maximum priority only on that first
+candidate's conflict count and maximum eviction priority only on that first
 encounter. Each assigned slice occupies exactly one
 physical location, so probes of distinct locations cannot mark the same
 slice. Clear all stamps before reusing a generation on counter wraparound.
@@ -3390,8 +3400,8 @@ at the same split point. Compare the
 [constant-time queries](#constant-time-coverage-length-and-register-benefit)
 with direct sums of interval lengths and marked occurrence frequencies.
 
-Check that a mandatory fixed stack cell can displace a lower-priority
-occupant, while an occupied spill slot never permits eviction. Check that
+Check that a mandatory fixed stack cell can displace an occupant with
+lower eviction priority, while an occupied spill slot never permits eviction. Check that
 an incompatible slice takes a constraint-driven split before any probe.
 Compare [`nextChange` queries](#constant-time-requirement-queries) with a
 direct intersection scan for both the summary and first incompatible
@@ -3402,8 +3412,9 @@ Check the [placement lemma](#case-3--flexible-register-requirements) for
 each nonempty phase set. Check that [`pendingBits`](#global-termination-measure)
 decreases when a full interval displaces two halves and when one splittable
 slice displaces several lighter slices. Reject a placement with even one
-equal-priority conflict. Check that placement and eviction preserve every
-priority and that splitting computes priorities only for the two children.
+conflict of equal eviction priority. Check that placement and eviction
+preserve both allocation and eviction priorities. Only the two children
+need new priorities after a split.
 
 ### C++ correspondence
 

@@ -125,16 +125,16 @@ check the resulting occurrence order and ownership.
   partition. Derive minimum coverage for every nonempty unsplittable slice.
   [Test](../proofs/jit/CloverJIT/Allocation/SplittabilityExamples.lean) a
   splittable Late use already at minimum coverage.
-- [x] **4e. Eviction priority and Place.** Compute [priority](../proofs/jit/CloverJIT/Allocation/Place.lean)
+- [x] **4e. Eviction priority and Place.** Compute [eviction priority](../proofs/jit/CloverJIT/Allocation/Place.lean)
   from structural rank and a fixed rank-zero weight function of the
-  selected occurrences and physical coverage. Lean derives priorities
+  selected occurrences and physical coverage. Lean derives eviction priorities
   on demand. C++ can cache them when creating each slice.
   [Prove](../proofs/jit/CloverJIT/Allocation/PlaceProofs.lean) that placement
-  preserves every priority, evicts only strictly lower priorities, leaves
-  nonconflicting assignments intact and preserves `Valid`. Require a free
-  slot for every logical spill.
+  preserves eviction priorities, evicts only occupants with strictly lower
+  eviction priority, leaves nonconflicting assignments intact and preserves
+  `Valid`. Require a free slot for every logical spill.
 - [x] Exercise both steps with concrete states. Reject dangling endpoints,
-  illegal locations and equal-priority eviction. [Test](../proofs/jit/CloverJIT/Allocation/PlaceExamples.lean)
+  illegal locations and ties in eviction priority. [Test](../proofs/jit/CloverJIT/Allocation/PlaceExamples.lean)
   one full interval displacing two half intervals, conflicting siblings,
   fixed stack cells and fresh and reused spill slots.
 
@@ -158,8 +158,8 @@ check the resulting occurrence order and ownership.
 - [x] **5c. [Termination measure](../proofs/jit/CloverJIT/Allocation/Termination.lean).**
   Bound slices per bundle by occurrence count plus possible transfer
   positions. Prove `PermittedStep.decreases` for any valid assignment.
-  `Split` spends one unit of budget. `Place` decreases the priority-ordered
-  pending bits at fixed budget, even when it evicts several slices.
+  `Split` spends one unit of budget. `Place` decreases the pending bits
+  ordered by eviction priority at fixed budget, even when it evicts several slices.
 - [x] **5d. [Allocation loop](../proofs/jit/CloverJIT/Allocation/Loop.lean).**
   Run any permitted strategy by well-founded recursion. Prove that the final
   assignment is valid, the outcome is complete or identifies a blocked
@@ -682,37 +682,49 @@ so the tests can populate occupancy through real placements and evictions.
 - [x] **8h.1** Check [eviction permission](../src/jit/allocation/allocation_state.h)
   for an eligible candidate with conflicts. As in [Lean](../proofs/jit/CloverJIT/Allocation/Place.lean),
   registers and fixed stack cells permit eviction only when the maximum
-  victim priority is strictly below the incoming priority. Ordinary spill
-  slots must be free.
+  eviction priority of the victims is strictly below that of the incoming
+  slice. Ordinary spill slots must be free.
 - [x] **8h.2** [Install conflict-free placements](../src/jit/allocation/place.cpp).
   Save the first insertion index in `FreePlacement` during the probe. Insert
   a single interval directly or merge clipped intervals into reusable scratch
   storage, preserving occupants in the gaps.
+
+### 8i.1. Pending queue before eviction
+
+- [x] **8i.1** Add the [pending queue](../src/jit/allocation/allocation_state.h)
+  to `AllocationState` and implement
+  [slice selection](jit-register-allocation-strategies.md#slice-selection)
+  independently of eviction priority. Cache each slice's immutable allocation
+  priority alongside its ID in the heap. Enqueue initial slices. Placement
+  removes the selected slice and splitting replaces it with both children.
+  Support explicit fixture actions that select a different pending slice.
+  Between decisions, each active unassigned slice appears exactly once.
+
+### 8h.3–8h.5. Eviction and verification
+
 - [ ] **8h.3** Combine eviction and placement in a [filtered merge](jit-register-allocation-strategies.md#updating-occupancy-during-placement).
-  Clear each victim once and remove all its intervals, including those
-  outside the incoming slice's coverage.
+  Clear and requeue each victim once through `AllocationState`. Remove all
+  its intervals, including those outside the incoming slice's coverage.
 - [ ] **8h.4** Reconstruct occupancy from active assignments after each step
   and compare it with the maintained vectors. On shared fixtures and generated
   cases, check first conflicts, ordered intersections, distinct owners and
-  maximum priority against brute-force interference.
+  maximum eviction priority against brute-force interference. Check queue
+  membership against the active unassigned slices.
 - [ ] **8h.5** Add `can_place` to validate arbitrary placement requests.
   The production strategy can use its existing checks directly. Check locally
-  that rejected placements preserve assignments, partitions, occupancy and
-  frame extent. Extend [mechanism comparisons](#compare-allocation-mechanisms)
+  that rejected placements preserve assignments, partitions, occupancy,
+  pending work and frame extent. Extend [mechanism comparisons](#compare-allocation-mechanisms)
   to mixed `Place` and `Split` fixtures, including eviction, retry and spill
   reuse. Compare acceptance and the final assignment.
 
-### 8i. Pending queue and allocation strategy
+### 8i.2–8i.10. Allocation strategy
 
-- [ ] **8i.1** Implement the pending queue and [slice selection](jit-register-allocation-strategies.md#slice-selection).
-  Enqueue children and each evicted slice once. Check selection separately
-  from eviction priority.
 - [ ] **8i.2** Use execution frequency estimates for [merge order](jit-register-allocation-strategies.md#merge-order)
   and accumulate register and spill-slot preferences from split points,
   block edges and reused operands.
 - [ ] **8i.3** Order probes by move benefit, rotate within preference groups
   and select conflict-free placements, including spill-slot reuse.
-- [ ] **8i.4** Select eviction candidates by lowest maximum victim priority,
+- [ ] **8i.4** Select eviction candidates by lowest maximum eviction priority,
   then fewest victims and probe order.
 - [ ] **8i.5** Decide whether to spill or split. Use unscaled benefit for
   zero-benefit decisions and test integer rounding and saturation boundaries.

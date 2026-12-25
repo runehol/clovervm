@@ -8,6 +8,22 @@
 
 namespace cl::jit::allocation
 {
+    enum class AllocationGroup : uint8_t
+    {
+        Deferred,
+        Normal,
+        Fixed
+    };
+
+    struct AllocationPriority
+    {
+        AllocationGroup group;
+        Position coverage;
+
+        friend auto operator<=>(AllocationPriority,
+                                AllocationPriority) = default;
+    };
+
     enum class EvictionRank : uint8_t
     {
         Flexible,
@@ -29,10 +45,10 @@ namespace cl::jit::allocation
     EvictionWeight eviction_weight(RegisterBenefit benefit, Position length);
 
     // Coverage and splittability must describe the same slice as bounds.
-    EvictionPriority eviction_priority(const Bundle &bundle,
-                                       const SliceBounds &bounds,
-                                       const SliceCoverage &coverage,
-                                       bool splittable);
+    EvictionPriority compute_eviction_priority(const Bundle &bundle,
+                                               const SliceBounds &bounds,
+                                               const SliceCoverage &coverage,
+                                               bool splittable);
 }  // namespace cl::jit::allocation
 
 #endif  // CL_JIT_ALLOCATION_PRIORITY_H

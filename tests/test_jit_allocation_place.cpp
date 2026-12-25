@@ -65,9 +65,14 @@ namespace cl::jit::allocation
         const SliceId a = state.owning_slice({BundleId(1), 0});
         const SliceId b = state.owning_slice({BundleId(2), 0});
         const SliceId c = state.owning_slice({BundleId(3), 0});
+        const SliceId root = state.pending.top();
+        ASSERT_NE(root, b);
         install_free(state, problem, b, reg, 0);
+        EXPECT_EQ(root, state.pending.top());
         install_free(state, problem, a, reg, 0);
         install_free(state, problem, c, reg, 1);
+        ASSERT_EQ(1u, state.pending.size());
+        EXPECT_EQ(root, state.pending.top());
         const Occupancy expected{{{5, 6}, a}, {{7, 8}, c}, {{11, 12}, b}};
         EXPECT_EQ(expected, state.occupancy.lookup(reg));
         EXPECT_TRUE(state.occupancy_scratch.empty());
@@ -81,6 +86,7 @@ namespace cl::jit::allocation
         const auto slot = state.spill_region.allocate(AllocationType::GPR64);
         ASSERT_TRUE(slot);
         const SliceId parent = state.owning_slice({BundleId(0), 0});
+        EXPECT_EQ(parent, state.pending.top());
         const Cut cut{1, 2};
         ASSERT_TRUE(can_split(problem, state, parent, cut));
         const auto [left, right] =
@@ -89,6 +95,7 @@ namespace cl::jit::allocation
         const SliceId tail = state.owning_slice({BundleId(2), 0});
         install_free(state, problem, left, *slot, 0);
         install_free(state, problem, gap, *slot, 1);
+        EXPECT_EQ(tail, state.pending.top());
         install_free(state, problem, tail, *slot, 2);
         install_free(state, problem, right, *slot, 1);
         const Occupancy expected{{{1, 2}, left},
@@ -99,6 +106,8 @@ namespace cl::jit::allocation
         EXPECT_EQ(expected, state.occupancy.lookup(*slot));
         EXPECT_TRUE(state.occupancy_scratch.empty());
         EXPECT_FALSE(state.slice_assignment(parent));
+        ASSERT_EQ(1u, state.pending.size());
+        EXPECT_EQ(state.owning_slice({BundleId(3), 0}), state.pending.top());
         EXPECT_EQ(1u, state.spill_region.count(AllocationType::GPR64));
     }
 }  // namespace cl::jit::allocation

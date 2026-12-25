@@ -8,9 +8,32 @@
 #include <cstddef>
 #include <cstdint>
 #include <utility>
+#include <variant>
 
 namespace cl::jit::allocation
 {
+    void PendingQueue::push(PendingEntry entry)
+    {
+        heap_.push_back(entry);
+        std::push_heap(heap_.begin(), heap_.end());
+    }
+
+    void PendingQueue::remove(SliceId id)
+    {
+        if(top() == id)
+        {
+            std::pop_heap(heap_.begin(), heap_.end());
+            heap_.pop_back();
+            return;
+        }
+
+        // Explicit fixture actions may select a slice out of allocation order.
+        const auto it = std::ranges::find(heap_, id, &PendingEntry::id);
+        assert(it != heap_.end());
+        heap_.erase(it);
+        std::make_heap(heap_.begin(), heap_.end());
+    }
+
     void ConflictMarks::begin_decision(size_t slice_count)
     {
         stamps.resize(slice_count, 0);
@@ -26,17 +49,36 @@ namespace cl::jit::allocation
         const SliceId first = probe.first.owner;
         assert(!conflict_marks.marked(first));
         conflict_marks.mark(first);
-        ConflictSummary summary{1, slice(first).priority};
+        ConflictSummary summary{1, slice(first).eviction_priority};
         while(const auto hit = probe.remaining.next())
         {
             if(!conflict_marks.mark(hit->owner))
                 continue;
             ++summary.count;
-            summary.maximum =
-                std::max(summary.maximum, slice(hit->owner).priority);
+            summary.maximum_eviction_priority =
+                std::max(summary.maximum_eviction_priority,
+                         slice(hit->owner).eviction_priority);
         }
         return summary;
     }
+
+    namespace
+    {
+        AllocationPriority compute_allocation_priority(
+            const Bundle &bundle, const SliceBounds &bounds,
+            const SliceCoverage &coverage, const RequirementSummary &summary,
+            EvictionRank rank)
+        {
+            if(rank == EvictionRank::UnsplittableFixed)
+                return {AllocationGroup::Fixed, 0};
+            const auto *req = std::get_if<LocationRequirement>(&summary);
+            // A positive benefit can round down to zero in the eviction weight.
+            if(req && std::holds_alternative<AnyLocation>(*req) &&
+               register_benefit(bundle, bounds) == 0)
+                return {AllocationGroup::Deferred, 0};
+            return {AllocationGroup::Normal, coverage.length(bundle)};
+        }
+    }  // namespace
 
     Slice make_slice(const AllocationTarget &target,
                      const PackedProblem &problem, BundleId id,
@@ -47,9 +89,18 @@ namespace cl::jit::allocation
         const bool splittable = find_cut(bundle, bounds).has_value();
         const RequirementSummary requirement =
             summarize(target, bundle, bounds);
-        const EvictionPriority priority =
-            eviction_priority(bundle, bounds, coverage, splittable);
-        return {id, bounds, coverage, requirement, priority, splittable};
+        const EvictionPriority eviction_priority =
+            compute_eviction_priority(bundle, bounds, coverage, splittable);
+        const AllocationPriority allocation_priority =
+            compute_allocation_priority(bundle, bounds, coverage, requirement,
+                                        eviction_priority.rank);
+        return {id,
+                bounds,
+                coverage,
+                requirement,
+                eviction_priority,
+                allocation_priority,
+                splittable};
     }
 
     SliceId AllocationState::owning_slice(BundleOccurrence ref) const
@@ -73,6 +124,7 @@ namespace cl::jit::allocation
         const SliceId id(static_cast<uint32_t>(slices.size()));
         slices.push_back(std::move(slice));
         slice_assignments.push_back(std::nullopt);
+        enqueue(id);
         return id;
     }
 
@@ -82,6 +134,7 @@ namespace cl::jit::allocation
     {
         AllocationState state(spill_boundary);
         const size_t count = problem.bundles.size();
+        state.pending.reserve(count);
         state.slices.reserve(count);
         state.slice_assignments.reserve(count);
         state.bundle_partitions.resize(count);

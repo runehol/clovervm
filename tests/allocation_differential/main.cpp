@@ -118,16 +118,17 @@ namespace
         }
 
         const auto &bounds = slice.bounds;
-        Json result = {{"begin", bounds.begin_idx},
-                       {"end", bounds.end_idx},
-                       {"incoming", nullptr},
-                       {"outgoing", nullptr},
-                       {"coverage", std::move(coverage)},
-                       {"location", nullptr},
-                       {"splittable", slice.splittable},
-                       {"rank", static_cast<uint8_t>(slice.priority.rank)},
-                       {"weight", slice.priority.weight},
-                       {"first_incompatible", nullptr}};
+        Json result = {
+            {"begin", bounds.begin_idx},
+            {"end", bounds.end_idx},
+            {"incoming", nullptr},
+            {"outgoing", nullptr},
+            {"coverage", std::move(coverage)},
+            {"location", nullptr},
+            {"splittable", slice.splittable},
+            {"rank", static_cast<uint8_t>(slice.eviction_priority.rank)},
+            {"weight", slice.eviction_priority.weight},
+            {"first_incompatible", nullptr}};
         if(bounds.incoming)
             result["incoming"] = *bounds.incoming;
         if(bounds.outgoing)

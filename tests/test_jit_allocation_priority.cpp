@@ -17,12 +17,12 @@ namespace cl::jit::allocation
         using A = OccurrenceAnchor;
         constexpr Frequency uniform[] = {{0, 1}};
 
-        EvictionPriority priority(const Bundle &bundle,
-                                  const SliceBounds &bounds)
+        EvictionPriority slice_eviction_priority(const Bundle &bundle,
+                                                 const SliceBounds &bounds)
         {
-            return eviction_priority(bundle, bounds,
-                                     slice_coverage(bundle, bounds),
-                                     find_cut(bundle, bounds).has_value());
+            return compute_eviction_priority(
+                bundle, bounds, slice_coverage(bundle, bounds),
+                find_cut(bundle, bounds).has_value());
         }
 
         PackedProblem pack_example()
@@ -43,40 +43,42 @@ namespace cl::jit::allocation
         }
     }  // namespace
 
-    TEST(JitAllocationPriority, SplittableFixedAndEmptySlicesAreFlexible)
+    TEST(JitEvictionPriority, SplittableFixedAndEmptySlicesAreFlexible)
     {
         const PackedProblem problem = pack_example();
         ASSERT_EQ(1u, problem.bundles.size());
         const Bundle &bundle = problem.bundles.front();
         // Four marked occurrences in [1,11) and [15,16).
         EXPECT_EQ((EvictionPriority{Flexible, 4096 / 11}),
-                  priority(bundle, {0, 4, std::nullopt, std::nullopt}));
+                  slice_eviction_priority(bundle,
+                                          {0, 4, std::nullopt, std::nullopt}));
         EXPECT_EQ((EvictionPriority{Flexible, 1024 / 3}),
-                  priority(bundle, {0, 1, std::nullopt, 4}));
+                  slice_eviction_priority(bundle, {0, 1, std::nullopt, 4}));
         EXPECT_EQ((EvictionPriority{UnsplittableFixed, 0}),
-                  priority(bundle, {0, 1, std::nullopt, 2}));
+                  slice_eviction_priority(bundle, {0, 1, std::nullopt, 2}));
         EXPECT_EQ((EvictionPriority{Flexible, 0}),
-                  priority(bundle, {1, 1, 2, 4}));
+                  slice_eviction_priority(bundle, {1, 1, 2, 4}));
         EXPECT_EQ((EvictionPriority{Flexible, 0}),
-                  priority(bundle, {1, 1, 2, 6}));
+                  slice_eviction_priority(bundle, {1, 1, 2, 6}));
     }
 
-    TEST(JitAllocationPriority, LateUseCanSplitAtMinimumCoverage)
+    TEST(JitEvictionPriority, LateUseCanSplitAtMinimumCoverage)
     {
         const PackedProblem problem = pack_example();
         const Bundle &bundle = problem.bundles.front();
         // Both cover [6,8). Only the first can separate the continuation.
         EXPECT_EQ((EvictionPriority{Flexible, 512}),
-                  priority(bundle, {1, 2, 6, 8}));
+                  slice_eviction_priority(bundle, {1, 2, 6, 8}));
         EXPECT_EQ((EvictionPriority{UnsplittableFullInstruction, 0}),
-                  priority(bundle, {1, 2, 6, std::nullopt}));
+                  slice_eviction_priority(bundle, {1, 2, 6, std::nullopt}));
         EXPECT_EQ((EvictionPriority{UnsplittableHalfInstruction, 0}),
-                  priority(bundle, {2, 3, 10, std::nullopt}));
+                  slice_eviction_priority(bundle, {2, 3, 10, std::nullopt}));
         EXPECT_EQ((EvictionPriority{UnsplittableHalfInstruction, 0}),
-                  priority(bundle, {3, 4, std::nullopt, std::nullopt}));
+                  slice_eviction_priority(bundle,
+                                          {3, 4, std::nullopt, std::nullopt}));
     }
 
-    TEST(JitAllocationPriority, SingletonDefinitions)
+    TEST(JitEvictionPriority, SingletonDefinitions)
     {
         const LiveRangeScan scan{
             {{AllocationType::GPR64,
@@ -94,14 +96,14 @@ namespace cl::jit::allocation
             finalize(test::target, scan, pack(scan), uniform);
         const SliceBounds whole{0, 1, std::nullopt, std::nullopt};
         EXPECT_EQ((EvictionPriority{UnsplittableFullInstruction, 0}),
-                  priority(problem.bundle(BundleId(0)), whole));
+                  slice_eviction_priority(problem.bundle(BundleId(0)), whole));
         EXPECT_EQ((EvictionPriority{Flexible, 1024}),
-                  priority(problem.bundle(BundleId(1)), whole));
+                  slice_eviction_priority(problem.bundle(BundleId(1)), whole));
         EXPECT_EQ((EvictionPriority{UnsplittableFixed, 0}),
-                  priority(problem.bundle(BundleId(2)), whole));
+                  slice_eviction_priority(problem.bundle(BundleId(2)), whole));
     }
 
-    TEST(JitAllocationPriority, ScaleBeforeDivisionAndSaturateAfterwards)
+    TEST(JitEvictionPriority, ScaleBeforeDivisionAndSaturateAfterwards)
     {
         EXPECT_EQ(0u, eviction_weight(1, 1025));
         EXPECT_EQ(341u, eviction_weight(1, 3));
@@ -110,7 +112,7 @@ namespace cl::jit::allocation
         EXPECT_EQ(UINT64_MAX, eviction_weight(large, 1));
     }
 
-    TEST(JitAllocationPriority, RankPrecedesWeight)
+    TEST(JitEvictionPriority, RankPrecedesWeight)
     {
         EXPECT_LT((EvictionPriority{Flexible, 1}),
                   (EvictionPriority{Flexible, 2}));

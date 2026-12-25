@@ -53,6 +53,7 @@ namespace cl::jit::allocation
             entries.swap(merged);
             merged.clear();
         }
+        state.pending.remove(id);
         state.slice_assignments[id.value()] = placement.location;
     }
 }  // namespace cl::jit::allocation

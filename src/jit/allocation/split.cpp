@@ -102,6 +102,7 @@ namespace cl::jit::allocation
 
         // Appending may invalidate bounds, but not the partition iterator.
         const SplitBounds children = split_bounds(bounds, cut);
+        state.pending.remove(parent);
         const SliceId left =
             state.add_slice(make_slice(target, problem, id, children.left));
         const SliceId right =

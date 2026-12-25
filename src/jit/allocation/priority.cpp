@@ -39,10 +39,10 @@ namespace cl::jit::allocation
             std::min<Wide>(scaled / length, UINT64_MAX));
     }
 
-    EvictionPriority eviction_priority(const Bundle &bundle,
-                                       const SliceBounds &bounds,
-                                       const SliceCoverage &coverage,
-                                       bool splittable)
+    EvictionPriority compute_eviction_priority(const Bundle &bundle,
+                                               const SliceBounds &bounds,
+                                               const SliceCoverage &coverage,
+                                               bool splittable)
     {
         const EvictionRank rank = eviction_rank(bundle, bounds, splittable);
         if(rank != EvictionRank::Flexible)
