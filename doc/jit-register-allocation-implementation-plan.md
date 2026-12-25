@@ -666,8 +666,9 @@ Hold packing and the eviction weight function fixed throughout the search.
   over clipped coverage and occupancy. Binary search the remaining occupancy
   across gaps. [Test](../tests/test_jit_allocation_overlap.cpp) touching
   intervals, clipping, exhaustion and independent resumption after a copy.
-- [ ] **8g.3** Use the iterator for conflict-free probes and first conflicts.
-  Save the first match and cursor for subsequent searches.
+- [x] **8g.3** [Probe an eligible location](../src/jit/allocation/overlap.h)
+  for occupancy. Return no conflict if free. Otherwise save the candidate
+  location, first clipped intersection and remaining iterator in `ConflictProbe`.
 - [ ] **8g.4** [Deduplicate conflicting slices](jit-register-allocation-strategies.md#tracking-conflicting-slices)
   with one generation per decision. Test repeated hits and counter wrap.
 - [ ] **8g.5** Compare first conflicts and complete conflict sets with

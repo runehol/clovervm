@@ -67,6 +67,26 @@ namespace cl::jit::allocation
         IntervalIndex interval_;
         std::span<const OccupiedInterval> remaining_;
     };
+
+    struct ConflictProbe
+    {
+        PhysicalLocation location;
+        OccupiedInterval first;
+        OverlapIterator remaining;
+    };
+
+    // Probe occupancy only. The caller selects eligible locations and keeps
+    // the inputs stable until all saved probes have been discarded.
+    [[nodiscard]] inline std::optional<ConflictProbe>
+    probe(const Bundle &bundle, const SliceCoverage &coverage,
+          const OccupancyTable &occupancy, PhysicalLocation location)
+    {
+        OverlapIterator it(bundle, coverage, occupancy.lookup(location));
+        const auto first = it.next();
+        if(!first)
+            return std::nullopt;
+        return ConflictProbe{location, *first, it};
+    }
 }  // namespace cl::jit::allocation
 
 #endif  // CL_JIT_ALLOCATION_OVERLAP_H
