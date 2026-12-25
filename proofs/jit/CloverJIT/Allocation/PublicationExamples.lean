@@ -23,13 +23,13 @@ namespace CloverJIT.Allocation.Examples
 open TransferExamples
 
 private def layout : FrameLayout target := fun _ slot => ⟨-8 * (slot.index + 1 : Int)⟩
-private abbrev Loc := Location target .gpr64
+private abbrev Loc := Location target .gpr64Raw
 private def reg (i : Fin 8) : Loc := .physical (.reg ⟨i⟩)
-private def part (i j : Nat) (p : Option Position) (loc : Loc) : Slice target .gpr64 :=
+private def part (i j : Nat) (p : Option Position) (loc : Loc) : Slice target .gpr64Raw :=
   ⟨i, j, p, some loc⟩
 
-private def single (os : List Occ) (ss : List (Slice target .gpr64)) :
-    Assignment (T := target) #[⟨.gpr64, os⟩] where
+private def single (os : List Occ) (ss : List (Slice target .gpr64Raw)) :
+    Assignment (T := target) #[⟨.gpr64Raw, os⟩] where
   slices i := by
     have eq : i = ⟨0, by simp⟩ := Subsingleton.elim (α := Fin 1) i 0
     subst i
@@ -80,7 +80,7 @@ example {V : Type} (values : OccurrenceAnchor → V) (physical : AnyStorage targ
     (by decide) (pack_correct machine fanScan (by decide) []) (by decide) (by decide)
     List.mem_cons_self (.tail _ (.tail _ List.mem_cons_self)) rfl agree
   change some param = some d at head
-  change some ⟨.gpr64, (reg 2).project layout⟩ = some loc at lookup
+  change some ⟨.gpr64Raw, (reg 2).project layout⟩ = some loc at lookup
   rw [← Option.some.inj head, ← Option.some.inj lookup] at read
   exact read
 
@@ -106,14 +106,14 @@ example : retained.Valid machine := by decide
 
 private theorem retainedLayout : FrameLayoutLaws machine retained layout := by
   have regs : retained.occupants =
-      [⟨.gpr64, reg 1, [⟨1, 3⟩]⟩, ⟨.gpr64, reg 2, [⟨2, 3⟩]⟩] := rfl
+      [⟨.gpr64Raw, reg 1, [⟨1, 3⟩]⟩, ⟨.gpr64Raw, reg 2, [⟨2, 3⟩]⟩] := rfl
   constructor <;> intros <;>
     simp only [Assignment.UsesLocation, regs, List.mem_cons, List.not_mem_nil,
       or_false, reg] at * <;> grind
 
 private theorem retained_before {V : Type} (expected : target.AllocationType → OccurrenceAnchor → V)
     {physical : AnyStorage target → V}
-    (inputValue : physical (.program (x 1)) = expected .gpr64 param.anchor) :
+    (inputValue : physical (.program (x 1)) = expected .gpr64Raw param.anchor) :
     retained.Agrees layout expected physical (Run.availableBefore 2) := by
   intro i sl out mem l loc r hr avail k q supply
   have eq : i = ⟨0, by decide⟩ := Subsingleton.elim (α := Fin 1) i 0
@@ -132,11 +132,11 @@ private theorem retained_before {V : Type} (expected : target.AllocationType →
     exact (Nat.lt_irrefl 2 avail.1).elim
 
 -- Only x1 must already be typed. The previous type of x2 is irrelevant.
-example (σ : Typing target) (inputType : σ (.program (x 1)) = some .gpr64) :
+example (σ : Typing target) (inputType : σ (.program (x 1)) = some .gpr64Raw) :
     let pub := retained.publish layout (scan := fanScan) (a := machine)
       (by decide) (pack_correct machine fanScan (by decide) []) (by decide) (by decide)
     let trace := ofSchedule (pub.splitSequence (by constructor <;> decide) 2)
-    TraceReads σ trace ∧ execute σ trace (.program (x 2)) = some .gpr64 := by
+    TraceReads σ trace ∧ execute σ trace (.program (x 2)) = some .gpr64Raw := by
   have before := retained_before (physical := σ) expectedType inputType
   obtain ⟨reads, agree⟩ := Assignment.split_typing machineLaws retainedLayout (by decide)
     (pack_correct machine fanScan (by decide) []) (by decide) (by decide) (by decide) before
@@ -180,7 +180,7 @@ example {V : Type} (values : OccurrenceAnchor → V) (physical : AnyStorage targ
     (u := repeated) (.tail _ (.tail _ List.mem_cons_self)) rfl
   obtain ⟨d, head, loc, _, lookup, read⟩ := reads _ (.inl ⟨rfl, rfl⟩)
   change some param = some d at head
-  change some ⟨.gpr64, (reg 2).project layout⟩ = some loc at lookup
+  change some ⟨.gpr64Raw, (reg 2).project layout⟩ = some loc at lookup
   rw [← Option.some.inj head, ← Option.some.inj lookup] at read
   exact ⟨cs, found, read⟩
 
@@ -198,7 +198,7 @@ private def lateAssignment : Assignment (pack lateScan []) where
 
 private theorem lateLayout : FrameLayoutLaws machine lateAssignment layout := by
   have regs : lateAssignment.occupants =
-      [⟨.gpr64, reg 1, [⟨1, 2⟩]⟩, ⟨.gpr64, reg 2, [⟨2, 4⟩]⟩, ⟨.gpr64, reg 0, [⟨2, 4⟩]⟩] := rfl
+      [⟨.gpr64Raw, reg 1, [⟨1, 2⟩]⟩, ⟨.gpr64Raw, reg 2, [⟨2, 4⟩]⟩, ⟨.gpr64Raw, reg 0, [⟨2, 4⟩]⟩] := rfl
   constructor <;> intros <;>
     simp only [Assignment.UsesLocation, regs, List.mem_cons, List.not_mem_nil,
       or_false, reg] at * <;> grind
@@ -241,7 +241,7 @@ example {V : Type} (values : OccurrenceAnchor → V) (physical : AnyStorage targ
     (execute physical (ofCopies scratch cs))
   obtain ⟨d, head, loc, _, lookup, read⟩ := reads _ (.inr ⟨rfl, defs⟩)
   change some param = some d at head
-  change some ⟨.gpr64, (reg 2).project layout⟩ = some loc at lookup
+  change some ⟨.gpr64Raw, (reg 2).project layout⟩ = some loc at lookup
   rw [← Option.some.inj head, ← Option.some.inj lookup] at read
   exact ⟨cs, found, _, defs, read, defs.writes (i := ⟨1, by decide⟩)
     (r := ⟨.definition earlyResult.anchor 2, 4⟩) (k := earlyResult.anchor) (by decide) rfl⟩
@@ -274,7 +274,7 @@ private theorem gapEntry : gapScan.EntryComplete ⟨0⟩ 6 1 := by
   cases List.mem_singleton.mp hr
   exact ⟨param, rfl, rfl, (argument 0).anchor, List.mem_cons_self⟩
 
-example {x : Slice target .gpr64} {out : Option Position} {r : Run}
+example {x : Slice target .gpr64Raw} {out : Option Position} {r : Run}
     (mem : (x, out) ∈ Slice.withOutgoing (gap.slices 0))
     (run : r ∈ x.runs [param, argument 0] out) (here : r.interval.contains 1) :
     r.origin = .definition param.anchor 1 := by
@@ -348,7 +348,7 @@ private theorem swapUnique : swapPub.UniqueDestinations := by constructor <;> de
 
 private theorem swapLayout : FrameLayoutLaws machine swap layout := by
   have regs : swap.occupants =
-      [⟨.gpr64, reg 0, [⟨1, 7⟩]⟩, ⟨.gpr64, reg 1, [⟨1, 7⟩]⟩] := rfl
+      [⟨.gpr64Raw, reg 0, [⟨1, 7⟩]⟩, ⟨.gpr64Raw, reg 1, [⟨1, 7⟩]⟩] := rfl
   constructor <;> intros <;>
     simp only [Assignment.UsesLocation, regs, List.mem_cons, List.not_mem_nil,
       or_false, reg] at * <;> grind
@@ -368,7 +368,7 @@ example {V : Type} {values : OccurrenceAnchor → V} {before : AnyStorage target
     (r := range [param, argument 0, argument 1]) (u := argument 0)
     List.mem_cons_self (.tail _ List.mem_cons_self) rfl rfl (by decide) agree
   change some param = some d at head
-  change some ⟨.gpr64, (reg 1).project layout⟩ = some dst at hit
+  change some ⟨.gpr64Raw, (reg 1).project layout⟩ = some dst at hit
   rw [← Option.some.inj head, ← Option.some.inj hit] at val
   obtain ⟨d', head', dst', _, hit', val'⟩ :=
     Assignment.edge_use_value machineLaws swapLayout (by decide) swapPacked
@@ -376,7 +376,7 @@ example {V : Type} {values : OccurrenceAnchor → V} {before : AnyStorage target
     (r := range [second, argument 0 1, argument 1 1]) (u := argument 0 1)
     (.tail _ List.mem_cons_self) (.tail _ List.mem_cons_self) rfl rfl (by decide) agree
   change some second = some d' at head'
-  change some ⟨.gpr64, (reg 0).project layout⟩ = some dst' at hit'
+  change some ⟨.gpr64Raw, (reg 0).project layout⟩ = some dst' at hit'
   rw [← Option.some.inj head', ← Option.some.inj hit'] at val'
   -- Arm 1 leaves both registers unchanged. Its x0 reads the same incoming
   -- source as arm 0's x1, and conversely for x1.
@@ -419,7 +419,7 @@ example {before : AnyStorage target → Nat}
     (by decide) swapPacked swapValid.1 swapValid.2.2 swapDone
     (b := ⟨⟨0⟩, (argument 0).anchor, second.anchor, 6, 1⟩) List.mem_cons_self
     (swapValues 10 20) agree
-  change some ⟨.gpr64, (reg 1).project layout⟩ = some dst at hit
+  change some ⟨.gpr64Raw, (reg 1).project layout⟩ = some dst at hit
   rw [← Option.some.inj hit] at read
   exact read
 
@@ -479,8 +479,8 @@ private def arm (e : BlockEdgeId) :=
 
 private theorem exitLayout : FrameLayoutLaws machine exitSwap layout := by
   have regs : exitSwap.occupants =
-      [⟨.gpr64, reg 0, [⟨1, 6⟩]⟩, ⟨.gpr64, reg 1, [⟨6, 7⟩]⟩,
-       ⟨.gpr64, reg 1, [⟨1, 6⟩]⟩, ⟨.gpr64, reg 0, [⟨6, 7⟩]⟩] := rfl
+      [⟨.gpr64Raw, reg 0, [⟨1, 6⟩]⟩, ⟨.gpr64Raw, reg 1, [⟨6, 7⟩]⟩,
+       ⟨.gpr64Raw, reg 1, [⟨1, 6⟩]⟩, ⟨.gpr64Raw, reg 0, [⟨6, 7⟩]⟩] := rfl
   constructor <;> intros <;>
     simp only [Assignment.UsesLocation, regs, List.mem_cons, List.not_mem_nil,
       or_false, reg] at * <;> grind
@@ -907,7 +907,7 @@ example : ¬ requirementsPub.LocationsLegal machine
   intro legal
   obtain ⟨loc, hit, accepted⟩ := legal _ List.mem_cons_self (fixed repeated 1)
     (.tail _ (.tail _ List.mem_cons_self))
-  change some (⟨.gpr64, (reg 2).project layout⟩ : PhysicalLocation target) = some ⟨.gpr64, loc⟩ at hit
+  change some (⟨.gpr64Raw, (reg 2).project layout⟩ : PhysicalLocation target) = some ⟨.gpr64Raw, loc⟩ at hit
   cases Option.some.inj hit
   contradiction
 

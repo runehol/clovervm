@@ -25,20 +25,20 @@ namespace cl::jit::allocation
             // The edge packs [1,5) and [9,10) together, leaving room for
             // the next bundle in the gap.
             const LiveRangeScan scan{
-                {{GPR64,
+                {{GPR64Raw,
                   {{1, Def, A::result(InstructionId(0)), AnyLocation{}, false},
                    {4, Use, A::edge_argument(BlockEdgeId(0), 0), AnyLocation{},
                     false}}},
-                 {GPR64,
+                 {GPR64Raw,
                   {{9, Def, A::result(InstructionId(1)), AnyLocation{},
                     false}}},
-                 {GPR64,
+                 {GPR64Raw,
                   {{5, Def, A::result(InstructionId(2)), AnyLocation{},
                     false}}},
-                 {GPR64,
+                 {GPR64Raw,
                   {{11, Def, A::result(InstructionId(3)), AnyLocation{},
                     false}}},
-                 {GPR64,
+                 {GPR64Raw,
                   {{7, Def, A::result(InstructionId(4)), AnyLocation{},
                     false}}}},
                 {{{LiveRangeId(0), 1}, {LiveRangeId(1), 0}}}};
@@ -56,7 +56,7 @@ namespace cl::jit::allocation
                 const auto id = InstructionId(
                     static_cast<uint32_t>(scan.live_ranges.size()));
                 scan.live_ranges.push_back(
-                    {AllocationType::GPR64,
+                    {AllocationType::GPR64Raw,
                      {{p, Def, A::result(id), req, benefit}}});
             };
             const auto connect = [&](Position p) {
@@ -131,7 +131,7 @@ namespace cl::jit::allocation
                           state.bundle_partitions[i].slices);
             EXPECT_EQ(region.boundary(), state.spill_region.boundary());
             for(AllocationType type:
-                {AllocationType::GPR32, AllocationType::GPR64,
+                {AllocationType::GPR32Raw, AllocationType::GPR64Raw,
                  AllocationType::SIMD128})
                 EXPECT_EQ(region.count(type), state.spill_region.count(type));
             // With unchanged partitions and assignments, reconstruction also
@@ -189,7 +189,7 @@ namespace cl::jit::allocation
         AllocationState state =
             initial_allocation_state(test::target, problem, 0);
         test::check_assignment(test::target, problem, state);
-        const auto slot = state.spill_region.allocate(AllocationType::GPR64);
+        const auto slot = state.spill_region.allocate(AllocationType::GPR64Raw);
         ASSERT_TRUE(slot);
         const SliceId parent = state.owning_slice({BundleId(0), 0});
         EXPECT_EQ(parent, state.pending.top());
@@ -215,7 +215,7 @@ namespace cl::jit::allocation
         EXPECT_FALSE(state.slice_assignment(parent));
         ASSERT_EQ(1u, state.pending.size());
         EXPECT_EQ(state.owning_slice({BundleId(3), 0}), state.pending.top());
-        EXPECT_EQ(1u, state.spill_region.count(AllocationType::GPR64));
+        EXPECT_EQ(1u, state.spill_region.count(AllocationType::GPR64Raw));
     }
 
     TEST(JitAllocationPlace, ReconstructsFixedStackOccupancyAcrossEviction)
@@ -225,12 +225,12 @@ namespace cl::jit::allocation
         constexpr Frequency frequencies[] = {{0, 1}};
         const auto cell =
             PhysicalLocation::stack({StackLocationKind::IncomingParameter, 16});
-        const LiveRangeScan scan{{{AllocationType::GPR64,
+        const LiveRangeScan scan{{{AllocationType::GPR64Raw,
                                    {{1, Def, A::result(InstructionId(0)),
                                      FixedLocation{cell}, false},
                                     {6, Use, A::operand(InstructionId(3), 0),
                                      AnyLocation{}, false}}},
-                                  {AllocationType::GPR64,
+                                  {AllocationType::GPR64Raw,
                                    {{3, Def, A::result(InstructionId(1)),
                                      FixedLocation{cell}, false}}}},
                                  {}};
@@ -370,7 +370,8 @@ namespace cl::jit::allocation
         expect_rejected(problem, state, first, 0, SpillRequest{4, 0});
         expect_rejected(problem, state, first, 0, SpillRequest{8, 1});
         ASSERT_TRUE(try_place(test::target, problem, state, first, 0, slot));
-        const auto location = state.spill_region.slot(AllocationType::GPR64, 0);
+        const auto location =
+            state.spill_region.slot(AllocationType::GPR64Raw, 0);
         expect_rejected(problem, state, gap, 0, location);
         expect_rejected(problem, state, gap, 0, SpillRequest{16, 0});
         ASSERT_TRUE(try_place(test::target, problem, state, gap, 0, slot));
@@ -383,7 +384,7 @@ namespace cl::jit::allocation
                   state.slice_assignment(state.owning_slice({overlap, 0})));
         EXPECT_FALSE(state.slice_assignment(state.owning_slice({first, 0})));
         EXPECT_FALSE(state.slice_assignment(state.owning_slice({gap, 0})));
-        EXPECT_EQ(1u, state.spill_region.count(AllocationType::GPR64));
+        EXPECT_EQ(1u, state.spill_region.count(AllocationType::GPR64Raw));
         test::check_assignment(test::target, problem, state);
         expect_rejected(problem, state, first, 0, slot);
         ASSERT_TRUE(try_place(test::target, problem, state, first, 0,

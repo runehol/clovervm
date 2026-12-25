@@ -174,11 +174,12 @@ namespace cl::jit
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -8});
         const PhysicalLocation destination =
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -16});
-        const std::array reload{Transfer{AllocationType::GPR64, source,
+        const std::array reload{Transfer{AllocationType::GPR64Raw, source,
                                          PhysicalLocation::reg(x(1))}};
         const std::array copy{move(x(2), x(1))};
-        const std::array store{Transfer{
-            AllocationType::GPR64, PhysicalLocation::reg(x(2)), destination}};
+        const std::array store{Transfer{AllocationType::GPR64Raw,
+                                        PhysicalLocation::reg(x(2)),
+                                        destination}};
         Schedule schedule;
         schedule.entries[entry] = {reload, reload};
         schedule.instructions[ret.id()] = {copy, store};
@@ -218,8 +219,8 @@ namespace cl::jit
         auto b =
             PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -16});
         const std::array simd{move(v(1), v(2)), move(v(2), v(1))};
-        const std::array gpr{Transfer{AllocationType::GPR64, b, a},
-                             Transfer{AllocationType::GPR64, a, b}};
+        const std::array gpr{Transfer{AllocationType::GPR64Raw, b, a},
+                             Transfer{AllocationType::GPR64Raw, a, b}};
         const std::array last{move(x(3), x(0))};
         Schedule schedule;
         schedule.entries[entry] = {simd};
@@ -433,10 +434,10 @@ namespace cl::jit
         const PhysicalLocation b =
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -16});
         const std::array incoming{
-            Transfer{GPR64, PhysicalLocation::reg(x(1)), a},
+            Transfer{GPR64Raw, PhysicalLocation::reg(x(1)), a},
             Transfer{SIMD64, a, PhysicalLocation::reg(v(0))},
             Transfer{SIMD64, PhysicalLocation::reg(v(1)), b},
-            Transfer{GPR64, b, PhysicalLocation::reg(x(2))}};
+            Transfer{GPR64Raw, b, PhysicalLocation::reg(x(2))}};
         const std::array before{Transfer{SIMD64, PhysicalLocation::reg(v(0)),
                                          PhysicalLocation::reg(v(2))}};
         Schedule schedule;
@@ -489,10 +490,10 @@ namespace cl::jit
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -56});
         const PhysicalLocation b =
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -64});
-        const std::array swap{Transfer{GPR64, b, alias},
+        const std::array swap{Transfer{GPR64Raw, b, alias},
                               Transfer{SIMD64, a, b}};
         const std::array undo{Transfer{SIMD64, b, a},
-                              Transfer{GPR64, alias, b}};
+                              Transfer{GPR64Raw, alias, b}};
         Schedule schedule;
         schedule.exits[entry] = {swap};
         schedule.edges[yes] = {undo};
@@ -537,7 +538,7 @@ namespace cl::jit
             entry, TaggedValueRef(value));
         ControlFlowGraph *original = builder.finalize();
         for(AllocationType type:
-            {AllocationType::GPR32, AllocationType::SIMD128})
+            {AllocationType::GPR32Raw, AllocationType::SIMD128})
         {
             const std::array phase{
                 Transfer{type, PhysicalLocation::reg({register_class(type), 0}),
@@ -573,7 +574,7 @@ namespace cl::jit
                 "unsupported Machine copy width");
         };
         for(AllocationType type:
-            {AllocationType::GPR32, AllocationType::SIMD128})
+            {AllocationType::GPR32Raw, AllocationType::SIMD128})
         {
             const PhysicalLocation a =
                 PhysicalLocation::reg({register_class(type), 0});

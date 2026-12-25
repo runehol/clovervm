@@ -65,7 +65,7 @@ namespace cl::jit::differential
         ASSERT_EQ(1u, first.entry.size());
         const auto &phase = first.entry.front();
         ASSERT_EQ(2u, phase.size());
-        EXPECT_EQ(AllocationType::GPR64, phase[0].type);
+        EXPECT_EQ(AllocationType::GPR64Raw, phase[0].type);
         EXPECT_EQ(StackLocationKind::SpillSlot, phase[0].source.stack().kind());
         EXPECT_EQ(-56, phase[0].source.stack().byte_offset());
         EXPECT_EQ(PhysicalRegister(RegisterClass::GPR, 0),

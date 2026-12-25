@@ -334,9 +334,9 @@ namespace cl::jit::allocation::differential
         auto &range = j["live_ranges"][0];
         auto &cell = j["target"]["fixed_cells"][0];
         auto &use = range["occurrences"][1]["requirement"];
-        for(const auto &[name, letter]: {std::pair{"gpr32", "w"},
-                                         {"gpr64", "x"},
-                                         {"tagged_gpr64", "t"},
+        for(const auto &[name, letter]: {std::pair{"gpr32_raw", "w"},
+                                         {"gpr64_raw", "x"},
+                                         {"gpr64_tagged", "t"},
                                          {"simd64", "d"},
                                          {"simd128", "q"}})
         {

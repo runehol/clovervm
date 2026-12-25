@@ -25,18 +25,18 @@ namespace cl::jit::allocation
             constexpr InstructionId a(0), b(1), c(2);
             // [1,9), [11,19), [19,26) include both a gap and a touching pair.
             const LiveRangeScan scan{
-                {{GPR64,
+                {{GPR64Raw,
                   {{1, Def, A::result(a), AnyLocation{}, false},
                    {4, Use, A::operand(InstructionId(4), 0), AnyRegister{},
                     true},
                    {8, Use, A::edge_argument(BlockEdgeId(0), 0), AnyLocation{},
                     false}}},
-                 {GPR64,
+                 {GPR64Raw,
                   {{11, Def, A::result(b), AnyLocation{}, false},
                    {15, Use, A::operand(InstructionId(5), 0), AnyRegister{},
                     true},
                    {18, Use, A::operand(c, 0), AnyRegister{}, true}}},
-                 {GPR64,
+                 {GPR64Raw,
                   {{19, Def, A::result(c), AnyLocation{}, false},
                    {25, Use, A::operand(InstructionId(6), 0), AnyRegister{},
                     true}}}},
@@ -87,7 +87,7 @@ namespace cl::jit::allocation
         };
         constexpr InstructionId call(1);
         const LiveRangeScan scan{
-            {{AllocationType::GPR64,
+            {{AllocationType::GPR64Raw,
               {{1, Def, A::result(InstructionId(0)), AnyLocation{}, false},
                {4, Use, A::operand(call, 0), fixed(0), true},
                {4, Use, A::operand(call, 1), fixed(1), false},
@@ -108,7 +108,7 @@ namespace cl::jit::allocation
         using A = OccurrenceAnchor;
         using enum OccurrenceKind;
         const LiveRangeScan scan{
-            {{AllocationType::GPR64,
+            {{AllocationType::GPR64Raw,
               {{1, Def, A::result(InstructionId(0)), AnyRegister{}, true},
                {8, Use, A::operand(InstructionId(1), 0), AnyRegister{},
                 true}}}},
@@ -158,7 +158,7 @@ namespace cl::jit::allocation
     TEST(JitSliceCoverage, RegisterBenefitIsExactAbove32Bits)
     {
         using A = OccurrenceAnchor;
-        LiveRange range{AllocationType::GPR64,
+        LiveRange range{AllocationType::GPR64Raw,
                         {{1, OccurrenceKind::Def, A::result(InstructionId(0)),
                           AnyRegister{}, true}}};
         for(size_t i = 0; i < 4; ++i)

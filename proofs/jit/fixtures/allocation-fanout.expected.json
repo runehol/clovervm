@@ -4,7 +4,7 @@
     "coverage": [[1, 5]], "requirement": "x0", "first_incompatible": null,
     "splittable": true, "rank": 0, "weight": 512, "location": null
   }]],
-  "bundles": [{"anchors": [["result", 0], ["operand", 1, 0], ["operand", 1, 1]], "type": "gpr64"}],
+  "bundles": [{"anchors": [["result", 0], ["operand", 1, 0], ["operand", 1, 1]], "type": "gpr64_raw"}],
   "feasible": true,
   "publication": {
     "edges": [],

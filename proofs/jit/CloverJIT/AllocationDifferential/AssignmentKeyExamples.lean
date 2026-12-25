@@ -13,7 +13,7 @@ private def config : Config where
 private def weight : Weight target := fun _ _ => 0
 
 private def bundleAt (n : Nat) : Bundle target :=
-  ⟨.gpr64, [⟨n, .defn, .result ⟨n⟩, .anyLocation, false⟩]⟩
+  ⟨.gpr64Raw, [⟨n, .defn, .result ⟨n⟩, .anyLocation, false⟩]⟩
 
 private abbrev pair := #[bundleAt 1, bundleAt 3]
 
@@ -41,7 +41,7 @@ private abbrev pair := #[bundleAt 1, bundleAt 3]
 
 -- Equal storage is insufficient for exact access equality.
 private abbrev fixed : Bundle target :=
-  ⟨.gpr64, [⟨1, .defn, .result ⟨0⟩, .fixedLocation (.stack ⟨0, -8⟩), false⟩]⟩
+  ⟨.gpr64Raw, [⟨1, .defn, .result ⟨0⟩, .fixedLocation (.stack ⟨0, -8⟩), false⟩]⟩
 
 #guard Id.run do
   let start := Assignment.initial #[fixed]
@@ -51,7 +51,7 @@ private abbrev fixed : Bundle target :=
 
 -- The occurrence partition alone does not determine the transfer point.
 private abbrev gap : Bundle target :=
-  ⟨.gpr64, [⟨1, .defn, .result ⟨0⟩, .anyLocation, false⟩,
+  ⟨.gpr64Raw, [⟨1, .defn, .result ⟨0⟩, .anyLocation, false⟩,
             ⟨4, .use, .operand ⟨1⟩ 0, .anyRegister, true⟩]⟩
 
 #guard Id.run do

@@ -28,14 +28,14 @@ namespace cl::jit::allocation
         PackedProblem pack_example()
         {
             const LiveRangeScan scan{
-                {{AllocationType::GPR64,
+                {{AllocationType::GPR64Raw,
                   {{1, Def, A::result(InstructionId(0)),
                     FixedLocation{PhysicalLocation::reg(test::gprs[0])}, true},
                    {7, Use, A::operand(InstructionId(1), 0), AnyRegister{},
                     true},
                    {10, Use, A::edge_argument(BlockEdgeId(0), 0), AnyRegister{},
                     true}}},
-                 {AllocationType::GPR64,
+                 {AllocationType::GPR64Raw,
                   {{15, Def, A::result(InstructionId(2)), AnyRegister{},
                     true}}}},
                 {{{LiveRangeId(0), 2}, {LiveRangeId(1), 0}}}};
@@ -81,12 +81,12 @@ namespace cl::jit::allocation
     TEST(JitEvictionPriority, SingletonDefinitions)
     {
         const LiveRangeScan scan{
-            {{AllocationType::GPR64,
+            {{AllocationType::GPR64Raw,
               {{2, Def, A::temporary(InstructionId(0), 0), AnyRegister{},
                 true}}},
-             {AllocationType::GPR64,
+             {AllocationType::GPR64Raw,
               {{5, Def, A::result(InstructionId(1)), AnyLocation{}, true}}},
-             {AllocationType::GPR64,
+             {AllocationType::GPR64Raw,
               {{7, Def, A::result(InstructionId(2)),
                 FixedLocation{PhysicalLocation::stack(
                     {StackLocationKind::IncomingParameter, 0})},

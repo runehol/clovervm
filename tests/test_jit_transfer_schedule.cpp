@@ -18,8 +18,9 @@ namespace cl::jit
         const auto x3 = PhysicalLocation::reg({gpr, 3});
         const auto slot =
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -40});
-        const std::array spill{Transfer{AllocationType::GPR64, x2, slot}};
-        const std::array fixed_copy{Transfer{AllocationType::GPR64, slot, x1}};
+        const std::array spill{Transfer{AllocationType::GPR64Raw, x2, slot}};
+        const std::array fixed_copy{
+            Transfer{AllocationType::GPR64Raw, slot, x1}};
 
         struct FixtureSchedule
         {
@@ -69,7 +70,7 @@ namespace cl::jit
         };
 
         const auto before = query();
-        const std::array forward{Transfer{AllocationType::GPR64, x1, x3}};
+        const std::array forward{Transfer{AllocationType::GPR64Raw, x1, x3}};
         auto combined = before;
         {
             const TransferSequence suffix{forward};
@@ -81,12 +82,12 @@ namespace cl::jit
         EXPECT_EQ(spill.data(), combined[0].data());
         EXPECT_EQ(fixed_copy.data(), combined[1].data());
         EXPECT_EQ(forward.data(), combined[2].data());
-        EXPECT_EQ((std::vector<Transfer>{{AllocationType::GPR64, x2, slot},
-                                         {AllocationType::GPR64, x2, x1}}),
+        EXPECT_EQ((std::vector<Transfer>{{AllocationType::GPR64Raw, x2, slot},
+                                         {AllocationType::GPR64Raw, x2, x1}}),
                   materializer::compose_transfers(before));
-        EXPECT_EQ((std::vector<Transfer>{{AllocationType::GPR64, x2, slot},
-                                         {AllocationType::GPR64, x2, x1},
-                                         {AllocationType::GPR64, x2, x3}}),
+        EXPECT_EQ((std::vector<Transfer>{{AllocationType::GPR64Raw, x2, slot},
+                                         {AllocationType::GPR64Raw, x2, x1},
+                                         {AllocationType::GPR64Raw, x2, x3}}),
                   materializer::compose_transfers(combined));
     }
 
@@ -119,8 +120,8 @@ namespace cl::jit
         EXPECT_EQ(spill.data(), schedule.edge(taken).front().data());
         EXPECT_EQ(fixed_copy.data(), schedule.edge(other).front().data());
         EXPECT_EQ(
-            (std::vector<Transfer>{{AllocationType::GPR64, x2, slot},
-                                   {AllocationType::GPR64, x2, x1}}),
+            (std::vector<Transfer>{{AllocationType::GPR64Raw, x2, slot},
+                                   {AllocationType::GPR64Raw, x2, x1}}),
             materializer::compose_transfers(schedule.before(branch.id())));
         EXPECT_TRUE(schedule.entry(target).empty());
         EXPECT_TRUE(schedule.exit(target).empty());

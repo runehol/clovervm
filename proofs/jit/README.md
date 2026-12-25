@@ -5,8 +5,8 @@ The [verification record](../../doc/jit-register-allocation-materialization.md#v
 summarizes the proof audit, differential comparisons and production checks.
 
 The Lean and C++ runners share [version 3](materializer-differential-format.md)
-[fixtures](../../tests/materializer_differential/fixtures/) for GPR64 and
-SIMD64. Lean also exercises TaggedGPR64, GPR32 and SIMD128 independently.
+[fixtures](../../tests/materializer_differential/fixtures/) for GPR64Raw and
+SIMD64. Lean also exercises GPR64Tagged, GPR32Raw and SIMD128 independently.
 
 ## Build
 
@@ -83,7 +83,7 @@ Early position, so the largest occurrence position is 2⁶⁴ − 3.
   changes which one joins the parameter's bundle.
 
 Requirements are `any_location`, `any_register` or a typed fixed location.
-The types `gpr32`, `gpr64`, `tagged_gpr64`, `simd64` and `simd128` use the
+The types `gpr32_raw`, `gpr64_raw`, `gpr64_tagged`, `simd64` and `simd128` use the
 materializer prefixes `w`, `x`, `t`, `d` and `q` respectively. For example,
 `x0` selects GPR 0 and `xstack0` selects the first fixed cell.
 
@@ -333,7 +333,7 @@ a multiple of eight to obtain the spill base. Slot `i` starts at
 
 The executable `EightByteSpills` check applies to the spill slots used by
 the assignment. Fixed cells and register assignments retain their existing
-widths. GPR64, TaggedGPR64 and SIMD64 share the same slot numbering.
+widths. GPR64Raw, GPR64Tagged and SIMD64 share the same slot numbering.
 `frameLayoutLaws` proves alignment, stable offsets and disjoint storage for
 distinct spill slots and fixed cells. Inspection and reference allocation
 still report logical spill IDs. If any used spill starts outside the signed

@@ -13,8 +13,8 @@ private def flexible (n : Nat) : Occ :=
   { param with position := n, anchor := .result ⟨n⟩ }
 
 private abbrev slots : Array (Bundle target) :=
-  #[⟨.gpr64, [flexible 1]⟩, ⟨.gpr64, [flexible 3]⟩,
-    ⟨.gpr64, [flexible 5]⟩, ⟨.gpr32, [⟨1, .defn, .result ⟨10⟩, .anyLocation, false⟩]⟩,
+  #[⟨.gpr64Raw, [flexible 1]⟩, ⟨.gpr64Raw, [flexible 3]⟩,
+    ⟨.gpr64Raw, [flexible 5]⟩, ⟨.gpr32Raw, [⟨1, .defn, .result ⟨10⟩, .anyLocation, false⟩]⟩,
     ⟨.simd64, [⟨5, .defn, .result ⟨11⟩, .anyLocation, false⟩]⟩]
 
 private def occupied := do
@@ -34,12 +34,12 @@ private def occupied := do
     -- Explicit actions cannot skip fresh slots.
     (s.place machine weight 4 0 (.spill ⟨8, 99⟩)).isNone
 
-#guard freshSlot target .gpr32 [⟨8, 3⟩, ⟨4, 0⟩] == ⟨4, 1⟩
+#guard freshSlot target .gpr32Raw [⟨8, 3⟩, ⟨4, 0⟩] == ⟨4, 1⟩
 
 -- A fixed clobber can evict the temporary. In the reverse order only
 -- the three remaining registers are available to the temporary.
 private abbrev regs : Array (Bundle target) :=
-  #[⟨.gpr64, [temp]⟩, ⟨.gpr64, [clobber]⟩]
+  #[⟨.gpr64Raw, [temp]⟩, ⟨.gpr64Raw, [clobber]⟩]
 
 #guard ((Assignment.initial regs).place machine weight 0 0 (.physical (.reg ⟨0⟩))).any fun s =>
   match s.legalPlacements machine weight ⟨1, 0⟩ with
@@ -52,7 +52,7 @@ private abbrev regs : Array (Bundle target) :=
 
 private def cell : Occ := { param with requirement := .fixedLocation (.stack ⟨16⟩) }
 #guard Id.run do
-  let s := Assignment.initial (T := target) #[⟨.gpr64, [cell, recovery]⟩]
+  let s := Assignment.initial (T := target) #[⟨.gpr64Raw, [cell, recovery]⟩]
   let [step] := s.legalPlacements machine weight ⟨0, 0⟩ | return false
   let .place (.physical (.stack r)) := step.action | return false
   return r.byteOffset == 16

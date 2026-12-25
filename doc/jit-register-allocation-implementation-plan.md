@@ -25,7 +25,7 @@ The [model](../proofs/jit/CloverJIT/Allocation/Problem.lean),
   logical slot IDs separate from physical frame offsets. Use the shared
   `Target.width` for both fresh slot creation and spill eligibility.
   Frame padding cannot change the size class.
-- [x] Distinguish `TaggedGPR64` from `GPR64` in the Lean target and
+- [x] Distinguish `GPR64Tagged` from `GPR64Raw` in the Lean target and
   differential format. Check that the two types cannot merge or connect,
   but share register eligibility, scratch registers and eight-byte storage.
   Every slice inherits its bundle's type, even when it has no occurrences.
@@ -508,7 +508,7 @@ Hold packing and the eviction weight function fixed throughout the search.
   encoding. Check spill displacement bounds, transition alignment and partial
   overlap in [materializer fixture format v3](../proofs/jit/materializer-differential-format.md).
   Allocator fixtures keep version 1 and use the same displacement bounds.
-- [x] **8a.2** Add `TaggedGPR64` to [allocation types](../src/jit/allocation_type.h)
+- [x] **8a.2** Add `GPR64Tagged` to [allocation types](../src/jit/allocation_type.h)
   and share register class definitions with the [C++ target](../src/jit/allocation_target.h).
   Check fixed registers, scratch exclusion, storage identity and typed copies.
 - [x] **8a.3** Define the [C++ allocation problem](../src/jit/allocation/problem.h)
@@ -856,7 +856,7 @@ with a compatible header and only spills below FP.
 ### 9d. Publication
 
 - [ ] **9d.1** Publish one occurrence-anchor-to-physical-location map.
-  Carry `TaggedGPR64` through packing, splitting and publication.
+  Carry `GPR64Tagged` through packing, splitting and publication.
 - [ ] **9d.2** Derive split transfers from ordered partitions, including
   empty slices and several receivers at one point.
 - [ ] **9d.3** Recover each edge binding once from its argument's incident

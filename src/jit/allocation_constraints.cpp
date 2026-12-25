@@ -106,9 +106,9 @@ namespace cl::jit
         switch(representation)
         {
             case ValueRepresentation::TaggedValue:
-                return AllocationType::TaggedGPR64;
+                return AllocationType::GPR64Tagged;
             case ValueRepresentation::Pointer:
-                return AllocationType::GPR64;
+                return AllocationType::GPR64Raw;
             case ValueRepresentation::F64:
                 return AllocationType::SIMD64;
             case ValueRepresentation::None:

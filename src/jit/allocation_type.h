@@ -10,9 +10,9 @@ namespace cl::jit
 {
     enum class AllocationType : uint8_t
     {
-        GPR32,
-        GPR64,
-        TaggedGPR64,
+        GPR32Raw,
+        GPR64Raw,
+        GPR64Tagged,
         SIMD64,
         SIMD128,
     };
@@ -23,7 +23,7 @@ namespace cl::jit
         switch(cls)
         {
             case RegisterClass::GPR:
-                return AllocationType::GPR64;
+                return AllocationType::GPR64Raw;
             case RegisterClass::SIMD:
                 return AllocationType::SIMD64;
             case RegisterClass::Count:
@@ -36,9 +36,9 @@ namespace cl::jit
     {
         switch(type)
         {
-            case AllocationType::GPR32:
-            case AllocationType::GPR64:
-            case AllocationType::TaggedGPR64:
+            case AllocationType::GPR32Raw:
+            case AllocationType::GPR64Raw:
+            case AllocationType::GPR64Tagged:
                 return RegisterClass::GPR;
             case AllocationType::SIMD64:
             case AllocationType::SIMD128:
@@ -51,10 +51,10 @@ namespace cl::jit
     {
         switch(type)
         {
-            case AllocationType::GPR32:
+            case AllocationType::GPR32Raw:
                 return 4;
-            case AllocationType::GPR64:
-            case AllocationType::TaggedGPR64:
+            case AllocationType::GPR64Raw:
+            case AllocationType::GPR64Tagged:
             case AllocationType::SIMD64:
                 return 8;
             case AllocationType::SIMD128:

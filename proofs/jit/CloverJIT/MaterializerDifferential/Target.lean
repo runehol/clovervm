@@ -29,9 +29,9 @@ abbrev target : Target where
   stackStorage := fun {ty} s => .stack s.byteOffset ty.width
 
 def typeLetter : AllocationType → String
-  | .gpr32 => "w"
-  | .gpr64 => "x"
-  | .taggedGpr64 => "t"
+  | .gpr32Raw => "w"
+  | .gpr64Raw => "x"
+  | .gpr64Tagged => "t"
   | .simd64 => "d"
   | .simd128 => "q"
 

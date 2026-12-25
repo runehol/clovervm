@@ -46,7 +46,7 @@ private def checkFrequencies (p : Problem) : IO Unit := do
     | throw (IO.userError "missing packed parameter")
   let priority := (Slice.whole b).priority p.weight b.occurrences none
   unless priority == ⟨0, 1024 * 20 / 7⟩ do throw (IO.userError "incorrect eviction priority")
-  unless p.weight (ty := .gpr64) [] [⟨2, 4⟩] == 0 do throw (IO.userError "nonzero bridge weight")
+  unless p.weight (ty := .gpr64Raw) [] [⟨2, 4⟩] == 0 do throw (IO.userError "nonzero bridge weight")
   reject runs "[]" "position zero"
   reject runs "[[2, 10]]" "position zero"
   reject runs "[[0, 1], [5, 10]]" "Early"
@@ -92,7 +92,7 @@ private def checkReusedInputs : IO Unit := do
     "duplicate same_as_input destination" (input.replace use (use ++ ", " ++ use.replace "13, 0" "13, 1"))
   -- The same live range can supply a reused operand at another instruction.
   let laterUse := (use.replace "13, 0" "14, 0").replace "8" "10"
-  let laterResult := r#"{"type": "gpr64", "occurrences": [
+  let laterResult := r#"{"type": "gpr64_raw", "occurrences": [
     {"position": 11, "kind": "def", "anchor": ["result", 14],
      "requirement": "any_register", "benefits_from_register": true}]},"#
   let repeated := (input.replace use (use ++ ", " ++ laterUse)).replace
@@ -117,16 +117,16 @@ def main : IO Unit := do
   let clash ← parse (input.replace r#""position": 3"# r#""position": 1"# |>.replace
     r#""any_register""# r#""xstack0""#)
   if clash.feasible then throw (IO.userError "overlapping fixed definitions accepted")
-  for (name, letter) in [("tagged_gpr64", "t"), ("simd64", "d"),
-      ("gpr32", "w"), ("simd128", "q")] do
-    let text := ((input.replace "gpr64" name).replace "xstack0" (letter ++ "stack0")).replace
+  for (name, letter) in [("gpr64_tagged", "t"), ("simd64", "d"),
+      ("gpr32_raw", "w"), ("simd128", "q")] do
+    let text := ((input.replace "gpr64_raw" name).replace "xstack0" (letter ++ "stack0")).replace
       "x0" (letter ++ "0")
     let size := if letter == "w" then 4 else if letter == "q" then 16 else 8
     let _ ← parse (text.replace r#""size": 8"# (s!"\"size\": {size}"))
-  let extra := r#"{"type": "gpr64", "occurrences": [
+  let extra := r#"{"type": "gpr64_raw", "occurrences": [
     {"position": 12, "kind": "def", "anchor": ["temporary", 14, 0],
      "requirement": "any_register", "benefits_from_register": true}]},
-    {"type": "gpr64", "occurrences": [
+    {"type": "gpr64_raw", "occurrences": [
     {"position": 13, "kind": "def", "anchor": ["clobber", 14, 0],
      "requirement": "x2", "benefits_from_register": false}]},"#
   let _ ← parse (input.replace r#""live_ranges": ["# (r#""live_ranges": ["# ++ extra))

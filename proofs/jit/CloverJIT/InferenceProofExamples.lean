@@ -5,9 +5,9 @@ namespace CloverJIT.InferenceProofExamples
 
 open AArch64 TransferExamples
 
-private def x1 : RegisterAccess target .gpr64 := .program ⟨1⟩
-private def x2 : RegisterAccess target .gpr64 := .program ⟨2⟩
-private def x3 : RegisterAccess target .gpr64 := .program ⟨3⟩
+private def x1 : RegisterAccess target .gpr64Raw := .program ⟨1⟩
+private def x2 : RegisterAccess target .gpr64Raw := .program ⟨2⟩
+private def x3 : RegisterAccess target .gpr64Raw := .program ⟨3⟩
 
 -- Dropping an overwritten move removes the demand on x2.
 private def both := ofCopies scratch [.mov x1 x2, .mov x1 x3]
@@ -26,9 +26,9 @@ example : Refines both lastMove := by
       simp +instances [AllocationType.registerClass, h] <;> rfl
   · refine ⟨_, _, rfl, rfl, ?_⟩
     change Extends (T := target)
-      (fun loc => if loc = .program (.reg .gpr 3) then some .gpr64
-        else if loc = .program (.reg .gpr 2) then some .gpr64 else none)
-      (fun loc => if loc = .program (.reg .gpr 3) then some .gpr64 else none)
+      (fun loc => if loc = .program (.reg .gpr 3) then some .gpr64Raw
+        else if loc = .program (.reg .gpr 2) then some .gpr64Raw else none)
+      (fun loc => if loc = .program (.reg .gpr 3) then some .gpr64Raw else none)
     intro loc ty
     by_cases h : loc = .program (.reg .gpr 3) <;> simp [h]
 
@@ -41,7 +41,7 @@ example : ¬ Refines lastMove both := by
   exact Bool.false_ne_true bad
 
 -- A load into scratch leaves all program origins unchanged.
-private def extraLoad := ofCopies scratch [.loadStack (ty := .gpr64) .saved ⟨80⟩]
+private def extraLoad := ofCopies scratch [.loadStack (ty := .gpr64Raw) .saved ⟨80⟩]
 
 example : effect extraLoad = effect [] := by
   funext dst
@@ -59,7 +59,7 @@ example : ¬ Refines [] extraLoad := by
 private def save := ofCopies scratch [.mov .saved x3]
 
 example : Refines lastMove (lastMove ++ save) := by
-  refine ⟨?_, ⟨fun _ => some AllocationType.gpr64, ?_⟩, ?_⟩
+  refine ⟨?_, ⟨fun _ => some AllocationType.gpr64Raw, ?_⟩, ?_⟩
   · funext dst
     have untouched : origin save (.program dst) = .program dst := by
       simp [origin, save, ofCopies, ofCopy, lookup, RegisterAccess.storage]
@@ -75,7 +75,7 @@ example : Refines lastMove (lastMove ++ save) := by
 -- Identity effects can still require and mention their inputs.
 private def selfCopy := ofCopies scratch [.mov x1 x1]
 private def swap : ParallelTransfer target :=
-  ⟨[⟨.gpr64, .reg ⟨1⟩, .reg ⟨2⟩⟩, ⟨.gpr64, .reg ⟨2⟩, .reg ⟨1⟩⟩], by decide⟩
+  ⟨[⟨.gpr64Raw, .reg ⟨1⟩, .reg ⟨2⟩⟩, ⟨.gpr64Raw, .reg ⟨2⟩, .reg ⟨1⟩⟩], by decide⟩
 
 example : Mentions selfCopy (.reg .gpr 1) := by
   apply (mentions_iff_origin_typed (t := selfCopy) rfl _).mpr

@@ -72,7 +72,7 @@ example : WellFormed machine fixedPair := by decide
 
 -- The same register class does not suffice for different allocation widths.
 private def widths : LiveRangeScan target :=
-  ⟨[range [param], ⟨.gpr32, [⟨9, .defn, lastDef.anchor, .anyRegister, true⟩]⟩], []⟩
+  ⟨[range [param], ⟨.gpr32Raw, [⟨9, .defn, lastDef.anchor, .anyRegister, true⟩]⟩], []⟩
 example : WellFormed machine widths := by decide
 #guard packedAnchors widths [outer] == packedAnchors widths []
 #guard packedAnchors gap [⟨.result ⟨99⟩, param.anchor⟩] == packedAnchors gap []
@@ -83,7 +83,7 @@ example : WellFormed machine widths := by decide
 -- Only the difference in taggedness prevents this merge and edge binding.
 private def mixedTags : LiveRangeScan target :=
   ⟨[range [param, argument 0],
-    ⟨.taggedGpr64, [⟨9, .defn, lastDef.anchor, .anyLocation, false⟩]⟩], []⟩
+    ⟨.gpr64Tagged, [⟨9, .defn, lastDef.anchor, .anyLocation, false⟩]⟩], []⟩
 example : WellFormed machine mixedTags := by decide
 #guard packedAnchors mixedTags [outer] == packedAnchors mixedTags []
 example : ¬ WellFormed machine { mixedTags with

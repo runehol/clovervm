@@ -23,7 +23,7 @@ def unique_object(pairs):
     return result
 
 
-TYPES = {"gpr32": ("w", 4), "gpr64": ("x", 8), "tagged_gpr64": ("t", 8),
+TYPES = {"gpr32_raw": ("w", 4), "gpr64_raw": ("x", 8), "gpr64_tagged": ("t", 8),
          "simd64": ("d", 8), "simd128": ("q", 16)}
 SLICE_FIELDS = {"begin", "end", "incoming", "outgoing", "coverage", "requirement",
                 "first_incompatible", "splittable", "rank", "weight", "location"}

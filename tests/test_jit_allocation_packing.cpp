@@ -31,14 +31,14 @@ namespace cl::jit::allocation
         constexpr InstructionId a(10), b(11), c(12), d(13);
         // Scan order differs from physical order. A and B deliberately overlap.
         const LiveRangeScan scan{
-            {{GPR64,
+            {{GPR64Raw,
               {{3, Def, Anchor::result(a), AnyLocation{}, false},
                {8, Use, Anchor::operand(c, 0), AnyRegister{}, true},
                {8, Use, Anchor::operand(c, 1), AnyRegister{}, true}}},
-             {TaggedGPR64,
+             {GPR64Tagged,
               {{0, Def, Anchor::result(b), AnyRegister{}, true},
                {9, Use, Anchor::operand(c, 2), AnyRegister{}, true}}},
-             {GPR64, {{9, Def, Anchor::result(c), AnyRegister{}, true}}},
+             {GPR64Raw, {{9, Def, Anchor::result(c), AnyRegister{}, true}}},
              {SIMD64,
               {{12, Def, Anchor::temporary(d, 0), AnyRegister{}, false}}}},
             {{{LiveRangeId(0), 1}, {LiveRangeId(2), 0}}}};
@@ -151,7 +151,7 @@ namespace cl::jit::allocation
         LiveRange edge_range(LiveRangeId id, Position start, Position exit)
         {
             return {
-                AllocationType::GPR64,
+                AllocationType::GPR64Raw,
                 {{start, OccurrenceKind::Def,
                   OccurrenceAnchor::result(InstructionId(id.value())),
                   AnyLocation{}, false},
@@ -292,14 +292,14 @@ namespace cl::jit::allocation
         // A and B overlap. Either can join C, but they cannot both join it.
         LiveRangeScan scan{{edge_range(a, 1, 4),
                             edge_range(b, 3, 4),
-                            {AllocationType::GPR64,
+                            {AllocationType::GPR64Raw,
                              {{7, OccurrenceKind::Def,
                                OccurrenceAnchor::result(InstructionId(2)),
                                AnyLocation{}, false},
                               {8, OccurrenceKind::Use,
                                OccurrenceAnchor::operand(InstructionId(3), 0),
                                AnyRegister{}, true}}},
-                            {AllocationType::GPR64,
+                            {AllocationType::GPR64Raw,
                              {{9, OccurrenceKind::Def,
                                OccurrenceAnchor::result(InstructionId(3)),
                                AnyRegister{}, true}}}},
@@ -340,14 +340,14 @@ namespace cl::jit::allocation
             using Anchor = OccurrenceAnchor;
             // B absorbs A, leaving slot zero empty. C stays independent.
             const LiveRangeScan scan{
-                {{TaggedGPR64,
+                {{GPR64Tagged,
                   {{5, Def, Anchor::result(InstructionId(0)), AnyLocation{},
                     false},
                    {6, Use, Anchor::operand(InstructionId(3), 1), AnyRegister{},
                     true},
                    {6, Use, Anchor::operand(InstructionId(3), 0), AnyRegister{},
                     true}}},
-                 {TaggedGPR64,
+                 {GPR64Tagged,
                   {{1, Def, Anchor::result(InstructionId(1)), AnyLocation{},
                     false},
                    {2, Use, Anchor::edge_argument(BlockEdgeId(1), 0),
@@ -355,7 +355,7 @@ namespace cl::jit::allocation
                  {SIMD64,
                   {{3, Def, Anchor::result(InstructionId(2)), AnyRegister{},
                     true}}},
-                 {TaggedGPR64,
+                 {GPR64Tagged,
                   {{7, Def, Anchor::result(InstructionId(3)), AnyRegister{},
                     true}}}},
                 {edge(b, a), {{a, 1}, {d, 0}}}};
@@ -364,7 +364,7 @@ namespace cl::jit::allocation
 
         ASSERT_EQ(2u, packed.bundles.size());
         const Bundle &first = packed.bundle(BundleId(0));
-        EXPECT_EQ(AllocationType::TaggedGPR64, first.type);
+        EXPECT_EQ(AllocationType::GPR64Tagged, first.type);
         EXPECT_EQ(AllocationType::SIMD64, packed.bundle(BundleId(1)).type);
         EXPECT_EQ((std::vector<Interval>{{3, 4}}),
                   packed.bundle(BundleId(1)).coverage);

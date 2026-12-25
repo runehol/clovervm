@@ -41,11 +41,11 @@ namespace cl::jit::allocation
 
     TEST(JitAllocationProblem, SharedSuccessorAndRepeatedValue)
     {
-        LiveRangeScan scan{{{GPR64,
+        LiveRangeScan scan{{{GPR64Raw,
                              {def(a, 1), argument(left, 0), argument(left, 1),
                               argument(right, 0)}},
-                            {GPR64, {def(b, 9)}},
-                            {GPR64, {def(c, 9)}}},
+                            {GPR64Raw, {def(b, 9)}},
+                            {GPR64Raw, {def(c, 9)}}},
                            {{{first, 1}, {second, 0}},
                             {{first, 2}, {third, 0}},
                             {{first, 3}, {second, 0}}}};
@@ -74,11 +74,11 @@ namespace cl::jit::allocation
     TEST(JitAllocationProblem, ReusedOperandMustMatchResult)
     {
         LiveRangeScan scan{
-            {{TaggedGPR64,
+            {{GPR64Tagged,
               {def(a, 1),
                {4, Use, Anchor::operand(b, 0), AnyRegister{}, true},
                {4, Use, Anchor::operand(b, 1), AnyRegister{}, true}}},
-             {TaggedGPR64, {def(b, 5, AnyRegister{})}}},
+             {GPR64Tagged, {def(b, 5, AnyRegister{})}}},
             {{{first, 2}, {second, 0}}}};
         EXPECT_TRUE(well_formed(target, scan));
         EXPECT_TRUE(feasible(target, scan));
@@ -89,9 +89,9 @@ namespace cl::jit::allocation
         scan.connections.push_back({{first, 1}, {second, 0}});
         EXPECT_FALSE(well_formed(target, scan));
         scan.connections.pop_back();
-        scan.live_ranges[1].type = GPR64;
+        scan.live_ranges[1].type = GPR64Raw;
         EXPECT_FALSE(well_formed(target, scan));
-        scan.live_ranges[1].type = TaggedGPR64;
+        scan.live_ranges[1].type = GPR64Tagged;
         scan.live_ranges[1].occurrences[0].position = 7;
         EXPECT_FALSE(well_formed(target, scan));
     }
@@ -99,11 +99,11 @@ namespace cl::jit::allocation
     TEST(JitAllocationProblem, IntermediateUseAndEndpointBounds)
     {
         LiveRangeScan scan{
-            {{GPR64,
+            {{GPR64Raw,
               {def(a, 1),
                {4, Use, Anchor::operand(b, 0), AnyRegister{}, true},
                {6, Use, Anchor::operand(c, 0), AnyRegister{}, true}}},
-             {GPR64, {def(b, 5)}}},
+             {GPR64Raw, {def(b, 5)}}},
             {{{first, 1}, {second, 0}}}};
         ASSERT_TRUE(well_formed(target, scan));
         Connection &connection = scan.connections.front();
@@ -135,31 +135,34 @@ namespace cl::jit::allocation
         const Occurrence use{4, Use, Anchor::operand(b, 0), AnyRegister{},
                              true};
         EXPECT_TRUE(well_formed(target, {}));
-        EXPECT_FALSE(well_formed(target, {{{GPR64, {}}}, {}}));
-        EXPECT_FALSE(well_formed(target, {{{GPR64, {use}}}, {}}));
-        EXPECT_FALSE(well_formed(target, {{{GPR64, {def(a, 4), use}}}, {}}));
+        EXPECT_FALSE(well_formed(target, {{{GPR64Raw, {}}}, {}}));
+        EXPECT_FALSE(well_formed(target, {{{GPR64Raw, {use}}}, {}}));
+        EXPECT_FALSE(well_formed(target, {{{GPR64Raw, {def(a, 4), use}}}, {}}));
         EXPECT_FALSE(well_formed(
-            target, {{{GPR64, {def(a, 1), argument(left, 0), use}}}, {}}));
+            target, {{{GPR64Raw, {def(a, 1), argument(left, 0), use}}}, {}}));
+        EXPECT_FALSE(well_formed(target, {{{GPR64Raw, {def(a, 1), use}},
+                                           {GPR64Raw, {def(c, 1), use}}},
+                                          {}}));
         EXPECT_FALSE(well_formed(
             target,
-            {{{GPR64, {def(a, 1), use}}, {GPR64, {def(c, 1), use}}}, {}}));
-        EXPECT_FALSE(well_formed(
-            target,
-            {{{GPR64, {def(a, std::numeric_limits<Position>::max())}}}, {}}));
+            {{{GPR64Raw, {def(a, std::numeric_limits<Position>::max())}}},
+             {}}));
         EXPECT_FALSE(
-            well_formed(target, {{{GPR64, {def(a, 1, reg(16))}}}, {}}));
+            well_formed(target, {{{GPR64Raw, {def(a, 1, reg(16))}}}, {}}));
         EXPECT_FALSE(
             well_formed(target, {{{SIMD64, {def(a, 1, reg(0))}}}, {}}));
-        EXPECT_TRUE(well_formed(target, {{{GPR64, {def(a, 1, reg(8))}}}, {}}));
+        EXPECT_TRUE(
+            well_formed(target, {{{GPR64Raw, {def(a, 1, reg(8))}}}, {}}));
     }
 
     TEST(JitAllocationProblem, FullDemandNeedsOneRegisterAcrossBothPhases)
     {
         LiveRangeScan scan{
-            {{TaggedGPR64,
+            {{GPR64Tagged,
               {def(a, 1), {4, Use, Anchor::operand(b, 0), reg(0), true}}},
-             {GPR64, {{4, Def, Anchor::temporary(b, 0), AnyRegister{}, false}}},
-             {GPR64, {{5, Def, Anchor::clobber(b, 0), reg(1), false}}}},
+             {GPR64Raw,
+              {{4, Def, Anchor::temporary(b, 0), AnyRegister{}, false}}},
+             {GPR64Raw, {{5, Def, Anchor::clobber(b, 0), reg(1), false}}}},
             {}};
         ASSERT_TRUE(well_formed(target, scan));
         EXPECT_FALSE(feasible(target, scan));
@@ -178,13 +181,13 @@ namespace cl::jit::allocation
 
     TEST(JitAllocationProblem, CountEachDemandOnceInItsClass)
     {
-        LiveRangeScan scan{{{GPR64, {def(a, 3, AnyRegister{})}},
-                            {TaggedGPR64, {def(b, 3, AnyRegister{})}},
+        LiveRangeScan scan{{{GPR64Raw, {def(a, 3, AnyRegister{})}},
+                            {GPR64Tagged, {def(b, 3, AnyRegister{})}},
                             {SIMD64, {def(c, 3, AnyRegister{})}}},
                            {}};
         ASSERT_TRUE(well_formed(target, scan));
         EXPECT_TRUE(feasible(target, scan));
-        scan.live_ranges[2].type = GPR64;
+        scan.live_ranges[2].type = GPR64Raw;
         EXPECT_FALSE(feasible(target, scan));
         scan.live_ranges[2].occurrences[0].requirement = AnyLocation{};
         EXPECT_TRUE(feasible(target, scan));
@@ -195,9 +198,9 @@ namespace cl::jit::allocation
 
     TEST(JitAllocationProblem, StackExtentsAndTimingAreSeparateChecks)
     {
-        LiveRangeScan scan{
-            {{GPR64, {def(a, 1, cell(-8))}}, {SIMD64, {def(b, 3, cell(-4))}}},
-            {}};
+        LiveRangeScan scan{{{GPR64Raw, {def(a, 1, cell(-8))}},
+                            {SIMD64, {def(b, 3, cell(-4))}}},
+                           {}};
         EXPECT_FALSE(well_formed(target, scan));
         auto &second = scan.live_ranges[1].occurrences[0];
         second.requirement = cell(0);

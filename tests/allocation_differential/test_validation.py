@@ -53,7 +53,7 @@ class ValidationTests(unittest.TestCase):
                     edges[0], edges[2]):
             with self.subTest(connection=bad):
                 self.assertEqual(compare.compare(dict(problem, connections=edges + [bad])), "rejected")
-        problem["live_ranges"][0]["type"] = "tagged_gpr64"
+        problem["live_ranges"][0]["type"] = "gpr64_tagged"
         problem["live_ranges"][0]["occurrences"][0]["requirement"] = "tstack0"
         self.assertEqual(compare.compare(problem), "rejected")
 

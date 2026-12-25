@@ -24,14 +24,14 @@ namespace cl::jit::allocation
         LiveRange definition(uint32_t id, Position p)
         {
             return {
-                GPR64,
+                GPR64Raw,
                 {{p, Def, A::result(InstructionId(id)), AnyLocation{}, false}}};
         }
 
         LiveRange through(uint32_t id, LocationRequirement first,
                           LocationRequirement last)
         {
-            return {GPR64,
+            return {GPR64Raw,
                     {{1, Def, A::result(InstructionId(id)), first, false},
                      {8, Use, A::operand(InstructionId(id + 100), 0), last,
                       false}}};
@@ -202,13 +202,13 @@ namespace cl::jit::allocation
         EXPECT_FALSE(search.find_free_placement(test::target, problem, state,
                                                 SliceId(3), frequencies, 0));
         EXPECT_TRUE(search.conflicts.empty());
-        EXPECT_EQ(1u, state.spill_region.count(GPR64));
+        EXPECT_EQ(1u, state.spill_region.count(GPR64Raw));
         ASSERT_TRUE(try_place(test::target, problem, state, BundleId(4), 0,
                               differential::SpillRequest{8, 1}));
         const auto free = search.find_free_placement(
             test::target, problem, state, SliceId(3), frequencies, 0);
         ASSERT_TRUE(free);
-        EXPECT_EQ(state.spill_region.slot(GPR64, 1), free->location);
+        EXPECT_EQ(state.spill_region.slot(GPR64Raw, 1), free->location);
         EXPECT_TRUE(search.conflicts.empty());
     }
 
@@ -265,8 +265,8 @@ namespace cl::jit::allocation
         const auto free = search.find_free_spill(problem, state, id);
         ASSERT_TRUE(free);
         search.conflicts.clear();
-        EXPECT_EQ(2u, state.spill_region.count(GPR64));
-        EXPECT_EQ(state.spill_region.slot(GPR64, 1), free->location);
+        EXPECT_EQ(2u, state.spill_region.count(GPR64Raw));
+        EXPECT_EQ(state.spill_region.slot(GPR64Raw, 1), free->location);
         EXPECT_EQ(1u, free->insertion_index);
         place(state, problem, id, *free);
         EXPECT_EQ(free->location, state.slice_assignment(id));
@@ -294,7 +294,7 @@ namespace cl::jit::allocation
             ASSERT_EQ(Fallback::Spill, fallback(state.slice(id)));
             EXPECT_FALSE(search.find_free_spill(problem, state, id));
             EXPECT_EQ(boundary, state.spill_region.boundary());
-            EXPECT_EQ(0u, state.spill_region.count(GPR64));
+            EXPECT_EQ(0u, state.spill_region.count(GPR64Raw));
         }
     }
 }  // namespace cl::jit::allocation

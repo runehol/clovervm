@@ -79,9 +79,9 @@ private def decodeConfig (j : Json) : Decode Config := do
 
 private def decodeType (j : Json) : Decode AllocationType := do
   match ← j.getStr? with
-  | "gpr32" => return .gpr32
-  | "gpr64" => return .gpr64
-  | "tagged_gpr64" => return .taggedGpr64
+  | "gpr32_raw" => return .gpr32Raw
+  | "gpr64_raw" => return .gpr64Raw
+  | "gpr64_tagged" => return .gpr64Tagged
   | "simd64" => return .simd64
   | "simd128" => return .simd128
   | name => throw s!"unknown allocation type '{name}'"

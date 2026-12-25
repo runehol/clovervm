@@ -44,7 +44,7 @@ namespace cl::jit::allocation
             const SpillRegion spills(0);
             ProbeOrder probes;
             probes.build(registers, occupancy, preferences, counter,
-                         AllocationGroup::Normal, AllocationType::GPR64,
+                         AllocationGroup::Normal, AllocationType::GPR64Raw,
                          spills);
             order.clear();
             while(const auto location = probes.next(spills))
@@ -146,12 +146,12 @@ namespace cl::jit::allocation
         for(PhysicalRegister reg: {x(1), x(2), x(3)})
             occupy(occupancy, reg);
         SpillRegion spills(0);
-        const auto first = spills.allocate(GPR64).value();
-        const auto narrow = spills.allocate(GPR32).value();
+        const auto first = spills.allocate(GPR64Raw).value();
+        const auto narrow = spills.allocate(GPR32Raw).value();
         const auto second = spills.allocate(SIMD64).value();
-        const auto third = spills.allocate(TaggedGPR64).value();
-        const auto fourth = spills.allocate(GPR64).value();
-        const auto fifth = spills.allocate(GPR64).value();
+        const auto third = spills.allocate(GPR64Tagged).value();
+        const auto fourth = spills.allocate(GPR64Raw).value();
+        const auto fifth = spills.allocate(GPR64Raw).value();
         const auto fixed =
             PhysicalLocation::stack({StackLocationKind::IncomingParameter, 16});
         const PlacementPreferences preferences{
@@ -163,7 +163,7 @@ namespace cl::jit::allocation
         const int32_t boundary = spills.boundary();
         ProbeOrder order;
         order.build(regs, occupancy, preferences, 1, AllocationGroup::Deferred,
-                    GPR64, spills);
+                    GPR64Raw, spills);
         // Positive ties prefer registers in rotated order, then slot ID.
         // Ordinary registers precede first-fit slots, then unused x19.
         for(PhysicalLocation expected:
@@ -177,14 +177,14 @@ namespace cl::jit::allocation
         EXPECT_EQ(boundary, spills.boundary());
 
         auto scratch_preferences = preferences;
-        SpillProbeOrder slots(scratch_preferences, GPR64, spills);
+        SpillProbeOrder slots(scratch_preferences, GPR64Raw, spills);
         for(PhysicalLocation expected: {second, first, fourth, third, fifth})
             EXPECT_EQ(expected, slots.next());
         EXPECT_FALSE(slots.next());
         EXPECT_FALSE(slots.next());
 
         order.build(regs, occupancy, preferences, 1, AllocationGroup::Normal,
-                    GPR64, spills);
+                    GPR64Raw, spills);
         for(PhysicalRegister reg: {x(1), x(2), x(3), x(0), x(19)})
             EXPECT_EQ(PhysicalLocation::reg(reg), order.next(spills));
         EXPECT_FALSE(order.next(spills));
@@ -196,18 +196,20 @@ namespace cl::jit::allocation
         const auto regs = pool(std::array{x(19)}, std::array{x(19)});
         SpillRegion spills(0);
         ProbeOrder order;
-        order.build(regs, {}, {}, 0, AllocationGroup::Deferred, GPR64, spills);
+        order.build(regs, {}, {}, 0, AllocationGroup::Deferred, GPR64Raw,
+                    spills);
         EXPECT_EQ(PhysicalLocation::reg(x(19)), order.next(spills));
         EXPECT_FALSE(order.next(spills));
         EXPECT_EQ(0, spills.boundary());
 
-        const auto slot = spills.allocate(GPR64).value();
-        order.build(regs, {}, {}, 0, AllocationGroup::Deferred, GPR64, spills);
+        const auto slot = spills.allocate(GPR64Raw).value();
+        order.build(regs, {}, {}, 0, AllocationGroup::Deferred, GPR64Raw,
+                    spills);
         EXPECT_EQ(slot, order.next(spills));
-        order.build(pool({}), {}, {}, 0, AllocationGroup::Deferred, GPR64,
+        order.build(pool({}), {}, {}, 0, AllocationGroup::Deferred, GPR64Raw,
                     spills);
         EXPECT_EQ(slot, order.next(spills));
         EXPECT_FALSE(order.next(spills));
-        EXPECT_EQ(1u, spills.count(GPR64));
+        EXPECT_EQ(1u, spills.count(GPR64Raw));
     }
 }  // namespace cl::jit::allocation

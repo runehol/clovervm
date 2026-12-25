@@ -60,45 +60,45 @@ theorem scratch_safe : ScratchSafe interferes scratch where
   savedCompatible := fun _ _ _ _ h => h
   temporaryCompatible := fun _ _ _ _ h => h
 
-private def x1 : ProgramLocation target .gpr64 := .reg ⟨1⟩
-private def w1 : ProgramLocation target .gpr32 := .reg ⟨1⟩
+private def x1 : ProgramLocation target .gpr64Raw := .reg ⟨1⟩
+private def w1 : ProgramLocation target .gpr32Raw := .reg ⟨1⟩
 private def d1 : ProgramLocation target .simd64 := .reg ⟨1⟩
 private def q1 : ProgramLocation target .simd128 := .reg ⟨1⟩
 
 example : x1.storage = w1.storage := rfl
 example : d1.storage = q1.storage := rfl
 example : x1.storage ≠ d1.storage := by decide
-example : (RegisterAccess.program (T := target) (ty := .gpr64) ⟨1⟩).storage scratch =
+example : (RegisterAccess.program (T := target) (ty := .gpr64Raw) ⟨1⟩).storage scratch =
     AnyStorage.program (T := target) x1.storage := rfl
 
 private def slot (ty : AllocationType) (offset : Int) : ProgramLocation target ty :=
   .stack ⟨offset⟩
 
-example : (slot .gpr64 0).storage = (slot .simd64 0).storage := rfl
+example : (slot .gpr64Raw 0).storage = (slot .simd64 0).storage := rfl
 
 private def pairCompatible (a b : target.ProgramStorage) : Prop :=
   CompatibleStorage (T := target) interferes (fun p => p = a ∨ p = b)
 
-example : ¬ pairCompatible (slot .gpr32 0).storage (slot .gpr64 0).storage := by
+example : ¬ pairCompatible (slot .gpr32Raw 0).storage (slot .gpr64Raw 0).storage := by
   intro h
   have same := h _ _ (.inl rfl) (.inr rfl) (by simp [slot, ProgramLocation.storage,
     target, interferes, AllocationType.width])
-  exact (by decide : AnyStorage.program (T := target) (slot .gpr32 0).storage ≠
-    AnyStorage.program (T := target) (slot .gpr64 0).storage) same
+  exact (by decide : AnyStorage.program (T := target) (slot .gpr32Raw 0).storage ≠
+    AnyStorage.program (T := target) (slot .gpr64Raw 0).storage) same
 
-example : pairCompatible (slot .gpr64 0).storage (slot .simd64 8).storage := by
+example : pairCompatible (slot .gpr64Raw 0).storage (slot .simd64 8).storage := by
   rintro a b (rfl | rfl) (rfl | rfl) <;>
     simp [slot, ProgramLocation.storage, target, interferes, AllocationType.width]
 
-example : (RegisterAccess.saved (T := target) (ty := .gpr32)).storage scratch =
-    (RegisterAccess.saved (T := target) (ty := .gpr64)).storage scratch := rfl
+example : (RegisterAccess.saved (T := target) (ty := .gpr32Raw)).storage scratch =
+    (RegisterAccess.saved (T := target) (ty := .gpr64Raw)).storage scratch := rfl
 
 private def badScratch : Scratch target :=
-  { scratch with temporary := fun t => if t = .gpr32 then (.gpr, 16) else scratch.temporary t }
+  { scratch with temporary := fun t => if t = .gpr32Raw then (.gpr, 16) else scratch.temporary t }
 
 example : ¬ ScratchSafe interferes badScratch := by
   intro h
-  exact h.savedTemporary .gpr64 .gpr32 rfl
+  exact h.savedTemporary .gpr64Raw .gpr32Raw rfl
 
 -- Different constructors alone do not rule out a bad physical binding.
 private def aliasesProgram : Scratch target :=
@@ -106,15 +106,15 @@ private def aliasesProgram : Scratch target :=
 
 example : ¬ ScratchSafe interferes aliasesProgram := by
   intro h
-  exact h.savedProgram .gpr64 (.reg .gpr 1) rfl
+  exact h.savedProgram .gpr64Raw (.reg .gpr 1) rfl
 
 -- Read the old SIMD value while replacing it with a GPR value.
 private def replaceSlot : ParallelTransfer target :=
-  ⟨[⟨.simd64, d1, slot .simd64 0⟩, ⟨.gpr64, slot .gpr64 0, x1⟩], by decide⟩
+  ⟨[⟨.simd64, d1, slot .simd64 0⟩, ⟨.gpr64Raw, slot .gpr64Raw 0, x1⟩], by decide⟩
 
 -- The next phase can write the slot again, including as part of fan-out.
 private def fanOut : ParallelTransfer target :=
-  ⟨[⟨.gpr64, x1, x1⟩, ⟨.gpr64, .reg ⟨2⟩, x1⟩, ⟨.gpr64, slot .gpr64 0, x1⟩], by decide⟩
+  ⟨[⟨.gpr64Raw, x1, x1⟩, ⟨.gpr64Raw, .reg ⟨2⟩, x1⟩, ⟨.gpr64Raw, slot .gpr64Raw 0, x1⟩], by decide⟩
 
 example : Sequence target := [replaceSlot, fanOut]
 
@@ -129,7 +129,7 @@ example : ¬ ∃ p : ParallelTransfer target,
   rejectAliases _ _ rfl
 
 example : ¬ ∃ p : ParallelTransfer target,
-    p.assignments = [⟨.gpr64, slot .gpr64 0, x1⟩, ⟨.simd64, slot .simd64 0, d1⟩] :=
+    p.assignments = [⟨.gpr64Raw, slot .gpr64Raw 0, x1⟩, ⟨.simd64, slot .simd64 0, d1⟩] :=
   rejectAliases _ _ rfl
 
 example (a : Transfer target) : ¬ ∃ p : ParallelTransfer target, p.assignments = [a, a] :=
@@ -137,57 +137,57 @@ example (a : Transfer target) : ¬ ∃ p : ParallelTransfer target, p.assignment
 
 -- A stack swap keeps the SIMD save live across the GPR stack copy.
 example : ParallelTransfer target :=
-  ⟨[⟨.gpr64, slot .gpr64 0, slot .gpr64 8⟩,
+  ⟨[⟨.gpr64Raw, slot .gpr64Raw 0, slot .gpr64Raw 8⟩,
     ⟨.simd64, slot .simd64 8, slot .simd64 0⟩], by decide⟩
 
 example : Copies target :=
   [.loadStack (ty := .simd64) .saved ⟨0⟩,
-   .loadStack (ty := .gpr64) .temporary ⟨8⟩,
-   .storeStack (ty := .gpr64) ⟨0⟩ .temporary,
+   .loadStack (ty := .gpr64Raw) .temporary ⟨8⟩,
+   .storeStack (ty := .gpr64Raw) ⟨0⟩ .temporary,
    .storeStack (ty := .simd64) ⟨8⟩ .saved]
 
-private def xReg : RegisterAccess target .gpr64 := .program ⟨1⟩
-private def wReg : RegisterAccess target .gpr32 := .program ⟨1⟩
+private def xReg : RegisterAccess target .gpr64Raw := .program ⟨1⟩
+private def wReg : RegisterAccess target .gpr32Raw := .program ⟨1⟩
 private def dReg : RegisterAccess target .simd64 := .program ⟨1⟩
-private def stack : StackRef .gpr64 := ⟨0⟩
+private def stack : StackRef .gpr64Raw := ⟨0⟩
 
 example : InsertedCopy target := .mov .saved wReg
 
-private def saved : RegisterAccess target .gpr64 := .saved
+private def saved : RegisterAccess target .gpr64Raw := .saved
 
 /--
 error: Application type mismatch: The argument
   w1
 has type
-  ProgramLocation target AllocationType.gpr32
+  ProgramLocation target AllocationType.gpr32Raw
 but is expected to have type
-  ProgramLocation target AllocationType.gpr64
+  ProgramLocation target AllocationType.gpr64Raw
 in the application
-  { ty := AllocationType.gpr64, dst := x1, src := w1 }
+  { ty := AllocationType.gpr64Raw, dst := x1, src := w1 }
 -/
 #guard_msgs in
-example : Transfer target := ⟨.gpr64, x1, w1⟩
+example : Transfer target := ⟨.gpr64Raw, x1, w1⟩
 
 /--
 error: Application type mismatch: The argument
   saved
 has type
-  RegisterAccess target AllocationType.gpr64
+  RegisterAccess target AllocationType.gpr64Raw
 but is expected to have type
-  target.ProgramRegisterAccess AllocationType.gpr64
+  target.ProgramRegisterAccess AllocationType.gpr64Raw
 in the application
   ProgramLocation.reg saved
 -/
 #guard_msgs in
-example : Transfer target := ⟨.gpr64, x1, .reg saved⟩
+example : Transfer target := ⟨.gpr64Raw, x1, .reg saved⟩
 
 /--
 error: Application type mismatch: The argument
   wReg
 has type
-  RegisterAccess target AllocationType.gpr32
+  RegisterAccess target AllocationType.gpr32Raw
 but is expected to have type
-  RegisterAccess target AllocationType.gpr64
+  RegisterAccess target AllocationType.gpr64Raw
 in the application
   InsertedCopy.mov xReg wReg
 -/
@@ -200,7 +200,7 @@ error: Application type mismatch: The argument
 has type
   RegisterAccess target AllocationType.simd64
 but is expected to have type
-  RegisterAccess target AllocationType.gpr64
+  RegisterAccess target AllocationType.gpr64Raw
 in the application
   InsertedCopy.mov xReg dReg
 -/
@@ -211,9 +211,9 @@ example : InsertedCopy target := .mov xReg dReg
 error: Application type mismatch: The argument
   stack
 has type
-  StackRef AllocationType.gpr64
+  StackRef AllocationType.gpr64Raw
 but is expected to have type
-  target.StackAccess AllocationType.gpr32
+  target.StackAccess AllocationType.gpr32Raw
 in the application
   InsertedCopy.loadStack wReg stack
 -/
@@ -224,13 +224,13 @@ example : InsertedCopy target := .loadStack wReg stack
 error: Application type mismatch: The last
   stack
 argument has type
-  StackRef AllocationType.gpr64
+  StackRef AllocationType.gpr64Raw
 but is expected to have type
-  RegisterAccess target AllocationType.gpr64
+  RegisterAccess target AllocationType.gpr64Raw
 in the application
   InsertedCopy.storeStack stack stack
 -/
 #guard_msgs in
-example : InsertedCopy target := .storeStack (ty := .gpr64) stack stack
+example : InsertedCopy target := .storeStack (ty := .gpr64Raw) stack stack
 
 end CloverJIT.TransferExamples

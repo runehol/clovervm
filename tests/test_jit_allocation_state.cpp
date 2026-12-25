@@ -26,14 +26,14 @@ namespace cl::jit::allocation
             const FixedLocation x1{PhysicalLocation::reg(test::gprs[1])};
             // The edge joins disjoint ranges with incompatible fixed locations.
             const LiveRangeScan scan{
-                {{AllocationType::GPR64,
+                {{AllocationType::GPR64Raw,
                   {{1, Def, A::result(InstructionId(0)), AnyLocation{}, false},
                    {4, Use, A::edge_argument(BlockEdgeId(0), 0), x0, true}}},
-                 {AllocationType::GPR64,
+                 {AllocationType::GPR64Raw,
                   {{9, Def, A::result(InstructionId(1)), x1, true}}},
-                 {AllocationType::GPR64,
+                 {AllocationType::GPR64Raw,
                   {{11, Def, A::result(InstructionId(2)), x0, true}}},
-                 {AllocationType::TaggedGPR64,
+                 {AllocationType::GPR64Tagged,
                   {{13, Def, A::result(InstructionId(3)), AnyLocation{},
                     true}}}},
                 {{{LiveRangeId(0), 1}, {LiveRangeId(1), 0}}}};
@@ -99,15 +99,15 @@ namespace cl::jit::allocation
         using enum AllocationGroup;
         constexpr Frequency frequencies[] = {{0, 1}};
         const LiveRangeScan scan{
-            {{AllocationType::GPR64,
+            {{AllocationType::GPR64Raw,
               {{1, Def, A::result(InstructionId(0)), AnyLocation{}, false}}},
-             {AllocationType::GPR64,
+             {AllocationType::GPR64Raw,
               {{3, Def, A::result(InstructionId(1)), AnyRegister{}, false}}},
-             {AllocationType::GPR64,
+             {AllocationType::GPR64Raw,
               {{5, Def, A::result(InstructionId(2)), AnyLocation{}, true},
                {2052, Use, A::operand(InstructionId(3), 0), AnyLocation{},
                 false}}},
-             {AllocationType::GPR64,
+             {AllocationType::GPR64Raw,
               {{7, Def, A::clobber(InstructionId(4), 0),
                 FixedLocation{PhysicalLocation::reg(test::gprs[0])}, false}}}},
             {}};
@@ -161,8 +161,8 @@ namespace cl::jit::allocation
         EXPECT_EQ(Occupancy{entry}, table.lookup(x0));
         EXPECT_EQ(SliceId(8), table.lookup(high).at(0).owner);
         // Width is absent from the register key, just as in the materializer.
-        EXPECT_EQ(storage(AllocationType::GPR32, x0),
-                  storage(AllocationType::GPR64, x0));
+        EXPECT_EQ(storage(AllocationType::GPR32Raw, x0),
+                  storage(AllocationType::GPR64Raw, x0));
     }
 
     TEST(JitAllocationState, OccupancyUsesStackOffset)
@@ -217,37 +217,37 @@ namespace cl::jit::allocation
             EXPECT_EQ(expected, location->stack().byte_offset());
             EXPECT_EQ(expected, region.boundary());
         };
-        check(GPR64, -56);
+        check(GPR64Raw, -56);
         check(SIMD128, -80);
-        check(TaggedGPR64, -88);
+        check(GPR64Tagged, -88);
         EXPECT_EQ(40, int64_t(initial) - region.boundary());
         check(SIMD64, -96);
-        check(GPR32, -104);
-        check(GPR32, -112);
+        check(GPR32Raw, -104);
+        check(GPR32Raw, -112);
     }
 
     TEST(JitAllocationState, SpillSlotsAreIndexedByAccessWidth)
     {
         using enum AllocationType;
         SpillRegion region(0);
-        const auto first = region.allocate(GPR64);
-        const auto narrow = region.allocate(GPR32);
+        const auto first = region.allocate(GPR64Raw);
+        const auto narrow = region.allocate(GPR32Raw);
         const auto second = region.allocate(SIMD64);
         const auto wide = region.allocate(SIMD128);
-        const auto third = region.allocate(TaggedGPR64);
+        const auto third = region.allocate(GPR64Tagged);
         ASSERT_TRUE(first && narrow && second && wide && third);
         const int32_t boundary = region.boundary();
 
-        for(AllocationType type: {GPR64, TaggedGPR64, SIMD64})
+        for(AllocationType type: {GPR64Raw, GPR64Tagged, SIMD64})
         {
             ASSERT_EQ(3u, region.count(type));
             EXPECT_TRUE(first->exactly_matches(region.slot(type, 0)));
             EXPECT_TRUE(second->exactly_matches(region.slot(type, 1)));
             EXPECT_TRUE(third->exactly_matches(region.slot(type, 2)));
         }
-        // GPR32 reserves eight bytes but cannot reuse an eight-byte slot.
-        ASSERT_EQ(1u, region.count(GPR32));
-        EXPECT_TRUE(narrow->exactly_matches(region.slot(GPR32, 0)));
+        // GPR32Raw reserves eight bytes but cannot reuse an eight-byte slot.
+        ASSERT_EQ(1u, region.count(GPR32Raw));
+        EXPECT_TRUE(narrow->exactly_matches(region.slot(GPR32Raw, 0)));
         ASSERT_EQ(1u, region.count(SIMD128));
         EXPECT_TRUE(wide->exactly_matches(region.slot(SIMD128, 0)));
         EXPECT_EQ(boundary, region.boundary());
@@ -256,8 +256,8 @@ namespace cl::jit::allocation
     TEST(JitAllocationState, SpillLayoutPreservesLogicalSlotInterference)
     {
         using enum AllocationType;
-        constexpr AllocationType types[] = {GPR32, GPR64, TaggedGPR64, SIMD64,
-                                            SIMD128};
+        constexpr AllocationType types[] = {GPR32Raw, GPR64Raw, GPR64Tagged,
+                                            SIMD64, SIMD128};
         struct Slot
         {
             uint8_t width;
@@ -327,14 +327,14 @@ namespace cl::jit::allocation
         EXPECT_FALSE(region.allocate(AllocationType::SIMD128));
         EXPECT_EQ(0u, region.count(AllocationType::SIMD128));
         EXPECT_EQ(lowest + 15, region.boundary());
-        const auto last = region.allocate(AllocationType::GPR64);
+        const auto last = region.allocate(AllocationType::GPR64Raw);
         ASSERT_TRUE(last);
         EXPECT_EQ(lowest, last->stack().byte_offset());
-        EXPECT_FALSE(region.allocate(AllocationType::GPR64));
+        EXPECT_FALSE(region.allocate(AllocationType::GPR64Raw));
         EXPECT_EQ(lowest, region.boundary());
-        ASSERT_EQ(1u, region.count(AllocationType::GPR64));
+        ASSERT_EQ(1u, region.count(AllocationType::GPR64Raw));
         EXPECT_TRUE(
-            last->exactly_matches(region.slot(AllocationType::GPR64, 0)));
+            last->exactly_matches(region.slot(AllocationType::GPR64Raw, 0)));
     }
 
     TEST(JitAllocationState, OneUnassignedWholeSlicePerBundle)

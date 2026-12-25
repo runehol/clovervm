@@ -28,7 +28,7 @@ namespace cl::jit::allocation
         LiveRange definition(uint32_t id, Position position,
                              LocationRequirement requirement)
         {
-            return {GPR64,
+            return {GPR64Raw,
                     {{position, Def, A::result(InstructionId(id)), requirement,
                       false}}};
         }
@@ -62,7 +62,7 @@ namespace cl::jit::allocation
     TEST(JitAssignment, RepeatedConstraintSplits)
     {
         const LiveRangeScan scan{
-            {{GPR64,
+            {{GPR64Raw,
               {{1, Def, A::result(InstructionId(0)), FixedLocation{x0}, true},
                {4, Use, A::operand(InstructionId(1), 0), FixedLocation{x1},
                 true},
@@ -121,12 +121,12 @@ namespace cl::jit::allocation
             // The longer range takes the cell before the shorter range
             // splits and exposes its mandatory use at position 6.
             const LiveRangeScan scan{
-                {{GPR64,
+                {{GPR64Raw,
                   {{1, Def, A::result(InstructionId(1)), FixedLocation{cell},
                     false},
                    {12, Use, A::operand(InstructionId(6), 0), AnyLocation{},
                     false}}},
-                 {GPR64,
+                 {GPR64Raw,
                   {{3, Def, A::result(InstructionId(2)), FixedLocation{x0},
                     true},
                    {6, Use, A::operand(InstructionId(3), 0),
@@ -170,7 +170,7 @@ namespace cl::jit::allocation
         ASSERT_EQ(1u, state.pending.size());
         EXPECT_EQ(SliceId(2), state.pending.top());
         EXPECT_EQ(INT32_MIN, state.spill_region.boundary());
-        EXPECT_EQ(0u, state.spill_region.count(GPR64));
+        EXPECT_EQ(0u, state.spill_region.count(GPR64Raw));
         test::check_assignment(test::target, problem, state);
     }
     namespace
@@ -215,8 +215,9 @@ namespace cl::jit::allocation
             {
                 const LiveRangeId id(
                     static_cast<uint32_t>(scan.live_ranges.size()));
-                const auto type =
-                    reg.register_class() == RegisterClass::GPR ? GPR64 : SIMD64;
+                const auto type = reg.register_class() == RegisterClass::GPR
+                                      ? GPR64Raw
+                                      : SIMD64;
                 scan.live_ranges.push_back(
                     {type, {{p, Def, anchor, req, rng() % 2 != 0}}});
                 if(anchor.kind() == A::Kind::Result)

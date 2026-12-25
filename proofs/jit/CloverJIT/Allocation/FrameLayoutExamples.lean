@@ -12,8 +12,8 @@ open TransferExamples
 private def simd : Occurrence target .simd64 :=
   ⟨2, .defn, .result ⟨1⟩, .anyLocation, false⟩
 
-private def pair (x : Location target .gpr64) (y : Location target .simd64) :
-    Assignment (T := target) #[⟨.gpr64, [param]⟩, ⟨.simd64, [simd]⟩] where
+private def pair (x : Location target .gpr64Raw) (y : Location target .simd64) :
+    Assignment (T := target) #[⟨.gpr64Raw, [param]⟩, ⟨.simd64, [simd]⟩] where
   slices i := by
     match i with
     | ⟨0, _⟩ => exact [⟨0, 1, none, some x⟩]
@@ -27,8 +27,8 @@ private def layout := atOffset 0
 
 example : reuse.Valid machine := by decide
 
-private theorem pair_occupants (x : Location target .gpr64) (y : Location target .simd64) :
-    (pair x y).occupants = [⟨.gpr64, x, [⟨1, 2⟩]⟩, ⟨.simd64, y, [⟨2, 4⟩]⟩] := by
+private theorem pair_occupants (x : Location target .gpr64Raw) (y : Location target .simd64) :
+    (pair x y).occupants = [⟨.gpr64Raw, x, [⟨1, 2⟩]⟩, ⟨.simd64, y, [⟨2, 4⟩]⟩] := by
   rfl
 
 private theorem usedSpill {t : target.AllocationType} {id : SpillSlotId}
@@ -84,7 +84,7 @@ example (loc : AnyStorage target) : typeBefore 0 loc = none := rfl
 example :
     let cell := AnyStorage.program (T := target) (.stack 0 8)
     typeBefore 1 cell = none ∧
-    typeBefore 2 cell = some .gpr64 ∧
+    typeBefore 2 cell = some .gpr64Raw ∧
     typeBefore 3 cell = some .simd64 ∧
     typeBefore 4 cell = some .simd64 ∧
     typeBefore 5 cell = some .simd64 := by decide
@@ -119,11 +119,11 @@ example (σ : Typing target) :
   exact ⟨_, defs, defs.writes (i := ⟨1, by decide⟩)
     (r := ⟨.definition simd.anchor 2, 4⟩) (k := simd.anchor) (by decide) rfl⟩
 
-private theorem left (x : Location target .gpr64) (y : Location target .simd64) :
+private theorem left (x : Location target .gpr64Raw) (y : Location target .simd64) :
     (pair x y).UsesLocation x :=
   ⟨[⟨1, 2⟩], by rw [pair_occupants]; exact List.mem_cons_self⟩
 
-private theorem right (x : Location target .gpr64) (y : Location target .simd64) :
+private theorem right (x : Location target .gpr64Raw) (y : Location target .simd64) :
     (pair x y).UsesLocation y :=
   ⟨[⟨2, 4⟩], by rw [pair_occupants]; exact .tail _ List.mem_cons_self⟩
 
@@ -131,7 +131,7 @@ private theorem right (x : Location target .gpr64) (y : Location target .simd64)
 -- Padding the four-byte access to the next eight-byte frame boundary
 -- leaves both its logical slot size and its physical access width intact.
 private def narrowScan : LiveRangeScan target :=
-  ⟨[range [param], ⟨.gpr32, [⟨2, .defn, .result ⟨1⟩, .anyLocation, false⟩]⟩], []⟩
+  ⟨[range [param], ⟨.gpr32Raw, [⟨2, .defn, .result ⟨1⟩, .anyLocation, false⟩]⟩], []⟩
 
 private def narrowPair (id : SpillSlotId) : Assignment (pack narrowScan []) where
   slices i := [{ Slice.whole (pack narrowScan [])[i] with
@@ -140,10 +140,10 @@ private def narrowPair (id : SpillSlotId) : Assignment (pack narrowScan []) wher
 example : WellFormed machine narrowScan ∧ Feasible machine narrowScan := by decide
 example : (narrowPair slot).ConflictFree machine ∧ ¬ (narrowPair slot).LocationsLegal machine :=
   by decide
-example : (narrowPair (freshSlot target .gpr32 [])).Valid machine := by decide
-example : target.stackStorage (atOffset 8 .gpr32 (freshSlot target .gpr32 [])) = .stack 8 4 := rfl
+example : (narrowPair (freshSlot target .gpr32Raw [])).Valid machine := by decide
+example : target.stackStorage (atOffset 8 .gpr32Raw (freshSlot target .gpr32Raw [])) = .stack 8 4 := rfl
 
-example : target.stackStorage (layout .gpr64 slot) = target.stackStorage (layout .simd64 slot) :=
+example : target.stackStorage (layout .gpr64Raw slot) = target.stackStorage (layout .simd64 slot) :=
   reuseLaws.sameSlot machineLaws (by decide) slot (left _ _) (right _ _)
 
 -- Even a single spill slot must be aligned when nothing else can alias it.

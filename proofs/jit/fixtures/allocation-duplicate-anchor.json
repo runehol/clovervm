@@ -8,7 +8,7 @@
   "frequencies": [[0, 1]],
   "live_ranges": [
     {
-      "type": "gpr64",
+      "type": "gpr64_raw",
       "occurrences": [
         {
           "position": 1,
@@ -27,7 +27,7 @@
       ]
     },
     {
-      "type": "gpr64",
+      "type": "gpr64_raw",
       "occurrences": [{
         "position": 3,
         "kind": "def",

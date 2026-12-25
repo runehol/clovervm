@@ -11,7 +11,7 @@ private def benefit : Weight target := fun xs _ =>
   (xs.filter (·.benefitsFromRegister)).length
 
 private def priority (xs : List Occ) (p q : Option Position := none) :=
-  let x : Slice target .gpr64 := ⟨0, xs.length, p, none⟩
+  let x : Slice target .gpr64Raw := ⟨0, xs.length, p, none⟩
   x.priority benefit xs q
 
 #guard priority [clobber] == ⟨3, 0⟩
@@ -35,7 +35,7 @@ private def assignedBits {bs : Array (Bundle target)} (s : Assignment bs) :=
 -- The input and result share x0. Their neighbouring parameter is already
 -- assigned there too, ending exactly at the temporary's start.
 private abbrev halves : Array (Bundle target) :=
-  #[⟨.gpr64, [param, input, result]⟩, ⟨.gpr64, [temp]⟩, ⟨.gpr64, [clobber]⟩]
+  #[⟨.gpr64Raw, [param, input, result]⟩, ⟨.gpr64Raw, [temp]⟩, ⟨.gpr64Raw, [clobber]⟩]
 
 private def occupied := do
   let s ← (Assignment.initial halves).split 0 0 ⟨1, some 2⟩
@@ -72,7 +72,7 @@ private def blocked := occupied.bind fun s =>
 
 -- A rank-zero slice can displace a colder sibling, but never an equal.
 private abbrev siblings : Array (Bundle target) :=
-  #[⟨.gpr64, [param, { input with requirement := .anyLocation }, recovery]⟩]
+  #[⟨.gpr64Raw, [param, { input with requirement := .anyLocation }, recovery]⟩]
 private def siblingsState := (Assignment.initial siblings).split 0 0 ⟨2, some 2⟩
 private def cold (w : Weight target) := siblingsState.bind fun s =>
   s.place machine w 0 1 (.physical (.reg ⟨0⟩))
@@ -88,15 +88,15 @@ private def spilled := siblingsState.bind fun s => s.place machine benefit 0 1 (
 #guard spilled.any fun s =>
   (s.place machine benefit 0 0 (.spill ⟨8, 0⟩)).any fun t =>
     decide (t.Valid machine) && assignedBits t == [[true, false]] &&
-      freshSlot target .gpr64 t.usedSlots == ⟨8, 1⟩
+      freshSlot target .gpr64Raw t.usedSlots == ⟨8, 1⟩
 #guard spilled.any fun s => (s.place machine benefit 0 0 (.spill ⟨4, 1⟩)).isNone
 #guard spilled.any fun s =>
-  (s.place machine benefit 0 0 (.spill (freshSlot target .gpr64 [⟨8, 0⟩]))).any fun t =>
+  (s.place machine benefit 0 0 (.spill (freshSlot target .gpr64Raw [⟨8, 0⟩]))).any fun t =>
     decide (t.Valid machine) && assignedBits t == [[true, true]]
 
 -- A touching interval may reuse an existing slot across register classes.
 private abbrev reuse : Array (Bundle target) :=
-  #[⟨.gpr64, [param]⟩, ⟨.simd64, [{ other with position := 2 }]⟩]
+  #[⟨.gpr64Raw, [param]⟩, ⟨.simd64, [{ other with position := 2 }]⟩]
 private def reused := do
   let s ← (Assignment.initial reuse).place machine benefit 0 0 (.spill ⟨8, 0⟩)
   s.place machine benefit 1 0 (.spill ⟨8, 0⟩)
@@ -106,7 +106,7 @@ private def reused := do
 -- splittable occupant even when that occupant also has a fixed definition.
 private def cell : Occ := { param with requirement := .fixedLocation (.stack ⟨0⟩) }
 private abbrev fixedCell : Array (Bundle target) :=
-  #[⟨.gpr64, [cell, recovery]⟩, ⟨.gpr64, [{ cell with position := 3, anchor := .result ⟨3⟩ }]⟩]
+  #[⟨.gpr64Raw, [cell, recovery]⟩, ⟨.gpr64Raw, [{ cell with position := 3, anchor := .result ⟨3⟩ }]⟩]
 private def stackEviction := do
   let s ← (Assignment.initial fixedCell).place machine benefit 0 0 (.physical (.stack ⟨0⟩))
   s.place machine benefit 1 0 (.physical (.stack ⟨0⟩))
@@ -123,15 +123,15 @@ private def stackEviction := do
 -- Neither half blocks the full temporary. Placement evicts both halves
 -- in the displaced example above. The fixed clobber is still pending.
 #guard occupied.any fun s =>
-  (s.blockers machine .gpr64 temp.minimumCoverage).isEmpty &&
-  s.blockers machine .gpr64 input.minimumCoverage == [(.reg .gpr 0, input.anchor)] &&
-  s.blockers machine .gpr64 result.minimumCoverage == [(.reg .gpr 0, result.anchor)]
+  (s.blockers machine .gpr64Raw temp.minimumCoverage).isEmpty &&
+  s.blockers machine .gpr64Raw input.minimumCoverage == [(.reg .gpr 0, input.anchor)] &&
+  s.blockers machine .gpr64Raw result.minimumCoverage == [(.reg .gpr 0, result.anchor)]
 
 -- An evictable prefix contributes two distinct demands for x0. The last
 -- operand can still evict it. Tagged GPRs share the register class.
 private def third : Occ := { input with anchor := .operand ⟨1⟩ 2 }
 private abbrev triple : Array (Bundle target) :=
-  #[⟨.gpr64, [param, input, repeated, third]⟩]
+  #[⟨.gpr64Raw, [param, input, repeated, third]⟩]
 private def repeatedUses := do
   let s ← (Assignment.initial triple).split 0 0 ⟨3, some 2⟩
   s.place machine zero 0 0 (.physical (.reg ⟨0⟩))
@@ -139,8 +139,8 @@ private def repeatedUses := do
 #guard repeatedUses.any fun s =>
   let expected := [(Storage.reg .gpr 0, input.anchor), (.reg .gpr 0, repeated.anchor)]
   decide (s.Valid machine) &&
-  s.blockers machine .gpr64 third.minimumCoverage == expected &&
-  s.blockers machine .taggedGpr64 third.minimumCoverage == expected &&
+  s.blockers machine .gpr64Raw third.minimumCoverage == expected &&
+  s.blockers machine .gpr64Tagged third.minimumCoverage == expected &&
   (s.blockers machine .simd64 third.minimumCoverage).isEmpty &&
   (s.place machine zero 0 1 (.physical (.reg ⟨0⟩))).any fun t =>
     decide (t.Valid machine) && assignedBits t == [[false, true]]

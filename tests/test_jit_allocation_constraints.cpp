@@ -339,9 +339,9 @@ namespace cl::jit
     TEST(JitAllocationConstraints, MapsValueRepresentationsToAllocationTypes)
     {
         using enum ValueRepresentation;
-        EXPECT_EQ(AllocationType::TaggedGPR64,
+        EXPECT_EQ(AllocationType::GPR64Tagged,
                   allocation_type_for_representation(TaggedValue));
-        EXPECT_EQ(AllocationType::GPR64,
+        EXPECT_EQ(AllocationType::GPR64Raw,
                   allocation_type_for_representation(Pointer));
         EXPECT_EQ(AllocationType::SIMD64,
                   allocation_type_for_representation(F64));

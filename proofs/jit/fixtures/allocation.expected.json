@@ -1,11 +1,11 @@
 {
   "feasible": true,
   "bundles": [
-    {"type": "gpr64", "anchors": [
+    {"type": "gpr64_raw", "anchors": [
       ["result", 10], ["edge_argument", 7, 0], ["result", 12],
       ["operand", 13, 0], ["result", 13]
     ]},
-    {"type": "gpr64", "anchors": [["result", 11], ["edge_argument", 8, 0]]}
+    {"type": "gpr64_raw", "anchors": [["result", 11], ["edge_argument", 8, 0]]}
   ],
   "assignment": [
     [{

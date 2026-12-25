@@ -20,7 +20,7 @@ namespace cl::jit::allocation
 
         LiveRange make_range(OccurrenceIndex count)
         {
-            LiveRange range{AllocationType::GPR64, {}};
+            LiveRange range{AllocationType::GPR64Raw, {}};
             range.occurrences.push_back(
                 {1, OccurrenceKind::Def,
                  OccurrenceAnchor::result(InstructionId(0)), AnyLocation{},
@@ -182,8 +182,8 @@ namespace cl::jit::allocation
         {
             const RequirementSummary summary = req;
             for(AllocationType type:
-                {AllocationType::GPR32, AllocationType::GPR64,
-                 AllocationType::TaggedGPR64, AllocationType::SIMD64,
+                {AllocationType::GPR32Raw, AllocationType::GPR64Raw,
+                 AllocationType::GPR64Tagged, AllocationType::SIMD64,
                  AllocationType::SIMD128})
             {
                 const RegisterClass cls = register_class(type);

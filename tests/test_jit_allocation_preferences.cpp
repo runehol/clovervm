@@ -35,7 +35,7 @@ namespace cl::jit::allocation
         PackedProblem repeated_uses()
         {
             const LiveRangeScan scan{
-                {{GPR64,
+                {{GPR64Raw,
                   {{1, Def, A::result(InstructionId(0)), AnyLocation{}, false},
                    {6, Use, A::operand(InstructionId(1), 0), AnyLocation{},
                     false},
@@ -95,17 +95,17 @@ namespace cl::jit::allocation
         collect_preferences(problem, state, second.left, frequencies,
                             preferences);
         ASSERT_EQ(1u, preferences.size());
-        expect_benefit(preferences, state.spill_region.slot(GPR64, 0), 110);
+        expect_benefit(preferences, state.spill_region.slot(GPR64Raw, 0), 110);
     }
 
     TEST(JitAllocationPreferences, ReusedInputOnlyCountsAfterSeparation)
     {
         const InstructionId reuse(1);
         const LiveRangeScan scan{
-            {{GPR64,
+            {{GPR64Raw,
               {{1, Def, A::result(InstructionId(0)), AnyLocation{}, false},
                {6, Use, A::operand(reuse, 0), AnyRegister{}, true}}},
-             {GPR64, {{7, Def, A::result(reuse), AnyRegister{}, true}}}},
+             {GPR64Raw, {{7, Def, A::result(reuse), AnyRegister{}, true}}}},
             {{{LiveRangeId(0), 1}, {LiveRangeId(1), 0}, 100}}};
         const auto problem =
             finalize(test::target, scan, pack(scan), frequencies);
@@ -133,7 +133,7 @@ namespace cl::jit::allocation
         for(uint32_t i = 0; i < 6; ++i)
         {
             scan.live_ranges.push_back(
-                {GPR64,
+                {GPR64Raw,
                  {{1, Def, A::result(InstructionId(i)), AnyLocation{}, false},
                   {4, Use, A::edge_argument(BlockEdgeId(i), 0), AnyLocation{},
                    false}}});
@@ -141,9 +141,9 @@ namespace cl::jit::allocation
                 {{LiveRangeId(i), 1}, {LiveRangeId(6), 0}, i + 1});
         }
         scan.live_ranges.push_back(
-            {GPR64,
+            {GPR64Raw,
              {{7, Def, A::result(InstructionId(6)), AnyLocation{}, false}}});
-        scan.live_ranges.push_back({GPR64,
+        scan.live_ranges.push_back({GPR64Raw,
                                     {{3, Def, A::result(InstructionId(7)),
                                       FixedLocation{x0}, false}}});
         ASSERT_TRUE(well_formed(test::target, scan));
@@ -168,7 +168,7 @@ namespace cl::jit::allocation
                             preferences);
         ASSERT_EQ(5u, preferences.size());
         for(uint32_t i = 0; i < 5; ++i)
-            expect_benefit(preferences, state.spill_region.slot(GPR64, i),
+            expect_benefit(preferences, state.spill_region.slot(GPR64Raw, i),
                            i + 2);
         ASSERT_TRUE(
             try_place(test::target, problem, state, BundleId(0), 0, x1));

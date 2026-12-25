@@ -17,7 +17,7 @@ def occurrence(position, kind, anchor, requirement="any_location"):
 def problem(ranges, edges):
     data = json.loads((compare.FIXTURES / "allocation.json").read_text())
     data["live_ranges"] = [
-        {"type": "gpr64", "occurrences": [
+        {"type": "gpr64_raw", "occurrences": [
             occurrence(start, "def", ["result", i]),
             occurrence(exit_position, "use", ["edge_argument", i, 0])]}
         for i, (start, exit_position) in enumerate(ranges)
@@ -35,9 +35,9 @@ class PackingTests(unittest.TestCase):
         # Lean preserves index 1. C++ finds the first matching extent at 0.
         data["target"]["fixed_cells"] = [{"size": 8, "byte_offset": -8}] * 2
         for i, (ty, pos, req) in enumerate([
-                ("gpr64", 1, "any_location"), ("gpr64", 3, "any_register"),
-                ("simd64", 4, "any_register"), ("gpr64", 7, "x3"),
-                ("tagged_gpr64", 9, "tstack1"), ("gpr32", 11, "w0"),
+                ("gpr64_raw", 1, "any_location"), ("gpr64_raw", 3, "any_register"),
+                ("simd64", 4, "any_register"), ("gpr64_raw", 7, "x3"),
+                ("gpr64_tagged", 9, "tstack1"), ("gpr32_raw", 11, "w0"),
                 ("simd128", 13, "q0"), ("simd64", 15, "d0")]):
             definition = occurrence(pos, "def", ["result", i], req)
             definition["benefits_from_register"] = True
@@ -56,11 +56,11 @@ class PackingTests(unittest.TestCase):
     def test_empty_and_singletons(self):
         data = problem([], [])
         self.assertEqual(compare.compare(data), "feasible")
-        for i, ty in enumerate(("simd128", "gpr32", "tagged_gpr64", "simd64", "gpr64")):
+        for i, ty in enumerate(("simd128", "gpr32_raw", "gpr64_tagged", "simd64", "gpr64_raw")):
             data["live_ranges"].append({
                 "type": ty, "occurrences": [occurrence(1, "def", ["result", 10 - i])]})
         data["live_ranges"].append({
-            "type": "gpr64", "occurrences": [occurrence(3, "def", ["clobber", 0, 0], "x0")]})
+            "type": "gpr64_raw", "occurrences": [occurrence(3, "def", ["clobber", 0, 0], "x0")]})
         self.assertEqual(compare.compare(data), "feasible")
 
     def test_merge_through_retired_slots_and_backedge(self):
@@ -82,7 +82,7 @@ class PackingTests(unittest.TestCase):
         uses = data["live_ranges"][0]["occurrences"]
         uses[1:] = [occurrence(4, "use", ["operand", 1, i]) for i in (1, 0)]
         data["live_ranges"].append({
-            "type": "gpr64", "occurrences": [occurrence(5, "def", ["result", 1])]})
+            "type": "gpr64_raw", "occurrences": [occurrence(5, "def", ["result", 1])]})
         data["connections"] = [["same_as_input", ["operand", 1, 1], ["result", 1]]]
         self.assertEqual(compare.compare(data), "feasible")
         # A later use prevents coalescing. Keep the operand order unchanged.
@@ -169,7 +169,7 @@ class ComparisonTests(unittest.TestCase):
                 bundles = modified["bundles"]
                 first, second = bundles
                 if change == "type":
-                    first["type"] = "tagged_gpr64"
+                    first["type"] = "gpr64_tagged"
                 elif change == "order":
                     first["anchors"][1:3] = first["anchors"][1:3][::-1]
                 elif change == "missing":
@@ -183,8 +183,8 @@ class ComparisonTests(unittest.TestCase):
                     self.compare_report(modified)
 
     def test_malformed_bundle_output(self):
-        for bundles in (None, [{}], [{"type": "gpr64", "anchors": []}],
+        for bundles in (None, [{}], [{"type": "gpr64_raw", "anchors": []}],
                         self.report["bundles"] * 2,
-                        [{"type": "gpr64", "anchors": [["result", True]]}]):
+                        [{"type": "gpr64_raw", "anchors": [["result", True]]}]):
             with self.subTest(bundles=bundles), self.assertRaises(ValueError):
                 self.compare_report(dict(self.report, bundles=bundles))

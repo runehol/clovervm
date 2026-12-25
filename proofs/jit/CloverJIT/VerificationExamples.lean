@@ -5,12 +5,12 @@ namespace CloverJIT.VerificationExamples
 
 open TransferExamples
 
-private def x1 : RegisterAccess target .gpr64 := .program ⟨1⟩
-private def x2 : RegisterAccess target .gpr64 := .program ⟨2⟩
-private def x3 : RegisterAccess target .gpr64 := .program ⟨3⟩
+private def x1 : RegisterAccess target .gpr64Raw := .program ⟨1⟩
+private def x2 : RegisterAccess target .gpr64Raw := .program ⟨2⟩
+private def x3 : RegisterAccess target .gpr64Raw := .program ⟨3⟩
 
 private def swap : ParallelTransfer target :=
-  ⟨[⟨.gpr64, .reg ⟨1⟩, .reg ⟨2⟩⟩, ⟨.gpr64, .reg ⟨2⟩, .reg ⟨1⟩⟩], by decide⟩
+  ⟨[⟨.gpr64Raw, .reg ⟨1⟩, .reg ⟨2⟩⟩, ⟨.gpr64Raw, .reg ⟨2⟩, .reg ⟨1⟩⟩], by decide⟩
 
 private def sequential := ofCopies scratch [.mov .saved x1, .mov x1 x2, .mov x2 .saved]
 
@@ -38,7 +38,7 @@ example : verifyRefinement single uninitialized = false := rfl
 example : verifyRefinement single (ofCopies scratch [.mov .saved x2, .mov x1 .saved]) = true := rfl
 
 -- Equal storage effects do not authorize a change of width.
-private def narrow := ofCopies scratch [.mov (ty := .gpr32) (.program ⟨1⟩) (.program ⟨2⟩)]
+private def narrow := ofCopies scratch [.mov (ty := .gpr32Raw) (.program ⟨1⟩) (.program ⟨2⟩)]
 
 example : verifyRefinement single narrow = false := rfl
 example : verifyRefinement narrow single = false := rfl
@@ -51,7 +51,7 @@ example : verifyRefinement invalid invalid = false := rfl
 -- The first assignment changes the slot's type. A parallel load still reads
 -- the incoming SIMD value, whereas a load after the store would read a GPR.
 private def replaceSlot : ParallelTransfer target :=
-  ⟨[⟨.gpr64, .stack ⟨0⟩, .reg ⟨2⟩⟩, ⟨.simd64, .reg ⟨1⟩, .stack ⟨0⟩⟩], by decide⟩
+  ⟨[⟨.gpr64Raw, .stack ⟨0⟩, .reg ⟨2⟩⟩, ⟨.simd64, .reg ⟨1⟩, .stack ⟨0⟩⟩], by decide⟩
 
 private def loadFirst := ofCopies scratch
   [.loadStack (ty := .simd64) (.program ⟨1⟩) ⟨0⟩, .storeStack ⟨0⟩ x2]

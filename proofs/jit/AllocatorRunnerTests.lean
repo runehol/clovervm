@@ -8,9 +8,9 @@ private def actionInput := include_str "fixtures/allocation-actions.json"
 private def reference := include_str "fixtures/allocation.reference.expected.json"
 private def expected := include_str "fixtures/allocation.expected.json"
 
-private abbrev Req := LocationRequirement target .gpr64
+private abbrev Req := LocationRequirement target .gpr64Raw
 
-private def occ (r : Req) : Occurrence target .gpr64 :=
+private def occ (r : Req) : Occurrence target .gpr64Raw :=
   ⟨4, .use, .operand ⟨1⟩ 0, r, true⟩
 
 private def checkSummary (p : Problem) : IO Unit := do
@@ -214,7 +214,7 @@ private def checkSpillPublication (result : Json) : IO Unit := do
   let pub ← IO.ofExcept (result.getObjVal? "publication")
   expectField pub "occurrences" (← IO.ofExcept (Lean.Json.parse
     r#"[[["result",1],"xstack1"],[["result",2],"dstack1"],[["result",4],"tstack1"]]"#))
-  let single ← withRanges (.arr #[rangeAt "gpr64" 1])
+  let single ← withRanges (.arr #[rangeAt "gpr64_raw" 1])
   let action := fun (index : Nat) =>
     let place := Json.mkObj [("bundle", Json.arr #[.str "result", toJson 1]),
       ("slice", toJson 0), ("location", Json.mkObj [("spill", toJson index), ("size", toJson 8)])]
@@ -230,7 +230,7 @@ private def checkSpillPublication (result : Json) : IO Unit := do
     let out ← IO.ofExcept (run (problem.setObjVal! "actions" (.arr #[action 0])))
     unless (out.getObjVal? "publication").isOk == fits do throw (IO.userError "spill displacement")
     unless fits do expectField out "publication_error" (.str "frame_offset_overflow")
-  for (ty, size) in [("gpr32", 4), ("simd128", 16)] do
+  for (ty, size) in [("gpr32_raw", 4), ("simd128", 16)] do
     let wide ← withRanges (.arr #[rangeAt ty 1])
     -- A register assignment of the same width still publishes.
     if (run wide (.search 10)).isOk then throw (IO.userError "search accepted unsupported width")

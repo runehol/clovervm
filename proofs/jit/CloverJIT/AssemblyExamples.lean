@@ -6,14 +6,14 @@ namespace CloverJIT.AssemblyExamples
 open TransferExamples
 
 private def swap : Sequence target :=
-  [⟨[⟨.gpr64, .reg ⟨1⟩, .reg ⟨2⟩⟩, ⟨.gpr64, .reg ⟨2⟩, .reg ⟨1⟩⟩], by decide⟩]
+  [⟨[⟨.gpr64Raw, .reg ⟨1⟩, .reg ⟨2⟩⟩, ⟨.gpr64Raw, .reg ⟨2⟩, .reg ⟨1⟩⟩], by decide⟩]
 
 private def simdLoad : Sequence target :=
   [⟨[⟨.simd64, .reg ⟨3⟩, .stack ⟨0⟩⟩], by decide⟩]
 
 -- A single parallel phase reads the incoming SIMD value before the GPR store.
 private def reuse : Sequence target :=
-  [⟨[⟨.gpr64, .stack ⟨0⟩, .reg ⟨1⟩⟩, ⟨.simd64, .reg ⟨0⟩, .stack ⟨0⟩⟩], by decide⟩]
+  [⟨[⟨.gpr64Raw, .stack ⟨0⟩, .reg ⟨1⟩⟩, ⟨.simd64, .reg ⟨0⟩, .stack ⟨0⟩⟩], by decide⟩]
 
 private def block (term : AllocatedTerminator target) : AllocatedBlock target :=
   ⟨[], [], [], term⟩
@@ -32,7 +32,7 @@ private def input : AllocatedCFG target
 private def keys (cs : Copies target) :=
   (ofCopies scratch cs).flatMap fun p => p.assignments.map fun a => (a.ty, a.dst, a.src)
 
-private def x (i : Fin 8) : RegisterAccess target .gpr64 := .program ⟨i⟩
+private def x (i : Fin 8) : RegisterAccess target .gpr64Raw := .program ⟨i⟩
 
 private def out := transformCFG input
 
@@ -69,8 +69,8 @@ private def armSummary (arm : Arm) := do
   let summary ← SparseState.summarize (ofSchedule s)
   return (summary.requirements (.program (.reg .gpr 1)), summary.origins.entries.length)
 
-example : armSummary .trueEdge = some (some .gpr64, 0) := by decide +kernel
-example : armSummary .falseEdge = some (some .gpr64, 2) := by decide +kernel
+example : armSummary .trueEdge = some (some .gpr64Raw, 0) := by decide +kernel
+example : armSummary .falseEdge = some (some .gpr64Raw, 2) := by decide +kernel
 
 -- The common exit swap cancels only on the true arm.
 example : (lookupOriginal out ⟨4⟩).map Block.terminator =

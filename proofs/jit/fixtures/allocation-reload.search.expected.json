@@ -1,7 +1,7 @@
 {
   "feasible": true,
   "bundles": [
-    {"type": "gpr64", "anchors": [["result", 0], ["operand", 1, 0]]}
+    {"type": "gpr64_raw", "anchors": [["result", 0], ["operand", 1, 0]]}
   ],
   "search": {
     "limit": 100, "visited": 25, "completed": 5, "duplicates": 18,

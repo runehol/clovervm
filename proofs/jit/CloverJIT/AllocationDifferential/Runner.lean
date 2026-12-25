@@ -12,9 +12,9 @@ open Lean (Json toJson)
 open AArch64 Allocation MaterializerDifferential
 
 private def typeName : AllocationType → String
-  | .gpr32 => "gpr32"
-  | .gpr64 => "gpr64"
-  | .taggedGpr64 => "tagged_gpr64"
+  | .gpr32Raw => "gpr32_raw"
+  | .gpr64Raw => "gpr64_raw"
+  | .gpr64Tagged => "gpr64_tagged"
   | .simd64 => "simd64"
   | .simd128 => "simd128"
 

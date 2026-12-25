@@ -7,7 +7,7 @@ namespace CloverJIT.Allocation.Examples
 
 open TransferExamples
 
-private abbrev one (os : List Occ) : Array (Bundle target) := #[⟨.gpr64, os⟩]
+private abbrev one (os : List Occ) : Array (Bundle target) := #[⟨.gpr64Raw, os⟩]
 
 private def cuts (os : List Occ) (steps : List (Nat × Cut)) :=
   steps.foldlM (m := Option) (fun s step => s.split ⟨0, by simp [one]⟩ step.1 step.2)

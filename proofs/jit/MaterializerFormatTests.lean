@@ -34,7 +34,7 @@ private def checkAliases (aliases : String) : IO Unit := do
   let [phase] := block.entry | throw (IO.userError "expected one entry phase")
   let [store, load, narrow, wide] := phase.assignments
     | throw (IO.userError "expected four transfers")
-  unless [store.ty, load.ty, narrow.ty, wide.ty] == [.gpr64, .simd64, .gpr32, .simd128] do
+  unless [store.ty, load.ty, narrow.ty, wide.ty] == [.gpr64Raw, .simd64, .gpr32Raw, .simd128] do
     throw (IO.userError "mixed allocation types reordered")
   let .stack dst := store.dst | throw (IO.userError "expected stack destination")
   let .stack src := load.src | throw (IO.userError "expected stack source")

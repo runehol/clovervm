@@ -6,7 +6,7 @@ namespace CloverJIT.Allocation.Examples
 open TransferExamples
 
 private def weight : Weight target := fun _ _ => 0
-private abbrev bundles : Array (Bundle target) := #[⟨.gpr64, [param, input, result]⟩]
+private abbrev bundles : Array (Bundle target) := #[⟨.gpr64Raw, [param, input, result]⟩]
 private def start := Assignment.initial bundles
 private abbrev first : SliceId bundles.size := ⟨0, 0⟩
 private abbrev second : SliceId bundles.size := ⟨0, 1⟩
@@ -19,7 +19,7 @@ example : ¬ start.Unassigned second := by decide
 
 -- A failed probe does not justify blocking the slice.
 example : Nonempty (PermittedStep machine weight start first) := by
-  let action : Action target .gpr64 := .split ⟨2, none⟩
+  let action : Action target .gpr64Raw := .split ⟨2, none⟩
   have ok : (start.tryStep machine weight first action).isSome := by decide +revert
   exact ⟨Option.get _ ok⟩
 

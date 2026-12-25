@@ -133,16 +133,16 @@ without a compilation session or a live control-flow graph. Publication
 uses the original graph to [attach the schedule](#transfer-placement).
 
 The target derives the register class and copy width from
-[`AllocationType`](../src/jit/allocation_type.h). For example, `GPR32` and
-`GPR64` both use the GPR class but copy four and eight bytes respectively.
+[`AllocationType`](../src/jit/allocation_type.h). For example, `GPR32Raw` and
+`GPR64Raw` both use the GPR class but copy four and eight bytes respectively.
 `SIMD64` and `SIMD128` use the SIMD class and copy eight and sixteen bytes.
 Different widths of the same physical register still interfere. A type
 conversion requires an instruction.
 
 The [current publisher](../src/jit/allocation_publication.cpp) derives
-`GPR64` or `SIMD64` from the register class. The replacement scanner derives
+`GPR64Raw` or `SIMD64` from the register class. The replacement scanner derives
 the allocation type from the value representation before packing.
-`TaggedGPR64` and `GPR64` share register eligibility, scratch registers
+`GPR64Tagged` and `GPR64Raw` share register eligibility, scratch registers
 and eight-byte spill storage. They are distinct allocation types, so
 packing cannot merge their ranges and a transfer cannot convert one
 into the other.
@@ -152,7 +152,7 @@ into the other.
 **Every occurrence requiring a register accepts either one fixed register or
 all ABI-allocatable registers in its class, regardless of allocation
 width.** The target supplies one set of distinct physical registers per
-class. For example, `GPR32` and `GPR64` have the same `AnyRegister`
+class. For example, `GPR32Raw` and `GPR64Raw` have the same `AnyRegister`
 candidates. The target may enumerate the set in different orders for
 different widths. The strategy chooses the probe order. The ABI excludes
 reserved registers such as the x86-64 stack pointer from that set.
@@ -1134,8 +1134,8 @@ class unchanged.
 
 | Slot size | Eligible allocation types |
 |---|---|
-| 4 bytes | `GPR32` |
-| 8 bytes | `GPR64`, `TaggedGPR64`, `SIMD64` |
+| 4 bytes | `GPR32Raw` |
+| 8 bytes | `GPR64Raw`, `GPR64Tagged`, `SIMD64` |
 | 16 bytes | `SIMD128` |
 
 Use the same interference and eviction rules as for a register. Check the
@@ -1934,7 +1934,7 @@ before call    { stack[0] ← x2, x1 ← x2 }
 Future stack-map construction belongs to publication. Every slice inherits
 its bundle's allocation type, including an empty slice carrying a value
 between split points. Before discarding the assignment, publication can
-identify live roots at a safepoint by looking for `TaggedGPR64` bundles.
+identify live roots at a safepoint by looking for `GPR64Tagged` bundles.
 The allocator needs no GC-specific logic or separate taggedness metadata.
 
 Every incoming edge establishes the same parameter locations, and
@@ -2062,7 +2062,7 @@ slot without extending its coverage.
 
 Slices with disjoint coverage can reuse a whole slot. For example, at a
 shared boundary a reload can read a `SIMD64` value before a store replaces
-it with a `GPR64` value in the same parallel phase. The
+it with a `GPR64Raw` value in the same parallel phase. The
 [current C++ allocator](../src/jit/register_assigner.cpp) still gives
 touching intervals separate slots.
 
@@ -2096,7 +2096,7 @@ if assigned to memory. Frame layout keeps spills clear of all reserved
 JIT storage, including cells absent from the scan. Interpreter destinations
 belong to the [reconstructed layout](#reusing-the-frame-on-a-side-exit).
 
-For example, GPR64 and SIMD64 accesses can share the cell `[0, 8)` at
+For example, GPR64Raw and SIMD64 accesses can share the cell `[0, 8)` at
 different times. A SIMD128 access to `[0, 16)` would require a different
 cell overlapping the first. The layout excludes this combination even when
 the accesses occur in separate sequences.
@@ -2458,8 +2458,8 @@ parts.
   [frame layout and register identities](#storage-compatibility) establish
   this for all program storage, hence for every sequence.
 
-A phase may reload a SIMD64 value and store a GPR64 value into the same
-eight-byte cell. A subsequent read of that cell must then use GPR64 until
+A phase may reload a SIMD64 value and store a GPR64Raw value into the same
+eight-byte cell. A subsequent read of that cell must then use GPR64Raw until
 another write changes its type. The
 [current verifier](../src/jit/allocation_verifier.cpp) checks reads and
 writes in this order.
@@ -2532,7 +2532,7 @@ never occur in the emitted code.
 
 Suppose a conditional branch passes `(a, b)` to both successors. Before
 the exit transfers, `x0` holds `a` and `x1` holds `b`, both of type
-`GPR64`. The true successor expects this arrangement. The false successor
+`GPR64Raw`. The true successor expects this arrangement. The false successor
 expects `a` in `x1` and `b` in `x0`. The allocator assigns the edge arguments
 on both arms to match the false successor.
 

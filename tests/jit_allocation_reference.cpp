@@ -150,8 +150,9 @@ namespace cl::jit::allocation::test
         for(RegisterClass cls: {RegisterClass::GPR, RegisterClass::SIMD})
             for(uint8_t n = 0; n < PhysicalRegister::MaxRegistersPerClass; ++n)
                 expected.try_emplace(PhysicalLocation::reg({cls, n}));
-        for(AllocationType type: {AllocationType::GPR32, AllocationType::GPR64,
-                                  AllocationType::SIMD128})
+        for(AllocationType type:
+            {AllocationType::GPR32Raw, AllocationType::GPR64Raw,
+             AllocationType::SIMD128})
             for(size_t i = 0; i < state.spill_region.count(type); ++i)
                 expected.try_emplace(state.spill_region.slot(type, i));
 

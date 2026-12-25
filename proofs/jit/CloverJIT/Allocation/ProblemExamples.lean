@@ -36,14 +36,14 @@ def machineWith (regs : List (Fin 8)) : AllocationTarget target where
 
 def machine := machineWith [0, 1, 2, 3]
 
-abbrev Occ := Occurrence target .gpr64
+abbrev Occ := Occurrence target .gpr64Raw
 def param : Occ := ⟨1, .defn, .result ⟨0⟩, .anyLocation, false⟩
 def input : Occ := ⟨2, .use, .operand ⟨1⟩ 0, .anyRegister, true⟩
 def repeated : Occ := { input with anchor := .operand ⟨1⟩ 1 }
 def recovery : Occ := ⟨3, .use, .operand ⟨1⟩ 2, .anyLocation, false⟩
 def clobber : Occ := ⟨3, .defn, .clobber ⟨1⟩ 0, .fixedLocation (.reg ⟨0⟩), false⟩
 def temp : Occ := ⟨2, .defn, .temporary ⟨1⟩ 0, .anyRegister, true⟩
-def range (os : List Occ) : LiveRange target := ⟨.gpr64, os⟩
+def range (os : List Occ) : LiveRange target := ⟨.gpr64Raw, os⟩
 
 example : WellFormedRange machine (range [clobber]) := by decide
 example : (range [clobber]).coverage = some ⟨3, 4⟩ := by decide

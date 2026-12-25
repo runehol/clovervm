@@ -7,10 +7,10 @@ namespace CloverJIT.Allocation.Examples
 
 open TransferExamples
 
-private abbrev Loc := Location target .gpr64
+private abbrev Loc := Location target .gpr64Raw
 private def reg (i : Fin 8) : Loc := .physical (.reg ⟨i⟩)
 private def part (i j : Nat) (p : Option Position) (loc : Option Loc := none) :
-    Slice target .gpr64 := ⟨i, j, p, loc⟩
+    Slice target .gpr64Raw := ⟨i, j, p, loc⟩
 
 -- An outgoing point cannot truncate a retained use. A later definition
 -- starts a new interval and leaves the gap free.
@@ -20,7 +20,7 @@ example : (part 1 1 (some 2)).coverage [param, argument 0] (some 6) = [⟨2, 6�
 example : (part 0 3 none).coverage [param, input, { result with position := 9 }] none =
     [⟨1, 3⟩, ⟨9, 10⟩] := by decide
 
-private def suppliers (os : List Occ) (ss : List (Slice target .gpr64)) :=
+private def suppliers (os : List Occ) (ss : List (Slice target .gpr64Raw)) :=
   (Slice.withOutgoing ss).flatMap fun (s, out) =>
     (s.runs os out).map fun r => r.supplier os s
 
@@ -40,8 +40,8 @@ example : suppliers [param, input, result, argument 0]
     [some (param.anchor, 1), some (param.anchor, 1),
      some (result.anchor, 3), some (result.anchor, 3)] := by decide
 
-private def single (os : List Occ) (ss : List (Slice target .gpr64)) :
-    Assignment (T := target) #[⟨.gpr64, os⟩] where
+private def single (os : List Occ) (ss : List (Slice target .gpr64Raw)) :
+    Assignment (T := target) #[⟨.gpr64Raw, os⟩] where
   slices i := by
     have eq : i = ⟨0, by simp⟩ := Subsingleton.elim (α := Fin 1) i 0
     subst i
@@ -98,7 +98,7 @@ example : ¬ (part 1 1 (some 2)).accepts machine [param, input] (.spill ⟨4, 0�
 -- A full-instruction temporary conflicts with a Late clobber even
 -- though their occurrences belong to different bundles.
 private def twoBundles (r : Fin 8) :
-    Assignment (T := target) #[⟨.gpr64, [temp]⟩, ⟨.gpr64, [clobber]⟩] where
+    Assignment (T := target) #[⟨.gpr64Raw, [temp]⟩, ⟨.gpr64Raw, [clobber]⟩] where
   slices i := by
     match i with
     | ⟨0, _⟩ => exact [part 0 1 none (some (reg r))]
@@ -111,10 +111,10 @@ example : ¬ (twoBundles 0).ConflictFree machine := by decide
 private def slot (ty : AArch64.AllocationType) (start : Nat) : Occupant target :=
   ⟨ty, .spill ⟨8, 0⟩, [⟨start, start + 2⟩]⟩
 
-example : (slot .gpr64 0).conflicts machine (slot .simd64 1) := by decide
-example : ¬ (slot .gpr64 0).conflicts machine (slot .simd64 2) := by decide
+example : (slot .gpr64Raw 0).conflicts machine (slot .simd64 1) := by decide
+example : ¬ (slot .gpr64Raw 0).conflicts machine (slot .simd64 2) := by decide
 example : Location.interferes machine (reg 0)
-    (Location.physical (.reg ⟨0⟩) : Location target .gpr32) := by decide
+    (Location.physical (.reg ⟨0⟩) : Location target .gpr32Raw) := by decide
 example : ¬ Location.interferes machine (reg 0)
     (Location.physical (.reg ⟨0⟩) : Location target .simd64) := by decide
 example : ¬ Location.interferes machine (.spill ⟨8, 0⟩ : Loc)

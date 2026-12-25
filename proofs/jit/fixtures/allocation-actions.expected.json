@@ -17,9 +17,9 @@
     }]
   ],
   "bundles": [
-    {"anchors": [["result", 0], ["operand", 1, 0]], "type": "gpr64"},
-    {"anchors": [["result", 1]], "type": "gpr64"},
-    {"anchors": [["temporary", 1, 0]], "type": "gpr64"}
+    {"anchors": [["result", 0], ["operand", 1, 0]], "type": "gpr64_raw"},
+    {"anchors": [["result", 1]], "type": "gpr64_raw"},
+    {"anchors": [["temporary", 1, 0]], "type": "gpr64_raw"}
   ],
   "feasible": true,
   "publication": {

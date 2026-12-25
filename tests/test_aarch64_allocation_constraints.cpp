@@ -155,8 +155,8 @@ namespace cl::jit
         EXPECT_EQ(v(31), scratch.simd.temporary);
 
         for(AllocationType type:
-            {AllocationType::GPR32, AllocationType::GPR64,
-             AllocationType::TaggedGPR64, AllocationType::SIMD64,
+            {AllocationType::GPR32Raw, AllocationType::GPR64Raw,
+             AllocationType::GPR64Tagged, AllocationType::SIMD64,
              AllocationType::SIMD128})
         {
             const ScratchPair pair = scratch_for(scratch, type);

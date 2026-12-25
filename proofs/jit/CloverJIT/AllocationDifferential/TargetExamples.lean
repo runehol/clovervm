@@ -24,7 +24,7 @@ private def cells (offset : Int) : Config :=
 
 private def fixedScan (offset : Int) : LiveRangeScan target :=
   ⟨[⟨.simd128, [⟨1, .defn, .result ⟨0⟩, .fixedLocation (.stack ⟨0, 0⟩), false⟩]⟩,
-    ⟨.gpr64, [⟨3, .defn, .result ⟨1⟩, .fixedLocation (.stack ⟨1, offset⟩), false⟩]⟩], []⟩
+    ⟨.gpr64Raw, [⟨3, .defn, .result ⟨1⟩, .fixedLocation (.stack ⟨1, offset⟩), false⟩]⟩], []⟩
 
 example : (cells 8).Valid := by decide
 example : ¬ WellFormed (machine (cells 8)) (fixedScan 8) := by decide
@@ -33,18 +33,18 @@ example : WellFormed (machine (cells 16)) (fixedScan 16) := by decide
 
 -- The same number can be available in a different class. An ABI fixed
 -- register may also lie outside the ordinary allocation pool.
-#guard !(machine config).validFixed (ty := .taggedGpr64) (.reg 16)
-#guard !(machine config).validFixed (ty := .gpr32) (.reg 17)
+#guard !(machine config).validFixed (ty := .gpr64Tagged) (.reg 16)
+#guard !(machine config).validFixed (ty := .gpr32Raw) (.reg 17)
 #guard (machine config).validFixed (ty := .simd128) (.reg 16)
-#guard (machine config).validFixed (ty := .gpr64) (.reg 2)
+#guard (machine config).validFixed (ty := .gpr64Raw) (.reg 2)
 
 -- A slot can change register class while retaining its whole extent.
-#guard (machine config).validFixed (ty := .gpr64) (.stack ⟨0, -8⟩)
+#guard (machine config).validFixed (ty := .gpr64Raw) (.stack ⟨0, -8⟩)
 #guard (machine config).validFixed (ty := .simd64) (.stack ⟨0, -8⟩)
-#guard !(machine config).validFixed (ty := .gpr32) (.stack ⟨0, -8⟩)
-#guard !(machine config).validFixed (ty := .gpr64) (.stack ⟨0, 0⟩)
+#guard !(machine config).validFixed (ty := .gpr32Raw) (.stack ⟨0, -8⟩)
+#guard !(machine config).validFixed (ty := .gpr64Raw) (.stack ⟨0, 0⟩)
 
-private def bridge : Slice target .taggedGpr64 := ⟨0, 0, some 2, none⟩
+private def bridge : Slice target .gpr64Tagged := ⟨0, 0, some 2, none⟩
 #guard bridge.accepts (machine config) [] (.physical (.reg 0))
 #guard !bridge.accepts (machine config) [] (.physical (.reg 16))
 

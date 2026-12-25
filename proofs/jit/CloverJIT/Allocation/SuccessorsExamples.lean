@@ -10,7 +10,7 @@ private def weight : Weight target := fun _ _ => 0
 -- Four registers, one fresh spill and three cuts for the first slice.
 -- The second bundle contributes one fixed placement.
 private abbrev mixed : Array (Bundle target) :=
-  #[⟨.gpr64, [param, argument 0]⟩, ⟨.gpr64, [clobber]⟩]
+  #[⟨.gpr64Raw, [param, argument 0]⟩, ⟨.gpr64Raw, [clobber]⟩]
 
 #guard Id.run do
   let s := Assignment.initial mixed
@@ -35,7 +35,7 @@ private abbrev mixed : Array (Bundle target) :=
 -- With no registers the temporary is blocked. Still explore the later
 -- bundle's fresh spill, then distinguish the dead end from completion.
 private abbrev blocked : Array (Bundle target) :=
-  #[⟨.gpr64, [temp]⟩, ⟨.gpr64, [param]⟩]
+  #[⟨.gpr64Raw, [temp]⟩, ⟨.gpr64Raw, [param]⟩]
 
 #guard Id.run do
   let a := machineWith []
@@ -44,7 +44,7 @@ private abbrev blocked : Array (Bundle target) :=
     (step.successor.successors a weight).isEmpty
 
 #guard Id.run do
-  let s := Assignment.initial (T := target) #[⟨.gpr64, [clobber]⟩]
+  let s := Assignment.initial (T := target) #[⟨.gpr64Raw, [clobber]⟩]
   let [⟨_, step⟩] := s.successors machine weight | return false
   return decide step.successor.Complete && (step.successor.successors machine weight).isEmpty
 

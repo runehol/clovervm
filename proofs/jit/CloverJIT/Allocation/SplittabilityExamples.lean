@@ -6,7 +6,7 @@ namespace CloverJIT.Allocation.Examples
 
 open TransferExamples
 
-private def part (i j : Nat) (p : Option Position := none) : Slice target .gpr64 :=
+private def part (i j : Nat) (p : Option Position := none) : Slice target .gpr64Raw :=
   ⟨i, j, p, none⟩
 
 -- The second occurrence determines whether the fallback needs a transfer.
@@ -33,7 +33,7 @@ private def gap := [param, argument 0]
 
 -- A Late use already covers exactly [2,4). Reusing the incoming point
 -- separates the read from the value carried onward through the instruction.
-private abbrev lateBundle : Bundle target := ⟨.gpr64, [param, recovery, argument 0]⟩
+private abbrev lateBundle : Bundle target := ⟨.gpr64Raw, [param, recovery, argument 0]⟩
 private def readSlice := part 1 2 (some 2)
 private def lateState : Assignment #[lateBundle] where
   slices i := by
@@ -57,7 +57,7 @@ private def afterCut := do
 
 -- Assignment does not affect the structural answer. The operation itself
 -- requires the strategy to select an unassigned slice.
-private def placed : Slice target .gpr64 := ⟨1, 2, some 2, some (.physical (.reg ⟨0⟩))⟩
+private def placed : Slice target .gpr64Raw := ⟨1, 2, some 2, some (.physical (.reg ⟨0⟩))⟩
 #guard placed.splittable lateBundle.occurrences (some 4)
 example : ¬ placed.LegalCut lateBundle.occurrences (some 4) ⟨2, some 2⟩ := by decide
 

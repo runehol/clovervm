@@ -16,7 +16,7 @@ private def runSearch (scan : LiveRangeScan target) (wf : WellFormed (machine cf
   search (targetLaws (cfg := cfg) (by decide)) (pack_correct _ _ wf []).valid weight score limit
 
 private def fixedAt (id : Nat) (reg : Fin 64) : LiveRange target :=
-  ⟨.gpr64, [⟨1, .defn, .result ⟨id⟩, .fixedLocation (.reg reg), false⟩]⟩
+  ⟨.gpr64Raw, [⟨1, .defn, .result ⟨id⟩, .fixedLocation (.reg reg), false⟩]⟩
 
 private def pair : LiveRangeScan target := ⟨[fixedAt 0 0, fixedAt 1 1], []⟩
 
@@ -52,7 +52,7 @@ private def impossible : LiveRangeScan target := ⟨[fixedAt 0 0, fixedAt 1 0], 
 
 -- Incompatible fixed requirements force a split at 2 before either placement.
 private def forced : LiveRangeScan target :=
-  ⟨[⟨.gpr64, [⟨1, .defn, .result ⟨0⟩, .fixedLocation (.reg 0), false⟩,
+  ⟨[⟨.gpr64Raw, [⟨1, .defn, .result ⟨0⟩, .fixedLocation (.reg 0), false⟩,
              ⟨2, .use, .operand ⟨1⟩ 0, .fixedLocation (.reg 1), true⟩]⟩], []⟩
 #guard Id.run do
   let r := runSearch forced (by decide) 5
@@ -62,7 +62,7 @@ private def forced : LiveRangeScan target :=
   return c == ⟨1, some 2⟩ && !r.limitReached && r.visited == 5 && r.completed == 1
 
 private def choice : LiveRangeScan target :=
-  ⟨[⟨.gpr64, [⟨1, .defn, .result ⟨0⟩, .anyLocation, false⟩]⟩], []⟩
+  ⟨[⟨.gpr64Raw, [⟨1, .defn, .result ⟨0⟩, .anyLocation, false⟩]⟩], []⟩
 
 -- Keep the first trace on equal scores.
 #guard Id.run do

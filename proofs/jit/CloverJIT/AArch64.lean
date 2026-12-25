@@ -5,16 +5,16 @@ inductive RegisterClass where
   deriving DecidableEq
 
 inductive AllocationType where
-  | gpr32 | gpr64 | taggedGpr64 | simd64 | simd128
+  | gpr32Raw | gpr64Raw | gpr64Tagged | simd64 | simd128
   deriving DecidableEq
 
 def AllocationType.registerClass : AllocationType → RegisterClass
-  | .gpr32 | .gpr64 | .taggedGpr64 => .gpr
+  | .gpr32Raw | .gpr64Raw | .gpr64Tagged => .gpr
   | .simd64 | .simd128 => .simd
 
 def AllocationType.width : AllocationType → Nat
-  | .gpr32 => 4
-  | .gpr64 | .taggedGpr64 | .simd64 => 8
+  | .gpr32Raw => 4
+  | .gpr64Raw | .gpr64Tagged | .simd64 => 8
   | .simd128 => 16
 
 end CloverJIT.AArch64

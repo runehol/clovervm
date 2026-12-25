@@ -6,13 +6,13 @@ namespace CloverJIT.BlockExamples
 open TransferExamples
 
 private def reload : ParallelTransfer target :=
-  ⟨[⟨.gpr64, .reg ⟨1⟩, .stack ⟨0⟩⟩], by decide⟩
+  ⟨[⟨.gpr64Raw, .reg ⟨1⟩, .stack ⟨0⟩⟩], by decide⟩
 
 private def move : ParallelTransfer target :=
-  ⟨[⟨.gpr64, .reg ⟨2⟩, .reg ⟨1⟩⟩], by decide⟩
+  ⟨[⟨.gpr64Raw, .reg ⟨2⟩, .reg ⟨1⟩⟩], by decide⟩
 
 private def store : ParallelTransfer target :=
-  ⟨[⟨.gpr64, .stack ⟨8⟩, .reg ⟨2⟩⟩], by decide⟩
+  ⟨[⟨.gpr64Raw, .stack ⟨8⟩, .reg ⟨2⟩⟩], by decide⟩
 
 private def phases (b : AllocatedBlock target) (pos : Position) :=
   (schedule b).atPosition pos
@@ -61,7 +61,7 @@ private def emits (b : AllocatedBlock target) (pos : Position) (expected : Copie
     p.assignments.map fun a => (a.ty, a.dst, a.src)
   ((materialize b).atPosition pos).map keys == some (keys expected)
 
-private def x (i : Fin 8) : RegisterAccess target .gpr64 := .program ⟨i⟩
+private def x (i : Fin 8) : RegisterAccess target .gpr64Raw := .program ⟨i⟩
 
 example : emits branch (.body 1) [.storeStack ⟨8⟩ (x 2)] := by decide +kernel
 example : emits branch (.edge .trueEdge)
@@ -126,7 +126,7 @@ private theorem validIndependent : ValidSchedule interferes independent := by
 -- A narrower read of a subrange has a different storage key. Inference
 -- succeeds, but complete-position storage compatibility rejects the overlap.
 private def narrow : ParallelTransfer target :=
-  ⟨[⟨.gpr32, .reg ⟨1⟩, .stack ⟨12⟩⟩], by decide⟩
+  ⟨[⟨.gpr32Raw, .reg ⟨1⟩, .stack ⟨12⟩⟩], by decide⟩
 
 example : TypeConsistent [store, narrow] := (inferTypes_isSome_iff _).mp rfl
 
@@ -141,7 +141,7 @@ example : ¬ ValidSchedule interferes
   contradiction
 
 -- Slot 0 occurs elsewhere in the block, but never before the terminator.
-private def misplaced : Copies target := [.loadStack (ty := .gpr64) .saved ⟨0⟩]
+private def misplaced : Copies target := [.loadStack (ty := .gpr64Raw) .saved ⟨0⟩]
 
 example : ¬ Block.Refines (Block.map ofSchedule (schedule branch))
     (Block.map (ofCopies scratch) { materialize branch with beforeTerminator := misplaced }) := by

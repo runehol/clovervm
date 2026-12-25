@@ -113,7 +113,7 @@ namespace cl::jit::differential
             if(!name.starts_with('x') && !name.starts_with('d'))
                 throw FormatError("invalid location class");
             const AllocationType type = name.front() == 'x'
-                                            ? AllocationType::GPR64
+                                            ? AllocationType::GPR64Raw
                                             : AllocationType::SIMD64;
             name.remove_prefix(1);
             bool stack = name.starts_with("stack");

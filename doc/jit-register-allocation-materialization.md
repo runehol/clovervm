@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Implemented for GPR64 and SIMD64 |
+| Implementation | Implemented for GPR64Raw and SIMD64 |
 | Scope | Lowering scheduled transfers to Machine CFGs for JIT emission |
 | Owning layers | The allocator supplies assignments and transfers. The materializer lowers transfers and projects the CFG. The emitter consumes the result. |
 | Validated against | `c634f90e`, 2026-12-23. See the [verification record](#verification-record). |
@@ -439,7 +439,7 @@ program origins, so its lowering must have program origins too.
 Keep the backwards fold independent of allocation types. In isolation,
 it would accept `mov w1, w2` for a requested `x1 ← x2`. The
 [type-preservation theorem](#type-preservation) rejects that substitution
-because the incoming value in register 2 has type GPR64.
+because the incoming value in register 2 has type GPR64Raw.
 
 ### Execution and provenance
 
@@ -903,8 +903,8 @@ satisfy both final checks.
 ```text
 Schedule     { x1 ← stack[0] }, { x1 ← x2 }, { x3 ← x1 }
 Changed      x1 ↦ x2, x3 ↦ x2
-Required     stack[0] : GPR64, x2 : GPR64
-Optimal      x2 : GPR64
+Required     stack[0] : GPR64Raw, x2 : GPR64Raw
+Optimal      x2 : GPR64Raw
 Writes       2
 ```
 
@@ -1146,7 +1146,7 @@ The need for cross-type scratch separation is clearest when swapping
 two stack values. Let `A` and `B` be distinct eight-byte cells.
 
 ```text
-Pending    { A ← B (GPR64), B ← A (SIMD64) }
+Pending    { A ← B (GPR64Raw), B ← A (SIMD64) }
 Save       LoadStack  dsaved     ← A
 Write      LoadStack  xtemporary ← B
            StoreStack A          ← xtemporary
@@ -2119,9 +2119,9 @@ the wider set of examples in the [differential design](#aarch64-differential-not
 
 | Access | Allocation type | Interference |
 |---|---|---|
-| `w1` or `x1` | GPR32 or GPR64 | Same register `(GPR, 1)` |
+| `w1` or `x1` | GPR32Raw or GPR64Raw | Same register `(GPR, 1)` |
 | `d2` or `q2` | SIMD64 or SIMD128 | Same register `(SIMD, 2)` |
-| GPR64 or SIMD64 at offset 0 | GPR64 or SIMD64 | Same extent `[0, 8)` |
+| GPR64Raw or SIMD64 at offset 0 | GPR64Raw or SIMD64 | Same extent `[0, 8)` |
 | SIMD128 at offset 0 | SIMD128 | `[0, 16)` overlaps `[0, 8)` |
 
 For example, the allocator can define interference as intersection of
@@ -2525,8 +2525,8 @@ gives each allocation type its own prefix.
 
 | Allocation type | Register | Stack | Saved | Temporary |
 |---|---|---|---|---|
-| GPR32 | `w0` | `wstack0` | `wsaved` | `wtemporary` |
-| GPR64 | `x0` | `xstack0` | `xsaved` | `xtemporary` |
+| GPR32Raw | `w0` | `wstack0` | `wsaved` | `wtemporary` |
+| GPR64Raw | `x0` | `xstack0` | `xsaved` | `xtemporary` |
 | SIMD64 | `d0` | `dstack0` | `dsaved` | `dtemporary` |
 | SIMD128 | `q0` | `qstack0` | `qsaved` | `qtemporary` |
 
@@ -2551,7 +2551,7 @@ operand prefix. For example, the Lean-only cycle
 ]
 ```
 
-The shared fixtures cover GPR64 and SIMD64. The [Lean width fixture](../proofs/jit/fixtures/widths.json)
+The shared fixtures cover GPR64Raw and SIMD64. The [Lean width fixture](../proofs/jit/fixtures/widths.json)
 and [C++ resolver tests](../tests/test_jit_materializer_resolver.cpp)
 exercise other widths before Machine projection. The generic proofs
 remain independent of AArch64 names and supported types.

@@ -8,21 +8,21 @@ private def cfg : Config where
   registers := fun _ => ⟨[0, 1], 16, 17⟩
   fixedCells := [⟨-8, 8⟩, ⟨-16, 8⟩]
 
-private abbrev Loc := ProgramLocation target .gpr64
+private abbrev Loc := ProgramLocation target .gpr64Raw
 private def slot (n : Nat) : Loc := .stack ⟨n, -8 * (n + 1 : Int)⟩
 
 -- A stack copy uses a scratch register and costs a load plus a store.
 private def stackCopy : ParallelTransfer target :=
-  ⟨[⟨.gpr64, slot 1, slot 0⟩], by decide⟩
+  ⟨[⟨.gpr64Raw, slot 1, slot 0⟩], by decide⟩
 
 #guard Id.run do
   let c := CostCounts.addSequence {} 1 [stackCopy]
   return c == ⟨0, 1, 1, 0, 0⟩ && c.cost == 8 && c.cost { load := 2, store := 3 } == 5
 
-private def defAt (id pos : Nat) (loc : Loc) : Occurrence target .gpr64 :=
+private def defAt (id pos : Nat) (loc : Loc) : Occurrence target .gpr64Raw :=
   ⟨pos, .defn, .result ⟨id⟩, .fixedLocation loc, false⟩
 
-private def arg (edge index : Nat) : Occurrence target .gpr64 :=
+private def arg (edge index : Nat) : Occurrence target .gpr64Raw :=
   ⟨4, .use, .edgeArgument ⟨edge⟩ index, .anyLocation, false⟩
 
 private def edge (e i dst : Nat) : Connection :=
@@ -34,10 +34,10 @@ private def arms : Problem where
   config := cfg
   valid := by decide
   frequencies := #[⟨0, 10⟩, ⟨6, 1⟩, ⟨8, 100⟩]
-  scan := ⟨[⟨.gpr64, [defAt 0 1 (.reg 0), arg 0 0, arg 1 0]⟩,
-            ⟨.gpr64, [defAt 1 1 (.reg 1), arg 0 1, arg 1 1]⟩,
-            ⟨.gpr64, [defAt 2 7 (.reg 1)]⟩, ⟨.gpr64, [defAt 3 7 (.reg 0)]⟩,
-            ⟨.gpr64, [defAt 4 9 (slot 0)]⟩, ⟨.gpr64, [defAt 5 9 (.reg 1)]⟩],
+  scan := ⟨[⟨.gpr64Raw, [defAt 0 1 (.reg 0), arg 0 0, arg 1 0]⟩,
+            ⟨.gpr64Raw, [defAt 1 1 (.reg 1), arg 0 1, arg 1 1]⟩,
+            ⟨.gpr64Raw, [defAt 2 7 (.reg 1)]⟩, ⟨.gpr64Raw, [defAt 3 7 (.reg 0)]⟩,
+            ⟨.gpr64Raw, [defAt 4 9 (slot 0)]⟩, ⟨.gpr64Raw, [defAt 5 9 (.reg 1)]⟩],
            [edge 0 0 2, edge 0 1 3, edge 1 0 4, edge 1 1 5]⟩
   wellFormed := by decide
 
@@ -59,7 +59,7 @@ private def reload : Problem where
   config := cfg
   valid := by decide
   frequencies := #[⟨0, 1⟩, ⟨2, 10⟩]
-  scan := ⟨[⟨.gpr64, [defAt 0 1 (slot 0),
+  scan := ⟨[⟨.gpr64Raw, [defAt 0 1 (slot 0),
     ⟨2, .use, .operand ⟨1⟩ 0, .fixedLocation (.reg 0), false⟩]⟩], []⟩
   wellFormed := by decide
 
@@ -75,7 +75,7 @@ private def cooling : Problem where
   config := cfg
   valid := by decide
   frequencies := #[⟨0, 10⟩, ⟨4, 1⟩]
-  scan := ⟨[⟨.gpr64, [defAt 0 1 (slot 0),
+  scan := ⟨[⟨.gpr64Raw, [defAt 0 1 (slot 0),
     ⟨4, .use, .operand ⟨1⟩ 0, .fixedLocation (.reg 0), false⟩]⟩], []⟩
   wellFormed := by decide
 
@@ -94,9 +94,9 @@ private def destructive : Problem where
   config := cfg
   valid := by decide
   frequencies := #[⟨0, 1⟩, ⟨2, 10⟩]
-  scan := ⟨[⟨.gpr64, [defAt 0 1 (.reg 1),
+  scan := ⟨[⟨.gpr64Raw, [defAt 0 1 (.reg 1),
               ⟨2, .use, .operand ⟨1⟩ 0, .fixedLocation (.reg 1), true⟩]⟩,
-            ⟨.gpr64, [defAt 1 3 (.reg 0)]⟩],
+            ⟨.gpr64Raw, [defAt 1 3 (.reg 0)]⟩],
            [.sameAsInput ⟨1⟩ 0]⟩
   wellFormed := by decide
 
@@ -109,9 +109,9 @@ private def reuse : Problem where
   config := cfg
   valid := by decide
   frequencies := #[⟨0, 1⟩]
-  scan := ⟨[⟨.gpr64, [defAt 0 1 (.reg 1),
+  scan := ⟨[⟨.gpr64Raw, [defAt 0 1 (.reg 1),
               ⟨2, .use, .operand ⟨1⟩ 0, .anyRegister, true⟩]⟩,
-            ⟨.gpr64, [⟨3, .defn, .result ⟨1⟩, .anyRegister, true⟩]⟩],
+            ⟨.gpr64Raw, [⟨3, .defn, .result ⟨1⟩, .anyRegister, true⟩]⟩],
            [.sameAsInput ⟨1⟩ 0]⟩
   wellFormed := by decide
 
@@ -130,7 +130,7 @@ private def marked : Problem where
   config := cfg
   valid := by decide
   frequencies := #[⟨0, 1⟩, ⟨4, 10⟩]
-  scan := ⟨[⟨.gpr64, [{ defAt 0 1 (slot 0) with benefitsFromRegister := true },
+  scan := ⟨[⟨.gpr64Raw, [{ defAt 0 1 (slot 0) with benefitsFromRegister := true },
               ⟨4, .use, .operand ⟨1⟩ 0, .anyLocation, true⟩,
               ⟨4, .use, .operand ⟨1⟩ 1, .anyLocation, true⟩,
               ⟨5, .use, .operand ⟨1⟩ 2, .anyLocation, false⟩]⟩], []⟩
@@ -145,8 +145,8 @@ private def pressure : Problem where
   config := { cfg with registers := fun _ => ⟨[0], 16, 17⟩ }
   valid := by decide
   frequencies := #[⟨0, 10⟩]
-  scan := ⟨[⟨.gpr64, [⟨1, .defn, .result ⟨0⟩, .anyLocation, false⟩]⟩,
-            ⟨.gpr64, [⟨1, .defn, .result ⟨1⟩, .anyLocation, true⟩]⟩], []⟩
+  scan := ⟨[⟨.gpr64Raw, [⟨1, .defn, .result ⟨0⟩, .anyLocation, false⟩]⟩,
+            ⟨.gpr64Raw, [⟨1, .defn, .result ⟨1⟩, .anyLocation, true⟩]⟩], []⟩
   wellFormed := by decide
 
 #guard Id.run do

@@ -22,7 +22,7 @@ namespace cl::jit::differential
         AllocationType copy_type(PhysicalRegister reg)
         {
             return reg.register_class() == RegisterClass::GPR
-                       ? AllocationType::GPR64
+                       ? AllocationType::GPR64Raw
                        : AllocationType::SIMD64;
         }
 

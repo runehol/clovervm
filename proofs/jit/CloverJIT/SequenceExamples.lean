@@ -7,7 +7,7 @@ namespace CloverJIT.SequenceExamples
 open TransferExamples
 
 -- A dead load changes no observable origin, yet introduces a new program read.
-private def deadLoad : Copies target := [.loadStack (ty := .gpr64) .saved ⟨9999⟩]
+private def deadLoad : Copies target := [.loadStack (ty := .gpr64Raw) .saved ⟨9999⟩]
 
 example : scheduledEffect [] = copyEffect scratch deadLoad := by
   funext dst
@@ -30,14 +30,14 @@ private def separate (parts : List (Sequence target)) :=
 
 -- Lowering the first write separately keeps the demand on x2.
 private def overwritten : List (Sequence target) :=
-  [[⟨[⟨.gpr64, .reg ⟨1⟩, .reg ⟨2⟩⟩], by decide⟩],
-   [⟨[⟨.gpr64, .reg ⟨1⟩, .reg ⟨3⟩⟩], by decide⟩]]
+  [[⟨[⟨.gpr64Raw, .reg ⟨1⟩, .reg ⟨2⟩⟩], by decide⟩],
+   [⟨[⟨.gpr64Raw, .reg ⟨1⟩, .reg ⟨3⟩⟩], by decide⟩]]
 
 private def demands (t : Trace target) :=
   (inferTypes t).map fun r => (r (.program (.reg .gpr 2)), r (.program (.reg .gpr 3)))
 
-example : demands (separate overwritten) = some (some .gpr64, some .gpr64) := by decide +kernel
-example : demands (joint overwritten) = some (none, some .gpr64) := by decide +kernel
+example : demands (separate overwritten) = some (some .gpr64Raw, some .gpr64Raw) := by decide +kernel
+example : demands (joint overwritten) = some (none, some .gpr64Raw) := by decide +kernel
 
 example : Refines (separate overwritten) (joint overwritten) :=
   joint_refines_parts scratch_safe interferes_refl overwritten ((inferTypes_isSome_iff _).mp rfl)
@@ -48,7 +48,7 @@ example : ¬ Refines (joint overwritten) (separate overwritten) := by
 
 -- The exit swap and arm swap cancel only when lowered together.
 private def swap : ParallelTransfer target :=
-  ⟨[⟨.gpr64, .reg ⟨1⟩, .reg ⟨2⟩⟩, ⟨.gpr64, .reg ⟨2⟩, .reg ⟨1⟩⟩], by decide⟩
+  ⟨[⟨.gpr64Raw, .reg ⟨1⟩, .reg ⟨2⟩⟩, ⟨.gpr64Raw, .reg ⟨2⟩, .reg ⟨1⟩⟩], by decide⟩
 
 private def cancelled := [[swap], [swap]]
 
@@ -56,7 +56,7 @@ example : (separate cancelled).length = 6 := by decide +kernel
 example : (joint cancelled).length = 0 := by decide +kernel
 
 private def gpr : ParallelTransfer target :=
-  ⟨[⟨.gpr64, .stack ⟨0⟩, .reg ⟨1⟩⟩, ⟨.gpr64, .reg ⟨2⟩, .stack ⟨8⟩⟩], by decide⟩
+  ⟨[⟨.gpr64Raw, .stack ⟨0⟩, .reg ⟨1⟩⟩, ⟨.gpr64Raw, .reg ⟨2⟩, .stack ⟨8⟩⟩], by decide⟩
 
 private def simd : ParallelTransfer target :=
   ⟨[⟨.simd64, .reg ⟨0⟩, .stack ⟨0⟩⟩, ⟨.simd64, .stack ⟨8⟩, .reg ⟨3⟩⟩], by decide⟩
@@ -74,7 +74,7 @@ example : verifyRefinement (ofSchedule [crossing]) (separate [[simd], [gpr]]) = 
 -- Splitting after the complete phase lets the next phase read the new values.
 private def opposing : List (Sequence target) :=
   [[crossing],
-   [⟨[⟨.gpr64, .reg ⟨4⟩, .stack ⟨0⟩⟩, ⟨.simd64, .reg ⟨5⟩, .stack ⟨8⟩⟩], by decide⟩]]
+   [⟨[⟨.gpr64Raw, .reg ⟨4⟩, .stack ⟨0⟩⟩, ⟨.simd64, .reg ⟨5⟩, .stack ⟨8⟩⟩], by decide⟩]]
 
 private theorem valid : TypeConsistent opposing.flatten := (inferTypes_isSome_iff _).mp rfl
 

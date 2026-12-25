@@ -181,9 +181,9 @@ namespace cl::jit::allocation::differential
         }
 
         constexpr TypeName types[] = {
-            {AllocationType::GPR32, "gpr32", 'w'},
-            {AllocationType::GPR64, "gpr64", 'x'},
-            {AllocationType::TaggedGPR64, "tagged_gpr64", 't'},
+            {AllocationType::GPR32Raw, "gpr32_raw", 'w'},
+            {AllocationType::GPR64Raw, "gpr64_raw", 'x'},
+            {AllocationType::GPR64Tagged, "gpr64_tagged", 't'},
             {AllocationType::SIMD64, "simd64", 'd'},
             {AllocationType::SIMD128, "simd128", 'q'}};
 

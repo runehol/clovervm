@@ -71,13 +71,13 @@ namespace cl::jit::materializer
             EXPECT_EQ(effects(phases), effects({result}));
         }
 
-        const std::array swap_phase{Transfer{GPR64, x2, x1},
-                                    Transfer{GPR64, x1, x2}};
+        const std::array swap_phase{Transfer{GPR64Raw, x2, x1},
+                                    Transfer{GPR64Raw, x1, x2}};
     }  // namespace
 
     TEST(JitMaterializerComposition, RemovesIdentitiesAndCancellingSwaps)
     {
-        const std::array identities{Transfer{GPR64, x1, x1},
+        const std::array identities{Transfer{GPR64Raw, x1, x1},
                                     Transfer{SIMD64, local, alias}};
         check({}, {});
         check({identities}, {});
@@ -86,72 +86,72 @@ namespace cl::jit::materializer
 
     TEST(JitMaterializerComposition, PreservesTaggedReadAcrossUntaggedOverwrite)
     {
-        const std::array read{Transfer{TaggedGPR64, local, x1},
-                              Transfer{GPR64, x2, alias}};
-        const std::array forward{Transfer{TaggedGPR64, x1, x3}};
-        check({read, forward}, {{TaggedGPR64, local, x1},
-                                {GPR64, x2, alias},
-                                {TaggedGPR64, local, x3}});
+        const std::array read{Transfer{GPR64Tagged, local, x1},
+                              Transfer{GPR64Raw, x2, alias}};
+        const std::array forward{Transfer{GPR64Tagged, x1, x3}};
+        check({read, forward}, {{GPR64Tagged, local, x1},
+                                {GPR64Raw, x2, alias},
+                                {GPR64Tagged, local, x3}});
     }
 
     TEST(JitMaterializerComposition, FansOutAfterSimultaneousSwap)
     {
-        const std::array fan_out{Transfer{GPR64, x2, x3},
-                                 Transfer{GPR64, x2, x1}};
-        check({swap_phase, fan_out}, {{GPR64, x1, x2}, {GPR64, x1, x3}});
+        const std::array fan_out{Transfer{GPR64Raw, x2, x3},
+                                 Transfer{GPR64Raw, x2, x1}};
+        check({swap_phase, fan_out}, {{GPR64Raw, x1, x2}, {GPR64Raw, x1, x3}});
     }
 
     TEST(JitMaterializerComposition, KeepsFirstPositionAfterRestore)
     {
-        const std::array restore{Transfer{GPR64, x2, x1}};
-        const std::array rewrite{Transfer{GPR64, x4, x2},
-                                 Transfer{GPR64, x3, x1}};
+        const std::array restore{Transfer{GPR64Raw, x2, x1}};
+        const std::array rewrite{Transfer{GPR64Raw, x4, x2},
+                                 Transfer{GPR64Raw, x3, x1}};
         check({swap_phase, restore, rewrite},
-              {{GPR64, x3, x1}, {GPR64, x4, x2}});
+              {{GPR64Raw, x3, x1}, {GPR64Raw, x4, x2}});
     }
 
     TEST(JitMaterializerComposition, FixedOperandReadsSpill)
     {
-        const std::array spill{Transfer{GPR64, x2, slot}};
-        const std::array fixed{Transfer{GPR64, slot, x1}};
-        check({spill, fixed}, {{GPR64, x2, slot}, {GPR64, x2, x1}});
+        const std::array spill{Transfer{GPR64Raw, x2, slot}};
+        const std::array fixed{Transfer{GPR64Raw, slot, x1}};
+        check({spill, fixed}, {{GPR64Raw, x2, slot}, {GPR64Raw, x2, x1}});
     }
 
     TEST(JitMaterializerComposition, KeepsLastTypeAndAliasAtFirstPosition)
     {
-        const std::array stores{Transfer{GPR64, x1, local},
-                                Transfer{GPR64, x2, slot}};
+        const std::array stores{Transfer{GPR64Raw, x1, local},
+                                Transfer{GPR64Raw, x2, slot}};
         const std::array replace{Transfer{SIMD64, d3, alias}};
-        check({stores, replace}, {{SIMD64, d3, alias}, {GPR64, x2, slot}});
+        check({stores, replace}, {{SIMD64, d3, alias}, {GPR64Raw, x2, slot}});
     }
 
     TEST(JitMaterializerComposition, ReadsOldSlotBeforeEachTypeChange)
     {
         const std::array first{Transfer{SIMD64, local, d0},
-                               Transfer{GPR64, x1, alias}};
-        const std::array second{Transfer{GPR64, local, x2},
+                               Transfer{GPR64Raw, x1, alias}};
+        const std::array second{Transfer{GPR64Raw, local, x2},
                                 Transfer{SIMD64, d3, local}};
         const std::array last{Transfer{SIMD64, alias, d4}};
         check({first, second, last}, {{SIMD64, local, d0},
                                       {SIMD64, d3, local},
-                                      {GPR64, x1, x2},
+                                      {GPR64Raw, x1, x2},
                                       {SIMD64, d3, d4}});
     }
 
     TEST(JitMaterializerComposition, PreservesSourceAcrossAliasedRead)
     {
-        const std::array first{Transfer{GPR64, slot, local}};
-        const std::array second{Transfer{GPR64, alias, x3},
-                                Transfer{GPR64, x1, alias}};
-        check({first, second}, {{GPR64, x1, alias}, {GPR64, slot, x3}});
+        const std::array first{Transfer{GPR64Raw, slot, local}};
+        const std::array second{Transfer{GPR64Raw, alias, x3},
+                                Transfer{GPR64Raw, x1, alias}};
+        check({first, second}, {{GPR64Raw, x1, alias}, {GPR64Raw, slot, x3}});
     }
 
     TEST(JitMaterializerComposition, LastWriterDeterminesRegisterWidth)
     {
-        const std::array narrow{Transfer{GPR32, x2, x1},
+        const std::array narrow{Transfer{GPR32Raw, x2, x1},
                                 Transfer{SIMD64, d3, d0}};
         const std::array wide{Transfer{SIMD128, d4, d0},
-                              Transfer{GPR64, x3, x1}};
-        check({narrow, wide}, {{GPR64, x3, x1}, {SIMD128, d4, d0}});
+                              Transfer{GPR64Raw, x3, x1}};
+        check({narrow, wide}, {{GPR64Raw, x3, x1}, {SIMD128, d4, d0}});
     }
 }  // namespace cl::jit::materializer
