@@ -142,6 +142,9 @@ inlined logical frames, and future reification recipes. They should share
 location encodings and frame-state construction without being forced into one
 metadata format.
 
+[Precise stack maps for compiled frames](jit-stack-maps.md) defines the
+root selection rule for active polls and suspended callers.
+
 ### Initial runtime policy
 
 The interpreter and AArch64 JIT share a managed frame header. Below FP the
