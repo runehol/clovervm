@@ -1,7 +1,9 @@
 #include "format.h"
 
 #include "jit/allocation/allocation_state.h"
+#include "jit/allocation/split.h"
 
+#include <absl/container/flat_hash_map.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -152,13 +154,30 @@ namespace
         return result;
     }
 
+    bool apply_split(const cl::jit::AllocationTarget &target,
+                     const PackedProblem &packed, AllocationState &state,
+                     BundleId bundle, const differential::SplitAction &action)
+    {
+        const auto &ids = state.partition(bundle).slices;
+        if(action.slice >= ids.size() ||
+           !std::in_range<OccurrenceIndex>(action.index))
+            return false;
+        const SliceId parent = ids[action.slice];
+        const Cut cut{static_cast<OccurrenceIndex>(action.index),
+                      action.transfer};
+        if(!can_split(packed, state, parent, cut))
+            return false;
+        split(target, packed, state, parent, cut);
+        return true;
+    }
+
     Json inspect(const differential::Problem &problem)
     {
         const auto &scan = problem.scan;
         const PackedProblem packed =
             finalize(problem.target, scan, pack(scan), problem.frequencies);
         verify_connections(scan, packed);
-        const AllocationState state =
+        AllocationState state =
             initial_allocation_state(problem.target, packed);
         const size_t count = packed.bundles.size();
         if(state.bundle_partitions.size() != count ||
@@ -166,11 +185,13 @@ namespace
            state.slice_assignments.size() != count)
             throw std::logic_error("incorrect initial allocation state size");
         Json bundles = Json::array();
-        Json assignment = Json::array();
+        absl::flat_hash_map<OccurrenceAnchor, BundleId> by_anchor;
         for(size_t index = 0; index < count; ++index)
         {
             const BundleId id(static_cast<uint32_t>(index));
             const Bundle &bundle = packed.bundle(id);
+            if(!by_anchor.emplace(bundle.occurrences.at(0).anchor, id).second)
+                throw std::logic_error("duplicate bundle anchor");
             Json anchors = Json::array();
             IntervalIndex definitions = 0;
             for(OccurrenceIndex i = 0; i < bundle.occurrences.size(); ++i)
@@ -189,17 +210,38 @@ namespace
                 throw std::logic_error("incorrect bundle coverage table size");
             bundles.push_back({{"type", type_name(bundle.type).first},
                                {"anchors", std::move(anchors)}});
-            const auto &ids = state.partition(id).slices;
-            if(ids.size() != 1)
+            if(state.partition(id).slices.size() != 1)
                 throw std::logic_error("expected one initial slice per bundle");
-            const SliceId sid = ids.front();
-            const Slice &slice = state.slices.at(sid.value());
-            if(slice.bundle != id)
-                throw std::logic_error("slice belongs to another bundle");
-            assignment.push_back(Json::array({inspect_slice(
-                problem, bundle, slice, state.slice_assignment(sid))}));
+        }
+
+        Json accepted = Json::array();
+        for(const auto &action: problem.actions)
+        {
+            const auto it = by_anchor.find(action.bundle);
+            if(it == by_anchor.end())
+                throw differential::FormatError("unknown bundle");
+            accepted.push_back(
+                apply_split(problem.target, packed, state, it->second, action));
+        }
+
+        Json assignment = Json::array();
+        for(size_t index = 0; index < count; ++index)
+        {
+            const BundleId id(static_cast<uint32_t>(index));
+            Json slices = Json::array();
+            for(SliceId sid: state.partition(id).slices)
+            {
+                const Slice &slice = state.slices.at(sid.value());
+                if(slice.bundle != id)
+                    throw std::logic_error("slice belongs to another bundle");
+                slices.push_back(inspect_slice(problem, packed.bundle(id),
+                                               slice,
+                                               state.slice_assignment(sid)));
+            }
+            assignment.push_back(std::move(slices));
         }
         return {{"feasible", feasible(problem.target, scan)},
+                {"accepted", std::move(accepted)},
                 {"assignment", std::move(assignment)},
                 {"bundles", std::move(bundles)}};
     }

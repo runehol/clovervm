@@ -133,6 +133,19 @@ namespace cl::jit::allocation::differential
             throw FormatError("invalid occurrence anchor");
         }
 
+        SplitAction split_action(const Json &j)
+        {
+            fields(j, {"split"});
+            const Json &body = j.at("split");
+            fields(body, {"bundle", "slice", "index", "transfer"});
+            const Json &point = body.at("transfer");
+            std::optional<Position> transfer;
+            if(!point.is_null())
+                transfer = natural(point);
+            return {anchor(body.at("bundle")), natural(body.at("slice")),
+                    natural(body.at("index")), transfer};
+        }
+
         void decode_connections(const Json &j, LiveRangeScan &scan)
         {
             const Json &connections = array(j);
@@ -256,7 +269,14 @@ namespace cl::jit::allocation::differential
     {
         try
         {
-            const Json input = Json::parse(text);
+            Json input = Json::parse(text);
+            std::vector<SplitAction> actions;
+            if(input.contains("actions"))
+            {
+                for(const Json &action: array(input.at("actions")))
+                    actions.push_back(split_action(action));
+                input.erase("actions");
+            }
             fields(input, {"version", "target", "frequencies", "live_ranges",
                            "connections"});
             if(natural(input.at("version")) != 1)
@@ -267,7 +287,8 @@ namespace cl::jit::allocation::differential
                              pool(target.at("simd"), RegisterClass::SIMD)},
                             {},
                             frequencies(input.at("frequencies")),
-                            {}};
+                            {},
+                            std::move(actions)};
             for(const Json &cell: array(target.at("fixed_cells")))
                 problem.fixed_cells.push_back(fixed_cell(cell));
             for(const Json &range: array(input.at("live_ranges")))

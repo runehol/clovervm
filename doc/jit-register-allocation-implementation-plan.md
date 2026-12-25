@@ -625,7 +625,7 @@ Hold packing and the eviction weight function fixed throughout the search.
   - [x] **8e.5a** Add `--compact` to the [Lean runner](../proofs/jit/CloverJIT/AllocationDifferential/Runner.lean).
     Reuse the action loop and serialize only acceptance bits and the final
     assignment for differential tests. Preserve the existing inspection mode.
-  - [ ] **8e.5b** Decode split fixtures in the [C++ runner](../tests/allocation_differential/main.cpp).
+  - [x] **8e.5b** Decode split fixtures in the [C++ runner](../tests/allocation_differential/main.cpp).
     Resolve the first anchor to a bundle and the current partition index to
     a slice ID. Call `can_split` before `split`. Report the same compact result.
   - [ ] **8e.5c** Extend the [comparator](../tests/allocation_differential/compare.py)

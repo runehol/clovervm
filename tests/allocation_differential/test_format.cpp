@@ -137,6 +137,43 @@ namespace cl::jit::allocation::differential
         EXPECT_THROW(parse_problem(j.dump()), FormatError);
     }
 
+    TEST(JitAllocatorFormat, DecodeSplitActionsBeforeCheckingCuts)
+    {
+        Json j = fixture();
+        EXPECT_TRUE(parse_problem(j.dump()).actions.empty());
+        j["actions"] = Json::array();
+        EXPECT_TRUE(parse_problem(j.dump()).actions.empty());
+        const auto max = std::numeric_limits<uint64_t>::max();
+        j["actions"].push_back({{"split",
+                                 {{"bundle", {"result", 10}},
+                                  {"slice", max},
+                                  {"index", max},
+                                  {"transfer", nullptr}}}});
+        j["actions"].push_back(
+            fixture("allocation-fanout").at("actions").at(0));
+        const Problem problem = parse_problem(j.dump());
+        ASSERT_EQ(2u, problem.actions.size());
+        EXPECT_EQ(OccurrenceAnchor::result(InstructionId(10)),
+                  problem.actions[0].bundle);
+        EXPECT_EQ(max, problem.actions[0].slice);
+        EXPECT_EQ(max, problem.actions[0].index);
+        EXPECT_FALSE(problem.actions[0].transfer);
+        EXPECT_EQ(3u, problem.actions[1].transfer);
+    }
+
+    TEST(JitAllocatorFormat, RejectMalformedSplitActions)
+    {
+        Json j = fixture();
+        for(const char *bad:
+            {"null", "{}", R"([{"place":{}}])",
+             R"([{"split":{"bundle":["result",10],"slice":0,"index":1}}])",
+             R"([{"split":{"bundle":["result",10],"slice":0,"index":1,"transfer":-1}}])"})
+        {
+            j["actions"] = Json::parse(bad);
+            EXPECT_THROW(parse_problem(j.dump()), FormatError);
+        }
+    }
+
     TEST(JitAllocatorFormat, RejectsMalformedProblemAndConnections)
     {
         EXPECT_THROW(parse_problem("{"), FormatError);

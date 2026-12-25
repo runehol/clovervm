@@ -245,6 +245,13 @@ python3 -m unittest discover -s tests/allocation_differential
 python3 tests/allocation_differential/compare.py proofs/jit/fixtures/allocation-blocked.json
 ```
 
+When invoked directly, `allocator_cpp FILE` accepts optional split actions
+and reports the same fields as `allocator_lean --compact FILE` in C++ bundle
+order. Each action selects a slice by its current partition index. An
+unknown bundle fails the fixture. A missing slice or illegal cut adds
+`false` to `accepted` and leaves the partition unchanged. Placement actions
+are unsupported in the C++ runner until milestone 8h.5.
+
 The [comparison harness](../../tests/allocation_differential/compare.py)
 removes the optional `actions` field and passes the same problem to
 `allocator_lean` and `allocator_cpp`. A fixture with an unknown bundle in
