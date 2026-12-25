@@ -1,8 +1,11 @@
 #include "format.h"
 
+#include "../jit_allocation_reference.h"
+
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <fstream>
 #include <limits>
 #include <string>
@@ -52,6 +55,28 @@ namespace cl::jit::allocation::differential
         EXPECT_THROW(
             parse_problem(fixture("allocation-duplicate-anchor").dump()),
             FormatError);
+    }
+
+    TEST(JitAllocatorFormat, GeneratedHistoriesOnSharedProblems)
+    {
+        for(const char *name: {"allocation", "allocation-reversed",
+                               "allocation-fanout", "allocation-actions",
+                               "allocation-reload", "allocation-spill-reuse"})
+        {
+            SCOPED_TRACE(name);
+            Json input = fixture(name);
+            input.erase("actions");
+            const Problem p = parse_problem(input.dump());
+            ASSERT_TRUE(feasible(p.target, p.scan));
+            const PackedProblem packed =
+                finalize(p.target, p.scan, pack(p.scan), p.frequencies);
+            int32_t boundary = 0;
+            for(const StackExtent &cell: p.fixed_cells)
+                boundary =
+                    std::min(boundary, static_cast<int32_t>(cell.byte_offset));
+            ASSERT_NO_FATAL_FAILURE(
+                test::check_histories(p.target, packed, boundary));
+        }
     }
 
     TEST(JitAllocatorFormat, BoundsOwnersSeparatelyFromIndices)

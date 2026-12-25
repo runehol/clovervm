@@ -711,10 +711,12 @@ so the tests can populate occupancy through real placements and evictions.
   from active slices after each step. Derive intervals directly from occurrences
   and split points. Check disjointness, sorted occupancy, retired IDs and the
   pending queue's membership and selection order.
-- [ ] **8h.4b** On shared fixtures and deterministic generated transition
-  sequences, compare first conflicts, ordered intersections, distinct owners
-  and maximum eviction priority with brute-force interference. Run the 8h.4a
-  checks after each transition.
+- [x] **8h.4b** [Generate legal allocation histories](../tests/jit_allocation_histories.cpp)
+  with seeds 0–63 on six shared fixtures and two hand-built problems. Choose
+  any pending slice and compare insertion indices, first conflicts, ordered
+  intersections, distinct owners, maximum eviction priority and eviction
+  permission with brute-force interference. Choose among legal placements
+  and cuts, then run the 8h.4a checks after each transition.
 - [ ] **8h.5** Add `can_place` to validate arbitrary placement requests.
   The production strategy can use its existing checks directly. Check locally
   that rejected placements preserve assignments, partitions, occupancy,

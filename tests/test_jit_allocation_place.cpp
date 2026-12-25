@@ -285,4 +285,10 @@ namespace cl::jit::allocation
         }
         EXPECT_TRUE(state.pending.empty());
     }
+
+    TEST(JitAllocationPlace, GeneratedHistoriesWithFragmentedCoverage)
+    {
+        test::check_histories(test::target, eviction_problem(), 0);
+        test::check_histories(test::target, placement_problem(), 0);
+    }
 }  // namespace cl::jit::allocation
