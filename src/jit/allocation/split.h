@@ -21,6 +21,15 @@ namespace cl::jit::allocation
     bool legal_cut(const Bundle &bundle, const SliceBounds &bounds,
                    const Cut &cut);
 
+    struct SplitBounds
+    {
+        SliceBounds left;
+        SliceBounds right;
+    };
+
+    // Requires a legal cut of a slice in a valid partition.
+    SplitBounds split_bounds(const SliceBounds &parent, const Cut &cut);
+
     // Return a fallback cut iff the slice is splittable.
     std::optional<Cut> find_cut(const Bundle &bundle,
                                 const SliceBounds &bounds);

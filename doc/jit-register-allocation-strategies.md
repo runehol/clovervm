@@ -1178,22 +1178,33 @@ and use from the resulting partition, so the allocator needs no
 
 ### Updating split points
 
-Replace `A` by children `B` and `C`, retaining the old successor `Y` if
-present. Set the incoming fields first. Then compute the two outgoing
-caches from the [adjacency equation](#adjacency-and-ordering).
+For a legal cut at index `k`, [`split_bounds`](../src/jit/allocation/split.cpp)
+derives both children from the parent and the cut alone. Start with the
+parent's outer endpoints and drop any outgoing point equal to the child's
+incoming point.
 
 ```text
-B.incoming = A.incoming
-C.incoming = some R for a transfer cut, none before a definition
+Parent A   [i, j)    incoming A.incoming    outgoing A.outgoing
+Left   B   [i, k)    incoming A.incoming    outgoing cut.transfer
+Right  C   [k, j)    incoming cut.transfer  outgoing A.outgoing
 
-B.outgoing = if B.incoming = C.incoming then none else C.incoming
-C.outgoing = if C.incoming = Y.incoming then none else Y.incoming
+if B.incoming = B.outgoing then B.outgoing := none
+if C.incoming = C.outgoing then C.outgoing := none
 ```
 
-The same equations handle repeated cuts. When `A` receives at `R`, both
-children receive at `R` and `B` has no outgoing point. When `A` supplies
-`R`, its successor already receives at `R`. Then `B` supplies both `C` and
-that successor, and `C` has no outgoing point.
+Before an independent definition, `cut.transfer` is absent. For a transfer
+at `R`, if `A` already receives at `R`, both children receive from the same
+source. If `A` supplies `R`, then `B` supplies both `C` and the old receivers.
+
+**Why the successor lookup can be omitted.** For `B`, this is exactly the
+[adjacency equation](#adjacency-and-ordering). For `C`, the parent's cached
+outgoing point equals the old successor's incoming point except when both
+`A` and its successor receive at the same `P`. Then the cache is empty.
+Ordering puts every occurrence of `A` at ordering position `P`. The slice
+starts with a use, and a later definition would have `Next > P` by
+disjointness of live ranges. So all its occurrences are uses. The strict
+outer bounds exclude either outer cut, leaving only interior cuts at `P`.
+Thus `C` also receives at `P` and its outgoing point must remain empty.
 
 ### Empty slices
 
@@ -1442,8 +1453,8 @@ Before    X | A     | Y
 After     X | B | C | Y
 ```
 
-**Adjacency.** The [split operation](#updating-split-points) computes both
-children's caches directly from their new neighbors. Since `B` inherits
+**Adjacency.** The [split operation](#updating-split-points) gives both
+children the caches required by their new neighbors. Since `B` inherits
 `A.incoming`, the cache of `X` stays correct. If `X` is absent, `B` inherits
 the absent incoming point of the first slice. No other cache changes.
 

@@ -594,8 +594,9 @@ Hold packing and the eviction weight function fixed throughout the search.
   using the index and timing rules in [Lean's `LegalCut`](../proofs/jit/CloverJIT/Allocation/Split.lean).
   [Enumerate candidates](../tests/test_jit_allocation_split.cpp) on small
   slices and check that `find_cut` returns a legal cut exactly when one exists.
-- [ ] **8e.2** Derive both children's bounds. Check cached outgoing points
-  against adjacency, including repeated incoming and outgoing boundaries.
+- [x] **8e.2** Derive [both children's bounds](jit-register-allocation-strategies.md#updating-split-points)
+  from the parent and cut alone. Check cached outgoing points against
+  adjacency, including repeated incoming and outgoing boundaries.
 - [ ] **8e.3** Require an active, unassigned parent. Construct both children
   and replace its ID in the ordered partition. Rejection leaves state unchanged.
 - [ ] **8e.4** Find the owning slice by [binary search on exclusive ends](jit-register-allocation-strategies.md#looking-up-an-occurrence-during-assignment).

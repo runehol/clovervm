@@ -36,6 +36,23 @@ namespace cl::jit::allocation
         return right.kind == OccurrenceKind::Use && p <= right.order_position();
     }
 
+    SplitBounds split_bounds(const SliceBounds &parent, const Cut &cut)
+    {
+        SliceBounds left = parent;
+        SliceBounds right = parent;
+        left.end_idx = cut.index;
+        right.begin_idx = cut.index;
+        left.outgoing = cut.transfer;
+        right.incoming = cut.transfer;
+
+        // Receivers at the same point share the original source.
+        if(left.incoming == left.outgoing)
+            left.outgoing.reset();
+        if(right.incoming == right.outgoing)
+            right.outgoing.reset();
+        return {left, right};
+    }
+
     std::optional<Cut> find_cut(const Bundle &bundle, const SliceBounds &bounds)
     {
         const auto &[begin, end, incoming, outgoing] = bounds;
