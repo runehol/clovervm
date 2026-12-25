@@ -136,6 +136,14 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(compare.compare_actions(data),
                          ("feasible", [True, True, False, True]))
 
+    def test_fixed_cell_width_checked_before_placement(self):
+        data = fixture("allocation-spill-reuse")
+        data["target"]["fixed_cells"].append({"byte_offset": -8, "size": 4})
+        data["live_ranges"] = data["live_ranges"][:1]
+        data["live_ranges"][0]["occurrences"][0]["requirement"] = "xstack0"
+        data["actions"] = [place(1, "xstack1"), place(1, "xstack0")]
+        self.assertEqual(compare.compare_actions(data), ("feasible", [False, True]))
+
     def test_invalid_placement_format(self):
         data = fixture("allocation-reload")
         for bad in ("d0", "t0", "xstack1", {"spill": -1, "size": 8}):

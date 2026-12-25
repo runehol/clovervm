@@ -50,11 +50,11 @@ namespace cl::jit::allocation
             finalize(test::target, scan, pack(scan), frequencies);
         auto state = initial_allocation_state(test::target, problem, 0);
         ASSERT_TRUE(
-            try_place(test::target, problem, state, BundleId(0), 0, x0));
+            try_place(test::target, problem, state, BundleId(0), 0, x0.reg()));
         ASSERT_TRUE(
-            try_place(test::target, problem, state, BundleId(1), 0, x0));
+            try_place(test::target, problem, state, BundleId(1), 0, x0.reg()));
         ASSERT_TRUE(
-            try_place(test::target, problem, state, BundleId(2), 0, x1));
+            try_place(test::target, problem, state, BundleId(2), 0, x1.reg()));
         PlacementSearch search;
         EXPECT_FALSE(search.find_free_placement(test::target, problem, state,
                                                 SliceId(3), frequencies, 1));
@@ -96,11 +96,11 @@ namespace cl::jit::allocation
             finalize(test::target, scan, pack(scan), frequencies);
         auto state = initial_allocation_state(test::target, problem, 0);
         ASSERT_TRUE(
-            try_place(test::target, problem, state, BundleId(0), 0, x0));
+            try_place(test::target, problem, state, BundleId(0), 0, x0.reg()));
         ASSERT_TRUE(
-            try_place(test::target, problem, state, BundleId(1), 0, x0));
+            try_place(test::target, problem, state, BundleId(1), 0, x0.reg()));
         ASSERT_TRUE(
-            try_place(test::target, problem, state, BundleId(2), 0, x1));
+            try_place(test::target, problem, state, BundleId(2), 0, x1.reg()));
 
         PlacementSearch search;
         const SliceId incoming(3);
@@ -132,9 +132,9 @@ namespace cl::jit::allocation
             finalize(test::target, scan, pack(scan), frequencies);
         auto state = initial_allocation_state(test::target, problem, 0);
         ASSERT_TRUE(
-            try_place(test::target, problem, state, BundleId(0), 0, x0));
+            try_place(test::target, problem, state, BundleId(0), 0, x0.reg()));
         ASSERT_TRUE(
-            try_place(test::target, problem, state, BundleId(1), 0, x1));
+            try_place(test::target, problem, state, BundleId(1), 0, x1.reg()));
         PlacementSearch search;
         const SliceId incoming(3);
         // x0 has two overlapping hits but only one owner, tying x1.
@@ -148,7 +148,7 @@ namespace cl::jit::allocation
         }
         // Adding a second owner to x1 breaks the tie even when x1 goes first.
         ASSERT_TRUE(
-            try_place(test::target, problem, state, BundleId(2), 0, x1));
+            try_place(test::target, problem, state, BundleId(2), 0, x1.reg()));
         ASSERT_FALSE(search.find_free_placement(test::target, problem, state,
                                                 incoming, frequencies, 1));
         EXPECT_EQ(x0, search.choose_eviction(state, incoming));
@@ -167,7 +167,7 @@ namespace cl::jit::allocation
             finalize(test::target, scan, pack(scan), frequencies);
         auto state = initial_allocation_state(test::target, problem, 0);
         ASSERT_TRUE(
-            try_place(test::target, problem, state, BundleId(0), 0, x0));
+            try_place(test::target, problem, state, BundleId(0), 0, x0.reg()));
         PlacementSearch search;
         EXPECT_FALSE(search.find_free_placement(test::target, problem, state,
                                                 SliceId(1), frequencies, 1));
@@ -193,9 +193,9 @@ namespace cl::jit::allocation
             finalize(test::target, scan, pack(scan), frequencies);
         auto state = initial_allocation_state(test::target, problem, 0);
         ASSERT_TRUE(
-            try_place(test::target, problem, state, BundleId(0), 0, x0));
+            try_place(test::target, problem, state, BundleId(0), 0, x0.reg()));
         ASSERT_TRUE(
-            try_place(test::target, problem, state, BundleId(1), 0, x1));
+            try_place(test::target, problem, state, BundleId(1), 0, x1.reg()));
         ASSERT_TRUE(try_place(test::target, problem, state, BundleId(2), 0,
                               differential::SpillRequest{8, 0}));
         PlacementSearch search;
@@ -251,9 +251,9 @@ namespace cl::jit::allocation
         ASSERT_TRUE(try_place(test::target, problem, state, BundleId(0), 0,
                               differential::SpillRequest{8, 0}));
         ASSERT_TRUE(
-            try_place(test::target, problem, state, BundleId(1), 0, x0));
+            try_place(test::target, problem, state, BundleId(1), 0, x0.reg()));
         ASSERT_TRUE(
-            try_place(test::target, problem, state, BundleId(2), 0, x1));
+            try_place(test::target, problem, state, BundleId(2), 0, x1.reg()));
         ASSERT_TRUE(try_place(test::target, problem, state, BundleId(3), 0,
                               differential::SpillRequest{8, 1}));
 
@@ -284,10 +284,10 @@ namespace cl::jit::allocation
         {
             auto state =
                 initial_allocation_state(test::target, problem, boundary);
-            ASSERT_TRUE(
-                try_place(test::target, problem, state, BundleId(0), 0, x0));
-            ASSERT_TRUE(
-                try_place(test::target, problem, state, BundleId(1), 0, x1));
+            ASSERT_TRUE(try_place(test::target, problem, state, BundleId(0), 0,
+                                  x0.reg()));
+            ASSERT_TRUE(try_place(test::target, problem, state, BundleId(1), 0,
+                                  x1.reg()));
             const SliceId id(2);
             ASSERT_FALSE(search.find_free_placement(test::target, problem,
                                                     state, id, frequencies, 0));

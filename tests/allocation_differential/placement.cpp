@@ -2,6 +2,8 @@
 
 #include "jit/allocation/place.h"
 
+#include <utility>
+
 namespace cl::jit::allocation::differential
 {
     namespace
@@ -31,6 +33,21 @@ namespace cl::jit::allocation::differential
         }
     }  // namespace
 
+    std::optional<PhysicalLocation>
+    fixed_location(AllocationType type, const PlacementRequest &request)
+    {
+        if(const auto *reg = std::get_if<PhysicalRegister>(&request))
+            return PhysicalLocation::reg(*reg);
+        const auto *cell = std::get_if<StackExtent>(&request);
+        if(!cell || cell->byte_width != byte_width(type) ||
+           !std::in_range<int32_t>(cell->byte_offset))
+            return std::nullopt;
+        // Fixtures identify fixed cells by extent and carry no ABI role.
+        return PhysicalLocation::stack(
+            {StackLocationKind::LocalOrTemporary,
+             static_cast<int32_t>(cell->byte_offset)});
+    }
+
     bool try_place(const AllocationTarget &target, const PackedProblem &problem,
                    AllocationState &state, BundleId bundle, uint64_t index,
                    PlacementRequest request)
@@ -46,13 +63,10 @@ namespace cl::jit::allocation::differential
 
         const AllocationType type = problem.bundle(bundle).type;
         const RequirementSummary &summary = state.slice(id).requirement;
-        if(const auto *location = std::get_if<PhysicalLocation>(&request))
+        if(!std::holds_alternative<SpillRequest>(request))
         {
-            // A raw offset cannot establish spill slot identity or width.
-            if(location->is_stack() &&
-               location->stack().kind() == StackLocationKind::SpillSlot)
-                return false;
-            return accepts(target, type, summary, *location) &&
+            const auto location = fixed_location(type, request);
+            return location && accepts(target, type, summary, *location) &&
                    try_existing(problem, state, id, *location);
         }
 

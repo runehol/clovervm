@@ -265,7 +265,7 @@ namespace cl::jit::allocation::differential
         EXPECT_FALSE(cut.transfer);
         const auto &fixed =
             std::get<PlacementRequest>(problem.actions[1].operation);
-        EXPECT_EQ(-8, std::get<PhysicalLocation>(fixed).stack().byte_offset());
+        EXPECT_EQ((StackExtent{-8, 8}), std::get<StackExtent>(fixed));
         const auto &request =
             std::get<PlacementRequest>(problem.actions[2].operation);
         const auto spill = std::get<SpillRequest>(request);

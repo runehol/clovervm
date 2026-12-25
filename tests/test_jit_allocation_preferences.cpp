@@ -59,19 +59,22 @@ namespace cl::jit::allocation
         const auto [first, last] =
             split(test::target, problem, state, uses, {2, 6});
         PlacementPreferences preferences;
-        ASSERT_TRUE(try_place(test::target, problem, state, bundle, 1, x1));
+        ASSERT_TRUE(
+            try_place(test::target, problem, state, bundle, 1, x1.reg()));
         collect_preferences(problem, state, last, frequencies, preferences);
         EXPECT_TRUE(preferences.empty());
 
         AllocationState receivers = state;
-        ASSERT_TRUE(try_place(test::target, problem, receivers, bundle, 2, x0));
+        ASSERT_TRUE(
+            try_place(test::target, problem, receivers, bundle, 2, x0.reg()));
         collect_preferences(problem, receivers, source, frequencies,
                             preferences);
         ASSERT_EQ(2u, preferences.size());
         expect_benefit(preferences, x0, 100);
         expect_benefit(preferences, x1, 100);
 
-        ASSERT_TRUE(try_place(test::target, problem, state, bundle, 0, x0));
+        ASSERT_TRUE(
+            try_place(test::target, problem, state, bundle, 0, x0.reg()));
         collect_preferences(problem, state, last, frequencies, preferences);
         ASSERT_EQ(1u, preferences.size());
         expect_benefit(preferences, x0, 100);
@@ -119,7 +122,8 @@ namespace cl::jit::allocation
         EXPECT_TRUE(preferences.empty());
         const auto [input, result] =
             split(test::target, problem, state, parent, {2, std::nullopt});
-        ASSERT_TRUE(try_place(test::target, problem, state, bundle, 1, x1));
+        ASSERT_TRUE(
+            try_place(test::target, problem, state, bundle, 1, x1.reg()));
         EXPECT_EQ(x1, state.slice_assignment(result));
         collect_preferences(problem, state, input, frequencies, preferences);
         ASSERT_EQ(1u, preferences.size());
@@ -153,7 +157,7 @@ namespace cl::jit::allocation
             initial_allocation_state(test::target, problem, 0);
         const SliceId parameter = state.owning_slice({BundleId(6), 0});
         ASSERT_TRUE(
-            try_place(test::target, problem, state, BundleId(0), 0, x0));
+            try_place(test::target, problem, state, BundleId(0), 0, x0.reg()));
         for(uint32_t i = 1; i < 6; ++i)
             ASSERT_TRUE(try_place(test::target, problem, state, BundleId(i), 0,
                                   SpillRequest{8, i - 1}));
@@ -163,7 +167,7 @@ namespace cl::jit::allocation
         ASSERT_EQ(6u, preferences.size());
         expect_benefit(preferences, x0, 1);
         ASSERT_TRUE(
-            try_place(test::target, problem, state, BundleId(7), 0, x0));
+            try_place(test::target, problem, state, BundleId(7), 0, x0.reg()));
         collect_preferences(problem, state, parameter, frequencies,
                             preferences);
         ASSERT_EQ(5u, preferences.size());
@@ -171,7 +175,7 @@ namespace cl::jit::allocation
             expect_benefit(preferences, state.spill_region.slot(GPR64Raw, i),
                            i + 2);
         ASSERT_TRUE(
-            try_place(test::target, problem, state, BundleId(0), 0, x1));
+            try_place(test::target, problem, state, BundleId(0), 0, x1.reg()));
         collect_preferences(problem, state, parameter, frequencies,
                             preferences);
         ASSERT_EQ(6u, preferences.size());

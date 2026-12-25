@@ -338,20 +338,20 @@ namespace cl::jit::allocation
         const PackedProblem problem = eviction_problem();
         AllocationState state =
             initial_allocation_state(test::target, problem, 0);
-        const auto x0 = PhysicalLocation::reg(test::gprs[0]);
-        const auto x1 = PhysicalLocation::reg(test::gprs[1]);
+        const PhysicalRegister x0 = test::gprs[0];
+        const PhysicalRegister x1 = test::gprs[1];
         const BundleId victim(0), fixed(3);
         expect_rejected(problem, state, BundleId(99), 0, x0);
         expect_rejected(problem, state, victim, 1, x0);
-        expect_rejected(problem, state, victim, 0,
-                        PhysicalLocation::reg(test::simds[0]));
+        expect_rejected(problem, state, victim, 0, test::simds[0]);
         expect_rejected(problem, state, fixed, 0, x0);
         expect_rejected(problem, state, fixed, 0,
                         differential::SpillRequest{8, 0});
         ASSERT_TRUE(try_place(test::target, problem, state, victim, 0, x1));
         expect_rejected(problem, state, victim, 0, x0);
         ASSERT_TRUE(try_place(test::target, problem, state, fixed, 0, x1));
-        EXPECT_EQ(x1, state.slice_assignment(state.owning_slice({fixed, 0})));
+        EXPECT_EQ(PhysicalLocation::reg(x1),
+                  state.slice_assignment(state.owning_slice({fixed, 0})));
         EXPECT_FALSE(state.slice_assignment(state.owning_slice({victim, 0})));
         expect_rejected(problem, state, victim, 0, x1);
         ASSERT_TRUE(try_place(test::target, problem, state, victim, 0, x0));
@@ -372,7 +372,8 @@ namespace cl::jit::allocation
         ASSERT_TRUE(try_place(test::target, problem, state, first, 0, slot));
         const auto location =
             state.spill_region.slot(AllocationType::GPR64Raw, 0);
-        expect_rejected(problem, state, gap, 0, location);
+        expect_rejected(problem, state, gap, 0,
+                        StackExtent{location.stack().byte_offset(), 8});
         expect_rejected(problem, state, gap, 0, SpillRequest{16, 0});
         ASSERT_TRUE(try_place(test::target, problem, state, gap, 0, slot));
         EXPECT_EQ(location,
@@ -406,10 +407,10 @@ namespace cl::jit::allocation
         const SliceId parent = state.owning_slice({bundle, 0});
         const auto [left, right] =
             split(test::target, problem, state, parent, {1, 2});
-        const auto reg = PhysicalLocation::reg(test::gprs[0]);
+        const PhysicalRegister reg = test::gprs[0];
         ASSERT_TRUE(differential::try_place(test::target, problem, state,
                                             bundle, 1, reg));
-        EXPECT_EQ(reg, state.slice_assignment(right));
+        EXPECT_EQ(PhysicalLocation::reg(reg), state.slice_assignment(right));
         EXPECT_FALSE(state.slice_assignment(left));
         EXPECT_FALSE(state.slice_assignment(parent));
         expect_rejected(problem, state, bundle, 1,

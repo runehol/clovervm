@@ -195,9 +195,8 @@ namespace cl::jit::allocation::differential
             throw FormatError("unknown allocation type");
         }
 
-        PhysicalLocation physical(std::string_view name, TypeName type,
-                                  const std::vector<StackExtent> &cells,
-                                  std::optional<uint8_t> required_width)
+        PlacementRequest physical(std::string_view name, TypeName type,
+                                  const std::vector<StackExtent> &cells)
         {
             if(!name.starts_with(type.prefix))
                 throw FormatError("wrong allocation type");
@@ -212,15 +211,10 @@ namespace cl::jit::allocation::differential
                (name.size() > 1 && name.front() == '0'))
                 throw FormatError("invalid location index");
             if(!stack)
-                return PhysicalLocation::reg(
-                    reg(register_class(type.type), index));
-            if(index >= cells.size() ||
-               (required_width && cells[index].byte_width != *required_width))
-                throw FormatError("unknown or wrong-sized fixed cell");
-            // Fixtures identify fixed cells by offset and carry no ABI role.
-            return PhysicalLocation::stack(
-                {StackLocationKind::LocalOrTemporary,
-                 static_cast<int32_t>(cells[index].byte_offset)});
+                return reg(register_class(type.type), index);
+            if(index >= cells.size())
+                throw FormatError("unknown fixed cell");
+            return cells[index];
         }
 
         LocationRequirement requirement(std::string_view name, TypeName type,
@@ -230,8 +224,11 @@ namespace cl::jit::allocation::differential
                 return AnyLocation{};
             if(name == "any_register")
                 return AnyRegister{};
-            return FixedLocation{
-                physical(name, type, cells, byte_width(type.type))};
+            const auto location =
+                fixed_location(type.type, physical(name, type, cells));
+            if(!location)
+                throw FormatError("wrong-sized fixed cell");
+            return FixedLocation{*location};
         }
 
         PlacementRequest placement(const Json &j, AllocationType type,
@@ -239,7 +236,7 @@ namespace cl::jit::allocation::differential
         {
             if(j.is_string())
                 return physical(j.get_ref<const std::string &>(),
-                                type_name(type), cells, std::nullopt);
+                                type_name(type), cells);
             fields(j, {"spill", "size"});
             return SpillRequest{natural(j.at("size")), natural(j.at("spill"))};
         }
