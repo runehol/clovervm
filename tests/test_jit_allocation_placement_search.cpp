@@ -38,12 +38,14 @@ namespace cl::jit::allocation
         }
     }  // namespace
 
-    TEST(JitPlacementSearch, RetainsResumableConflictsOnlyOnExhaustion)
+    TEST(JitPlacementSearch, CallerDiscardsProbesAfterEachDecision)
     {
-        const LiveRangeScan scan{
+        LiveRangeScan scan{
             {definition(0, 3), definition(1, 7), definition(2, 5),
              through(3, AnyRegister{}, AnyRegister{}), definition(4, 7)},
             {}};
+        // A non-deferred search retains the x0 miss even when x1 is free.
+        scan.live_ranges.back().occurrences.front().requirement = AnyRegister{};
         const auto problem =
             finalize(test::target, scan, pack(scan), frequencies);
         auto state = initial_allocation_state(test::target, problem, 0);
@@ -69,13 +71,14 @@ namespace cl::jit::allocation
         ASSERT_TRUE(second);
         EXPECT_EQ(SliceId(1), second->owner);
         EXPECT_FALSE(saved.remaining.next());
+        search.conflicts.clear();
 
         const auto free = search.find_free_placement(
             test::target, problem, state, SliceId(4), frequencies, 0);
         ASSERT_TRUE(free);
         EXPECT_EQ(x1, free->location);
         EXPECT_EQ(1u, free->insertion_index);
-        EXPECT_TRUE(search.conflicts.empty());
+        EXPECT_EQ(1u, search.conflicts.size());
     }
 
     TEST(JitPlacementSearch, LowerMaximumOutweighsFewerVictims)
@@ -105,7 +108,7 @@ namespace cl::jit::allocation
                                                 incoming, frequencies, 1));
         const auto winner = search.choose_eviction(state, incoming);
         ASSERT_EQ(x0, winner);
-        EXPECT_TRUE(search.conflicts.empty());
+        search.conflicts.clear();
         place(state, problem, incoming, *winner);
         EXPECT_FALSE(state.slice_assignment(SliceId(0)));
         EXPECT_FALSE(state.slice_assignment(SliceId(1)));
@@ -141,6 +144,7 @@ namespace cl::jit::allocation
                 test::target, problem, state, incoming, frequencies, rotation));
             EXPECT_EQ(rotation == 0 ? x0 : x1,
                       search.choose_eviction(state, incoming));
+            search.conflicts.clear();
         }
         // Adding a second owner to x1 breaks the tie even when x1 goes first.
         ASSERT_TRUE(
@@ -169,6 +173,7 @@ namespace cl::jit::allocation
                                                 SliceId(1), frequencies, 1));
         ASSERT_EQ(1u, search.conflicts.size());
         EXPECT_EQ(x0, search.conflicts.front().location);
+        search.conflicts.clear();
         EXPECT_FALSE(search.find_free_placement(test::target, problem, state,
                                                 SliceId(2), frequencies, 0));
         EXPECT_TRUE(search.conflicts.empty());
@@ -257,9 +262,9 @@ namespace cl::jit::allocation
                                                 id, frequencies, 0));
         ASSERT_FALSE(search.choose_eviction(state, id));
         ASSERT_EQ(Fallback::Spill, fallback(state.slice(id)));
-        const auto free = search.choose_spill(problem, state, id);
+        const auto free = search.find_free_spill(problem, state, id);
         ASSERT_TRUE(free);
-        EXPECT_TRUE(search.conflicts.empty());
+        search.conflicts.clear();
         EXPECT_EQ(2u, state.spill_region.count(GPR64));
         EXPECT_EQ(state.spill_region.slot(GPR64, 1), free->location);
         EXPECT_EQ(1u, free->insertion_index);
@@ -267,7 +272,7 @@ namespace cl::jit::allocation
         EXPECT_EQ(free->location, state.slice_assignment(id));
     }
 
-    TEST(JitPlacementSearch, DeferredGrowsOnlyAfterExhaustionAndReportsOverflow)
+    TEST(JitPlacementSearch, DeferredSearchNeverGrowsTheFrame)
     {
         const LiveRangeScan scan{{definition(0, 3), definition(1, 5),
                                   through(2, AnyLocation{}, AnyLocation{})},
@@ -287,18 +292,9 @@ namespace cl::jit::allocation
             ASSERT_FALSE(search.find_free_placement(test::target, problem,
                                                     state, id, frequencies, 0));
             ASSERT_EQ(Fallback::Spill, fallback(state.slice(id)));
-            const auto free = search.choose_spill(problem, state, id);
-            if(boundary == INT32_MIN)
-            {
-                EXPECT_FALSE(free);
-                EXPECT_EQ(boundary, state.spill_region.boundary());
-                EXPECT_EQ(0u, state.spill_region.count(GPR64));
-                continue;
-            }
-            ASSERT_TRUE(free);
-            EXPECT_EQ(1u, state.spill_region.count(GPR64));
-            EXPECT_EQ(state.spill_region.slot(GPR64, 0), free->location);
-            EXPECT_EQ(0u, free->insertion_index);
+            EXPECT_FALSE(search.find_free_spill(problem, state, id));
+            EXPECT_EQ(boundary, state.spill_region.boundary());
+            EXPECT_EQ(0u, state.spill_region.count(GPR64));
         }
     }
 }  // namespace cl::jit::allocation

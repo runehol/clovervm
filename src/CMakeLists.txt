@@ -195,6 +195,8 @@ add_library(libclovervm_objects OBJECT
     jit/allocation_target.h
     jit/allocation/allocation_state.cpp
     jit/allocation/allocation_state.h
+    jit/allocation/assignment.cpp
+    jit/allocation/assignment.h
     jit/allocation/frequency.h
     jit/allocation/packing.cpp
     jit/allocation/packing.h
@@ -211,6 +213,7 @@ add_library(libclovervm_objects OBJECT
     jit/allocation/priority.cpp
     jit/allocation/priority.h
     jit/allocation/placement_search.cpp
+    jit/allocation/placement_search.h
     jit/allocation/probe_order.cpp
     jit/allocation/probe_order.h
     jit/allocation/requirements.cpp

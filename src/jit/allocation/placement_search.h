@@ -23,8 +23,8 @@ namespace cl::jit::allocation
     {
         PlacementPreferences preferences;
         ProbeOrder order;
-        // On exhaustion, saved in probe order for eviction and splitting.
-        // These borrow the problem and state. Clear before Place or Split.
+        // Borrowed until the caller clears them after each decision, before
+        // mutating the assignment or beginning another search.
         std::vector<ConflictProbe> conflicts;
 
         // Requires an active, unassigned slice. Deferred slices fall back
@@ -39,11 +39,11 @@ namespace cl::jit::allocation
         [[nodiscard]] std::optional<PhysicalLocation>
         choose_eviction(AllocationState &state, SliceId id);
 
-        // After failed placement and eviction with Fallback::Spill. Consumes
-        // the search scratch. Only a fresh slot can fail (offset overflow).
+        // After failed placement and eviction with Fallback::Spill. Reuse
+        // the collected preferences. An empty result requires a fresh slot.
         [[nodiscard]] std::optional<FreePlacement>
-        choose_spill(const PackedProblem &problem, AllocationState &state,
-                     SliceId id);
+        find_free_spill(const PackedProblem &problem,
+                        const AllocationState &state, SliceId id);
     };
 }  // namespace cl::jit::allocation
 

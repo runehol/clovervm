@@ -2653,6 +2653,14 @@ in which case removal uses a linear search and rebuilds the heap.
 
 ### Choosing a step
 
+The [C++ assignment loop](../src/jit/allocation/assignment.cpp) chooses a
+step for the head of the pending queue. Selection updates only search
+scratch and conflict marks. The decision holds no references to slices or
+occupancy. Discard the saved probes before applying any decision. A
+`FreshSpill` decision grows the frame only during application. If its
+offset cannot be represented, report `FrameOverflow` and leave the slice
+pending. A blocked slice also remains pending.
+
 Check the [requirement summary](#slice-location-requirements) first.
 `Incompatible` admits no placement. Go directly to a
 [constraint-driven split](#constraint-driven-splits). Otherwise try the

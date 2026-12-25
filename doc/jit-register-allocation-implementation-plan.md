@@ -778,7 +778,10 @@ so the tests can populate occupancy through real placements and evictions.
 - [x] **8i.8c** Share earlier-entry refinement between compatible and
   conflict-free prefixes. Check register availability at later exits and
   favor balanced bisection on ties. Compare with exhaustive cuts on small inputs.
-- [ ] **8i.9** Complete the allocation loop. Start the rotation counter at
+- [x] **8i.9** [Choose and apply assignment steps](../src/jit/allocation/assignment.cpp).
+  Discard borrowed probes between selection and mutation. Allocate fresh
+  slots during application and distinguish frame overflow from a blocked
+  slice. Start the rotation counter at
   zero and advance it once per decision. Report a blocked state only
   after ruling out permitted steps for the selected pending slice.
 - [ ] **8i.10** Exercise the C++ strategy on shared fixtures and generated
