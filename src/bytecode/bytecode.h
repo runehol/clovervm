@@ -66,12 +66,14 @@ namespace cl
         Constant,
         Smi8,
         Register,
+        RegisterSmi8,
         RegisterRegister,
         ConstantRegister,
         ConstantRegisterRegister,
         RegisterRegisterConstantRegister,
         RegisterCount,
         ConstantModuleGlobalReadCache,
+        ConstantModuleGlobalReadCacheRegister,
         ConstantModuleGlobalMutationCache,
         RegisterConstantAttributeReadCache,
         RegisterConstantAttributeMutationCache,
@@ -228,6 +230,9 @@ namespace cl
                 return make_bytecode_format_info(Operand::Smi8);
             case BytecodeFormat::Register:
                 return make_bytecode_format_info(Operand::Register);
+            case BytecodeFormat::RegisterSmi8:
+                return make_bytecode_format_info(Operand::Register,
+                                                 Operand::Smi8);
             case BytecodeFormat::RegisterRegister:
                 return make_bytecode_format_info(Operand::Register,
                                                  Operand::Register);
@@ -247,6 +252,10 @@ namespace cl
             case BytecodeFormat::ConstantModuleGlobalReadCache:
                 return make_bytecode_format_info(
                     Operand::Constant, Operand::ModuleGlobalReadCache);
+            case BytecodeFormat::ConstantModuleGlobalReadCacheRegister:
+                return make_bytecode_format_info(Operand::Constant,
+                                                 Operand::ModuleGlobalReadCache,
+                                                 Operand::Register);
             case BytecodeFormat::ConstantModuleGlobalMutationCache:
                 return make_bytecode_format_info(
                     Operand::Constant, Operand::ModuleGlobalMutationCache);

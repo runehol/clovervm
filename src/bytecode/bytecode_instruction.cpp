@@ -311,6 +311,14 @@ namespace cl
                 effects.destination_register(0);
                 break;
 
+            case Bytecode::MovSmi:
+                effects.destination_register(0);
+                break;
+
+            case Bytecode::LdaGlobalTo:
+                effects.destination_register(2);
+                break;
+
             case Bytecode::StaGlobal:
                 effects.source_accumulator();
                 break;
@@ -355,6 +363,12 @@ namespace cl
             case Bytecode::DelItem:
                 effects.source_register(0);
                 effects.source_accumulator();
+                effects.destination_accumulator();
+                break;
+
+            case Bytecode::GetItemFrom:
+                effects.source_register(0);
+                effects.source_register(1);
                 effects.destination_accumulator();
                 break;
 

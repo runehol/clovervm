@@ -174,10 +174,12 @@ namespace cl::jit
                     break;
                 }
             case Bytecode::LdaSmi:
-                assert(instruction.operands().size() == 1);
+            case Bytecode::MovSmi:
+                assert(instruction.operands().back().kind ==
+                       BytecodeOperandKind::Smi8);
                 outputs.push_back(emit_constant(
-                    block,
-                    Value::from_smi(instruction.operands()[0].signed_value())));
+                    block, Value::from_smi(
+                               instruction.operands().back().signed_value())));
                 break;
             case Bytecode::LdaTrue:
                 outputs.push_back(emit_constant(block, Value::True()));

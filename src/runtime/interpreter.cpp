@@ -3555,6 +3555,15 @@ namespace cl
         COMPLETE();
     }
 
+    static INTERP_CC Value op_mov_smi(PARAMS)
+    {
+        START(bytecode_length(Bytecode::MovSmi));
+        int8_t dst_reg = pc[1];
+        int8_t smi = pc[2];
+        fp[dst_reg] = Value::from_smi(smi);
+        COMPLETE();
+    }
+
     static INTERP_CC Value op_del_local(PARAMS)
     {
         START(2);
@@ -3608,11 +3617,11 @@ namespace cl
         return plan.storage_owner->read_storage_location(plan.storage_location);
     }
 
-    NOINLINE static INTERP_CC Value op_lda_global_cache_miss(PARAMS)
+    static Value load_module_global_on_cache_miss(ThreadState *thread,
+                                                  CodeObject *code_object,
+                                                  uint8_t name_idx,
+                                                  uint8_t cache_idx)
     {
-        START(3);
-        uint8_t name_idx = pc[1];
-        uint8_t cache_idx = pc[2];
         TValue<String> name = TValue<String>::from_value_assumed(
             code_object->constant_table[name_idx].value());
         ModuleObject *module = code_object->get_defining_module().extract();
@@ -3624,7 +3633,14 @@ namespace cl
         {
             cache.populate(thread, code_object, descriptor);
         }
-        accumulator = load_module_global_from_plan(descriptor.plan);
+        return load_module_global_from_plan(descriptor.plan);
+    }
+
+    NOINLINE static INTERP_CC Value op_lda_global_cache_miss(PARAMS)
+    {
+        START(3);
+        accumulator =
+            load_module_global_on_cache_miss(thread, code_object, pc[1], pc[2]);
         if(unlikely(accumulator.is_not_present()))
         {
             MUSTTAIL return module_global_name_error(ARGS);
@@ -3643,6 +3659,35 @@ namespace cl
             MUSTTAIL return op_lda_global_cache_miss(ARGS);
         }
         accumulator = load_module_global_slot_from_plan_inline(cache.slot);
+        COMPLETE();
+    }
+
+    NOINLINE static INTERP_CC Value op_lda_global_to_cache_miss(PARAMS)
+    {
+        START(bytecode_length(Bytecode::LdaGlobalTo));
+        Value result =
+            load_module_global_on_cache_miss(thread, code_object, pc[1], pc[2]);
+        if(unlikely(result.is_not_present()))
+        {
+            accumulator = result;
+            MUSTTAIL return module_global_name_error(ARGS);
+        }
+        fp[int8_t(pc[3])] = result;
+        COMPLETE();
+    }
+
+    static INTERP_CC Value op_lda_global_to(PARAMS)
+    {
+        START(bytecode_length(Bytecode::LdaGlobalTo));
+        uint8_t cache_idx = pc[2];
+        ModuleGlobalReadInlineCache &cache =
+            code_object->inline_caches.module_global_read_caches[cache_idx];
+        if(unlikely(!cache.matches()))
+        {
+            MUSTTAIL return op_lda_global_to_cache_miss(ARGS);
+        }
+        fp[int8_t(pc[3])] =
+            load_module_global_slot_from_plan_inline(cache.slot);
         COMPLETE();
     }
 
@@ -3891,6 +3936,19 @@ namespace cl
                 thread, fp, pc, dispatch, code_object, accumulator,
                 OperatorDispatchTableId::GetItem, cache_idx, receiver, key,
                 pc + 3);
+        MUSTTAIL return next_dispatch_fun(ARGS);
+    }
+
+    static INTERP_CC Value op_get_item_from(PARAMS)
+    {
+        Value receiver = fp[int8_t(pc[1])];
+        Value key = fp[int8_t(pc[2])];
+        uint8_t cache_idx = pc[3];
+        DispatchTableEntry next_dispatch_fun =
+            dispatch_cached_direct_binary_operator(
+                thread, fp, pc, dispatch, code_object, accumulator,
+                OperatorDispatchTableId::GetItem, cache_idx, receiver, key,
+                pc + bytecode_length(Bytecode::GetItemFrom));
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
@@ -7452,6 +7510,7 @@ namespace cl
         SET_TABLE_ENTRY(Bytecode::Mov, op_mov);
         SET_TABLE_ENTRY(Bytecode::LdaConstant, op_lda_constant);
         SET_TABLE_ENTRY(Bytecode::LdaSmi, op_lda_smi);
+        SET_TABLE_ENTRY(Bytecode::MovSmi, op_mov_smi);
         SET_TABLE_ENTRY(Bytecode::LdaTrue, op_lda_true);
         SET_TABLE_ENTRY(Bytecode::LdaFalse, op_lda_false);
         SET_TABLE_ENTRY(Bytecode::LdaNone, op_lda_none);
@@ -7520,6 +7579,7 @@ namespace cl
                         op_check_ternary_operator_not_implemented);
 
         SET_TABLE_ENTRY(Bytecode::LdaGlobal, op_lda_global);
+        SET_TABLE_ENTRY(Bytecode::LdaGlobalTo, op_lda_global_to);
         SET_TABLE_ENTRY(Bytecode::StaGlobal, op_sta_global);
         SET_TABLE_ENTRY(Bytecode::DelGlobal, op_del_global);
         SET_TABLE_ENTRY(Bytecode::DelLocal, op_del_local);
@@ -7529,6 +7589,7 @@ namespace cl
         SET_TABLE_ENTRY(Bytecode::StoreAttr, op_store_attr);
         SET_TABLE_ENTRY(Bytecode::DelAttr, op_del_attr);
         SET_TABLE_ENTRY(Bytecode::GetItem, op_get_item);
+        SET_TABLE_ENTRY(Bytecode::GetItemFrom, op_get_item_from);
         SET_TABLE_ENTRY(Bytecode::SetItem, op_set_item);
         SET_TABLE_ENTRY(Bytecode::DelItem, op_del_item);
         SET_TABLE_ENTRY(Bytecode::CallSpecialMethod0, op_call_special_method0);

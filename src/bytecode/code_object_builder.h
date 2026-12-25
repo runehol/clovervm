@@ -318,6 +318,9 @@ namespace cl
                                                    uint32_t reg);
         Expected<uint32_t> emit_lda_global(uint32_t source_offset,
                                            uint8_t name_idx);
+        Expected<uint32_t> emit_lda_global_to(uint32_t source_offset,
+                                              uint8_t name_idx,
+                                              uint32_t dst_reg);
         Expected<uint32_t> emit_star(uint32_t source_offset, uint32_t reg);
         Expected<uint32_t> emit_mov(uint32_t source_offset, uint32_t dst_reg,
                                     uint32_t src_reg);
@@ -336,6 +339,8 @@ namespace cl
         Expected<uint32_t> emit_lda_true(uint32_t source_offset);
         Expected<uint32_t> emit_lda_false(uint32_t source_offset);
         Expected<uint32_t> emit_lda_smi(uint32_t source_offset, int8_t smi);
+        Expected<uint32_t> emit_mov_smi(uint32_t source_offset,
+                                        uint32_t dst_reg, int8_t smi);
         Expected<uint32_t> emit_lda_constant(uint32_t source_offset,
                                              uint8_t constant_idx);
         Expected<uint32_t> emit_return(uint32_t source_offset);
@@ -452,6 +457,9 @@ namespace cl
                                  uint8_t missing_exception_message_idx);
         Expected<uint32_t> emit_get_item(uint32_t source_offset,
                                          uint32_t receiver_reg);
+        Expected<uint32_t> emit_get_item_from(uint32_t source_offset,
+                                              uint32_t receiver_reg,
+                                              uint32_t key_reg);
         Expected<uint32_t> emit_set_item(uint32_t source_offset,
                                          uint32_t receiver_reg,
                                          uint32_t value_reg);

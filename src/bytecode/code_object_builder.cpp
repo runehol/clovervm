@@ -347,6 +347,17 @@ namespace cl
             source_offset, Bytecode::LdaGlobal, name_idx, cache_idx);
     }
 
+    Expected<uint32_t>
+    CodeObjectBuilder::emit_lda_global_to(uint32_t source_offset,
+                                          uint8_t name_idx, uint32_t dst_reg)
+    {
+        uint8_t cache_idx = CL_TRY(allocate_module_global_read_cache());
+        uint32_t result = CL_TRY(emit_opcode_constant_idx_cache_idx(
+            source_offset, Bytecode::LdaGlobalTo, name_idx, cache_idx));
+        emplace_back(source_offset, encode_reg(dst_reg));
+        return Expected<uint32_t>::ok(result);
+    }
+
     Expected<uint32_t> CodeObjectBuilder::emit_star(uint32_t source_offset,
                                                     uint32_t reg)
     {
@@ -426,6 +437,17 @@ namespace cl
                                                        int8_t smi)
     {
         return emit_opcode_smi(source_offset, Bytecode::LdaSmi, smi);
+    }
+
+    Expected<uint32_t> CodeObjectBuilder::emit_mov_smi(uint32_t source_offset,
+                                                       uint32_t dst_reg,
+                                                       int8_t smi)
+    {
+        uint32_t result =
+            emplace_back(source_offset, uint8_t(Bytecode::MovSmi));
+        emplace_back(source_offset, encode_reg(dst_reg));
+        emplace_back(source_offset, uint8_t(smi));
+        return Expected<uint32_t>::ok(result);
     }
 
     Expected<uint32_t>
@@ -863,6 +885,18 @@ namespace cl
         uint32_t result =
             emplace_back(source_offset, uint8_t(Bytecode::GetItem));
         emplace_back(source_offset, encode_reg(receiver_reg));
+        emplace_back(source_offset, cache_idx);
+        return Expected<uint32_t>::ok(result);
+    }
+
+    Expected<uint32_t> CodeObjectBuilder::emit_get_item_from(
+        uint32_t source_offset, uint32_t receiver_reg, uint32_t key_reg)
+    {
+        uint8_t cache_idx = CL_TRY(allocate_operator_cache());
+        uint32_t result =
+            emplace_back(source_offset, uint8_t(Bytecode::GetItemFrom));
+        emplace_back(source_offset, encode_reg(receiver_reg));
+        emplace_back(source_offset, encode_reg(key_reg));
         emplace_back(source_offset, cache_idx);
         return Expected<uint32_t>::ok(result);
     }

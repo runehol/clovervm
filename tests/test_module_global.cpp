@@ -505,6 +505,31 @@ TEST(ModuleGlobalBytecode, LoadModuleGlobalMissingNameRaisesNameError)
     context.thread()->clear_pending_exception();
 }
 
+TEST(ModuleGlobalBytecode, LoadGlobalToCommitsOnlyOnSuccess)
+{
+    test::VmTestContext context;
+    Value result = context.run_file(LR"py(
+def read():
+    value = 9
+    try:
+        value = target
+    except NameError:
+        pass
+    return value
+
+assert read() == 9
+target = 42
+assert read() == 42
+assert read() == 42
+target = 43
+assert read() == 43
+del target
+assert read() == 9
+read()
+)py");
+    EXPECT_EQ(Value::from_smi(9), result);
+}
+
 TEST(ModuleGlobalBytecode, StoreModuleGlobalWritesModuleSlot)
 {
     test::VmTestContext context;

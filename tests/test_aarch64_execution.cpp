@@ -2002,7 +2002,7 @@ def run(): return reduce(subtract, [10, 2, 3])
                 auto &state = *static_cast<Observation *>(opaque);
                 if(code != state.code ||
                    code->code[pc_offset] !=
-                       static_cast<uint8_t>(Bytecode::LdaGlobal))
+                       static_cast<uint8_t>(Bytecode::LdaGlobalTo))
                 {
                     return;
                 }
@@ -2168,7 +2168,8 @@ def run(fail):
                     return;
                 }
                 ++observation.polls;
-                EXPECT_EQ(Bytecode::LdaGlobal, Bytecode(code->code[pc_offset]));
+                EXPECT_EQ(Bytecode::LdaGlobalTo,
+                          Bytecode(code->code[pc_offset]));
                 EXPECT_EQ(Value::from_smi(3), accumulator);
                 EXPECT_EQ(fp - code->get_interpreter_below_fp_slots(),
                           record.frame_low());

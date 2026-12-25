@@ -329,26 +329,34 @@ namespace cl
             return ok == AstOperatorKind::IN || ok == AstOperatorKind::NOT_IN;
         }
 
+        std::optional<int8_t> smi8_literal(int32_t node_idx) const
+        {
+            AstKind kind = av.kinds[node_idx];
+            if(kind.node_kind != AstNodeKind::EXPRESSION_LITERAL ||
+               kind.operator_kind != AstOperatorKind::NUMBER)
+            {
+                return std::nullopt;
+            }
+
+            Value value = av.constants[node_idx];
+            if(!value.is_smi8())
+            {
+                return std::nullopt;
+            }
+            return int8_t(value.get_smi());
+        }
+
         std::optional<int8_t> check_binary_acc_smi_immediate(
             AstOperatorKind op_kind, OpTableEntry entry, int32_t rhs_idx) const
         {
-            AstKind rhs_kind = av.kinds[rhs_idx];
-            if(entry.binary_acc_smi == Bytecode::Invalid ||
-               rhs_kind.node_kind != NumericalConstant.node_kind ||
-               rhs_kind.operator_kind != NumericalConstant.operator_kind)
+            if(entry.binary_acc_smi == Bytecode::Invalid)
             {
                 return std::nullopt;
             }
 
-            Value rhs = av.constants[rhs_idx];
-            if(!rhs.is_smi8())
-            {
-                return std::nullopt;
-            }
-
-            int8_t immediate = rhs.get_smi();
-            if(op_kind == AstOperatorKind::LEFTSHIFT &&
-               (immediate < 0 || immediate >= 64))
+            std::optional<int8_t> immediate = smi8_literal(rhs_idx);
+            if(op_kind == AstOperatorKind::LEFTSHIFT && immediate.has_value() &&
+               (*immediate < 0 || *immediate >= 64))
             {
                 return std::nullopt;
             }
@@ -386,6 +394,22 @@ namespace cl
         {
             assert(scopes.deletes[node_idx].has_value());
             return *scopes.deletes[node_idx];
+        }
+
+        bool is_global_reference(int32_t node_idx) const
+        {
+            return av.kinds[node_idx].node_kind ==
+                       AstNodeKind::EXPRESSION_VARIABLE_REFERENCE &&
+                   load_access(node_idx).scope == BindingScope::Global;
+        }
+
+        Expected<void> emit_global_load_to(int32_t node_idx, RegisterIndex dst)
+        {
+            uint8_t name_idx =
+                CL_TRY(code_obj->allocate_constant(av.constants[node_idx]));
+            CL_TRY(code_obj->emit_lda_global_to(av.source_offsets[node_idx],
+                                                name_idx, dst));
+            return Expected<void>::ok();
         }
 
         Expected<void> emit_variable_load(uint32_t source_offset,
@@ -508,9 +532,6 @@ namespace cl
             RegisterIndex register_index;
         };
 
-        static constexpr AstKind NumericalConstant =
-            AstKind(AstNodeKind::EXPRESSION_LITERAL, AstOperatorKind::NUMBER);
-
         Expected<ValueLocation>
         codegen_node_into_value_location(int32_t node_idx)
         {
@@ -548,6 +569,21 @@ namespace cl
         Expected<ScopedRegister> codegen_node_into_a_register(int32_t node_idx)
         {
             uint32_t source_offset = av.source_offsets[node_idx];
+            if(std::optional<int8_t> immediate = smi8_literal(node_idx))
+            {
+                TemporaryReg temp(*code_obj);
+                RegisterIndex reg(temp);
+                CL_TRY(code_obj->emit_mov_smi(source_offset, reg, *immediate));
+                return Expected<ScopedRegister>::ok({reg, std::move(temp)});
+            }
+            if(is_global_reference(node_idx))
+            {
+                TemporaryReg temp(*code_obj);
+                RegisterIndex reg(temp);
+                CL_TRY(emit_global_load_to(node_idx, reg));
+                return Expected<ScopedRegister>::ok({reg, std::move(temp)});
+            }
+
             ValueLocation location =
                 CL_TRY(codegen_node_into_value_location(node_idx));
             if(location.is_register() &&
@@ -576,6 +612,16 @@ namespace cl
                                                            RegisterIndex reg)
         {
             uint32_t source_offset = av.source_offsets[node_idx];
+            if(std::optional<int8_t> immediate = smi8_literal(node_idx))
+            {
+                CL_TRY(code_obj->emit_mov_smi(source_offset, reg, *immediate));
+                return Expected<void>::ok();
+            }
+            if(is_global_reference(node_idx))
+            {
+                return emit_global_load_to(node_idx, reg);
+            }
+
             ValueLocation location =
                 CL_TRY(codegen_node_into_value_location(node_idx));
             if(location.is_register())
@@ -2030,8 +2076,8 @@ namespace cl
             std::optional<int8_t> immediate = check_binary_acc_smi_immediate(
                 kind.operator_kind, entry, children[1]);
 
-            CL_TRY(code_obj->emit_ldar(source_offset, key_reg.reg));
-            CL_TRY(code_obj->emit_get_item(source_offset, receiver_reg.reg));
+            CL_TRY(code_obj->emit_get_item_from(source_offset, receiver_reg.reg,
+                                                key_reg.reg));
 
             if(immediate.has_value())
             {
@@ -3411,9 +3457,19 @@ namespace cl
                     {
                         ScopedRegister receiver_reg =
                             CL_TRY(codegen_node_into_a_register(children[0]));
-                        CL_TRY(codegen_node(children[1]));
-                        CL_TRY(code_obj->emit_get_item(source_offset,
-                                                       receiver_reg.reg));
+                        ValueLocation key = CL_TRY(
+                            codegen_node_into_value_location(children[1]));
+                        if(key.is_register())
+                        {
+                            CL_TRY(code_obj->emit_get_item_from(
+                                source_offset, receiver_reg.reg,
+                                key.register_index));
+                        }
+                        else
+                        {
+                            CL_TRY(code_obj->emit_get_item(source_offset,
+                                                           receiver_reg.reg));
+                        }
                         break;
                     }
                     CL_TRY(codegen_binary_expression(node_idx));

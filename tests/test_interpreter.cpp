@@ -3552,6 +3552,84 @@ TEST(Interpreter, subscript_load_caches_inline_key_shape)
     EXPECT_EQ(nullptr, cache.function);
 }
 
+TEST(Interpreter, register_key_subscript_preserves_aliases_and_exceptions)
+{
+    test::VmTestContext context;
+    Value result = context.run_file(LR"(
+class Bag:
+    def __getitem__(self, key):
+        if key is self:
+            return 17
+        raise KeyError(key)
+
+def read(obj, key):
+    try:
+        return obj[key]
+    except KeyError:
+        return key
+
+def alias(obj):
+    return obj[obj]
+
+def checked(obj, present):
+    if present:
+        key = 0
+    return obj[key]
+
+bag = Bag()
+assert alias(bag) == 17
+assert alias(bag) == 17
+assert read(bag, 3) == 3
+assert read(bag, 4) == 4
+assert read([5], 0) == 5
+try:
+    checked(bag, False)
+    assert False
+except UnboundLocalError:
+    pass
+checked([42], True)
+)");
+    EXPECT_EQ(Value::from_smi(42), result);
+}
+
+TEST(HeavyInterpreter, register_key_survives_getitem_descriptor_reentry)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObject *code = context.compile_file(LR"(
+class Descriptor:
+    def __get__(self, obj, owner):
+        def lookup(key):
+            if key.fail:
+                raise KeyError(key)
+            return key
+        return lookup
+
+class Bag:
+    __getitem__ = Descriptor()
+
+class Key:
+    pass
+
+def read(bag, key):
+    try:
+        return bag[key]
+    except KeyError:
+        return None
+
+bag = Bag()
+key = Key()
+key.fail = False
+assert read(bag, key) is key
+key.fail = True
+assert read(bag, key) is None
+)");
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
+    ASSERT_FALSE(
+        context.thread()->run_clovervm_code_object(code).is_exception_marker());
+}
+
 TEST(Interpreter, subscript_load_caches_getitem_with_default_arguments)
 {
     test::VmTestContext test_context;

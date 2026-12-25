@@ -161,6 +161,42 @@ namespace cl::jit
                   return_instruction.return_value().instruction_id());
     }
 
+    TEST(JitCoreBytecodeTranslator, MovSmiPreservesAccumulatorInSideExit)
+    {
+        TranslatorFixture fixture;
+        uint32_t resume_pc;
+        {
+            CodeObjectBuilder::TemporaryReg dst(fixture.code_builder);
+            fixture.code_builder.emit_lda_smi(0, 127).value();
+            fixture.code_builder.emit_mov_smi(0, dst, -128).value();
+            resume_pc = fixture.code_builder.emit_to_bool(0).value();
+            fixture.code_builder.emit_return(0).value();
+        }
+
+        ControlFlowGraph *graph = fixture.translate();
+        Block *entry = graph->normal_entry_block();
+        auto constants = instructions_of_kind(entry, InstructionKind::Const);
+        auto snapshots = instructions_of_kind(entry, InstructionKind::Snapshot);
+        ASSERT_EQ(2u, constants.size());
+        ASSERT_EQ(1u, snapshots.size());
+        EXPECT_EQ(Value::from_smi(127),
+                  constants[0].as<ConstInstruction>().constant());
+        EXPECT_EQ(Value::from_smi(-128),
+                  constants[1].as<ConstInstruction>().constant());
+        SnapshotInstruction snapshot =
+            snapshots.front().as<SnapshotInstruction>();
+        EXPECT_EQ(resume_pc, snapshot.resume_pc_offset());
+        const BytecodeStateOrder &order = graph->bytecode_state_order().value();
+        ProgramValueRefRange captured = snapshot.captured_values();
+        ASSERT_EQ(order.size(), captured.size());
+        EXPECT_EQ(
+            constants[0].id(),
+            captured[BytecodeStateOrder::AccumulatorPosition].instruction_id());
+        EXPECT_EQ(
+            constants[1].id(),
+            captured[order.position_for_frame_offset(-1)].instruction_id());
+    }
+
     TEST(JitCoreBytecodeTranslator, RegistersExceptionEntryBlocks)
     {
         TranslatorFixture fixture;
