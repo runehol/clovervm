@@ -667,7 +667,7 @@ Hold packing and the eviction weight function fixed throughout the search.
   across gaps. [Test](../tests/test_jit_allocation_overlap.cpp) touching
   intervals, clipping, exhaustion and independent resumption after a copy.
 - [x] **8g.3** [Probe an eligible location](../src/jit/allocation/overlap.h)
-  for occupancy. Return no conflict if free. Otherwise save the candidate
+  for occupancy. Return a `FreePlacement` if free. Otherwise save the candidate
   location, first clipped intersection and remaining iterator in `ConflictProbe`.
 - [x] **8g.4** [Deduplicate conflicting slices](jit-register-allocation-strategies.md#tracking-conflicting-slices)
   with one generation per decision. [Summarize each candidate](../src/jit/allocation/allocation_state.cpp)
@@ -684,8 +684,10 @@ so the tests can populate occupancy through real placements and evictions.
   registers and fixed stack cells permit eviction only when the maximum
   victim priority is strictly below the incoming priority. Ordinary spill
   slots must be free.
-- [ ] **8h.2** Install conflict-free placements, including the fast path for
-  a single interval.
+- [x] **8h.2** [Install conflict-free placements](../src/jit/allocation/place.cpp).
+  Save the first insertion index in `FreePlacement` during the probe. Insert
+  a single interval directly or merge clipped intervals into reusable scratch
+  storage, preserving occupants in the gaps.
 - [ ] **8h.3** Combine eviction and placement in a [filtered merge](jit-register-allocation-strategies.md#updating-occupancy-during-placement).
   Clear each victim once and remove all its intervals, including those
   outside the incoming slice's coverage.

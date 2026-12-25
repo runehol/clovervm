@@ -86,6 +86,7 @@ namespace cl::jit::allocation
 
         SpillRegion spill_region;
         OccupancyTable occupancy;
+        Occupancy occupancy_scratch;
         ConflictMarks conflict_marks;
         std::vector<Slice> slices;
         std::vector<std::optional<PhysicalLocation>> slice_assignments;

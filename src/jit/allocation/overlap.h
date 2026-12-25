@@ -5,18 +5,33 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstddef>
 #include <optional>
 #include <span>
+#include <variant>
 
 namespace cl::jit::allocation
 {
+    // Disjoint intervals have increasing stops. Keep the first interval
+    // that could overlap start, even if it starts before that position.
+    inline std::span<const OccupiedInterval>
+    skip_before(std::span<const OccupiedInterval> entries, Position start)
+    {
+        if(entries.empty() || entries.front().interval.stop > start)
+            return entries;
+        const auto first = std::ranges::upper_bound(
+            entries, start, {},
+            [](const OccupiedInterval &e) { return e.interval.stop; });
+        return {first, entries.end()};
+    }
+
     // All three inputs must remain alive and unchanged throughout the probe.
     // Copies resume independently. Discard them before Place or Split.
     class OverlapIterator
     {
     public:
         OverlapIterator(const Bundle &bundle, const SliceCoverage &coverage,
-                        const Occupancy &occupancy)
+                        std::span<const OccupiedInterval> occupancy)
             : bundle_(&bundle), coverage_(&coverage),
               interval_(coverage.first_interval), remaining_(occupancy)
         {
@@ -30,18 +45,9 @@ namespace cl::jit::allocation
             while(!remaining_.empty())
             {
                 const Interval a = coverage_->interval(*bundle_, interval_);
-                if(remaining_.front().interval.stop <= a.start)
-                {
-                    // On entry or after a gap, skip all occupants ending
-                    // before or exactly at the next covered position.
-                    const auto first = std::ranges::upper_bound(
-                        remaining_, a.start, {}, [](const OccupiedInterval &e) {
-                            return e.interval.stop;
-                        });
-                    remaining_ = {first, remaining_.end()};
-                    if(remaining_.empty())
-                        break;
-                }
+                remaining_ = skip_before(remaining_, a.start);
+                if(remaining_.empty())
+                    break;
 
                 const auto &[b, owner] = remaining_.front();
                 if(b.stop <= a.stop)
@@ -75,16 +81,28 @@ namespace cl::jit::allocation
         OverlapIterator remaining;
     };
 
+    struct FreePlacement
+    {
+        PhysicalLocation location;
+        // Index for the first interval, before probing any later gaps.
+        size_t insertion_index;
+    };
+
+    using ProbeResult = std::variant<FreePlacement, ConflictProbe>;
+
     // Probe occupancy only. The caller selects eligible locations and keeps
     // the inputs stable until all saved probes have been discarded.
-    [[nodiscard]] inline std::optional<ConflictProbe>
-    probe(const Bundle &bundle, const SliceCoverage &coverage,
-          const OccupancyTable &occupancy, PhysicalLocation location)
+    [[nodiscard]] inline ProbeResult probe(const Bundle &bundle,
+                                           const SliceCoverage &coverage,
+                                           const OccupancyTable &occupancy,
+                                           PhysicalLocation location)
     {
-        OverlapIterator it(bundle, coverage, occupancy.lookup(location));
+        const Occupancy &entries = occupancy.lookup(location);
+        const auto suffix = skip_before(entries, coverage.start);
+        OverlapIterator it(bundle, coverage, suffix);
         const auto first = it.next();
         if(!first)
-            return std::nullopt;
+            return FreePlacement{location, entries.size() - suffix.size()};
         return ConflictProbe{location, *first, it};
     }
 }  // namespace cl::jit::allocation

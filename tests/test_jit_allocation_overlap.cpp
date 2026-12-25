@@ -17,8 +17,14 @@ namespace cl::jit::allocation
         occupancy.get_or_create(reg) = {{{0, 2}, SliceId(0)},
                                         {{8, 14}, SliceId(1)},
                                         {{22, 26}, SliceId(2)}};
-        EXPECT_FALSE(probe(bundle, coverage, occupancy, reg));
-        EXPECT_FALSE(probe(bundle, coverage, occupancy, spill));
+        const auto gap =
+            std::get<FreePlacement>(probe(bundle, coverage, occupancy, reg));
+        EXPECT_TRUE(gap.location.exactly_matches(reg));
+        EXPECT_EQ(1u, gap.insertion_index);
+        const auto empty =
+            std::get<FreePlacement>(probe(bundle, coverage, occupancy, spill));
+        EXPECT_TRUE(empty.location.exactly_matches(spill));
+        EXPECT_EQ(0u, empty.insertion_index);
     }
 
     TEST(JitAllocationOverlap, ProbeSavesCandidateAndResumesAfterFirstConflict)
@@ -35,22 +41,23 @@ namespace cl::jit::allocation
                                         {{18, 24}, SliceId(4)}};
         occupancy.get_or_create(stack) = {{{10, 30}, SliceId(5)}};
 
-        auto saved = probe(bundle, coverage, occupancy, reg);
-        auto other = probe(bundle, coverage, occupancy, stack);
-        ASSERT_TRUE(saved);
-        ASSERT_TRUE(other);
-        EXPECT_TRUE(other->location.exactly_matches(stack));
-        EXPECT_EQ((OccupiedInterval{{14, 22}, SliceId(5)}), other->first);
-        EXPECT_FALSE(other->remaining.next());
+        auto saved =
+            std::get<ConflictProbe>(probe(bundle, coverage, occupancy, reg));
+        auto other =
+            std::get<ConflictProbe>(probe(bundle, coverage, occupancy, stack));
 
-        EXPECT_TRUE(saved->location.exactly_matches(reg));
-        EXPECT_EQ((OccupiedInterval{{2, 8}, SliceId(3)}), saved->first);
-        auto eviction = saved->remaining;
+        EXPECT_TRUE(other.location.exactly_matches(stack));
+        EXPECT_EQ((OccupiedInterval{{14, 22}, SliceId(5)}), other.first);
+        EXPECT_FALSE(other.remaining.next());
+
+        EXPECT_TRUE(saved.location.exactly_matches(reg));
+        EXPECT_EQ((OccupiedInterval{{2, 8}, SliceId(3)}), saved.first);
+        auto eviction = saved.remaining;
         EXPECT_EQ((OccupiedInterval{{14, 16}, SliceId(3)}), eviction.next());
         EXPECT_EQ((OccupiedInterval{{18, 22}, SliceId(4)}), eviction.next());
         EXPECT_FALSE(eviction.next());
         EXPECT_EQ((OccupiedInterval{{14, 16}, SliceId(3)}),
-                  saved->remaining.next());
+                  saved.remaining.next());
     }
 
     TEST(JitAllocationOverlap, CopiesResumeAcrossGapsAndClipBothEnds)

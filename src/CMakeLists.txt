@@ -202,6 +202,8 @@ add_library(libclovervm_objects OBJECT
     jit/allocation/coverage.h
     jit/allocation/occupancy.h
     jit/allocation/overlap.h
+    jit/allocation/place.cpp
+    jit/allocation/place.h
     jit/allocation/problem.cpp
     jit/allocation/problem.h
     jit/allocation/priority.cpp

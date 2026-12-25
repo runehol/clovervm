@@ -331,25 +331,27 @@ namespace cl::jit::allocation
         Bundle bundle{};
         bundle.coverage = {{1, 2}, {3, 18}};
         const SliceCoverage coverage{0, 1, 1, 18};
-        auto first = probe(bundle, coverage, state.occupancy, x0);
-        const auto second = probe(bundle, coverage, state.occupancy, x1);
-        ASSERT_TRUE(first && second);
+        auto first = std::get<ConflictProbe>(
+            probe(bundle, coverage, state.occupancy, x0));
+        const auto second = std::get<ConflictProbe>(
+            probe(bundle, coverage, state.occupancy, x1));
+
         ConflictMarks &marks = state.conflict_marks;
         marks.begin_decision(state.slices.size());
-        const ConflictSummary left = state.summarize_conflicts(*first);
+        const ConflictSummary left = state.summarize_conflicts(first);
         EXPECT_EQ(2u, left.count);
         EXPECT_EQ(state.slice(b).priority, left.maximum);
         // The first owner is evictable, but the second has fixed priority.
         const EvictionPriority incoming{
             EvictionRank::UnsplittableFullInstruction, 0};
         EXPECT_TRUE(state.slice(a).priority < incoming);
-        EXPECT_FALSE(permits_eviction(first->location, incoming, left));
+        EXPECT_FALSE(permits_eviction(first.location, incoming, left));
         EXPECT_TRUE(marks.marked(a));
         EXPECT_TRUE(marks.marked(b));
         EXPECT_FALSE(marks.marked(c));
-        EXPECT_EQ((OccupiedInterval{{3, 4}, a}), first->remaining.next());
+        EXPECT_EQ((OccupiedInterval{{3, 4}, a}), first.remaining.next());
 
-        const ConflictSummary right = state.summarize_conflicts(*second);
+        const ConflictSummary right = state.summarize_conflicts(second);
         EXPECT_EQ(1u, right.count);
         EXPECT_EQ(state.slice(c).priority, right.maximum);
         EXPECT_TRUE(marks.marked(a));

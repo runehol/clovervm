@@ -3154,11 +3154,13 @@ therefore needs no separate victim list.
 
 ### Updating occupancy during placement
 
-For a conflict-free placement of a single interval, insert it directly
-at the position found by the probe. Append if it follows all existing
-entries.
+The probe saves the first insertion index in `FreePlacement` before
+advancing across any gaps. For a single interval, insert directly at
+that index or append if it follows all existing entries. For multiple
+intervals, copy the unchanged prefix into scratch storage and merge the
+remaining entries with the slice's clipped intervals.
 
-Otherwise, `Place` combines eviction and insertion in one filtered merge.
+When evicting, `Place` combines eviction and insertion in one filtered merge.
 Merge the location's occupancy vector and the selected slice's clipped
 intervals in start order into a reusable scratch vector owned by the
 assignment. Skip every entry whose owner carries the
