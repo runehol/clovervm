@@ -198,6 +198,9 @@ add_library(libclovervm_objects OBJECT
     jit/allocation/assignment.cpp
     jit/allocation/assignment.h
     jit/allocation/frequency.h
+    jit/allocation/live_range_scanner.cpp
+    jit/allocation/live_range_scanner.h
+    jit/allocation/numbering.h
     jit/allocation/packing.cpp
     jit/allocation/packing.h
     jit/allocation/coverage.cpp

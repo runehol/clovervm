@@ -71,6 +71,7 @@ target_sources(test_clovervm PRIVATE
 	jit_allocation_reference.cpp
 	test_jit_allocation_assignment.cpp
 	test_jit_allocation_numbering.cpp
+	test_jit_allocation_scanner.cpp
 	test_jit_allocation_state.cpp
 	test_jit_allocation_packing.cpp
 	test_jit_slice_coverage.cpp

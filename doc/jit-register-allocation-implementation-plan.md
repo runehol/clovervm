@@ -820,9 +820,12 @@ with a compatible header and only spills below FP.
 
 ### 9b. Replacement live-range scanner
 
-- [ ] **9b.1** Clone the [scanner](../src/jit/live_range_scanner.cpp) into
-  the replacement namespace. Build `LiveRangeScan` directly with block-local
-  value lookup and occurrences owned by their ranges.
+- [x] **9b.1** Adapt the [existing scanner](../src/jit/live_range_scanner.cpp)
+  in the [replacement namespace](../src/jit/allocation/live_range_scanner.cpp).
+  Build ranges directly with block-local value lookup and range-owned
+  occurrences. Record parameter and edge argument endpoints as
+  `LiveRangeOccurrence` when appending each occurrence. Keep the target
+  parameter ID with each argument until all blocks have been scanned.
 - [ ] **9b.2** Scan definitions and uses, including Late recovery reads.
   Resolve forwarding aliases without introducing another definition.
 - [ ] **9b.3** Apply ABI entry locations for the header, arguments and
@@ -830,8 +833,10 @@ with a compatible header and only spills below FP.
   into occurrence requirements. Omit separate constraint tables.
 - [ ] **9b.4** Normalize destructive inputs and record `SameAsInput`
   connections using range IDs and occurrence indices.
-- [ ] **9b.5** Connect edge arguments to parameter definitions as arguments
-  are visited. Retain `BlockEdgeId` and avoid a second affinity pass.
+- [ ] **9b.5** Match the recorded argument and parameter endpoints by
+  parameter ID after the single numbered traversal. Build connections
+  without revisiting instructions or searching occurrence lists. Retain
+  `BlockEdgeId` in the argument anchor and discard the temporary records.
 - [ ] **9b.6** Supply intrinsic benefit bits and connection frequencies.
   Use the lower block frequency for an edge and the instruction's block
   frequency for a reused operand.
