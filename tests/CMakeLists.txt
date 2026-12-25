@@ -67,6 +67,7 @@ target_sources(test_clovervm PRIVATE
 	test_code_cache.cpp
 	test_jit_allocation_constraints.cpp
 	test_jit_allocation_type.cpp
+	jit_allocation_reference.cpp
 	test_jit_allocation_state.cpp
 	test_jit_allocation_packing.cpp
 	test_jit_slice_coverage.cpp

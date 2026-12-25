@@ -1,6 +1,7 @@
 #include "jit/allocation/coverage.h"
 #include "jit/allocation/requirements.h"
 
+#include "jit_allocation_reference.h"
 #include "jit_allocation_target.h"
 
 #include <gtest/gtest.h>
@@ -44,25 +45,9 @@ namespace cl::jit::allocation
             return finalize(test::target, scan, pack(scan), frequencies);
         }
 
-        // Reconstruct each run directly, independently of the bundle tables.
         void check_coverage(const Bundle &bundle, const SliceBounds &bounds)
         {
-            const auto &[begin, end, incoming, outgoing] = bounds;
-            std::vector<Interval> expected;
-            if(incoming)
-                expected.push_back({*incoming, *incoming});
-            for(OccurrenceIndex i = begin; i < end; ++i)
-            {
-                const Occurrence &o = bundle.occurrences[i];
-                if(o.kind == OccurrenceKind::Def)
-                    expected.push_back(o.minimum_coverage());
-                else
-                    expected.back().stop = o.minimum_coverage().stop;
-            }
-            if(outgoing)
-                expected.back().stop =
-                    std::max(expected.back().stop, *outgoing);
-
+            const auto expected = test::reference_coverage(bundle, bounds);
             const SliceCoverage view = slice_coverage(bundle, bounds);
             ASSERT_EQ(expected.size(),
                       view.last_interval - view.first_interval + 1);

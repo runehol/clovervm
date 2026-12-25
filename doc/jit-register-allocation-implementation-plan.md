@@ -674,7 +674,7 @@ Hold packing and the eviction weight function fixed throughout the search.
   by distinct owner count and maximum eviction priority. Test repeated hits,
   independent probe resumption, stamp growth and counter wrap.
 
-The brute-force comparison originally planned for 8g.5 moves to 8h.4
+The brute-force comparison originally planned for 8g.5 moves to 8h.4b
 so the tests can populate occupancy through real placements and evictions.
 
 ### 8h. Placement and eviction
@@ -707,11 +707,14 @@ so the tests can populate occupancy through real placements and evictions.
   Remove the incoming slice from the queue before requeueing each victim
   once. Remove all victim intervals, including those outside the incoming
   slice's coverage.
-- [ ] **8h.4** Reconstruct occupancy from active assignments after each step
-  and compare it with the maintained vectors. On shared fixtures and generated
-  cases, check first conflicts, ordered intersections, distinct owners and
-  maximum eviction priority against brute-force interference. Check queue
-  membership against the active unassigned slices.
+- [x] **8h.4a** [Reconstruct occupancy](../tests/jit_allocation_reference.cpp)
+  from active slices after each step. Derive intervals directly from occurrences
+  and split points. Check disjointness, sorted occupancy, retired IDs and the
+  pending queue's membership and selection order.
+- [ ] **8h.4b** On shared fixtures and deterministic generated transition
+  sequences, compare first conflicts, ordered intersections, distinct owners
+  and maximum eviction priority with brute-force interference. Run the 8h.4a
+  checks after each transition.
 - [ ] **8h.5** Add `can_place` to validate arbitrary placement requests.
   The production strategy can use its existing checks directly. Check locally
   that rejected placements preserve assignments, partitions, occupancy,

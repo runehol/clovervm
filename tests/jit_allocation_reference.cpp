@@ -1,0 +1,176 @@
+#include "jit_allocation_reference.h"
+
+#include "jit/allocation/split.h"
+
+#include <absl/container/flat_hash_map.h>
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <variant>
+
+namespace cl::jit::allocation::test
+{
+    std::vector<Interval> reference_coverage(const Bundle &bundle,
+                                             const SliceBounds &bounds)
+    {
+        const auto &[begin, end, incoming, outgoing] = bounds;
+        std::vector<Interval> expected;
+        if(incoming)
+            expected.push_back({*incoming, *incoming});
+        for(OccurrenceIndex i = begin; i < end; ++i)
+        {
+            const Occurrence &o = bundle.occurrences[i];
+            if(o.kind == OccurrenceKind::Def)
+                expected.push_back(o.minimum_coverage());
+            else
+            {
+                if(expected.empty())
+                {
+                    ADD_FAILURE() << "use without an interval origin";
+                    return {};
+                }
+                expected.back().stop = o.minimum_coverage().stop;
+            }
+        }
+        if(expected.empty())
+        {
+            ADD_FAILURE() << "slice without an interval origin";
+            return {};
+        }
+        if(outgoing)
+            expected.back().stop = std::max(expected.back().stop, *outgoing);
+
+        return expected;
+    }
+
+    namespace
+    {
+        AllocationPriority
+        reference_allocation_priority(const Bundle &bundle,
+                                      const SliceBounds &bounds,
+                                      const std::vector<Interval> &intervals)
+        {
+            // All execution frequencies are positive, so a single marked
+            // occurrence rules out deferral, even when eviction weight rounds
+            // to zero.
+            bool defer = true;
+            for(OccurrenceIndex i = bounds.begin_idx; i < bounds.end_idx; ++i)
+            {
+                const Occurrence &o = bundle.occurrences[i];
+                if(std::holds_alternative<FixedLocation>(o.requirement) &&
+                   !find_cut(bundle, bounds))
+                    return {AllocationGroup::Fixed, 0};
+                if(o.benefits_from_register ||
+                   !std::holds_alternative<AnyLocation>(o.requirement))
+                    defer = false;
+            }
+            if(defer)
+                return {AllocationGroup::Deferred, 0};
+
+            Position length = 0;
+            for(Interval interval: intervals)
+                length += interval.stop - interval.start;
+            return {AllocationGroup::Normal, length};
+        }
+
+        void check_pending(PendingQueue actual,
+                           std::vector<PendingEntry> &expected)
+        {
+            std::ranges::sort(
+                expected, [](const PendingEntry &a, const PendingEntry &b) {
+                    const auto &x = a.allocation_priority;
+                    const auto &y = b.allocation_priority;
+                    if(x.group != y.group)
+                        return x.group == AllocationGroup::Fixed ||
+                               y.group == AllocationGroup::Deferred;
+                    if(x.coverage != y.coverage)
+                        return x.coverage > y.coverage;
+                    return a.id < b.id;
+                });
+            ASSERT_EQ(expected.size(), actual.size());
+            for(const PendingEntry &entry: expected)
+            {
+                ASSERT_EQ(entry.id, actual.top());
+                actual.remove(actual.top());
+            }
+            EXPECT_TRUE(actual.empty());
+        }
+    }  // namespace
+
+    void check_assignment(const PackedProblem &problem,
+                          const AllocationState &state)
+    {
+        ASSERT_EQ(problem.bundles.size(), state.bundle_partitions.size());
+        ASSERT_EQ(state.slices.size(), state.slice_assignments.size());
+        std::vector<bool> active(state.slices.size());
+        std::vector<PendingEntry> pending;
+        absl::flat_hash_map<PhysicalLocation, Occupancy> expected;
+        // Check empty locations too, including cells left behind by eviction.
+        for(RegisterClass cls: {RegisterClass::GPR, RegisterClass::SIMD})
+            for(uint8_t n = 0; n < PhysicalRegister::MaxRegistersPerClass; ++n)
+                expected.try_emplace(PhysicalLocation::reg({cls, n}));
+        for(AllocationType type: {AllocationType::GPR32, AllocationType::GPR64,
+                                  AllocationType::SIMD128})
+            for(size_t i = 0; i < state.spill_region.count(type); ++i)
+                expected.try_emplace(state.spill_region.slot(type, i));
+
+        for(size_t i = 0; i < problem.bundles.size(); ++i)
+        {
+            const Bundle &bundle = problem.bundles[i];
+            for(const Occurrence &o: bundle.occurrences)
+                if(const auto *fixed =
+                       std::get_if<FixedLocation>(&o.requirement))
+                    expected.try_emplace(fixed->location);
+            OccurrenceIndex next = 0;
+            for(SliceId id: state.bundle_partitions[i].slices)
+            {
+                SCOPED_TRACE(id.value());
+                ASSERT_LT(id.value(), active.size());
+                ASSERT_FALSE(active[id.value()]);
+                active[id.value()] = true;
+                const Slice &slice = state.slice(id);
+                ASSERT_EQ(i, slice.bundle.value());
+                ASSERT_EQ(next, slice.bounds.begin_idx);
+                ASSERT_LE(next, slice.bounds.end_idx);
+                next = slice.bounds.end_idx;
+                ASSERT_LE(next, bundle.occurrences.size());
+                const auto intervals = reference_coverage(bundle, slice.bounds);
+                const auto allocation_priority = reference_allocation_priority(
+                    bundle, slice.bounds, intervals);
+                EXPECT_EQ(allocation_priority, slice.allocation_priority);
+                const auto location = state.slice_assignment(id);
+                if(!location)
+                {
+                    pending.push_back({id, allocation_priority});
+                    continue;
+                }
+                auto it = expected.find(*location);
+                ASSERT_NE(it, expected.end());
+                for(Interval interval: intervals)
+                    it->second.push_back({interval, id});
+            }
+            EXPECT_EQ(next, bundle.occurrences.size());
+        }
+        for(size_t i = 0; i < active.size(); ++i)
+            if(!active[i])
+                EXPECT_FALSE(state.slice_assignments[i]);
+
+        for(auto &[location, entries]: expected)
+        {
+            std::ranges::sort(entries, {}, [](const OccupiedInterval &e) {
+                return e.interval.start;
+            });
+            Position stop = 0;
+            for(const auto &entry: entries)
+            {
+                EXPECT_LE(stop, entry.interval.start);
+                EXPECT_LT(entry.interval.start, entry.interval.stop);
+                stop = entry.interval.stop;
+            }
+            EXPECT_EQ(entries, state.occupancy.lookup(location));
+        }
+        check_pending(state.pending, pending);
+    }
+}  // namespace cl::jit::allocation::test
