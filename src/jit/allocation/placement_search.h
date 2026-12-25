@@ -24,6 +24,11 @@ namespace cl::jit::allocation
             const AllocationTarget &target, const PackedProblem &problem,
             const AllocationState &state, SliceId id,
             std::span<const Frequency> frequencies, uint64_t rotation_counter);
+
+        // After an unsuccessful free search for this slice. Success leaves
+        // marks ready for place(). Failure preserves the probes for splitting.
+        [[nodiscard]] std::optional<PhysicalLocation>
+        choose_eviction(AllocationState &state, SliceId id);
     };
 }  // namespace cl::jit::allocation
 

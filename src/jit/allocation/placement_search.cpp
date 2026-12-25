@@ -1,6 +1,8 @@
 #include "jit/allocation/placement_search.h"
 
 #include <cassert>
+#include <cstddef>
+#include <utility>
 #include <variant>
 
 namespace cl::jit::allocation
@@ -46,5 +48,37 @@ namespace cl::jit::allocation
             if(const auto free = try_location(*location))
                 return free;
         return std::nullopt;
+    }
+
+    std::optional<PhysicalLocation>
+    PlacementSearch::choose_eviction(AllocationState &state, SliceId id)
+    {
+        assert(!state.slice_assignment(id));
+        if(conflicts.empty())
+            return std::nullopt;
+
+        const EvictionPriority incoming = state.slice(id).eviction_priority;
+        std::optional<PhysicalLocation> winner;
+        std::pair<EvictionPriority, size_t> best{};
+        // Each owner occupies one location. Marks from other candidates
+        // cannot affect the winning location's filtered merge.
+        state.conflict_marks.begin_decision(state.slices.size());
+        for(const ConflictProbe &probe: conflicts)
+        {
+            const ConflictSummary summary = state.summarize_conflicts(probe);
+            if(!permits_eviction(probe.location, incoming, summary))
+                continue;
+            const std::pair cost{summary.maximum_eviction_priority,
+                                 summary.count};
+            // Keep the first candidate in probe order on an exact tie.
+            if(!winner || cost < best)
+            {
+                winner = probe.location;
+                best = cost;
+            }
+        }
+        if(winner)
+            conflicts.clear();
+        return winner;
     }
 }  // namespace cl::jit::allocation

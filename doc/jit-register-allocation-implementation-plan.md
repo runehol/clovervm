@@ -757,7 +757,7 @@ so the tests can populate occupancy through real placements and evictions.
   Leave fresh allocation to the caller after exhaustion.
 - [x] **8i.3c** [Probe in order](../src/jit/allocation/placement_search.cpp), return the first free placement and retain
   failed probes for eviction and pressure-driven splitting where needed.
-- [ ] **8i.4** Select eviction candidates by lowest maximum eviction priority,
+- [x] **8i.4** Select eviction candidates by lowest maximum eviction priority,
   then fewest victims and probe order.
 - [ ] **8i.5** Decide whether to spill or split. Use unscaled benefit for
   zero-benefit decisions and test integer rounding and saturation boundaries.

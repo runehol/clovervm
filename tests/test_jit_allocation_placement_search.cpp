@@ -1,3 +1,4 @@
+#include "jit/allocation/place.h"
 #include "jit/allocation/placement_search.h"
 
 #include "allocation_differential/placement.h"
@@ -59,8 +60,10 @@ namespace cl::jit::allocation
         auto &saved = search.conflicts[1];
         EXPECT_EQ(x0, saved.location);
         EXPECT_EQ(SliceId(0), saved.first.owner);
-        state.conflict_marks.begin_decision(state.slices.size());
-        EXPECT_EQ(2u, state.summarize_conflicts(saved).count);
+        // Equal flexible priorities prohibit eviction. The original iterator
+        // must still report the second conflict after both summaries.
+        EXPECT_FALSE(search.choose_eviction(state, SliceId(3)));
+        ASSERT_EQ(2u, search.conflicts.size());
         const auto second = saved.remaining.next();
         ASSERT_TRUE(second);
         EXPECT_EQ(SliceId(1), second->owner);
@@ -72,6 +75,78 @@ namespace cl::jit::allocation
         EXPECT_EQ(x1, free->location);
         EXPECT_EQ(1u, free->insertion_index);
         EXPECT_TRUE(search.conflicts.empty());
+    }
+
+    TEST(JitPlacementSearch, LowerMaximumOutweighsFewerVictims)
+    {
+        LiveRangeScan scan{{definition(0, 3), definition(1, 7),
+                            through(2, AnyRegister{}, AnyRegister{}),
+                            through(3, AnyRegister{}, AnyRegister{})},
+                           {}};
+        // x0 has two zero-weight owners. x1 has one owner with half the
+        // incoming weight. Both permit eviction and x1 is probed first.
+        scan.live_ranges[2].occurrences.front().benefits_from_register = true;
+        for(auto &o: scan.live_ranges[3].occurrences)
+            o.benefits_from_register = true;
+        const auto problem =
+            finalize(test::target, scan, pack(scan), frequencies);
+        auto state = initial_allocation_state(test::target, problem, 0);
+        ASSERT_TRUE(
+            try_place(test::target, problem, state, BundleId(0), 0, x0));
+        ASSERT_TRUE(
+            try_place(test::target, problem, state, BundleId(1), 0, x0));
+        ASSERT_TRUE(
+            try_place(test::target, problem, state, BundleId(2), 0, x1));
+
+        PlacementSearch search;
+        const SliceId incoming(3);
+        ASSERT_FALSE(search.find_free_placement(test::target, problem, state,
+                                                incoming, frequencies, 1));
+        const auto winner = search.choose_eviction(state, incoming);
+        ASSERT_EQ(x0, winner);
+        EXPECT_TRUE(search.conflicts.empty());
+        place(state, problem, incoming, *winner);
+        EXPECT_FALSE(state.slice_assignment(SliceId(0)));
+        EXPECT_FALSE(state.slice_assignment(SliceId(1)));
+        EXPECT_EQ(x1, state.slice_assignment(SliceId(2)));
+        EXPECT_EQ(x0, state.slice_assignment(incoming));
+        EXPECT_EQ(2u, state.pending.size());
+    }
+
+    TEST(JitPlacementSearch, CountsOwnersOnceThenUsesProbeOrder)
+    {
+        LiveRangeScan scan{{definition(0, 1), definition(1, 7),
+                            definition(2, 3), definition(3, 5),
+                            through(4, AnyRegister{}, AnyRegister{})},
+                           {{{LiveRangeId(0), 1}, {LiveRangeId(1), 0}}}};
+        scan.live_ranges[0].occurrences.push_back(
+            {4, Use, A::edge_argument(BlockEdgeId(0), 0), AnyLocation{},
+             false});
+        scan.live_ranges.back().occurrences.front().benefits_from_register =
+            true;
+        const auto problem =
+            finalize(test::target, scan, pack(scan), frequencies);
+        auto state = initial_allocation_state(test::target, problem, 0);
+        ASSERT_TRUE(
+            try_place(test::target, problem, state, BundleId(0), 0, x0));
+        ASSERT_TRUE(
+            try_place(test::target, problem, state, BundleId(1), 0, x1));
+        PlacementSearch search;
+        const SliceId incoming(3);
+        // x0 has two overlapping hits but only one owner, tying x1.
+        for(uint64_t rotation: {0u, 1u})
+        {
+            ASSERT_FALSE(search.find_free_placement(
+                test::target, problem, state, incoming, frequencies, rotation));
+            EXPECT_EQ(rotation == 0 ? x0 : x1,
+                      search.choose_eviction(state, incoming));
+        }
+        // Adding a second owner to x1 breaks the tie even when x1 goes first.
+        ASSERT_TRUE(
+            try_place(test::target, problem, state, BundleId(2), 0, x1));
+        ASSERT_FALSE(search.find_free_placement(test::target, problem, state,
+                                                incoming, frequencies, 1));
+        EXPECT_EQ(x0, search.choose_eviction(state, incoming));
     }
 
     TEST(JitPlacementSearch, FixedAndIncompatibleBypassFlexibleOrder)
