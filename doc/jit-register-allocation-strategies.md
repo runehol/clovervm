@@ -1929,15 +1929,19 @@ This makes the set a valid input to the parallel transfer semantics.
 
 Lean keeps logical slots until publication. Before assignment, frame layout
 supplies the lower boundary of the ordinary frame. The C++ allocator's
-[`SpillRegion`](../src/jit/allocation/spill_region.h) stores only the current
-boundary. For each fresh slot, subtract the reservation size (at least
-eight bytes) and align down to a multiple of that size. Record the signed
-byte offset in a `PhysicalLocation` with stack kind `SpillSlot`. Reusing a
-slot leaves the boundary unchanged. The caller computes the spill extent,
+[`SpillRegion`](../src/jit/allocation/spill_region.h) stores the current
+boundary and a vector of signed byte offsets per access width. For each
+fresh slot, subtract the reservation size (at least eight bytes), align
+down to a multiple of that size and append the offset to its vector.
+
+`count(type)` and `slot(type, index)` enumerate candidates in creation
+order. The index is stable within the size class. Each lookup constructs a
+`PhysicalLocation` with stack kind `SpillSlot` on demand. Reusing a slot
+leaves the boundary unchanged. The caller computes the spill extent,
 including padding, as `int64_t(initial_boundary) - final_boundary`.
 
 Check representability before narrowing to a signed 32-bit displacement.
-Overflow leaves the boundary unchanged and indicates a layout error,
+Overflow leaves the boundary and vectors unchanged and indicates a layout error,
 separate from allocation feasibility.
 
 To compare C++ with Lean, associate each logical slot with its concrete

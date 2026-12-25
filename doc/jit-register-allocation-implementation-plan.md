@@ -644,9 +644,9 @@ Hold packing and the eviction weight function fixed throughout the search.
   before assignment. Allocate aligned, downward-growing physical offsets
   for fresh slots. On overflow leave the boundary unchanged. The caller
   computes the extent from the initial and final boundaries.
-- [ ] **8f.3** Create and enumerate spill slots by size class. Supply only
-  candidates matching the allocation width to `accepts`. Reusing an existing
-  slot must leave the frame extent unchanged.
+- [x] **8f.3** [Store offsets by access width](../src/jit/allocation/spill_region.h).
+  Enumerate matching candidates with `count(type)` and `slot(type, index)`
+  for `accepts`. Construct physical locations on demand without growing the frame.
 - [ ] **8f.4** Check correspondence with
   [Lean's logical slots](jit-register-allocation-strategies.md#spill-slot-frame-layout)
   through a stable mapping that preserves and reflects interference.

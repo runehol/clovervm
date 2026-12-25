@@ -71,17 +71,48 @@ namespace cl::jit::allocation
         check(GPR32, -112);
     }
 
-    TEST(JitAllocationState, SpillOverflowPreservesBoundary)
+    TEST(JitAllocationState, SpillSlotsAreIndexedByAccessWidth)
+    {
+        using enum AllocationType;
+        SpillRegion region(0);
+        const auto first = region.allocate(GPR64);
+        const auto narrow = region.allocate(GPR32);
+        const auto second = region.allocate(SIMD64);
+        const auto wide = region.allocate(SIMD128);
+        const auto third = region.allocate(TaggedGPR64);
+        ASSERT_TRUE(first && narrow && second && wide && third);
+        const int32_t boundary = region.boundary();
+
+        for(AllocationType type: {GPR64, TaggedGPR64, SIMD64})
+        {
+            ASSERT_EQ(3u, region.count(type));
+            EXPECT_TRUE(first->exactly_matches(region.slot(type, 0)));
+            EXPECT_TRUE(second->exactly_matches(region.slot(type, 1)));
+            EXPECT_TRUE(third->exactly_matches(region.slot(type, 2)));
+        }
+        // GPR32 reserves eight bytes but cannot reuse an eight-byte slot.
+        ASSERT_EQ(1u, region.count(GPR32));
+        EXPECT_TRUE(narrow->exactly_matches(region.slot(GPR32, 0)));
+        ASSERT_EQ(1u, region.count(SIMD128));
+        EXPECT_TRUE(wide->exactly_matches(region.slot(SIMD128, 0)));
+        EXPECT_EQ(boundary, region.boundary());
+    }
+
+    TEST(JitAllocationState, SpillOverflowPreservesBoundaryAndSlots)
     {
         constexpr int32_t lowest = std::numeric_limits<int32_t>::min();
         SpillRegion region(lowest + 15);
         EXPECT_FALSE(region.allocate(AllocationType::SIMD128));
+        EXPECT_EQ(0u, region.count(AllocationType::SIMD128));
         EXPECT_EQ(lowest + 15, region.boundary());
         const auto last = region.allocate(AllocationType::GPR64);
         ASSERT_TRUE(last);
         EXPECT_EQ(lowest, last->stack().byte_offset());
         EXPECT_FALSE(region.allocate(AllocationType::GPR64));
         EXPECT_EQ(lowest, region.boundary());
+        ASSERT_EQ(1u, region.count(AllocationType::GPR64));
+        EXPECT_TRUE(
+            last->exactly_matches(region.slot(AllocationType::GPR64, 0)));
     }
 
     TEST(JitAllocationState, OneUnassignedWholeSlicePerBundle)
