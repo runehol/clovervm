@@ -1,0 +1,50 @@
+#include "jit/allocation/placement_search.h"
+
+#include <cassert>
+#include <variant>
+
+namespace cl::jit::allocation
+{
+    std::optional<FreePlacement> PlacementSearch::find_free_placement(
+        const AllocationTarget &target, const PackedProblem &problem,
+        const AllocationState &state, SliceId id,
+        std::span<const Frequency> frequencies, uint64_t rotation_counter)
+    {
+        assert(!state.slice_assignment(id));
+        conflicts.clear();
+        const Slice &slice = state.slice(id);
+        const auto *requirement =
+            std::get_if<LocationRequirement>(&slice.requirement);
+        if(!requirement)
+            return std::nullopt;
+
+        const Bundle &bundle = problem.bundle(slice.bundle);
+        const AllocationGroup group = slice.allocation_priority.group;
+        auto try_location =
+            [&](PhysicalLocation location) -> std::optional<FreePlacement> {
+            const ProbeResult result =
+                probe(bundle, slice.coverage, state.occupancy, location);
+            if(const auto *free = std::get_if<FreePlacement>(&result))
+            {
+                conflicts.clear();
+                return *free;
+            }
+            if(group != AllocationGroup::Deferred)
+                conflicts.push_back(std::get<ConflictProbe>(result));
+            return std::nullopt;
+        };
+
+        // A splittable slice can also require a single fixed location.
+        if(const auto *fixed = std::get_if<FixedLocation>(requirement))
+            return try_location(fixed->location);
+
+        collect_preferences(problem, state, id, frequencies, preferences);
+        order.build(target.register_class(register_class(bundle.type)),
+                    state.occupancy, preferences, rotation_counter, group,
+                    bundle.type, state.spill_region);
+        while(const auto location = order.next(state.spill_region))
+            if(const auto free = try_location(*location))
+                return free;
+        return std::nullopt;
+    }
+}  // namespace cl::jit::allocation

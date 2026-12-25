@@ -210,6 +210,7 @@ add_library(libclovervm_objects OBJECT
     jit/allocation/problem.h
     jit/allocation/priority.cpp
     jit/allocation/priority.h
+    jit/allocation/placement_search.cpp
     jit/allocation/probe_order.cpp
     jit/allocation/probe_order.h
     jit/allocation/requirements.cpp

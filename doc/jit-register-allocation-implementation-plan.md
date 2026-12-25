@@ -755,7 +755,7 @@ so the tests can populate occupancy through real placements and evictions.
   alongside registers for deferred slices. Sort positive preferences together
   and visit remaining slots lazily before unused callee-saved registers.
   Leave fresh allocation to the caller after exhaustion.
-- [ ] **8i.3c** Probe in order, return the first free placement and retain
+- [x] **8i.3c** [Probe in order](../src/jit/allocation/placement_search.cpp), return the first free placement and retain
   failed probes for eviction and pressure-driven splitting where needed.
 - [ ] **8i.4** Select eviction candidates by lowest maximum eviction priority,
   then fewest victims and probe order.
