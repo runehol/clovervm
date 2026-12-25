@@ -1882,8 +1882,10 @@ sets to graph identities using the scanner's numbering traversal.
 
 ### Reconstructing split transfers in one pass
 
-Visit each bundle separately, scanning its slices in order. For each slice,
-inspect its two optional references.
+[Publication](../src/jit/allocation/publication.cpp) records occurrence
+locations and reconstructs split transfers in the same traversal. Visit each
+bundle separately, scanning its active slices in order. Inspect both optional
+references even when the slice owns no occurrences.
 
 1. For an incoming point, add a transfer from its recorded source to this
    slice's assigned location. Keep the source for later destinations.

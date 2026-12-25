@@ -882,11 +882,13 @@ with a compatible header and only spills below FP.
 - [x] **9d.1** [Publish occurrence locations](../src/jit/allocation/publication.cpp)
   from the active partitions. Check each anchor against its owning slice
   and each bundle's allocation type, including `GPR64Tagged`, against the scan.
-- [ ] **9d.2** Derive split transfers from ordered partitions, including
-  empty slices and several receivers at one point.
+- [x] **9d.2** Publish occurrence assignments and split transfers in one
+  traversal of the ordered partitions. Handle empty slices and repeated
+  receivers. Omit identities and group transfers across bundles by position.
 - [ ] **9d.3** Recover each edge binding once from its argument's incident
   entry, independently of packing and subsequent splits.
-- [ ] **9d.4** Omit identity transfers and construct parallel sets.
+- [ ] **9d.4** Verify identity elimination and parallel sets for both
+  split and edge transfers.
 - [ ] **9d.5** Reuse 9a.1 to attach transfers to instructions and block
   exits. Resolve edge IDs to original graph edges. Have the driver invoke
   publication directly and return only the occurrence map, parallel transfer

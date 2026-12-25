@@ -193,11 +193,10 @@ namespace cl::jit::allocation
 
         void
         check_published_occurrences(const LiveRangeScan &scan,
-                                    const detail::AssignedProblem &assigned)
+                                    const detail::AssignedProblem &assigned,
+                                    const OccurrenceAssignments &locations)
         {
             const auto &[problem, state] = assigned;
-            const OccurrenceAssignments locations =
-                detail::publish_occurrences(problem, state);
 
             absl::flat_hash_map<Anchor, AllocationType> types;
             for(const LiveRange &range: scan.live_ranges)
@@ -239,7 +238,9 @@ namespace cl::jit::allocation
             const auto &[problem, state] = assigned.value();
             EXPECT_TRUE(state.pending.empty());
             test::check_assignment(constraints.target(), problem, state);
-            check_published_occurrences(scanned.scan, assigned.value());
+            check_published_occurrences(
+                scanned.scan, assigned.value(),
+                detail::publish(problem, state).assignments);
         }
     }  // namespace
 
@@ -719,7 +720,9 @@ namespace cl::jit::allocation
             ASSERT_TRUE(state.pending.empty());
             test::check_assignment(constraints.target(), problem, state);
 
-            check_published_occurrences(scan, assigned.value());
+            const auto publication = detail::publish(problem, state);
+            check_published_occurrences(scan, assigned.value(),
+                                        publication.assignments);
 
             // With no connections, the entire bundle belongs to this
             // definition.
@@ -757,6 +760,18 @@ namespace cl::jit::allocation
                 ASSERT_TRUE(location && location->is_stack());
                 const StackLocation slot = location->stack();
                 ASSERT_TRUE(state.spill_region.contains(type, slot));
+                const auto &bounds = state.slice(slice).bounds;
+                ASSERT_TRUE(bounds.incoming && bounds.outgoing);
+                const auto &stores = publication.splits.at(*bounds.incoming);
+                const auto &loads = publication.splits.at(*bounds.outgoing);
+                EXPECT_TRUE(std::ranges::any_of(stores, [&](const Transfer &t) {
+                    return t.type == type && t.destination == *location &&
+                           t.source.is_register();
+                }));
+                EXPECT_TRUE(std::ranges::any_of(loads, [&](const Transfer &t) {
+                    return t.type == type && t.source == *location &&
+                           t.destination.is_register();
+                }));
                 EXPECT_LE(slot.byte_offset(), -8);
                 EXPECT_LE(
                     -int64_t(slot.byte_offset()),

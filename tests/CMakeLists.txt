@@ -84,6 +84,7 @@ target_sources(test_clovervm PRIVATE
 	test_jit_allocation_priority.cpp
 	test_jit_allocation_placement_search.cpp
 	test_jit_allocation_probe_order.cpp
+	test_jit_allocation_publication.cpp
 	test_jit_parallel_assignment_resolver.cpp
 	test_jit_storage.cpp
 	test_jit_tagged_value_facts.cpp

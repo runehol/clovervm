@@ -1,0 +1,105 @@
+#include "jit/allocation/publication.h"
+
+#include "jit/allocation/assignment.h"
+#include "jit/allocation/split.h"
+#include "jit_allocation_reference.h"
+#include "jit_allocation_target.h"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <optional>
+#include <vector>
+
+namespace cl::jit::allocation
+{
+    namespace
+    {
+        using A = OccurrenceAnchor;
+        using enum OccurrenceKind;
+        using enum AllocationType;
+        constexpr Frequency uniform[] = {{0, 1}};
+        const auto x0 = PhysicalLocation::reg(test::gprs[0]);
+        const auto x1 = PhysicalLocation::reg(test::gprs[1]);
+        const auto x2 = PhysicalLocation::reg({RegisterClass::GPR, 2});
+        const auto fixed = LocationRequirement::fixed;
+
+        PackedProblem prepare(const LiveRangeScan &scan)
+        {
+            EXPECT_TRUE(well_formed(test::target, scan));
+            return finalize(test::target, scan, pack(scan), uniform);
+        }
+    }  // namespace
+
+    TEST(JitAllocationPublication, RepeatedReceiversReadOneIncomingRegister)
+    {
+        const InstructionId call(1);
+        const auto problem =
+            prepare({{{GPR64Tagged,
+                       {{1, Def, A::result(InstructionId(0)), fixed(x1)},
+                        {2, Use, A::operand(call, 0), fixed(x0)},
+                        {2, Use, A::operand(call, 1), fixed(x1)},
+                        {2, Use, A::operand(call, 2), fixed(x2)}}}},
+                     {}});
+        auto state = initial_allocation_state(test::target, problem, 0);
+        SliceId tail = state.partition(BundleId(0)).slices.front();
+        for(OccurrenceIndex k = 1; k <= 3; ++k)
+            tail = split(test::target, problem, state, tail, {k, 2}).right;
+        ASSERT_EQ(AssignmentStatus::Complete,
+                  assign(test::target, problem, uniform, state));
+        test::check_assignment(test::target, problem, state);
+
+        const auto published = detail::publish(problem, state);
+        EXPECT_EQ(4u, published.assignments.size());
+        EXPECT_EQ(x1, published.assignments.at(A::operand(call, 1)));
+        ASSERT_EQ(1u, published.splits.size());
+        const std::vector<Transfer> expected{{GPR64Tagged, x1, x0},
+                                             {GPR64Tagged, x1, x2}};
+        EXPECT_TRUE(
+            std::ranges::is_permutation(expected, published.splits.at(2)));
+    }
+
+    TEST(JitAllocationPublication, DifferentBundlesContributeOneParallelSwap)
+    {
+        const InstructionId use(2);
+        const auto problem =
+            prepare({{{GPR64Raw,
+                       {{1, Def, A::result(InstructionId(0)), fixed(x0)},
+                        {2, Use, A::operand(use, 0), fixed(x1)}}},
+                      {GPR64Tagged,
+                       {{1, Def, A::result(InstructionId(1)), fixed(x1)},
+                        {2, Use, A::operand(use, 1), fixed(x0)}}}},
+                     {}});
+        auto state = initial_allocation_state(test::target, problem, 0);
+        ASSERT_EQ(AssignmentStatus::Complete,
+                  assign(test::target, problem, uniform, state));
+        const auto published = detail::publish(problem, state);
+        ASSERT_EQ(1u, published.splits.size());
+        const std::vector<Transfer> expected{{GPR64Raw, x0, x1},
+                                             {GPR64Tagged, x1, x0}};
+        EXPECT_TRUE(
+            std::ranges::is_permutation(expected, published.splits.at(2)));
+    }
+
+    TEST(JitAllocationPublication, IndependentDefinitionsAndIdentityNeedNoMoves)
+    {
+        const InstructionId op(1);
+        const auto problem =
+            prepare({{{GPR64Raw,
+                       {{1, Def, A::result(InstructionId(0)), fixed(x0)},
+                        {2, Use, A::operand(op, 0), fixed(x0)}}},
+                      {GPR64Raw, {{3, Def, A::result(op), fixed(x1)}}}},
+                     {{{LiveRangeId(0), 1}, {LiveRangeId(1), 0}}}});
+        ASSERT_EQ(1u, problem.bundles.size());
+        auto state = initial_allocation_state(test::target, problem, 0);
+        const auto parent = state.partition(BundleId(0)).slices.front();
+        const auto parts =
+            split(test::target, problem, state, parent, {2, std::nullopt});
+        split(test::target, problem, state, parts.left, {1, 2});
+        ASSERT_EQ(AssignmentStatus::Complete,
+                  assign(test::target, problem, uniform, state));
+        const auto published = detail::publish(problem, state);
+        EXPECT_EQ(3u, published.assignments.size());
+        EXPECT_TRUE(published.splits.empty());
+    }
+}  // namespace cl::jit::allocation
