@@ -579,13 +579,20 @@ Hold packing and the eviction weight function fixed throughout the search.
 - [x] **8d.2** Calculate [eviction priority](../src/jit/allocation/priority.cpp)
   from the bounds, splittability and immutable bundle tables. [Test](../tests/test_jit_allocation_priority.cpp)
   all four ranks, ordering, gap exclusion, rounding and saturation.
-- [ ] **8d.3** Define `Slice` with `SliceBounds` and cached properties. Create
-  one unassigned slice per bundle and calculate its priority at creation.
+- [x] **8d.3** Construct [`AllocationState`](../src/jit/allocation/allocation_state.h)
+  with one unassigned `Slice` per `BundlePartition`. Keep physical locations
+  in `slice_assignments`. [Test](../tests/test_jit_allocation_state.cpp)
+  initial bounds, cached properties and stable IDs across vector growth.
 - [ ] **8d.4** Compare complete initial assignments with Lean.
 
 ### Assignment and strategy
 
 - [ ] Implement placement, splitting and the pending queue.
+- [ ] Supply the spill-region boundary before assignment. Allocate aligned,
+  downward-growing physical offsets for fresh slots, check displacement
+  overflow and report the resulting extent. Check correspondence with
+  [Lean's logical slots](jit-register-allocation-strategies.md#spill-slot-frame-layout)
+  through a stable mapping that preserves and reflects interference.
 - [ ] Implement sorted occupancy vectors per physical location, resumable
   probes and filtered placement. Compare conflicts with brute-force
   interference after each step, including multi-interval victims and
@@ -620,8 +627,10 @@ Hold packing and the eviction weight function fixed throughout the search.
 - [ ] Normalize destructive inputs, clobbers and fixed operand copies in
   the replacement scanner. Supply allocation types, ABI entry locations
   and benefit bits. Check representative AArch64 scans.
-- [ ] Connect [publication](../src/jit/allocation_publication.cpp) to frame
-  layout and the shared graph numbering traversal. Match transfers by
+- [ ] Derive the published allocation from the completed state and packed
+  problem. Use the assigned physical locations directly and connect
+  [publication](../src/jit/allocation_publication.cpp) to the shared graph
+  numbering traversal. Match transfers by
   `BlockEdgeId` to the original edge pointers during attachment. Test this
   step with a concrete graph. Resolve all assignments
   through one anchor map. Retain `InstructionIdOverlay` for rebuilt branches.

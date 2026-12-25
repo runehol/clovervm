@@ -1002,7 +1002,7 @@ conflicts(a, b) =
     overlaps(coverage(a), coverage(b)) ∧ interferes(storage(a), storage(b))
 ```
 
-Before [frame layout](#spill-slot-frame-layout), use the target predicate
+In Lean, before [frame layout](#spill-slot-frame-layout), use the target predicate
 for registers and fixed stack extents. Register accesses of different widths
 still name the same underlying register. Extend the predicate to spill slots
 by comparing slot IDs. An ID includes its size class and index. A spill slot
@@ -1112,7 +1112,7 @@ expresses recovery restrictions on the relevant occurrences.
 
 ### Placing a spilled slice
 
-**`Place` assigns a spill slot ID directly.** The model provides an
+**Lean's `Place` assigns a spill slot ID directly.** The model provides an
 unbounded supply of slots per size class. The [target](../proofs/jit/CloverJIT/Transfer.lean)
 gives each allocation type a byte width. Both fresh slot creation and
 placement use that width as the slot size. Frame padding leaves the size
@@ -1135,7 +1135,8 @@ occupancy. A spill placement never evicts another slice. Creating a fresh
 slot is part of `Place`, so the strategy need only consider the finite set
 of existing slots and one fresh candidate.
 
-Only [frame layout](#spill-slot-frame-layout) is deferred.
+The replacement C++ allocator will apply [frame layout](#spill-slot-frame-layout)
+when it creates a slot. Reuse selects the existing physical location.
 
 ### Linear splits
 
@@ -1755,8 +1756,9 @@ looks up individual occurrences in the [assignment map](#occurrence-assignments)
 The materializer reads the [parallel transfer schedule](#parallel-transfer-schedule)
 at boundaries in the original graph.
 
-Both outputs use the same [frame layout](#spill-slot-frame-layout) to resolve
-slot IDs to physical locations. Both own their tables. Only the attached
+Lean resolves slot IDs through the same [frame layout](#spill-slot-frame-layout)
+for both outputs. C++ publication will read the physical locations already
+recorded in `slice_assignments`. Both outputs own their tables. Only the attached
 schedule borrows block and edge pointers. Once publication finishes,
 discard the bundles and assignment.
 
@@ -1913,6 +1915,22 @@ non-interference to show that each parallel set has unique destinations.
 This makes the set a valid input to the parallel transfer semantics.
 
 ### Spill-slot frame layout
+
+Lean keeps logical slots until publication. The replacement C++ allocator
+will evaluate the mapping incrementally. Before assignment, frame layout
+supplies the lower boundary of the ordinary frame. For each fresh slot,
+grow the spill region downwards by the slot width and align the new boundary
+down to the required alignment. Record that signed byte offset in a
+`PhysicalLocation` with stack kind `SpillSlot`. Reusing a slot leaves the
+boundary unchanged. The final frame extent follows from the lowest boundary.
+Check representability before narrowing to a signed 32-bit displacement.
+An unrepresentable frame is a layout error, separate from allocation feasibility.
+
+To compare C++ with Lean, associate each logical slot with its concrete
+extent at creation. Each new mapping must preserve all previous mappings
+and satisfy the same alignment and interference laws. The differential
+fixtures can use a different offset convention provided the comparison
+accounts for that mapping.
 
 Map each used slot ID to one aligned byte extent of its size class.
 Distinct IDs receive disjoint extents outside the fixed frame regions.
@@ -2842,13 +2860,28 @@ Each allocation decision reads these tables and the current assignment.
 Only the chosen [assignment step](#assignment-steps) changes the partition
 or its locations.
 
-In C++, the assigner borrows the packed bundles by const reference. The
-assignment owns all mutable state for that run, including the slice lists,
-assigned locations, register and spill slot occupancy, and worklist.
-Each slice caches its requirement summary,
-[physical endpoints](#physical-coverage) and [eviction priority](#eviction-priority)
-at creation. The Lean model derives these properties directly from the
-slice and immutable inputs.
+The assigner borrows `PackedProblem` by const reference.
+[`AllocationState`](../src/jit/allocation/allocation_state.h) owns three
+vectors. Typed IDs connect the state to the packed problem without storing
+pointers into either object's vectors.
+
+| Vector | Index | Contents |
+|---|---|---|
+| `slices` | `SliceId` | Immutable bundle ID, bounds, coverage, requirement summary, splittability and eviction priority |
+| `slice_assignments` | `SliceId` | Optional `PhysicalLocation` |
+| `bundle_partitions` | `BundleId` | A `BundlePartition` containing slice IDs in occurrence order |
+
+[`initial_allocation_state`](../src/jit/allocation/allocation_state.cpp)
+creates one unassigned slice per bundle, including bundles with incompatible
+requirements. It covers all occurrences and has no split points. Each
+partition stores its first ID inline. `add_slice` appends a slice and an
+empty assignment together. The caller updates the partition. IDs survive
+vector growth, so callers can reacquire references after adding slices.
+
+Placement and eviction change the assignment without changing the slice.
+Splitting creates two new slices and replaces the parent ID in the partition.
+Publication will derive the occurrence map and transfer schedule from the
+completed state and the immutable problem.
 
 ### Constant-time slice creation
 
@@ -3020,7 +3053,7 @@ O(s) IDs, separate from [creating the children](#constant-time-slice-creation).
 ### Occupancy by physical location
 
 The assignment maintains one sorted vector of occupied intervals per
-physical register, fixed stack cell or spill slot ID. All access widths
+physical register, fixed stack cell or physical spill slot. All access widths
 of a register share its vector. After every step, the vector must contain
 exactly the intervals of the slices assigned to that location, each
 labelled by its owner.
