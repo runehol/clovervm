@@ -56,6 +56,43 @@ def test_arithmetic():
     assert calendar.monthrange(-100, 2)[1] == 28
 
 
+def test_timegm():
+    assert "timegm" in calendar.__all__
+    epoch = (1970, 1, 1, 0, 0, 0)
+    assert calendar.timegm(tuple=epoch) == 0
+    assert calendar.timegm([1969, 12, 31, 23, 59, 59, None, None, None]) == -1
+    assert calendar.timegm((2000, 2, 29, 0, 0, 0)) == 951782400
+    assert calendar.timegm((1, 1, 1, 0, 0, 0)) == -62135596800
+    assert calendar.timegm((9999, 12, 31, 23, 59, 59)) == 253402300799
+
+    # Day and clock fields are arithmetic offsets, even outside the date range.
+    assert calendar.timegm((1900, 2, 29, 0, 0, 0)) == -2203891200
+    assert calendar.timegm((1, 1, 0, 0, 0, 0)) == -62135683200
+    assert calendar.timegm((1970, 1, 1, 24, -1, 60)) == 86400
+    assert calendar.timegm((1970, 1, 1.5, 0, 0, 0.25)) == 43200.25
+    assert calendar.timegm((1970, 1, 1, 0, 0, 10**40)) == 10**40
+
+    for args in ((0, 1), (10000, 1), (1970, 0), (1970, 13)):
+        error = raises(ValueError, calendar.timegm, args + (1, 0, 0, 0))
+        assert error.__class__ is ValueError
+    raises(OverflowError, calendar.timegm, (0, 2**31, 1, 0, 0, 0))
+    raises(TypeError, calendar.timegm, (1970.0, 1, 1, 0, 0, 0))
+    raises(TypeError, calendar.timegm, (1970, 1, None, 0, 0, 0))
+    raises(ValueError, calendar.timegm, epoch[:5])
+    raises(TypeError, calendar.timegm, iter(epoch))
+
+    class Sliced:
+        def __init__(self, items):
+            self.items = items
+
+        def __getitem__(self, key):
+            assert key.start is None and key.stop == 6 and key.step is None
+            return iter(self.items)
+
+    assert calendar.timegm(Sliced(epoch)) == 0
+    raises(ValueError, calendar.timegm, Sliced(epoch + (0,)))
+
+
 def test_errors():
     assert calendar.error is ValueError
     assert issubclass(calendar.IllegalMonthError, ValueError)
@@ -96,7 +133,8 @@ def test_calls():
     calendar.setfirstweekday(firstweekday=0)
     assert calendar.monthcalendar(month=2, year=1999)[0] == [1, 2, 3, 4, 5, 6, 7]
     for function in (calendar.isleap, calendar.leapdays, calendar.weekday,
-                     calendar.monthrange, calendar.monthcalendar, calendar.setfirstweekday):
+                     calendar.monthrange, calendar.monthcalendar, calendar.setfirstweekday,
+                     calendar.timegm):
         raises(TypeError, function)
         raises(TypeError, function, unexpected=1)
         raises(TypeError, function, 1, 2, 3, 4)
@@ -320,6 +358,7 @@ def test_module_calendar_printing():
 
 
 test_arithmetic()
+test_timegm()
 test_errors()
 test_calls()
 test_state_and_grids()
