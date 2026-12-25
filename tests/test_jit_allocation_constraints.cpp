@@ -336,6 +336,20 @@ namespace cl::jit
         EXPECT_FALSE(constraints.result_override().has_value());
     }
 
+    TEST(JitAllocationConstraints, MapsValueRepresentationsToAllocationTypes)
+    {
+        using enum ValueRepresentation;
+        EXPECT_EQ(AllocationType::TaggedGPR64,
+                  allocation_type_for_representation(TaggedValue));
+        EXPECT_EQ(AllocationType::GPR64,
+                  allocation_type_for_representation(Pointer));
+        EXPECT_EQ(AllocationType::SIMD64,
+                  allocation_type_for_representation(F64));
+        for(ValueRepresentation invalid: {None, Count})
+            EXPECT_DEATH((void)allocation_type_for_representation(invalid),
+                         "no allocation type");
+    }
+
     TEST(JitAllocationConstraints, MapsValueRepresentationsToRegisterClasses)
     {
         CompilationSession session{test::compiler_thread()};

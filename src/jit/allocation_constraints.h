@@ -2,6 +2,7 @@
 #define CL_JIT_ALLOCATION_CONSTRAINTS_H
 
 #include "jit/allocation_target.h"
+#include "jit/allocation_type.h"
 #include "jit/instruction.h"
 #include "jit/physical_location.h"
 #include "runtime/fatal.h"
@@ -230,6 +231,8 @@ namespace cl::jit
         std::vector<InstructionAllocationConstraints> instruction_overrides_;
     };
 
+    AllocationType
+    allocation_type_for_representation(ValueRepresentation representation);
     RegisterClass
     register_class_for_representation(ValueRepresentation representation);
     ProgramValueUseConstraint

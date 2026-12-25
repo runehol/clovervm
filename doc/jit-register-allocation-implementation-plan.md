@@ -815,8 +815,8 @@ with a compatible header and only spills below FP.
 - [x] **9a.3** Store the [allocation target](../src/jit/allocation_target.h)
   in the backend constraints. Share register order, preservation sets and
   scratch exclusions between both allocators and the materializer.
-- [ ] **9a.4** Map value representations to allocation types. Distinguish
-  tagged values, raw pointers and unboxed floats.
+- [x] **9a.4** Map [value representations to allocation types](../src/jit/allocation_constraints.cpp).
+  Distinguish tagged values, raw pointers and unboxed floats.
 
 ### 9b. Replacement live-range scanner
 

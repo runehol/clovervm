@@ -100,21 +100,29 @@ namespace cl::jit
                            "a JIT temporary requires a register location");
     }
 
-    RegisterClass
-    register_class_for_representation(ValueRepresentation representation)
+    AllocationType
+    allocation_type_for_representation(ValueRepresentation representation)
     {
         switch(representation)
         {
             case ValueRepresentation::TaggedValue:
+                return AllocationType::TaggedGPR64;
             case ValueRepresentation::Pointer:
-                return RegisterClass::GPR;
+                return AllocationType::GPR64;
             case ValueRepresentation::F64:
-                return RegisterClass::SIMD;
+                return AllocationType::SIMD64;
             case ValueRepresentation::None:
             case ValueRepresentation::Count:
                 break;
         }
-        fatal("JIT value representation has no register class");
+        fatal("JIT value representation has no allocation type");
+    }
+
+    RegisterClass
+    register_class_for_representation(ValueRepresentation representation)
+    {
+        return register_class(
+            allocation_type_for_representation(representation));
     }
 
     ProgramValueUseConstraint
