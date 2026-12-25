@@ -601,7 +601,7 @@ Hold packing and the eviction weight function fixed throughout the search.
   [Locate the parent by binary search](jit-register-allocation-strategies.md#locating-a-parent-for-splitting)
   on `(begin_idx, incoming)`. Append both children and replace the active,
   unassigned parent in the partition. Retired IDs remain readable.
-- [ ] **8e.4** Find the owning slice by [binary search on exclusive ends](jit-register-allocation-strategies.md#looking-up-an-occurrence-during-assignment).
+- [x] **8e.4** Find the [owning slice](../src/jit/allocation/allocation_state.cpp) by [binary search on exclusive ends](jit-register-allocation-strategies.md#looking-up-an-occurrence-during-assignment).
   Check consecutive empty slices against a linear scan.
 - [ ] **8e.5** Run split actions through both differential runners. Compare
   acceptance and the complete partition after each attempt, continuing after

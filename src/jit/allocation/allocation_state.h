@@ -42,6 +42,9 @@ namespace cl::jit::allocation
 
         const Slice &slice(SliceId id) const { return slices[id.value()]; }
 
+        // Requires a valid occurrence in the packed problem.
+        SliceId owning_slice(BundleOccurrence ref) const;
+
         std::optional<PhysicalLocation> slice_assignment(SliceId id) const
         {
             return slice_assignments[id.value()];

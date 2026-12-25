@@ -3,6 +3,7 @@
 #include "jit/allocation/split.h"
 #include "runtime/fatal.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -22,6 +23,19 @@ namespace cl::jit::allocation
         const EvictionPriority priority =
             eviction_priority(bundle, bounds, coverage, splittable);
         return {id, bounds, coverage, requirement, priority, splittable};
+    }
+
+    SliceId AllocationState::owning_slice(BundleOccurrence ref) const
+    {
+        const auto &ids = partition(ref.bundle).slices;
+        // The first exclusive end past the occurrence skips any empty slices.
+        const auto it =
+            std::ranges::upper_bound(ids, ref.index, {}, [&](SliceId id) {
+                return slice(id).bounds.end_idx;
+            });
+        assert(it != ids.end());
+        assert(slice(*it).bounds.begin_idx <= ref.index);
+        return *it;
     }
 
     SliceId AllocationState::add_slice(Slice slice)

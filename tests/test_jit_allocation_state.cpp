@@ -64,6 +64,7 @@ namespace cl::jit::allocation
             ASSERT_LT(sid.value(), state.slices.size());
             const Slice &slice = state.slice(sid);
             EXPECT_EQ(id, slice.bundle);
+            EXPECT_EQ(sid, state.owning_slice({id, 0}));
             EXPECT_FALSE(state.slice_assignment(sid));
             EXPECT_EQ(0u, slice.bounds.begin_idx);
             EXPECT_EQ(bundle.occurrences.size(), slice.bounds.end_idx);

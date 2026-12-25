@@ -83,6 +83,39 @@ namespace cl::jit::allocation
         }
     }  // namespace
 
+    TEST(JitAllocationSplit, OccurrenceOwnersFollowActivePartition)
+    {
+        const PackedProblem problem = pack_example();
+        AllocationState state = initial_allocation_state(test::target, problem);
+        const BundleId id(0);
+        const auto &ids = state.partition(id).slices;
+        const auto check_owners = [&] {
+            OccurrenceIndex index = 0;
+            for(SliceId owner: ids)
+            {
+                const SliceBounds &bounds = state.slice(owner).bounds;
+                ASSERT_EQ(index, bounds.begin_idx);
+                for(; index < bounds.end_idx; ++index)
+                    EXPECT_EQ(owner, state.owning_slice({id, index}));
+            }
+            EXPECT_EQ(problem.bundle(id).occurrences.size(), index);
+        };
+        check_owners();
+        // Separate the definitions, isolate two consecutive empty slices
+        // before occurrence 1, then separate the repeated uses at 6.
+        const auto apply = [&](SliceId parent, Cut cut) {
+            const SplitResult children =
+                split(test::target, problem, state, parent, cut);
+            check_owners();
+            return children;
+        };
+        const SplitResult ranges = apply(ids.front(), {5, std::nullopt});
+        const SplitResult first = apply(ranges.left, {1, 2});
+        const SplitResult bridge = apply(first.right, {1, 6});
+        apply(bridge.left, {1, 4});
+        apply(bridge.right, {2, 6});
+    }
+
     TEST(JitAllocationSplit, ReplaceParentAndKeepRetiredIdsReadable)
     {
         const PackedProblem problem = pack_example();
