@@ -5,11 +5,12 @@
 #include "jit/allocation_type.h"
 #include "jit/instruction.h"
 #include "jit/physical_location.h"
+#include "jit/register_preference.h"
 #include "runtime/fatal.h"
 
+#include <cassert>
 #include <optional>
 #include <utility>
-#include <variant>
 #include <vector>
 
 namespace cl::jit
@@ -32,9 +33,10 @@ namespace cl::jit
             SameAsInput,
         };
 
-        static LocationRequirement any_location()
+        static LocationRequirement
+        any_location(RegisterPreference preference = RegisterPreference::None)
         {
-            return LocationRequirement(std::monostate{});
+            return LocationRequirement(preference);
         }
         static LocationRequirement any_register(RegisterClass register_class)
         {
@@ -53,64 +55,40 @@ namespace cl::jit
             return LocationRequirement(operand_index);
         }
 
-        Kind kind() const
+        Kind kind() const { return kind_; }
+        RegisterPreference register_preference() const
         {
-            switch(payload_.index())
-            {
-                case 0:
-                    return Kind::AnyLocation;
-                case 1:
-                    return Kind::AnyRegister;
-                case 2:
-                    return Kind::FixedLocation;
-                case 3:
-                    return Kind::FixedOperandCopy;
-                case 4:
-                    return Kind::SameAsInput;
-            }
-            fatal("invalid JIT location requirement");
+            assert(kind_ == Kind::AnyLocation);
+            return preference_;
         }
         RegisterClass register_class() const
         {
-            if(kind() != Kind::AnyRegister)
-            {
-                fatal("register_class() requires an AnyRegister requirement");
-            }
-            return std::get<RegisterClass>(payload_);
+            assert(kind_ == Kind::AnyRegister);
+            return register_class_;
         }
         PhysicalLocation fixed_location() const
         {
-            if(kind() != Kind::FixedLocation)
-            {
-                fatal("fixed_location() requires a FixedLocation requirement");
-            }
-            return std::get<PhysicalLocation>(payload_);
+            assert(kind_ == Kind::FixedLocation);
+            return location_;
         }
         PhysicalRegister fixed_operand_copy_register() const
         {
-            if(kind() != Kind::FixedOperandCopy)
-            {
-                fatal("fixed_operand_copy_register() requires a "
-                      "FixedOperandCopy requirement");
-            }
-            return std::get<PhysicalRegister>(payload_);
+            assert(kind_ == Kind::FixedOperandCopy);
+            return copy_register_;
         }
         uint32_t input_index() const
         {
-            if(kind() != Kind::SameAsInput)
-            {
-                fatal("input_index() requires a SameAsInput location "
-                      "requirement");
-            }
-            return std::get<uint32_t>(payload_);
+            assert(kind_ == Kind::SameAsInput);
+            return input_index_;
         }
 
     private:
-        explicit LocationRequirement(std::monostate payload) : payload_(payload)
+        explicit LocationRequirement(RegisterPreference preference)
+            : kind_(Kind::AnyLocation), preference_(preference)
         {
         }
         explicit LocationRequirement(RegisterClass register_class)
-            : payload_(register_class)
+            : kind_(Kind::AnyRegister), register_class_(register_class)
         {
             if(register_class >= RegisterClass::Count)
             {
@@ -118,18 +96,27 @@ namespace cl::jit
             }
         }
         explicit LocationRequirement(PhysicalLocation location)
-            : payload_(location)
+            : kind_(Kind::FixedLocation), location_(location)
         {
         }
-        explicit LocationRequirement(PhysicalRegister reg) : payload_(reg) {}
+        explicit LocationRequirement(PhysicalRegister reg)
+            : kind_(Kind::FixedOperandCopy), copy_register_(reg)
+        {
+        }
         explicit LocationRequirement(uint32_t operand_index)
-            : payload_(operand_index)
+            : kind_(Kind::SameAsInput), input_index_(operand_index)
         {
         }
 
-        std::variant<std::monostate, RegisterClass, PhysicalLocation,
-                     PhysicalRegister, uint32_t>
-            payload_;
+        Kind kind_;
+        union
+        {
+            RegisterPreference preference_;
+            RegisterClass register_class_;
+            PhysicalLocation location_;
+            PhysicalRegister copy_register_;
+            uint32_t input_index_;
+        };
     };
 
     struct ProgramValueUseConstraint
