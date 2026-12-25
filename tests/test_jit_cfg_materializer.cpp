@@ -33,22 +33,22 @@ namespace cl::jit
 
         struct Schedule
         {
-            absl::flat_hash_map<const Block *, TransferSequence> entries;
+            absl::flat_hash_map<BlockId, TransferSequence> entries;
             absl::flat_hash_map<InstructionId, TransferSequence> instructions;
-            absl::flat_hash_map<const Block *, TransferSequence> exits;
-            absl::flat_hash_map<const BlockEdge *, TransferSequence> edges;
+            absl::flat_hash_map<BlockId, TransferSequence> exits;
+            absl::flat_hash_map<BlockEdgeId, TransferSequence> edges;
 
-            mutable std::vector<const Block *> entry_queries;
+            mutable std::vector<BlockId> entry_queries;
             mutable std::vector<InstructionId> before_queries;
-            mutable std::vector<const Block *> exit_queries;
-            mutable std::vector<const BlockEdge *> edge_queries;
+            mutable std::vector<BlockId> exit_queries;
+            mutable std::vector<BlockEdgeId> edge_queries;
 
             static TransferSequence lookup(const auto &map, auto key)
             {
                 auto it = map.find(key);
                 return it == map.end() ? TransferSequence{} : it->second;
             }
-            TransferSequence entry(const Block *b) const
+            TransferSequence entry(BlockId b) const
             {
                 entry_queries.push_back(b);
                 return lookup(entries, b);
@@ -58,12 +58,12 @@ namespace cl::jit
                 before_queries.push_back(id);
                 return lookup(instructions, id);
             }
-            TransferSequence exit(const Block *b) const
+            TransferSequence exit(BlockId b) const
             {
                 exit_queries.push_back(b);
                 return lookup(exits, b);
             }
-            TransferSequence edge(const BlockEdge *e) const
+            TransferSequence edge(BlockEdgeId e) const
             {
                 edge_queries.push_back(e);
                 return lookup(edges, e);
@@ -181,12 +181,12 @@ namespace cl::jit
                                       PhysicalLocation::reg(x(2)),
                                       destination}};
         Schedule schedule;
-        schedule.entries[entry] = {reload, reload};
+        schedule.entries[entry->id()] = {reload, reload};
         schedule.instructions[ret.id()] = {copy, store};
         MaterializedCFG output =
             materialize_cfg(session, *original, schedule, scratch);
 
-        EXPECT_EQ((std::vector<const Block *>{entry}), schedule.entry_queries);
+        EXPECT_EQ((std::vector<BlockId>{entry->id()}), schedule.entry_queries);
         EXPECT_EQ(entry->instruction_ids(), schedule.before_queries);
         EXPECT_TRUE(schedule.exit_queries.empty());
         EXPECT_TRUE(schedule.edge_queries.empty());
@@ -223,7 +223,7 @@ namespace cl::jit
                                    {AllocationType::GPR64Raw, a, b}};
         const ParallelTransfer last{move(x(3), x(0))};
         Schedule schedule;
-        schedule.entries[entry] = {simd};
+        schedule.entries[entry->id()] = {simd};
         schedule.instructions[value.id()] = {gpr};
         schedule.instructions[ret.id()] = {last};
         auto [graph, overlay] =
@@ -286,18 +286,18 @@ namespace cl::jit
         const ParallelTransfer repeat{move(v(5), v(4))};
         Schedule schedule;
         schedule.instructions[branch.id()] = {before};
-        schedule.exits[entry] = {exit};
-        schedule.edges[yes] = {taken};
-        schedule.edges[no] = {other};
-        schedule.edges[back] = {repeat};
+        schedule.exits[entry->id()] = {exit};
+        schedule.edges[yes->id()] = {taken};
+        schedule.edges[no->id()] = {other};
+        schedule.edges[back->id()] = {repeat};
         auto [graph, overlay] =
             materialize_cfg(session, *original, schedule, scratch);
-        const std::vector<const Block *> sources{entry, loop};
+        const std::vector<BlockId> sources{entry->id(), loop->id()};
         EXPECT_EQ(sources, schedule.entry_queries);
         EXPECT_EQ(sources, schedule.exit_queries);
         EXPECT_EQ((std::vector<InstructionId>{branch.id(), jump.id()}),
                   schedule.before_queries);
-        EXPECT_EQ((std::vector<const BlockEdge *>{yes, no, back}),
+        EXPECT_EQ((std::vector<BlockEdgeId>{yes->id(), no->id(), back->id()}),
                   schedule.edge_queries);
         auto blocks = graph->blocks();
         ASSERT_EQ(5u, blocks.size());
@@ -347,8 +347,8 @@ namespace cl::jit
 
         const ParallelTransfer swap{move(x(1), x(0)), move(x(0), x(1))};
         Schedule cancelled;
-        cancelled.exits[loop] = {swap};
-        cancelled.edges[back] = {swap};
+        cancelled.exits[loop->id()] = {swap};
+        cancelled.edges[back->id()] = {swap};
         auto direct = materialize_cfg(session, *original, cancelled, scratch);
         ASSERT_EQ(2u, direct.graph->blocks().size());
         auto *new_loop = direct.graph->blocks()[1];
@@ -363,8 +363,8 @@ namespace cl::jit
 
         // On a shared target, only the arm that repeats the exit swap
         // cancels it. The other arm still has to execute the swap.
-        cancelled.exits[entry] = {swap};
-        cancelled.edges[yes] = {swap};
+        cancelled.exits[entry->id()] = {swap};
+        cancelled.edges[yes->id()] = {swap};
         auto partial = materialize_cfg(session, *original, cancelled, scratch);
         const auto &routed = partial.graph->blocks();
         ASSERT_EQ(3u, routed.size());
@@ -398,10 +398,10 @@ namespace cl::jit
         const ParallelTransfer taken{move(x(2), x(1))};
         const ParallelTransfer repeat{move(v(5), v(4))};
         Schedule mixed;
-        mixed.entries[entry] = {swap};
+        mixed.entries[entry->id()] = {swap};
         mixed.instructions[jump.id()] = {swap, before};
-        mixed.exits[entry] = {exit};
-        mixed.edges[edge] = {repeat, taken};
+        mixed.exits[entry->id()] = {exit};
+        mixed.edges[edge->id()] = {repeat, taken};
         MaterializedCFG output =
             materialize_cfg(session, *original, mixed, scratch);
         const auto &result = output.graph->blocks();
@@ -441,7 +441,7 @@ namespace cl::jit
         const ParallelTransfer before{
             {SIMD64, PhysicalLocation::reg(v(0)), PhysicalLocation::reg(v(2))}};
         Schedule schedule;
-        schedule.entries[entry] = {incoming};
+        schedule.entries[entry->id()] = {incoming};
         schedule.instructions[value.id()] = {before};
         const MaterializedCFG output =
             materialize_cfg(session, *original, schedule, scratch);
@@ -493,8 +493,8 @@ namespace cl::jit
         const ParallelTransfer swap{{GPR64Raw, b, alias}, {SIMD64, a, b}};
         const ParallelTransfer undo{{SIMD64, b, a}, {GPR64Raw, alias, b}};
         Schedule schedule;
-        schedule.exits[entry] = {swap};
-        schedule.edges[yes] = {undo};
+        schedule.exits[entry->id()] = {swap};
+        schedule.edges[yes->id()] = {undo};
         const MaterializedCFG output =
             materialize_cfg(session, *original, schedule, scratch);
         const CfgVerificationResult verified = verify_cfg(*output.graph);
@@ -542,7 +542,7 @@ namespace cl::jit
                 {type, PhysicalLocation::reg({register_class(type), 0}),
                  PhysicalLocation::reg({register_class(type), 1})}};
             Schedule schedule;
-            schedule.entries[entry] = {phase};
+            schedule.entries[entry->id()] = {phase};
             EXPECT_DEATH(
                 (void)materialize_cfg(session, *original, schedule, scratch),
                 "unsupported Machine copy width");
@@ -585,13 +585,13 @@ namespace cl::jit
             reject(before);
 
             Schedule at_entry;
-            at_entry.entries[entry] = {swap};
+            at_entry.entries[entry->id()] = {swap};
             at_entry.instructions[jump.id()] = {swap};
             reject(at_entry);
 
             Schedule on_edge;
-            on_edge.exits[entry] = {swap};
-            on_edge.edges[edge] = {swap};
+            on_edge.exits[entry->id()] = {swap};
+            on_edge.edges[edge->id()] = {swap};
             reject(on_edge);
         }
     }

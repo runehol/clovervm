@@ -2187,8 +2187,9 @@ using TransferSequence =
 sequences by value. The provider owns each parallel phase and keeps its
 vector alive, immutable and at a stable address throughout materialization.
 Concatenating sequences copies only references to those vectors.
-Query exit once per branch and each arm by its original `BlockEdge *`,
-even when targets coincide.
+Query entry and exit by the original `BlockId` and instructions by their
+original `InstructionId`. Query exit once per branch and each arm by its
+original `BlockEdgeId`, even when targets coincide.
 
 [`compose_transfers`](../src/jit/materializer_composition.cpp) takes the complete
 sequence and returns one owning vector in [first-destination order](#composition),

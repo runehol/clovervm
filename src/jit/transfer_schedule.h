@@ -2,7 +2,9 @@
 #define CL_JIT_TRANSFER_SCHEDULE_H
 
 #include "jit/allocation_type.h"
-#include "jit/instruction.h"
+#include "jit/block_edge_id.h"
+#include "jit/block_id.h"
+#include "jit/instruction_id.h"
 #include "jit/physical_location.h"
 
 #include <absl/container/inlined_vector.h>
@@ -13,8 +15,6 @@
 
 namespace cl::jit
 {
-    class Block;
-
     struct Transfer
     {
         AllocationType type;
@@ -33,14 +33,13 @@ namespace cl::jit
     // phase vectors alive, immutable and at stable addresses throughout
     // materialization. An absent point returns an empty sequence.
     template <typename Schedule>
-    concept TransferSchedule =
-        requires(const Schedule &schedule, const Block *block, InstructionId id,
-                 const BlockEdge *edge) {
-            { schedule.entry(block) } -> std::same_as<TransferSequence>;
-            { schedule.before(id) } -> std::same_as<TransferSequence>;
-            { schedule.exit(block) } -> std::same_as<TransferSequence>;
-            { schedule.edge(edge) } -> std::same_as<TransferSequence>;
-        };
+    concept TransferSchedule = requires(const Schedule &schedule, BlockId block,
+                                        InstructionId id, BlockEdgeId edge) {
+        { schedule.entry(block) } -> std::same_as<TransferSequence>;
+        { schedule.before(id) } -> std::same_as<TransferSequence>;
+        { schedule.exit(block) } -> std::same_as<TransferSequence>;
+        { schedule.edge(edge) } -> std::same_as<TransferSequence>;
+    };
 }  // namespace cl::jit
 
 #endif  // CL_JIT_TRANSFER_SCHEDULE_H

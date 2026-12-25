@@ -1803,8 +1803,8 @@ at boundaries in the original graph.
 
 Lean resolves slot IDs through the same [frame layout](#spill-slot-frame-layout)
 for both outputs. C++ publication will read the physical locations already
-recorded in `slice_assignments`. Both outputs own their tables. Only the attached
-schedule borrows block and edge pointers. The driver calls publication
+recorded in `slice_assignments`. Both outputs own their tables and use
+IDs from the original graph. The driver calls publication
 directly on its internal `AssignedProblem`. It releases the bundles and
 assignment before returning the two outputs and the frame extent.
 
@@ -2376,10 +2376,10 @@ original graph while the assigner works on numerical positions. Publication
 groups split transfers by position and repeats the scanner’s
 [numbering traversal](#position-numbering) on the unchanged graph.
 At each populated position, it attaches the transfers to the original
-instruction ID or block pointer. For each edge in the traversal,
-publication looks up transfers by `edge->id()` and attaches them to
-that edge pointer. The materializer queries the schedule by these graph
-identities alone and needs no knowledge of numerical positions.
+instruction ID or block ID. Edge transfers already use `BlockEdgeId`, so
+publication can move the edge map directly into the schedule. The materializer
+queries the schedule using the original graph's IDs before rebuilding blocks
+and edges. It needs no knowledge of numerical positions.
 
 A block parameter is a Late definition. The earliest legal split after it is
 `Next`, the Early boundary of the block's first instruction. By then, each

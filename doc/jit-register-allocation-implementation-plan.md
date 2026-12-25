@@ -889,10 +889,16 @@ with a compatible header and only spills below FP.
   entry, independently of packing and subsequent splits.
 - [x] **9d.4** Verify identity elimination and parallel sets for both
   split and edge transfers.
-- [ ] **9d.5** Reuse 9a.1 to attach transfers to instructions and block
-  exits. Resolve edge IDs to original graph edges. Have the driver invoke
-  publication directly and return only the occurrence map, parallel transfer
-  schedule and frame extent. Test a concrete CFG.
+- [x] **9d.5a.1** Query the [materializer schedule](../src/jit/transfer_schedule.h)
+  by original `BlockId`, `InstructionId` and `BlockEdgeId`. Convert the old
+  register allocator's pointer-based transfer points during publication.
+- [ ] **9d.5a.2** Implement `RegisterTransferSchedule` with one parallel phase
+  per populated point and an empty entry query.
+- [ ] **9d.5b** Reuse 9a.1 to attach split transfers to instruction and
+  block exit IDs. Move the edge map directly into the schedule.
+- [ ] **9d.5c** Have the driver invoke publication directly and return only
+  the occurrence map, parallel transfer schedule and frame extent. Test a
+  concrete CFG.
 - [ ] **9d.6** [Compare complete publications](#compare-allocation-mechanisms)
   against Lean for fixture sequences and problems from the new scanner.
 

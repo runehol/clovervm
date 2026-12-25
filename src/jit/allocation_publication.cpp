@@ -105,23 +105,22 @@ namespace cl::jit
         return bundle_by_occurrence;
     }
 
-    TransferSequence ResolvedTransferSchedule::lookup(TransferPoint point) const
+    ResolvedTransferSchedule::Phases &
+    ResolvedTransferSchedule::phases_for(TransferPoint point)
     {
-        TransferSequence sequence;
-        auto found = points_.find(point);
-        if(found != points_.end())
+        using enum TransferPoint::Kind;
+        switch(point.kind())
         {
-            const Phases &phases = found->second;
-            if(!phases.regular.empty())
-            {
-                sequence.emplace_back(phases.regular);
-            }
-            if(!phases.fixed_operand_copies.empty())
-            {
-                sequence.emplace_back(phases.fixed_operand_copies);
-            }
+            case BeforeInstruction:
+                return instructions_[point.instruction_id()];
+            case BlockEntry:
+                return entries_[point.block()->id()];
+            case BlockExit:
+                return exits_[point.block()->id()];
+            case BlockEdge:
+                return edges_[point.edge()->id()];
         }
-        return sequence;
+        __builtin_unreachable();
     }
 
     PublishedAllocation
@@ -135,7 +134,7 @@ namespace cl::jit
         };
         for(const BundleTransferSet &set: allocation.transfers().sets())
         {
-            ParallelTransfer &regular = schedule.points_[set.point].regular;
+            ParallelTransfer &regular = schedule.phases_for(set.point).regular;
             regular.reserve(set.transfers.size());
             for(const BundleTransfer &transfer: set.transfers)
             {
@@ -197,14 +196,13 @@ namespace cl::jit
             const Occurrence &use = occurrences[copy.source.value()];
             const auto &anchor = use.anchor;
             assert(anchor.kind() == OccurrenceAnchor::Kind::InstructionOperand);
-            auto point =
-                TransferPoint::before_instruction(anchor.instruction_id());
             BundleId source = bundles[copy.source.value()];
             auto destination = PhysicalLocation::reg(copy.destination);
-            schedule.points_[point].fixed_operand_copies.push_back(
-                {allocation_type_64(
-                     allocation.bundles()[source.value()].register_class),
-                 resolve(source), destination});
+            schedule.instructions_[anchor.instruction_id()]
+                .fixed_operand_copies.push_back(
+                    {allocation_type_64(
+                         allocation.bundles()[source.value()].register_class),
+                     resolve(source), destination});
             assign_input(use, destination);
         }
         return PublishedAllocation(std::move(schedule), std::move(assignments),

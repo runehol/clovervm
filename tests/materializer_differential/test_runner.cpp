@@ -49,7 +49,7 @@ namespace cl::jit::differential
             auto parameter = block->parameter_ids().front();
             EXPECT_FALSE(input.instruction_ids.contains(parameter));
             EXPECT_TRUE(input.schedule.before(parameter).empty());
-            expect_borrowed(source.entry, input.schedule.entry(block));
+            expect_borrowed(source.entry, input.schedule.entry(block->id()));
             ASSERT_EQ(source.body.size() + 1, block->instruction_ids().size());
             for(size_t j = 0; j < source.body.size(); ++j)
             {
@@ -64,7 +64,8 @@ namespace cl::jit::differential
             EXPECT_EQ(source.terminator.id, input.instruction_ids.at(id));
             expect_borrowed(source.terminator.before,
                             input.schedule.before(id));
-            expect_borrowed(source.terminator.exit, input.schedule.exit(block));
+            expect_borrowed(source.terminator.exit,
+                            input.schedule.exit(block->id()));
             auto edges = block->block_successor_edges();
             ASSERT_EQ(source.terminator.edges.size(), edges.size());
             for(size_t j = 0; j < edges.size(); ++j)
@@ -74,7 +75,7 @@ namespace cl::jit::differential
                 EXPECT_EQ(parameter,
                           edge->arguments().front().instruction_id());
                 expect_borrowed(source.terminator.edges[j].transfers,
-                                input.schedule.edge(edge));
+                                input.schedule.edge(edge->id()));
             }
         }
         auto arms = originals[0]->block_successor_edges();
@@ -149,11 +150,12 @@ namespace cl::jit::differential
         auto id = loop->instruction_ids().back();
         EXPECT_EQ(13u, input.instruction_ids.at(id));
         const auto &source = fixture.blocks[1];
-        expect_borrowed(source.entry, input.schedule.entry(loop));
+        expect_borrowed(source.entry, input.schedule.entry(loop->id()));
         expect_borrowed(source.terminator.before, input.schedule.before(id));
-        expect_borrowed(source.terminator.exit, input.schedule.exit(loop));
+        expect_borrowed(source.terminator.exit,
+                        input.schedule.exit(loop->id()));
         expect_borrowed(source.terminator.edges[0].transfers,
-                        input.schedule.edge(back));
+                        input.schedule.edge(back->id()));
 
         auto [graph, overlay] = materialize_cfg(
             session, *input.graph, input.schedule, fixture.scratch);

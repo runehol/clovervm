@@ -1241,7 +1241,7 @@ namespace cl::jit
         };
         for(const Block *block: graph.blocks())
         {
-            auto entry = schedule.entry(block);
+            auto entry = schedule.entry(block->id());
             check(TransferPoint::block_entry(block), entry);
             for(InstructionId id: block->instruction_ids())
             {
@@ -1252,11 +1252,11 @@ namespace cl::jit
             }
             if(block->block_successor_edges().size() != 0)
             {
-                auto exit = schedule.exit(block);
+                auto exit = schedule.exit(block->id());
                 check(TransferPoint::block_exit(block), exit);
                 for(const BlockEdge *edge: block->block_successor_edges())
                 {
-                    auto moves = schedule.edge(edge);
+                    auto moves = schedule.edge(edge->id());
                     check(TransferPoint::block_edge(edge), moves);
                     verify_transfer_sequence(exit, moves);
                 }

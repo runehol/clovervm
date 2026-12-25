@@ -1476,20 +1476,21 @@ namespace cl::jit
                       sequence.front().get().front());
         };
         const auto &schedule = published.transfers();
-        auto start = schedule.entry(entry);
+        auto start = schedule.entry(entry->id());
         check(schedule.before(branch.id()), local, reg);
-        check(schedule.exit(entry), reg, local);
-        check(schedule.edge(left), local, reg);
-        check(schedule.edge(right), incoming, reg);
+        check(schedule.exit(entry->id()), reg, local);
+        check(schedule.edge(left->id()), local, reg);
+        check(schedule.edge(right->id()), incoming, reg);
         check(start, incoming, local);
         ASSERT_FALSE(start.empty());
         ASSERT_FALSE(start.front().get().empty());
         EXPECT_EQ(StackLocationKind::IncomingParameter,
                   start.front().get().front().source.stack().kind());
-        EXPECT_EQ(&start.front().get(), &schedule.entry(entry).front().get());
-        EXPECT_TRUE(schedule.entry(exit).empty());
+        EXPECT_EQ(&start.front().get(),
+                  &schedule.entry(entry->id()).front().get());
+        EXPECT_TRUE(schedule.entry(exit->id()).empty());
         EXPECT_TRUE(schedule.before(ret.id()).empty());
-        EXPECT_TRUE(schedule.exit(exit).empty());
+        EXPECT_TRUE(schedule.exit(exit->id()).empty());
     }
 
     TEST(JitAllocationPublication, ChecksEachParallelPhaseBeforeComposition)
@@ -1882,8 +1883,8 @@ namespace cl::jit
         auto result = allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(result);
         const auto &[published, output] = result.value();
-        EXPECT_TRUE(published.transfers().edge(yes).empty());
-        EXPECT_FALSE(published.transfers().edge(no).empty());
+        EXPECT_TRUE(published.transfers().edge(yes->id()).empty());
+        EXPECT_FALSE(published.transfers().edge(no->id()).empty());
         const auto &blocks = output.graph->blocks();
         ASSERT_EQ(3u, blocks.size());
         ASSERT_EQ(1u, blocks[0]->instruction_ids().size());
@@ -1937,8 +1938,8 @@ namespace cl::jit
             allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
         const auto &[published, output] = allocation.value();
-        EXPECT_TRUE(published.transfers().edge(start).empty());
-        ASSERT_FALSE(published.transfers().edge(back).empty());
+        EXPECT_TRUE(published.transfers().edge(start->id()).empty());
+        ASSERT_FALSE(published.transfers().edge(back->id()).empty());
         const auto &blocks = output.graph->blocks();
         ASSERT_EQ(3u, blocks.size());
         const Block *rebuilt = blocks[1];

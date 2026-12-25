@@ -38,28 +38,32 @@ namespace cl::jit
 
     class PublishedAllocation;
 
-    // Keys borrow original CFG identities. Sequences borrow immutable
+    // Keys identify original CFG objects. Sequences borrow immutable
     // phase vectors owned by the schedule, independent of the allocator.
     class ResolvedTransferSchedule
     {
     public:
-        size_t point_count() const { return points_.size(); }
-
-        TransferSequence entry(const Block *block) const
+        size_t point_count() const
         {
-            return lookup(TransferPoint::block_entry(block));
+            return entries_.size() + instructions_.size() + exits_.size() +
+                   edges_.size();
+        }
+
+        TransferSequence entry(BlockId block) const
+        {
+            return lookup(entries_, block);
         }
         TransferSequence before(InstructionId id) const
         {
-            return lookup(TransferPoint::before_instruction(id));
+            return lookup(instructions_, id);
         }
-        TransferSequence exit(const Block *block) const
+        TransferSequence exit(BlockId block) const
         {
-            return lookup(TransferPoint::block_exit(block));
+            return lookup(exits_, block);
         }
-        TransferSequence edge(const BlockEdge *edge) const
+        TransferSequence edge(BlockEdgeId edge) const
         {
-            return lookup(TransferPoint::block_edge(edge));
+            return lookup(edges_, edge);
         }
 
     private:
@@ -68,14 +72,33 @@ namespace cl::jit
                            const RegisterAllocationResult &,
                            const AllocationFrameLayout &);
 
-        TransferSequence lookup(TransferPoint point) const;
         struct Phases
         {
             ParallelTransfer regular;
             ParallelTransfer fixed_operand_copies;
         };
 
-        absl::flat_hash_map<TransferPoint, Phases> points_;
+        Phases &phases_for(TransferPoint point);
+        template <typename Id>
+        static TransferSequence
+        lookup(const absl::flat_hash_map<Id, Phases> &points, Id id)
+        {
+            TransferSequence sequence;
+            if(auto it = points.find(id); it != points.end())
+            {
+                const Phases &phases = it->second;
+                if(!phases.regular.empty())
+                    sequence.emplace_back(phases.regular);
+                if(!phases.fixed_operand_copies.empty())
+                    sequence.emplace_back(phases.fixed_operand_copies);
+            }
+            return sequence;
+        }
+
+        absl::flat_hash_map<BlockId, Phases> entries_;
+        absl::flat_hash_map<InstructionId, Phases> instructions_;
+        absl::flat_hash_map<BlockId, Phases> exits_;
+        absl::flat_hash_map<BlockEdgeId, Phases> edges_;
     };
 
     static_assert(TransferSchedule<ResolvedTransferSchedule>);
@@ -194,8 +217,7 @@ namespace cl::jit
         uint32_t managed_frame_spill_extent_;
     };
 
-    // The publication owns its tables and borrows block and edge identities
-    // from the original graph.
+    // The publication owns its tables and uses IDs from the original graph.
     Result<PublishedAllocation, RegisterAllocationError>
     allocate_registers(const ControlFlowGraph &graph,
                        const AllocationConstraints &constraints);

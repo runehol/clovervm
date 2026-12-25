@@ -22,12 +22,12 @@ namespace cl::jit
 
         struct FixtureSchedule
         {
-            const Block *source;
+            BlockId source;
             InstructionId terminator;
-            const BlockEdge *taken;
-            const BlockEdge *other;
+            BlockEdgeId taken;
+            BlockEdgeId other;
 
-            TransferSequence entry(const Block *block) const
+            TransferSequence entry(BlockId block) const
             {
                 return block == source ? TransferSequence{spill}
                                        : TransferSequence{};
@@ -39,13 +39,13 @@ namespace cl::jit
                                         : TransferSequence{};
             }
 
-            TransferSequence exit(const Block *block) const
+            TransferSequence exit(BlockId block) const
             {
                 return block == source ? TransferSequence{fixed_copy}
                                        : TransferSequence{};
             }
 
-            TransferSequence edge(const BlockEdge *arm) const
+            TransferSequence edge(BlockEdgeId arm) const
             {
                 if(arm == taken)
                 {
@@ -102,21 +102,22 @@ namespace cl::jit
             target, TaggedValueRef(value));
         builder.finalize();
 
-        const FixtureSchedule schedule{source, branch.id(), taken, other};
-        ASSERT_EQ(1u, schedule.entry(source).size());
-        ASSERT_EQ(1u, schedule.exit(source).size());
-        ASSERT_EQ(1u, schedule.edge(taken).size());
-        ASSERT_EQ(1u, schedule.edge(other).size());
-        EXPECT_EQ(&spill, &schedule.entry(source).front().get());
-        EXPECT_EQ(&fixed_copy, &schedule.exit(source).front().get());
-        EXPECT_EQ(&spill, &schedule.edge(taken).front().get());
-        EXPECT_EQ(&fixed_copy, &schedule.edge(other).front().get());
+        const FixtureSchedule schedule{source->id(), branch.id(), taken->id(),
+                                       other->id()};
+        ASSERT_EQ(1u, schedule.entry(source->id()).size());
+        ASSERT_EQ(1u, schedule.exit(source->id()).size());
+        ASSERT_EQ(1u, schedule.edge(taken->id()).size());
+        ASSERT_EQ(1u, schedule.edge(other->id()).size());
+        EXPECT_EQ(&spill, &schedule.entry(source->id()).front().get());
+        EXPECT_EQ(&fixed_copy, &schedule.exit(source->id()).front().get());
+        EXPECT_EQ(&spill, &schedule.edge(taken->id()).front().get());
+        EXPECT_EQ(&fixed_copy, &schedule.edge(other->id()).front().get());
         EXPECT_EQ(
             (ParallelTransfer{{AllocationType::GPR64Raw, x2, slot},
                               {AllocationType::GPR64Raw, x2, x1}}),
             materializer::compose_transfers(schedule.before(branch.id())));
-        EXPECT_TRUE(schedule.entry(target).empty());
-        EXPECT_TRUE(schedule.exit(target).empty());
+        EXPECT_TRUE(schedule.entry(target->id()).empty());
+        EXPECT_TRUE(schedule.exit(target->id()).empty());
         EXPECT_TRUE(schedule.before(result.id()).empty());
     }
 }  // namespace cl::jit

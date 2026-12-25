@@ -15,17 +15,17 @@ namespace cl::jit::differential
     class FixtureSchedule
     {
     public:
-        TransferSequence entry(const Block *block) const;
+        TransferSequence entry(BlockId block) const;
         TransferSequence before(InstructionId id) const;
-        TransferSequence exit(const Block *block) const;
-        TransferSequence edge(const BlockEdge *edge) const;
+        TransferSequence exit(BlockId block) const;
+        TransferSequence edge(BlockEdgeId edge) const;
 
     private:
         friend FixtureInput build_input(CompilationSession &, const Fixture &);
 
-        absl::flat_hash_map<const Block *, const FixtureBlock *> blocks_;
+        absl::flat_hash_map<BlockId, const FixtureBlock *> blocks_;
         absl::flat_hash_map<InstructionId, const Sequence *> before_;
-        absl::flat_hash_map<const BlockEdge *, const Sequence *> edges_;
+        absl::flat_hash_map<BlockEdgeId, const Sequence *> edges_;
     };
 
     static_assert(TransferSchedule<FixtureSchedule>);

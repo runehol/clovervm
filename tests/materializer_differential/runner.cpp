@@ -19,7 +19,7 @@ namespace cl::jit::differential
         }
     }  // namespace
 
-    TransferSequence FixtureSchedule::entry(const Block *block) const
+    TransferSequence FixtureSchedule::entry(BlockId block) const
     {
         auto it = blocks_.find(block);
         return it == blocks_.end() ? TransferSequence{}
@@ -32,14 +32,14 @@ namespace cl::jit::differential
         return it == before_.end() ? TransferSequence{} : borrow(*it->second);
     }
 
-    TransferSequence FixtureSchedule::exit(const Block *block) const
+    TransferSequence FixtureSchedule::exit(BlockId block) const
     {
         auto it = blocks_.find(block);
         return it == blocks_.end() ? TransferSequence{}
                                    : borrow(it->second->terminator.exit);
     }
 
-    TransferSequence FixtureSchedule::edge(const BlockEdge *edge) const
+    TransferSequence FixtureSchedule::edge(BlockEdgeId edge) const
     {
         auto it = edges_.find(edge);
         return it == edges_.end() ? TransferSequence{} : borrow(*it->second);
@@ -56,7 +56,7 @@ namespace cl::jit::differential
             Block *block = builder.emplace_block();
             builder.emplace_parameter<ParameterInstruction>(block);
             targets.emplace(source.id, block);
-            input.schedule.blocks_.emplace(block, &source);
+            input.schedule.blocks_.emplace(block->id(), &source);
         }
 
         auto record = [&](Instruction instruction, const auto &original) {
@@ -78,7 +78,7 @@ namespace cl::jit::differential
                 std::array arguments{ProgramValueRef(parameter)};
                 auto *edge = builder.make_block_edge(
                     block, targets.at(arm.target), arguments);
-                input.schedule.edges_.emplace(edge, &arm.transfers);
+                input.schedule.edges_.emplace(edge->id(), &arm.transfers);
                 return edge;
             };
 
