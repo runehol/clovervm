@@ -70,21 +70,30 @@ namespace cl::jit::allocation
     }
 
     LiveRangeOccurrence
-    LiveRangeScanner::define(Instruction instruction, Position position,
-                             LocationRequirement requirement)
+    LiveRangeScanner::add_range(AllocationType type, Position position,
+                                OccurrenceAnchor anchor,
+                                LocationRequirement requirement)
     {
         auto &ranges = result.scan.live_ranges;
         if(!std::in_range<uint32_t>(ranges.size()))
             fatal("too many JIT live ranges");
         const LiveRangeId id(static_cast<uint32_t>(ranges.size()));
-        map_program_value(instruction.id(), id);
-        ranges.push_back({allocation_type_for_representation(
-                              instruction.value_representation()),
-                          {}});
+        ranges.push_back({type, {}});
         ranges.back().occurrences.push_back(
-            {position, OccurrenceKind::Def,
-             OccurrenceAnchor::result(instruction.id()), requirement, false});
+            {position, OccurrenceKind::Def, anchor, requirement, false});
         return {id, 0};
+    }
+
+    LiveRangeOccurrence
+    LiveRangeScanner::define(Instruction instruction, Position position,
+                             LocationRequirement requirement)
+    {
+        const auto endpoint = add_range(
+            allocation_type_for_representation(
+                instruction.value_representation()),
+            position, OccurrenceAnchor::result(instruction.id()), requirement);
+        map_program_value(instruction.id(), endpoint.range);
+        return endpoint;
     }
 
     LiveRangeOccurrence LiveRangeScanner::use(InstructionId definition,
@@ -120,11 +129,47 @@ namespace cl::jit::allocation
                     return AnyLocation{};
                 case Kind::FixedLocation:
                     return FixedLocation{req.fixed_location()};
-                default:
-                    fatal("unhandled JIT allocation constraint");
+                case Kind::FixedOperandCopy:
+                    return FixedLocation{PhysicalLocation::reg(
+                        req.fixed_operand_copy_register())};
+                case Kind::SameAsInput:
+                    fatal("unhandled JIT SameAsInput constraint");
             }
+            __builtin_unreachable();
         }
     }  // namespace
+
+    void LiveRangeScanner::scan_reservations(
+        const InstructionAllocationConstraints &constraints, Position position)
+    {
+        const InstructionId id = constraints.instruction_id();
+        const auto &temporaries = constraints.temporaries();
+        for(size_t i = 0; i < temporaries.size(); ++i)
+        {
+            const auto &req = temporaries[i].requirement;
+            const RegisterClass cls =
+                req.kind() == Kind::AnyRegister
+                    ? req.register_class()
+                    : req.fixed_location().reg().register_class();
+            add_range(allocation_type_64(cls), position,
+                      OccurrenceAnchor::temporary(id, i), requirement_for(req));
+        }
+
+        const RegisterSet &clobbers = constraints.clobbers();
+        if(clobbers.size() == 0)
+            return;
+        // Include fixed registers outside the allocatable pool.
+        size_t index = 0;
+        for(RegisterClass cls: {RegisterClass::GPR, RegisterClass::SIMD})
+            for(uint8_t n = 0; n < PhysicalRegister::MaxRegistersPerClass; ++n)
+            {
+                const PhysicalRegister reg(cls, n);
+                if(clobbers.contains(reg))
+                    add_range(allocation_type_64(cls), late(position),
+                              OccurrenceAnchor::clobber(id, index++),
+                              FixedLocation{PhysicalLocation::reg(reg)});
+            }
+    }
 
     LiveRangeScanner::Status
     LiveRangeScanner::scan_instruction(Instruction instruction,
@@ -137,10 +182,6 @@ namespace cl::jit::allocation
         absl::InlinedVector<const ProgramValueUseConstraint *, 8> inputs;
         if(override)
         {
-            if(!override->temporaries().empty() ||
-               override->clobbers().size() != 0)
-                return Status::error(
-                    RegisterAllocationError::RequiresConstraintFixup);
             if(override->result_override() &&
                override->result_override()->requirement.kind() ==
                    Kind::SameAsInput)
@@ -149,12 +190,7 @@ namespace cl::jit::allocation
             if(!override->input_overrides().empty())
                 inputs.resize(instruction.operand_count(), nullptr);
             for(const auto &input: override->input_overrides())
-            {
-                if(input.requirement.kind() == Kind::FixedOperandCopy)
-                    return Status::error(
-                        RegisterAllocationError::RequiresConstraintFixup);
                 inputs[input.operand_index] = &input;
-            }
         }
 
         const auto &metadata = instruction_kind_metadata(instruction.kind());
@@ -204,6 +240,9 @@ namespace cl::jit::allocation
                 return Status::error(
                     RegisterAllocationError::UnsupportedSnapshotConsumer);
         }
+
+        if(override)
+            scan_reservations(*override, position);
 
         if(instruction.result_class() != ResultClass::ProgramValue)
             return Status::ok();

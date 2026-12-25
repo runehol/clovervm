@@ -830,7 +830,7 @@ with a compatible header and only spills below FP.
   Visit Early operands before Late operands so repeated uses append in
   position order and retain their indices. Map forwarding results to
   operand zero’s range without adding a result occurrence.
-- [ ] **9b.3** Apply ABI entry locations for the header, arguments and
+- [x] **9b.3** Apply ABI entry locations for the header, arguments and
   accumulator. Normalize fixed operand copies, temporaries and clobbers
   into occurrence requirements. Omit separate constraint tables.
 - [ ] **9b.4** Normalize destructive inputs and record `SameAsInput`
@@ -902,6 +902,10 @@ with a compatible header and only spills below FP.
 - [ ] **9g.2** Remove the legacy scanner, allocator and publication paths,
   pre-splitting, fixed operand copy phases, assignment overrides,
   `CallLocalSpillPolicy` and special spill carriers.
+- [ ] **9g.2a** After retiring the legacy scanner, replace
+  `FixedOperandCopy` with the existing `FixedLocation` requirement in the
+  backend constraint API and its callers. Keep this cleanup in a separate
+  commit.
 - [ ] **9g.3** Rerun verification and update the implementation ledger.
 
 ## Verification throughout

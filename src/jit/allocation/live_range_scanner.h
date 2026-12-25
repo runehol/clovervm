@@ -52,6 +52,12 @@ namespace cl::jit::allocation
         void require_all_overrides_consumed() const;
 
         Status scan_instruction(Instruction instruction, Position position);
+        void
+        scan_reservations(const InstructionAllocationConstraints &constraints,
+                          Position position);
+        LiveRangeOccurrence add_range(AllocationType type, Position position,
+                                      OccurrenceAnchor anchor,
+                                      LocationRequirement requirement);
         void map_program_value(InstructionId definition, LiveRangeId range);
         const InstructionAllocationConstraints *take_override(InstructionId id);
         LiveRangeOccurrence define(Instruction instruction, Position position,
