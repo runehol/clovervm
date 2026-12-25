@@ -7,8 +7,6 @@
 #include "util/dense_id.h"
 
 #include <absl/container/inlined_vector.h>
-#include <cstddef>
-#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -72,13 +70,15 @@ namespace cl::jit::allocation
         std::vector<Interval> coverage;
         // Total unoccupied length before each interval, starting at zero.
         std::vector<Position> gaps;
-        std::vector<uint32_t> interval_by_occurrence;
+        std::vector<IntervalIndex> interval_by_occurrence;
         // Entry k sums the marked occurrences strictly before k.
-        std::vector<uint64_t> prefix_benefit;
+        std::vector<RegisterBenefit> prefix_benefit;
+        // First later requirement that changes this one, or occurrences.size().
+        std::vector<OccurrenceIndex> next_change;
     };
 
-    inline uint64_t register_benefit(const Bundle &bundle,
-                                     const SliceBounds &bounds)
+    inline RegisterBenefit register_benefit(const Bundle &bundle,
+                                            const SliceBounds &bounds)
     {
         return bundle.prefix_benefit[bounds.end_idx] -
                bundle.prefix_benefit[bounds.begin_idx];
@@ -89,7 +89,7 @@ namespace cl::jit::allocation
     struct BundleOccurrence
     {
         BundleId bundle;
-        size_t index;
+        OccurrenceIndex index;
 
         friend bool operator==(BundleOccurrence, BundleOccurrence) = default;
     };
@@ -115,7 +115,8 @@ namespace cl::jit::allocation
 
     // Requires the packing state for this scan. Final IDs skip retired slots.
     // Frequencies start at zero, with increasing starts and counts in 1..10^9.
-    PackedProblem finalize(const LiveRangeScan &scan, const PackingState &state,
+    PackedProblem finalize(const AllocationTarget &target,
+                           const LiveRangeScan &scan, const PackingState &state,
                            std::span<const Frequency> frequencies);
 }  // namespace cl::jit::allocation
 

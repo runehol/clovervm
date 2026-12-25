@@ -3,7 +3,6 @@
 
 #include "jit/allocation/problem.h"
 
-#include <cstddef>
 #include <optional>
 
 namespace cl::jit::allocation
@@ -11,8 +10,8 @@ namespace cl::jit::allocation
     // The half-open occurrence range in a bundle and its split points.
     struct SliceBounds
     {
-        size_t begin_idx;
-        size_t end_idx;
+        OccurrenceIndex begin_idx;
+        OccurrenceIndex end_idx;
         std::optional<Position> incoming;
         std::optional<Position> outgoing;
     };

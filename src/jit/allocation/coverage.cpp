@@ -14,7 +14,7 @@ namespace cl::jit::allocation
         assert(begin_idx < occurrences.size());
         const Occurrence &first = occurrences[begin_idx];
         assert(incoming.has_value() == (first.kind == OccurrenceKind::Use));
-        const uint32_t first_interval =
+        const IntervalIndex first_interval =
             bundle.interval_by_occurrence[begin_idx];
         if(begin_idx == end_idx)
         {

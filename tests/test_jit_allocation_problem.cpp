@@ -2,7 +2,7 @@
 
 #include <gtest/gtest.h>
 
-#include <array>
+#include "jit_allocation_target.h"
 #include <limits>
 
 namespace cl::jit::allocation
@@ -15,13 +15,8 @@ namespace cl::jit::allocation
         constexpr InstructionId a(1), b(2), c(3);
         constexpr LiveRangeId first(0), second(1), third(2);
         constexpr BlockEdgeId left(1), right(2);
-        constexpr RegisterClass gpr = RegisterClass::GPR;
-        constexpr RegisterClass simd = RegisterClass::SIMD;
-        constexpr std::array gprs{PhysicalRegister(gpr, 0),
-                                  PhysicalRegister(gpr, 1)};
-        constexpr std::array simds{PhysicalRegister(simd, 0)};
-        const AllocationTarget target({gpr, gprs, {{gpr, 16}, {gpr, 17}}},
-                                      {simd, simds, {{simd, 30}, {simd, 31}}});
+        using test::gpr;
+        using test::target;
 
         FixedLocation reg(uint8_t n)
         {

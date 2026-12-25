@@ -146,7 +146,7 @@ namespace cl::jit::allocation::differential
                     throw FormatError("live range ID outside uint32");
                 const LiveRangeId id(static_cast<uint32_t>(i));
                 const auto &occurrences = scan.range(id).occurrences;
-                for(size_t k = 0; k < occurrences.size(); ++k)
+                for(OccurrenceIndex k = 0; k < occurrences.size(); ++k)
                     refs.emplace(occurrences[k].anchor,
                                  LiveRangeOccurrence{id, k});
             }
@@ -229,7 +229,10 @@ namespace cl::jit::allocation::differential
             fields(j, {"type", "occurrences"});
             const TypeName type = allocation_type(j.at("type"));
             LiveRange range{type.type, {}};
-            for(const Json &o: array(j.at("occurrences")))
+            const Json &occurrences = array(j.at("occurrences"));
+            if(!std::in_range<OccurrenceIndex>(occurrences.size()))
+                throw FormatError("live range occurrence count outside uint32");
+            for(const Json &o: occurrences)
             {
                 fields(o, {"position", "kind", "anchor", "requirement",
                            "benefits_from_register"});

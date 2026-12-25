@@ -5,16 +5,14 @@
 #include "jit/allocation/slice_bounds.h"
 
 #include <cassert>
-#include <cstddef>
-#include <cstdint>
 
 namespace cl::jit::allocation
 {
     struct SliceCoverage
     {
         // Inclusive indices into Bundle::coverage. Positions are half-open.
-        uint32_t first_interval;
-        uint32_t last_interval;
+        IntervalIndex first_interval;
+        IntervalIndex last_interval;
         Position start;
         Position stop;
 
@@ -24,7 +22,7 @@ namespace cl::jit::allocation
                    (bundle.gaps[last_interval] - bundle.gaps[first_interval]);
         }
 
-        Interval interval(const Bundle &bundle, size_t index) const
+        Interval interval(const Bundle &bundle, IntervalIndex index) const
         {
             assert(first_interval <= index && index <= last_interval);
             Interval result = bundle.coverage[index];

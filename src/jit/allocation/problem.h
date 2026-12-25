@@ -15,6 +15,9 @@
 namespace cl::jit::allocation
 {
     using Position = uint64_t;
+    using OccurrenceIndex = uint32_t;
+    using IntervalIndex = uint32_t;
+    using RegisterBenefit = uint64_t;
 
     constexpr Position early(Position p) { return p & ~Position{1}; }
     constexpr Position late(Position p) { return early(p) + 1; }
@@ -144,7 +147,7 @@ namespace cl::jit::allocation
     struct LiveRangeOccurrence
     {
         LiveRangeId range;
-        size_t index;
+        OccurrenceIndex index;
 
         friend bool operator==(LiveRangeOccurrence,
                                LiveRangeOccurrence) = default;

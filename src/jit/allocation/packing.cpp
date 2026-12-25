@@ -1,5 +1,6 @@
 #include "jit/allocation/packing.h"
 
+#include "jit/allocation/requirements.h"
 #include "runtime/fatal.h"
 
 #include <algorithm>
@@ -105,7 +106,8 @@ namespace cl::jit::allocation
         return state;
     }
 
-    PackedProblem finalize(const LiveRangeScan &scan, const PackingState &state,
+    PackedProblem finalize(const AllocationTarget &target,
+                           const LiveRangeScan &scan, const PackingState &state,
                            std::span<const Frequency> frequencies)
     {
         assert(!frequencies.empty() && frequencies.front().start == 0);
@@ -120,13 +122,14 @@ namespace cl::jit::allocation
                 continue;
 
             const BundleId id(static_cast<uint32_t>(result.bundles.size()));
-            Bundle bundle{
-                scan.range(group.ranges.front()).type, {}, {}, {}, {}, {}};
+            Bundle bundle{};
+            bundle.type = scan.range(group.ranges.front()).type;
             size_t count = 0;
             for(LiveRangeId range: group.ranges)
                 count += scan.range(range).occurrences.size();
-            // A 32-bit count times the maximum frequency fits in uint64_t.
-            if(!std::in_range<uint32_t>(count))
+            // A 32-bit count times the maximum frequency fits in
+            // RegisterBenefit.
+            if(!std::in_range<OccurrenceIndex>(count))
                 fatal("JIT bundle occurrence count overflow");
             bundle.occurrences.reserve(count);
             bundle.coverage.reserve(group.ranges.size());
@@ -140,10 +143,11 @@ namespace cl::jit::allocation
             for(LiveRangeId range: group.ranges)
             {
                 const auto &occurrences = scan.range(range).occurrences;
-                starts[range.value()] = {id, bundle.occurrences.size()};
-                // The interval index is bounded by the original range IDs.
+                // Both indices fit in the checked occurrence count above.
+                starts[range.value()] = {id, static_cast<OccurrenceIndex>(
+                                                 bundle.occurrences.size())};
                 const auto index =
-                    static_cast<uint32_t>(bundle.coverage.size());
+                    static_cast<IntervalIndex>(bundle.coverage.size());
                 const Interval interval = state.range(range).interval;
                 if(!bundle.coverage.empty())
                 {
@@ -158,7 +162,7 @@ namespace cl::jit::allocation
                 for(const Occurrence &o: occurrences)
                 {
                     bundle.occurrences.push_back(o);
-                    uint64_t benefit = bundle.prefix_benefit.back();
+                    RegisterBenefit benefit = bundle.prefix_benefit.back();
                     if(o.benefits_from_register)
                     {
                         // Positions increase within a bundle. Skip any
@@ -176,6 +180,7 @@ namespace cl::jit::allocation
                     bundle.prefix_benefit.push_back(benefit);
                 }
             }
+            bundle.next_change = build_next_change(target, bundle.occurrences);
             result.bundles.push_back(std::move(bundle));
         }
 

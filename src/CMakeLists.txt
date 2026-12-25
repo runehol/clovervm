@@ -200,6 +200,8 @@ add_library(libclovervm_objects OBJECT
     jit/allocation/coverage.h
     jit/allocation/problem.cpp
     jit/allocation/problem.h
+    jit/allocation/requirements.cpp
+    jit/allocation/requirements.h
     jit/allocation/slice_bounds.h
     jit/allocation_type.h
     jit/allocation_bundles.cpp

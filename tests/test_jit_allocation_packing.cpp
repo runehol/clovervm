@@ -1,5 +1,7 @@
 #include "jit/allocation/packing.h"
 
+#include "jit_allocation_target.h"
+
 #include <gtest/gtest.h>
 
 #include <initializer_list>
@@ -17,7 +19,7 @@ namespace cl::jit::allocation
         const PackingState state = promote({});
         EXPECT_TRUE(state.ranges.empty());
         EXPECT_TRUE(state.bundles.empty());
-        const PackedProblem result = finalize({}, state, uniform);
+        const PackedProblem result = finalize(test::target, {}, state, uniform);
         EXPECT_TRUE(result.bundles.empty());
         EXPECT_TRUE(result.connections.empty());
     }
@@ -215,7 +217,8 @@ namespace cl::jit::allocation
         EXPECT_TRUE(state.bundle(PackingBundleId(0)).ranges.empty());
         EXPECT_TRUE(state.bundle(PackingBundleId(2)).ranges.empty());
         EXPECT_TRUE(state.bundle(PackingBundleId(3)).ranges.empty());
-        const PackedProblem packed = finalize(scan, state, uniform);
+        const PackedProblem packed =
+            finalize(test::target, scan, state, uniform);
         ASSERT_EQ(1u, packed.bundles.size());
         check_connections(scan, packed);
     }
@@ -233,7 +236,8 @@ namespace cl::jit::allocation
         EXPECT_EQ(expected.ranges, state.bundle(PackingBundleId(0)).ranges);
         EXPECT_EQ(PackingBundleId(0), state.range(c).owner);
         EXPECT_EQ(PackingBundleId(0), state.range(d).owner);
-        const PackedProblem packed = finalize(scan, state, uniform);
+        const PackedProblem packed =
+            finalize(test::target, scan, state, uniform);
         check_connections(scan, packed);
         const auto &os = packed.bundle(BundleId(0)).occurrences;
         const std::vector<Interval> intervals{
@@ -241,10 +245,10 @@ namespace cl::jit::allocation
         EXPECT_EQ(intervals, packed.bundle(BundleId(0)).coverage);
         EXPECT_EQ((std::vector<Position>{0, 2, 4, 6}),
                   packed.bundle(BundleId(0)).gaps);
-        EXPECT_EQ((std::vector<uint32_t>{0, 0, 1, 1, 2, 2, 3, 3}),
+        EXPECT_EQ((std::vector<IntervalIndex>{0, 0, 1, 1, 2, 2, 3, 3}),
                   packed.bundle(BundleId(0)).interval_by_occurrence);
         ASSERT_EQ(8u, os.size());
-        size_t index = 0;
+        OccurrenceIndex index = 0;
         for(LiveRangeId id: {a, c, b, d})
             for(const Occurrence &o: scan.range(id).occurrences)
                 EXPECT_EQ(o.anchor, os[index++].anchor);
@@ -277,7 +281,8 @@ namespace cl::jit::allocation
             EXPECT_EQ(expected.ranges,
                       state.bundle(PackingBundleId(winner.value())).ranges);
             EXPECT_EQ(PackingBundleId(loser.value()), state.range(loser).owner);
-            const PackedProblem packed = finalize(scan, state, uniform);
+            const PackedProblem packed =
+                finalize(test::target, scan, state, uniform);
             ASSERT_EQ(2u, packed.bundles.size());
             check_connections(scan, packed);
             const auto &connections = packed.connections;
@@ -319,7 +324,7 @@ namespace cl::jit::allocation
                   {{7, Def, Anchor::result(InstructionId(3)), AnyRegister{},
                     true}}}},
                 {edge(b, a), {{a, 1}, {d, 0}}}};
-            return finalize(scan, pack(scan), uniform);
+            return finalize(test::target, scan, pack(scan), uniform);
         }();
 
         ASSERT_EQ(2u, packed.bundles.size());
@@ -329,12 +334,12 @@ namespace cl::jit::allocation
         EXPECT_EQ((std::vector<Interval>{{3, 4}}),
                   packed.bundle(BundleId(1)).coverage);
         EXPECT_EQ((std::vector<Position>{0}), packed.bundle(BundleId(1)).gaps);
-        EXPECT_EQ((std::vector<uint32_t>{0}),
+        EXPECT_EQ((std::vector<IntervalIndex>{0}),
                   packed.bundle(BundleId(1)).interval_by_occurrence);
         EXPECT_EQ((std::vector<Interval>{{1, 3}, {5, 7}, {7, 8}}),
                   first.coverage);
         EXPECT_EQ((std::vector<Position>{0, 2, 2}), first.gaps);
-        EXPECT_EQ((std::vector<uint32_t>{0, 0, 1, 1, 1, 2}),
+        EXPECT_EQ((std::vector<IntervalIndex>{0, 0, 1, 1, 1, 2}),
                   first.interval_by_occurrence);
         ASSERT_EQ(6u, first.occurrences.size());
         ASSERT_EQ(2u, packed.connections.size());

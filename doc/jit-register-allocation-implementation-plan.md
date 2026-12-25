@@ -559,7 +559,9 @@ Hold packing and the eviction weight function fixed throughout the search.
 - [x] **8c.4** Build frequency-weighted register benefit prefix sums during
   finalization. Cache the current frequency interval per bundle and compare
   constant-time slice queries with direct scans.
-- [ ] **8c.5** Construct `nextChange` in one backwards pass.
+- [x] **8c.5** Construct [`nextChange`](../src/jit/allocation/requirements.cpp)
+  in one backwards pass using the target's register pool. Compare every
+  entry with a [forward scan](../tests/test_jit_allocation_requirements.cpp).
 - [ ] **8c.6** Use it for requirement summaries and the first incompatible
   occurrence.
 - [ ] **8c.7** Compare accelerated queries with direct scans, including

@@ -1,5 +1,7 @@
 #include "jit/allocation/coverage.h"
 
+#include "jit_allocation_target.h"
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -38,7 +40,7 @@ namespace cl::jit::allocation
                     true}}}},
                 {{{LiveRangeId(0), 2}, {LiveRangeId(1), 0}},
                  {{LiveRangeId(1), 2}, {LiveRangeId(2), 0}}}};
-            return finalize(scan, pack(scan), frequencies);
+            return finalize(test::target, scan, pack(scan), frequencies);
         }
 
         // Reconstruct each run directly, independently of the bundle tables.
@@ -48,7 +50,7 @@ namespace cl::jit::allocation
             std::vector<Interval> expected;
             if(incoming)
                 expected.push_back({*incoming, *incoming});
-            for(size_t i = begin; i < end; ++i)
+            for(OccurrenceIndex i = begin; i < end; ++i)
             {
                 const Occurrence &o = bundle.occurrences[i];
                 if(o.kind == OccurrenceKind::Def)
@@ -64,7 +66,7 @@ namespace cl::jit::allocation
             ASSERT_EQ(expected.size(),
                       view.last_interval - view.first_interval + 1);
             Position length = 0;
-            for(size_t i = 0; i < expected.size(); ++i)
+            for(IntervalIndex i = 0; i < expected.size(); ++i)
             {
                 length += expected[i].stop - expected[i].start;
                 EXPECT_EQ(expected[i],
@@ -80,10 +82,12 @@ namespace cl::jit::allocation
         const Bundle &bundle = problem.bundles.front();
         ASSERT_EQ(bundle.occurrences.size() + 1, bundle.prefix_benefit.size());
         EXPECT_EQ(0u, bundle.prefix_benefit.front());
-        for(size_t begin = 0; begin < bundle.occurrences.size(); ++begin)
+        for(OccurrenceIndex begin = 0; begin < bundle.occurrences.size();
+            ++begin)
         {
-            uint64_t expected = 0;
-            for(size_t end = begin; end < bundle.occurrences.size(); ++end)
+            RegisterBenefit expected = 0;
+            for(OccurrenceIndex end = begin; end < bundle.occurrences.size();
+                ++end)
             {
                 const Occurrence &o = bundle.occurrences[end];
                 if(o.benefits_from_register)
@@ -117,7 +121,8 @@ namespace cl::jit::allocation
                                          AnyRegister{}, true});
         const LiveRangeScan scan{{range}, {}};
         constexpr Frequency hot[] = {{0, 1000000000}};
-        const PackedProblem problem = finalize(scan, pack(scan), hot);
+        const PackedProblem problem =
+            finalize(test::target, scan, pack(scan), hot);
         const Bundle &bundle = problem.bundles.front();
         EXPECT_EQ(5000000000ULL,
                   register_benefit(bundle, {0, 5, std::nullopt, std::nullopt}));

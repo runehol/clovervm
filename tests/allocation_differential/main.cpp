@@ -82,15 +82,15 @@ namespace
     {
         const auto &scan = problem.scan;
         const PackedProblem packed =
-            finalize(scan, pack(scan), problem.frequencies);
+            finalize(problem.target, scan, pack(scan), problem.frequencies);
         verify_connections(scan, packed);
         Json bundles = Json::array();
         Json assignment = Json::array();
         for(const Bundle &bundle: packed.bundles)
         {
             Json anchors = Json::array();
-            size_t definitions = 0;
-            for(size_t i = 0; i < bundle.occurrences.size(); ++i)
+            IntervalIndex definitions = 0;
+            for(OccurrenceIndex i = 0; i < bundle.occurrences.size(); ++i)
             {
                 const Occurrence &o = bundle.occurrences[i];
                 if(o.kind == OccurrenceKind::Def)
