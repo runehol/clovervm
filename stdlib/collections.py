@@ -486,6 +486,46 @@ class deque:
             slots[left] = slots[right]
             slots[right] = item
 
+    def rotate(self, n=1, /):
+        """Rotate right by n steps, or left if n is negative."""
+        if not isinstance(n, int):
+            raise TypeError("an integer is required")
+        n = int.__index__(n)
+        if n < -(2**63) or n >= 2**63:
+            raise OverflowError("Python int too large to convert to C ssize_t")
+
+        size = self._deque_size
+        if size < 2:
+            return
+        # CPython invalidates iterators even for a zero shift.
+        self._deque_version += 1
+        shift = n % size
+        if shift == 0:
+            return
+        if shift > size // 2:
+            shift -= size
+
+        slots = self._deque_slots
+        capacity = len(slots)
+        head = self._deque_head
+        if size == capacity:
+            self._deque_head = (head - shift) % capacity
+            return
+
+        if shift > 0:
+            for _ in range(shift):
+                tail = (head + size - 1) % capacity
+                head = (head - 1) % capacity
+                slots[head] = slots[tail]
+                slots[tail] = None
+        else:
+            for _ in range(-shift):
+                end = (head + size) % capacity
+                slots[end] = slots[head]
+                slots[head] = None
+                head = (head + 1) % capacity
+        self._deque_head = head
+
     def copy(self, /):
         """Return a shallow copy of the deque."""
         cls = _runtime_type(self)
