@@ -175,6 +175,60 @@ def test_reverse():
     assert list(queue) == [None, first, last, 5]
 
 
+def test_rotate():
+    for queue in (deque(), deque([1], 0), deque([1], 1)):
+        active = iter(queue)
+        exhausted = iter(queue)
+        before = list(exhausted)
+        assert queue.rotate() is None
+        assert list(active) == before
+        check_raises(StopIteration, next, exhausted)
+        check_raises(OverflowError, queue.rotate, 2**63)
+
+    for count in (0, 3, -3, 1, -1):
+        queue = deque([1, 2, 3])
+        fresh = iter(queue)
+        active = iter(queue)
+        exhausted = iter(queue)
+        assert next(active) == 1
+        assert list(exhausted) == [1, 2, 3]
+        assert queue.rotate(count) is None
+        check_mutated(fresh)
+        check_mutated(active)
+        check_mutated(exhausted)
+
+    # A wrapped ring with spare capacity, including a live None.
+    item = object()
+    queue = deque(range(6), 3)
+    queue.extend([item, None, 5])
+    queue.rotate()
+    assert list(queue) == [5, item, None] and queue.maxlen == 3
+    assert queue.rotate(-1) is None
+    assert queue.pop() == 5
+    assert queue.popleft() is item
+    assert queue.popleft() is None
+
+    # A full ring rotates by moving its head.
+    queue = deque(range(7), 4)
+    queue.rotate(2**63 - 1)
+    assert list(queue) == [4, 5, 6, 3]
+    queue.rotate(-(2**63))
+    assert list(queue) == [4, 5, 6, 3]
+    queue.rotate(True)
+    assert list(queue) == [3, 4, 5, 6]
+    queue.rotate(PayloadInt(-2))
+    assert list(queue) == [5, 6, 3, 4]
+    queue.append(7)
+    assert list(queue) == [6, 3, 4, 7]
+
+    active = iter(queue)
+    check_raises(TypeError, queue.rotate, n=1)
+    check_raises(TypeError, queue.rotate, 1, 2)
+    check_raises(TypeError, queue.rotate, 1.0)
+    check_raises(OverflowError, queue.rotate, -(2**63) - 1)
+    assert list(active) == [6, 3, 4, 7]
+
+
 def test_clear_and_copy():
     for maxlen in (None, 0, 3):
         queue = deque(maxlen=maxlen)
@@ -405,6 +459,7 @@ test_bounded()
 test_binding_and_limit()
 test_iterators_and_aliases()
 test_reverse()
+test_rotate()
 test_clear_and_copy()
 test_copy_subclass()
 test_callbacks()
