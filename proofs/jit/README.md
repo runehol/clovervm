@@ -246,9 +246,13 @@ an action still has a valid scan. Both runners must agree on rejection.
 For accepted scans, including infeasible ones, the harness compares
 `feasible` and the packed bundles. It sorts the outer bundle lists by
 first anchor and checks each allocation type and exact sequence of anchors.
-It pairs each bundle with its initial slice before sorting and compares
-coverage interval by interval, preserving touching boundaries. The C++
-runner checks the occurrence-to-interval index against the definition
+It pairs each bundle with its initial slice before sorting. The C++ runner
+reads the actual partition, cached slice properties and assignment. The
+harness compares bounds, split points, coverage, requirement, first
+incompatible occurrence, splittability, eviction rank, weight and location.
+Touching intervals remain distinct. Fixed stack requirements compare by
+byte offset and width because different fixture indices can name the same
+cell. The C++ runner checks the occurrence-to-interval index against the definition
 order. It also resolves both endpoints of every translated connection
 and checks their anchors against the scan. A translation failure is a
 runner error, distinct from rejecting the input.

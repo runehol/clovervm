@@ -1,15 +1,19 @@
 #include "format.h"
 
-#include "jit/allocation/packing.h"
+#include "jit/allocation/allocation_state.h"
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <variant>
 
 namespace
 {
@@ -17,21 +21,21 @@ namespace
     using namespace cl::jit::allocation;
     using Json = nlohmann::json;
 
-    const char *type_name(AllocationType type)
+    std::pair<const char *, const char *> type_name(AllocationType type)
     {
         using enum AllocationType;
         switch(type)
         {
             case GPR32:
-                return "gpr32";
+                return {"gpr32", "w"};
             case GPR64:
-                return "gpr64";
+                return {"gpr64", "x"};
             case TaggedGPR64:
-                return "tagged_gpr64";
+                return {"tagged_gpr64", "t"};
             case SIMD64:
-                return "simd64";
+                return {"simd64", "d"};
             case SIMD128:
-                return "simd128";
+                return {"simd128", "q"};
         }
         throw std::logic_error("unknown packed allocation type");
     }
@@ -78,16 +82,95 @@ namespace
         }
     }
 
+    std::string physical(const differential::Problem &problem,
+                         AllocationType type,
+                         cl::jit::PhysicalLocation location)
+    {
+        const std::string prefix = type_name(type).second;
+        const auto storage = cl::jit::storage(type, location);
+        if(location.is_register())
+            return prefix + std::to_string(location.reg().number());
+
+        // Multiple fixture indices can denote the same physical extent.
+        const auto &cells = problem.fixed_cells;
+        const auto it =
+            std::ranges::find(cells, std::get<cl::jit::StackExtent>(storage));
+        if(it == cells.end())
+            throw std::logic_error("unknown fixed stack extent");
+        return prefix + "stack" + std::to_string(it - cells.begin());
+    }
+
+    Json inspect_slice(const differential::Problem &problem,
+                       const Bundle &bundle, const Slice &slice,
+                       std::optional<cl::jit::PhysicalLocation> location)
+    {
+        const auto &view = slice.coverage;
+        if(view.first_interval > view.last_interval ||
+           view.last_interval >= bundle.coverage.size())
+            throw std::logic_error("invalid slice coverage indices");
+        Json coverage = Json::array();
+        for(IntervalIndex i = view.first_interval; i <= view.last_interval; ++i)
+        {
+            const Interval interval = view.interval(bundle, i);
+            coverage.push_back({interval.start, interval.stop});
+        }
+
+        const auto &bounds = slice.bounds;
+        Json result = {{"begin", bounds.begin_idx},
+                       {"end", bounds.end_idx},
+                       {"incoming", nullptr},
+                       {"outgoing", nullptr},
+                       {"coverage", std::move(coverage)},
+                       {"location", nullptr},
+                       {"splittable", slice.splittable},
+                       {"rank", static_cast<uint8_t>(slice.priority.rank)},
+                       {"weight", slice.priority.weight},
+                       {"first_incompatible", nullptr}};
+        if(bounds.incoming)
+            result["incoming"] = *bounds.incoming;
+        if(bounds.outgoing)
+            result["outgoing"] = *bounds.outgoing;
+        if(location)
+            result["location"] = physical(problem, bundle.type, *location);
+
+        if(const auto *conflict = std::get_if<Incompatible>(&slice.requirement))
+        {
+            result["requirement"] = "incompatible";
+            result["first_incompatible"] = conflict->index;
+        }
+        else
+        {
+            const auto &req = std::get<LocationRequirement>(slice.requirement);
+            if(const auto *fixed = std::get_if<FixedLocation>(&req))
+                result["requirement"] =
+                    physical(problem, bundle.type, fixed->location);
+            else
+                result["requirement"] = std::holds_alternative<AnyRegister>(req)
+                                            ? "any_register"
+                                            : "any_location";
+        }
+        return result;
+    }
+
     Json inspect(const differential::Problem &problem)
     {
         const auto &scan = problem.scan;
         const PackedProblem packed =
             finalize(problem.target, scan, pack(scan), problem.frequencies);
         verify_connections(scan, packed);
+        const AllocationState state =
+            initial_allocation_state(problem.target, packed);
+        const size_t count = packed.bundles.size();
+        if(state.bundle_partitions.size() != count ||
+           state.slices.size() != count ||
+           state.slice_assignments.size() != count)
+            throw std::logic_error("incorrect initial allocation state size");
         Json bundles = Json::array();
         Json assignment = Json::array();
-        for(const Bundle &bundle: packed.bundles)
+        for(size_t index = 0; index < count; ++index)
         {
+            const BundleId id(static_cast<uint32_t>(index));
+            const Bundle &bundle = packed.bundle(id);
             Json anchors = Json::array();
             IntervalIndex definitions = 0;
             for(OccurrenceIndex i = 0; i < bundle.occurrences.size(); ++i)
@@ -104,14 +187,17 @@ namespace
                bundle.interval_by_occurrence.size() !=
                    bundle.occurrences.size())
                 throw std::logic_error("incorrect bundle coverage table size");
-            bundles.push_back({{"type", type_name(bundle.type)},
+            bundles.push_back({{"type", type_name(bundle.type).first},
                                {"anchors", std::move(anchors)}});
-            // Lean reports whole-bundle coverage on the single initial slice.
-            Json coverage = Json::array();
-            for(const Interval interval: bundle.coverage)
-                coverage.push_back({interval.start, interval.stop});
-            assignment.push_back(
-                Json::array({Json{{"coverage", std::move(coverage)}}}));
+            const auto &ids = state.partition(id).slices;
+            if(ids.size() != 1)
+                throw std::logic_error("expected one initial slice per bundle");
+            const SliceId sid = ids.front();
+            const Slice &slice = state.slices.at(sid.value());
+            if(slice.bundle != id)
+                throw std::logic_error("slice belongs to another bundle");
+            assignment.push_back(Json::array({inspect_slice(
+                problem, bundle, slice, state.slice_assignment(sid))}));
         }
         return {{"feasible", feasible(problem.target, scan)},
                 {"assignment", std::move(assignment)},

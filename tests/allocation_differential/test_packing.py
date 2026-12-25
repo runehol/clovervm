@@ -1,4 +1,4 @@
-"""Compare final bundle membership and occurrence order against Lean."""
+"""Compare packed bundles and their initial slices against Lean."""
 
 from copy import deepcopy
 import json
@@ -30,6 +30,29 @@ def problem(ranges, edges):
 
 
 class PackingTests(unittest.TestCase):
+    def test_initial_priorities_and_fixed_cells(self):
+        data = problem([], [])
+        # Lean preserves index 1. C++ finds the first matching extent at 0.
+        data["target"]["fixed_cells"] = [{"size": 8, "byte_offset": -8}] * 2
+        for i, (ty, pos, req) in enumerate([
+                ("gpr64", 1, "any_location"), ("gpr64", 3, "any_register"),
+                ("simd64", 4, "any_register"), ("gpr64", 7, "x3"),
+                ("tagged_gpr64", 9, "tstack1"), ("gpr32", 11, "w0"),
+                ("simd128", 13, "q0"), ("simd64", 15, "d0")]):
+            definition = occurrence(pos, "def", ["result", i], req)
+            definition["benefits_from_register"] = True
+            data["live_ranges"].append({"type": ty, "occurrences": [definition]})
+        self.assertEqual(compare.compare(data), "feasible")
+
+    def test_incompatible_packed_slice_with_frequency_changes_and_gaps(self):
+        data = problem([(1, 2), (9, 12), (19, 22)], [(0, 1), (1, 2)])
+        data["frequencies"] = [[0, 1], [8, 10], [18, 1000000000]]
+        for live_range in data["live_ranges"]:
+            live_range["occurrences"][0]["benefits_from_register"] = True
+        data["live_ranges"][0]["occurrences"][1]["requirement"] = "x0"
+        data["live_ranges"][2]["occurrences"][0]["requirement"] = "x1"
+        self.assertEqual(compare.compare(data), "feasible")
+
     def test_empty_and_singletons(self):
         data = problem([], [])
         self.assertEqual(compare.compare(data), "feasible")
@@ -71,12 +94,55 @@ class ComparisonTests(unittest.TestCase):
     def setUp(self):
         self.report = json.loads((compare.FIXTURES / "allocation.expected.json").read_text())
 
-    def compare_report(self, modified):
+    def compare_report(self, modified, cells=()):
         def success(report):
             return subprocess.CompletedProcess([], 0, json.dumps(report), "")
 
         with patch("compare.subprocess.run", side_effect=[success(self.report), success(modified)]):
-            return compare.compare({})
+            return compare.compare({"target": {"fixed_cells": cells}})
+
+    def test_detects_each_initial_slice_field(self):
+        changes = {"begin": 1, "end": 4, "incoming": 0, "outgoing": 10,
+                   "coverage": [[1, 10]], "requirement": "any_location",
+                   "first_incompatible": 2, "splittable": False,
+                   "rank": 1, "weight": 2926, "location": "x0"}
+        self.assertEqual(set(changes), compare.SLICE_FIELDS)
+        for field, value in changes.items():
+            with self.subTest(field=field):
+                modified = deepcopy(self.report)
+                # Change the compatible slice for a standalone requirement mutation.
+                index = 1 if field == "requirement" else 0
+                modified["assignment"][index][0][field] = value
+                with self.assertRaises((AssertionError, ValueError)):
+                    self.compare_report(modified)
+
+    def test_strict_slice_field_types_and_presence(self):
+        for field, value in (("begin", False), ("rank", False), ("splittable", 1),
+                             ("weight", 2925.0), ("first_incompatible", 3.0)):
+            with self.subTest(field=field):
+                modified = deepcopy(self.report)
+                modified["assignment"][0][0][field] = value
+                with self.assertRaises(ValueError):
+                    self.compare_report(modified)
+        for field in compare.SLICE_FIELDS:
+            with self.subTest(missing=field):
+                modified = deepcopy(self.report)
+                del modified["assignment"][0][0][field]
+                with self.assertRaises(ValueError):
+                    self.compare_report(modified)
+
+    def test_stack_identity_includes_offset_and_width(self):
+        self.report["assignment"][1][0]["requirement"] = "xstack0"
+        modified = deepcopy(self.report)
+        modified["assignment"][1][0]["requirement"] = "xstack1"
+        cells = [{"size": 8, "byte_offset": -8}, {"size": 8, "byte_offset": -8}]
+        self.assertEqual(self.compare_report(modified, cells), "feasible")
+        cells[1]["byte_offset"] = -16
+        with self.assertRaises(AssertionError):
+            self.compare_report(modified, cells)
+        cells[1] = {"size": 4, "byte_offset": -8}
+        with self.assertRaises(ValueError):
+            self.compare_report(modified, cells)
 
     def test_outer_order_is_irrelevant(self):
         modified = deepcopy(self.report)

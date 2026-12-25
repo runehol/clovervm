@@ -583,7 +583,10 @@ Hold packing and the eviction weight function fixed throughout the search.
   with one unassigned `Slice` per `BundlePartition`. Keep physical locations
   in `slice_assignments`. [Test](../tests/test_jit_allocation_state.cpp)
   initial bounds, cached properties and stable IDs across vector growth.
-- [ ] **8d.4** Compare complete initial assignments with Lean.
+- [x] **8d.4** Compare the [complete initial allocation state](../tests/allocation_differential/compare.py)
+  with Lean, resolving fixed stack cells by byte offset and width.
+  [Mutate each slice field](../tests/allocation_differential/test_packing.py)
+  to check that the comparison detects mismatches.
 
 ### Assignment and strategy
 
