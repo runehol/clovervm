@@ -76,6 +76,9 @@ namespace cl::jit::allocation
                                size_t argument, Position exit) {
             const Connection &connection = scan.connections[i];
             ASSERT_EQ((LiveRangeOccurrence{range, index}), connection.source);
+            EXPECT_EQ(edge == back ? 10u : 1u, connection.frequency);
+            EXPECT_FALSE(scan.occurrence(connection.source)
+                             .requirement.benefits_from_register());
             EXPECT_EQ(OccurrenceAnchor::result(
                           edge->target()->parameter_ids()[argument]),
                       scan.occurrence(connection.destination).anchor);
@@ -99,6 +102,7 @@ namespace cl::jit::allocation
         GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         Block *next_block = builder.emplace_block();
+        builder.set_loop_depth(entry, 2);
         const auto a = builder.emplace_parameter<ParameterInstruction>(entry);
         const auto b =
             builder.emplace_parameter<ParameterInstruction>(next_block);
@@ -125,6 +129,13 @@ namespace cl::jit::allocation
         ASSERT_EQ(2u, scan.connections.size());
         const Connection &reuse = scan.connections[0];
         const Connection &branch = scan.connections[1];
+        EXPECT_EQ(100u, reuse.frequency);
+        EXPECT_EQ(1u, branch.frequency);
+        const PackedProblem packed = finalize(test::target, scan, pack(scan),
+                                              scanned.value().frequencies);
+        // Entry parameter and both arithmetic uses benefit at depth two.
+        EXPECT_EQ((std::vector<RegisterBenefit>{0, 100, 200, 300}),
+                  packed.bundles.front().prefix_benefit);
         EXPECT_EQ(OccurrenceAnchor::operand(op.id(), 0),
                   scan.occurrence(reuse.source).anchor);
         EXPECT_EQ(OccurrenceAnchor::result(op.id()),
@@ -247,6 +258,8 @@ namespace cl::jit::allocation
             EXPECT_EQ(OccurrenceAnchor::operand(instruction.id(), operand),
                       input[i].anchor);
             EXPECT_EQ(position, input[i].position);
+            EXPECT_EQ(position == early(position),
+                      input[i].requirement.benefits_from_register());
             if(position == late(position))
                 EXPECT_TRUE(input[i].requirement.kind() ==
                             LocationRequirement::Kind::AnyLocation);
@@ -310,6 +323,16 @@ namespace cl::jit::allocation
             const Occurrence &def = it->occurrences.front();
             EXPECT_EQ(1u, def.position);
             EXPECT_EQ(expected, def.requirement.fixed_location());
+            EXPECT_EQ(expected.is_register(),
+                      def.requirement.benefits_from_register());
+            if(parameter.id() == header[0].id())
+            {
+                const auto &read = it->occurrences.back().requirement;
+                ASSERT_EQ(LocationRequirement::Kind::AnyLocation, read.kind());
+                EXPECT_EQ(RegisterPreference::PreferRegister,
+                          read.register_preference());
+                EXPECT_TRUE(read.benefits_from_register());
+            }
         };
         check(argument, PhysicalLocation::reg({RegisterClass::GPR, 0}));
         check(accumulator, PhysicalLocation::reg({RegisterClass::GPR, 20}));
@@ -367,6 +390,7 @@ namespace cl::jit::allocation
             EXPECT_EQ((Interval{3, 4}), range.interval());
             const PhysicalRegister reg = def.requirement.fixed_location().reg();
             EXPECT_EQ(allocation_type_64(reg.register_class()), range.type);
+            EXPECT_TRUE(def.requirement.benefits_from_register());
             seen.insert(reg);
         }
         EXPECT_EQ(expected, seen);
@@ -407,6 +431,8 @@ namespace cl::jit::allocation
             ASSERT_EQ(1u, range.occurrences.size());
             EXPECT_EQ(OccurrenceAnchor::temporary(ret.id(), i),
                       range.occurrences.front().anchor);
+            EXPECT_TRUE(
+                range.occurrences.front().requirement.benefits_from_register());
             EXPECT_EQ((Interval{2, 4}), range.interval());
         }
         EXPECT_EQ(AllocationType::GPR64Raw, ranges[1].type);

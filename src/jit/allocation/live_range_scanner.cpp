@@ -9,6 +9,7 @@
 #include <absl/container/flat_hash_map.h>
 #include <absl/container/inlined_vector.h>
 
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -33,6 +34,7 @@ namespace cl::jit::allocation
             {
                 LiveRangeOccurrence source;
                 InstructionId parameter;
+                uint64_t frequency;
             };
 
             void connect_edges();
@@ -191,7 +193,8 @@ namespace cl::jit::allocation
                 case Kind::AnyRegister:
                     return LocationRequirement::any_register();
                 case Kind::AnyLocation:
-                    return LocationRequirement::any_location();
+                    return LocationRequirement::any_location(
+                        req.register_preference());
                 case Kind::FixedLocation:
                     return LocationRequirement::fixed(req.fixed_location());
                 case Kind::FixedOperandCopy:
@@ -342,7 +345,8 @@ namespace cl::jit::allocation
                     define(instruction, late(position),
                            LocationRequirement::any_register());
                 result_.scan.connections.push_back(
-                    {*reused_source, destination});
+                    {*reused_source, destination,
+                     result_.frequencies.back().frequency});
                 return Status::ok();
             }
             const ResultConstraint result_constraint =
@@ -392,6 +396,9 @@ namespace cl::jit::allocation
     {
         for(const BlockEdge *edge: block.block_successor_edges())
         {
+            const uint64_t frequency =
+                std::min(result_.frequencies.back().frequency,
+                         block_frequency(edge->target()->loop_depth()));
             const auto &args = edge->arguments();
             const auto &targets = edge->target()->parameter_ids();
             assert(args.size() == targets.size());
@@ -402,7 +409,7 @@ namespace cl::jit::allocation
                         OccurrenceAnchor::edge_argument(edge->id(), i),
                         LocationRequirement::any_location());
                 // A forward target may not have a range yet.
-                arguments_.push_back({source, targets[i]});
+                arguments_.push_back({source, targets[i], frequency});
             }
         }
     }
@@ -416,7 +423,8 @@ namespace cl::jit::allocation
             const auto it = parameters_.find(argument.parameter);
             if(it == parameters_.end())
                 fatal("JIT edge targets an unknown block parameter");
-            connections.push_back({argument.source, it->second});
+            connections.push_back(
+                {argument.source, it->second, argument.frequency});
         }
     }
 }  // namespace cl::jit::allocation

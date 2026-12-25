@@ -128,7 +128,9 @@ namespace cl::jit
                 LocationRequirement::fixed(PhysicalLocation::reg(gpr(0))));
             input_overrides.emplace_back(
                 ReturnInstruction::previous_frame_pointer_operand_index,
-                AccessTiming::Early, LocationRequirement::any_location());
+                AccessTiming::Early,
+                LocationRequirement::any_location(
+                    RegisterPreference::PreferRegister));
             input_overrides.emplace_back(
                 ReturnInstruction::return_code_object_operand_index,
                 AccessTiming::Early,

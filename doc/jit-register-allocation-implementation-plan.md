@@ -32,8 +32,8 @@ The [model](../proofs/jit/CloverJIT/Allocation/Problem.lean),
 - [x] Implement numerical positions, Early, Late, Next, half-open intervals
   and minimum coverage. Prove nonemptiness, containment within one instruction
   and the four [timing cases](jit-register-allocation-strategies.md#minimum-coverage).
-- [x] Define anchors, explicit occurrence kinds, location requirements and the
-  register benefit bit. Store one allocation type and **one occurrence list**
+- [x] Define anchors, explicit occurrence kinds, location requirements and
+  register preferences. Store one allocation type and **one occurrence list**
   per live range. Derive connection anchors from IDs and indices.
   Construct `LiveRangeScan` from ranges and connections.
 - [x] Define [WellFormedRange](jit-register-allocation-strategies.md#well-formed-allocation-problems)
@@ -394,7 +394,7 @@ check the resulting occurrence order and ownership.
   Keep feasibility separate so tests can exercise blocked allocations.
 - [x] Supply position frequencies as coalesced intervals and calculate
   [rank-zero eviction weight](../proofs/jit/CloverJIT/Allocation/Frequency.lean)
-  from marked occurrences and unweighted physical coverage. Check binary
+  from occurrences that benefit from registers and unweighted physical coverage. Check binary
   search at interval boundaries and exclude gaps from the denominator.
 - [ ] Decode the same JSON directly into the production C++ target and
   scan types. Run packing, assignment and transfer derivation without a
@@ -490,7 +490,7 @@ Hold packing and the eviction weight function fixed throughout the search.
   cancellation between block exit and edge phases.
 - [x] **7d.4b** Use the same publication to count one emitter fixup per
   `SameAsInput` connection whose endpoints occupy different storage, and
-  one penalty per stack-resident occurrence marked `benefitsFromRegister`.
+  one penalty per stack-resident occurrence that benefits from a register.
   Multiply each by its execution frequency without dividing by coverage.
   Both weights default to 1 and can be tuned independently.
 - [x] **7d.4c** Expose [bounded search](../proofs/jit/README.md#allocation-search)
@@ -841,7 +841,8 @@ with a compatible header and only spills below FP.
   without revisiting instructions or searching occurrence lists. Retain
   `BlockEdgeId` in the argument anchor. Return the completed scan and
   frequency intervals from `scan_live_ranges`, discarding temporary records.
-- [ ] **9b.6** Supply intrinsic benefit bits and connection frequencies.
+- [x] **9b.6** Derive register benefit from each occurrence's requirement.
+  Only `AnyLocation` carries a preference. Discard it in slice summaries.
   Use the lower block frequency for an edge and the instruction's block
   frequency for a reused operand.
 - [ ] **9b.7** Check representative AArch64 scans for well-formedness,
