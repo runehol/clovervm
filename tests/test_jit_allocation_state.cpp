@@ -1,4 +1,5 @@
 #include "jit/allocation/allocation_state.h"
+#include "jit/transfer_storage.h"
 
 #include "jit_allocation_target.h"
 
@@ -8,6 +9,7 @@
 #include <cstdint>
 #include <limits>
 #include <variant>
+#include <vector>
 
 namespace cl::jit::allocation
 {
@@ -96,6 +98,73 @@ namespace cl::jit::allocation
         ASSERT_EQ(1u, region.count(SIMD128));
         EXPECT_TRUE(wide->exactly_matches(region.slot(SIMD128, 0)));
         EXPECT_EQ(boundary, region.boundary());
+    }
+
+    TEST(JitAllocationState, SpillLayoutPreservesLogicalSlotInterference)
+    {
+        using enum AllocationType;
+        constexpr AllocationType types[] = {GPR32, GPR64, TaggedGPR64, SIMD64,
+                                            SIMD128};
+        struct Slot
+        {
+            uint8_t width;
+            size_t index;
+            StackExtent extent;
+        };
+
+        const auto check = [&](int32_t initial, AllocationType first,
+                               AllocationType second, AllocationType third) {
+            SCOPED_TRACE(testing::Message()
+                         << initial << " " << int(first) << " " << int(second)
+                         << " " << int(third));
+            SpillRegion region(initial);
+            const StackExtent fixed{initial, 16};
+            std::vector<Slot> slots;
+            for(AllocationType type: {first, second, third})
+            {
+                const uint8_t width = byte_width(type);
+                const size_t index = region.count(type);
+                const auto location = region.allocate(type);
+                ASSERT_TRUE(location);
+                ASSERT_TRUE(location->is_stack());
+                const StackExtent extent =
+                    std::get<StackExtent>(storage(type, *location));
+                EXPECT_EQ(0, extent.byte_offset % width);
+                EXPECT_LE(extent.byte_offset + width, initial);
+                EXPECT_FALSE(interferes(extent, fixed));
+                slots.push_back({width, index, extent});
+
+                // Re-read every ID through every allocation type of
+                // its width.
+                for(AllocationType access: types)
+                {
+                    size_t count = 0;
+                    for(const Slot &slot: slots)
+                    {
+                        if(slot.width != byte_width(access))
+                            continue;
+                        ASSERT_EQ(count, slot.index);
+                        ASSERT_LT(count, region.count(access));
+                        const Storage actual =
+                            storage(access, region.slot(access, count));
+                        EXPECT_EQ(Storage(slot.extent), actual);
+                        for(const Slot &other: slots)
+                            EXPECT_EQ(slot.width == other.width &&
+                                          slot.index == other.index,
+                                      interferes(actual, other.extent));
+                        ++count;
+                    }
+                    EXPECT_EQ(count, region.count(access));
+                }
+            }
+        };
+
+        // All alignment residues and ordered triples of access types.
+        for(int32_t initial = -15; initial <= 0; ++initial)
+            for(AllocationType first: types)
+                for(AllocationType second: types)
+                    for(AllocationType third: types)
+                        check(initial, first, second, third);
     }
 
     TEST(JitAllocationState, SpillOverflowPreservesBoundaryAndSlots)

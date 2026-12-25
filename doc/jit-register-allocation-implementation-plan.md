@@ -444,7 +444,7 @@ The production allocator needs no tracing hooks.
   final comparison once C++ publication is available. Compare locations by
   anchor and typed parallel transfers by position or `BlockEdgeId` before
   graph attachment. Preserve phase order and ignore move order within a
-  parallel set. Normalize spill locations using the mapping from 8f.4.
+  parallel set. Normalize spill locations using the mapping from 8f.4b.
   Use eight-byte spills until the Lean fixture layout supports other widths.
 - [ ] Diagnose discrepancies by rerunning shorter action prefixes. Save
   minimized failing problems and actions as regression fixtures.
@@ -649,9 +649,12 @@ Hold packing and the eviction weight function fixed throughout the search.
 - [x] **8f.4a** Restrict Lean `Place` to existing slots or the next index
   within the requested size class. Prove freshness and placement enumeration
   completeness without an extra naming assumption.
-- [ ] **8f.4b** Check correspondence with
-  [Lean's logical slots](jit-register-allocation-strategies.md#spill-slot-frame-layout)
-  through a stable mapping that preserves and reflects interference.
+- [x] **8f.4b** [Test C++ frame layout](../tests/test_jit_allocation_state.cpp)
+  against the laws for
+  [Lean's logical slots](jit-register-allocation-strategies.md#spill-slot-frame-layout).
+  Check alignment, separation from fixed storage and stable offsets across
+  allocation types. Verify that physical interference coincides with equality
+  of the logical width and index after each allocation.
 
 ### 8g. Occupancy and conflict enumeration
 
