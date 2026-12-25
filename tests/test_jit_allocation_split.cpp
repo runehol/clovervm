@@ -5,6 +5,7 @@
 #include "jit_allocation_reference.h"
 #include "jit_allocation_target.h"
 
+#include <gtest/gtest-spi.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -42,6 +43,22 @@ namespace cl::jit::allocation
                     true}}}},
                 {{{LiveRangeId(0), 4}, {LiveRangeId(1), 0}}}};
             return finalize(test::target, scan, pack(scan), uniform);
+        }
+
+        // Change the boundary between two Early uses. The first use
+        // still covers position 6 even if the cached source disappears.
+        void check_corrupt_boundary(std::optional<Position> outgoing,
+                                    Position incoming)
+        {
+            const PackedProblem problem = pack_example();
+            AllocationState state =
+                initial_allocation_state(test::target, problem, 0);
+            const SliceId root = state.partition(BundleId(0)).slices.front();
+            const auto [left, right] =
+                split(test::target, problem, state, root, {2, 6});
+            state.slices[left.value()].bounds.outgoing = outgoing;
+            state.slices[right.value()].bounds.incoming = incoming;
+            test::check_assignment(test::target, problem, state);
         }
 
         PackedProblem pack_with_gap()
@@ -152,6 +169,17 @@ namespace cl::jit::allocation
                 EXPECT_TRUE(legal_cut(bundle, bounds, *fallback));
         }
     }  // namespace
+
+    TEST(JitAllocationSplit, ReferenceCheckerRejectsCorruptBoundaries)
+    {
+        EXPECT_FATAL_FAILURE(check_corrupt_boundary(std::nullopt, 6),
+                             "inconsistent cached outgoing point");
+        EXPECT_FATAL_FAILURE(check_corrupt_boundary(5, 5),
+                             "odd incoming point");
+        EXPECT_FATAL_FAILURE(
+            check_corrupt_boundary(4, 4),
+            "incoming point precedes prior occurrence or transfer");
+    }
 
     TEST(JitAllocationSplit, OccurrenceOwnersFollowActivePartition)
     {

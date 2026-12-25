@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <variant>
 
 namespace cl::jit::allocation::test
@@ -161,20 +162,66 @@ namespace cl::jit::allocation::test
                 if(const auto *fixed =
                        std::get_if<FixedLocation>(&o.requirement))
                     expected.try_emplace(fixed->location);
-            OccurrenceIndex next = 0;
-            for(SliceId id: state.bundle_partitions[i].slices)
+            // Mirror ValidPartition, including the order across slice
+            // boundaries.
+            const auto &ids = state.bundle_partitions[i].slices;
+            ASSERT_FALSE(ids.empty());
+            OccurrenceIndex next_index = 0;
+            Position previous = 0;
+            for(size_t j = 0; j < ids.size(); ++j)
             {
+                const SliceId id = ids[j];
                 SCOPED_TRACE(id.value());
                 ASSERT_LT(id.value(), active.size());
                 ASSERT_FALSE(active[id.value()]);
                 active[id.value()] = true;
                 const Slice &slice = state.slice(id);
                 ASSERT_EQ(i, slice.bundle.value());
-                ASSERT_EQ(next, slice.bounds.begin_idx);
-                ASSERT_LE(next, slice.bounds.end_idx);
-                next = slice.bounds.end_idx;
-                ASSERT_LE(next, bundle.occurrences.size());
-                const auto intervals = reference_coverage(bundle, slice.bounds);
+                const SliceBounds &bounds = slice.bounds;
+                ASSERT_EQ(next_index, bounds.begin_idx);
+                ASSERT_LE(next_index, bounds.end_idx);
+                next_index = bounds.end_idx;
+                ASSERT_LE(next_index, bundle.occurrences.size());
+
+                // Only the slice before a run of receivers supplies the value.
+                std::optional<Position> successor;
+                if(j + 1 < ids.size())
+                {
+                    ASSERT_LT(ids[j + 1].value(), state.slices.size());
+                    successor = state.slice(ids[j + 1]).bounds.incoming;
+                }
+                const auto outgoing =
+                    bounds.incoming == successor ? std::nullopt : successor;
+                ASSERT_EQ(outgoing, bounds.outgoing)
+                    << "inconsistent cached outgoing point";
+                if(bounds.begin_idx == bounds.end_idx)
+                    ASSERT_TRUE(bounds.incoming && outgoing);
+                else
+                    ASSERT_EQ(bounds.incoming.has_value(),
+                              bundle.occurrences[bounds.begin_idx].kind ==
+                                  OccurrenceKind::Use);
+
+                if(bounds.incoming)
+                {
+                    ASSERT_NE(j, 0u);
+                    ASSERT_EQ(*bounds.incoming % 2, 0u) << "odd incoming point";
+                    ASSERT_LE(previous, *bounds.incoming)
+                        << "incoming point precedes prior occurrence or "
+                           "transfer";
+                    previous = *bounds.incoming;
+                }
+                for(OccurrenceIndex k = bounds.begin_idx; k < bounds.end_idx;
+                    ++k)
+                {
+                    const Occurrence &o = bundle.occurrences[k];
+                    const Position position = o.kind == OccurrenceKind::Use
+                                                  ? early(o.position)
+                                                  : next(o.position);
+                    ASSERT_LE(previous, position)
+                        << "out-of-order occurrence " << k;
+                    previous = position;
+                }
+                const auto intervals = reference_coverage(bundle, bounds);
                 const auto allocation_priority = reference_allocation_priority(
                     bundle, slice.bounds, intervals);
                 EXPECT_EQ(allocation_priority, slice.allocation_priority);
@@ -191,7 +238,7 @@ namespace cl::jit::allocation::test
                 for(Interval interval: intervals)
                     it->second.push_back({interval, id});
             }
-            EXPECT_EQ(next, bundle.occurrences.size());
+            ASSERT_EQ(next_index, bundle.occurrences.size());
         }
         for(size_t i = 0; i < active.size(); ++i)
             if(!active[i])
