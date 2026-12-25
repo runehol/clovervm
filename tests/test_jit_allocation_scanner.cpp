@@ -658,6 +658,155 @@ namespace cl::jit::allocation
         EXPECT_FALSE(seen.contains({RegisterClass::GPR, 0}));
     }
 
+    namespace
+    {
+        void check_spill_across_call(const ControlFlowGraph &graph,
+                                     const AllocationConstraints &constraints,
+                                     InstructionId value, AllocationType type,
+                                     InstructionId call)
+        {
+            ASSERT_FALSE(graph.bytecode_state_order());
+            const auto scanned =
+                allocation::scan_live_ranges(graph, constraints);
+            ASSERT_TRUE(scanned);
+            const auto &scan = scanned.value().scan;
+            ASSERT_TRUE(check_scan(graph, constraints, scan));
+            check_round_trip(constraints.target(), scanned.value());
+
+            const auto assigned = detail::allocate(graph, constraints);
+            ASSERT_TRUE(assigned);
+            const auto &[problem, state] = assigned.value();
+            ASSERT_TRUE(state.pending.empty());
+            test::check_assignment(constraints.target(), problem, state);
+
+            // With no connections, the entire bundle belongs to this
+            // definition.
+            ASSERT_TRUE(scan.connections.empty());
+            const auto origin = [](const auto &range) {
+                return range.occurrences.front().anchor;
+            };
+            const auto clobber = std::ranges::find(
+                scan.live_ranges, Anchor::clobber(call, 0), origin);
+            ASSERT_NE(clobber, scan.live_ranges.end());
+            const Position p = clobber->occurrences.front().position;
+            ASSERT_EQ(late(p), p);
+            const auto &bundles = problem.bundles;
+            const auto bundle =
+                std::ranges::find(bundles, Anchor::result(value), origin);
+            ASSERT_NE(bundle, bundles.end());
+            ASSERT_EQ(type, bundle->type);
+            const BundleId id(static_cast<uint32_t>(bundle - bundles.begin()));
+
+            // Every use requires a register, including an Early call argument
+            // when the same value must also survive the Late clobbers.
+            for(OccurrenceIndex i = 0; i < bundle->occurrences.size(); ++i)
+            {
+                const auto location =
+                    state.slice_assignment(state.owning_slice({id, i}));
+                ASSERT_TRUE(location);
+                EXPECT_TRUE(location->is_register());
+            }
+            for(SliceId slice: state.partition(id).slices)
+            {
+                const auto &coverage = state.slice(slice).coverage;
+                if(coverage.start > p || coverage.stop <= p)
+                    continue;
+                const auto location = state.slice_assignment(slice);
+                ASSERT_TRUE(location && location->is_stack());
+                const StackLocation slot = location->stack();
+                ASSERT_TRUE(state.spill_region.contains(type, slot));
+                EXPECT_LE(slot.byte_offset(), -8);
+                EXPECT_LE(
+                    -int64_t(slot.byte_offset()),
+                    int64_t(assigned.value().managed_frame_spill_extent()) *
+                        int64_t(sizeof(Value)));
+                return;
+            }
+            FAIL() << "Live value has no slice across the call clobbers";
+        }
+
+        enum class LiveThrough
+        {
+            Unrelated,
+            Argument
+        };
+
+        void check_trusted_call_spill(LiveThrough live)
+        {
+            CompilationSession session{cl::test::compiler_thread()};
+            GraphBuilder builder(session, IRLevel::MachineSSA);
+            Block *entry = builder.emplace_block();
+            const auto argument =
+                builder.emplace_parameter<ParameterInstruction>(entry);
+            const auto value =
+                live == LiveThrough::Argument
+                    ? argument
+                    : builder.emplace_parameter<ParameterInstruction>(entry);
+            std::array args{TaggedValueRef(argument)};
+            const auto handler = +[](ThreadState *, Value a) { return a; };
+            const auto call =
+                builder.emplace_instruction<TrustedHandlerCallInstruction>(
+                    entry, args, erase_trusted_handler_target(handler));
+            const auto ret = builder.emplace_instruction<BareReturnInstruction>(
+                entry, TaggedValueRef(value));
+            const auto &graph = *builder.finalize();
+
+            // The result and clobber exhaust the two-register target at Late.
+            using Requirement = cl::jit::LocationRequirement;
+            const auto x0 =
+                Requirement::fixed(PhysicalLocation::reg(test::gprs[0]));
+            RegisterSet clobbers;
+            clobbers.insert(test::gprs[1]);
+            const AllocationConstraints constraints(
+                test::target,
+                {InstructionAllocationConstraints(
+                     call,
+                     {{call.arguments_operand_index, AccessTiming::Early,
+                       Requirement::any_register(RegisterClass::GPR)}},
+                     ResultConstraint{AccessTiming::Late, x0}, {}, clobbers),
+                 InstructionAllocationConstraints(
+                     ret, {{ret.return_value_operand_index, AccessTiming::Early,
+                            x0}})});
+            check_spill_across_call(graph, constraints, value.id(),
+                                    AllocationType::GPR64Tagged, call.id());
+        }
+    }  // namespace
+
+    TEST(JitAllocationScanner, SpillsUnrelatedTaggedValueAcrossTrustedCall)
+    {
+        check_trusted_call_spill(LiveThrough::Unrelated);
+    }
+
+    TEST(JitAllocationScanner, SpillsEarlyArgumentAcrossTrustedCall)
+    {
+        check_trusted_call_spill(LiveThrough::Argument);
+    }
+
+    TEST(JitAllocationScanner, SpillsUnboxedValueAcrossBoxF64)
+    {
+        CompilationSession session{cl::test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        const auto p = builder.emplace_parameter<ParameterInstruction>(entry);
+        const auto q = builder.emplace_parameter<ParameterInstruction>(entry);
+        const auto a = builder.emplace_instruction<UnboxF64Instruction>(
+            entry, TaggedValueRef(p));
+        const auto b = builder.emplace_instruction<UnboxF64Instruction>(
+            entry, TaggedValueRef(q));
+        const auto call =
+            builder.emplace_instruction<BoxF64Instruction>(entry, F64Ref(a));
+        const auto sum = builder.emplace_instruction<AddF64Instruction>(
+            entry, F64Ref(b), F64Ref(b));
+        const auto result =
+            builder.emplace_instruction<BoxF64Instruction>(entry, F64Ref(sum));
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(result));
+        const auto &graph = *builder.finalize();
+        check_spill_across_call(graph,
+                                make_aarch64_allocation_constraints(graph),
+                                b.id(), AllocationType::SIMD64, call.id());
+    }
+
     TEST(JitAllocationScanner, TemporariesCoverBothPhasesWithoutAResult)
     {
         CompilationSession session{cl::test::compiler_thread()};

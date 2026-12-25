@@ -872,8 +872,10 @@ with a compatible header and only spills below FP.
   Report the extent in `Value` slots, including alignment padding. Test
   conversion at `INT32_MIN`. An unrepresentable spill offset produces
   `FrameOffsetOverflow` in the replacement driver.
-- [ ] **9c.4** Run allocation on regression graphs, including unboxed
-  values across clobbers and graphs without interpreter state metadata.
+- [x] **9c.4** Check [spill regressions](../tests/test_jit_allocation_scanner.cpp)
+  without interpreter state metadata. Verify spill coverage for an unboxed
+  float across `BoxF64` and for both an unrelated tagged value and an Early
+  argument across a trusted call.
 
 ### 9d. Publication
 
