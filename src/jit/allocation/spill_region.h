@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -44,6 +45,15 @@ namespace cl::jit::allocation
             const auto &offsets = offsets_[size_class_index(type)];
             assert(index < offsets.size());
             return location(offsets[index]);
+        }
+
+        bool contains(AllocationType type, StackLocation cell) const
+        {
+            if(cell.kind() != StackLocationKind::SpillSlot)
+                return false;
+            const auto &offsets = offsets_[size_class_index(type)];
+            return std::ranges::binary_search(offsets, cell.byte_offset(),
+                                              std::ranges::greater{});
         }
 
         [[nodiscard]] std::optional<PhysicalLocation>

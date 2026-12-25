@@ -2767,14 +2767,17 @@ from the target's allocation order, the current occupancy and the collected
 preferences. Ignore preferences outside this register pool. A fixed
 requirement bypasses this ordering.
 
-1. Sort only registers with positive benefit, highest benefit first.
-   Each distinct benefit forms a tie group.
+1. Sort positive register preferences together with eligible positive
+   spill-slot preferences, highest benefit first. At each benefit, the
+   registers form a rotation group followed by spill slots in slot ID order.
 2. Collect the remaining registers that incur no new preservation cost in
    one group. This includes already occupied callee-saved registers.
-3. Collect the remaining unused registers requiring preservation in the
-   last group.
+3. For deferred slices, visit the remaining existing spill slots in
+   increasing slot ID order.
+4. Collect the remaining unused registers requiring preservation in the
+   last group. Even these registers precede allocating a fresh spill slot.
 
-Within each group, start with the backend's allocation order. The strategy
+Within each register group, start with the backend's allocation order. The strategy
 uses a single `uint64_t` counter starting at zero per allocation run. Rotate
 each nonempty group independently using the same counter, then advance it
 once per allocation decision regardless of the outcome.
@@ -2792,12 +2795,16 @@ in eviction priority or termination.
 ### Spill-slot selection
 
 Only slots reached by the [placement traversal](#placement-preferences)
-can have positive benefit. Within the required size class, probe those
-slots in descending benefit order, breaking ties by lowest slot ID.
-If none fits, scan the remaining slots in increasing ID order and take
-the first [available slot](#placing-a-spilled-slice). All remaining slots
-have zero benefit, so this preserves the tie-break without sorting them.
-Allocate a fresh slot only if no existing slot fits.
+can have positive benefit. The [spill region](../src/jit/allocation/spill_region.h)
+stores strictly decreasing frame offsets within each size class. Binary
+search checks membership, and the larger offset wins a slot ID tie-break.
+Fixed stack cells never enter the spill-slot order.
+
+For deferred slices, [`ProbeOrder::next`](../src/jit/allocation/probe_order.cpp)
+enumerates zero-benefit slots lazily, skipping those already offered in
+the positive preferences. Stop at the first free candidate. Exhaust the
+entire order, including unused callee-saved registers, before growing the
+frame. Other flexible slices probe registers alone at this stage.
 
 ### Choosing evictions
 

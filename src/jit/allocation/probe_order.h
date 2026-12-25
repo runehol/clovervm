@@ -4,19 +4,36 @@
 #include "jit/allocation/preferences.h"
 
 #include <absl/container/inlined_vector.h>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace cl::jit::allocation
 {
     using RegisterProbeOrder = absl::InlinedVector<PhysicalRegister, 32>;
 
-    // For flexible register choices only. The strategy supplies the same
-    // counter to all tie groups within one placement decision.
-    void build_register_probe_order(const RegisterClassDefinition &registers,
-                                    const OccupancyTable &occupancy,
-                                    const PlacementPreferences &preferences,
-                                    uint64_t rotation_counter,
-                                    RegisterProbeOrder &order);
+    // Reusable for flexible choices. Fixed requirements bypass this order.
+    class ProbeOrder
+    {
+    public:
+        void build(const RegisterClassDefinition &registers,
+                   const OccupancyTable &occupancy,
+                   const PlacementPreferences &preferences,
+                   uint64_t rotation_counter, AllocationGroup group,
+                   AllocationType type, const SpillRegion &spills);
+
+        // Use the unchanged region from build(). A fresh slot is a fallback
+        // only after all existing candidates have been exhausted.
+        std::optional<PhysicalLocation> next(const SpillRegion &spills);
+
+    private:
+        PlacementPreferences preferred_;
+        RegisterProbeOrder ordinary_;
+        RegisterProbeOrder unused_preserved_;
+        std::optional<AllocationType> spill_type_;
+        size_t candidate_ = 0;
+        size_t slot_ = 0;
+    };
 }  // namespace cl::jit::allocation
 
 #endif  // CL_JIT_ALLOCATION_PROBE_ORDER_H

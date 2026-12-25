@@ -751,8 +751,10 @@ so the tests can populate occupancy through real placements and evictions.
   Sort only positive preferences. Use the target preservation set and current
   occupancy to group the rest. Rotate ties independently with one shared
   `uint64_t` decision counter.
-- [ ] **8i.3b** Incorporate existing spill slots for deferred slices,
-  including register and slot tie-breaks and first-fit reuse.
+- [x] **8i.3b** [Order existing spill slots](jit-register-allocation-strategies.md#spill-slot-selection)
+  alongside registers for deferred slices. Sort positive preferences together
+  and visit remaining slots lazily before unused callee-saved registers.
+  Leave fresh allocation to the caller after exhaustion.
 - [ ] **8i.3c** Probe in order, return the first free placement and retain
   failed probes for eviction and pressure-driven splitting where needed.
 - [ ] **8i.4** Select eviction candidates by lowest maximum eviction priority,

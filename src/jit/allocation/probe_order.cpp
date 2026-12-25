@@ -2,80 +2,124 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <span>
 
 namespace cl::jit::allocation
 {
-    void build_register_probe_order(const RegisterClassDefinition &registers,
-                                    const OccupancyTable &occupancy,
-                                    const PlacementPreferences &preferences,
-                                    uint64_t rotation_counter,
-                                    RegisterProbeOrder &order)
+    void ProbeOrder::build(const RegisterClassDefinition &registers,
+                           const OccupancyTable &occupancy,
+                           const PlacementPreferences &preferences,
+                           uint64_t rotation_counter, AllocationGroup group,
+                           AllocationType type, const SpillRegion &spills)
     {
-        // Only read benefits for marked registers. The common empty case
-        // requires no initialization of the benefit table.
-        constexpr size_t limit = PhysicalRegister::MaxRegistersPerClass;
-        std::array<uint64_t, limit> benefits;
+        assert(registers.register_class() == register_class(type));
+        candidate_ = slot_ = 0;
+        preferred_.clear();
+        ordinary_.clear();
+        unused_preserved_.clear();
+        spill_type_.reset();
+        if(group == AllocationGroup::Deferred)
+            spill_type_ = type;
+
         RegisterSet positive;
         for(const PlacementPreference &entry: preferences)
         {
-            if(!entry.location.is_register() || entry.benefit == 0)
+            if(entry.benefit == 0)
                 continue;
-            const PhysicalRegister reg = entry.location.reg();
-            if(!registers.members().contains(reg))
+            if(entry.location.is_register())
+            {
+                const PhysicalRegister reg = entry.location.reg();
+                if(!registers.members().contains(reg))
+                    continue;
+                positive.insert(reg);
+            }
+            else if(!spill_type_ ||
+                    !spills.contains(type, entry.location.stack()))
                 continue;
-            positive.insert(reg);
-            benefits[reg.number()] = entry.benefit;
+            preferred_.push_back(entry);
         }
 
-        // Indices preserve backend order even for non-numeric register lists.
-        using Group = absl::InlinedVector<uint8_t, limit>;
-        Group preferred, ordinary, unused_preserved;
+        // Only positive registers need a tie-break index.
+        std::array<uint8_t, PhysicalRegister::MaxRegistersPerClass> rank;
         const auto &pool = registers.allocation_order();
         for(size_t i = 0; i < pool.size(); ++i)
         {
-            const auto index = static_cast<uint8_t>(i);
             const PhysicalRegister reg = pool[i];
             if(positive.contains(reg))
-                preferred.push_back(index);
+                rank[reg.number()] = static_cast<uint8_t>(i);
             else if(registers.requires_preservation().contains(reg) &&
                     occupancy.lookup(PhysicalLocation::reg(reg)).empty())
-                unused_preserved.push_back(index);
+                unused_preserved_.push_back(reg);
             else
-                ordinary.push_back(index);
+                ordinary_.push_back(reg);
         }
 
-        order.clear();
-        order.reserve(pool.size());
-        const auto append = [&](std::span<const uint8_t> group) {
-            if(group.empty())
-                return;
-            const size_t start = rotation_counter % group.size();
-            for(uint8_t i: group.subspan(start))
-                order.push_back(pool[i]);
-            for(uint8_t i: group.first(start))
-                order.push_back(pool[i]);
-        };
-
-        const auto benefit = [&](uint8_t i) {
-            return benefits[pool[i].number()];
-        };
-        std::ranges::sort(preferred, [&](uint8_t a, uint8_t b) {
-            if(benefit(a) != benefit(b))
-                return benefit(a) > benefit(b);
-            return a < b;
+        std::ranges::sort(preferred_, [&](const PlacementPreference &a,
+                                          const PlacementPreference &b) {
+            if(a.benefit != b.benefit)
+                return a.benefit > b.benefit;
+            if(a.location.is_register() != b.location.is_register())
+                return a.location.is_register();
+            if(a.location.is_register())
+                return rank[a.location.reg().number()] <
+                       rank[b.location.reg().number()];
+            // Spill offsets strictly decrease with slot ID.
+            return a.location.stack().byte_offset() >
+                   b.location.stack().byte_offset();
         });
-        for(size_t begin = 0; begin < preferred.size();)
+
+        const auto rotate = [rotation_counter](auto tied) {
+            if(tied.size() > 1)
+                std::ranges::rotate(tied, tied.begin() +
+                                              rotation_counter % tied.size());
+        };
+        for(size_t begin = 0; begin < preferred_.size();)
         {
+            if(!preferred_[begin].location.is_register())
+            {
+                ++begin;
+                continue;
+            }
             size_t end = begin + 1;
-            while(end < preferred.size() &&
-                  benefit(preferred[begin]) == benefit(preferred[end]))
+            while(end < preferred_.size() &&
+                  preferred_[end].location.is_register() &&
+                  preferred_[end].benefit == preferred_[begin].benefit)
                 ++end;
-            append(std::span(preferred).subspan(begin, end - begin));
+            rotate(std::span(preferred_).subspan(begin, end - begin));
             begin = end;
         }
-        append(ordinary);
-        append(unused_preserved);
+        rotate(std::span(ordinary_));
+        rotate(std::span(unused_preserved_));
+    }
+
+    std::optional<PhysicalLocation> ProbeOrder::next(const SpillRegion &spills)
+    {
+        if(candidate_ < preferred_.size())
+            return preferred_[candidate_++].location;
+        const size_t ordinary = candidate_ - preferred_.size();
+        if(ordinary < ordinary_.size())
+        {
+            ++candidate_;
+            return PhysicalLocation::reg(ordinary_[ordinary]);
+        }
+        if(spill_type_)
+        {
+            while(slot_ < spills.count(*spill_type_))
+            {
+                const auto location = spills.slot(*spill_type_, slot_++);
+                if(std::ranges::find(preferred_, location,
+                                     &PlacementPreference::location) ==
+                   preferred_.end())
+                    return location;
+            }
+            spill_type_.reset();
+        }
+        const size_t preserved = ordinary - ordinary_.size();
+        if(preserved == unused_preserved_.size())
+            return std::nullopt;
+        ++candidate_;
+        return PhysicalLocation::reg(unused_preserved_[preserved]);
     }
 }  // namespace cl::jit::allocation
