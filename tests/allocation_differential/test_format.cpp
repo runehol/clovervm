@@ -1,6 +1,8 @@
 #include "format.h"
 
 #include "../jit_allocation_reference.h"
+#include "jit/allocation/assignment.h"
+#include "jit/allocation/packing.h"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -77,24 +79,74 @@ namespace cl::jit::allocation::differential
         EXPECT_EQ(1u, original.scan.connections.front().frequency);
     }
 
-    TEST(JitAllocatorFormat, GeneratedHistoriesOnSharedProblems)
+    namespace
     {
-        for(const char *name: {"allocation", "allocation-reversed",
-                               "allocation-fanout", "allocation-actions",
-                               "allocation-reload", "allocation-spill-reuse"})
+        constexpr const char *feasible_fixtures[] = {
+            "allocation",        "allocation-reversed",
+            "allocation-fanout", "allocation-actions",
+            "allocation-reload", "allocation-spill-reuse"};
+
+        Problem without_actions(const char *name)
         {
-            SCOPED_TRACE(name);
             Json input = fixture(name);
             input.erase("actions");
-            const Problem p = parse_problem(input.dump());
-            ASSERT_TRUE(feasible(p.target, p.scan));
+            return parse_problem(input.dump());
+        }
+
+        int32_t spill_boundary(const Problem &p)
+        {
             int32_t boundary = 0;
             for(const StackExtent &cell: p.fixed_cells)
                 boundary =
                     std::min(boundary, static_cast<int32_t>(cell.byte_offset));
-            ASSERT_NO_FATAL_FAILURE(
-                test::check_histories(p.target, p.packed, boundary));
+            return boundary;
         }
+
+        void check_strategy(Problem p, AssignmentStatus expected)
+        {
+            ASSERT_TRUE(well_formed(p.target, p.scan));
+            ASSERT_EQ(expected == AssignmentStatus::Complete,
+                      feasible(p.target, p.scan));
+            // The differential decoder packs in fixture order. Let the
+            // production strategy choose its own merge order here.
+            order_connections_for_packing(p.scan);
+            const PackedProblem problem =
+                finalize(p.target, p.scan, pack(p.scan), p.frequencies);
+            auto state =
+                initial_allocation_state(p.target, problem, spill_boundary(p));
+            ASSERT_EQ(expected,
+                      assign(p.target, problem, p.frequencies, state));
+            EXPECT_EQ(expected == AssignmentStatus::Complete,
+                      state.pending.empty());
+            test::check_assignment(p.target, problem, state);
+        }
+    }  // namespace
+
+    TEST(JitAllocatorFormat, GeneratedHistoriesOnSharedProblems)
+    {
+        for(const char *name: feasible_fixtures)
+        {
+            SCOPED_TRACE(name);
+            const Problem p = without_actions(name);
+            ASSERT_TRUE(feasible(p.target, p.scan));
+            ASSERT_NO_FATAL_FAILURE(
+                test::check_histories(p.target, p.packed, spill_boundary(p)));
+        }
+    }
+
+    TEST(JitAllocatorFormat, StrategyCompletesSharedProblems)
+    {
+        for(const char *name: feasible_fixtures)
+        {
+            SCOPED_TRACE(name);
+            check_strategy(without_actions(name), AssignmentStatus::Complete);
+        }
+    }
+
+    TEST(JitAllocatorFormat, StrategyReportsBlockedProblem)
+    {
+        check_strategy(without_actions("allocation-blocked"),
+                       AssignmentStatus::Blocked);
     }
 
     TEST(JitAllocatorFormat, BoundsOwnersSeparatelyFromIndices)

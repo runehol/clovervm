@@ -173,7 +173,7 @@ namespace cl::jit::allocation::test
             std::mt19937 rng(seed);
             AllocationState state =
                 initial_allocation_state(target, problem, spill_boundary);
-            ASSERT_NO_FATAL_FAILURE(check_assignment(problem, state));
+            ASSERT_NO_FATAL_FAILURE(check_assignment(target, problem, state));
             for(size_t step = 0; !state.pending.empty(); ++step)
             {
                 SCOPED_TRACE(step);
@@ -205,7 +205,8 @@ namespace cl::jit::allocation::test
                     ASSERT_TRUE(fresh);
                     place(state, problem, id, FreePlacement{*fresh, 0});
                 }
-                ASSERT_NO_FATAL_FAILURE(check_assignment(problem, state));
+                ASSERT_NO_FATAL_FAILURE(
+                    check_assignment(target, problem, state));
             }
         }
     }

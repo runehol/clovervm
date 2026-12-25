@@ -12,7 +12,8 @@ namespace cl::jit::allocation::test
     std::vector<Interval> reference_coverage(const Bundle &bundle,
                                              const SliceBounds &bounds);
 
-    void check_assignment(const PackedProblem &problem,
+    void check_assignment(const AllocationTarget &target,
+                          const PackedProblem &problem,
                           const AllocationState &state);
 
     void check_histories(const AllocationTarget &target,

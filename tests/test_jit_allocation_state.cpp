@@ -69,7 +69,7 @@ namespace cl::jit::allocation
                   state.slice(hot).allocation_priority);
         EXPECT_GT(state.slice(hot).eviction_priority,
                   state.slice(parent).eviction_priority);
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
         ASSERT_EQ(3u, state.pending.size());
         EXPECT_EQ(fixed, state.pending.top());
         auto copy = state.pending;
@@ -82,7 +82,7 @@ namespace cl::jit::allocation
         // fixed definition takes precedence over both normal slices.
         const auto [left, right] =
             split(test::target, problem, state, parent, {2, std::nullopt});
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
         ASSERT_EQ(4u, state.pending.size());
         for(SliceId id: {fixed, right, left, hot})
         {
@@ -115,7 +115,7 @@ namespace cl::jit::allocation
             finalize(test::target, scan, pack(scan), frequencies);
         AllocationState state =
             initial_allocation_state(test::target, problem, 0);
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
         EXPECT_EQ(Deferred, state.slice(SliceId(0)).allocation_priority.group);
         EXPECT_EQ(Normal, state.slice(SliceId(1)).allocation_priority.group);
         EXPECT_EQ(0u, state.slice(SliceId(2)).eviction_priority.weight);

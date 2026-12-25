@@ -97,9 +97,47 @@ namespace cl::jit::allocation::test
             }
             EXPECT_TRUE(actual.empty());
         }
+
+        // Read each requirement independently of the cached slice summary.
+        void check_location(const AllocationTarget &target,
+                            const Bundle &bundle, const SliceBounds &bounds,
+                            const SpillRegion &spills,
+                            PhysicalLocation location)
+        {
+            const auto &pool =
+                target.register_class(register_class(bundle.type))
+                    .allocation_order();
+            const bool allocatable =
+                location.is_register() &&
+                std::ranges::find(pool, location.reg()) != pool.end();
+            bool pinned = false;
+            for(OccurrenceIndex i = bounds.begin_idx; i < bounds.end_idx; ++i)
+            {
+                SCOPED_TRACE(i);
+                const auto &requirement = bundle.occurrences[i].requirement;
+                if(const auto *fixed = std::get_if<FixedLocation>(&requirement))
+                {
+                    EXPECT_TRUE(location.aliases(fixed->location));
+                    EXPECT_TRUE(target.valid_fixed(bundle.type, location));
+                    pinned = true;
+                }
+                else if(std::holds_alternative<AnyRegister>(requirement))
+                    EXPECT_TRUE(allocatable);
+            }
+            // Even an empty slice needs a pool register or a matching spill
+            // slot.
+            if(pinned || allocatable)
+                return;
+            for(size_t i = 0; i < spills.count(bundle.type); ++i)
+                if(location.exactly_matches(spills.slot(bundle.type, i)))
+                    return;
+            ADD_FAILURE() << "Expected an allocatable register or a spill slot "
+                             "of the slice's size";
+        }
     }  // namespace
 
-    void check_assignment(const PackedProblem &problem,
+    void check_assignment(const AllocationTarget &target,
+                          const PackedProblem &problem,
                           const AllocationState &state)
     {
         ASSERT_EQ(problem.bundles.size(), state.bundle_partitions.size());
@@ -146,6 +184,8 @@ namespace cl::jit::allocation::test
                     pending.push_back({id, allocation_priority});
                     continue;
                 }
+                check_location(target, bundle, slice.bounds, state.spill_region,
+                               *location);
                 auto it = expected.find(*location);
                 ASSERT_NE(it, expected.end());
                 for(Interval interval: intervals)

@@ -110,7 +110,7 @@ namespace cl::jit::allocation
             ASSERT_NE(nullptr, free);
             EXPECT_EQ(index, free->insertion_index);
             place(state, problem, id, *free);
-            test::check_assignment(problem, state);
+            test::check_assignment(test::target, problem, state);
             EXPECT_EQ(location, state.slice_assignment(id));
         }
 
@@ -136,7 +136,7 @@ namespace cl::jit::allocation
                 EXPECT_EQ(region.count(type), state.spill_region.count(type));
             // With unchanged partitions and assignments, reconstruction also
             // checks the original occupancy and pending queue order.
-            test::check_assignment(problem, state);
+            test::check_assignment(test::target, problem, state);
         }
     }  // namespace
 
@@ -145,7 +145,7 @@ namespace cl::jit::allocation
         const PackedProblem problem = placement_problem();
         AllocationState state =
             initial_allocation_state(test::target, problem, 0);
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
         const auto reg = PhysicalLocation::reg(test::gprs[0]);
         const SliceId a = state.owning_slice({BundleId(1), 0});
         const SliceId b = state.owning_slice({BundleId(2), 0});
@@ -168,7 +168,7 @@ namespace cl::jit::allocation
         const PackedProblem problem = placement_problem();
         AllocationState state =
             initial_allocation_state(test::target, problem, 0);
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
         const auto slot = state.spill_region.allocate(AllocationType::GPR64);
         ASSERT_TRUE(slot);
         const SliceId parent = state.owning_slice({BundleId(0), 0});
@@ -177,7 +177,7 @@ namespace cl::jit::allocation
         ASSERT_TRUE(can_split(problem, state, parent, cut));
         const auto [left, right] =
             split(test::target, problem, state, parent, cut);
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
         const SliceId gap = state.owning_slice({BundleId(1), 0});
         const SliceId tail = state.owning_slice({BundleId(2), 0});
         install_free(state, problem, left, *slot, 0);
@@ -226,7 +226,7 @@ namespace cl::jit::allocation
         ASSERT_TRUE(permits_eviction(cell, state.slice(fixed).eviction_priority,
                                      summary));
         place(state, problem, fixed, cell);
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
         EXPECT_EQ(victim, state.pending.top());
     }
 
@@ -235,7 +235,7 @@ namespace cl::jit::allocation
         const PackedProblem problem = eviction_problem();
         AllocationState state =
             initial_allocation_state(test::target, problem, 0);
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
         const auto x1 = PhysicalLocation::reg(test::gprs[1]);
         const SliceId victim = state.owning_slice({BundleId(0), 0});
         const SliceId fixed = state.owning_slice({BundleId(3), 0});
@@ -247,7 +247,7 @@ namespace cl::jit::allocation
         ASSERT_TRUE(permits_eviction(x1, state.slice(fixed).eviction_priority,
                                      summary));
         place(state, problem, fixed, x1);
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
         const Occupancy expected{{{11, 12}, fixed}};
         EXPECT_EQ(expected, state.occupancy.lookup(x1));
         EXPECT_EQ(x1, state.slice_assignment(fixed));
@@ -261,7 +261,7 @@ namespace cl::jit::allocation
         const PackedProblem problem = eviction_problem();
         AllocationState state =
             initial_allocation_state(test::target, problem, 0);
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
         const auto x0 = PhysicalLocation::reg(test::gprs[0]);
         const auto x1 = PhysicalLocation::reg(test::gprs[1]);
         const SliceId long_victim = state.owning_slice({BundleId(0), 0});
@@ -290,7 +290,7 @@ namespace cl::jit::allocation
         ASSERT_EQ(2u, accepted.count);
         ASSERT_TRUE(permits_eviction(x0, incoming_eviction_priority, accepted));
         place(state, problem, incoming, x0);
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
 
         const Occupancy expected{{{10, 15}, incoming},
                                  {{15, 16}, gap},
@@ -336,7 +336,7 @@ namespace cl::jit::allocation
         EXPECT_FALSE(state.slice_assignment(state.owning_slice({victim, 0})));
         expect_rejected(problem, state, victim, 0, x1);
         ASSERT_TRUE(try_place(test::target, problem, state, victim, 0, x0));
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
     }
 
     TEST(JitAllocationPlace, CheckedSpillsRequireMatchingWidthAndCanonicalIndex)
@@ -361,7 +361,7 @@ namespace cl::jit::allocation
         ASSERT_TRUE(try_place(test::target, problem, state, overlap, 0,
                               SpillRequest{8, 1}));
         EXPECT_EQ(-32, state.spill_region.boundary());
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
 
         AllocationState full = initial_allocation_state(
             test::target, problem, std::numeric_limits<int32_t>::min());
@@ -387,7 +387,7 @@ namespace cl::jit::allocation
                         differential::SpillRequest{8, 0});
         ASSERT_TRUE(differential::try_place(test::target, problem, state,
                                             bundle, 0, reg));
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
     }
 
     TEST(JitAllocationPlace, GeneratedHistoriesWithFragmentedCoverage)

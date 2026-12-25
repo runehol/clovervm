@@ -177,7 +177,7 @@ namespace cl::jit::allocation
         const auto apply = [&](SliceId parent, Cut cut) {
             const SplitResult children =
                 split(test::target, problem, state, parent, cut);
-            test::check_assignment(problem, state);
+            test::check_assignment(test::target, problem, state);
             check_owners();
             return children;
         };
@@ -197,7 +197,7 @@ namespace cl::jit::allocation
         const SliceId root = ids.front();
         const SplitResult first =
             split(test::target, problem, state, root, {5, std::nullopt});
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
         ASSERT_EQ(2u, ids.size());
         EXPECT_EQ(first.left, ids.front());
         EXPECT_EQ(first.right, ids.back());
@@ -205,15 +205,15 @@ namespace cl::jit::allocation
         EXPECT_FALSE(state.slice(first.right).bounds.incoming);
         const PhysicalLocation x0 = PhysicalLocation::reg(test::gprs[0]);
         place(state, problem, first.right, FreePlacement{x0, 0});
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
 
         // Split the first slice, then the middle, reusing the incoming point.
         const SplitResult second =
             split(test::target, problem, state, first.left, {1, 6});
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
         const SplitResult third =
             split(test::target, problem, state, second.right, {2, 6});
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
         const BundlePartition expected{
             {second.left, third.left, third.right, first.right}};
         EXPECT_EQ(expected.slices, ids);
@@ -241,13 +241,13 @@ namespace cl::jit::allocation
         const auto &ids = state.partition(BundleId(0)).slices;
         const SplitResult first =
             split(test::target, problem, state, ids.front(), {1, 2});
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
         const SplitResult last =
             split(test::target, problem, state, first.right, {1, 6});
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
         const SplitResult middle =
             split(test::target, problem, state, last.left, {1, 4});
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
         const BundlePartition expected{
             {first.left, middle.left, middle.right, last.right}};
         EXPECT_EQ(expected.slices, ids);
@@ -286,20 +286,20 @@ namespace cl::jit::allocation
         const auto &ids = state.partition(BundleId(0)).slices;
         const SplitResult first =
             split(test::target, problem, state, ids.front(), {1, 2});
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
         const SplitResult second =
             split(test::target, problem, state, first.right, {1, 6});
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
         const SplitResult third =
             split(test::target, problem, state, second.right, {1, 10});
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
 
         // Both empty slices own [1, 1). Only the second receives at 6.
         ASSERT_TRUE(can_split(problem, state, second.left, {1, 4}));
         ASSERT_TRUE(can_split(problem, state, third.left, {1, 8}));
         const SplitResult middle =
             split(test::target, problem, state, third.left, {1, 8});
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
         const BundlePartition expected{
             {first.left, second.left, middle.left, middle.right, third.right}};
         EXPECT_EQ(expected.slices, ids);
@@ -315,15 +315,15 @@ namespace cl::jit::allocation
         const SliceId root = ids.front();
         const SplitResult children =
             split(test::target, problem, state, root, {2, 6});
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
         place(state, problem, children.left,
               FreePlacement{PhysicalLocation::reg(test::gprs[0]), 0});
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
         const auto partition = ids;
         const auto assignments = state.slice_assignments;
         const auto reject = [&](SliceId id, Cut cut) {
             EXPECT_FALSE(can_split(problem, state, id, cut));
-            test::check_assignment(problem, state);
+            test::check_assignment(test::target, problem, state);
             EXPECT_EQ(partition, ids);
             EXPECT_EQ(assignments, state.slice_assignments);
             EXPECT_EQ(assignments.size(), state.slices.size());
@@ -337,7 +337,7 @@ namespace cl::jit::allocation
         ASSERT_TRUE(can_split(problem, state, children.right, {3, 6}));
         const SplitResult result =
             split(test::target, problem, state, children.right, {3, 6});
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
         EXPECT_FALSE(state.slice(result.left).bounds.outgoing);
         EXPECT_EQ(6u, state.slice(result.right).bounds.incoming);
     }
@@ -983,7 +983,7 @@ namespace cl::jit::allocation
             ASSERT_TRUE(legal_cut(bundle, slice.bounds, cut));
             const auto [left, right] =
                 split(test::target, problem, state, parent, cut);
-            test::check_assignment(problem, state);
+            test::check_assignment(test::target, problem, state);
             EXPECT_TRUE(std::holds_alternative<LocationRequirement>(
                 state.slice(left).requirement));
             parent = right;

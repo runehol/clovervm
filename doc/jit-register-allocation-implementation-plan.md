@@ -784,10 +784,13 @@ so the tests can populate occupancy through real placements and evictions.
   slice. Start the rotation counter at
   zero and advance it once per decision. Report a blocked state only
   after ruling out permitted steps for the selected pending slice.
-- [ ] **8i.10** Exercise the C++ strategy on shared fixtures and generated
-  cases with fixed seeds. Check preconditions in Debug builds and require
-  completion on feasible inputs. Independent strategies may make different
-  legal choices.
+- [x] **8i.10a** Run the C++ strategy on shared fixtures with its own merge
+  order and no scripted actions. Require completion on feasible inputs and
+  check the blocked fixture. Verify assignments against individual occurrence
+  requirements, register pools and spill sizes independently of slice summaries.
+- [ ] **8i.10b** Exercise the strategy on generated cases with fixed seeds.
+  Check preconditions in Debug builds and require completion on feasible
+  inputs. Independent strategies may make different legal choices.
 
 ## 9. Integrate and replace the existing allocator
 

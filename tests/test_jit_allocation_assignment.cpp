@@ -34,7 +34,7 @@ namespace cl::jit::allocation
         auto state = initial_allocation_state(test::target, problem, 0);
         EXPECT_EQ(Complete, assign(test::target, problem, uniform, state));
         EXPECT_TRUE(state.pending.empty());
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
     }
 
     TEST(JitAssignment, RotatesOncePerDecisionIncludingFixedPlacements)
@@ -50,7 +50,7 @@ namespace cl::jit::allocation
         EXPECT_EQ(x0, state.slice_assignment(SliceId(0)));
         EXPECT_EQ(x1, state.slice_assignment(SliceId(1)));
         EXPECT_EQ(x0, state.slice_assignment(SliceId(2)));
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
     }
 
     TEST(JitAssignment, RepeatedConstraintSplits)
@@ -73,7 +73,7 @@ namespace cl::jit::allocation
         EXPECT_EQ(x1, state.slice_assignment(ids[1]));
         EXPECT_EQ(x0, state.slice_assignment(ids[2]));
         EXPECT_TRUE(state.pending.empty());
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
     }
 
     TEST(JitAssignment, EvictsRequeuesAndSpillsContinuation)
@@ -102,7 +102,7 @@ namespace cl::jit::allocation
         EXPECT_EQ(state.spill_region.slot(SIMD64, 0),
                   state.slice_assignment(ids[1]));
         EXPECT_EQ(reg, state.slice_assignment(ids.back()));
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
     }
 
     TEST(JitAssignment, InfeasibleFixedConflictIsBlocked)
@@ -117,7 +117,7 @@ namespace cl::jit::allocation
         ASSERT_EQ(Blocked, assign(test::target, problem, uniform, state));
         ASSERT_EQ(1u, state.pending.size());
         EXPECT_EQ(SliceId(1), state.pending.top());
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
     }
 
     TEST(JitAssignment, FrameOverflowLeavesFailedSlicePending)
@@ -134,6 +134,6 @@ namespace cl::jit::allocation
         EXPECT_EQ(SliceId(2), state.pending.top());
         EXPECT_EQ(INT32_MIN, state.spill_region.boundary());
         EXPECT_EQ(0u, state.spill_region.count(GPR64));
-        test::check_assignment(problem, state);
+        test::check_assignment(test::target, problem, state);
     }
 }  // namespace cl::jit::allocation
