@@ -56,7 +56,7 @@ class IllegalWeekdayError(ValueError):
 
 __all__ = [
     "IllegalMonthError", "IllegalWeekdayError", "setfirstweekday",
-    "firstweekday", "isleap", "leapdays", "weekday", "monthrange",
+    "firstweekday", "isleap", "leapdays", "weekday", "monthrange", "timegm",
     "monthcalendar", "month", "prmonth", "calendar", "prcal", "weekheader",
     "Calendar", "TextCalendar", "HTMLCalendar",
     "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY",
@@ -97,6 +97,25 @@ def _monthlen(year, month):
     return _mdays[month] + (month == FEBRUARY and isleap(year))
 
 
+def _validate_year_month(year, month):
+    if not 1 <= year <= 9999:
+        raise ValueError("year must be in 1..9999, not " + str(year))
+    if not 1 <= month <= 12:
+        raise ValueError("month must be in 1..12, not " + str(month))
+
+
+def _days_before_month(year, month):
+    # 0001-01-01 was Monday. Count complete years and preceding months.
+    previous = year - 1
+    days = 365 * previous + previous // 4 - previous // 100 + previous // 400
+    for preceding in range(1, month):
+        days += _monthlen(year, preceding)
+    return days
+
+
+_EPOCH_DAYS = _days_before_month(1970, 1)
+
+
 def weekday(year, month, day):
     """Return the weekday, Monday=0, for a valid Gregorian date."""
     # Match calendar's mapping before datetime's argument conversion. This
@@ -108,20 +127,13 @@ def weekday(year, month, day):
     day = _date_component(day)
     # Int subclasses can override the comparisons or remainder used above.
     # Validate their normalized, exact-int result after all conversions.
-    if not 1 <= year <= 9999:
-        raise ValueError("year must be in 1..9999, not " + str(year))
-    if not 1 <= month <= 12:
-        raise ValueError("month must be in 1..12, not " + str(month))
+    _validate_year_month(year, month)
     ndays = _monthlen(year, month)
     if not 1 <= day <= ndays:
         raise ValueError("day " + str(day) + " must be in range 1.."
                          + str(ndays) + " for month " + str(month)
                          + " in year " + str(year))
-    # 0001-01-01 was Monday. Count complete years and preceding months.
-    previous = year - 1
-    days = 365 * previous + previous // 4 - previous // 100 + previous // 400
-    for preceding in range(1, month):
-        days += _monthlen(year, preceding)
+    days = _days_before_month(year, month)
     return (days + day - 1) % 7
 
 
@@ -213,6 +225,19 @@ def _unpack(items, count):
     except StopIteration:
         return values
     raise ValueError("too many values to unpack")
+
+
+def timegm(tuple):
+    """Return the Unix timestamp for a UTC time tuple."""
+    fields = _unpack(tuple[:6], 6)
+    year = _date_component(fields[0])
+    month = _date_component(fields[1])
+    _validate_year_month(year, month)
+    # Only the first of the month must be valid. The remaining fields are offsets.
+    days = _days_before_month(year, month) - _EPOCH_DAYS + fields[2] - 1
+    hours = days * 24 + fields[3]
+    minutes = hours * 60 + fields[4]
+    return minutes * 60 + fields[5]
 
 
 class Calendar:
