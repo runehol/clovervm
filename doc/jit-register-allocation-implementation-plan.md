@@ -802,7 +802,9 @@ with a compatible header and only spills below FP.
 
 ### 9a. Graph numbering and scanner inputs
 
-- [ ] **9a.1** Define one numbering traversal for scanning and publication.
+- [x] **9a.1** Share [graph numbering](../src/jit/allocation/numbering.h)
+  between scanning and publication. Accept visitors returning `void` or
+  `Result<void, Error>` and propagate the first failure.
   Test parameter definitions, first instructions, terminators, block exits
   and edge arguments, including a block containing only a terminator.
 - [ ] **9a.2** Build coalesced frequency intervals from block loop depths.
