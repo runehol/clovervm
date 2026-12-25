@@ -1,10 +1,15 @@
 #include "jit/allocation/live_range_scanner.h"
 
+#include "jit/compilation_storage.h"
+#include "jit/register_allocator.h"
 #include "runtime/fatal.h"
+
+#include <absl/container/inlined_vector.h>
 
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <utility>
 
 namespace cl::jit::allocation
@@ -41,6 +46,29 @@ namespace cl::jit::allocation
                   "outside the graph");
     }
 
+    LiveRangeScanner::Status LiveRangeScanner::scan_blocks()
+    {
+        CL_TRY(for_each_numbered_block(
+            graph_,
+            [&](const Block &block, BlockPositions positions) -> Status {
+                begin_block(block, positions);
+                for(size_t i = 0; i < block.instruction_ids().size(); ++i)
+                    CL_TRY(scan_instruction(block.instruction_at(i),
+                                            positions.instruction(i)));
+                scan_edge_arguments(block, positions.exit);
+                return Status::ok();
+            }));
+        require_all_overrides_consumed();
+        return Status::ok();
+    }
+
+    void LiveRangeScanner::map_program_value(InstructionId definition,
+                                             LiveRangeId range)
+    {
+        if(!value_ranges_.emplace(definition, range).second)
+            fatal("duplicate JIT allocator ProgramValue definition");
+    }
+
     LiveRangeOccurrence
     LiveRangeScanner::define(Instruction instruction, Position position,
                              LocationRequirement requirement)
@@ -49,8 +77,7 @@ namespace cl::jit::allocation
         if(!std::in_range<uint32_t>(ranges.size()))
             fatal("too many JIT live ranges");
         const LiveRangeId id(static_cast<uint32_t>(ranges.size()));
-        if(!value_ranges_.emplace(instruction.id(), id).second)
-            fatal("duplicate JIT allocator ProgramValue definition");
+        map_program_value(instruction.id(), id);
         ranges.push_back({allocation_type_for_representation(
                               instruction.value_representation()),
                           {}});
@@ -78,6 +105,133 @@ namespace cl::jit::allocation
         return {id, index};
     }
 
+    namespace
+    {
+        using Kind = cl::jit::LocationRequirement::Kind;
+
+        LocationRequirement
+        requirement_for(const cl::jit::LocationRequirement &req)
+        {
+            switch(req.kind())
+            {
+                case Kind::AnyRegister:
+                    return AnyRegister{};
+                case Kind::AnyLocation:
+                    return AnyLocation{};
+                case Kind::FixedLocation:
+                    return FixedLocation{req.fixed_location()};
+                default:
+                    fatal("unhandled JIT allocation constraint");
+            }
+        }
+    }  // namespace
+
+    LiveRangeScanner::Status
+    LiveRangeScanner::scan_instruction(Instruction instruction,
+                                       Position position)
+    {
+        const auto *override = take_override(instruction.id());
+        if(instruction.kind() == InstructionKind::Snapshot)
+            return Status::ok();
+
+        absl::InlinedVector<const ProgramValueUseConstraint *, 8> inputs;
+        if(override)
+        {
+            if(!override->temporaries().empty() ||
+               override->clobbers().size() != 0)
+                return Status::error(
+                    RegisterAllocationError::RequiresConstraintFixup);
+            if(override->result_override() &&
+               override->result_override()->requirement.kind() ==
+                   Kind::SameAsInput)
+                return Status::error(
+                    RegisterAllocationError::UnsupportedSameAsInput);
+            if(!override->input_overrides().empty())
+                inputs.resize(instruction.operand_count(), nullptr);
+            for(const auto &input: override->input_overrides())
+            {
+                if(input.requirement.kind() == Kind::FixedOperandCopy)
+                    return Status::error(
+                        RegisterAllocationError::RequiresConstraintFixup);
+                inputs[input.operand_index] = &input;
+            }
+        }
+
+        const auto &metadata = instruction_kind_metadata(instruction.kind());
+        const bool forwarding = metadata.result_definition_kind ==
+                                ResultDefinitionKind::ForwardingDef;
+        std::optional<LiveRangeId> forwarded;
+        // Aliases can put a later operand on the same range as an earlier
+        // one. Append in phase order so recorded occurrence indices stay valid.
+        for(AccessTiming phase: {AccessTiming::Early, AccessTiming::Late})
+        {
+            bool snapshot = false;
+            visit_operand_references(
+                instruction, [&](uint32_t index, OperandClass cls,
+                                 ValueRepresentationRequirement expected,
+                                 InstructionId definition) {
+                    if(cls == OperandClass::Snapshot)
+                    {
+                        snapshot = true;
+                        return;
+                    }
+                    const auto *input =
+                        inputs.empty() ? nullptr : inputs[index];
+                    if((input ? input->timing : AccessTiming::Early) != phase)
+                        return;
+                    const auto representation = graph_.storage()
+                                                    ->instruction(definition)
+                                                    .value_representation();
+                    if(!representation_matches(expected, representation))
+                        fatal("JIT operand has an incompatible value "
+                              "representation");
+                    const auto endpoint =
+                        use(definition,
+                            phase == AccessTiming::Early ? position
+                                                         : late(position),
+                            OccurrenceAnchor::operand(instruction.id(), index),
+                            input ? requirement_for(input->requirement)
+                                  : LocationRequirement{AnyRegister{}});
+                    if(forwarding && index == 0)
+                    {
+                        if(representation != instruction.value_representation())
+                            fatal("JIT forwarding definition changes value "
+                                  "representation");
+                        forwarded = endpoint.range;
+                    }
+                });
+            if(snapshot)
+                return Status::error(
+                    RegisterAllocationError::UnsupportedSnapshotConsumer);
+        }
+
+        if(instruction.result_class() != ResultClass::ProgramValue)
+            return Status::ok();
+        if(forwarding)
+        {
+            if(!forwarded || metadata.fixed_operand_count == 0)
+                fatal("JIT forwarding definition has no fixed ProgramValue "
+                      "operand 0");
+            map_program_value(instruction.id(), *forwarded);
+        }
+        else
+        {
+            if(metadata.result_definition_kind != ResultDefinitionKind::Def)
+                fatal("JIT ProgramValue result has no definition");
+            const ResultConstraint result_constraint =
+                override && override->result_override()
+                    ? *override->result_override()
+                    : default_result_constraint(
+                          instruction.value_representation());
+            define(instruction,
+                   result_constraint.timing == AccessTiming::Early
+                       ? position
+                       : late(position),
+                   requirement_for(result_constraint.requirement));
+        }
+        return Status::ok();
+    }
+
     void LiveRangeScanner::begin_block(const Block &block,
                                        BlockPositions positions)
     {
@@ -96,16 +250,8 @@ namespace cl::jit::allocation
             if(&block == graph_.normal_entry_block())
                 requirement = AnyRegister{};
             if(override && override->result_override())
-            {
-                const auto &req = override->result_override()->requirement;
-                using Kind = cl::jit::LocationRequirement::Kind;
-                if(req.kind() == Kind::FixedLocation)
-                    requirement = FixedLocation{req.fixed_location()};
-                else if(req.kind() == Kind::AnyRegister)
-                    requirement = AnyRegister{};
-                else
-                    fatal("invalid JIT block parameter requirement");
-            }
+                requirement =
+                    requirement_for(override->result_override()->requirement);
             const auto endpoint =
                 define(parameter, positions.parameters(), requirement);
             if(!parameters.emplace(parameter.id(), endpoint).second)

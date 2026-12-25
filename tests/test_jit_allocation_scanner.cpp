@@ -1,5 +1,6 @@
 #include "jit/allocation/live_range_scanner.h"
 
+#include "jit/aarch64_allocation_constraints.h"
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
 #include "jit_allocation_target.h"
@@ -41,12 +42,7 @@ namespace cl::jit::allocation
                                  cl::jit::LocationRequirement::fixed(fixed)})});
 
         LiveRangeScanner scanner(graph, constraints);
-        for_each_numbered_block(graph,
-                                [&](const Block &block, BlockPositions p) {
-                                    scanner.begin_block(block, p);
-                                    scanner.scan_edge_arguments(block, p.exit);
-                                });
-        scanner.require_all_overrides_consumed();
+        ASSERT_TRUE(scanner.scan_blocks());
         const LiveRangeScan &scan = scanner.result.scan;
         ASSERT_TRUE(well_formed(test::target, scan));
         EXPECT_EQ((std::vector<Frequency>{{0, 1}, {6, 10}}),
@@ -104,21 +100,123 @@ namespace cl::jit::allocation
         const ControlFlowGraph &graph = *builder.finalize();
         const AllocationConstraints constraints(test::target, {});
         LiveRangeScanner scanner(graph, constraints);
-        for_each_numbered_block(graph,
-                                [&](const Block &block, BlockPositions p) {
-                                    scanner.begin_block(block, p);
-                                });
+        ASSERT_TRUE(scanner.scan_blocks());
         const auto &ranges = scanner.result.scan.live_ranges;
         ASSERT_EQ(3u, ranges.size());
         EXPECT_EQ(AllocationType::GPR64Tagged, ranges[0].type);
         EXPECT_EQ(AllocationType::GPR64Raw, ranges[1].type);
         EXPECT_EQ(AllocationType::SIMD64, ranges[2].type);
+        ASSERT_EQ(2u, ranges[0].occurrences.size());
+        ASSERT_EQ(1u, ranges[1].occurrences.size());
+        ASSERT_EQ(1u, ranges[2].occurrences.size());
         for(const LiveRange &range: ranges)
         {
-            ASSERT_EQ(1u, range.occurrences.size());
             EXPECT_EQ(OccurrenceKind::Def, range.occurrences.front().kind);
             EXPECT_TRUE(std::holds_alternative<AnyRegister>(
                 range.occurrences.front().requirement));
         }
+    }
+
+    TEST(JitAllocationScanner, AppendsRepeatedOperandsInPhaseOrder)
+    {
+        CompilationSession session{cl::test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        const auto a = builder.emplace_parameter<ParameterInstruction>(entry);
+        const auto op = builder.emplace_instruction<AndSMIInstruction>(
+            entry, TaggedValueRef(a), TaggedValueRef(a));
+        builder.emplace_instruction<BareReturnInstruction>(entry,
+                                                           TaggedValueRef(op));
+        const ControlFlowGraph &graph = *builder.finalize();
+        const PhysicalLocation fixed = PhysicalLocation::reg(test::gprs[0]);
+        const AllocationConstraints constraints(
+            test::target,
+            {InstructionAllocationConstraints(
+                op,
+                {{0, AccessTiming::Late,
+                  cl::jit::LocationRequirement::any_location()}},
+                ResultConstraint{AccessTiming::Early,
+                                 cl::jit::LocationRequirement::fixed(fixed)})});
+        LiveRangeScanner scanner(graph, constraints);
+        ASSERT_TRUE(scanner.scan_blocks());
+        const auto &scan = scanner.result.scan;
+        ASSERT_TRUE(well_formed(test::target, scan));
+        ASSERT_EQ(2u, scan.live_ranges.size());
+        const auto &input = scan.live_ranges[0].occurrences;
+        ASSERT_EQ(3u, input.size());
+        EXPECT_EQ(OccurrenceAnchor::operand(op.id(), 1), input[1].anchor);
+        EXPECT_EQ(2u, input[1].position);
+        EXPECT_TRUE(std::holds_alternative<AnyRegister>(input[1].requirement));
+        EXPECT_EQ(OccurrenceAnchor::operand(op.id(), 0), input[2].anchor);
+        EXPECT_EQ(3u, input[2].position);
+        EXPECT_TRUE(std::holds_alternative<AnyLocation>(input[2].requirement));
+        const auto &output = scan.live_ranges[1].occurrences;
+        ASSERT_EQ(2u, output.size());
+        EXPECT_EQ(OccurrenceAnchor::result(op.id()), output[0].anchor);
+        EXPECT_EQ(2u, output[0].position);
+        EXPECT_EQ(fixed,
+                  std::get<FixedLocation>(output[0].requirement).location);
+    }
+
+    TEST(JitAllocationScanner, GuardAliasesInputAndKeepsLateRecoveryReads)
+    {
+        CompilationSession session{cl::test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        const auto a = builder.emplace_parameter<ParameterInstruction>(entry);
+        const auto captured = builder.make_instruction<ParameterInstruction>();
+        std::array values{ProgramValueRef(captured)};
+        const auto exit =
+            builder.make_instruction<ExitToInterpreterInstruction>(
+                values, BytecodePCOffset{9});
+        std::array params{captured.id()};
+        std::array body{exit.id()};
+        const auto region = builder.make_side_exit_region(params, body)->id();
+        std::array args{ProgramValueRef(a)};
+        const auto guard =
+            builder.emplace_instruction<InlineTagGuardWithSideExitInstruction>(
+                entry, TaggedValueRef(a), args, TaggedValueClass::smi(),
+                region);
+        const auto add =
+            builder.emplace_instruction<AddSMIWithSideExitInstruction>(
+                entry, TaggedValueRef(guard), TaggedValueRef(a), args, region);
+        const auto ret = builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(add));
+        const ControlFlowGraph &graph = *builder.finalize();
+        const auto constraints = make_aarch64_allocation_constraints(graph);
+        LiveRangeScanner scanner(graph, constraints);
+        ASSERT_TRUE(scanner.scan_blocks());
+        const auto &scan = scanner.result.scan;
+        ASSERT_TRUE(well_formed(constraints.target(), scan));
+        ASSERT_EQ(2u, scan.live_ranges.size());
+        const auto &input = scan.live_ranges[0].occurrences;
+        ASSERT_EQ(6u, input.size());
+        const auto check = [&](size_t i, Instruction instruction,
+                               size_t operand, Position position) {
+            EXPECT_EQ(OccurrenceKind::Use, input[i].kind);
+            EXPECT_EQ(OccurrenceAnchor::operand(instruction.id(), operand),
+                      input[i].anchor);
+            EXPECT_EQ(position, input[i].position);
+            if(position == late(position))
+                EXPECT_TRUE(
+                    std::holds_alternative<AnyLocation>(input[i].requirement));
+            else
+                EXPECT_TRUE(
+                    std::holds_alternative<AnyRegister>(input[i].requirement));
+        };
+        check(1, guard, 0, 2);
+        check(2, guard, guard.side_exit_arguments_operand_index, 3);
+        check(3, add, 0, 4);
+        check(4, add, 1, 4);
+        check(5, add, add.side_exit_arguments_operand_index, 5);
+        const auto &output = scan.live_ranges[1].occurrences;
+        ASSERT_EQ(2u, output.size());
+        EXPECT_EQ(OccurrenceAnchor::result(add.id()), output[0].anchor);
+        EXPECT_EQ(5u, output[0].position);
+        EXPECT_TRUE(std::holds_alternative<AnyRegister>(output[0].requirement));
+        EXPECT_EQ(OccurrenceAnchor::operand(ret.id(), 0), output[1].anchor);
+        EXPECT_EQ(6u, output[1].position);
+        EXPECT_TRUE(
+            std::holds_alternative<FixedLocation>(output[1].requirement));
     }
 }  // namespace cl::jit::allocation

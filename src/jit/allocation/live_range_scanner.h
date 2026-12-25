@@ -7,7 +7,13 @@
 
 #include <absl/container/flat_hash_map.h>
 
+#include <cstdint>
 #include <vector>
+
+namespace cl::jit
+{
+    enum class RegisterAllocationError : uint8_t;
+}  // namespace cl::jit
 
 namespace cl::jit::allocation
 {
@@ -33,15 +39,20 @@ namespace cl::jit::allocation
         LiveRangeScanner(const ControlFlowGraph &,
                          AllocationConstraints &&) = delete;
 
-        void begin_block(const Block &block, BlockPositions positions);
-        void scan_edge_arguments(const Block &block, Position exit);
-        void require_all_overrides_consumed() const;
+        using Status = Result<void, RegisterAllocationError>;
+        Status scan_blocks();
 
         ScanResult result;
         absl::flat_hash_map<InstructionId, LiveRangeOccurrence> parameters;
         std::vector<EdgeArgument> arguments;
 
     private:
+        void begin_block(const Block &block, BlockPositions positions);
+        void scan_edge_arguments(const Block &block, Position exit);
+        void require_all_overrides_consumed() const;
+
+        Status scan_instruction(Instruction instruction, Position position);
+        void map_program_value(InstructionId definition, LiveRangeId range);
         const InstructionAllocationConstraints *take_override(InstructionId id);
         LiveRangeOccurrence define(Instruction instruction, Position position,
                                    LocationRequirement requirement);

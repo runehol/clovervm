@@ -826,8 +826,10 @@ with a compatible header and only spills below FP.
   occurrences. Record parameter and edge argument endpoints as
   `LiveRangeOccurrence` when appending each occurrence. Keep the target
   parameter ID with each argument until all blocks have been scanned.
-- [ ] **9b.2** Scan definitions and uses, including Late recovery reads.
-  Resolve forwarding aliases without introducing another definition.
+- [x] **9b.2** Scan definitions and uses, including Late recovery reads.
+  Visit Early operands before Late operands so repeated uses append in
+  position order and retain their indices. Map forwarding results to
+  operand zero’s range without adding a result occurrence.
 - [ ] **9b.3** Apply ABI entry locations for the header, arguments and
   accumulator. Normalize fixed operand copies, temporaries and clobbers
   into occurrence requirements. Omit separate constraint tables.
