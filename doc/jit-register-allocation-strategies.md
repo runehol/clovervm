@@ -1948,10 +1948,63 @@ The publication proof first fixes storage identities, then uses
 non-interference to show that each parallel set has unique destinations.
 This makes the set a valid input to the parallel transfer semantics.
 
+### Managed JIT frame
+
+**The replacement AArch64 pipeline keeps the compatible frame header and
+starts spill allocation at byte offset zero.** The boundary is exclusive.
+The first eight-byte spill occupies `[FP - 8, FP)`. A function with no
+spills needs no JIT storage below FP.
+
+| Byte offset from FP | Contents |
+|---|---|
+| +24 | Interpreter return PC |
+| +16 | Return code object |
+| +8 | Compiled return PC, used to save the link register |
+| 0 | Previous FP |
+| −8, −16, … | Allocator-created eight-byte spills, as needed |
+
+The [entry constraints](../src/jit/aarch64_allocation_constraints.cpp)
+fix the [header fields](../src/bytecode/code_object.h) in memory and the
+supported arguments and accumulator in registers. The current entry thunks
+can load arguments from the caller-provided frame. Compiled execution
+requires no additional argument homes, interpreter locals, temporaries or
+continuation slots below FP. Keep fixed-location support for the header
+and ABI constraints. `BytecodeStateOrder` describes recovery destinations
+and does not determine spill offsets.
+
+Tagged values, raw words and unboxed floats can all spill. Ordinary
+clobbers, occurrence requirements and splits handle live-through values
+at supported calls. The replacement drops `CallLocalSpillPolicy` and the
+special call-local spill carrier. A feasible scan must complete allocation
+given sufficient frame space. Frame overflow remains a separate error.
+
+#### Reusing the frame on a side exit
+
+A JIT spill and an interpreter destination may occupy the same bytes.
+The [transition emitter](../src/jit/transition_program_emitter.cpp) boxes
+captured floats into transition scratch as needed, then orders the
+interpreter writes as a parallel assignment. For example, if two spills
+at FP − 8 and FP − 16 must exchange places, preserve one source in
+transition scratch before overwriting either source. The
+[executor](../src/jit/transition_executor.cpp) clears interpreter padding
+and continuation slots after the transfers. No dedicated move scratch
+slot is needed in the managed frame.
+
+For an in-place exit, ensure capacity below FP for the **maximum** of the
+JIT spill extent and the full interpreter recovery extent, both in the
+same units and including their respective padding. This capacity check
+does not reserve interpreter homes during JIT execution. The
+[current entry check](../src/runtime/interpreter.cpp) adds spills below
+ordinary interpreter storage and must be reconciled with the new layout
+before switchover. Verify that raw JIT words cannot be scanned as tagged
+interpreter values while the frame is compiled. Python calls from compiled
+code, return adapters and [stack maps](#stack-maps) remain separate work.
+
 ### Spill-slot frame layout
 
-Lean keeps logical slots until publication. Before assignment, frame layout
-supplies the lower boundary of the ordinary frame. The C++ allocator's
+Lean keeps logical slots until publication. C++ accepts an initial
+boundary so that tests and other targets can reserve fixed storage.
+The [managed JIT frame](#managed-jit-frame) uses zero. The allocator's
 [`SpillRegion`](../src/jit/allocation/spill_region.h) stores the current
 boundary and a vector of signed byte offsets per access width. For each
 fresh slot, subtract the reservation size (at least eight bytes), align
@@ -2017,10 +2070,9 @@ touching intervals separate slots.
 
 The allocator and occurrence map retain the
 [stack location kind](../src/jit/physical_location.h) for emission,
-diagnostics and printing. The proposed frame layout assigns disjoint sets of
-signed frame offsets to incoming parameters, locals and temporaries,
-outgoing call arguments and spill slots. For any two valid stack locations
-in the same frame,
+diagnostics and printing. Fixed regions and spill slots are disjoint
+within the active JIT layout. For any two valid stack locations in that
+layout,
 
 ```text
 a.kind ≠ b.kind → a.byteOffset ≠ b.byteOffset
@@ -2041,7 +2093,8 @@ Packing preserves the typed occurrences, so [publication](../proofs/jit/CloverJI
 can trace that requirement back to the scan and apply `WellFormed.fixedAlias`.
 An empty slice has no such occurrence and must use a logical spill slot
 if assigned to memory. Frame layout keeps spills clear of all reserved
-frame storage, including cells absent from the scan.
+JIT storage, including cells absent from the scan. Interpreter destinations
+belong to the [reconstructed layout](#reusing-the-frame-on-a-side-exit).
 
 For example, GPR64 and SIMD64 accesses can share the cell `[0, 8)` at
 different times. A SIMD128 access to `[0, 16)` would require a different

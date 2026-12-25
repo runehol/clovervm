@@ -794,53 +794,101 @@ so the tests can populate occupancy through real placements and evictions.
 
 ## 9. Integrate and replace the existing allocator
 
-### Run both pipelines side by side
+Keep the production pipeline running alongside the replacement through
+9f. Give both the same MachineSSA graph and backend constraints. Avoid
+shared abstractions needed only during migration. The replacement uses
+the [managed JIT frame](jit-register-allocation-strategies.md#managed-jit-frame)
+with a compatible header and only spills below FP.
 
-- [ ] Clone the [existing scanner](../src/jit/live_range_scanner.cpp) into
-  the replacement allocator's namespace. Keep the original pipeline working
-  and use the same MachineSSA graph and backend constraints for both.
-  Avoid shared abstractions needed only during migration.
-- [ ] Refactor the clone to produce `LiveRangeScan` directly. Append
-  occurrences to their ranges, resolve forwarding aliases within each block
-  and build edge connections while visiting arguments. Supply range IDs
-  and occurrence indices directly for both kinds of connection. Remove
-  the separate occurrence and constraint tables and the second pass for
-  edge affinities.
-- [ ] Populate each connection's frequency directly in the replacement
-  live-range scanner. Use the lower of the source and destination block
-  frequencies for a block edge and the instruction's block frequency for a
-  reused operand. Run `order_connections_for_packing` before `pack` in the
-  production pipeline.
-- [ ] Derive the allocation type from the value representation in the
-  replacement scanner. Carry `TaggedGPR64` through C++ packing, slicing and
-  transfers. Publication can identify live roots from the bundle type
-  without a separate taggedness table.
-- [ ] Normalize destructive inputs, clobbers and fixed operand copies in
-  the replacement scanner. Supply allocation types, ABI entry locations
-  and benefit bits. Check representative AArch64 scans.
-- [ ] Derive the published allocation from the completed state and packed
-  problem. Recover each block edge binding once from the incident entry
-  at its edge argument. Use the assigned physical locations directly and connect
-  [publication](../src/jit/allocation_publication.cpp) to the shared graph
-  numbering traversal. Match transfers by
-  `BlockEdgeId` to the original edge pointers during attachment. Test this
-  step with a concrete graph. Resolve all assignments
-  through one anchor map. Retain `InstructionIdOverlay` for rebuilt branches.
-- [ ] Adapt the emitter, printer and verifier. Check the destructive-input
-  move after boundary transfers and lookups for branch operands and
-  temporaries. Verify schedule ownership through materialization.
+### 9a. Graph numbering and scanner inputs
 
-### Verify and switch over
+- [ ] **9a.1** Define one numbering traversal for scanning and publication.
+  Test parameter definitions, first instructions, terminators, block exits
+  and edge arguments, including a block containing only a terminator.
+- [ ] **9a.2** Build coalesced frequency intervals from block loop depths.
+- [ ] **9a.3** Derive the allocation target, register order and scratch
+  exclusions from backend constraints.
+- [ ] **9a.4** Map value representations to allocation types. Distinguish
+  tagged values, raw pointers and unboxed floats.
 
-- [ ] [Compare final publications](#compare-allocation-mechanisms) for
-  complete fixture sequences, including problems from the replacement scanner.
-- [ ] Run the [allocator regressions](../tests/test_jit_register_allocator.cpp),
+### 9b. Replacement live-range scanner
+
+- [ ] **9b.1** Clone the [scanner](../src/jit/live_range_scanner.cpp) into
+  the replacement namespace. Build `LiveRangeScan` directly with block-local
+  value lookup and occurrences owned by their ranges.
+- [ ] **9b.2** Scan definitions and uses, including Late recovery reads.
+  Resolve forwarding aliases without introducing another definition.
+- [ ] **9b.3** Apply ABI entry locations for the header, arguments and
+  accumulator. Normalize fixed operand copies, temporaries and clobbers
+  into occurrence requirements. Omit separate constraint tables.
+- [ ] **9b.4** Normalize destructive inputs and record `SameAsInput`
+  connections using range IDs and occurrence indices.
+- [ ] **9b.5** Connect edge arguments to parameter definitions as arguments
+  are visited. Retain `BlockEdgeId` and avoid a second affinity pass.
+- [ ] **9b.6** Supply intrinsic benefit bits and connection frequencies.
+  Use the lower block frequency for an edge and the instruction's block
+  frequency for a reused operand.
+- [ ] **9b.7** Check representative AArch64 scans for well-formedness,
+  feasibility and complete connections. Exercise real scans in Lean.
+
+### 9c. Driver and spill allocation
+
+- [ ] **9c.1** Initialize the spill boundary at zero independently of
+  `BytecodeStateOrder`. Verify zero extent without spills and offsets
+  −8 and −16 for the first two eight-byte slots. Keep the header intact.
+- [ ] **9c.2** Run `order_connections_for_packing`, `pack`, `finalize`
+  and `assign` on the scan. Allow ordinary splits and spills across
+  supported calls without a call-local policy or canonical stack homes.
+- [ ] **9c.3** Derive the below-FP extent in bytes as `-int64_t(final_boundary)`.
+  Check conversion to runtime units. Distinguish frame overflow from a
+  blocked assignment. Eliminate `RequiresSplittingOrSpilling` from the
+  replacement path.
+- [ ] **9c.4** Run allocation on regression graphs, including unboxed
+  values across clobbers and graphs without interpreter state metadata.
+
+### 9d. Publication
+
+- [ ] **9d.1** Publish one occurrence-anchor-to-physical-location map.
+  Carry `TaggedGPR64` through packing, splitting and publication.
+- [ ] **9d.2** Derive split transfers from ordered partitions, including
+  empty slices and several receivers at one point.
+- [ ] **9d.3** Recover each edge binding once from its argument's incident
+  entry, independently of packing and subsequent splits.
+- [ ] **9d.4** Omit identity transfers and construct parallel sets.
+- [ ] **9d.5** Reuse 9a.1 to attach transfers to instructions and block
+  exits. Resolve edge IDs to original graph edges. Test a concrete CFG.
+- [ ] **9d.6** [Compare complete publications](#compare-allocation-mechanisms)
+  against Lean for fixture sequences and problems from the new scanner.
+
+### 9e. Materialization and emission
+
+- [ ] **9e.1** Connect publication to the materializer. Verify schedule
+  ownership and retain `InstructionIdOverlay` for rebuilt branches.
+- [ ] **9e.2** Adapt the emitter, printer and verifier. Check branch
+  operands, temporaries and destructive-input moves after transfers.
+
+### 9f. Recovery and side-by-side verification
+
+- [ ] **9f.1** Test [overlapping recovery](jit-register-allocation-strategies.md#reusing-the-frame-on-a-side-exit)
+  with swaps, repeated sources, register inputs and boxed F64 spills.
+  Check the accumulator, header, locals, temporaries and continuation cleanup.
+- [ ] **9f.2** Check entry capacity for the larger of the interpreter
+  recovery extent and the JIT spill extent. Test both orderings and
+  insufficient space. Verify frame visibility at supported runtime
+  transitions so raw spills cannot be scanned as interpreter roots.
+  Agree on any interpreter changes separately before implementation.
+- [ ] **9f.3** Run [allocator regressions](../tests/test_jit_register_allocator.cpp),
   materializer comparisons and end-to-end JIT tests with both pipelines.
-  Compare observable behavior even when the chosen locations differ.
-- [ ] Once these checks pass, switch the production driver to the replacement.
-- [ ] Delete the old scanner, allocator and publication paths, including
-  pre-splitting, fixed operand copy phases and assignment overrides.
-  Rerun the checks after cleanup and update the implementation ledger.
+  Compare observable behavior even when the locations differ.
+
+### 9g. Production switchover and cleanup
+
+- [ ] **9g.1** Switch the production driver after the recovery and
+  side-by-side checks pass. Keep Python calls outside compiled code.
+- [ ] **9g.2** Remove the legacy scanner, allocator and publication paths,
+  pre-splitting, fixed operand copy phases, assignment overrides,
+  `CallLocalSpillPolicy` and special spill carriers.
+- [ ] **9g.3** Rerun verification and update the implementation ledger.
 
 ## Verification throughout
 
@@ -856,5 +904,5 @@ so the tests can populate occupancy through real placements and evictions.
   executable Lean mechanisms.
 
 Separate follow-up work includes the MachineSSA scanner fidelity proof,
-per-backend instruction proofs, stack maps and any revised frame layout API.
-The integration must still satisfy the existing frame and recovery contracts.
+per-backend instruction proofs, stack maps, compiled Python calls and return
+adapters. Milestone 9 retains the supported call set and compatible header.
