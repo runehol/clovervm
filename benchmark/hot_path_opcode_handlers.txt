@@ -37,6 +37,7 @@ op_loop_jump_if_true
 op_lda_constant
 op_lda_false
 op_lda_global
+op_lda_global_to
 op_lda_none
 op_lda_smi
 op_lda_true

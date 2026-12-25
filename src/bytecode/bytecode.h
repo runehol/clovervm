@@ -73,6 +73,7 @@ namespace cl
         RegisterRegisterConstantRegister,
         RegisterCount,
         ConstantModuleGlobalReadCache,
+        ConstantModuleGlobalReadCacheRegister,
         ConstantModuleGlobalMutationCache,
         RegisterConstantAttributeReadCache,
         RegisterConstantAttributeMutationCache,
@@ -251,6 +252,10 @@ namespace cl
             case BytecodeFormat::ConstantModuleGlobalReadCache:
                 return make_bytecode_format_info(
                     Operand::Constant, Operand::ModuleGlobalReadCache);
+            case BytecodeFormat::ConstantModuleGlobalReadCacheRegister:
+                return make_bytecode_format_info(Operand::Constant,
+                                                 Operand::ModuleGlobalReadCache,
+                                                 Operand::Register);
             case BytecodeFormat::ConstantModuleGlobalMutationCache:
                 return make_bytecode_format_info(
                     Operand::Constant, Operand::ModuleGlobalMutationCache);

@@ -315,6 +315,10 @@ namespace cl
                 effects.destination_register(0);
                 break;
 
+            case Bytecode::LdaGlobalTo:
+                effects.destination_register(2);
+                break;
+
             case Bytecode::StaGlobal:
                 effects.source_accumulator();
                 break;

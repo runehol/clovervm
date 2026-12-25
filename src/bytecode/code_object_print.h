@@ -410,10 +410,16 @@ template <> struct fmt::formatter<cl::CodeObject>
                 break;
 
             case cl::Bytecode::LdaGlobal:
+            case cl::Bytecode::LdaGlobalTo:
                 fmt::format_to(out, " ");
                 disassemble_constant(code_obj, out, pc++);
                 fmt::format_to(out, ", ");
                 disassemble_module_global_read_cache(code_obj, out, pc++);
+                if(bc == cl::Bytecode::LdaGlobalTo)
+                {
+                    fmt::format_to(out, ", ");
+                    disassemble_reg(code_obj, out, pc++);
+                }
                 break;
 
             case cl::Bytecode::StaGlobal:

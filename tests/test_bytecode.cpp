@@ -160,8 +160,7 @@ TEST(BytecodeFormat, compact_register_opcodes_remain_contiguous)
 TEST(BytecodeInstruction, compact_register_forms_are_normalized)
 {
     test::VmTestContext context;
-    CodeObject *code_object = context.compile_file(L"def f(x): return x\n"
-                                                   L"f(1)\n");
+    CodeObject *code_object = context.compile_file(L"[None]\n");
 
     BytecodeInstruction instruction =
         find_instruction(*code_object, Bytecode::Star0);

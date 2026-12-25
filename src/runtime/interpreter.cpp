@@ -3617,11 +3617,11 @@ namespace cl
         return plan.storage_owner->read_storage_location(plan.storage_location);
     }
 
-    NOINLINE static INTERP_CC Value op_lda_global_cache_miss(PARAMS)
+    static Value load_module_global_on_cache_miss(ThreadState *thread,
+                                                  CodeObject *code_object,
+                                                  uint8_t name_idx,
+                                                  uint8_t cache_idx)
     {
-        START(3);
-        uint8_t name_idx = pc[1];
-        uint8_t cache_idx = pc[2];
         TValue<String> name = TValue<String>::from_value_assumed(
             code_object->constant_table[name_idx].value());
         ModuleObject *module = code_object->get_defining_module().extract();
@@ -3633,7 +3633,14 @@ namespace cl
         {
             cache.populate(thread, code_object, descriptor);
         }
-        accumulator = load_module_global_from_plan(descriptor.plan);
+        return load_module_global_from_plan(descriptor.plan);
+    }
+
+    NOINLINE static INTERP_CC Value op_lda_global_cache_miss(PARAMS)
+    {
+        START(3);
+        accumulator =
+            load_module_global_on_cache_miss(thread, code_object, pc[1], pc[2]);
         if(unlikely(accumulator.is_not_present()))
         {
             MUSTTAIL return module_global_name_error(ARGS);
@@ -3652,6 +3659,35 @@ namespace cl
             MUSTTAIL return op_lda_global_cache_miss(ARGS);
         }
         accumulator = load_module_global_slot_from_plan_inline(cache.slot);
+        COMPLETE();
+    }
+
+    NOINLINE static INTERP_CC Value op_lda_global_to_cache_miss(PARAMS)
+    {
+        START(bytecode_length(Bytecode::LdaGlobalTo));
+        Value result =
+            load_module_global_on_cache_miss(thread, code_object, pc[1], pc[2]);
+        if(unlikely(result.is_not_present()))
+        {
+            accumulator = result;
+            MUSTTAIL return module_global_name_error(ARGS);
+        }
+        fp[int8_t(pc[3])] = result;
+        COMPLETE();
+    }
+
+    static INTERP_CC Value op_lda_global_to(PARAMS)
+    {
+        START(bytecode_length(Bytecode::LdaGlobalTo));
+        uint8_t cache_idx = pc[2];
+        ModuleGlobalReadInlineCache &cache =
+            code_object->inline_caches.module_global_read_caches[cache_idx];
+        if(unlikely(!cache.matches()))
+        {
+            MUSTTAIL return op_lda_global_to_cache_miss(ARGS);
+        }
+        fp[int8_t(pc[3])] =
+            load_module_global_slot_from_plan_inline(cache.slot);
         COMPLETE();
     }
 
@@ -7530,6 +7566,7 @@ namespace cl
                         op_check_ternary_operator_not_implemented);
 
         SET_TABLE_ENTRY(Bytecode::LdaGlobal, op_lda_global);
+        SET_TABLE_ENTRY(Bytecode::LdaGlobalTo, op_lda_global_to);
         SET_TABLE_ENTRY(Bytecode::StaGlobal, op_sta_global);
         SET_TABLE_ENTRY(Bytecode::DelGlobal, op_del_global);
         SET_TABLE_ENTRY(Bytecode::DelLocal, op_del_local);

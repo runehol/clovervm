@@ -396,6 +396,22 @@ namespace cl
             return *scopes.deletes[node_idx];
         }
 
+        bool is_global_reference(int32_t node_idx) const
+        {
+            return av.kinds[node_idx].node_kind ==
+                       AstNodeKind::EXPRESSION_VARIABLE_REFERENCE &&
+                   load_access(node_idx).scope == BindingScope::Global;
+        }
+
+        Expected<void> emit_global_load_to(int32_t node_idx, RegisterIndex dst)
+        {
+            uint8_t name_idx =
+                CL_TRY(code_obj->allocate_constant(av.constants[node_idx]));
+            CL_TRY(code_obj->emit_lda_global_to(av.source_offsets[node_idx],
+                                                name_idx, dst));
+            return Expected<void>::ok();
+        }
+
         Expected<void> emit_variable_load(uint32_t source_offset,
                                           int32_t node_idx)
         {
@@ -560,6 +576,13 @@ namespace cl
                 CL_TRY(code_obj->emit_mov_smi(source_offset, reg, *immediate));
                 return Expected<ScopedRegister>::ok({reg, std::move(temp)});
             }
+            if(is_global_reference(node_idx))
+            {
+                TemporaryReg temp(*code_obj);
+                RegisterIndex reg(temp);
+                CL_TRY(emit_global_load_to(node_idx, reg));
+                return Expected<ScopedRegister>::ok({reg, std::move(temp)});
+            }
 
             ValueLocation location =
                 CL_TRY(codegen_node_into_value_location(node_idx));
@@ -593,6 +616,10 @@ namespace cl
             {
                 CL_TRY(code_obj->emit_mov_smi(source_offset, reg, *immediate));
                 return Expected<void>::ok();
+            }
+            if(is_global_reference(node_idx))
+            {
+                return emit_global_load_to(node_idx, reg);
             }
 
             ValueLocation location =

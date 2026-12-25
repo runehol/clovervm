@@ -347,6 +347,17 @@ namespace cl
             source_offset, Bytecode::LdaGlobal, name_idx, cache_idx);
     }
 
+    Expected<uint32_t>
+    CodeObjectBuilder::emit_lda_global_to(uint32_t source_offset,
+                                          uint8_t name_idx, uint32_t dst_reg)
+    {
+        uint8_t cache_idx = CL_TRY(allocate_module_global_read_cache());
+        uint32_t result = CL_TRY(emit_opcode_constant_idx_cache_idx(
+            source_offset, Bytecode::LdaGlobalTo, name_idx, cache_idx));
+        emplace_back(source_offset, encode_reg(dst_reg));
+        return Expected<uint32_t>::ok(result);
+    }
+
     Expected<uint32_t> CodeObjectBuilder::emit_star(uint32_t source_offset,
                                                     uint32_t reg)
     {
