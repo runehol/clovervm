@@ -176,6 +176,13 @@ namespace cl::jit::allocation
         EXPECT_FALSE(order.next(spills));
         EXPECT_EQ(boundary, spills.boundary());
 
+        auto scratch_preferences = preferences;
+        SpillProbeOrder slots(scratch_preferences, GPR64, spills);
+        for(PhysicalLocation expected: {second, first, fourth, third, fifth})
+            EXPECT_EQ(expected, slots.next());
+        EXPECT_FALSE(slots.next());
+        EXPECT_FALSE(slots.next());
+
         order.build(regs, occupancy, preferences, 1, AllocationGroup::Normal,
                     GPR64, spills);
         for(PhysicalRegister reg: {x(1), x(2), x(3), x(0), x(19)})

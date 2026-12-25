@@ -2806,6 +2806,14 @@ the positive preferences. Stop at the first free candidate. Exhaust the
 entire order, including unused callee-saved registers, before growing the
 frame. Other flexible slices probe registers alone at this stage.
 
+When an unsplittable, freely spillable slice with positive benefit fails
+eviction, [search only spill slots](../src/jit/allocation/placement_search.cpp).
+Reuse the collected preferences to probe eligible slots by descending
+move benefit, then try the remaining slots by increasing ID. Deferred
+slices already exhausted those slots and go directly to fresh storage.
+A fresh offset outside the frame displacement range is a layout failure,
+distinct from a blocked allocation.
+
 ### Choosing evictions
 
 A register or a required fixed stack cell permits eviction exactly when

@@ -81,4 +81,45 @@ namespace cl::jit::allocation
             conflicts.clear();
         return winner;
     }
+
+    Fallback fallback(const Slice &slice)
+    {
+        // Deferred uses unscaled benefit. A positive benefit may round to
+        // zero eviction weight and still justify splitting.
+        if(slice.allocation_priority.group == AllocationGroup::Deferred)
+            return Fallback::Spill;
+        if(slice.splittable)
+            return Fallback::Split;
+        const auto *req = std::get_if<LocationRequirement>(&slice.requirement);
+        if(req && std::holds_alternative<AnyLocation>(*req))
+            return Fallback::Spill;
+        return Fallback::Blocked;
+    }
+
+    std::optional<FreePlacement>
+    PlacementSearch::choose_spill(const PackedProblem &problem,
+                                  AllocationState &state, SliceId id)
+    {
+        const Slice &slice = state.slice(id);
+        assert(!state.slice_assignment(id));
+        assert(fallback(slice) == Fallback::Spill);
+        conflicts.clear();
+        const Bundle &bundle = problem.bundle(slice.bundle);
+        // Deferred slices already exhausted the mixed order.
+        if(slice.allocation_priority.group != AllocationGroup::Deferred)
+        {
+            SpillProbeOrder slots(preferences, bundle.type, state.spill_region);
+            while(const auto location = slots.next())
+            {
+                const ProbeResult result =
+                    probe(bundle, slice.coverage, state.occupancy, *location);
+                if(const auto *free = std::get_if<FreePlacement>(&result))
+                    return *free;
+            }
+        }
+        const auto fresh = state.spill_region.allocate(bundle.type);
+        if(!fresh)
+            return std::nullopt;
+        return FreePlacement{*fresh, 0};
+    }
 }  // namespace cl::jit::allocation

@@ -12,6 +12,23 @@ namespace cl::jit::allocation
 {
     using RegisterProbeOrder = absl::InlinedVector<PhysicalRegister, 32>;
 
+    // Reuse the collected preferences as scratch after register probes fail.
+    // Returns preferred slots first, then remaining slots in creation order.
+    class SpillProbeOrder
+    {
+    public:
+        SpillProbeOrder(PlacementPreferences &preferences, AllocationType type,
+                        const SpillRegion &spills);
+        std::optional<PhysicalLocation> next();
+
+    private:
+        const PlacementPreferences &preferred_;
+        AllocationType type_;
+        const SpillRegion &spills_;
+        size_t candidate_ = 0;
+        size_t slot_ = 0;
+    };
+
     // Reusable for flexible choices. Fixed requirements bypass this order.
     class ProbeOrder
     {

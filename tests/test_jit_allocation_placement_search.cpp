@@ -1,5 +1,6 @@
 #include "jit/allocation/place.h"
 #include "jit/allocation/placement_search.h"
+#include "jit/allocation/split.h"
 
 #include "allocation_differential/placement.h"
 #include "jit_allocation_target.h"
@@ -204,5 +205,100 @@ namespace cl::jit::allocation
         ASSERT_TRUE(free);
         EXPECT_EQ(state.spill_region.slot(GPR64, 1), free->location);
         EXPECT_TRUE(search.conflicts.empty());
+    }
+
+    TEST(JitPlacementSearch, FallbackUsesUnscaledBenefitAndRequirement)
+    {
+        LiveRangeScan scan{{through(0, AnyLocation{}, AnyLocation{}),
+                            through(1, AnyLocation{}, AnyLocation{}),
+                            through(2, FixedLocation{x0}, FixedLocation{x1}),
+                            definition(3, 3), definition(4, 5)},
+                           {}};
+        scan.live_ranges[1].occurrences.front().benefits_from_register = true;
+        scan.live_ranges[1].occurrences.back().position = 2052;
+        scan.live_ranges[3].occurrences.front().requirement = AnyRegister{};
+        scan.live_ranges[4].occurrences.front().requirement = FixedLocation{x0};
+        const auto problem =
+            finalize(test::target, scan, pack(scan), frequencies);
+        const auto state = initial_allocation_state(test::target, problem, 0);
+        EXPECT_EQ(Fallback::Spill, fallback(state.slice(SliceId(0))));
+        EXPECT_EQ(0u, state.slice(SliceId(1)).eviction_priority.weight);
+        EXPECT_EQ(Fallback::Split, fallback(state.slice(SliceId(1))));
+        EXPECT_EQ(Fallback::Split, fallback(state.slice(SliceId(2))));
+        EXPECT_EQ(Fallback::Blocked, fallback(state.slice(SliceId(3))));
+        EXPECT_EQ(Fallback::Blocked, fallback(state.slice(SliceId(4))));
+    }
+
+    TEST(JitPlacementSearch, SpillPrefersIncomingSlotAfterFailedEviction)
+    {
+        LiveRangeScan scan{{definition(0, 3), definition(1, 8),
+                            definition(2, 8),
+                            through(3, AnyLocation{}, AnyLocation{})},
+                           {}};
+        for(uint32_t i: {1u, 2u})
+            scan.live_ranges[i].occurrences.front().requirement = AnyRegister{};
+        scan.live_ranges[3].occurrences.back().benefits_from_register = true;
+        const auto problem =
+            finalize(test::target, scan, pack(scan), frequencies);
+        auto state = initial_allocation_state(test::target, problem, 0);
+        const SliceId id =
+            split(test::target, problem, state, SliceId(3), {1, 8}).right;
+        ASSERT_TRUE(try_place(test::target, problem, state, BundleId(0), 0,
+                              differential::SpillRequest{8, 0}));
+        ASSERT_TRUE(
+            try_place(test::target, problem, state, BundleId(1), 0, x0));
+        ASSERT_TRUE(
+            try_place(test::target, problem, state, BundleId(2), 0, x1));
+        ASSERT_TRUE(try_place(test::target, problem, state, BundleId(3), 0,
+                              differential::SpillRequest{8, 1}));
+
+        PlacementSearch search;
+        ASSERT_FALSE(search.find_free_placement(test::target, problem, state,
+                                                id, frequencies, 0));
+        ASSERT_FALSE(search.choose_eviction(state, id));
+        ASSERT_EQ(Fallback::Spill, fallback(state.slice(id)));
+        const auto free = search.choose_spill(problem, state, id);
+        ASSERT_TRUE(free);
+        EXPECT_TRUE(search.conflicts.empty());
+        EXPECT_EQ(2u, state.spill_region.count(GPR64));
+        EXPECT_EQ(state.spill_region.slot(GPR64, 1), free->location);
+        EXPECT_EQ(1u, free->insertion_index);
+        place(state, problem, id, *free);
+        EXPECT_EQ(free->location, state.slice_assignment(id));
+    }
+
+    TEST(JitPlacementSearch, DeferredGrowsOnlyAfterExhaustionAndReportsOverflow)
+    {
+        const LiveRangeScan scan{{definition(0, 3), definition(1, 5),
+                                  through(2, AnyLocation{}, AnyLocation{})},
+                                 {}};
+        const auto problem =
+            finalize(test::target, scan, pack(scan), frequencies);
+        PlacementSearch search;
+        for(int32_t boundary: {0, INT32_MIN})
+        {
+            auto state =
+                initial_allocation_state(test::target, problem, boundary);
+            ASSERT_TRUE(
+                try_place(test::target, problem, state, BundleId(0), 0, x0));
+            ASSERT_TRUE(
+                try_place(test::target, problem, state, BundleId(1), 0, x1));
+            const SliceId id(2);
+            ASSERT_FALSE(search.find_free_placement(test::target, problem,
+                                                    state, id, frequencies, 0));
+            ASSERT_EQ(Fallback::Spill, fallback(state.slice(id)));
+            const auto free = search.choose_spill(problem, state, id);
+            if(boundary == INT32_MIN)
+            {
+                EXPECT_FALSE(free);
+                EXPECT_EQ(boundary, state.spill_region.boundary());
+                EXPECT_EQ(0u, state.spill_region.count(GPR64));
+                continue;
+            }
+            ASSERT_TRUE(free);
+            EXPECT_EQ(1u, state.spill_region.count(GPR64));
+            EXPECT_EQ(state.spill_region.slot(GPR64, 0), free->location);
+            EXPECT_EQ(0u, free->insertion_index);
+        }
     }
 }  // namespace cl::jit::allocation

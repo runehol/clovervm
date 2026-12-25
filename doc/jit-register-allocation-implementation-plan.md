@@ -759,7 +759,7 @@ so the tests can populate occupancy through real placements and evictions.
   failed probes for eviction and pressure-driven splitting where needed.
 - [x] **8i.4** Select eviction candidates by lowest maximum eviction priority,
   then fewest victims and probe order.
-- [ ] **8i.5** Decide whether to spill or split. Use unscaled benefit for
+- [x] **8i.5** Decide whether to spill or split. Use unscaled benefit for
   zero-benefit decisions and test integer rounding and saturation boundaries.
 - [ ] **8i.6** Split incompatible requirements at the longest compatible
   prefix and choose the latest legal transfer point.

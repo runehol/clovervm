@@ -8,6 +8,56 @@
 
 namespace cl::jit::allocation
 {
+    namespace
+    {
+        bool prefer_slot(const PlacementPreference &a,
+                         const PlacementPreference &b)
+        {
+            if(a.benefit != b.benefit)
+                return a.benefit > b.benefit;
+            // Spill offsets strictly decrease with slot ID.
+            return a.location.stack().byte_offset() >
+                   b.location.stack().byte_offset();
+        }
+
+        std::optional<PhysicalLocation>
+        next_unpreferred_slot(const SpillRegion &spills, AllocationType type,
+                              const PlacementPreferences &preferred,
+                              size_t &slot)
+        {
+            while(slot < spills.count(type))
+            {
+                const auto location = spills.slot(type, slot++);
+                if(std::ranges::find(preferred, location,
+                                     &PlacementPreference::location) ==
+                   preferred.end())
+                    return location;
+            }
+            return std::nullopt;
+        }
+    }  // namespace
+
+    SpillProbeOrder::SpillProbeOrder(PlacementPreferences &preferences,
+                                     AllocationType type,
+                                     const SpillRegion &spills)
+        : preferred_(preferences), type_(type), spills_(spills)
+    {
+        const auto rejected = std::ranges::remove_if(
+            preferences, [&](const PlacementPreference &entry) {
+                return entry.benefit == 0 || entry.location.is_register() ||
+                       !spills.contains(type, entry.location.stack());
+            });
+        preferences.erase(rejected.begin(), rejected.end());
+        std::ranges::sort(preferences, prefer_slot);
+    }
+
+    std::optional<PhysicalLocation> SpillProbeOrder::next()
+    {
+        if(candidate_ < preferred_.size())
+            return preferred_[candidate_++].location;
+        return next_unpreferred_slot(spills_, type_, preferred_, slot_);
+    }
+
     void ProbeOrder::build(const RegisterClassDefinition &registers,
                            const OccupancyTable &occupancy,
                            const PlacementPreferences &preferences,
@@ -65,9 +115,7 @@ namespace cl::jit::allocation
             if(a.location.is_register())
                 return rank[a.location.reg().number()] <
                        rank[b.location.reg().number()];
-            // Spill offsets strictly decrease with slot ID.
-            return a.location.stack().byte_offset() >
-                   b.location.stack().byte_offset();
+            return prefer_slot(a, b);
         });
 
         const auto rotate = [rotation_counter](auto tied) {
@@ -106,14 +154,9 @@ namespace cl::jit::allocation
         }
         if(spill_type_)
         {
-            while(slot_ < spills.count(*spill_type_))
-            {
-                const auto location = spills.slot(*spill_type_, slot_++);
-                if(std::ranges::find(preferred_, location,
-                                     &PlacementPreference::location) ==
-                   preferred_.end())
-                    return location;
-            }
+            if(const auto location = next_unpreferred_slot(spills, *spill_type_,
+                                                           preferred_, slot_))
+                return location;
             spill_type_.reset();
         }
         const size_t preserved = ordinary - ordinary_.size();

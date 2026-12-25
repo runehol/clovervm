@@ -10,6 +10,15 @@
 
 namespace cl::jit::allocation
 {
+    enum class Fallback : uint8_t
+    {
+        Spill,
+        Split,
+        Blocked
+    };
+
+    Fallback fallback(const Slice &slice);
+
     struct PlacementSearch
     {
         PlacementPreferences preferences;
@@ -29,6 +38,12 @@ namespace cl::jit::allocation
         // marks ready for place(). Failure preserves the probes for splitting.
         [[nodiscard]] std::optional<PhysicalLocation>
         choose_eviction(AllocationState &state, SliceId id);
+
+        // After failed placement and eviction with Fallback::Spill. Consumes
+        // the search scratch. Only a fresh slot can fail (offset overflow).
+        [[nodiscard]] std::optional<FreePlacement>
+        choose_spill(const PackedProblem &problem, AllocationState &state,
+                     SliceId id);
     };
 }  // namespace cl::jit::allocation
 
