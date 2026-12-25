@@ -92,6 +92,16 @@ def splitdrive(path):
     return ("", path)
 
 
+def splitroot(path, /):
+    if not isinstance(path, str):
+        raise TypeError("splitroot requires a string path")
+    if not isabs(path):
+        return ("", "", path)
+    if path.startswith("//") and not path.startswith("///"):
+        return ("", "//", path[2:])
+    return ("", sep, path[1:])
+
+
 def splitext(path):
     sep_idx = path.rfind(sep)
     dot_idx = path.rfind(extsep)

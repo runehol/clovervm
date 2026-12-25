@@ -2,6 +2,8 @@
 #
 # Portions adapted from CPython's Lib/test/test_os.py
 # at CPython v3.14.5.
+# Additional cases adapted from CPython's Lib/test/test_posixpath.py
+# at CPython v3.15.2.
 # Copyright (c) Python Software Foundation.
 # The derived portions are licensed under the PSF License Agreement.
 
@@ -11,6 +13,12 @@ import os
 def assert_pair(pair, first, second):
     assert pair[0] == first
     assert pair[1] == second
+
+
+def assert_splitroot(path, root, tail):
+    parts = os.path.splitroot(path)
+    assert parts == ("", root, tail)
+    assert parts[0] + parts[1] + parts[2] == path
 
 
 assert os.name == "posix"
@@ -33,6 +41,25 @@ assert_pair(os.path.split("/"), "/", "")
 assert_pair(os.path.split("///"), "///", "")
 assert_pair(os.path.split("//tmp//name"), "//tmp", "name")
 assert_pair(os.path.splitdrive("/tmp/name"), "", "/tmp/name")
+assert_splitroot("", "", "")
+assert_splitroot("a//../b/", "", "a//../b/")
+assert_splitroot("/", "/", "")
+assert_splitroot("//", "//", "")
+assert_splitroot("///", "/", "//")
+assert_splitroot("/a//./", "/", "a//./")
+assert_splitroot("//é/字/", "//", "é/字/")
+assert_splitroot("///a//b/", "/", "//a//b/")
+assert_splitroot("////a", "/", "///a")
+try:
+    os.path.splitroot(None)
+    assert False
+except TypeError:
+    pass
+try:
+    os.path.splitroot(path="/a")
+    assert False
+except TypeError:
+    pass
 assert_pair(os.path.splitext("plain"), "plain", "")
 assert_pair(os.path.splitext("plain.txt"), "plain", ".txt")
 assert_pair(os.path.splitext(".profile"), ".profile", "")
