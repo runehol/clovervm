@@ -9,11 +9,12 @@ import _random
 from _io import FileIO as _FileIO
 from bisect import bisect_right as _bisect_right
 from itertools import accumulate as _accumulate, repeat as _repeat
-from math import floor as _floor, isfinite as _isfinite
+from math import floor as _floor, isfinite as _isfinite, sqrt as _sqrt
 
 __all__ = (
     "Random", "choice", "choices", "getrandbits", "getstate", "randint",
     "random", "randrange", "sample", "seed", "setstate", "shuffle",
+    "triangular", "uniform",
 )
 _ONE = 1
 _ENTROPY_BYTES = 624 * 4
@@ -210,6 +211,27 @@ class Random:
             result.append(population[index])
         return result
 
+    # Adapted from CPython's Lib/random.py at v3.14.10.
+    # Copyright (c) Python Software Foundation. Licensed under the PSF License Agreement.
+    def uniform(self, a, b):
+        """Return a uniform draw between a and b, inclusive up to rounding."""
+        return a + (b - a) * self.random()
+
+    def triangular(self, low=0.0, high=1.0, mode=None):
+        """Return a triangular draw with the mode defaulting to the midpoint."""
+        draw = self.random()
+        try:
+            fraction = 0.5 if mode is None else (mode - low) / (high - low)
+        except ZeroDivisionError:
+            return low
+        if draw > fraction:
+            draw = 1.0 - draw
+            fraction = 1.0 - fraction
+            previous_low = low
+            low = high
+            high = previous_low
+        return low + (high - low) * _sqrt(draw * fraction)
+
     def getstate(self):
         """Return a portable snapshot of the generator."""
         state = self._state
@@ -240,3 +262,5 @@ sample = _inst.sample
 seed = _inst.seed
 setstate = _inst.setstate
 shuffle = _inst.shuffle
+triangular = _inst.triangular
+uniform = _inst.uniform
