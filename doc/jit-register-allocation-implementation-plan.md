@@ -636,14 +636,16 @@ Hold packing and the eviction weight function fixed throughout the search.
 
 ### 8f. Location eligibility and spill storage
 
-- [ ] **8f.1** Check location eligibility using the cached requirement summary.
+- [x] **8f.1** Check [location eligibility](../src/jit/allocation/requirements.cpp)
+  using the cached requirement summary.
   Compare with the individual occurrences, including incompatible summaries,
   fixed stack cells and registers outside the allocatable pool.
 - [ ] **8f.2** Supply the spill-region boundary before assignment. Allocate
   aligned, downward-growing physical offsets for fresh slots, check signed
   displacement overflow and report the resulting extent.
-- [ ] **8f.3** Create and enumerate spill slots by size class. Reusing an
-  existing slot must leave the frame extent unchanged.
+- [ ] **8f.3** Create and enumerate spill slots by size class. Supply only
+  candidates matching the allocation width to `accepts`. Reusing an existing
+  slot must leave the frame extent unchanged.
 - [ ] **8f.4** Check correspondence with
   [Lean's logical slots](jit-register-allocation-strategies.md#spill-slot-frame-layout)
   through a stable mapping that preserves and reflects interference.

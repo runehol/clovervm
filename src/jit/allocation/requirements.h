@@ -27,6 +27,11 @@ namespace cl::jit::allocation
     RequirementSummary summarize(const AllocationTarget &target,
                                  const Bundle &bundle,
                                  const SliceBounds &bounds);
+
+    // The summary comes from a well-formed bundle of this type. Spill
+    // candidates must come from the matching size class. Ignores occupancy.
+    bool accepts(const AllocationTarget &target, AllocationType type,
+                 const RequirementSummary &summary, PhysicalLocation location);
 }  // namespace cl::jit::allocation
 
 #endif  // CL_JIT_ALLOCATION_REQUIREMENTS_H

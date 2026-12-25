@@ -59,6 +59,13 @@ namespace cl::jit::allocation
             unsigned accepted;
         };
         using enum StackLocationKind;
+        const std::array candidates{
+            reg(0).location,
+            reg(1).location,
+            reg(2).location,
+            PhysicalLocation::stack({IncomingParameter, 0}),
+            PhysicalLocation::stack({IncomingParameter, 8}),
+            PhysicalLocation::stack({SpillSlot, -8})};
         const std::array choices{
             Choice{AnyLocation{}, 0b111111},
             Choice{AnyRegister{}, 0b000011},
@@ -130,6 +137,16 @@ namespace cl::jit::allocation
                     const RequirementSummary result =
                         summarize(test::target, bundle,
                                   {begin, end, std::nullopt, std::nullopt});
+                    // Without a fixed occurrence, only x0, x1 and the spill
+                    // are candidates, even when every occurrence permits
+                    // memory.
+                    const unsigned eligible =
+                        first_fixed ? accepted : accepted & 0b100011;
+                    for(size_t k = 0; k < candidates.size(); ++k)
+                        ASSERT_EQ((eligible & (1u << k)) != 0,
+                                  accepts(test::target, bundle.type, result,
+                                          candidates[k]))
+                            << "candidate " << k;
                     if(j < end)
                     {
                         ASSERT_TRUE(
@@ -151,6 +168,34 @@ namespace cl::jit::allocation
                     else
                         ASSERT_TRUE(std::holds_alternative<AnyLocation>(*r));
                 }
+            }
+        }
+    }
+
+    TEST(JitAllocationPacking, FlexibleRequirementsUseOnlyTheTypedRegisterPool)
+    {
+        const PhysicalLocation x0 = reg(0).location;
+        const PhysicalLocation d0 = PhysicalLocation::reg(test::simds[0]);
+        for(const LocationRequirement &req:
+            {LocationRequirement{AnyLocation{}},
+             LocationRequirement{AnyRegister{}}})
+        {
+            const RequirementSummary summary = req;
+            for(AllocationType type:
+                {AllocationType::GPR32, AllocationType::GPR64,
+                 AllocationType::TaggedGPR64, AllocationType::SIMD64,
+                 AllocationType::SIMD128})
+            {
+                const RegisterClass cls = register_class(type);
+                EXPECT_EQ(cls == test::gpr,
+                          accepts(test::target, type, summary, x0));
+                EXPECT_EQ(cls == test::simd,
+                          accepts(test::target, type, summary, d0));
+                const ScratchPair scratch =
+                    test::target.register_class(cls).scratch();
+                for(PhysicalRegister r: {scratch.saved, scratch.temporary})
+                    EXPECT_FALSE(accepts(test::target, type, summary,
+                                         PhysicalLocation::reg(r)));
             }
         }
     }

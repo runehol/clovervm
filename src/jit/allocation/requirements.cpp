@@ -94,4 +94,23 @@ namespace cl::jit::allocation
         }
         return bundle.occurrences[i].requirement;
     }
+
+    bool accepts(const AllocationTarget &target, AllocationType type,
+                 const RequirementSummary &summary, PhysicalLocation location)
+    {
+        const auto *req = std::get_if<LocationRequirement>(&summary);
+        if(!req)
+            return false;
+
+        // Only a fixed requirement can select a non-pool ABI register
+        // or a reserved stack cell.
+        if(const auto *fixed = std::get_if<FixedLocation>(req))
+            return fixed->location.aliases(location);
+        if(location.is_stack())
+            return std::holds_alternative<AnyLocation>(*req) &&
+                   location.stack().kind() == StackLocationKind::SpillSlot;
+        return target.register_class(register_class(type))
+            .members()
+            .contains(location.reg());
+    }
 }  // namespace cl::jit::allocation
