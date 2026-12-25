@@ -138,6 +138,43 @@ def test_iterators_and_aliases():
     check_raises(StopIteration, next, iterator)
 
 
+def test_reverse():
+    for queue in (deque(), deque([1], 0), deque([1], 1)):
+        iterator = iter(queue)
+        before = list(queue)
+        assert queue.reverse() is None
+        assert list(iterator) == before
+
+    queue = deque([1, 2, 3])
+    active = iter(queue)
+    assert next(active) == 1
+    assert queue.reverse() is None
+    assert list(active) == [2, 1]
+    assert list(queue) == [3, 2, 1]
+    check_raises(TypeError, queue.reverse, 1)
+    check_raises(TypeError, queue.reverse, item=1)
+
+    # The four live entries straddle the end of the ring.
+    first = object()
+    last = object()
+    queue = deque(range(7), 4)
+    queue.extend([first, None, first, last])
+    active = iter(queue)
+    assert next(active) is first
+    queue.reverse()
+    assert queue.maxlen == 4
+    assert next(active) is first
+    assert next(active) is None
+    assert next(active) is first
+    check_raises(StopIteration, next, active)
+    assert list(queue) == [last, first, None, first]
+    queue.reverse()
+    assert list(queue) == [first, None, first, last]
+    queue.append(5)
+    check_mutated(active)
+    assert list(queue) == [None, first, last, 5]
+
+
 def test_clear_and_copy():
     for maxlen in (None, 0, 3):
         queue = deque(maxlen=maxlen)
@@ -367,6 +404,7 @@ test_ends()
 test_bounded()
 test_binding_and_limit()
 test_iterators_and_aliases()
+test_reverse()
 test_clear_and_copy()
 test_copy_subclass()
 test_callbacks()

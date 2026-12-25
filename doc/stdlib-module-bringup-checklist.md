@@ -238,12 +238,14 @@ semantics. Comparison does not normalize indices. See the
 
 - Managed construction and reinitialization, length and truth testing,
   read-only `maxlen`, forward iteration, `append`, `appendleft`, `pop`,
-  `popleft`, `extend`, `extendleft`, `clear`, and shallow `copy` follow the
-  supported CPython 3.14.10 behavior. The list-backed ring grows geometrically,
+  `popleft`, `extend`, `extendleft`, `clear`, `reverse`, and shallow `copy` follow
+  the supported CPython 3.14.10 behavior. The list-backed ring grows geometrically,
   clears vacated slots, and retains peak capacity during steady-state end
-  operations. Clearing a nonempty deque releases its ring and invalidates
-  iterators. Clearing an empty deque leaves iterators valid. A subclass copy
-  calls its type with the source deque and passes the bound when present.
+  operations. `reverse()` swaps references in place. Active iterators continue
+  at their existing offset in the new order. Clearing a nonempty deque releases
+  its ring and invalidates iterators. Clearing an empty deque leaves iterators
+  valid. A subclass copy calls its type with the source deque and passes the
+  bound when present.
 - Extension uses the existing iteration protocol and snapshots direct
   self-extension through `list`. Sequence-only iteration, descriptor-backed
   iterator hooks, and list length-hint callbacks remain VM gaps. `maxlen`
