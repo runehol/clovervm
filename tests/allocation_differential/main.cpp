@@ -84,15 +84,36 @@ namespace
         const PackedProblem packed = finalize(scan, pack(scan));
         verify_connections(scan, packed);
         Json bundles = Json::array();
+        Json assignment = Json::array();
         for(const Bundle &bundle: packed.bundles)
         {
             Json anchors = Json::array();
-            for(const Occurrence &o: bundle.occurrences)
+            size_t definitions = 0;
+            for(size_t i = 0; i < bundle.occurrences.size(); ++i)
+            {
+                const Occurrence &o = bundle.occurrences[i];
+                if(o.kind == OccurrenceKind::Def)
+                    ++definitions;
+                if(definitions == 0 ||
+                   bundle.interval_by_occurrence.at(i) != definitions - 1)
+                    throw std::logic_error("incorrect occurrence interval");
                 anchors.push_back(anchor(o.anchor));
+            }
+            if(definitions != bundle.coverage.size() ||
+               bundle.interval_by_occurrence.size() !=
+                   bundle.occurrences.size())
+                throw std::logic_error("incorrect bundle coverage table size");
             bundles.push_back({{"type", type_name(bundle.type)},
                                {"anchors", std::move(anchors)}});
+            // Lean reports whole-bundle coverage on the single initial slice.
+            Json coverage = Json::array();
+            for(const Interval interval: bundle.coverage)
+                coverage.push_back({interval.start, interval.stop});
+            assignment.push_back(
+                Json::array({Json{{"coverage", std::move(coverage)}}}));
         }
         return {{"feasible", feasible(problem.target, scan)},
+                {"assignment", std::move(assignment)},
                 {"bundles", std::move(bundles)}};
     }
 }  // namespace

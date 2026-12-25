@@ -79,8 +79,20 @@ class ComparisonTests(unittest.TestCase):
             return compare.compare({})
 
     def test_outer_order_is_irrelevant(self):
-        self.assertEqual(self.compare_report(dict(self.report, bundles=self.report["bundles"][::-1])),
-                         "feasible")
+        modified = deepcopy(self.report)
+        modified["bundles"].reverse()
+        modified["assignment"].reverse()
+        self.assertEqual(self.compare_report(modified), "feasible")
+
+    def test_coverage_stays_with_its_bundle_and_preserves_touching_intervals(self):
+        modified = deepcopy(self.report)
+        modified["assignment"].reverse()
+        with self.assertRaises(AssertionError):
+            self.compare_report(modified)
+        modified = deepcopy(self.report)
+        modified["assignment"][0][0]["coverage"] = [[1, 5], [7, 10]]
+        with self.assertRaises(AssertionError):
+            self.compare_report(modified)
 
     def test_detects_incorrect_packing_even_when_infeasible(self):
         self.report["feasible"] = False
@@ -99,6 +111,7 @@ class ComparisonTests(unittest.TestCase):
                     second["anchors"].append(first["anchors"].pop())
                 else:
                     first["anchors"].extend(bundles.pop()["anchors"])
+                    modified["assignment"].pop()
                 with self.assertRaises(AssertionError):
                     self.compare_report(modified)
 

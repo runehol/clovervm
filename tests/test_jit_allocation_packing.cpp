@@ -231,6 +231,11 @@ namespace cl::jit::allocation
         const PackedProblem packed = finalize(scan, state);
         check_connections(scan, packed);
         const auto &os = packed.bundle(BundleId(0)).occurrences;
+        const std::vector<Interval> intervals{
+            {1, 3}, {5, 7}, {9, 11}, {13, 15}};
+        EXPECT_EQ(intervals, packed.bundle(BundleId(0)).coverage);
+        EXPECT_EQ((std::vector<uint32_t>{0, 0, 1, 1, 2, 2, 3, 3}),
+                  packed.bundle(BundleId(0)).interval_by_occurrence);
         ASSERT_EQ(8u, os.size());
         size_t index = 0;
         for(LiveRangeId id: {a, c, b, d})
@@ -314,6 +319,14 @@ namespace cl::jit::allocation
         const Bundle &first = packed.bundle(BundleId(0));
         EXPECT_EQ(AllocationType::TaggedGPR64, first.type);
         EXPECT_EQ(AllocationType::SIMD64, packed.bundle(BundleId(1)).type);
+        EXPECT_EQ((std::vector<Interval>{{3, 4}}),
+                  packed.bundle(BundleId(1)).coverage);
+        EXPECT_EQ((std::vector<uint32_t>{0}),
+                  packed.bundle(BundleId(1)).interval_by_occurrence);
+        EXPECT_EQ((std::vector<Interval>{{1, 3}, {5, 7}, {7, 8}}),
+                  first.coverage);
+        EXPECT_EQ((std::vector<uint32_t>{0, 0, 1, 1, 1, 2}),
+                  first.interval_by_occurrence);
         ASSERT_EQ(6u, first.occurrences.size());
         ASSERT_EQ(2u, packed.connections.size());
         const auto &reuse = packed.connections[1];

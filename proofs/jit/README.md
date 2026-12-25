@@ -246,7 +246,10 @@ an action still has a valid scan. Both runners must agree on rejection.
 For accepted scans, including infeasible ones, the harness compares
 `feasible` and the packed bundles. It sorts the outer bundle lists by
 first anchor and checks each allocation type and exact sequence of anchors.
-The C++ runner also resolves both endpoints of every translated connection
+It pairs each bundle with its initial slice before sorting and compares
+coverage interval by interval, preserving touching boundaries. The C++
+runner checks the occurrence-to-interval index against the definition
+order. It also resolves both endpoints of every translated connection
 and checks their anchors against the scan. A translation failure is a
 runner error, distinct from rejecting the input.
 

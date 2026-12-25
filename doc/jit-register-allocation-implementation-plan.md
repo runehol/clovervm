@@ -544,7 +544,9 @@ Hold packing and the eviction weight function fixed throughout the search.
 
 ### 8c. Immutable bundle tables
 
-- [ ] **8c.1** Build physical coverage intervals during finalization.
+- [x] **8c.1** Build [physical coverage](jit-register-allocation-strategies.md#clipping-bundle-coverage)
+  and a 32-bit interval index per occurrence during finalization. Keep
+  touching intervals distinct and compare coverage with Lean's initial slices.
 - [ ] **8c.2** Compute slice endpoints and clip immutable bundle coverage.
 - [ ] **8c.3** Precompute cumulative gaps for constant-time coverage length.
 - [ ] **8c.4** Build frequency-weighted register benefit prefix sums.

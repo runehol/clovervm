@@ -6,6 +6,7 @@
 
 #include <absl/container/inlined_vector.h>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace cl::jit::allocation
@@ -64,6 +65,9 @@ namespace cl::jit::allocation
     {
         AllocationType type;
         std::vector<Occurrence> occurrences;
+        // One interval per definition, even when adjacent intervals touch.
+        std::vector<Interval> coverage;
+        std::vector<uint32_t> interval_by_occurrence;
     };
 
     using BundleId = DenseId<Bundle>;

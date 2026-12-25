@@ -22,11 +22,14 @@ def unique_object(pairs):
     return result
 
 
-def canonical_bundles(bundles):
+def canonical_bundles(bundles, assignment):
     if not isinstance(bundles, list):
         raise ValueError("expected a bundle list")
+    if not isinstance(assignment, list) or len(assignment) != len(bundles):
+        raise ValueError("expected one initial assignment per bundle")
     seen = set()
-    for bundle in bundles:
+    result = []
+    for bundle, slices in zip(bundles, assignment):
         if not isinstance(bundle, dict) or set(bundle) != {"type", "anchors"}:
             raise ValueError(f"invalid bundle: {bundle}")
         if bundle["type"] not in ("gpr32", "gpr64", "tagged_gpr64", "simd64", "simd128"):
@@ -44,8 +47,19 @@ def canonical_bundles(bundles):
             if key in seen:
                 raise ValueError(f"duplicate anchor: {anchor}")
             seen.add(key)
+        if not isinstance(slices, list) or len(slices) != 1 or not isinstance(slices[0], dict):
+            raise ValueError("expected one initial slice per bundle")
+        coverage = slices[0].get("coverage")
+        if not isinstance(coverage, list) or not coverage:
+            raise ValueError("missing initial slice coverage")
+        for interval in coverage:
+            if (not isinstance(interval, list) or len(interval) != 2 or
+                    any(type(x) is not int or x < 0 for x in interval) or
+                    interval[0] >= interval[1]):
+                raise ValueError(f"invalid interval: {interval}")
+        result.append(dict(bundle, coverage=coverage))
     # Only the order of bundles is incidental. Indices within a bundle are stable.
-    return sorted(bundles, key=lambda bundle: bundle["anchors"][0])
+    return sorted(result, key=lambda bundle: bundle["anchors"][0])
 
 
 def run(executable, path):
@@ -61,7 +75,7 @@ def run(executable, path):
     if not isinstance(result, dict) or type(result.get("feasible")) is not bool:
         raise ValueError(f"{executable} returned invalid feasibility: {proc.stdout}")
     status = "feasible" if result["feasible"] else "infeasible"
-    return status, canonical_bundles(result.get("bundles"))
+    return status, canonical_bundles(result.get("bundles"), result.get("assignment"))
 
 
 def compare(fixture):

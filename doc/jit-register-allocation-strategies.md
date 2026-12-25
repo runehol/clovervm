@@ -2844,7 +2844,8 @@ slice and immutable inputs.
 ### Constant-time slice creation
 
 For a packed bundle with `n` occurrences, building the interval list,
-cumulative gaps, benefit prefix sums and [`nextChange` table](#constant-time-requirement-queries)
+occurrence-to-interval index, cumulative gaps, benefit prefix sums and
+[`nextChange` table](#constant-time-requirement-queries)
 takes O(n) time and space. All descendants share these tables.
 
 **Creating a slice takes O(1) time once the cut is known.** Its indices
@@ -2860,6 +2861,17 @@ Choosing a cut, updating the partition and worklist, and probing locations
 are separate operations.
 
 ### Clipping bundle coverage
+
+During [finalization](#finalizing-bundles), append each range's cached
+interval to the bundle's coverage vector. Keep touching intervals separate
+so each definition starts a new interval. Store its zero-based index in
+`interval_by_occurrence` for the definition and each of its uses. This costs
+one `uint32_t` per occurrence.
+
+For a nonempty slice `[i, j)`, look up the first and last intervals at
+`i` and `j - 1`. This lets a register probe start directly at the first
+interval. An empty slice lies within one interval and inherits its index
+when the parent is split.
 
 For every slice of a valid partition of a well-formed bundle,
 
