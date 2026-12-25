@@ -819,6 +819,12 @@ structure Assignment (bundles : Array Bundle) where
   slices : Fin bundles.size → List Slice
 ```
 
+In C++, [`SliceBounds`](../src/jit/allocation/slice_bounds.h) groups the two
+occurrence indices and optional split points. These bounds and the immutable
+bundle determine physical coverage and location requirements. A `Slice`
+stores the bounds alongside cached properties. Its assigned location can
+change without invalidating those properties.
+
 ### Ownership after packing
 
 **Packed bundles are immutable in both Lean and C++.** After finalization,
@@ -2870,8 +2876,10 @@ one `uint32_t` per occurrence.
 
 For a nonempty slice `[i, j)`, look up the first and last intervals at
 `i` and `j - 1`. This lets a register probe start directly at the first
-interval. An empty slice lies within one interval and inherits its index
-when the parent is split.
+interval. For an [empty slice](#empty-slices) `[k, k)`, use
+`interval_by_occurrence[k]` for both ends. The occurrence at `k` is the
+next use of the value carried between the two split points, even when
+several empty slices precede that use.
 
 For every slice of a valid partition of a well-formed bundle,
 

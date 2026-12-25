@@ -547,7 +547,12 @@ Hold packing and the eviction weight function fixed throughout the search.
 - [x] **8c.1** Build [physical coverage](jit-register-allocation-strategies.md#clipping-bundle-coverage)
   and a 32-bit interval index per occurrence during finalization. Keep
   touching intervals distinct and compare coverage with Lean's initial slices.
-- [ ] **8c.2** Compute slice endpoints and clip immutable bundle coverage.
+- [x] **8c.2** Group the occurrence indices and optional split points in
+  [`SliceBounds`](../src/jit/allocation/slice_bounds.h). Compute physical
+  endpoints and clip immutable bundle coverage from these bounds.
+  For an empty slice `[k, k)`, derive the interval from occurrence `k`.
+  Compare clipped intervals with a direct scan in
+  [slice coverage tests](../tests/test_jit_slice_coverage.cpp).
 - [ ] **8c.3** Precompute cumulative gaps for constant-time coverage length.
 - [ ] **8c.4** Build frequency-weighted register benefit prefix sums.
 - [ ] **8c.5** Construct `nextChange` in one backwards pass.
@@ -558,7 +563,8 @@ Hold packing and the eviction weight function fixed throughout the search.
 
 ### 8d. Initial slices
 
-- [ ] Create one initial slice per bundle and determine splittability.
+- [ ] Define `Slice` with `SliceBounds` and cached properties. Create one
+  initial slice per bundle and determine splittability.
 - [ ] Calculate eviction rank and weight at slice creation.
 - [ ] Compare initial assignments with Lean.
 
