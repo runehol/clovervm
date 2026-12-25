@@ -1,6 +1,7 @@
 #include "jit_allocation_reference.h"
 
 #include "jit/regalloc/split.h"
+#include "jit/transfer_storage.h"
 
 #include <absl/container/flat_hash_map.h>
 #include <gtest/gtest.h>
@@ -138,7 +139,44 @@ namespace cl::jit::regalloc::test
             ADD_FAILURE() << "Expected an allocatable register or a spill slot "
                              "of the slice's size";
         }
+
+        void check_parallel_transfer(const ParallelTransfer &phase)
+        {
+            ASSERT_FALSE(phase.empty());
+            for(size_t i = 0; i < phase.size(); ++i)
+            {
+                SCOPED_TRACE(i);
+                const Transfer &transfer = phase[i];
+                const Storage destination =
+                    storage(transfer.type, transfer.destination);
+                EXPECT_NE(storage(transfer.type, transfer.source), destination);
+                for(size_t j = 0; j < i; ++j)
+                {
+                    const Transfer &other = phase[j];
+                    EXPECT_FALSE(interferes(
+                        destination, storage(other.type, other.destination)))
+                        << "conflicts with destination " << j;
+                }
+            }
+        }
     }  // namespace
+
+    PublishedRegisterAllocation publish_and_check(const PackedProblem &problem,
+                                                  const AllocationState &state)
+    {
+        PublishedRegisterAllocation result = publish(problem, state);
+        for(const auto &[position, phase]: result.splits)
+        {
+            SCOPED_TRACE(testing::Message() << "split at " << position);
+            check_parallel_transfer(phase);
+        }
+        for(const auto &[edge, phase]: result.edges)
+        {
+            SCOPED_TRACE(testing::Message() << "edge " << edge.value());
+            check_parallel_transfer(phase);
+        }
+        return result;
+    }
 
     void check_assignment(const AllocationTarget &target,
                           const PackedProblem &problem,

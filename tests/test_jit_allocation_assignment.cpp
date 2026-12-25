@@ -344,6 +344,7 @@ namespace cl::jit::regalloc
             ASSERT_TRUE(state.pending.empty());
             ASSERT_NO_FATAL_FAILURE(
                 test::check_assignment(test::target, problem, state));
+            test::publish_and_check(problem, state);
         }
     }
 }  // namespace cl::jit::regalloc

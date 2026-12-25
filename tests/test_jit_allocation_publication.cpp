@@ -48,7 +48,7 @@ namespace cl::jit::regalloc
                   assign(test::target, problem, uniform, state));
         test::check_assignment(test::target, problem, state);
 
-        const auto published = publish(problem, state);
+        const auto published = test::publish_and_check(problem, state);
         EXPECT_EQ(4u, published.assignments.size());
         EXPECT_EQ(x1, published.assignments.at(A::operand(call, 1)));
         ASSERT_EQ(1u, published.splits.size());
@@ -72,7 +72,7 @@ namespace cl::jit::regalloc
         auto state = initial_allocation_state(test::target, problem, 0);
         ASSERT_EQ(AssignmentStatus::Complete,
                   assign(test::target, problem, uniform, state));
-        const auto published = publish(problem, state);
+        const auto published = test::publish_and_check(problem, state);
         ASSERT_EQ(1u, published.splits.size());
         const ParallelTransfer expected{{GPR64Raw, x0, x1},
                                         {GPR64Tagged, x1, x0}};
@@ -97,8 +97,40 @@ namespace cl::jit::regalloc
         split(test::target, problem, state, parts.left, {1, 2});
         ASSERT_EQ(AssignmentStatus::Complete,
                   assign(test::target, problem, uniform, state));
-        const auto published = publish(problem, state);
+        const auto published = test::publish_and_check(problem, state);
         EXPECT_EQ(3u, published.assignments.size());
+        EXPECT_TRUE(published.splits.empty());
+        EXPECT_TRUE(published.edges.empty());
+    }
+
+    TEST(JitAllocationPublication, StackAliasesNeedNoSplitOrEdgeTransfer)
+    {
+        const auto local =
+            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -8});
+        const auto spill =
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -8});
+        const auto def = A::result(InstructionId(0));
+        const auto argument = A::edge_argument(BlockEdgeId(0), 0);
+        const auto parameter = A::result(InstructionId(1));
+        const auto problem = prepare(
+            {{{GPR64Tagged,
+               {{1, Def, def, fixed(local)}, {4, Use, argument, fixed(spill)}}},
+              {GPR64Tagged, {{7, Def, parameter, fixed(local)}}}},
+             {{{LiveRangeId(0), 1}, {LiveRangeId(1), 0}}}});
+        ASSERT_EQ(1u, problem.bundles.size());
+        auto state = initial_allocation_state(test::target, problem, -8);
+        // Force distinct slices even though all three locations alias.
+        const SliceId parent = state.partition(BundleId(0)).slices.front();
+        const auto parts =
+            split(test::target, problem, state, parent, {2, std::nullopt});
+        split(test::target, problem, state, parts.left, {1, 4});
+        ASSERT_EQ(AssignmentStatus::Complete,
+                  assign(test::target, problem, uniform, state));
+
+        const auto published = test::publish_and_check(problem, state);
+        EXPECT_TRUE(published.assignments.at(def).exactly_matches(local));
+        EXPECT_TRUE(published.assignments.at(argument).exactly_matches(spill));
+        EXPECT_TRUE(published.assignments.at(parameter).exactly_matches(local));
         EXPECT_TRUE(published.splits.empty());
         EXPECT_TRUE(published.edges.empty());
     }
@@ -119,7 +151,7 @@ namespace cl::jit::regalloc
         auto state = initial_allocation_state(test::target, problem, 0);
         ASSERT_EQ(AssignmentStatus::Complete,
                   assign(test::target, problem, uniform, state));
-        const auto published = publish(problem, state);
+        const auto published = test::publish_and_check(problem, state);
         ASSERT_EQ(1u, published.edges.size());
         const ParallelTransfer expected{{GPR64Raw, x0, x1}, {GPR64Raw, x1, x0}};
         EXPECT_TRUE(
@@ -146,7 +178,7 @@ namespace cl::jit::regalloc
         auto state = initial_allocation_state(test::target, problem, 0);
         ASSERT_EQ(AssignmentStatus::Complete,
                   assign(test::target, problem, uniform, state));
-        const auto published = publish(problem, state);
+        const auto published = test::publish_and_check(problem, state);
         ASSERT_EQ(1u, published.edges.size());
         const ParallelTransfer expected{{GPR64Tagged, x0, x1},
                                         {GPR64Tagged, x0, x2}};
@@ -174,7 +206,7 @@ namespace cl::jit::regalloc
         split(test::target, problem, state, parts.right, {4, std::nullopt});
         ASSERT_EQ(AssignmentStatus::Complete,
                   assign(test::target, problem, uniform, state));
-        const auto published = publish(problem, state);
+        const auto published = test::publish_and_check(problem, state);
         EXPECT_TRUE(published.splits.empty());
         ASSERT_EQ(1u, published.edges.size());
         EXPECT_EQ((ParallelTransfer{{GPR64Raw, x0, x1}}),

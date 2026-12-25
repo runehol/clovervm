@@ -887,7 +887,7 @@ with a compatible header and only spills below FP.
   receivers. Omit identities and group transfers across bundles by position.
 - [x] **9d.3** Recover each edge binding once from its argument's incident
   entry, independently of packing and subsequent splits.
-- [ ] **9d.4** Verify identity elimination and parallel sets for both
+- [x] **9d.4** Verify identity elimination and parallel sets for both
   split and edge transfers.
 - [ ] **9d.5** Reuse 9a.1 to attach transfers to instructions and block
   exits. Resolve edge IDs to original graph edges. Have the driver invoke
