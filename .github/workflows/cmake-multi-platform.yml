@@ -100,6 +100,7 @@ jobs:
     - name: Compare JIT allocator scan validation and packing with Lean
       if: matrix.build_type == 'Debug'
       env:
+        TEST_CLOVERVM: ${{ steps.strings.outputs.build-output-dir }}/tests/test_clovervm
         ALLOCATOR_CPP: ${{ steps.strings.outputs.build-output-dir }}/tests/allocation_differential/allocator_cpp
       run: python3 -m unittest discover -s tests/allocation_differential
 

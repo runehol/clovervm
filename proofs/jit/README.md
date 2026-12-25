@@ -281,7 +281,14 @@ order. It also resolves both endpoints of every translated connection
 and checks their anchors against the scan. A translation failure is a
 runner error, distinct from rejecting the input.
 
-Set `ALLOCATOR_CPP` to use a binary outside `build-debug`.
+The [scanner test](../../tests/allocation_differential/test_scanner.py)
+runs `JitAllocationScanner.*` and reads each ordered allocation problem
+from the GoogleTest JSON property `allocation_problem`. Each scan must be
+feasible, agree through packing and initial assignment, and reach
+`outcome: "complete"` under `allocator_lean --reference`.
+
+Set `ALLOCATOR_CPP` and `TEST_CLOVERVM` to use the C++ runner and test
+binary outside `build-debug`.
 
 ### Shared allocator fixtures
 

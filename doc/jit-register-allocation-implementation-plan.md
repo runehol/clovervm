@@ -853,7 +853,7 @@ with a compatible header and only spills below FP.
   in test code, including referenced fixed cells and connection anchors.
   The caller orders connections for packing before serialization. Round-trip
   the representative scans through the C++ decoder.
-- [ ] **9b.7c** Compare exported problems with Lean through packing and
+- [x] **9b.7c** Compare exported problems with Lean through packing and
   initial assignment. Require the reference strategy to complete.
 
 ### 9c. Driver and spill allocation

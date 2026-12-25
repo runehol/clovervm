@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -136,8 +137,10 @@ namespace cl::jit::allocation
         {
             LiveRangeScan &scan = result.scan;
             order_connections_for_packing(scan);
-            const auto decoded = differential::parse_problem(
-                differential::serialize_problem(target, result));
+            const std::string json =
+                differential::serialize_problem(target, result);
+            ::testing::Test::RecordProperty("allocation_problem", json);
+            const auto decoded = differential::parse_problem(json);
             for(RegisterClass cls: {RegisterClass::GPR, RegisterClass::SIMD})
             {
                 const auto &before = target.register_class(cls);
