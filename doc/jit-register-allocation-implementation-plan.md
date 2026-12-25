@@ -684,9 +684,9 @@ so the tests can populate occupancy through real placements and evictions.
   all eligible locations permit eviction only when the maximum eviction
   priority of the victims is strictly below that of the incoming slice.
 - [x] **8h.2** [Install conflict-free placements](../src/jit/allocation/place.cpp).
-  Save the first insertion index in `FreePlacement` during the probe. Insert
-  a single interval directly or merge clipped intervals into reusable scratch
-  storage, preserving occupants in the gaps.
+  Save the first insertion index in `FreePlacement` during the probe. Append
+  directly at the end. For interior insertions, insert a single interval
+  directly or merge into scratch storage, preserving occupants in the gaps.
 
 ### 8i.1. Pending queue before eviction
 

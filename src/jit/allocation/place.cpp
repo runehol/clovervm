@@ -13,6 +13,20 @@ namespace cl::jit::allocation
             Evict
         };
 
+        void append_intervals(Occupancy &entries, const Bundle &bundle,
+                              const SliceCoverage &coverage, SliceId id,
+                              IntervalIndex first)
+        {
+            for(IntervalIndex i = first; i <= coverage.last_interval; ++i)
+            {
+                const OccupiedInterval entry =
+                    occupied_interval(bundle, coverage, i, id);
+                assert(entries.empty() ||
+                       entries.back().interval.stop <= entry.interval.start);
+                entries.push_back(entry);
+            }
+        }
+
         template <MergeMode mode>
         void merge_occupancy(AllocationState &state, const Bundle &bundle,
                              SliceId id, Occupancy &entries, size_t index)
@@ -60,8 +74,7 @@ namespace cl::jit::allocation
                 }
                 merged.push_back(*existing);
             }
-            for(; i <= coverage.last_interval; ++i)
-                merged.push_back(occupied_interval(bundle, coverage, i, id));
+            append_intervals(merged, bundle, coverage, id, i);
             entries.swap(merged);
             merged.clear();
         }
@@ -77,18 +90,17 @@ namespace cl::jit::allocation
         Occupancy &entries = state.occupancy.get_or_create(placement.location);
         const size_t index = placement.insertion_index;
         assert(index <= entries.size());
-        if(coverage.first_interval == coverage.last_interval)
+        if(index == entries.size())
+            append_intervals(entries, bundle, coverage, id,
+                             coverage.first_interval);
+        else if(coverage.first_interval == coverage.last_interval)
         {
             const OccupiedInterval entry = occupied_interval(
                 bundle, coverage, coverage.first_interval, id);
             assert(index == 0 ||
                    entries[index - 1].interval.stop <= entry.interval.start);
-            assert(index == entries.size() ||
-                   entry.interval.stop <= entries[index].interval.start);
-            if(index == entries.size())
-                entries.push_back(entry);
-            else
-                entries.insert(entries.begin() + index, entry);
+            assert(entry.interval.stop <= entries[index].interval.start);
+            entries.insert(entries.begin() + index, entry);
         }
         else
             merge_occupancy<MergeMode::Free>(state, bundle, id, entries, index);

@@ -3300,10 +3300,12 @@ therefore needs no separate victim list.
 ### Updating occupancy during placement
 
 The probe saves the first insertion index in `FreePlacement` before
-advancing across any gaps. For a single interval, insert directly at
-that index or append if it follows all existing entries. For multiple
-intervals, copy the unchanged prefix into scratch storage and merge the
-remaining entries with the slice's clipped intervals.
+advancing across any gaps. If that index is the end of the occupancy
+vector, append all clipped intervals directly. The first interval follows
+every occupant and the remaining intervals are already sorted. For an
+interior insertion, insert a single interval directly or copy the unchanged
+prefix into scratch storage and merge the remaining entries with the
+slice's clipped intervals.
 
 When evicting, `Place` combines eviction and insertion in one filtered merge.
 Remove the selected slice from the pending queue first. A victim with

@@ -163,6 +163,26 @@ namespace cl::jit::allocation
         EXPECT_TRUE(state.occupancy_scratch.empty());
     }
 
+    TEST(JitAllocationPlace, AppendsClippedIntervalsInPlace)
+    {
+        const PackedProblem problem = placement_problem();
+        AllocationState state =
+            initial_allocation_state(test::target, problem, 0);
+        const auto reg = PhysicalLocation::reg(test::gprs[0]);
+        const SliceId parent = state.owning_slice({BundleId(0), 0});
+        const auto [left, right] =
+            split(test::target, problem, state, parent, {1, 2});
+        Occupancy &entries = state.occupancy.get_or_create(reg);
+        entries.reserve(3);
+        install_free(state, problem, left, reg, 0);
+        const OccupiedInterval *storage = entries.data();
+        install_free(state, problem, right, reg, 1);
+        EXPECT_EQ(storage, entries.data());
+        const Occupancy expected{
+            {{1, 2}, left}, {{2, 5}, right}, {{9, 10}, right}};
+        EXPECT_EQ(expected, entries);
+    }
+
     TEST(JitAllocationPlace, MergesClippedCoverageAroundExistingSpills)
     {
         const PackedProblem problem = placement_problem();
