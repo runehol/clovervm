@@ -49,6 +49,11 @@ namespace cl::jit::allocation
     std::optional<Cut> earliest_available(const Bundle &bundle,
                                           const Slice &slice,
                                           std::span<ConflictProbe> conflicts);
+
+    // Requires a nonempty, splittable slice with compatible requirements.
+    // May consume the probes. Discard them before applying the cut.
+    Cut pressure_cut(const Bundle &bundle, const Slice &slice,
+                     std::span<ConflictProbe> conflicts);
 }  // namespace cl::jit::allocation
 
 #endif  // CL_JIT_ALLOCATION_SPLIT_STRATEGY_H

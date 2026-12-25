@@ -127,4 +127,48 @@ namespace cl::jit::allocation
         }
         return std::nullopt;
     }
+
+    namespace
+    {
+        Cut trim_singleton(const Bundle &bundle, const Slice &slice)
+        {
+            const SliceBounds &bounds = slice.bounds;
+            const SingletonTrims trims = singleton_trims(bundle, bounds);
+            assert(trims.left || trims.right);
+            // A Late use may shed its continuation without reducing coverage.
+            if(!trims.left)
+                return {bounds.end_idx, trims.point};
+            if(trims.right)
+            {
+                const Interval minimum =
+                    bundle.occurrences[bounds.begin_idx].minimum_coverage();
+                const Position left = minimum.start - slice.coverage.start;
+                const Position right = slice.coverage.stop - minimum.stop;
+                if(right > left)
+                    return {bounds.end_idx, trims.point};
+            }
+            return {bounds.begin_idx, trims.point};
+        }
+    }  // namespace
+
+    Cut pressure_cut(const Bundle &bundle, const Slice &slice,
+                     std::span<ConflictProbe> conflicts)
+    {
+        const auto &bounds = slice.bounds;
+        assert(slice.splittable && bounds.begin_idx < bounds.end_idx);
+        assert(std::holds_alternative<LocationRequirement>(slice.requirement));
+        if(!conflicts.empty())
+        {
+            if(const auto prefix =
+                   longest_free_prefix(bundle, slice, conflicts))
+                return *prefix;
+            if(const auto available =
+                   earliest_available(bundle, slice, conflicts))
+                return *available;
+        }
+        const OccurrenceIndex count = bounds.end_idx - bounds.begin_idx;
+        if(count >= 2)
+            return cut_before(bundle, bounds.begin_idx + count / 2);
+        return trim_singleton(bundle, slice);
+    }
 }  // namespace cl::jit::allocation

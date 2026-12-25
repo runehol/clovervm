@@ -576,6 +576,87 @@ namespace cl::jit::allocation
         }
     }
 
+    TEST(JitAllocationSplit, PressurePrefersPrefixThenAvailabilityThenBisection)
+    {
+        const PackedProblem problem = pack_example();
+        const Bundle &bundle = problem.bundles.front();
+        const Slice slice =
+            make_slice(test::target, problem, BundleId(0), {0, 7, {}, {}});
+        const auto x0 = PhysicalLocation::reg(test::gprs[0]);
+        const auto choose = [&](Interval occupied) {
+            OccupancyTable occupancy;
+            occupancy.get_or_create(x0).push_back({occupied, SliceId(0)});
+            std::array conflicts{std::get<ConflictProbe>(
+                probe(bundle, slice.coverage, occupancy, x0))};
+            return pressure_cut(bundle, slice, conflicts);
+        };
+
+        // A right child could start at 2, but the prefix takes precedence.
+        EXPECT_EQ((Cut{4, 10}), choose({11, 13}));
+        EXPECT_EQ((Cut{4, 12}), choose({1, 11}));
+        EXPECT_EQ((Cut{3, 8}), choose({1, 19}));
+        EXPECT_EQ((Cut{3, 8}), pressure_cut(bundle, slice, {}));
+
+        // The midpoint is relative to the slice. Here it separates values.
+        const Slice tail =
+            make_slice(test::target, problem, BundleId(0), {4, 7, 12, {}});
+        EXPECT_EQ((Cut{5, std::nullopt}), pressure_cut(bundle, tail, {}));
+        const Slice def =
+            make_slice(test::target, problem, BundleId(0), {5, 6, {}, 18});
+        EXPECT_EQ((Cut{6, 14}), pressure_cut(bundle, def, {}));
+    }
+
+    TEST(JitAllocationSplit, PressureMinimizesRetainedSingletonCoverage)
+    {
+        using A = OccurrenceAnchor;
+        using enum OccurrenceKind;
+        constexpr Frequency uniform[] = {{0, 1}};
+        for(Position use: {8u, 9u})
+        {
+            const LiveRangeScan scan{
+                {{AllocationType::GPR64,
+                  {{1, Def, A::result(InstructionId(0)), AnyRegister{}, true},
+                   {use, Use, A::operand(InstructionId(1), 0), AnyRegister{},
+                    true},
+                   {16, Use, A::operand(InstructionId(2), 0), AnyRegister{},
+                    true}}}},
+                {}};
+            const PackedProblem problem =
+                finalize(test::target, scan, pack(scan), uniform);
+            const Bundle &bundle = problem.bundles.front();
+            for(Position incoming = 2; incoming <= 8; incoming += 2)
+                for(Position outgoing = 8; outgoing <= 16; outgoing += 2)
+                {
+                    if(incoming == outgoing)
+                        continue;
+                    SCOPED_TRACE(::testing::Message()
+                                 << incoming << ".." << outgoing << " use "
+                                 << use);
+                    const SliceBounds bounds{1, 2, incoming, outgoing};
+                    const Slice slice =
+                        make_slice(test::target, problem, BundleId(0), bounds);
+                    ASSERT_TRUE(slice.splittable);
+                    // Enumerate all legal transfers, measuring the child
+                    // retaining the use. Prefer the left trim on ties.
+                    std::optional<Cut> expected;
+                    Position best = UINT64_MAX;
+                    for(const Cut &cut: enumerate_cuts(bundle, bounds))
+                    {
+                        const auto [left, right] = split_bounds(bounds, cut);
+                        const auto &retained = cut.index == 1 ? right : left;
+                        const Position length =
+                            slice_coverage(bundle, retained).length(bundle);
+                        if(length < best)
+                        {
+                            best = length;
+                            expected = cut;
+                        }
+                    }
+                    EXPECT_EQ(expected, pressure_cut(bundle, slice, {}));
+                }
+        }
+    }
+
     TEST(JitAllocationSplit, ConstraintCutsKeepLongestCompatiblePrefixes)
     {
         using A = OccurrenceAnchor;

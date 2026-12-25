@@ -769,7 +769,7 @@ so the tests can populate occupancy through real placements and evictions.
   whose right child starts at or after a requested position.
 - [x] **8i.7c** Find the earliest available register by resuming the saved
   overlap iterators and advancing the shared cursor.
-- [ ] **8i.7d** Compose the pressure-driven searches with occurrence-count
+- [x] **8i.7d** Compose the pressure-driven searches with occurrence-count
   bisection and single-occurrence trimming as fallbacks.
 - [ ] **8i.8** Compare cuts at enclosing loop boundaries using transfer and
   crossing-connection costs. Check optimized searches against exhaustive

@@ -58,6 +58,25 @@ namespace cl::jit::allocation
                       const PackedProblem &problem, AllocationState &state,
                       SliceId parent, const Cut &cut);
 
+    struct SingletonTrims
+    {
+        Position point;
+        bool left;
+        bool right;
+    };
+
+    // Both trims cut at the occurrence's order position. A definition has
+    // no incoming point. A use can retain a continuation on either side.
+    inline SingletonTrims singleton_trims(const Bundle &bundle,
+                                          const SliceBounds &bounds)
+    {
+        assert(bounds.end_idx - bounds.begin_idx == 1);
+        const Position point =
+            bundle.occurrences[bounds.begin_idx].order_position();
+        return {point, bounds.incoming && *bounds.incoming < point,
+                bounds.outgoing && point < *bounds.outgoing};
+    }
+
     // Return a fallback cut iff the slice is splittable.
     std::optional<Cut> find_cut(const Bundle &bundle,
                                 const SliceBounds &bounds);

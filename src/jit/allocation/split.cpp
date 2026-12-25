@@ -111,12 +111,11 @@ namespace cl::jit::allocation
         if(begin + 1 < end)
             return cut_before(bundle, begin + 1);
 
-        const Position point = bundle.occurrences[begin].order_position();
-        // A definition has no incoming point. For a use, prefer the left cut.
-        if(incoming && *incoming < point)
-            return Cut{begin, point};
-        if(outgoing && point < *outgoing)
-            return Cut{end, point};
+        const SingletonTrims trims = singleton_trims(bundle, bounds);
+        if(trims.left)
+            return Cut{begin, trims.point};
+        if(trims.right)
+            return Cut{end, trims.point};
         return std::nullopt;
     }
 }  // namespace cl::jit::allocation
