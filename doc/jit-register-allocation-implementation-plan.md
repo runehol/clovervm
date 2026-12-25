@@ -565,8 +565,10 @@ Hold packing and the eviction weight function fixed throughout the search.
 - [x] **8c.6** Follow [`nextChange` links](jit-register-allocation-strategies.md#constant-time-requirement-queries)
   directly to find the requirement summary or first incompatible occurrence.
   Compare every subrange of the four-occurrence test sequences with a direct scan.
-- [ ] **8c.7** Compare accelerated queries with direct scans, including
-  empty occurrence slices. Verify that slices share the finished tables.
+- [x] **8c.7** Compare accelerated queries with direct scans. Check coverage,
+  length, benefit and requirements together for [repeated uses at one split
+  point and consecutive empty slices](../tests/test_jit_slice_coverage.cpp).
+  Each partition queries one immutable bundle through its slice bounds.
 
 ### 8d. Initial slices
 

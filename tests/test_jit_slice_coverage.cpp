@@ -1,4 +1,5 @@
 #include "jit/allocation/coverage.h"
+#include "jit/allocation/requirements.h"
 
 #include "jit_allocation_target.h"
 
@@ -74,7 +75,67 @@ namespace cl::jit::allocation
             }
             EXPECT_EQ(length, view.length(bundle));
         }
+
+        void check_slice(const Bundle &bundle, const SliceBounds &bounds,
+                         RegisterBenefit benefit,
+                         const LocationRequirement &requirement)
+        {
+            check_coverage(bundle, bounds);
+            EXPECT_EQ(benefit, register_benefit(bundle, bounds));
+            const RequirementSummary summary =
+                summarize(test::target, bundle, bounds);
+            const auto *actual = std::get_if<LocationRequirement>(&summary);
+            ASSERT_NE(nullptr, actual);
+            ASSERT_EQ(requirement.index(), actual->index());
+            if(const auto *fixed = std::get_if<FixedLocation>(&requirement))
+                EXPECT_TRUE(fixed->location.exactly_matches(
+                    std::get<FixedLocation>(*actual).location));
+        }
     }  // namespace
+
+    TEST(JitSliceCoverage, RepeatedUsesShareOneIncomingPoint)
+    {
+        using A = OccurrenceAnchor;
+        using enum OccurrenceKind;
+        const auto fixed = [](uint8_t n) {
+            return FixedLocation{PhysicalLocation::reg({test::gpr, n})};
+        };
+        constexpr InstructionId call(1);
+        const LiveRangeScan scan{
+            {{AllocationType::GPR64,
+              {{1, Def, A::result(InstructionId(0)), AnyLocation{}, false},
+               {4, Use, A::operand(call, 0), fixed(0), true},
+               {4, Use, A::operand(call, 1), fixed(1), false},
+               {4, Use, A::operand(call, 2), fixed(2), true}}}},
+            {}};
+        const PackedProblem problem =
+            finalize(test::target, scan, pack(scan), frequencies);
+        const Bundle &bundle = problem.bundles.front();
+        check_slice(bundle, {0, 1, std::nullopt, 4}, 0, AnyLocation{});
+        // All three receivers occupy [4,5), each with its own operand.
+        check_slice(bundle, {1, 2, 4, std::nullopt}, 10, fixed(0));
+        check_slice(bundle, {2, 3, 4, std::nullopt}, 0, fixed(1));
+        check_slice(bundle, {3, 4, 4, std::nullopt}, 10, fixed(2));
+    }
+
+    TEST(JitSliceCoverage, ConsecutiveEmptySlicesShareOneOccurrenceIndex)
+    {
+        using A = OccurrenceAnchor;
+        using enum OccurrenceKind;
+        const LiveRangeScan scan{
+            {{AllocationType::GPR64,
+              {{1, Def, A::result(InstructionId(0)), AnyRegister{}, true},
+               {8, Use, A::operand(InstructionId(1), 0), AnyRegister{},
+                true}}}},
+            {}};
+        const PackedProblem problem =
+            finalize(test::target, scan, pack(scan), frequencies);
+        const Bundle &bundle = problem.bundles.front();
+        check_slice(bundle, {0, 1, std::nullopt, 4}, 1, AnyRegister{});
+        check_slice(bundle, {1, 1, 4, 6}, 0, AnyLocation{});
+        check_slice(bundle, {1, 1, 6, 8}, 0, AnyLocation{});
+        check_slice(bundle, {1, 2, 8, std::nullopt}, 100, AnyRegister{});
+    }
 
     TEST(JitSliceCoverage, RegisterBenefitMatchesDirectScan)
     {
