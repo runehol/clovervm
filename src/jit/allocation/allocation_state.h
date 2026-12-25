@@ -129,6 +129,10 @@ namespace cl::jit::allocation
 
         const Slice &slice(SliceId id) const { return slices[id.value()]; }
 
+        // Lower bound by (begin_idx, incoming). A retired slice shares
+        // this key with its leftmost descendant, so check the ID if needed.
+        size_t partition_index(SliceId id) const;
+
         // Requires a valid occurrence in the packed problem.
         SliceId owning_slice(BundleOccurrence ref) const;
 

@@ -2711,6 +2711,17 @@ For the empty slice in `S0 → B → S0`, reusing an available `S0` eliminates
 both transfers, so it wins over a free register when either transfer has
 positive estimated frequency.
 
+The [C++ collector](../src/jit/allocation/preferences.cpp) reuses one
+`absl::InlinedVector<PlacementPreference, 4>` for registers and stack slots.
+Clear it for each decision. Add each contribution to the matching physical
+location by linear search, appending a new entry on the first contribution.
+Four entries fit inline. The vector can grow for larger joins.
+
+For split endpoints, locate the selected slice once in the ordered partition.
+Walk back past any other receivers at the incoming point to find the common
+source. Walk forward over all receivers at the outgoing point. Each transfer
+contributes separately, even when both endpoints favor the same location.
+
 Recompute these benefits at placement time. They affect probe order only.
 The usual placement and [eviction rules](#eviction-priority) still apply.
 

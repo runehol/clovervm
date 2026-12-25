@@ -103,6 +103,18 @@ namespace cl::jit::allocation
                 splittable};
     }
 
+    size_t AllocationState::partition_index(SliceId id) const
+    {
+        const auto &ids = partition(slice(id).bundle).slices;
+        // Equal starts imply an empty preceding slice, so incoming
+        // points strictly increase within each group of equal starts.
+        const auto key = [&](SliceId candidate) {
+            const SliceBounds &b = slice(candidate).bounds;
+            return std::pair{b.begin_idx, b.incoming};
+        };
+        return std::ranges::lower_bound(ids, key(id), {}, key) - ids.begin();
+    }
+
     SliceId AllocationState::owning_slice(BundleOccurrence ref) const
     {
         const auto &ids = partition(ref.bundle).slices;

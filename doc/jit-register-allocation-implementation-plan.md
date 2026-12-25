@@ -742,8 +742,11 @@ so the tests can populate occupancy through real placements and evictions.
   per bundle. Store the opposite endpoint and frequency at both ends in
   place of a separate packed connection vector. Check both directions
   against the scan and test contiguous queries over occurrence ranges.
-- [ ] **8i.2c** Accumulate register and spill-slot preferences from split
-  points, block edges and reused operands using current slice assignments.
+- [x] **8i.2c** [Accumulate placement preferences](../src/jit/allocation/preferences.cpp)
+  from split points, block edges and reused operands. Rebuild one inline
+  vector of location benefits from current assignments on each decision.
+  [Test](../tests/test_jit_allocation_preferences.cpp) repeated receivers,
+  empty slices, internal connections, eviction and reassignment.
 - [ ] **8i.3** Order probes by move benefit, rotate within preference groups
   and select conflict-free placements, including spill-slot reuse.
 - [ ] **8i.4** Select eviction candidates by lowest maximum eviction priority,

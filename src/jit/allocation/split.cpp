@@ -1,8 +1,7 @@
 #include "jit/allocation/split.h"
 
-#include <algorithm>
 #include <cassert>
-#include <utility>
+#include <cstddef>
 
 namespace cl::jit::allocation
 {
@@ -55,21 +54,6 @@ namespace cl::jit::allocation
         return {left, right};
     }
 
-    namespace
-    {
-        auto parent_position(const AllocationState &state, auto &ids,
-                             SliceId parent)
-        {
-            // Equal starts imply an empty preceding slice, so incoming
-            // points strictly increase within each group of equal starts.
-            const auto key = [&](SliceId id) {
-                const SliceBounds &b = state.slice(id).bounds;
-                return std::pair{b.begin_idx, b.incoming};
-            };
-            return std::ranges::lower_bound(ids, key(parent), {}, key);
-        }
-    }  // namespace
-
     bool can_split(const PackedProblem &problem, const AllocationState &state,
                    SliceId parent, const Cut &cut)
     {
@@ -82,8 +66,8 @@ namespace cl::jit::allocation
 
         // A retired parent shares its key with its left child.
         const auto &ids = state.partition(slice.bundle).slices;
-        const auto it = parent_position(state, ids, parent);
-        return it != ids.end() && *it == parent;
+        const size_t index = state.partition_index(parent);
+        return index < ids.size() && ids[index] == parent;
     }
 
     SplitResult split(const AllocationTarget &target,
@@ -97,18 +81,18 @@ namespace cl::jit::allocation
         assert(legal_cut(problem.bundle(id), bounds, cut));
 
         auto &ids = state.partition(id).slices;
-        const auto it = parent_position(state, ids, parent);
-        assert(it != ids.end() && *it == parent);
+        const size_t index = state.partition_index(parent);
+        assert(index < ids.size() && ids[index] == parent);
 
-        // Appending may invalidate bounds, but not the partition iterator.
+        // Appending may invalidate bounds, but not the partition index.
         const SplitBounds children = split_bounds(bounds, cut);
         state.pending.remove(parent);
         const SliceId left =
             state.add_slice(make_slice(target, problem, id, children.left));
         const SliceId right =
             state.add_slice(make_slice(target, problem, id, children.right));
-        *it = left;
-        ids.insert(it + 1, right);
+        ids[index] = left;
+        ids.insert(ids.begin() + index + 1, right);
         return SplitResult{left, right};
     }
 
