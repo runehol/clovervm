@@ -5,7 +5,13 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <random>
+#include <vector>
 
 namespace cl::jit::allocation
 {
@@ -135,5 +141,169 @@ namespace cl::jit::allocation
         EXPECT_EQ(INT32_MIN, state.spill_region.boundary());
         EXPECT_EQ(0u, state.spill_region.count(GPR64));
         test::check_assignment(test::target, problem, state);
+    }
+    namespace
+    {
+        // Give each register one full demand or two disjoint half demands,
+        // then relax individual requirements. The witness is local to this
+        // position. Values can remain live across arbitrarily many demands.
+        struct ProblemGenerator
+        {
+            std::mt19937 rng;
+            LiveRangeScan scan;
+            std::vector<Frequency> frequencies;
+            std::vector<LiveRangeId> gprs, simds;
+            uint32_t next_id = 0;
+
+            explicit ProblemGenerator(uint32_t seed) : rng(seed) {}
+
+            static constexpr std::array registers{test::gprs[0], test::gprs[1],
+                                                  test::simds[0]};
+
+            std::vector<LiveRangeId> &values(PhysicalRegister reg)
+            {
+                return reg.register_class() == RegisterClass::GPR ? gprs
+                                                                  : simds;
+            }
+
+            LocationRequirement requirement(PhysicalRegister reg)
+            {
+                switch(rng() % 3)
+                {
+                    case 0:
+                        return FixedLocation{PhysicalLocation::reg(reg)};
+                    case 1:
+                        return AnyRegister{};
+                    default:
+                        return AnyLocation{};
+                }
+            }
+
+            LiveRangeOccurrence define(PhysicalRegister reg, Position p,
+                                       A anchor, LocationRequirement req)
+            {
+                const LiveRangeId id(
+                    static_cast<uint32_t>(scan.live_ranges.size()));
+                const auto type =
+                    reg.register_class() == RegisterClass::GPR ? GPR64 : SIMD64;
+                scan.live_ranges.push_back(
+                    {type, {{p, Def, anchor, req, rng() % 2 != 0}}});
+                if(anchor.kind() == A::Kind::Result)
+                    values(reg).push_back(id);
+                return {id, 0};
+            }
+
+            LiveRangeOccurrence use(PhysicalRegister reg, Position p, A anchor)
+            {
+                const auto &available = values(reg);
+                const LiveRangeId id = available[rng() % available.size()];
+                auto &occurrences = scan.live_ranges[id.value()].occurrences;
+                const auto index =
+                    static_cast<OccurrenceIndex>(occurrences.size());
+                occurrences.push_back(
+                    {p, Use, anchor, requirement(reg), rng() % 2 != 0});
+                return {id, index};
+            }
+
+            void instruction(Position p)
+            {
+                const InstructionId id(next_id++);
+                const auto result = registers[rng() % registers.size()];
+                const bool reuse = rng() % 3 == 0;
+                const Position def = reuse || rng() % 2 ? late(p) : p;
+                size_t operand = 0;
+                std::optional<LiveRangeOccurrence> input;
+                if(def != p)
+                    input = use(result, p, A::operand(id, operand++));
+                // Keep all Early uses before Late uses, even when we draw
+                // the same value twice. Other inputs to a reuse are Late.
+                const Position read = reuse || rng() % 2 ? late(p) : p;
+                for(size_t i = 0; i < registers.size(); ++i)
+                {
+                    const auto reg = registers[i];
+                    if(reg == result)
+                        continue;
+                    switch(rng() % 5)
+                    {
+                        case 0:
+                            define(reg, p, A::temporary(id, i), AnyRegister{});
+                            break;
+                        case 1:
+                            define(reg, late(p), A::clobber(id, i),
+                                   FixedLocation{PhysicalLocation::reg(reg)});
+                            break;
+                        default:
+                            use(reg, read, A::operand(id, operand++));
+                    }
+                }
+                const auto output =
+                    define(result, def, A::result(id), requirement(result));
+                if(reuse)
+                    scan.connections.push_back(
+                        {*input, output, frequencies.back().frequency});
+            }
+
+            void generate()
+            {
+                Position p = 0;
+                for(uint32_t block = 0; block < 3; ++block)
+                {
+                    const uint64_t frequency =
+                        block == 1 ? (rng() % 2 ? 10 : 100) : 1;
+                    std::vector<LiveRangeOccurrence> arguments;
+                    if(block)
+                    {
+                        for(auto reg: registers)
+                            arguments.push_back(
+                                use(reg, p,
+                                    A::edge_argument(BlockEdgeId(block),
+                                                     arguments.size())));
+                        p = next(p);
+                    }
+                    gprs.clear();
+                    simds.clear();
+                    for(size_t i = 0; i < registers.size(); ++i)
+                    {
+                        const auto reg = registers[i];
+                        const auto param = define(
+                            reg, late(p), A::result(InstructionId(next_id++)),
+                            requirement(reg));
+                        if(block)
+                            scan.connections.push_back(
+                                {arguments[i], param,
+                                 std::min(frequency,
+                                          frequencies.back().frequency)});
+                    }
+                    frequencies.push_back({p, frequency});
+                    p = next(p);
+                    const size_t count = 3 + rng() % 6;
+                    for(size_t i = 0; i < count; ++i, p = next(p))
+                        instruction(p);
+                }
+            }
+        };
+    }  // namespace
+
+    TEST(JitAssignment, CompletesGeneratedFeasibleProblems)
+    {
+        for(uint32_t seed = 0; seed < 64; ++seed)
+        {
+            SCOPED_TRACE(seed);
+            ProblemGenerator generator(seed);
+            generator.generate();
+            auto &scan = generator.scan;
+            const auto &frequencies = generator.frequencies;
+            ASSERT_TRUE(well_formed(test::target, scan));
+            ASSERT_TRUE(feasible(test::target, scan));
+            order_connections_for_packing(scan);
+            const auto problem =
+                finalize(test::target, scan, pack(scan), frequencies);
+            auto state = initial_allocation_state(test::target, problem, 0);
+            ASSERT_EQ(Complete,
+                      assign(test::target, problem, frequencies, state));
+            ASSERT_TRUE(state.pending.empty());
+            ASSERT_NO_FATAL_FAILURE(
+                test::check_assignment(test::target, problem, state));
+        }
     }
 }  // namespace cl::jit::allocation

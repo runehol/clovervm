@@ -788,9 +788,10 @@ so the tests can populate occupancy through real placements and evictions.
   order and no scripted actions. Require completion on feasible inputs and
   check the blocked fixture. Verify assignments against individual occurrence
   requirements, register pools and spill sizes independently of slice summaries.
-- [ ] **8i.10b** Exercise the strategy on generated cases with fixed seeds.
-  Check preconditions in Debug builds and require completion on feasible
-  inputs. Independent strategies may make different legal choices.
+- [x] **8i.10b** Generate feasible scans from 64 fixed seeds. Reserve each
+  register at most once per phase, then relax individual requirements.
+  Check well-formedness and feasibility before packing. Require completion,
+  an empty pending queue and independent validation of the final assignment.
 
 ## 9. Integrate and replace the existing allocator
 
