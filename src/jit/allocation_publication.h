@@ -40,7 +40,7 @@ namespace cl::jit
 
     // Keys identify original CFG objects. Sequences borrow immutable
     // phase vectors owned by the schedule, independent of the allocator.
-    class ResolvedTransferSchedule
+    class RegisterTransferSchedule
     {
     public:
         size_t point_count() const
@@ -101,7 +101,7 @@ namespace cl::jit
         absl::flat_hash_map<BlockEdgeId, Phases> edges_;
     };
 
-    static_assert(TransferSchedule<ResolvedTransferSchedule>);
+    static_assert(TransferSchedule<RegisterTransferSchedule>);
 
     class OccurrenceAssignments
     {
@@ -187,7 +187,7 @@ namespace cl::jit
     class PublishedAllocation
     {
     public:
-        const ResolvedTransferSchedule &transfers() const { return transfers_; }
+        const RegisterTransferSchedule &transfers() const { return transfers_; }
         const OccurrenceAssignments &assignments() const
         {
             return assignments_;
@@ -203,7 +203,7 @@ namespace cl::jit
                            const RegisterAllocationResult &,
                            const AllocationFrameLayout &);
 
-        PublishedAllocation(ResolvedTransferSchedule transfers,
+        PublishedAllocation(RegisterTransferSchedule transfers,
                             OccurrenceAssignments assignments,
                             uint32_t spill_extent)
             : transfers_(std::move(transfers)),
@@ -212,7 +212,7 @@ namespace cl::jit
         {
         }
 
-        ResolvedTransferSchedule transfers_;
+        RegisterTransferSchedule transfers_;
         OccurrenceAssignments assignments_;
         uint32_t managed_frame_spill_extent_;
     };

@@ -892,10 +892,12 @@ with a compatible header and only spills below FP.
 - [x] **9d.5a.1** Query the [materializer schedule](../src/jit/transfer_schedule.h)
   by original `BlockId`, `InstructionId` and `BlockEdgeId`. Convert the old
   register allocator's pointer-based transfer points during publication.
-- [ ] **9d.5a.2** Implement `RegisterTransferSchedule` with one parallel phase
-  per populated point and an empty entry query.
+- [x] **9d.5a.2** Rename the existing schedule to
+  [`RegisterTransferSchedule`](../src/jit/allocation_publication.h) for reuse
+  by both register allocators.
 - [ ] **9d.5b** Reuse 9a.1 to attach split transfers to instruction and
-  block exit IDs. Move the edge map directly into the schedule.
+  block exit IDs. Move each edge phase under its existing edge ID. The new
+  register allocator populates only the regular phase and leaves entry empty.
 - [ ] **9d.5c** Have the driver invoke publication directly and return only
   the occurrence map, parallel transfer schedule and frame extent. Test a
   concrete CFG.

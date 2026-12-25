@@ -105,8 +105,8 @@ namespace cl::jit
         return bundle_by_occurrence;
     }
 
-    ResolvedTransferSchedule::Phases &
-    ResolvedTransferSchedule::phases_for(TransferPoint point)
+    RegisterTransferSchedule::Phases &
+    RegisterTransferSchedule::phases_for(TransferPoint point)
     {
         using enum TransferPoint::Kind;
         switch(point.kind())
@@ -128,7 +128,7 @@ namespace cl::jit
                        const RegisterAllocationResult &allocation,
                        const AllocationFrameLayout &layout)
     {
-        ResolvedTransferSchedule schedule;
+        RegisterTransferSchedule schedule;
         auto resolve = [&](BundleId id) {
             return layout.resolve(allocation.locations().location_for(id));
         };

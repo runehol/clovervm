@@ -67,7 +67,7 @@
     <text x="410" y="334">PublishedAllocation</text>
     <rect class="moves" x="52" y="347" width="338" height="129" rx="8"/>
     <text class="label blue" x="221" y="368">WHAT MOVES</text>
-    <text x="221" y="392">ResolvedTransferSchedule</text>
+    <text x="221" y="392">RegisterTransferSchedule</text>
     <text class="hint" x="221" y="414">Entry · Before · Exit · Edge</text>
     <path class="a rule" d="M52 424H390"/>
     <text class="code" x="221" y="445">x1 ← x0</text>
