@@ -562,6 +562,51 @@ check_choices_streams_and_validation()
 check_choices_access()
 
 
+def check_continuous_draws():
+    r = Random(17)
+    reference = Random(17)
+    # CPython 3.14.10 outputs for the same seed and call sequence.
+    assert r.uniform(5, -3) == 0.8241287223000544
+    equal_uniform = r.uniform(a=4, b=4)
+    assert equal_uniform == 4.0 and isinstance(equal_uniform, float)
+    assert r.triangular() == 0.8594560110212407
+    assert r.triangular(-5) == -2.7167442544120513
+    assert r.triangular(5, -3) == -0.26420724643376614
+    assert r.triangular(5, -3, mode=2) == 0.43965191934641723
+    assert r.triangular(high=4, mode=0) == 1.6723679233137565
+    equal_default = r.triangular(4, 4, mode=None)
+    assert equal_default == 4.0 and isinstance(equal_default, float)
+    equal_explicit = r.triangular(4, 4, 9)
+    assert equal_explicit == 4 and isinstance(equal_explicit, int)
+    assert r.triangular(1, 2, 20) == 3.70171260246934
+    for _ in range(10):
+        reference.random()
+    assert r.getstate() == reference.getstate()
+    assert r.random() == reference.random() == 0.7463951961663844
+
+    before = r.getstate()
+    raises(TypeError, r.uniform, 1)
+    raises(TypeError, r.uniform, 1, "invalid")
+    raises(TypeError, r.triangular, 1, 2, 3, 4)
+    assert r.getstate() == before
+    raises(TypeError, r.triangular, 1, 2, "invalid")
+    reference.random()
+    assert r.getstate() == reference.getstate()
+
+    r = TracedSampler(17)
+    reference = Random(17)
+    events.clear()
+    assert r.uniform(0, 2) == 1.0439678194249864
+    assert r.triangular(4, 4, 9) == 4
+    assert events == ["random", "random"]
+    reference.random()
+    reference.random()
+    assert r.getstate() == reference.getstate()
+
+
+check_continuous_draws()
+
+
 from random import *
 
 
@@ -582,7 +627,8 @@ def mixed_module_draws(generator):
 
 def check_module_generator():
     exports = ("Random", "choice", "choices", "getrandbits", "getstate", "randint",
-               "random", "randrange", "sample", "seed", "setstate", "shuffle")
+               "random", "randrange", "sample", "seed", "setstate", "shuffle",
+               "triangular", "uniform")
     assert random_module.__all__ == exports
     raises(NameError, lambda: _inst)
     raises(NameError, lambda: _random)
@@ -621,6 +667,11 @@ def check_module_generator():
     assert getstate() == start
     assert mixed_module_draws(random_module) == actual
     assert getstate() == end
+
+    assert uniform(a=2, b=-1) == reference.uniform(a=2, b=-1)
+    assert triangular(high=4, mode=1) == reference.triangular(high=4, mode=1)
+    assert getstate() == reference.getstate()
+    assert random() == reference.random()
 
 
 check_module_generator()
