@@ -68,14 +68,12 @@ namespace cl::jit::allocation::differential
             input.erase("actions");
             const Problem p = parse_problem(input.dump());
             ASSERT_TRUE(feasible(p.target, p.scan));
-            const PackedProblem packed =
-                finalize(p.target, p.scan, pack(p.scan), p.frequencies);
             int32_t boundary = 0;
             for(const StackExtent &cell: p.fixed_cells)
                 boundary =
                     std::min(boundary, static_cast<int32_t>(cell.byte_offset));
             ASSERT_NO_FATAL_FAILURE(
-                test::check_histories(p.target, packed, boundary));
+                test::check_histories(p.target, p.packed, boundary));
         }
     }
 
@@ -162,7 +160,7 @@ namespace cl::jit::allocation::differential
         EXPECT_THROW(parse_problem(j.dump()), FormatError);
     }
 
-    TEST(JitAllocatorFormat, DecodeSplitActionsBeforeCheckingCuts)
+    TEST(JitAllocatorFormat, DecodesMixedActionsBeforeCheckingLegality)
     {
         Json j = fixture();
         EXPECT_TRUE(parse_problem(j.dump()).actions.empty());
@@ -174,16 +172,57 @@ namespace cl::jit::allocation::differential
                                   {"slice", max},
                                   {"index", max},
                                   {"transfer", nullptr}}}});
+        j["actions"].push_back({{"place",
+                                 {{"bundle", {"result", 10}},
+                                  {"slice", 0},
+                                  {"location", "xstack0"}}}});
         j["actions"].push_back(
-            fixture("allocation-fanout").at("actions").at(0));
+            {{"place",
+              {{"bundle", {"result", 10}},
+               {"slice", 1},
+               {"location", {{"spill", max}, {"size", 8}}}}}});
         const Problem problem = parse_problem(j.dump());
-        ASSERT_EQ(2u, problem.actions.size());
-        EXPECT_EQ(OccurrenceAnchor::result(InstructionId(10)),
-                  problem.actions[0].bundle);
-        EXPECT_EQ(max, problem.actions[0].slice);
-        EXPECT_EQ(max, problem.actions[0].index);
-        EXPECT_FALSE(problem.actions[0].transfer);
-        EXPECT_EQ(3u, problem.actions[1].transfer);
+        ASSERT_EQ(3u, problem.actions.size());
+        const Action &first = problem.actions.front();
+        EXPECT_EQ(
+            OccurrenceAnchor::result(InstructionId(10)),
+            problem.packed.bundle(first.bundle).occurrences.front().anchor);
+        EXPECT_EQ(max, first.slice);
+        const auto &cut = std::get<SplitAction>(first.operation);
+        EXPECT_EQ(max, cut.index);
+        EXPECT_FALSE(cut.transfer);
+        const auto &fixed =
+            std::get<PlacementRequest>(problem.actions[1].operation);
+        EXPECT_EQ(-8, std::get<PhysicalLocation>(fixed).stack().byte_offset());
+        const auto &request =
+            std::get<PlacementRequest>(problem.actions[2].operation);
+        const auto spill = std::get<SpillRequest>(request);
+        EXPECT_EQ(max, spill.index);
+        EXPECT_EQ(8u, spill.size);
+    }
+
+    TEST(JitAllocatorFormat, ChecksPlacementAgainstPackedBundle)
+    {
+        Json j = fixture();
+        j["actions"] = Json::parse(
+            R"([{"place":{"bundle":["result",10],"slice":0,"location":"x0"}}])");
+        auto &body = j["actions"][0]["place"];
+        EXPECT_NO_THROW(parse_problem(j.dump()));
+        // Result 12 is part of the bundle that starts with result 10.
+        body["bundle"][1] = 12;
+        EXPECT_THROW(parse_problem(j.dump()), FormatError);
+        body["bundle"][1] = 10;
+        for(const char *bad: {"t0", "d0", "x01", "xstack1", "any_register"})
+        {
+            body["location"] = bad;
+            EXPECT_THROW(parse_problem(j.dump()), FormatError);
+        }
+        for(const char *bad: {R"({"spill":0})", R"({"spill":-1,"size":8})",
+                              R"({"spill":0,"size":8,"extra":1})"})
+        {
+            body["location"] = Json::parse(bad);
+            EXPECT_THROW(parse_problem(j.dump()), FormatError);
+        }
     }
 
     TEST(JitAllocatorFormat, RejectMalformedSplitActions)

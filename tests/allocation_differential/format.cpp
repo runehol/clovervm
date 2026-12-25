@@ -133,19 +133,6 @@ namespace cl::jit::allocation::differential
             throw FormatError("invalid occurrence anchor");
         }
 
-        SplitAction split_action(const Json &j)
-        {
-            fields(j, {"split"});
-            const Json &body = j.at("split");
-            fields(body, {"bundle", "slice", "index", "transfer"});
-            const Json &point = body.at("transfer");
-            std::optional<Position> transfer;
-            if(!point.is_null())
-                transfer = natural(point);
-            return {anchor(body.at("bundle")), natural(body.at("slice")),
-                    natural(body.at("index")), transfer};
-        }
-
         void decode_connections(const Json &j, LiveRangeScan &scan)
         {
             const Json &connections = array(j);
@@ -183,35 +170,25 @@ namespace cl::jit::allocation::differential
             }
         }
 
-        struct TypeName
-        {
-            AllocationType type;
-            char prefix;
-        };
+        constexpr TypeName types[] = {
+            {AllocationType::GPR32, "gpr32", 'w'},
+            {AllocationType::GPR64, "gpr64", 'x'},
+            {AllocationType::TaggedGPR64, "tagged_gpr64", 't'},
+            {AllocationType::SIMD64, "simd64", 'd'},
+            {AllocationType::SIMD128, "simd128", 'q'}};
 
         TypeName allocation_type(const Json &name)
         {
-            using enum AllocationType;
-            if(name == "gpr32")
-                return {GPR32, 'w'};
-            if(name == "gpr64")
-                return {GPR64, 'x'};
-            if(name == "tagged_gpr64")
-                return {TaggedGPR64, 't'};
-            if(name == "simd64")
-                return {SIMD64, 'd'};
-            if(name == "simd128")
-                return {SIMD128, 'q'};
+            for(TypeName type: types)
+                if(name == type.name)
+                    return type;
             throw FormatError("unknown allocation type");
         }
 
-        LocationRequirement requirement(std::string_view name, TypeName type,
-                                        const std::vector<StackExtent> &cells)
+        PhysicalLocation physical(std::string_view name, TypeName type,
+                                  const std::vector<StackExtent> &cells,
+                                  std::optional<uint8_t> required_width)
         {
-            if(name == "any_location")
-                return AnyLocation{};
-            if(name == "any_register")
-                return AnyRegister{};
             if(!name.starts_with(type.prefix))
                 throw FormatError("wrong allocation type");
             name.remove_prefix(1);
@@ -225,15 +202,81 @@ namespace cl::jit::allocation::differential
                (name.size() > 1 && name.front() == '0'))
                 throw FormatError("invalid location index");
             if(!stack)
-                return FixedLocation{PhysicalLocation::reg(
-                    reg(register_class(type.type), index))};
+                return PhysicalLocation::reg(
+                    reg(register_class(type.type), index));
             if(index >= cells.size() ||
-               cells[index].byte_width != byte_width(type.type))
+               (required_width && cells[index].byte_width != *required_width))
                 throw FormatError("unknown or wrong-sized fixed cell");
             // Fixtures identify fixed cells by offset and carry no ABI role.
-            return FixedLocation{PhysicalLocation::stack(
+            return PhysicalLocation::stack(
                 {StackLocationKind::LocalOrTemporary,
-                 static_cast<int32_t>(cells[index].byte_offset)})};
+                 static_cast<int32_t>(cells[index].byte_offset)});
+        }
+
+        LocationRequirement requirement(std::string_view name, TypeName type,
+                                        const std::vector<StackExtent> &cells)
+        {
+            if(name == "any_location")
+                return AnyLocation{};
+            if(name == "any_register")
+                return AnyRegister{};
+            return FixedLocation{
+                physical(name, type, cells, byte_width(type.type))};
+        }
+
+        PlacementRequest placement(const Json &j, AllocationType type,
+                                   const std::vector<StackExtent> &cells)
+        {
+            if(j.is_string())
+                return physical(j.get_ref<const std::string &>(),
+                                type_name(type), cells, std::nullopt);
+            fields(j, {"spill", "size"});
+            return SpillRequest{natural(j.at("size")), natural(j.at("spill"))};
+        }
+
+        void decode_actions(Problem &problem, const Json &actions)
+        {
+            absl::flat_hash_map<OccurrenceAnchor, BundleId> by_anchor;
+            const auto &bundles = problem.packed.bundles;
+            for(size_t i = 0; i < bundles.size(); ++i)
+                if(!by_anchor
+                        .emplace(bundles[i].occurrences.at(0).anchor,
+                                 BundleId(static_cast<uint32_t>(i)))
+                        .second)
+                    throw std::logic_error("duplicate bundle anchor");
+
+            for(const Json &action: array(actions))
+            {
+                const bool place = action.contains("place");
+                const char *key = place ? "place" : "split";
+                fields(action, {key});
+                const Json &body = action.at(key);
+                const auto it = by_anchor.find(anchor(body.at("bundle")));
+                if(it == by_anchor.end())
+                    throw FormatError("unknown bundle");
+                const BundleId id = it->second;
+                const uint64_t slice = natural(body.at("slice"));
+                if(place)
+                {
+                    fields(body, {"bundle", "slice", "location"});
+                    const AllocationType type = problem.packed.bundle(id).type;
+                    problem.actions.push_back(
+                        {id, slice,
+                         placement(body.at("location"), type,
+                                   problem.fixed_cells)});
+                }
+                else
+                {
+                    fields(body, {"bundle", "slice", "index", "transfer"});
+                    const Json &point = body.at("transfer");
+                    std::optional<Position> transfer;
+                    if(!point.is_null())
+                        transfer = natural(point);
+                    problem.actions.push_back(
+                        {id, slice,
+                         SplitAction{natural(body.at("index")), transfer}});
+                }
+            }
         }
 
         LiveRange live_range(const Json &j,
@@ -265,16 +308,23 @@ namespace cl::jit::allocation::differential
         }
     }  // namespace
 
+    TypeName type_name(AllocationType type)
+    {
+        for(TypeName entry: types)
+            if(entry.type == type)
+                return entry;
+        throw std::logic_error("unknown packed allocation type");
+    }
+
     Problem parse_problem(std::string_view text)
     {
         try
         {
             Json input = Json::parse(text);
-            std::vector<SplitAction> actions;
+            Json actions = Json::array();
             if(input.contains("actions"))
             {
-                for(const Json &action: array(input.at("actions")))
-                    actions.push_back(split_action(action));
+                actions = std::move(input.at("actions"));
                 input.erase("actions");
             }
             fields(input, {"version", "target", "frequencies", "live_ranges",
@@ -288,7 +338,8 @@ namespace cl::jit::allocation::differential
                             {},
                             frequencies(input.at("frequencies")),
                             {},
-                            std::move(actions)};
+                            {},
+                            {}};
             for(const Json &cell: array(target.at("fixed_cells")))
                 problem.fixed_cells.push_back(fixed_cell(cell));
             for(const Json &range: array(input.at("live_ranges")))
@@ -297,6 +348,9 @@ namespace cl::jit::allocation::differential
             decode_connections(input.at("connections"), problem.scan);
             if(!well_formed(problem.target, problem.scan))
                 throw FormatError("ill-formed allocation problem");
+            problem.packed = finalize(problem.target, problem.scan,
+                                      pack(problem.scan), problem.frequencies);
+            decode_actions(problem, actions);
             return problem;
         }
         catch(const Json::exception &e)

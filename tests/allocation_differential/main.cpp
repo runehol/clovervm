@@ -3,7 +3,6 @@
 #include "jit/allocation/allocation_state.h"
 #include "jit/allocation/split.h"
 
-#include <absl/container/flat_hash_map.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -22,25 +21,6 @@ namespace
     using cl::jit::AllocationType;
     using namespace cl::jit::allocation;
     using Json = nlohmann::json;
-
-    std::pair<const char *, const char *> type_name(AllocationType type)
-    {
-        using enum AllocationType;
-        switch(type)
-        {
-            case GPR32:
-                return {"gpr32", "w"};
-            case GPR64:
-                return {"gpr64", "x"};
-            case TaggedGPR64:
-                return {"tagged_gpr64", "t"};
-            case SIMD64:
-                return {"simd64", "d"};
-            case SIMD128:
-                return {"simd128", "q"};
-        }
-        throw std::logic_error("unknown packed allocation type");
-    }
 
     Json anchor(OccurrenceAnchor a)
     {
@@ -88,7 +68,7 @@ namespace
                          AllocationType type,
                          cl::jit::PhysicalLocation location)
     {
-        const std::string prefix = type_name(type).second;
+        const std::string prefix(1, differential::type_name(type).prefix);
         const auto storage = cl::jit::storage(type, location);
         if(location.is_register())
             return prefix + std::to_string(location.reg().number());
@@ -103,7 +83,8 @@ namespace
     }
 
     Json inspect_slice(const differential::Problem &problem,
-                       const Bundle &bundle, const Slice &slice,
+                       const SpillRegion &spills, const Bundle &bundle,
+                       const Slice &slice,
                        std::optional<cl::jit::PhysicalLocation> location)
     {
         const auto &view = slice.coverage;
@@ -134,7 +115,23 @@ namespace
         if(bounds.outgoing)
             result["outgoing"] = *bounds.outgoing;
         if(location)
-            result["location"] = physical(problem, bundle.type, *location);
+        {
+            if(location->is_stack() &&
+               location->stack().kind() ==
+                   cl::jit::StackLocationKind::SpillSlot)
+            {
+                size_t i = 0;
+                while(i < spills.count(bundle.type) &&
+                      spills.slot(bundle.type, i) != *location)
+                    ++i;
+                if(i == spills.count(bundle.type))
+                    throw std::logic_error("unknown spill slot");
+                result["location"] = {
+                    {"spill", i}, {"size", cl::jit::byte_width(bundle.type)}};
+            }
+            else
+                result["location"] = physical(problem, bundle.type, *location);
+        }
 
         if(const auto *conflict = std::get_if<Incompatible>(&slice.requirement))
         {
@@ -155,17 +152,24 @@ namespace
         return result;
     }
 
-    bool apply_split(const cl::jit::AllocationTarget &target,
-                     const PackedProblem &packed, AllocationState &state,
-                     BundleId bundle, const differential::SplitAction &action)
+    bool apply_action(const differential::Problem &problem,
+                      AllocationState &state,
+                      const differential::Action &action)
     {
-        const auto &ids = state.partition(bundle).slices;
+        const auto &packed = problem.packed;
+        const auto &target = problem.target;
+        if(const auto *request =
+               std::get_if<differential::PlacementRequest>(&action.operation))
+            return differential::try_place(target, packed, state, action.bundle,
+                                           action.slice, *request);
+
+        const auto &op = std::get<differential::SplitAction>(action.operation);
+        const auto &ids = state.partition(action.bundle).slices;
         if(action.slice >= ids.size() ||
-           !std::in_range<OccurrenceIndex>(action.index))
+           !std::in_range<OccurrenceIndex>(op.index))
             return false;
         const SliceId parent = ids[action.slice];
-        const Cut cut{static_cast<OccurrenceIndex>(action.index),
-                      action.transfer};
+        const Cut cut{static_cast<OccurrenceIndex>(op.index), op.transfer};
         if(!can_split(packed, state, parent, cut))
             return false;
         split(target, packed, state, parent, cut);
@@ -175,8 +179,7 @@ namespace
     Json inspect(const differential::Problem &problem)
     {
         const auto &scan = problem.scan;
-        const PackedProblem packed =
-            finalize(problem.target, scan, pack(scan), problem.frequencies);
+        const PackedProblem &packed = problem.packed;
         verify_connections(scan, packed);
         // Fixture offsets are checked int32 displacements. Reserve all fixed
         // cells, including any that the scan does not reference.
@@ -192,13 +195,10 @@ namespace
            state.slice_assignments.size() != count)
             throw std::logic_error("incorrect initial allocation state size");
         Json bundles = Json::array();
-        absl::flat_hash_map<OccurrenceAnchor, BundleId> by_anchor;
         for(size_t index = 0; index < count; ++index)
         {
             const BundleId id(static_cast<uint32_t>(index));
             const Bundle &bundle = packed.bundle(id);
-            if(!by_anchor.emplace(bundle.occurrences.at(0).anchor, id).second)
-                throw std::logic_error("duplicate bundle anchor");
             Json anchors = Json::array();
             IntervalIndex definitions = 0;
             for(OccurrenceIndex i = 0; i < bundle.occurrences.size(); ++i)
@@ -215,21 +215,16 @@ namespace
                bundle.interval_by_occurrence.size() !=
                    bundle.occurrences.size())
                 throw std::logic_error("incorrect bundle coverage table size");
-            bundles.push_back({{"type", type_name(bundle.type).first},
-                               {"anchors", std::move(anchors)}});
+            bundles.push_back(
+                {{"type", differential::type_name(bundle.type).name},
+                 {"anchors", std::move(anchors)}});
             if(state.partition(id).slices.size() != 1)
                 throw std::logic_error("expected one initial slice per bundle");
         }
 
         Json accepted = Json::array();
         for(const auto &action: problem.actions)
-        {
-            const auto it = by_anchor.find(action.bundle);
-            if(it == by_anchor.end())
-                throw differential::FormatError("unknown bundle");
-            accepted.push_back(
-                apply_split(problem.target, packed, state, it->second, action));
-        }
+            accepted.push_back(apply_action(problem, state, action));
 
         Json assignment = Json::array();
         for(size_t index = 0; index < count; ++index)
@@ -241,8 +236,8 @@ namespace
                 const Slice &slice = state.slices.at(sid.value());
                 if(slice.bundle != id)
                     throw std::logic_error("slice belongs to another bundle");
-                slices.push_back(inspect_slice(problem, packed.bundle(id),
-                                               slice,
+                slices.push_back(inspect_slice(problem, state.spill_region,
+                                               packed.bundle(id), slice,
                                                state.slice_assignment(sid)));
             }
             assignment.push_back(std::move(slices));

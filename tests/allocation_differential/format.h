@@ -1,6 +1,8 @@
 #ifndef CL_ALLOCATOR_DIFFERENTIAL_FORMAT_H
 #define CL_ALLOCATOR_DIFFERENTIAL_FORMAT_H
 
+#include "placement.h"
+
 #include "jit/allocation/frequency.h"
 #include "jit/allocation/problem.h"
 #include "jit/transfer_storage.h"
@@ -9,16 +11,22 @@
 #include <optional>
 #include <stdexcept>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace cl::jit::allocation::differential
 {
     struct SplitAction
     {
-        OccurrenceAnchor bundle;
-        uint64_t slice;
         uint64_t index;
         std::optional<Position> transfer;
+    };
+
+    struct Action
+    {
+        BundleId bundle;
+        uint64_t slice;
+        std::variant<SplitAction, PlacementRequest> operation;
     };
 
     struct Problem
@@ -27,7 +35,8 @@ namespace cl::jit::allocation::differential
         std::vector<StackExtent> fixed_cells;
         std::vector<Frequency> frequencies;
         LiveRangeScan scan;
-        std::vector<SplitAction> actions;
+        PackedProblem packed;
+        std::vector<Action> actions;
     };
 
     struct FormatError : std::runtime_error
@@ -35,8 +44,18 @@ namespace cl::jit::allocation::differential
         using std::runtime_error::runtime_error;
     };
 
-    // Decode version 1 problems with optional split actions. Resolve bundle
-    // anchors after packing and check slice indices when each action runs.
+    struct TypeName
+    {
+        AllocationType type;
+        const char *name;
+        char prefix;
+    };
+
+    TypeName type_name(AllocationType type);
+
+    // Decode version 1 problems with optional place and split actions. Resolve
+    // bundle anchors after packing and check slice indices when each action
+    // runs.
     Problem parse_problem(std::string_view text);
 }  // namespace cl::jit::allocation::differential
 

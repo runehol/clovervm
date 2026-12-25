@@ -722,9 +722,10 @@ so the tests can populate occupancy through real placements and evictions.
   partition index. Validate the requested location and use the production
   probe and placement paths. Check that rejection preserves assignments,
   partitions, occupancy, pending work and frame extent.
-- [ ] **8h.5b** Extend the C++ runner to execute mixed `Place` and `Split`
-  actions. Translate spill indices to physical slots and report logical
-  indices in the final assignment.
+- [x] **8h.5b** Resolve bundle anchors and typed locations after packing.
+  Execute mixed `Place` and `Split` actions in the [C++ runner](../tests/allocation_differential/main.cpp)
+  using current partition indices. Report acceptance for every action and
+  logical spill indices in the final assignment.
 - [ ] **8h.5c** Extend [mechanism comparisons](#compare-allocation-mechanisms)
   to mixed fixtures covering eviction, rejection, retry and spill reuse.
   Compare acceptance and the final assignment against Lean.
