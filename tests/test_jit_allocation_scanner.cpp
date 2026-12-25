@@ -4,6 +4,7 @@
 #include "jit/aarch64_allocation_constraints.h"
 #include "jit/allocation/allocator_internal.h"
 #include "jit/allocation/packing.h"
+#include "jit/allocation/publication.h"
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
@@ -190,6 +191,44 @@ namespace cl::jit::allocation
             }
         }
 
+        void
+        check_published_occurrences(const LiveRangeScan &scan,
+                                    const detail::AssignedProblem &assigned)
+        {
+            const auto &[problem, state] = assigned;
+            const OccurrenceAssignments locations =
+                detail::publish_occurrences(problem, state);
+
+            absl::flat_hash_map<Anchor, AllocationType> types;
+            for(const LiveRange &range: scan.live_ranges)
+                for(const Occurrence &o: range.occurrences)
+                {
+                    types.emplace(o.anchor, range.type);
+                    ASSERT_TRUE(locations.contains(o.anchor));
+                    if(const auto *fixed = o.requirement.fixed_location_if())
+                        EXPECT_EQ(*fixed, locations.at(o.anchor));
+                }
+            EXPECT_EQ(types.size(), locations.size());
+
+            // Look up each owner independently by binary search, including
+            // when adjacent slices have the same occurrence indices.
+            for(size_t i = 0; i < problem.bundles.size(); ++i)
+            {
+                const BundleId id(static_cast<uint32_t>(i));
+                const Bundle &bundle = problem.bundle(id);
+                for(OccurrenceIndex k = 0; k < bundle.occurrences.size(); ++k)
+                {
+                    const Anchor anchor = bundle.occurrences[k].anchor;
+                    EXPECT_EQ(types.at(anchor), bundle.type);
+                    const auto expected =
+                        state.slice_assignment(state.owning_slice({id, k}));
+                    ASSERT_TRUE(expected);
+                    EXPECT_TRUE(
+                        locations.at(anchor).exactly_matches(*expected));
+                }
+            }
+        }
+
         void check_allocation(const ControlFlowGraph &graph,
                               const AllocationConstraints &constraints,
                               const ScanResult &scanned)
@@ -200,6 +239,7 @@ namespace cl::jit::allocation
             const auto &[problem, state] = assigned.value();
             EXPECT_TRUE(state.pending.empty());
             test::check_assignment(constraints.target(), problem, state);
+            check_published_occurrences(scanned.scan, assigned.value());
         }
     }  // namespace
 
@@ -678,6 +718,8 @@ namespace cl::jit::allocation
             const auto &[problem, state] = assigned.value();
             ASSERT_TRUE(state.pending.empty());
             test::check_assignment(constraints.target(), problem, state);
+
+            check_published_occurrences(scan, assigned.value());
 
             // With no connections, the entire bundle belongs to this
             // definition.

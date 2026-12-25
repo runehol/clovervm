@@ -1819,14 +1819,17 @@ that produced those tables.
 
 ### Occurrence assignments
 
-`OccurrenceAssignments` is a single map from `OccurrenceAnchor` to
-`PhysicalLocation`. Visit the slices in any order and record each slice's
-location under every anchor it owns. Unique anchors and
+[`OccurrenceAssignments`](../src/jit/allocation/publication.h) aliases a single
+map from `OccurrenceAnchor` to `PhysicalLocation`. The bundle supplies the
+allocation type when deriving transfers. Visit the active slices in any order
+and record each slice's location under every anchor it owns. Unique anchors and
 [unique ownership](#the-distinct-occurrence-invariant) give exactly one
 entry per scanned occurrence, including operands, results, temporaries,
 clobbers, recovery uses, edge arguments and parameters.
 
-Each operand has its own entry, eliminating the need for input overrides.
+The emitter's `EffectiveAssignments` provides `input`, `result` and `temporary`
+queries over this map. Each operand has its own entry, eliminating the need
+for input overrides.
 The emitter can compare the entries for a
 [destructive input and result](#destructive-inputs) directly.
 

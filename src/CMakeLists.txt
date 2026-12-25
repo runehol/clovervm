@@ -215,6 +215,8 @@ add_library(libclovervm_objects OBJECT
     jit/allocation/preferences.h
     jit/allocation/problem.cpp
     jit/allocation/problem.h
+    jit/allocation/publication.cpp
+    jit/allocation/publication.h
     jit/allocation/priority.cpp
     jit/allocation/priority.h
     jit/allocation/placement_search.cpp

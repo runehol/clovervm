@@ -879,8 +879,9 @@ with a compatible header and only spills below FP.
 
 ### 9d. Publication
 
-- [ ] **9d.1** Publish one occurrence-anchor-to-physical-location map.
-  Carry `GPR64Tagged` through packing, splitting and publication.
+- [x] **9d.1** [Publish occurrence locations](../src/jit/allocation/publication.cpp)
+  from the active partitions. Check each anchor against its owning slice
+  and each bundle's allocation type, including `GPR64Tagged`, against the scan.
 - [ ] **9d.2** Derive split transfers from ordered partitions, including
   empty slices and several receivers at one point.
 - [ ] **9d.3** Recover each edge binding once from its argument's incident
@@ -897,8 +898,9 @@ with a compatible header and only spills below FP.
 
 - [ ] **9e.1** Connect publication to the materializer. Verify schedule
   ownership and retain `InstructionIdOverlay` for rebuilt branches.
-- [ ] **9e.2** Adapt the emitter, printer and verifier. Check branch
-  operands, temporaries and destructive-input moves after transfers.
+- [ ] **9e.2** Adapt the emitter, printer and verifier. Keep `input`, `result`
+  and `temporary` on `EffectiveAssignments` over the occurrence map. Check
+  branch operands, temporaries and destructive-input moves after transfers.
 
 ### 9f. Recovery and side-by-side verification
 
