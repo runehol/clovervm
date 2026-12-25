@@ -1,6 +1,7 @@
 #include "jit/allocation/live_range_scanner.h"
 
 #include "jit/aarch64_allocation_constraints.h"
+#include "jit/allocation/packing.h"
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
@@ -367,5 +368,100 @@ namespace cl::jit::allocation
         EXPECT_EQ(fixed, std::get<FixedLocation>(
                              ranges[2].occurrences.front().requirement)
                              .location);
+    }
+
+    namespace
+    {
+        enum class ReusedInput
+        {
+            Dying,
+            LiveThrough,
+            Repeated
+        };
+
+        void check_reused_input(ReusedInput scenario)
+        {
+            CompilationSession session{cl::test::compiler_thread()};
+            GraphBuilder builder(session, IRLevel::MachineSSA);
+            Block *entry = builder.emplace_block();
+            const auto a =
+                builder.emplace_parameter<ParameterInstruction>(entry);
+            const auto c =
+                scenario == ReusedInput::Repeated
+                    ? a
+                    : builder.emplace_parameter<ParameterInstruction>(entry);
+            const auto op = builder.emplace_instruction<AndSMIInstruction>(
+                entry, TaggedValueRef(c), TaggedValueRef(a));
+            builder.emplace_instruction<BareReturnInstruction>(
+                entry, scenario == ReusedInput::LiveThrough
+                           ? TaggedValueRef(a)
+                           : TaggedValueRef(op));
+            const auto &graph = *builder.finalize();
+
+            // Reuse operand one even when both operands name the same value.
+            using Requirement = cl::jit::LocationRequirement;
+            const PhysicalLocation fixed = PhysicalLocation::reg(test::gprs[0]);
+            const AllocationConstraints constraints(
+                test::target,
+                {InstructionAllocationConstraints(
+                    op, {{0, AccessTiming::Early, Requirement::fixed(fixed)}},
+                    ResultConstraint{AccessTiming::Late,
+                                     Requirement::same_as_input(1)})});
+            LiveRangeScanner scanner(graph, constraints);
+            ASSERT_TRUE(scanner.scan_blocks());
+            const LiveRangeScan &scan = scanner.result.scan;
+            ASSERT_TRUE(well_formed(test::target, scan));
+            EXPECT_TRUE(feasible(test::target, scan));
+            ASSERT_EQ(1u, scan.connections.size());
+            const Connection &reuse = scan.connections.front();
+            const Occurrence &source = scan.occurrence(reuse.source);
+            const Occurrence &result = scan.occurrence(reuse.destination);
+            EXPECT_EQ(OccurrenceAnchor::operand(op.id(), 1), source.anchor);
+            EXPECT_EQ(2u, source.position);
+            EXPECT_EQ(OccurrenceAnchor::result(op.id()), result.anchor);
+            EXPECT_EQ(3u, result.position);
+            EXPECT_TRUE(
+                std::holds_alternative<AnyRegister>(result.requirement));
+            const auto &other = scan.range(scanner.parameters.at(c.id()).range)
+                                    .occurrences.back();
+            EXPECT_EQ(OccurrenceAnchor::operand(op.id(), 0), other.anchor);
+            EXPECT_EQ(3u, other.position);
+            EXPECT_EQ(fixed,
+                      std::get<FixedLocation>(other.requirement).location);
+
+            const PackingState state = pack(scan);
+            EXPECT_EQ(scenario == ReusedInput::Dying,
+                      state.range(reuse.source.range).owner ==
+                          state.range(reuse.destination.range).owner);
+            const PackedProblem packed =
+                finalize(test::target, scan, state, scanner.result.frequencies);
+            for(const Bundle &bundle: packed.bundles)
+                for(OccurrenceIndex i = 0; i < bundle.occurrences.size(); ++i)
+                    if(bundle.occurrences[i].anchor == source.anchor)
+                    {
+                        const auto connections = bundle.incident(i, i + 1);
+                        ASSERT_EQ(1u, connections.size());
+                        EXPECT_EQ(result.anchor,
+                                  packed.occurrence(connections.front().other)
+                                      .anchor);
+                        return;
+                    }
+            FAIL() << "Missing reused operand after packing";
+        }
+    }  // namespace
+
+    TEST(JitAllocationScanner, MergesDyingReusedInput)
+    {
+        check_reused_input(ReusedInput::Dying);
+    }
+
+    TEST(JitAllocationScanner, KeepsLiveThroughReusedInputSeparate)
+    {
+        check_reused_input(ReusedInput::LiveThrough);
+    }
+
+    TEST(JitAllocationScanner, ConnectsOnlyTheReusedOccurrenceOfARepeatedInput)
+    {
+        check_reused_input(ReusedInput::Repeated);
     }
 }  // namespace cl::jit::allocation

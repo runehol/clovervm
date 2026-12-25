@@ -179,14 +179,15 @@ namespace cl::jit::allocation
         if(instruction.kind() == InstructionKind::Snapshot)
             return Status::ok();
 
+        std::optional<uint32_t> reused_operand;
         absl::InlinedVector<const ProgramValueUseConstraint *, 8> inputs;
         if(override)
         {
             if(override->result_override() &&
                override->result_override()->requirement.kind() ==
                    Kind::SameAsInput)
-                return Status::error(
-                    RegisterAllocationError::UnsupportedSameAsInput);
+                reused_operand =
+                    override->result_override()->requirement.input_index();
             if(!override->input_overrides().empty())
                 inputs.resize(instruction.operand_count(), nullptr);
             for(const auto &input: override->input_overrides())
@@ -197,6 +198,7 @@ namespace cl::jit::allocation
         const bool forwarding = metadata.result_definition_kind ==
                                 ResultDefinitionKind::ForwardingDef;
         std::optional<LiveRangeId> forwarded;
+        std::optional<LiveRangeOccurrence> reused_source;
         // Aliases can put a later operand on the same range as an earlier
         // one. Append in phase order so recorded occurrence indices stay valid.
         for(AccessTiming phase: {AccessTiming::Early, AccessTiming::Late})
@@ -213,7 +215,14 @@ namespace cl::jit::allocation
                     }
                     const auto *input =
                         inputs.empty() ? nullptr : inputs[index];
-                    if((input ? input->timing : AccessTiming::Early) != phase)
+                    AccessTiming timing =
+                        input ? input->timing : AccessTiming::Early;
+                    // The emitter may overwrite the result register before
+                    // reading the other operands. Keep them live through Late.
+                    if(reused_operand)
+                        timing = index == *reused_operand ? AccessTiming::Early
+                                                          : AccessTiming::Late;
+                    if(timing != phase)
                         return;
                     const auto representation = graph_.storage()
                                                     ->instruction(definition)
@@ -228,6 +237,8 @@ namespace cl::jit::allocation
                             OccurrenceAnchor::operand(instruction.id(), index),
                             input ? requirement_for(input->requirement)
                                   : LocationRequirement{AnyRegister{}});
+                    if(reused_operand == index)
+                        reused_source = endpoint;
                     if(forwarding && index == 0)
                     {
                         if(representation != instruction.value_representation())
@@ -257,6 +268,16 @@ namespace cl::jit::allocation
         {
             if(metadata.result_definition_kind != ResultDefinitionKind::Def)
                 fatal("JIT ProgramValue result has no definition");
+            if(reused_operand)
+            {
+                if(!reused_source)
+                    fatal("JIT SameAsInput has no scanned input occurrence");
+                const auto destination =
+                    define(instruction, late(position), AnyRegister{});
+                result.scan.connections.push_back(
+                    {*reused_source, destination});
+                return Status::ok();
+            }
             const ResultConstraint result_constraint =
                 override && override->result_override()
                     ? *override->result_override()

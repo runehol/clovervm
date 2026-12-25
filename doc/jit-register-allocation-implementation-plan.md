@@ -833,8 +833,9 @@ with a compatible header and only spills below FP.
 - [x] **9b.3** Apply ABI entry locations for the header, arguments and
   accumulator. Normalize fixed operand copies, temporaries and clobbers
   into occurrence requirements. Omit separate constraint tables.
-- [ ] **9b.4** Normalize destructive inputs and record `SameAsInput`
-  connections using range IDs and occurrence indices.
+- [x] **9b.4** Keep the reused input Early and the other inputs and
+  result Late. Record the `SameAsInput` connection from the selected
+  operand occurrence to the result using range IDs and occurrence indices.
 - [ ] **9b.5** Match the recorded argument and parameter endpoints by
   parameter ID after the single numbered traversal. Build connections
   without revisiting instructions or searching occurrence lists. Retain
