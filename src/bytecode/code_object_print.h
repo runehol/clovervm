@@ -342,6 +342,13 @@ template <> struct fmt::formatter<cl::CodeObject>
                 disassemble_smi8(code_obj, out, pc++);
                 break;
 
+            case cl::Bytecode::MovSmi:
+                fmt::format_to(out, " ");
+                disassemble_reg(code_obj, out, pc++);
+                fmt::format_to(out, ", ");
+                disassemble_smi8(code_obj, out, pc++);
+                break;
+
             case cl::Bytecode::Ldar:
             case cl::Bytecode::LoadLocalChecked:
             case cl::Bytecode::Star:

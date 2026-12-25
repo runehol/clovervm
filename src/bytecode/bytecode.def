@@ -313,4 +313,6 @@ CL_BYTECODE(CreateFunctionWithClosure, ConstantRegister, Sequential, None)
 CL_BYTECODE(CreateFunctionWithDefaultsAndClosure, ConstantRegisterRegister,
             Sequential, None)
 
+CL_BYTECODE(MovSmi, RegisterSmi8, Sequential, None)
+
 CL_BYTECODE(Invalid, Invalid, Invalid, None)

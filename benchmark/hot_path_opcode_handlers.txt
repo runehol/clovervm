@@ -63,6 +63,7 @@ op_load_attr
 op_load_method
 op_load_local_checked
 op_load_cell_checked
+op_mov_smi
 op_mul
 op_mul_smi
 op_negate

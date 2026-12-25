@@ -311,6 +311,10 @@ namespace cl
                 effects.destination_register(0);
                 break;
 
+            case Bytecode::MovSmi:
+                effects.destination_register(0);
+                break;
+
             case Bytecode::StaGlobal:
                 effects.source_accumulator();
                 break;

@@ -336,6 +336,8 @@ namespace cl
         Expected<uint32_t> emit_lda_true(uint32_t source_offset);
         Expected<uint32_t> emit_lda_false(uint32_t source_offset);
         Expected<uint32_t> emit_lda_smi(uint32_t source_offset, int8_t smi);
+        Expected<uint32_t> emit_mov_smi(uint32_t source_offset,
+                                        uint32_t dst_reg, int8_t smi);
         Expected<uint32_t> emit_lda_constant(uint32_t source_offset,
                                              uint8_t constant_idx);
         Expected<uint32_t> emit_return(uint32_t source_offset);

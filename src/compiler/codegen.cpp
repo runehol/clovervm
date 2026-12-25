@@ -329,26 +329,34 @@ namespace cl
             return ok == AstOperatorKind::IN || ok == AstOperatorKind::NOT_IN;
         }
 
+        std::optional<int8_t> smi8_literal(int32_t node_idx) const
+        {
+            AstKind kind = av.kinds[node_idx];
+            if(kind.node_kind != AstNodeKind::EXPRESSION_LITERAL ||
+               kind.operator_kind != AstOperatorKind::NUMBER)
+            {
+                return std::nullopt;
+            }
+
+            Value value = av.constants[node_idx];
+            if(!value.is_smi8())
+            {
+                return std::nullopt;
+            }
+            return int8_t(value.get_smi());
+        }
+
         std::optional<int8_t> check_binary_acc_smi_immediate(
             AstOperatorKind op_kind, OpTableEntry entry, int32_t rhs_idx) const
         {
-            AstKind rhs_kind = av.kinds[rhs_idx];
-            if(entry.binary_acc_smi == Bytecode::Invalid ||
-               rhs_kind.node_kind != NumericalConstant.node_kind ||
-               rhs_kind.operator_kind != NumericalConstant.operator_kind)
+            if(entry.binary_acc_smi == Bytecode::Invalid)
             {
                 return std::nullopt;
             }
 
-            Value rhs = av.constants[rhs_idx];
-            if(!rhs.is_smi8())
-            {
-                return std::nullopt;
-            }
-
-            int8_t immediate = rhs.get_smi();
-            if(op_kind == AstOperatorKind::LEFTSHIFT &&
-               (immediate < 0 || immediate >= 64))
+            std::optional<int8_t> immediate = smi8_literal(rhs_idx);
+            if(op_kind == AstOperatorKind::LEFTSHIFT && immediate.has_value() &&
+               (*immediate < 0 || *immediate >= 64))
             {
                 return std::nullopt;
             }
@@ -508,9 +516,6 @@ namespace cl
             RegisterIndex register_index;
         };
 
-        static constexpr AstKind NumericalConstant =
-            AstKind(AstNodeKind::EXPRESSION_LITERAL, AstOperatorKind::NUMBER);
-
         Expected<ValueLocation>
         codegen_node_into_value_location(int32_t node_idx)
         {
@@ -548,6 +553,14 @@ namespace cl
         Expected<ScopedRegister> codegen_node_into_a_register(int32_t node_idx)
         {
             uint32_t source_offset = av.source_offsets[node_idx];
+            if(std::optional<int8_t> immediate = smi8_literal(node_idx))
+            {
+                TemporaryReg temp(*code_obj);
+                RegisterIndex reg(temp);
+                CL_TRY(code_obj->emit_mov_smi(source_offset, reg, *immediate));
+                return Expected<ScopedRegister>::ok({reg, std::move(temp)});
+            }
+
             ValueLocation location =
                 CL_TRY(codegen_node_into_value_location(node_idx));
             if(location.is_register() &&
@@ -576,6 +589,12 @@ namespace cl
                                                            RegisterIndex reg)
         {
             uint32_t source_offset = av.source_offsets[node_idx];
+            if(std::optional<int8_t> immediate = smi8_literal(node_idx))
+            {
+                CL_TRY(code_obj->emit_mov_smi(source_offset, reg, *immediate));
+                return Expected<void>::ok();
+            }
+
             ValueLocation location =
                 CL_TRY(codegen_node_into_value_location(node_idx));
             if(location.is_register())

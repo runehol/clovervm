@@ -428,6 +428,17 @@ namespace cl
         return emit_opcode_smi(source_offset, Bytecode::LdaSmi, smi);
     }
 
+    Expected<uint32_t> CodeObjectBuilder::emit_mov_smi(uint32_t source_offset,
+                                                       uint32_t dst_reg,
+                                                       int8_t smi)
+    {
+        uint32_t result =
+            emplace_back(source_offset, uint8_t(Bytecode::MovSmi));
+        emplace_back(source_offset, encode_reg(dst_reg));
+        emplace_back(source_offset, uint8_t(smi));
+        return Expected<uint32_t>::ok(result);
+    }
+
     Expected<uint32_t>
     CodeObjectBuilder::emit_lda_constant(uint32_t source_offset,
                                          uint8_t constant_idx)
