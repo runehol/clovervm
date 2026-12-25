@@ -1927,15 +1927,18 @@ This makes the set a valid input to the parallel transfer semantics.
 
 ### Spill-slot frame layout
 
-Lean keeps logical slots until publication. The replacement C++ allocator
-will evaluate the mapping incrementally. Before assignment, frame layout
-supplies the lower boundary of the ordinary frame. For each fresh slot,
-grow the spill region downwards by the slot width and align the new boundary
-down to the required alignment. Record that signed byte offset in a
-`PhysicalLocation` with stack kind `SpillSlot`. Reusing a slot leaves the
-boundary unchanged. The final frame extent follows from the lowest boundary.
+Lean keeps logical slots until publication. Before assignment, frame layout
+supplies the lower boundary of the ordinary frame. The C++ allocator's
+[`SpillRegion`](../src/jit/allocation/spill_region.h) stores only the current
+boundary. For each fresh slot, subtract the reservation size (at least
+eight bytes) and align down to a multiple of that size. Record the signed
+byte offset in a `PhysicalLocation` with stack kind `SpillSlot`. Reusing a
+slot leaves the boundary unchanged. The caller computes the spill extent,
+including padding, as `int64_t(initial_boundary) - final_boundary`.
+
 Check representability before narrowing to a signed 32-bit displacement.
-An unrepresentable frame is a layout error, separate from allocation feasibility.
+Overflow leaves the boundary unchanged and indicates a layout error,
+separate from allocation feasibility.
 
 To compare C++ with Lean, associate each logical slot with its concrete
 extent at creation. Each new mapping must preserve all previous mappings

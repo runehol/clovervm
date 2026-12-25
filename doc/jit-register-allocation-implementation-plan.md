@@ -640,9 +640,10 @@ Hold packing and the eviction weight function fixed throughout the search.
   using the cached requirement summary.
   Compare with the individual occurrences, including incompatible summaries,
   fixed stack cells and registers outside the allocatable pool.
-- [ ] **8f.2** Supply the spill-region boundary before assignment. Allocate
-  aligned, downward-growing physical offsets for fresh slots, check signed
-  displacement overflow and report the resulting extent.
+- [x] **8f.2** Supply the [spill-region boundary](../src/jit/allocation/spill_region.h)
+  before assignment. Allocate aligned, downward-growing physical offsets
+  for fresh slots. On overflow leave the boundary unchanged. The caller
+  computes the extent from the initial and final boundaries.
 - [ ] **8f.3** Create and enumerate spill slots by size class. Supply only
   candidates matching the allocation width to `accepts`. Reusing an existing
   slot must leave the frame extent unchanged.

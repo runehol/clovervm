@@ -86,7 +86,8 @@ namespace cl::jit::allocation
     TEST(JitAllocationSplit, OccurrenceOwnersFollowActivePartition)
     {
         const PackedProblem problem = pack_example();
-        AllocationState state = initial_allocation_state(test::target, problem);
+        AllocationState state =
+            initial_allocation_state(test::target, problem, 0);
         const BundleId id(0);
         const auto &ids = state.partition(id).slices;
         const auto check_owners = [&] {
@@ -119,7 +120,8 @@ namespace cl::jit::allocation
     TEST(JitAllocationSplit, ReplaceParentAndKeepRetiredIdsReadable)
     {
         const PackedProblem problem = pack_example();
-        AllocationState state = initial_allocation_state(test::target, problem);
+        AllocationState state =
+            initial_allocation_state(test::target, problem, 0);
         const auto &ids = state.partition(BundleId(0)).slices;
         const SliceId root = ids.front();
         const SplitResult first =
@@ -158,7 +160,8 @@ namespace cl::jit::allocation
     TEST(JitAllocationSplit, SplitEmptySliceBetweenTwoTransfers)
     {
         const PackedProblem problem = pack_example();
-        AllocationState state = initial_allocation_state(test::target, problem);
+        AllocationState state =
+            initial_allocation_state(test::target, problem, 0);
         const auto &ids = state.partition(BundleId(0)).slices;
         const SplitResult first =
             split(test::target, problem, state, ids.front(), {1, 2});
@@ -199,7 +202,8 @@ namespace cl::jit::allocation
             {}};
         const PackedProblem problem =
             finalize(test::target, scan, pack(scan), uniform);
-        AllocationState state = initial_allocation_state(test::target, problem);
+        AllocationState state =
+            initial_allocation_state(test::target, problem, 0);
         const auto &ids = state.partition(BundleId(0)).slices;
         const SplitResult first =
             split(test::target, problem, state, ids.front(), {1, 2});
@@ -222,7 +226,8 @@ namespace cl::jit::allocation
     TEST(JitAllocationSplit, RejectionDoesNotChangeState)
     {
         const PackedProblem problem = pack_example();
-        AllocationState state = initial_allocation_state(test::target, problem);
+        AllocationState state =
+            initial_allocation_state(test::target, problem, 0);
         const auto &ids = state.partition(BundleId(0)).slices;
         const SliceId root = ids.front();
         const SplitResult children =

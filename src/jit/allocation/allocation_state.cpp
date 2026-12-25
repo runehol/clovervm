@@ -50,9 +50,10 @@ namespace cl::jit::allocation
     }
 
     AllocationState initial_allocation_state(const AllocationTarget &target,
-                                             const PackedProblem &problem)
+                                             const PackedProblem &problem,
+                                             int32_t spill_boundary)
     {
-        AllocationState state;
+        AllocationState state(spill_boundary);
         const size_t count = problem.bundles.size();
         state.slices.reserve(count);
         state.slice_assignments.reserve(count);

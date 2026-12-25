@@ -3,10 +3,12 @@
 
 #include "jit/allocation/priority.h"
 #include "jit/allocation/requirements.h"
+#include "jit/allocation/spill_region.h"
 #include "jit/physical_location.h"
 #include "util/dense_id.h"
 
 #include <absl/container/inlined_vector.h>
+#include <cstdint>
 #include <optional>
 #include <vector>
 
@@ -36,6 +38,12 @@ namespace cl::jit::allocation
 
     struct AllocationState
     {
+        explicit AllocationState(int32_t spill_boundary)
+            : spill_region(spill_boundary)
+        {
+        }
+
+        SpillRegion spill_region;
         std::vector<Slice> slices;
         std::vector<std::optional<PhysicalLocation>> slice_assignments;
         std::vector<BundlePartition> bundle_partitions;
@@ -67,7 +75,8 @@ namespace cl::jit::allocation
 
     // Requires a problem finalized with this target.
     AllocationState initial_allocation_state(const AllocationTarget &target,
-                                             const PackedProblem &problem);
+                                             const PackedProblem &problem,
+                                             int32_t spill_boundary);
 }  // namespace cl::jit::allocation
 
 #endif  // CL_JIT_ALLOCATION_ALLOCATION_STATE_H

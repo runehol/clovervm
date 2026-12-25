@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <variant>
 
 namespace cl::jit::allocation
@@ -39,17 +40,55 @@ namespace cl::jit::allocation
     TEST(JitAllocationState, EmptyProblem)
     {
         const AllocationState state =
-            initial_allocation_state(test::target, {});
+            initial_allocation_state(test::target, {}, -48);
+        EXPECT_EQ(-48, state.spill_region.boundary());
         EXPECT_TRUE(state.slices.empty());
         EXPECT_TRUE(state.slice_assignments.empty());
         EXPECT_TRUE(state.bundle_partitions.empty());
+    }
+
+    TEST(JitAllocationState, FreshSpillsGrowDownwardWithAlignment)
+    {
+        using enum AllocationType;
+        constexpr int32_t initial = -48;
+        AllocationState state =
+            initial_allocation_state(test::target, {}, initial);
+        SpillRegion &region = state.spill_region;
+        const auto check = [&](AllocationType type, int32_t expected) {
+            const auto location = region.allocate(type);
+            ASSERT_TRUE(location);
+            ASSERT_TRUE(location->is_stack());
+            EXPECT_EQ(StackLocationKind::SpillSlot, location->stack().kind());
+            EXPECT_EQ(expected, location->stack().byte_offset());
+            EXPECT_EQ(expected, region.boundary());
+        };
+        check(GPR64, -56);
+        check(SIMD128, -80);
+        check(TaggedGPR64, -88);
+        EXPECT_EQ(40, int64_t(initial) - region.boundary());
+        check(SIMD64, -96);
+        check(GPR32, -104);
+        check(GPR32, -112);
+    }
+
+    TEST(JitAllocationState, SpillOverflowPreservesBoundary)
+    {
+        constexpr int32_t lowest = std::numeric_limits<int32_t>::min();
+        SpillRegion region(lowest + 15);
+        EXPECT_FALSE(region.allocate(AllocationType::SIMD128));
+        EXPECT_EQ(lowest + 15, region.boundary());
+        const auto last = region.allocate(AllocationType::GPR64);
+        ASSERT_TRUE(last);
+        EXPECT_EQ(lowest, last->stack().byte_offset());
+        EXPECT_FALSE(region.allocate(AllocationType::GPR64));
+        EXPECT_EQ(lowest, region.boundary());
     }
 
     TEST(JitAllocationState, OneUnassignedWholeSlicePerBundle)
     {
         const PackedProblem problem = pack_example();
         const AllocationState state =
-            initial_allocation_state(test::target, problem);
+            initial_allocation_state(test::target, problem, 0);
         ASSERT_EQ(3u, problem.bundles.size());
         ASSERT_EQ(problem.bundles.size(), state.bundle_partitions.size());
         ASSERT_EQ(problem.bundles.size(), state.slices.size());
@@ -82,7 +121,7 @@ namespace cl::jit::allocation
     {
         const PackedProblem problem = pack_example();
         const AllocationState state =
-            initial_allocation_state(test::target, problem);
+            initial_allocation_state(test::target, problem, 0);
         const auto whole = [&](BundleId id) -> const Slice & {
             return state.slice(state.partition(id).slices.front());
         };
@@ -114,7 +153,7 @@ namespace cl::jit::allocation
     TEST(JitAllocationState, SliceIdsSurviveGrowthOfBothVectors)
     {
         const PackedProblem problem = pack_example();
-        AllocationState state;
+        AllocationState state(0);
         const BundleId id(0);
         const SliceId first = state.add_slice(
             make_slice(test::target, problem, id, {0, 1, std::nullopt, 2}));
