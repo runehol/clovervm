@@ -50,8 +50,26 @@ namespace cl::jit::regalloc
                 assert(location);
                 for(OccurrenceIndex i = bounds.begin_idx; i < bounds.end_idx;
                     ++i)
-                    result.assignments.emplace(bundle.occurrences[i].anchor,
-                                               *location);
+                {
+                    const OccurrenceAnchor anchor =
+                        bundle.occurrences[i].anchor;
+                    result.assignments.emplace(anchor, *location);
+                    // Each binding is indexed at both ends. Publish it only
+                    // from the argument, even when packing merged the ranges.
+                    if(anchor.kind() != OccurrenceAnchor::Kind::EdgeArgument)
+                        continue;
+                    for(const IncidentConnection &binding:
+                        bundle.incident(i, i + 1))
+                    {
+                        const SliceId parameter =
+                            state.owning_slice(binding.other);
+                        const auto destination =
+                            state.slice_assignment(parameter);
+                        assert(destination);
+                        add_transfer(result.edges, anchor.edge_id(),
+                                     bundle.type, *location, *destination);
+                    }
+                }
 
                 // All receivers at P read its original source. An empty slice
                 // can receive at P and then supply a later point Q.

@@ -885,7 +885,7 @@ with a compatible header and only spills below FP.
 - [x] **9d.2** Publish occurrence assignments and split transfers in one
   traversal of the ordered partitions. Handle empty slices and repeated
   receivers. Omit identities and group transfers across bundles by position.
-- [ ] **9d.3** Recover each edge binding once from its argument's incident
+- [x] **9d.3** Recover each edge binding once from its argument's incident
   entry, independently of packing and subsequent splits.
 - [ ] **9d.4** Verify identity elimination and parallel sets for both
   split and edge transfers.

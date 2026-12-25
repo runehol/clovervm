@@ -100,5 +100,84 @@ namespace cl::jit::regalloc
         const auto published = publish(problem, state);
         EXPECT_EQ(3u, published.assignments.size());
         EXPECT_TRUE(published.splits.empty());
+        EXPECT_TRUE(published.edges.empty());
+    }
+
+    TEST(JitAllocationPublication, LoopBackedgeSwapsOverlappingRanges)
+    {
+        const BlockEdgeId back(7);
+        const auto problem =
+            prepare({{{GPR64Raw,
+                       {{1, Def, A::result(InstructionId(0)), fixed(x0)},
+                        {4, Use, A::edge_argument(back, 1), fixed(x0)}}},
+                      {GPR64Raw,
+                       {{1, Def, A::result(InstructionId(1)), fixed(x1)},
+                        {4, Use, A::edge_argument(back, 0), fixed(x1)}}}},
+                     {{{LiveRangeId(0), 1}, {LiveRangeId(1), 0}},
+                      {{LiveRangeId(1), 1}, {LiveRangeId(0), 0}}}});
+        ASSERT_EQ(2u, problem.bundles.size());
+        auto state = initial_allocation_state(test::target, problem, 0);
+        ASSERT_EQ(AssignmentStatus::Complete,
+                  assign(test::target, problem, uniform, state));
+        const auto published = publish(problem, state);
+        ASSERT_EQ(1u, published.edges.size());
+        const ParallelTransfer expected{{GPR64Raw, x0, x1}, {GPR64Raw, x1, x0}};
+        EXPECT_TRUE(
+            std::ranges::is_permutation(expected, published.edges.at(back)));
+    }
+
+    TEST(JitAllocationPublication, RepeatedArgumentsOmitOnlyTheCoalescedBinding)
+    {
+        const BlockEdgeId edge(3);
+        const auto problem = prepare(
+            {{{GPR64Tagged,
+               {{1, Def, A::result(InstructionId(0)), fixed(x0)},
+                {4, Use, A::edge_argument(edge, 0), fixed(x0)},
+                {4, Use, A::edge_argument(edge, 1), fixed(x0)},
+                {4, Use, A::edge_argument(edge, 2), fixed(x0)}}},
+              {GPR64Tagged, {{7, Def, A::result(InstructionId(1)), fixed(x0)}}},
+              {GPR64Tagged, {{7, Def, A::result(InstructionId(2)), fixed(x1)}}},
+              {GPR64Tagged,
+               {{7, Def, A::result(InstructionId(3)), fixed(x2)}}}},
+             {{{LiveRangeId(0), 1}, {LiveRangeId(1), 0}},
+              {{LiveRangeId(0), 2}, {LiveRangeId(2), 0}},
+              {{LiveRangeId(0), 3}, {LiveRangeId(3), 0}}}});
+        ASSERT_EQ(3u, problem.bundles.size());
+        auto state = initial_allocation_state(test::target, problem, 0);
+        ASSERT_EQ(AssignmentStatus::Complete,
+                  assign(test::target, problem, uniform, state));
+        const auto published = publish(problem, state);
+        ASSERT_EQ(1u, published.edges.size());
+        const ParallelTransfer expected{{GPR64Tagged, x0, x1},
+                                        {GPR64Tagged, x0, x2}};
+        EXPECT_TRUE(
+            std::ranges::is_permutation(expected, published.edges.at(edge)));
+    }
+
+    TEST(JitAllocationPublication, SplitPackedEndpointsMoveOnlyOnTheirEdge)
+    {
+        const BlockEdgeId taken(4), other(5);
+        const auto problem = prepare(
+            {{{GPR64Raw,
+               {{1, Def, A::result(InstructionId(0)), fixed(x0)},
+                {4, Use, A::edge_argument(taken, 0), fixed(x0)},
+                {4, Use, A::edge_argument(other, 0), fixed(x0)}}},
+              {GPR64Raw, {{7, Def, A::result(InstructionId(1)), fixed(x1)}}},
+              {GPR64Raw, {{11, Def, A::result(InstructionId(2)), fixed(x0)}}}},
+             {{{LiveRangeId(0), 1}, {LiveRangeId(1), 0}},
+              {{LiveRangeId(0), 2}, {LiveRangeId(2), 0}}}});
+        ASSERT_EQ(1u, problem.bundles.size());
+        auto state = initial_allocation_state(test::target, problem, 0);
+        const SliceId parent = state.partition(BundleId(0)).slices.front();
+        const auto parts =
+            split(test::target, problem, state, parent, {3, std::nullopt});
+        split(test::target, problem, state, parts.right, {4, std::nullopt});
+        ASSERT_EQ(AssignmentStatus::Complete,
+                  assign(test::target, problem, uniform, state));
+        const auto published = publish(problem, state);
+        EXPECT_TRUE(published.splits.empty());
+        ASSERT_EQ(1u, published.edges.size());
+        EXPECT_EQ((ParallelTransfer{{GPR64Raw, x0, x1}}),
+                  published.edges.at(taken));
     }
 }  // namespace cl::jit::regalloc

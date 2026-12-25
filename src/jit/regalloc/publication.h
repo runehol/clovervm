@@ -18,6 +18,7 @@ namespace cl::jit::regalloc
     {
         OccurrenceAssignments assignments;
         absl::flat_hash_map<Position, ParallelTransfer> splits;
+        absl::flat_hash_map<BlockEdgeId, ParallelTransfer> edges;
     };
 
     // Requires a complete assignment. The publication owns its tables.
