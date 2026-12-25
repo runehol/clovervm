@@ -470,6 +470,22 @@ class deque:
         self._deque_version += 1
         old_slots = None
 
+    def reverse(self, /):
+        """Reverse the deque in place."""
+        size = self._deque_size
+        if size < 2:
+            return
+        slots = self._deque_slots
+        head = self._deque_head
+        capacity = len(slots)
+        # Keep the version unchanged so active iterators resume at their offset.
+        for offset in range(size // 2):
+            left = (head + offset) % capacity
+            right = (head + size - 1 - offset) % capacity
+            item = slots[left]
+            slots[left] = slots[right]
+            slots[right] = item
+
     def copy(self, /):
         """Return a shallow copy of the deque."""
         cls = _runtime_type(self)
