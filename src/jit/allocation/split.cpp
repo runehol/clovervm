@@ -1,6 +1,8 @@
 #include "jit/allocation/split.h"
 
+#include <algorithm>
 #include <cassert>
+#include <utility>
 
 namespace cl::jit::allocation
 {
@@ -51,6 +53,62 @@ namespace cl::jit::allocation
         if(right.incoming == right.outgoing)
             right.outgoing.reset();
         return {left, right};
+    }
+
+    namespace
+    {
+        auto parent_position(const AllocationState &state, auto &ids,
+                             SliceId parent)
+        {
+            // Equal starts imply an empty preceding slice, so incoming
+            // points strictly increase within each group of equal starts.
+            const auto key = [&](SliceId id) {
+                const SliceBounds &b = state.slice(id).bounds;
+                return std::pair{b.begin_idx, b.incoming};
+            };
+            return std::ranges::lower_bound(ids, key(parent), {}, key);
+        }
+    }  // namespace
+
+    bool can_split(const PackedProblem &problem, const AllocationState &state,
+                   SliceId parent, const Cut &cut)
+    {
+        if(parent.value() >= state.slices.size() ||
+           state.slice_assignment(parent))
+            return false;
+        const Slice &slice = state.slice(parent);
+        if(!legal_cut(problem.bundle(slice.bundle), slice.bounds, cut))
+            return false;
+
+        // A retired parent shares its key with its left child.
+        const auto &ids = state.partition(slice.bundle).slices;
+        const auto it = parent_position(state, ids, parent);
+        return it != ids.end() && *it == parent;
+    }
+
+    SplitResult split(const AllocationTarget &target,
+                      const PackedProblem &problem, AllocationState &state,
+                      SliceId parent, const Cut &cut)
+    {
+        assert(parent.value() < state.slices.size());
+        assert(!state.slice_assignment(parent));
+        const BundleId id = state.slice(parent).bundle;
+        const SliceBounds &bounds = state.slice(parent).bounds;
+        assert(legal_cut(problem.bundle(id), bounds, cut));
+
+        auto &ids = state.partition(id).slices;
+        const auto it = parent_position(state, ids, parent);
+        assert(it != ids.end() && *it == parent);
+
+        // Appending may invalidate bounds, but not the partition iterator.
+        const SplitBounds children = split_bounds(bounds, cut);
+        const SliceId left =
+            state.add_slice(make_slice(target, problem, id, children.left));
+        const SliceId right =
+            state.add_slice(make_slice(target, problem, id, children.right));
+        *it = left;
+        ids.insert(it + 1, right);
+        return SplitResult{left, right};
     }
 
     std::optional<Cut> find_cut(const Bundle &bundle, const SliceBounds &bounds)

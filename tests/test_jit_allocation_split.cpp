@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <variant>
 #include <vector>
 
 namespace cl::jit::allocation
@@ -81,6 +82,140 @@ namespace cl::jit::allocation
                 EXPECT_TRUE(legal_cut(bundle, bounds, *fallback));
         }
     }  // namespace
+
+    TEST(JitAllocationSplit, ReplaceParentAndKeepRetiredIdsReadable)
+    {
+        const PackedProblem problem = pack_example();
+        AllocationState state = initial_allocation_state(test::target, problem);
+        const auto &ids = state.partition(BundleId(0)).slices;
+        const SliceId root = ids.front();
+        const SplitResult first =
+            split(test::target, problem, state, root, {5, std::nullopt});
+        ASSERT_EQ(2u, ids.size());
+        EXPECT_EQ(first.left, ids.front());
+        EXPECT_EQ(first.right, ids.back());
+        EXPECT_FALSE(state.slice(first.left).bounds.outgoing);
+        EXPECT_FALSE(state.slice(first.right).bounds.incoming);
+        const PhysicalLocation x0 = PhysicalLocation::reg(test::gprs[0]);
+        state.slice_assignments[first.right.value()] = x0;
+
+        // Split the first slice, then the middle, reusing the incoming point.
+        const SplitResult second =
+            split(test::target, problem, state, first.left, {1, 6});
+        const SplitResult third =
+            split(test::target, problem, state, second.right, {2, 6});
+        const BundlePartition expected{
+            {second.left, third.left, third.right, first.right}};
+        EXPECT_EQ(expected.slices, ids);
+        EXPECT_EQ(x0, state.slice_assignment(first.right));
+        EXPECT_FALSE(state.slice_assignment(third.left));
+        EXPECT_FALSE(state.slice_assignment(third.right));
+        EXPECT_EQ(6u, state.slice(second.left).bounds.outgoing);
+        const Slice &use = state.slice(third.left);
+        EXPECT_EQ(6u, use.bounds.incoming);
+        EXPECT_FALSE(use.bounds.outgoing);
+        EXPECT_EQ(6u, state.slice(third.right).bounds.incoming);
+        EXPECT_FALSE(use.splittable);
+        EXPECT_EQ(EvictionRank::UnsplittableHalfInstruction, use.priority.rank);
+        EXPECT_EQ(7u, state.slices.size());
+        EXPECT_EQ(7u, state.slice(root).bounds.end_idx);
+        EXPECT_EQ(5u, state.slice(second.right).bounds.end_idx);
+    }
+
+    TEST(JitAllocationSplit, SplitEmptySliceBetweenTwoTransfers)
+    {
+        const PackedProblem problem = pack_example();
+        AllocationState state = initial_allocation_state(test::target, problem);
+        const auto &ids = state.partition(BundleId(0)).slices;
+        const SplitResult first =
+            split(test::target, problem, state, ids.front(), {1, 2});
+        const SplitResult last =
+            split(test::target, problem, state, first.right, {1, 6});
+        const SplitResult middle =
+            split(test::target, problem, state, last.left, {1, 4});
+        const BundlePartition expected{
+            {first.left, middle.left, middle.right, last.right}};
+        EXPECT_EQ(expected.slices, ids);
+        for(const SliceId id: {middle.left, middle.right})
+        {
+            const Slice &s = state.slice(id);
+            EXPECT_EQ(1u, s.bounds.begin_idx);
+            EXPECT_EQ(1u, s.bounds.end_idx);
+            EXPECT_FALSE(s.splittable);
+            EXPECT_TRUE(std::holds_alternative<AnyLocation>(
+                std::get<LocationRequirement>(s.requirement)));
+        }
+        const SliceCoverage &left = state.slice(middle.left).coverage;
+        const SliceCoverage &right = state.slice(middle.right).coverage;
+        EXPECT_EQ(2u, left.start);
+        EXPECT_EQ(4u, left.stop);
+        EXPECT_EQ(4u, right.start);
+        EXPECT_EQ(6u, right.stop);
+    }
+
+    TEST(JitAllocationSplit, LocateSecondEmptySliceWithSameBeginIndex)
+    {
+        using A = OccurrenceAnchor;
+        constexpr Frequency uniform[] = {{0, 1}};
+        const LiveRangeScan scan{
+            {{AllocationType::GPR64,
+              {{1, OccurrenceKind::Def, A::result(InstructionId(0)),
+                AnyRegister{}, true},
+               {10, OccurrenceKind::Use, A::operand(InstructionId(1), 0),
+                AnyRegister{}, true}}}},
+            {}};
+        const PackedProblem problem =
+            finalize(test::target, scan, pack(scan), uniform);
+        AllocationState state = initial_allocation_state(test::target, problem);
+        const auto &ids = state.partition(BundleId(0)).slices;
+        const SplitResult first =
+            split(test::target, problem, state, ids.front(), {1, 2});
+        const SplitResult second =
+            split(test::target, problem, state, first.right, {1, 6});
+        const SplitResult third =
+            split(test::target, problem, state, second.right, {1, 10});
+
+        // Both empty slices own [1, 1). Only the second receives at 6.
+        ASSERT_TRUE(can_split(problem, state, second.left, {1, 4}));
+        ASSERT_TRUE(can_split(problem, state, third.left, {1, 8}));
+        const SplitResult middle =
+            split(test::target, problem, state, third.left, {1, 8});
+        const BundlePartition expected{
+            {first.left, second.left, middle.left, middle.right, third.right}};
+        EXPECT_EQ(expected.slices, ids);
+        EXPECT_FALSE(can_split(problem, state, third.left, {1, 8}));
+    }
+
+    TEST(JitAllocationSplit, RejectionDoesNotChangeState)
+    {
+        const PackedProblem problem = pack_example();
+        AllocationState state = initial_allocation_state(test::target, problem);
+        const auto &ids = state.partition(BundleId(0)).slices;
+        const SliceId root = ids.front();
+        const SplitResult children =
+            split(test::target, problem, state, root, {2, 6});
+        state.slice_assignments[children.left.value()] =
+            PhysicalLocation::reg(test::gprs[0]);
+        const auto partition = ids;
+        const auto assignments = state.slice_assignments;
+        const auto reject = [&](SliceId id, Cut cut) {
+            EXPECT_FALSE(can_split(problem, state, id, cut));
+            EXPECT_EQ(partition, ids);
+            EXPECT_EQ(assignments, state.slice_assignments);
+            EXPECT_EQ(assignments.size(), state.slices.size());
+        };
+        reject(SliceId(3), {1, 6});
+        // The retired root and its active left child have the same key.
+        reject(root, {1, 6});
+        reject(children.left, {1, 6});
+        reject(children.right, {3, 7});
+        // The assigned left child still supplies both receivers at 6.
+        ASSERT_TRUE(can_split(problem, state, children.right, {3, 6}));
+        const SplitResult result =
+            split(test::target, problem, state, children.right, {3, 6});
+        EXPECT_FALSE(state.slice(result.left).bounds.outgoing);
+        EXPECT_EQ(6u, state.slice(result.right).bounds.incoming);
+    }
 
     TEST(JitAllocationSplit, ArbitraryCutsRespectOccurrenceTiming)
     {

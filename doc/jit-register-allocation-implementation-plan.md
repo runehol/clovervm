@@ -597,8 +597,10 @@ Hold packing and the eviction weight function fixed throughout the search.
 - [x] **8e.2** Derive [both children's bounds](jit-register-allocation-strategies.md#updating-split-points)
   from the parent and cut alone. Check cached outgoing points against
   adjacency, including repeated incoming and outgoing boundaries.
-- [ ] **8e.3** Require an active, unassigned parent. Construct both children
-  and replace its ID in the ordered partition. Rejection leaves state unchanged.
+- [x] **8e.3** Separate [`can_split` and `split`](../src/jit/allocation/split.cpp).
+  [Locate the parent by binary search](jit-register-allocation-strategies.md#locating-a-parent-for-splitting)
+  on `(begin_idx, incoming)`. Append both children and replace the active,
+  unassigned parent in the partition. Retired IDs remain readable.
 - [ ] **8e.4** Find the owning slice by [binary search on exclusive ends](jit-register-allocation-strategies.md#looking-up-an-occurrence-during-assignment).
   Check consecutive empty slices against a linear scan.
 - [ ] **8e.5** Run split actions through both differential runners. Compare

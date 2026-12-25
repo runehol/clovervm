@@ -2890,7 +2890,8 @@ empty assignment together. The caller updates the partition. IDs survive
 vector growth, so callers can reacquire references after adding slices.
 
 Placement and eviction change the assignment without changing the slice.
-Splitting creates two new slices and replaces the parent ID in the partition.
+Splitting appends two new slices and replaces the parent ID in the partition.
+Retired slices remain readable by ID. Only partition members are active.
 Publication will derive the occurrence map and transfer schedule from the
 completed state and the immutable problem.
 
@@ -3044,6 +3045,27 @@ three jumps are possible, through `AnyLocation`, `AnyRegister` and a fixed
 location. Construction takes linear time. A query takes at most two
 successful tightenings and one failed intersection, independent of the
 slice length.
+
+### Locating a parent for splitting
+
+The pending queue holds stable slice IDs. To locate a parent in its bundle's
+partition, [`split`](../src/jit/allocation/split.cpp) uses
+`std::ranges::lower_bound` on `(beginIdx, incoming)`. This key strictly
+increases between adjacent slices `A` and `B`.
+
+- If `A` is nonempty, `A.beginIdx < A.endIdx = B.beginIdx`.
+- If `A` is empty, the indices coincide and
+  [adjacency and ordering](#adjacency-and-ordering) give
+  `A.incoming < A.outgoing = B.incoming`.
+
+Lookup takes O(log s) for `s` active slices. A retired parent shares its
+key with its left child, so membership also requires an exact ID match.
+
+Callers with arbitrary requests, including the differential runner, must
+first use `can_split` to check the ID, membership, absence of an assignment
+and cut legality. The strategy can call `split` directly once it has chosen
+a legal cut for an active, unassigned slice. Debug assertions check these
+preconditions using the same lookup needed for replacement.
 
 ### Looking up an occurrence during assignment
 
