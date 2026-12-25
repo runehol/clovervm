@@ -1,6 +1,6 @@
 #include "jit_allocation_reference.h"
 
-#include "jit/allocation/split.h"
+#include "jit/regalloc/split.h"
 
 #include <absl/container/flat_hash_map.h>
 #include <gtest/gtest.h>
@@ -11,7 +11,7 @@
 #include <optional>
 #include <variant>
 
-namespace cl::jit::allocation::test
+namespace cl::jit::regalloc::test
 {
     std::vector<Interval> reference_coverage(const Bundle &bundle,
                                              const SliceBounds &bounds)
@@ -263,4 +263,4 @@ namespace cl::jit::allocation::test
         }
         check_pending(state.pending, pending);
     }
-}  // namespace cl::jit::allocation::test
+}  // namespace cl::jit::regalloc::test

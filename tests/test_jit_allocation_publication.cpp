@@ -1,7 +1,7 @@
-#include "jit/allocation/publication.h"
+#include "jit/regalloc/publication.h"
 
-#include "jit/allocation/assignment.h"
-#include "jit/allocation/split.h"
+#include "jit/regalloc/assignment.h"
+#include "jit/regalloc/split.h"
 #include "jit_allocation_reference.h"
 #include "jit_allocation_target.h"
 
@@ -10,7 +10,7 @@
 #include <algorithm>
 #include <optional>
 
-namespace cl::jit::allocation
+namespace cl::jit::regalloc
 {
     namespace
     {
@@ -48,7 +48,7 @@ namespace cl::jit::allocation
                   assign(test::target, problem, uniform, state));
         test::check_assignment(test::target, problem, state);
 
-        const auto published = detail::publish(problem, state);
+        const auto published = publish(problem, state);
         EXPECT_EQ(4u, published.assignments.size());
         EXPECT_EQ(x1, published.assignments.at(A::operand(call, 1)));
         ASSERT_EQ(1u, published.splits.size());
@@ -72,7 +72,7 @@ namespace cl::jit::allocation
         auto state = initial_allocation_state(test::target, problem, 0);
         ASSERT_EQ(AssignmentStatus::Complete,
                   assign(test::target, problem, uniform, state));
-        const auto published = detail::publish(problem, state);
+        const auto published = publish(problem, state);
         ASSERT_EQ(1u, published.splits.size());
         const ParallelTransfer expected{{GPR64Raw, x0, x1},
                                         {GPR64Tagged, x1, x0}};
@@ -97,8 +97,8 @@ namespace cl::jit::allocation
         split(test::target, problem, state, parts.left, {1, 2});
         ASSERT_EQ(AssignmentStatus::Complete,
                   assign(test::target, problem, uniform, state));
-        const auto published = detail::publish(problem, state);
+        const auto published = publish(problem, state);
         EXPECT_EQ(3u, published.assignments.size());
         EXPECT_TRUE(published.splits.empty());
     }
-}  // namespace cl::jit::allocation
+}  // namespace cl::jit::regalloc

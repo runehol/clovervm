@@ -1,6 +1,6 @@
-#include "jit/allocation/place.h"
-#include "jit/allocation/placement_search.h"
-#include "jit/allocation/split.h"
+#include "jit/regalloc/place.h"
+#include "jit/regalloc/placement_search.h"
+#include "jit/regalloc/split.h"
 
 #include "allocation_differential/placement.h"
 #include "jit_allocation_target.h"
@@ -9,7 +9,7 @@
 
 #include <cstdint>
 
-namespace cl::jit::allocation
+namespace cl::jit::regalloc
 {
     namespace
     {
@@ -319,4 +319,4 @@ namespace cl::jit::allocation
             EXPECT_EQ(0u, state.spill_region.count(GPR64Raw));
         }
     }
-}  // namespace cl::jit::allocation
+}  // namespace cl::jit::regalloc

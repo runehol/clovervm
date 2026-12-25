@@ -1,5 +1,5 @@
-#include "jit/allocation/packing.h"
-#include "jit/allocation/requirements.h"
+#include "jit/regalloc/packing.h"
+#include "jit/regalloc/requirements.h"
 
 #include "jit_allocation_target.h"
 
@@ -9,7 +9,7 @@
 #include <optional>
 #include <vector>
 
-namespace cl::jit::allocation
+namespace cl::jit::regalloc
 {
     namespace
     {
@@ -221,4 +221,4 @@ namespace cl::jit::allocation
             }
         }
     }
-}  // namespace cl::jit::allocation
+}  // namespace cl::jit::regalloc

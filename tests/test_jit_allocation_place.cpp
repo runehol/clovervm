@@ -1,5 +1,5 @@
-#include "jit/allocation/place.h"
-#include "jit/allocation/split.h"
+#include "jit/regalloc/place.h"
+#include "jit/regalloc/split.h"
 
 #include "allocation_differential/placement.h"
 #include "jit_allocation_reference.h"
@@ -12,7 +12,7 @@
 #include <optional>
 #include <variant>
 
-namespace cl::jit::allocation
+namespace cl::jit::regalloc
 {
     namespace
     {
@@ -427,4 +427,4 @@ namespace cl::jit::allocation
         test::check_histories(test::target, eviction_problem(), 0);
         test::check_histories(test::target, placement_problem(), 0);
     }
-}  // namespace cl::jit::allocation
+}  // namespace cl::jit::regalloc

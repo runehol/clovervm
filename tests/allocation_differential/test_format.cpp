@@ -1,8 +1,8 @@
 #include "format.h"
 
 #include "../jit_allocation_reference.h"
-#include "jit/allocation/assignment.h"
-#include "jit/allocation/packing.h"
+#include "jit/regalloc/assignment.h"
+#include "jit/regalloc/packing.h"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -12,7 +12,7 @@
 #include <limits>
 #include <string>
 
-namespace cl::jit::allocation::differential
+namespace cl::jit::regalloc::differential
 {
     namespace
     {
@@ -366,4 +366,4 @@ namespace cl::jit::allocation::differential
             EXPECT_THROW(parse_problem(j.dump()), FormatError);
         }
     }
-}  // namespace cl::jit::allocation::differential
+}  // namespace cl::jit::regalloc::differential

@@ -5,7 +5,7 @@
 
 #include <array>
 
-namespace cl::jit::allocation::test
+namespace cl::jit::regalloc::test
 {
     inline constexpr RegisterClass gpr = RegisterClass::GPR;
     inline constexpr RegisterClass simd = RegisterClass::SIMD;
@@ -15,6 +15,6 @@ namespace cl::jit::allocation::test
     inline const AllocationTarget
         target({gpr, gprs, {{gpr, 16}, {gpr, 17}}},
                {simd, simds, {{simd, 30}, {simd, 31}}});
-}  // namespace cl::jit::allocation::test
+}  // namespace cl::jit::regalloc::test
 
 #endif  // CL_TESTS_JIT_ALLOCATION_TARGET_H

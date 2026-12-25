@@ -1,5 +1,5 @@
-#include "jit/allocation/priority.h"
-#include "jit/allocation/split.h"
+#include "jit/regalloc/priority.h"
+#include "jit/regalloc/split.h"
 
 #include "jit_allocation_target.h"
 
@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <optional>
 
-namespace cl::jit::allocation
+namespace cl::jit::regalloc
 {
     namespace
     {
@@ -125,4 +125,4 @@ namespace cl::jit::allocation
         EXPECT_LT((EvictionPriority{UnsplittableFullInstruction, 0}),
                   (EvictionPriority{UnsplittableFixed, 0}));
     }
-}  // namespace cl::jit::allocation
+}  // namespace cl::jit::regalloc

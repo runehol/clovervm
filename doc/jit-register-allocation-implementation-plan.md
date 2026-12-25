@@ -511,7 +511,7 @@ Hold packing and the eviction weight function fixed throughout the search.
 - [x] **8a.2** Add `GPR64Tagged` to [allocation types](../src/jit/allocation_type.h)
   and share register class definitions with the [C++ target](../src/jit/allocation_target.h).
   Check fixed registers, scratch exclusion, storage identity and typed copies.
-- [x] **8a.3** Define the [C++ allocation problem](../src/jit/allocation/problem.h)
+- [x] **8a.3** Define the [C++ allocation problem](../src/jit/regalloc/problem.h)
   with `InstructionId` and `BlockEdgeId`. Derive both anchors from each
   connection. Check well-formedness and feasibility independently.
   Check that two arms targeting the same block remain distinguishable.
@@ -527,7 +527,7 @@ Hold packing and the eviction weight function fixed throughout the search.
 
 ### 8b. Bundle packing
 
-- [x] **8b.1** [Promote live ranges](../src/jit/allocation/packing.cpp).
+- [x] **8b.1** [Promote live ranges](../src/jit/regalloc/packing.cpp).
   Assign dense range IDs in scan order and cache each physical interval
   once in a separate table indexed by `LiveRangeId`. Start each temporary
   bundle with one ID in an `absl::InlinedVector<LiveRangeId, 1>`. Test an
@@ -543,7 +543,7 @@ Hold packing and the eviction weight function fixed throughout the search.
   check for overlap while merging into reusable scratch storage. Test
   touching intervals, interleaved ranges and a late conflict that leaves
   both input vectors intact.
-- [x] **8b.4** [Process connections](../src/jit/allocation/packing.cpp) in
+- [x] **8b.4** [Process connections](../src/jit/regalloc/packing.cpp) in
   supplied order. Skip same-owner requests. Keep the larger bundle's ID,
   favoring the source on ties. Update only the retired bundle's owners on
   success. Test both physical orders, repeated requests and competing
@@ -565,7 +565,7 @@ Hold packing and the eviction weight function fixed throughout the search.
   and a 32-bit interval index per occurrence during finalization. Keep
   touching intervals distinct and compare coverage with Lean's initial slices.
 - [x] **8c.2** Group the occurrence indices and optional split points in
-  [`SliceBounds`](../src/jit/allocation/slice_bounds.h). Compute physical
+  [`SliceBounds`](../src/jit/regalloc/slice_bounds.h). Compute physical
   endpoints and clip immutable bundle coverage from these bounds.
   For an empty slice `[k, k)`, derive the interval from occurrence `k`.
   Compare clipped intervals with a direct scan in
@@ -576,7 +576,7 @@ Hold packing and the eviction weight function fixed throughout the search.
 - [x] **8c.4** Build frequency-weighted register benefit prefix sums during
   finalization. Cache the current frequency interval per bundle and compare
   constant-time slice queries with direct scans.
-- [x] **8c.5** Construct [`nextChange`](../src/jit/allocation/requirements.cpp)
+- [x] **8c.5** Construct [`nextChange`](../src/jit/regalloc/requirements.cpp)
   in one backwards pass using the target's register pool. Compare every
   entry with a [forward scan](../tests/test_jit_allocation_requirements.cpp).
 - [x] **8c.6** Follow [`nextChange` links](jit-register-allocation-strategies.md#constant-time-requirement-queries)
@@ -589,14 +589,14 @@ Hold packing and the eviction weight function fixed throughout the search.
 
 ### 8d. Initial slices
 
-- [x] **8d.1** Implement [`find_cut`](../src/jit/allocation/split.cpp) following
+- [x] **8d.1** Implement [`find_cut`](../src/jit/regalloc/split.cpp) following
   [Lean's fallback cut](../proofs/jit/CloverJIT/Allocation/Splittability.lean).
   [Test](../tests/test_jit_allocation_split.cpp) interior cuts, empty slices,
   singleton definitions and singleton uses.
-- [x] **8d.2** Calculate [eviction priority](../src/jit/allocation/priority.cpp)
+- [x] **8d.2** Calculate [eviction priority](../src/jit/regalloc/priority.cpp)
   from the bounds, splittability and immutable bundle tables. [Test](../tests/test_jit_allocation_priority.cpp)
   all four ranks, ordering, gap exclusion, rounding and saturation.
-- [x] **8d.3** Construct [`AllocationState`](../src/jit/allocation/allocation_state.h)
+- [x] **8d.3** Construct [`AllocationState`](../src/jit/regalloc/allocation_state.h)
   with one unassigned `Slice` per `BundlePartition`. Keep physical locations
   in `slice_assignments`. [Test](../tests/test_jit_allocation_state.cpp)
   initial bounds, cached properties and stable IDs across vector growth.
@@ -607,18 +607,18 @@ Hold packing and the eviction weight function fixed throughout the search.
 
 ### 8e. Splitting
 
-- [x] **8e.1** Check arbitrary cuts with [`legal_cut`](../src/jit/allocation/split.cpp)
+- [x] **8e.1** Check arbitrary cuts with [`legal_cut`](../src/jit/regalloc/split.cpp)
   using the index and timing rules in [Lean's `LegalCut`](../proofs/jit/CloverJIT/Allocation/Split.lean).
   [Enumerate candidates](../tests/test_jit_allocation_split.cpp) on small
   slices and check that `find_cut` returns a legal cut exactly when one exists.
 - [x] **8e.2** Derive [both children's bounds](jit-register-allocation-strategies.md#updating-split-points)
   from the parent and cut alone. Check cached outgoing points against
   adjacency, including repeated incoming and outgoing boundaries.
-- [x] **8e.3** Separate [`can_split` and `split`](../src/jit/allocation/split.cpp).
+- [x] **8e.3** Separate [`can_split` and `split`](../src/jit/regalloc/split.cpp).
   [Locate the parent by binary search](jit-register-allocation-strategies.md#locating-a-parent-for-splitting)
   on `(begin_idx, incoming)`. Append both children and replace the active,
   unassigned parent in the partition. Retired IDs remain readable.
-- [x] **8e.4** Find the [owning slice](../src/jit/allocation/allocation_state.cpp) by [binary search on exclusive ends](jit-register-allocation-strategies.md#looking-up-an-occurrence-during-assignment).
+- [x] **8e.4** Find the [owning slice](../src/jit/regalloc/allocation_state.cpp) by [binary search on exclusive ends](jit-register-allocation-strategies.md#looking-up-an-occurrence-during-assignment).
   Check consecutive empty slices against a linear scan.
 - [x] **8e.5** [Compare split actions](#compare-allocation-mechanisms).
   - [x] **8e.5a** Add `--compact` to the [Lean runner](../proofs/jit/CloverJIT/AllocationDifferential/Runner.lean).
@@ -635,15 +635,15 @@ Hold packing and the eviction weight function fixed throughout the search.
 
 ### 8f. Location eligibility and spill storage
 
-- [x] **8f.1** Check [location eligibility](../src/jit/allocation/requirements.cpp)
+- [x] **8f.1** Check [location eligibility](../src/jit/regalloc/requirements.cpp)
   using the cached requirement summary.
   Compare with the individual occurrences, including incompatible summaries,
   fixed stack cells and registers outside the allocatable pool.
-- [x] **8f.2** Supply the [spill-region boundary](../src/jit/allocation/spill_region.h)
+- [x] **8f.2** Supply the [spill-region boundary](../src/jit/regalloc/spill_region.h)
   before assignment. Allocate aligned, downward-growing physical offsets
   for fresh slots. On overflow leave the boundary unchanged. The caller
   computes the extent from the initial and final boundaries.
-- [x] **8f.3** [Store offsets by access width](../src/jit/allocation/spill_region.h).
+- [x] **8f.3** [Store offsets by access width](../src/jit/regalloc/spill_region.h).
   Enumerate matching candidates with `count(type)` and `slot(type, index)`
   for `accepts`. Construct physical locations on demand without growing the frame.
 - [x] **8f.4a** Restrict Lean `Place` to existing slots or the next index
@@ -659,18 +659,18 @@ Hold packing and the eviction weight function fixed throughout the search.
 ### 8g. Occupancy and conflict enumeration
 
 - [x] **8g.1** Give each physical location a [sorted occupancy vector](jit-register-allocation-strategies.md#occupancy-by-physical-location)
-  of clipped intervals and owning slice IDs. [Index registers directly](../src/jit/allocation/occupancy.h)
+  of clipped intervals and owning slice IDs. [Index registers directly](../src/jit/regalloc/occupancy.h)
   by class and number and stack cells by byte offset. Placement updates
   the vectors in 8h.
-- [x] **8g.2** Implement a [resumable overlap iterator](../src/jit/allocation/overlap.h)
+- [x] **8g.2** Implement a [resumable overlap iterator](../src/jit/regalloc/overlap.h)
   over clipped coverage and occupancy. Binary search the remaining occupancy
   across gaps. [Test](../tests/test_jit_allocation_overlap.cpp) touching
   intervals, clipping, exhaustion and independent resumption after a copy.
-- [x] **8g.3** [Probe an eligible location](../src/jit/allocation/overlap.h)
+- [x] **8g.3** [Probe an eligible location](../src/jit/regalloc/overlap.h)
   for occupancy. Return a `FreePlacement` if free. Otherwise save the candidate
   location, first clipped intersection and remaining iterator in `ConflictProbe`.
 - [x] **8g.4** [Deduplicate conflicting slices](jit-register-allocation-strategies.md#tracking-conflicting-slices)
-  with one generation per decision. [Summarize each candidate](../src/jit/allocation/allocation_state.cpp)
+  with one generation per decision. [Summarize each candidate](../src/jit/regalloc/allocation_state.cpp)
   by distinct owner count and maximum eviction priority. Test repeated hits,
   independent probe resumption, stamp growth and counter wrap.
 
@@ -679,18 +679,18 @@ so the tests can populate occupancy through real placements and evictions.
 
 ### 8h. Placement and eviction
 
-- [x] **8h.1** Check [eviction permission](../src/jit/allocation/allocation_state.h)
+- [x] **8h.1** Check [eviction permission](../src/jit/regalloc/allocation_state.h)
   for an eligible candidate with conflicts. As in [Lean](../proofs/jit/CloverJIT/Allocation/Place.lean),
   all eligible locations permit eviction only when the maximum eviction
   priority of the victims is strictly below that of the incoming slice.
-- [x] **8h.2** [Install conflict-free placements](../src/jit/allocation/place.cpp).
+- [x] **8h.2** [Install conflict-free placements](../src/jit/regalloc/place.cpp).
   Save the first insertion index in `FreePlacement` during the probe. Append
   directly at the end. For interior insertions, insert a single interval
   directly or merge into scratch storage, preserving occupants in the gaps.
 
 ### 8i.1. Pending queue before eviction
 
-- [x] **8i.1** Add the [pending queue](../src/jit/allocation/allocation_state.h)
+- [x] **8i.1** Add the [pending queue](../src/jit/regalloc/allocation_state.h)
   to `AllocationState` and implement
   [slice selection](jit-register-allocation-strategies.md#slice-selection)
   independently of eviction priority. Cache each slice's immutable allocation
@@ -701,7 +701,7 @@ so the tests can populate occupancy through real placements and evictions.
 
 ### 8h.3–8h.5. Eviction and verification
 
-- [x] **8h.3** Share the [sorted merge](../src/jit/allocation/place.cpp)
+- [x] **8h.3** Share the [sorted merge](../src/jit/regalloc/place.cpp)
   between conflict-free placement and [eviction](jit-register-allocation-strategies.md#updating-occupancy-during-placement).
   Remove the incoming slice from the queue before requeueing each victim
   once. Remove all victim intervals, including those outside the incoming
@@ -741,7 +741,7 @@ so the tests can populate occupancy through real placements and evictions.
   per bundle. Store the opposite endpoint and frequency at both ends in
   place of a separate packed connection vector. Check both directions
   against the scan and test contiguous queries over occurrence ranges.
-- [x] **8i.2c** [Accumulate placement preferences](../src/jit/allocation/preferences.cpp)
+- [x] **8i.2c** [Accumulate placement preferences](../src/jit/regalloc/preferences.cpp)
   from split points, block edges and reused operands. Rebuild one inline
   vector of location benefits from current assignments on each decision.
   [Test](../tests/test_jit_allocation_preferences.cpp) repeated receivers,
@@ -754,15 +754,15 @@ so the tests can populate occupancy through real placements and evictions.
   alongside registers for deferred slices. Sort positive preferences together
   and visit remaining slots lazily before unused callee-saved registers.
   Leave fresh allocation to the caller after exhaustion.
-- [x] **8i.3c** [Probe in order](../src/jit/allocation/placement_search.cpp), return the first free placement and retain
+- [x] **8i.3c** [Probe in order](../src/jit/regalloc/placement_search.cpp), return the first free placement and retain
   failed probes for eviction and pressure-driven splitting where needed.
 - [x] **8i.4** Select eviction candidates by lowest maximum eviction priority,
   then fewest victims and probe order.
 - [x] **8i.5** Decide whether to spill or split. Use unscaled benefit for
   zero-benefit decisions and test integer rounding and saturation boundaries.
-- [x] **8i.6** [Split incompatible requirements](../src/jit/allocation/split_strategy.h)
+- [x] **8i.6** [Split incompatible requirements](../src/jit/regalloc/split_strategy.h)
   at the longest compatible prefix and choose the latest legal transfer point.
-- [x] **8i.7a** [Find the longest conflict-free prefix](../src/jit/allocation/split_strategy.cpp)
+- [x] **8i.7a** [Find the longest conflict-free prefix](../src/jit/regalloc/split_strategy.cpp)
   with one binary search. Compare against exhaustive legal cuts on small slices.
 - [x] **8i.7b** Advance a shared occurrence cursor to the first legal cut
   whose right child starts at or after a requested position.
@@ -777,7 +777,7 @@ so the tests can populate occupancy through real placements and evictions.
 - [x] **8i.8c** Share earlier-entry refinement between compatible and
   conflict-free prefixes. Check register availability at later exits and
   favor balanced bisection on ties. Compare with exhaustive cuts on small inputs.
-- [x] **8i.9** [Choose and apply assignment steps](../src/jit/allocation/assignment.cpp).
+- [x] **8i.9** [Choose and apply assignment steps](../src/jit/regalloc/assignment.cpp).
   Discard borrowed probes between selection and mutation. Allocate fresh
   slots during application and distinguish frame overflow from a blocked
   slice. Start the rotation counter at
@@ -802,12 +802,12 @@ with a compatible header and only spills below FP.
 
 ### 9a. Graph numbering and scanner inputs
 
-- [x] **9a.1** Share [graph numbering](../src/jit/allocation/numbering.h)
+- [x] **9a.1** Share [graph numbering](../src/jit/regalloc/numbering.h)
   between scanning and publication. Accept visitors returning `void` or
   `Result<void, Error>` and propagate the first failure.
   Test parameter definitions, first instructions, terminators, block exits
   and edge arguments, including a block containing only a terminator.
-- [x] **9a.2** Build [coalesced frequency intervals](../src/jit/allocation/frequency.h)
+- [x] **9a.2** Build [coalesced frequency intervals](../src/jit/regalloc/frequency.h)
   from block loop depths.
 - [x] **9a.2b** Annotate [Core blocks](../src/jit/core_bytecode_translator.cpp)
   in reverse bytecode order, counting each loop header once even when
@@ -821,7 +821,7 @@ with a compatible header and only spills below FP.
 ### 9b. Replacement live-range scanner
 
 - [x] **9b.1** Adapt the [existing scanner](../src/jit/live_range_scanner.cpp)
-  in the [replacement namespace](../src/jit/allocation/live_range_scanner.cpp).
+  in the [replacement namespace](../src/jit/regalloc/live_range_scanner.cpp).
   Build ranges directly with block-local value lookup and range-owned
   occurrences. Record parameter and edge argument endpoints as
   `LiveRangeOccurrence` when appending each occurrence. Keep the target
@@ -863,7 +863,7 @@ with a compatible header and only spills below FP.
   and −16 for the first two eight-byte slots, disjointness from every
   header cell and reuse without growing the frame.
 - [x] **9c.2** Connect scanning, packing and assignment in
-  [`detail::allocate`](../src/jit/allocation/allocator.cpp). Order connections before
+  [`assign_registers`](../src/jit/regalloc/allocator.cpp). Order connections before
   packing and start spills at zero. Use ordinary splits and spills across
   supported calls. Keep the packed problem and completed state together in
   the internal `AssignedProblem`. Map `AssignmentStatus::Blocked` to
@@ -879,7 +879,7 @@ with a compatible header and only spills below FP.
 
 ### 9d. Publication
 
-- [x] **9d.1** [Publish occurrence locations](../src/jit/allocation/publication.cpp)
+- [x] **9d.1** [Publish occurrence locations](../src/jit/regalloc/publication.cpp)
   from the active partitions. Check each anchor against its owning slice
   and each bundle's allocation type, including `GPR64Tagged`, against the scan.
 - [x] **9d.2** Publish occurrence assignments and split transfers in one

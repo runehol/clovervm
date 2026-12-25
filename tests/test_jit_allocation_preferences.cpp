@@ -1,5 +1,5 @@
-#include "jit/allocation/preferences.h"
-#include "jit/allocation/split.h"
+#include "jit/regalloc/preferences.h"
+#include "jit/regalloc/split.h"
 
 #include "allocation_differential/placement.h"
 #include "jit_allocation_target.h"
@@ -10,7 +10,7 @@
 #include <cstdint>
 #include <optional>
 
-namespace cl::jit::allocation
+namespace cl::jit::regalloc
 {
     namespace
     {
@@ -187,4 +187,4 @@ namespace cl::jit::allocation
         ASSERT_EQ(6u, preferences.size());
         expect_benefit(preferences, x1, 1);
     }
-}  // namespace cl::jit::allocation
+}  // namespace cl::jit::regalloc

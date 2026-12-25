@@ -1,7 +1,7 @@
 #include "format.h"
 
-#include "jit/allocation/allocation_state.h"
-#include "jit/allocation/split.h"
+#include "jit/regalloc/allocation_state.h"
+#include "jit/regalloc/split.h"
 
 #include <absl/container/flat_hash_map.h>
 #include <nlohmann/json.hpp>
@@ -20,7 +20,7 @@
 
 namespace
 {
-    using namespace cl::jit::allocation;
+    using namespace cl::jit::regalloc;
     using Json = nlohmann::json;
 
     void verify_connections(const LiveRangeScan &scan,
@@ -233,7 +233,7 @@ namespace
 
 int main(int argc, char **argv)
 {
-    using namespace cl::jit::allocation::differential;
+    using namespace cl::jit::regalloc::differential;
     try
     {
         if(argc != 2)

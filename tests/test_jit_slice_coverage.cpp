@@ -1,5 +1,5 @@
-#include "jit/allocation/coverage.h"
-#include "jit/allocation/requirements.h"
+#include "jit/regalloc/coverage.h"
+#include "jit/regalloc/requirements.h"
 
 #include "jit_allocation_reference.h"
 #include "jit_allocation_target.h"
@@ -10,7 +10,7 @@
 #include <optional>
 #include <vector>
 
-namespace cl::jit::allocation
+namespace cl::jit::regalloc
 {
     namespace
     {
@@ -211,4 +211,4 @@ namespace cl::jit::allocation
         EXPECT_EQ(1u, slice_coverage(bundle, {4, 4, 12, 14}).first_interval);
         EXPECT_EQ(2u, slice_coverage(bundle, {7, 7, 20, 24}).first_interval);
     }
-}  // namespace cl::jit::allocation
+}  // namespace cl::jit::regalloc

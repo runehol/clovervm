@@ -1,12 +1,12 @@
 #ifndef CL_TESTS_JIT_ALLOCATION_REFERENCE_H
 #define CL_TESTS_JIT_ALLOCATION_REFERENCE_H
 
-#include "jit/allocation/allocation_state.h"
+#include "jit/regalloc/allocation_state.h"
 
 #include <cstdint>
 #include <vector>
 
-namespace cl::jit::allocation::test
+namespace cl::jit::regalloc::test
 {
     // Reconstruct each run without consulting the bundle coverage tables.
     std::vector<Interval> reference_coverage(const Bundle &bundle,
@@ -18,6 +18,6 @@ namespace cl::jit::allocation::test
 
     void check_histories(const AllocationTarget &target,
                          const PackedProblem &problem, int32_t spill_boundary);
-}  // namespace cl::jit::allocation::test
+}  // namespace cl::jit::regalloc::test
 
 #endif  // CL_TESTS_JIT_ALLOCATION_REFERENCE_H

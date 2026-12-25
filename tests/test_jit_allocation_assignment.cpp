@@ -1,4 +1,4 @@
-#include "jit/allocation/assignment.h"
+#include "jit/regalloc/assignment.h"
 
 #include "jit_allocation_reference.h"
 #include "jit_allocation_target.h"
@@ -13,7 +13,7 @@
 #include <random>
 #include <vector>
 
-namespace cl::jit::allocation
+namespace cl::jit::regalloc
 {
     namespace
     {
@@ -346,4 +346,4 @@ namespace cl::jit::allocation
                 test::check_assignment(test::target, problem, state));
         }
     }
-}  // namespace cl::jit::allocation
+}  // namespace cl::jit::regalloc

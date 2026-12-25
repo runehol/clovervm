@@ -1,7 +1,7 @@
 #include "jit_allocation_reference.h"
 
-#include "jit/allocation/place.h"
-#include "jit/allocation/split.h"
+#include "jit/regalloc/place.h"
+#include "jit/regalloc/split.h"
 #include "jit/transfer_storage.h"
 
 #include <gtest/gtest.h>
@@ -15,7 +15,7 @@
 #include <variant>
 #include <vector>
 
-namespace cl::jit::allocation::test
+namespace cl::jit::regalloc::test
 {
     namespace
     {
@@ -208,4 +208,4 @@ namespace cl::jit::allocation::test
             }
         }
     }
-}  // namespace cl::jit::allocation::test
+}  // namespace cl::jit::regalloc::test

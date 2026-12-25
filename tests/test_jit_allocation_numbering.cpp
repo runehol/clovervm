@@ -1,5 +1,5 @@
-#include "jit/allocation/frequency.h"
-#include "jit/allocation/numbering.h"
+#include "jit/regalloc/frequency.h"
+#include "jit/regalloc/numbering.h"
 
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
@@ -11,7 +11,7 @@
 #include <cstddef>
 #include <vector>
 
-namespace cl::jit::allocation
+namespace cl::jit::regalloc
 {
     namespace
     {
@@ -140,4 +140,4 @@ namespace cl::jit::allocation
         EXPECT_EQ(42, result.error());
         EXPECT_EQ((std::vector<Position>{0, 8}), starts);
     }
-}  // namespace cl::jit::allocation
+}  // namespace cl::jit::regalloc

@@ -1,14 +1,14 @@
 #ifndef CL_ALLOCATOR_DIFFERENTIAL_PLACEMENT_H
 #define CL_ALLOCATOR_DIFFERENTIAL_PLACEMENT_H
 
-#include "jit/allocation/allocation_state.h"
+#include "jit/regalloc/allocation_state.h"
 #include "jit/transfer_storage.h"
 
 #include <cstdint>
 #include <optional>
 #include <variant>
 
-namespace cl::jit::allocation::differential
+namespace cl::jit::regalloc::differential
 {
     struct SpillRequest
     {
@@ -28,6 +28,6 @@ namespace cl::jit::allocation::differential
                                  const PackedProblem &problem,
                                  AllocationState &state, BundleId bundle,
                                  uint64_t index, PlacementRequest request);
-}  // namespace cl::jit::allocation::differential
+}  // namespace cl::jit::regalloc::differential
 
 #endif  // CL_ALLOCATOR_DIFFERENTIAL_PLACEMENT_H

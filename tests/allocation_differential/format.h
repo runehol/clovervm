@@ -3,8 +3,8 @@
 
 #include "placement.h"
 
-#include "jit/allocation/live_range_scanner.h"
-#include "jit/allocation/problem.h"
+#include "jit/regalloc/live_range_scanner.h"
+#include "jit/regalloc/problem.h"
 #include "jit/transfer_storage.h"
 
 #include <nlohmann/json_fwd.hpp>
@@ -17,7 +17,7 @@
 #include <variant>
 #include <vector>
 
-namespace cl::jit::allocation::differential
+namespace cl::jit::regalloc::differential
 {
     struct SplitAction
     {
@@ -70,6 +70,6 @@ namespace cl::jit::allocation::differential
     // bundle anchors after packing and check slice indices when each action
     // runs.
     Problem parse_problem(std::string_view text);
-}  // namespace cl::jit::allocation::differential
+}  // namespace cl::jit::regalloc::differential
 
 #endif  // CL_ALLOCATOR_DIFFERENTIAL_FORMAT_H

@@ -1,6 +1,6 @@
-#include "jit/allocation/place.h"
-#include "jit/allocation/split.h"
-#include "jit/allocation/split_strategy.h"
+#include "jit/regalloc/place.h"
+#include "jit/regalloc/split.h"
+#include "jit/regalloc/split_strategy.h"
 
 #include "jit_allocation_reference.h"
 #include "jit_allocation_target.h"
@@ -16,7 +16,7 @@
 #include <variant>
 #include <vector>
 
-namespace cl::jit::allocation
+namespace cl::jit::regalloc
 {
     namespace
     {
@@ -1088,4 +1088,4 @@ namespace cl::jit::allocation
         EXPECT_EQ((Cut{4, 8}), find_cut(b, {3, 4, 8, 10}));
         EXPECT_FALSE(find_cut(b, {4, 5, 12, std::nullopt}));
     }
-}  // namespace cl::jit::allocation
+}  // namespace cl::jit::regalloc

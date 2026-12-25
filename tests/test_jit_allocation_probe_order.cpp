@@ -1,4 +1,4 @@
-#include "jit/allocation/probe_order.h"
+#include "jit/regalloc/probe_order.h"
 
 #include <gtest/gtest.h>
 
@@ -8,7 +8,7 @@
 #include <limits>
 #include <span>
 
-namespace cl::jit::allocation
+namespace cl::jit::regalloc
 {
     namespace
     {
@@ -212,4 +212,4 @@ namespace cl::jit::allocation
         EXPECT_FALSE(order.next(spills));
         EXPECT_EQ(1u, spills.count(GPR64Raw));
     }
-}  // namespace cl::jit::allocation
+}  // namespace cl::jit::regalloc

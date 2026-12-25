@@ -1,7 +1,7 @@
 #include "bytecode/code_object.h"
-#include "jit/allocation/allocation_state.h"
-#include "jit/allocation/allocator_internal.h"
-#include "jit/allocation/split.h"
+#include "jit/regalloc/allocation_state.h"
+#include "jit/regalloc/allocator_internal.h"
+#include "jit/regalloc/split.h"
 #include "jit/transfer_storage.h"
 
 #include "jit_allocation_reference.h"
@@ -15,7 +15,7 @@
 #include <variant>
 #include <vector>
 
-namespace cl::jit::allocation
+namespace cl::jit::regalloc
 {
     namespace
     {
@@ -249,7 +249,7 @@ namespace cl::jit::allocation
     TEST(JitAllocationState, ManagedFrameExtentCountsValueSlotsAndPadding)
     {
         using enum AllocationType;
-        detail::AssignedProblem assigned{{}, AllocationState(0)};
+        AssignedProblem assigned{{}, AllocationState(0)};
         SpillRegion &region = assigned.state.spill_region;
         EXPECT_EQ(0u, assigned.managed_frame_spill_extent());
 
@@ -269,7 +269,7 @@ namespace cl::jit::allocation
     TEST(JitAllocationState, ManagedFrameExtentAtLowestByteOffset)
     {
         constexpr int32_t lowest = std::numeric_limits<int32_t>::min();
-        detail::AssignedProblem assigned{{}, AllocationState(lowest)};
+        AssignedProblem assigned{{}, AllocationState(lowest)};
         EXPECT_EQ(268435456u, assigned.managed_frame_spill_extent());
     }
 
@@ -596,4 +596,4 @@ namespace cl::jit::allocation
         EXPECT_EQ(0u, state.slice(first).bounds.begin_idx);
         EXPECT_EQ(x0, state.slice_assignment(first));
     }
-}  // namespace cl::jit::allocation
+}  // namespace cl::jit::regalloc

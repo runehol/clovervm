@@ -11,7 +11,7 @@
 #include <system_error>
 #include <utility>
 
-namespace cl::jit::allocation::differential
+namespace cl::jit::regalloc::differential
 {
     namespace
     {
@@ -379,4 +379,4 @@ namespace cl::jit::allocation::differential
             throw FormatError(e.what());
         }
     }
-}  // namespace cl::jit::allocation::differential
+}  // namespace cl::jit::regalloc::differential

@@ -16,8 +16,8 @@ The [Lean correctness theorem](../proofs/jit/CloverJIT/Allocation/Correctness.le
 covers every [permitted strategy](#strategy-interface) under the target
 and frame layout laws.
 
-The replacement C++ allocator implements [packing](../src/jit/allocation/packing.cpp)
-and [assignment](../src/jit/allocation/assignment.cpp), including the
+The replacement C++ allocator implements [packing](../src/jit/regalloc/packing.cpp)
+and [assignment](../src/jit/regalloc/assignment.cpp), including the
 [allocation strategy](#allocation-strategy) and its [cached queries](#c-representation-and-queries).
 The [implementation plan](jit-register-allocation-implementation-plan.md)
 tracks the remaining scanner, publication and backend integration work.
@@ -265,7 +265,7 @@ within that block. The range needs no `BlockId` field.
 ### Occurrence identity
 
 The scanner gives every occurrence a unique
-[`OccurrenceAnchor`](../src/jit/allocation/problem.h). The anchor identifies
+[`OccurrenceAnchor`](../src/jit/regalloc/problem.h). The anchor identifies
 an operand, result, temporary, clobber or edge argument by its role, owner
 and applicable index. A block parameter uses its defining instruction's
 result anchor. The anchor remains stable through promotion, merging,
@@ -298,7 +298,7 @@ inductive Connection where
 Each connection determines both anchors. The destination is always a
 result. The source is an edge argument or an operand of the instruction
 that defines the result. Lean and the JSON fixtures identify occurrences
-by anchor. The [C++ scan](../src/jit/allocation/problem.h) stores each
+by anchor. The [C++ scan](../src/jit/regalloc/problem.h) stores each
 endpoint as a live range ID and an index within that range. The index
 matters because the reused operand can precede later uses of the same
 value. The source anchor determines the connection kind. The fixture
@@ -697,7 +697,7 @@ Start each [live range](#live-ranges-from-scanning) in a singleton list.
 The range already contains one definition and all its uses, including
 uses through forwarding aliases. Promotion is unconditional.
 
-In C++, number ranges in scan order. The [packing state](../src/jit/allocation/packing.h)
+In C++, number ranges in scan order. The [packing state](../src/jit/regalloc/packing.h)
 uses two typed lookups.
 
 - `range(LiveRangeId)` gives the cached half-open interval and current
@@ -728,7 +728,7 @@ In C++, use the larger bundle as the destination. If the source ends at
 or before the destination starts, prepend its IDs directly. If it starts
 at or after the destination ends, append them directly.
 
-Otherwise [merge into reusable scratch storage](../src/jit/allocation/packing.cpp).
+Otherwise [merge into reusable scratch storage](../src/jit/regalloc/packing.cpp).
 Compare the two leading intervals. Take whichever ends at or before the
 other starts. If neither does, they overlap and both inputs stay intact.
 Once one vector is exhausted, append the remaining suffix and swap the
@@ -762,7 +762,7 @@ by splitting its slice.
 
 ### Finalizing bundles
 
-After the last merge request, [finalization](../src/jit/allocation/packing.cpp)
+After the last merge request, [finalization](../src/jit/regalloc/packing.cpp)
 skips retired slots and assigns dense `BundleId` values to the surviving
 bundles in slot order. C++ uses distinct types for `PackingBundleId` and
 `BundleId` because compaction can change the indices.
@@ -783,7 +783,7 @@ occurrence. Resolve both endpoints during finalization using this table.
 (range, index) → (finalBundle[range], beginIdx[range] + index)
 ```
 
-Each [bundle](../src/jit/allocation/packing.h) stores a flat array of
+Each [bundle](../src/jit/regalloc/packing.h) stores a flat array of
 `IncidentConnection` entries. Each endpoint gets one entry containing the
 other endpoint's bundle ID and occurrence index, plus the frequency. A
 parameter can have several entries, one for each incoming edge. The same
@@ -842,7 +842,7 @@ structure Assignment (bundles : Array Bundle) where
   slices : Fin bundles.size → List Slice
 ```
 
-In C++, [`SliceBounds`](../src/jit/allocation/slice_bounds.h) groups the two
+In C++, [`SliceBounds`](../src/jit/regalloc/slice_bounds.h) groups the two
 occurrence indices and optional split points. These bounds and the immutable
 bundle determine physical coverage and location requirements. A `Slice`
 stores the bounds alongside cached properties. Its assigned location can
@@ -1206,7 +1206,7 @@ and use from the resulting partition, so the allocator needs no
 
 ### Updating split points
 
-For a legal cut at index `k`, [`split_bounds`](../src/jit/allocation/split.cpp)
+For a legal cut at index `k`, [`split_bounds`](../src/jit/regalloc/split.cpp)
 derives both children from the parent and the cut alone. Start with the
 parent's outer endpoints and drop any outgoing point equal to the child's
 incoming point.
@@ -1819,7 +1819,7 @@ that produced those tables.
 
 ### Occurrence assignments
 
-[`OccurrenceAssignments`](../src/jit/allocation/publication.h) aliases a single
+[`OccurrenceAssignments`](../src/jit/regalloc/publication.h) aliases a single
 map from `OccurrenceAnchor` to `PhysicalLocation`. The bundle supplies the
 allocation type when deriving transfers. Visit the active slices in any order
 and record each slice's location under every anchor it owns. Unique anchors and
@@ -1882,7 +1882,7 @@ sets to graph identities using the scanner's numbering traversal.
 
 ### Reconstructing split transfers in one pass
 
-[Publication](../src/jit/allocation/publication.cpp) records occurrence
+[Publication](../src/jit/regalloc/publication.cpp) records occurrence
 locations and reconstructs split transfers in the same traversal. Visit each
 bundle separately, scanning its active slices in order. Inspect both optional
 references even when the slice owns no occurrences.
@@ -2022,7 +2022,7 @@ code, return adapters and [stack maps](#stack-maps) remain separate work.
 Lean keeps logical slots until publication. C++ accepts an initial
 boundary so that tests and other targets can reserve fixed storage.
 The [managed JIT frame](#managed-jit-frame) uses zero. The allocator's
-[`SpillRegion`](../src/jit/allocation/spill_region.h) stores the current
+[`SpillRegion`](../src/jit/regalloc/spill_region.h) stores the current
 boundary and a vector of signed byte offsets per access width. For each
 fresh slot, subtract the reservation size (at least eight bytes), align
 down to a multiple of that size and append the offset to its vector.
@@ -2630,7 +2630,7 @@ connection because a reused input and its result occupy the same instruction.
 
 The [Lean reference calculation](../proofs/jit/CloverJIT/Allocation/Frequency.lean)
 sums frequencies for beneficial occurrences directly. C++ passes the frequency table to
-[`finalize`](../src/jit/allocation/packing.cpp) and caches the current
+[`finalize`](../src/jit/regalloc/packing.cpp) and caches the current
 frequency and the next interval boundary for each bundle. Occurrences are
 ordered, so only a beneficial occurrence at or beyond that boundary needs a
 binary search. Search the remaining entries to skip intervening blocks.
@@ -2642,7 +2642,7 @@ the estimate uses only the depths of its endpoints.
 
 ### Merge order
 
-Before [packing](../src/jit/allocation/packing.cpp), the production strategy
+Before [packing](../src/jit/regalloc/packing.cpp), the production strategy
 stable-sorts the scan's connection vector in place by decreasing frequency.
 Both connection kinds compete in one order. Ties retain scanner order.
 The differential runner skips this sort because fixtures specify the merge
@@ -2726,7 +2726,7 @@ in which case removal uses a linear search and rebuilds the heap.
 
 ### Choosing a step
 
-The [C++ assignment loop](../src/jit/allocation/assignment.cpp) chooses a
+The [C++ assignment loop](../src/jit/regalloc/assignment.cpp) chooses a
 step for the head of the pending queue. Selection updates only search
 scratch and conflict marks. The decision holds no references to slices or
 occupancy. Discard the saved probes before applying any decision. A
@@ -2794,7 +2794,7 @@ For the empty slice in `S0 → B → S0`, reusing an available `S0` eliminates
 both transfers, so it wins over a free register when either transfer has
 positive estimated frequency.
 
-The [C++ collector](../src/jit/allocation/preferences.cpp) reuses one
+The [C++ collector](../src/jit/regalloc/preferences.cpp) reuses one
 `absl::InlinedVector<PlacementPreference, 4>` for registers and stack slots.
 Clear it for each decision. Add each contribution to the matching physical
 location by linear search, appending a new entry on the first contribution.
@@ -2843,7 +2843,7 @@ probe order alone. Eligibility and eviction priority stay unchanged.
 
 ### Register probe order
 
-For a flexible register choice, [build the probe order](../src/jit/allocation/probe_order.cpp)
+For a flexible register choice, [build the probe order](../src/jit/regalloc/probe_order.cpp)
 from the target's allocation order, the current occupancy and the collected
 preferences. Ignore preferences outside this register pool. A fixed
 requirement bypasses this ordering.
@@ -2876,19 +2876,19 @@ in eviction priority or termination.
 ### Spill-slot selection
 
 Only slots reached by the [placement traversal](#placement-preferences)
-can have positive benefit. The [spill region](../src/jit/allocation/spill_region.h)
+can have positive benefit. The [spill region](../src/jit/regalloc/spill_region.h)
 stores strictly decreasing frame offsets within each size class. Binary
 search checks membership, and the larger offset wins a slot ID tie-break.
 Fixed stack cells never enter the spill-slot order.
 
-For deferred slices, [`ProbeOrder::next`](../src/jit/allocation/probe_order.cpp)
+For deferred slices, [`ProbeOrder::next`](../src/jit/regalloc/probe_order.cpp)
 enumerates zero-benefit slots lazily, skipping those already offered in
 the positive preferences. Stop at the first free candidate. Exhaust the
 entire order, including unused callee-saved registers, before growing the
 frame. Other flexible slices probe registers alone at this stage.
 
 When an unsplittable, freely spillable slice with positive benefit fails
-eviction, [search only spill slots](../src/jit/allocation/placement_search.cpp).
+eviction, [search only spill slots](../src/jit/regalloc/placement_search.cpp).
 Reuse the collected preferences to probe eligible slots by descending
 move benefit, then try the remaining slots by increasing ID. Deferred
 slices already exhausted those slots and go directly to fresh storage.
@@ -2973,7 +2973,7 @@ Stop at the first option that yields a legal cut.
 
 Use the [frequency intervals](#estimating-execution-frequency) to approximate
 enclosing loop boundaries. On each side of the proposed cut, start at
-the adjacent occurrence and [walk the frequency intervals](../src/jit/allocation/split_strategy.cpp)
+the adjacent occurrence and [walk the frequency intervals](../src/jit/regalloc/split_strategy.cpp)
 outward. At each new low, binary search the remaining occurrences for
 the first one at or after the boundary. Only emit interior cuts before
 definitions. Several boundaries in a gap can yield the same cut, so
@@ -2981,7 +2981,7 @@ exclude that index from the rest of the search. Adjacent loops with
 the same frequency may be indistinguishable. This affects the candidates
 considered by the strategy and leaves cut legality unchanged.
 
-For both kinds of split, [compare the baseline](../src/jit/allocation/split_strategy.cpp)
+For both kinds of split, [compare the baseline](../src/jit/regalloc/split_strategy.cpp)
 with legal alternatives at enclosing loop boundaries. Score the baseline
 only when the first viable alternative appears. Singleton trims remain
 unchanged. Minimize the
@@ -3019,7 +3019,7 @@ cost(cut) = frequency of the new split transfer, if any
 Use the containing block's frequency for a new split transfer. A cut
 between live ranges contributes zero to this term.
 
-For the second term, [`cut_cost`](../src/jit/allocation/split_strategy.cpp)
+For the second term, [`cut_cost`](../src/jit/regalloc/split_strategy.cpp)
 chooses the child with fewer occurrences (either on a tie). Visit each
 [connection](#connections) incident to its occurrences
 in either direction. Add its frequency only if the other endpoint lies
@@ -3096,7 +3096,7 @@ Only the chosen [assignment step](#assignment-steps) changes the partition
 or its locations.
 
 The assigner borrows `PackedProblem` by const reference.
-[`AllocationState`](../src/jit/allocation/allocation_state.h) owns three
+[`AllocationState`](../src/jit/regalloc/allocation_state.h) owns three
 vectors. Typed IDs connect the state to the packed problem without storing
 pointers into either object's vectors.
 
@@ -3106,7 +3106,7 @@ pointers into either object's vectors.
 | `slice_assignments` | `SliceId` | Optional `PhysicalLocation` |
 | `bundle_partitions` | `BundleId` | A `BundlePartition` containing slice IDs in occurrence order |
 
-[`initial_allocation_state`](../src/jit/allocation/allocation_state.cpp)
+[`initial_allocation_state`](../src/jit/regalloc/allocation_state.cpp)
 creates one unassigned slice per bundle, including bundles with incompatible
 requirements. It covers all occurrences and has no split points. Each
 partition stores its first ID inline. `add_slice` appends a slice and an
@@ -3196,7 +3196,7 @@ only after subtraction.
 
 For a slice with occurrence indices `[i, j)`, take the inclusive interval
 indices `first` and `last` and physical endpoints `[start, end)` from
-[`SliceCoverage`](../src/jit/allocation/coverage.h).
+[`SliceCoverage`](../src/jit/regalloc/coverage.h).
 
 ```text
 coverageLength = (end − start) − (gaps[last] − gaps[first])
@@ -3220,7 +3220,7 @@ the first later occurrence whose requirement changes `req[i]` under
 intersection, or the bundle length `n` if none does. A change can tighten
 the summary or make it `Incompatible`.
 
-[Finalization](../src/jit/allocation/requirements.cpp) fills the table
+[Finalization](../src/jit/regalloc/requirements.cpp) fills the table
 from right to left. Each jump reads an entry already computed.
 
 ```text
@@ -3273,7 +3273,7 @@ slice length.
 ### Locating a parent for splitting
 
 The pending queue holds stable slice IDs. To locate a parent in its bundle's
-partition, [`split`](../src/jit/allocation/split.cpp) uses
+partition, [`split`](../src/jit/regalloc/split.cpp) uses
 `std::ranges::lower_bound` on `(beginIdx, incoming)`. This key strictly
 increases between adjacent slices `A` and `B`.
 

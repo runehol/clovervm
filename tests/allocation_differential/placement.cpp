@@ -1,10 +1,10 @@
 #include "placement.h"
 
-#include "jit/allocation/place.h"
+#include "jit/regalloc/place.h"
 
 #include <utility>
 
-namespace cl::jit::allocation::differential
+namespace cl::jit::regalloc::differential
 {
     namespace
     {
@@ -89,4 +89,4 @@ namespace cl::jit::allocation::differential
         place(state, problem, id, FreePlacement{*fresh, 0});
         return true;
     }
-}  // namespace cl::jit::allocation::differential
+}  // namespace cl::jit::regalloc::differential

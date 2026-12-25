@@ -1,11 +1,11 @@
-#include "jit/allocation/problem.h"
+#include "jit/regalloc/problem.h"
 
 #include <gtest/gtest.h>
 
 #include "jit_allocation_target.h"
 #include <limits>
 
-namespace cl::jit::allocation
+namespace cl::jit::regalloc
 {
     namespace
     {
@@ -219,4 +219,4 @@ namespace cl::jit::allocation
         EXPECT_TRUE(well_formed(target, scan));
         EXPECT_FALSE(feasible(target, scan));
     }
-}  // namespace cl::jit::allocation
+}  // namespace cl::jit::regalloc

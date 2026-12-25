@@ -1,4 +1,4 @@
-#include "jit/allocation/packing.h"
+#include "jit/regalloc/packing.h"
 
 #include "jit_allocation_target.h"
 
@@ -7,7 +7,7 @@
 #include <initializer_list>
 #include <utility>
 
-namespace cl::jit::allocation
+namespace cl::jit::regalloc
 {
     namespace
     {
@@ -398,4 +398,4 @@ namespace cl::jit::allocation
         EXPECT_EQ(OccurrenceAnchor::result(InstructionId(3)),
                   packed.occurrence(reuse.front().other).anchor);
     }
-}  // namespace cl::jit::allocation
+}  // namespace cl::jit::regalloc

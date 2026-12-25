@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <utility>
 
-namespace cl::jit::allocation::differential
+namespace cl::jit::regalloc::differential
 {
     using Json = nlohmann::json;
 
@@ -136,4 +136,4 @@ namespace cl::jit::allocation::differential
             {"connections", std::move(connections)}};
         return problem.dump();
     }
-}  // namespace cl::jit::allocation::differential
+}  // namespace cl::jit::regalloc::differential

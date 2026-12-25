@@ -1,8 +1,8 @@
-#include "jit/allocation/overlap.h"
+#include "jit/regalloc/overlap.h"
 
 #include <gtest/gtest.h>
 
-namespace cl::jit::allocation
+namespace cl::jit::regalloc
 {
     TEST(JitAllocationOverlap, ProbeAcceptsFreeLocationsAndCoverageGaps)
     {
@@ -123,4 +123,4 @@ namespace cl::jit::allocation
         EXPECT_EQ((OccupiedInterval{{8, 10}, SliceId(1)}), probe.next());
         EXPECT_FALSE(probe.next());
     }
-}  // namespace cl::jit::allocation
+}  // namespace cl::jit::regalloc
