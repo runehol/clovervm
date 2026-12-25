@@ -9,6 +9,7 @@
 #include "runtime/trusted_handler.h"
 #include "test_helpers.h"
 
+#include <absl/container/flat_hash_map.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -16,11 +17,163 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <variant>
+#include <utility>
 #include <vector>
 
 namespace cl::jit::allocation
 {
+    namespace
+    {
+        using Anchor = OccurrenceAnchor;
+        using AnchorMap = absl::flat_hash_map<Anchor, Anchor>;
+
+        // Compare by anchor, independently of numbering, range IDs and scan
+        // order. A use must belong to the range of its supplying definition.
+        ::testing::AssertionResult
+        check_scan(const ControlFlowGraph &graph,
+                   const AllocationConstraints &constraints,
+                   const LiveRangeScan &scan)
+        {
+            if(!well_formed(constraints.target(), scan))
+                return ::testing::AssertionFailure() << "Malformed scan";
+            if(!feasible(constraints.target(), scan))
+                return ::testing::AssertionFailure() << "Infeasible scan";
+
+            AnchorMap origins;
+            AnchorMap connections;
+            for(const LiveRange &range: scan.live_ranges)
+                for(const Occurrence &o: range.occurrences)
+                    origins.emplace(o.anchor, range.occurrences.front().anchor);
+            for(const Connection &c: scan.connections)
+                connections.emplace(scan.occurrence(c.source).anchor,
+                                    scan.occurrence(c.destination).anchor);
+
+            AnchorMap expected_origins;
+            AnchorMap expected_connections;
+            absl::flat_hash_map<InstructionId, InstructionId> aliases;
+            const auto supplier = [&](InstructionId id) {
+                const auto it = aliases.find(id);
+                return it == aliases.end() ? id : it->second;
+            };
+            const auto define = [&](Anchor anchor) {
+                expected_origins.emplace(anchor, anchor);
+            };
+            for(const Block *block: graph.blocks())
+            {
+                for(InstructionId parameter: block->parameter_ids())
+                    define(Anchor::result(parameter));
+                for(Instruction instruction: block->instructions())
+                {
+                    const InstructionId id = instruction.id();
+                    const bool forwarding =
+                        instruction_kind_metadata(instruction.kind())
+                            .result_definition_kind ==
+                        ResultDefinitionKind::ForwardingDef;
+                    if(instruction.result_class() ==
+                           ResultClass::ProgramValue &&
+                       !forwarding)
+                        define(Anchor::result(id));
+                    visit_operand_references(
+                        instruction, [&](uint32_t index, OperandClass cls,
+                                         ValueRepresentationRequirement,
+                                         InstructionId input) {
+                            if(cls != OperandClass::ProgramValue)
+                                return;
+                            const InstructionId origin = supplier(input);
+                            expected_origins.emplace(Anchor::operand(id, index),
+                                                     Anchor::result(origin));
+                            if(forwarding && index == 0)
+                                aliases.emplace(id, origin);
+                        });
+                }
+            }
+            // Walk incoming arms after resolving all aliases, including
+            // backedges.
+            for(const Block *block: graph.blocks())
+                for(const BlockEdge *edge: block->predecessor_edges())
+                {
+                    if(edge->arguments().size() !=
+                       block->parameter_ids().size())
+                        return ::testing::AssertionFailure()
+                               << "Edge arity mismatch";
+                    for(size_t i = 0; i < edge->arguments().size(); ++i)
+                    {
+                        const Anchor arg = Anchor::edge_argument(edge->id(), i);
+                        const auto input =
+                            edge->arguments()[i].instruction_id();
+                        expected_origins.emplace(
+                            arg, Anchor::result(supplier(input)));
+                        expected_connections.emplace(
+                            arg, Anchor::result(block->parameter_ids()[i]));
+                    }
+                }
+            for(const auto &override: constraints.instruction_overrides())
+            {
+                const InstructionId id = override.instruction_id();
+                for(size_t i = 0; i < override.temporaries().size(); ++i)
+                    define(Anchor::temporary(id, i));
+                for(size_t i = 0; i < override.clobbers().size(); ++i)
+                    define(Anchor::clobber(id, i));
+                const auto &result = override.result_override();
+                if(result &&
+                   result->requirement.kind() ==
+                       cl::jit::LocationRequirement::Kind::SameAsInput)
+                    expected_connections.emplace(
+                        Anchor::operand(id, result->requirement.input_index()),
+                        Anchor::result(id));
+            }
+            if(origins != expected_origins)
+                return ::testing::AssertionFailure()
+                       << "Occurrence or supplying definition mismatch";
+            if(connections != expected_connections)
+                return ::testing::AssertionFailure()
+                       << "Argument or reused operand connection mismatch";
+            return ::testing::AssertionSuccess();
+        }
+    }  // namespace
+
+    TEST(JitAllocationScanner, DistinguishesBothArmsAtSharedJoin)
+    {
+        CompilationSession session{cl::test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        Block *join = builder.emplace_block();
+        const auto a = builder.emplace_parameter<ParameterInstruction>(entry);
+        const auto b = builder.emplace_parameter<ParameterInstruction>(entry);
+        const auto x = builder.emplace_parameter<ParameterInstruction>(join);
+        const auto y = builder.emplace_parameter<ParameterInstruction>(join);
+        const auto condition = builder.emplace_instruction<IsInstruction>(
+            entry, TaggedValueRef(a), TaggedValueRef(b));
+        const std::array forward{ProgramValueRef(a), ProgramValueRef(b)};
+        const std::array reverse{ProgramValueRef(b), ProgramValueRef(a)};
+        BlockEdge *yes = builder.make_block_edge(entry, join, forward);
+        BlockEdge *no = builder.make_block_edge(entry, join, reverse);
+        builder.emplace_instruction<ConditionalBranchInstruction>(
+            entry, TaggedValueRef(condition), yes, no);
+        const auto both = builder.emplace_instruction<AndSMIInstruction>(
+            join, TaggedValueRef(x), TaggedValueRef(y));
+        builder.emplace_instruction<BareReturnInstruction>(
+            join, TaggedValueRef(both));
+        const auto &graph = *builder.finalize();
+        const auto constraints = make_aarch64_allocation_constraints(graph);
+        const auto scanned = allocation::scan_live_ranges(graph, constraints);
+        ASSERT_TRUE(scanned);
+        LiveRangeScan scan = scanned.value().scan;
+        ASSERT_TRUE(check_scan(graph, constraints, scan));
+        ASSERT_EQ(4u, scan.connections.size());
+
+        // Both corruptions still satisfy the allocator's input contract.
+        std::swap(scan.connections[0].destination,
+                  scan.connections[1].destination);
+        ASSERT_TRUE(well_formed(constraints.target(), scan));
+        EXPECT_FALSE(check_scan(graph, constraints, scan));
+        std::swap(scan.connections[0].destination,
+                  scan.connections[1].destination);
+        scan.connections.pop_back();
+        ASSERT_TRUE(well_formed(constraints.target(), scan));
+        EXPECT_FALSE(check_scan(graph, constraints, scan));
+    }
+
     TEST(JitAllocationScanner, RecordsForwardAndBackedgeEndpointsInScanOrder)
     {
         CompilationSession session{cl::test::compiler_thread()};
@@ -40,17 +193,11 @@ namespace cl::jit::allocation
         builder.emplace_instruction<UnconditionalBranchInstruction>(loop, back);
         const ControlFlowGraph &graph = *builder.finalize();
         const PhysicalLocation fixed = PhysicalLocation::reg(test::gprs[0]);
-        const AllocationConstraints constraints(
-            test::target,
-            {InstructionAllocationConstraints(
-                a, {},
-                ResultConstraint{AccessTiming::Late,
-                                 cl::jit::LocationRequirement::fixed(fixed)})});
-
+        const auto constraints = make_aarch64_allocation_constraints(graph);
         const auto scanned = allocation::scan_live_ranges(graph, constraints);
         ASSERT_TRUE(scanned);
         const LiveRangeScan &scan = scanned.value().scan;
-        ASSERT_TRUE(well_formed(test::target, scan));
+        ASSERT_TRUE(check_scan(graph, constraints, scan));
         EXPECT_EQ((std::vector<Frequency>{{0, 1}, {6, 10}}),
                   scanned.value().frequencies);
         ASSERT_EQ(3u, scan.live_ranges.size());
@@ -125,7 +272,7 @@ namespace cl::jit::allocation
         const auto scanned = allocation::scan_live_ranges(graph, constraints);
         ASSERT_TRUE(scanned);
         const LiveRangeScan &scan = scanned.value().scan;
-        ASSERT_TRUE(well_formed(test::target, scan));
+        ASSERT_TRUE(check_scan(graph, constraints, scan));
         ASSERT_EQ(2u, scan.connections.size());
         const Connection &reuse = scan.connections[0];
         const Connection &branch = scan.connections[1];
@@ -161,6 +308,7 @@ namespace cl::jit::allocation
         const AllocationConstraints constraints(test::target, {});
         const auto scanned = allocation::scan_live_ranges(graph, constraints);
         ASSERT_TRUE(scanned);
+        ASSERT_TRUE(check_scan(graph, constraints, scanned.value().scan));
         const auto &ranges = scanned.value().scan.live_ranges;
         ASSERT_EQ(3u, ranges.size());
         EXPECT_EQ(AllocationType::GPR64Tagged, ranges[0].type);
@@ -200,7 +348,7 @@ namespace cl::jit::allocation
         const auto scanned = allocation::scan_live_ranges(graph, constraints);
         ASSERT_TRUE(scanned);
         const auto &scan = scanned.value().scan;
-        ASSERT_TRUE(well_formed(test::target, scan));
+        ASSERT_TRUE(check_scan(graph, constraints, scan));
         ASSERT_EQ(2u, scan.live_ranges.size());
         const auto &input = scan.live_ranges[0].occurrences;
         ASSERT_EQ(3u, input.size());
@@ -248,7 +396,7 @@ namespace cl::jit::allocation
         const auto scanned = allocation::scan_live_ranges(graph, constraints);
         ASSERT_TRUE(scanned);
         const auto &scan = scanned.value().scan;
-        ASSERT_TRUE(well_formed(constraints.target(), scan));
+        ASSERT_TRUE(check_scan(graph, constraints, scan));
         ASSERT_EQ(2u, scan.live_ranges.size());
         const auto &input = scan.live_ranges[0].occurrences;
         ASSERT_EQ(6u, input.size());
@@ -282,6 +430,11 @@ namespace cl::jit::allocation
         EXPECT_EQ(6u, output[1].position);
         EXPECT_TRUE(output[1].requirement.kind() ==
                     LocationRequirement::Kind::FixedLocation);
+
+        LiveRangeScan missing_recovery = scan;
+        missing_recovery.live_ranges.front().occurrences.pop_back();
+        ASSERT_TRUE(well_formed(constraints.target(), missing_recovery));
+        EXPECT_FALSE(check_scan(graph, constraints, missing_recovery));
     }
 
     TEST(JitAllocationScanner, UsesAArch64EntryLocations)
@@ -302,16 +455,21 @@ namespace cl::jit::allocation
             builder.emplace_parameter<ParameterPointerInstruction>(entry)};
         const auto accumulator =
             builder.emplace_parameter<ParameterInstruction>(entry);
+        const auto unboxed = builder.emplace_instruction<UnboxF64Instruction>(
+            entry, TaggedValueRef(argument));
+        const auto sum = builder.emplace_instruction<AddF64Instruction>(
+            entry, F64Ref(unboxed), F64Ref(unboxed));
+        const auto boxed =
+            builder.emplace_instruction<BoxF64Instruction>(entry, F64Ref(sum));
         builder.emplace_instruction<ReturnInstruction>(
-            entry, TaggedValueRef(argument), PointerRef(header[0]),
+            entry, TaggedValueRef(boxed), PointerRef(header[0]),
             TaggedValueRef(header[2]), PointerRef(header[3]));
         const auto &graph = *builder.finalize();
         const auto constraints = make_aarch64_allocation_constraints(graph);
         const auto scanned = allocation::scan_live_ranges(graph, constraints);
         ASSERT_TRUE(scanned);
         const LiveRangeScan &scan = scanned.value().scan;
-        ASSERT_TRUE(well_formed(constraints.target(), scan));
-        EXPECT_TRUE(feasible(constraints.target(), scan));
+        ASSERT_TRUE(check_scan(graph, constraints, scan));
         const auto check = [&](Instruction parameter,
                                PhysicalLocation expected) {
             const auto it = std::ranges::find(
@@ -361,8 +519,7 @@ namespace cl::jit::allocation
         const auto scanned = allocation::scan_live_ranges(graph, constraints);
         ASSERT_TRUE(scanned);
         const LiveRangeScan &scan = scanned.value().scan;
-        ASSERT_TRUE(well_formed(constraints.target(), scan));
-        EXPECT_TRUE(feasible(constraints.target(), scan));
+        ASSERT_TRUE(check_scan(graph, constraints, scan));
         const auto &input = scan.live_ranges.front().occurrences;
         ASSERT_EQ(3u, input.size());
         for(uint8_t i = 1; i <= 2; ++i)
@@ -421,8 +578,7 @@ namespace cl::jit::allocation
         const auto scanned = allocation::scan_live_ranges(graph, constraints);
         ASSERT_TRUE(scanned);
         const LiveRangeScan &scan = scanned.value().scan;
-        ASSERT_TRUE(well_formed(test::target, scan));
-        EXPECT_TRUE(feasible(test::target, scan));
+        ASSERT_TRUE(check_scan(graph, constraints, scan));
         const auto &ranges = scan.live_ranges;
         ASSERT_EQ(3u, ranges.size());
         for(size_t i = 0; i < 2; ++i)
@@ -484,8 +640,7 @@ namespace cl::jit::allocation
                 allocation::scan_live_ranges(graph, constraints);
             ASSERT_TRUE(scanned);
             const LiveRangeScan &scan = scanned.value().scan;
-            ASSERT_TRUE(well_formed(test::target, scan));
-            EXPECT_TRUE(feasible(test::target, scan));
+            ASSERT_TRUE(check_scan(graph, constraints, scan));
             ASSERT_EQ(1u, scan.connections.size());
             const Connection &reuse = scan.connections.front();
             const Occurrence &source = scan.occurrence(reuse.source);

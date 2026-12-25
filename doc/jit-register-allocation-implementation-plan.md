@@ -845,8 +845,14 @@ with a compatible header and only spills below FP.
   Only `AnyLocation` carries a preference. Discard it in slice summaries.
   Use the lower block frequency for an edge and the instruction's block
   frequency for a reused operand.
-- [ ] **9b.7** Check representative AArch64 scans for well-formedness,
-  feasibility and complete connections. Exercise real scans in Lean.
+- [x] **9b.7a** Check representative AArch64 scans for well-formedness
+  and feasibility. Compare occurrence anchors and their supplying definitions
+  against MachineSSA. Check connections against incoming block edges and
+  destructive input constraints independently of scan order.
+- [ ] **9b.7b** Export scanned problems to the differential JSON format
+  in test code, including referenced fixed cells and connection anchors.
+- [ ] **9b.7c** Compare exported problems with Lean through packing and
+  initial assignment. Require the reference strategy to complete.
 
 ### 9c. Driver and spill allocation
 
