@@ -22,8 +22,7 @@ namespace cl::jit::allocation::differential
                 state.conflict_marks.begin_decision(state.slices.size());
                 const ConflictSummary summary =
                     state.summarize_conflicts(std::get<ConflictProbe>(result));
-                if(!permits_eviction(location, slice.eviction_priority,
-                                     summary))
+                if(!permits_eviction(slice.eviction_priority, summary))
                     return false;
             }
             // Discard the borrowed overlap iterator before mutating occupancy.

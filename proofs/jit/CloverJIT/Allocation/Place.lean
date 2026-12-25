@@ -79,16 +79,14 @@ def canonicalPlacement (s : Assignment bs) : Location T ty → Bool
     let used := s.usedSlots
     decide (id ∈ used ∨ id = freshSlot T ty used)
 
-/-- Ordinary spill slots must be free. A fixed stack cell follows the
-    same strict priority rule as a register. -/
+/-- Every conflicting occupant must have strictly lower priority, including
+    when the incoming slice reuses a logical spill slot. -/
 def permits (s : Assignment bs) (a : AllocationTarget T) (w : Weight T)
     (incoming : Occupant T) (p : Priority) : Bool :=
   s.canonicalPlacement incoming.location && (List.finRange bs.size).all fun j =>
     (s.entries j).all fun e =>
       !e.victim a incoming bs[j].occurrences ||
-        match incoming.location with
-        | .spill _ => false
-        | .physical _ => decide ((e.1.priority w bs[j].occurrences e.2).lower p)
+        decide ((e.1.priority w bs[j].occurrences e.2).lower p)
 
 /-- Compute the update against a single snapshot. The selected entry
     replaces a pending slice, and only conflicting occupants are cleared. -/

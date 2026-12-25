@@ -63,7 +63,7 @@ namespace cl::jit::allocation
         for(const ConflictProbe &probe: conflicts)
         {
             const ConflictSummary summary = state.summarize_conflicts(probe);
-            if(!permits_eviction(probe.location, incoming, summary))
+            if(!permits_eviction(incoming, summary))
                 continue;
             const std::pair cost{summary.maximum_eviction_priority,
                                  summary.count};

@@ -86,9 +86,7 @@ namespace cl::jit::allocation::test
 
             const size_t before = marked.size();
             EvictionPriority maximum{};
-            bool allowed =
-                !location.is_stack() ||
-                location.stack().kind() != StackLocationKind::SpillSlot;
+            bool allowed = true;
             for(const OccupiedInterval &hit: expected)
             {
                 marked.insert(hit.owner);
@@ -101,8 +99,8 @@ namespace cl::jit::allocation::test
                 state.summarize_conflicts(*conflict);
             ASSERT_EQ(marked.size() - before, summary.count);
             ASSERT_EQ(maximum, summary.maximum_eviction_priority);
-            ASSERT_EQ(allowed, permits_eviction(
-                                   location, slice.eviction_priority, summary));
+            ASSERT_EQ(allowed,
+                      permits_eviction(slice.eviction_priority, summary));
             if(allowed)
                 actions.push_back(location);
         }

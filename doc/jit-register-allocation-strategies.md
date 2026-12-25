@@ -1109,7 +1109,7 @@ operations on an unassigned slice.
 
 | Step | Required evidence | Effect |
 |---|---|---|
-| `Place(sl, location)` | The location satisfies all requirements of `sl`, respects target restrictions and has only conflicts with strictly lower eviction priority. A spill slot must have no conflicts | Unassign exactly those occupants and assign `sl` to the location in one step |
+| `Place(sl, location)` | The location satisfies all requirements of `sl`, respects target restrictions and has only conflicts with strictly lower eviction priority | Unassign exactly those occupants and assign `sl` to the location in one step |
 | `Split(sl, cut)` | The index and any required transfer point satisfy the [cut rules](#linear-splits) | Replace `sl` with an unassigned prefix and suffix in the same bundle |
 
 `Place` evicts all conflicting slices and assigns the selected slice
@@ -1138,17 +1138,19 @@ class unchanged.
 | 8 bytes | `GPR64`, `TaggedGPR64`, `SIMD64` |
 | 16 bytes | `SIMD128` |
 
-Use the same interference check as for a register. A slot is available if
-the slice's [physical coverage](#physical-coverage) is disjoint from the
-occupied intervals of that slot. Check all intervals, preserving gaps.
-Touching intervals are disjoint. Bundle membership plays no role.
+Use the same interference and eviction rules as for a register. Check the
+slice's [physical coverage](#physical-coverage) against all occupied
+intervals of the slot, preserving gaps. Touching intervals are disjoint.
+If any intervals overlap, `Place` must evict every conflicting owner in
+the same step. Each must have strictly lower eviction priority.
 
-`Place` accepts an available existing slot or the next index in the
+`Place` accepts an eligible existing slot or the next index in the
 requested size class. Each class starts at zero and advances independently.
 Lean computes the next index as one past the largest assigned index in
-that class, or zero if none exists. A spill placement never evicts another
-slice and only unassigned slices can split, so a slot stays in use once
-created. This gives the same numbering as appending to the C++ offset vector.
+that class, or zero if none exists. Even when placement evicts the last
+occupant of a slot, the incoming slice takes that slot in the same step.
+Only unassigned slices can split. Every created slot therefore remains
+in use, so Lean and the append-only C++ offset vector agree on the next ID.
 
 The replacement C++ allocator will apply [frame layout](#spill-slot-frame-layout)
 when it creates a slot. Reuse selects the existing physical location.
@@ -1310,7 +1312,8 @@ definition connected by the edge.
 Compare eviction priorities lexicographically, with structural rank first. A
 placement may evict occupants only if **every** conflict has strictly
 lower eviction priority than the selected slice. Ties forbid eviction.
-[Spill slots](#placing-a-spilled-slice) must still be free.
+This rule applies to registers, fixed stack cells and
+[spill slots](#placing-a-spilled-slice).
 
 ```text
 evictionPriority(slice) = (structuralRank(slice), evictionWeight(slice))
@@ -1425,8 +1428,7 @@ can reuse it. Preservation needs no scan or live range identities.
 
 `Place` leaves the partition and endpoints unchanged. The selected location
 meets the slice's requirements and every conflicting occupant loses its
-assignment in the same step. A spill slot is either fresh or already free
-over the required intervals.
+assignment in the same step, including when the location is a spill slot.
 
 **Preservation for `Split` is entirely structural.** The parent and both
 children are unassigned. Every assigned slice keeps its location and
@@ -1628,8 +1630,8 @@ requirements never overlap.
 
 The same argument applies to a fixed stack cell. Suppose A has a fixed
 use of that cell and stays there until a later flexible use. B requires
-the cell between those uses. B can evict A because A can split. Treating
-the cell as an eviction-free spill slot would incorrectly block B.
+the cell between those uses. B can evict A because A can split. The
+stack location kind has no effect on eviction permission.
 
 #### Case 3 — Flexible register requirements
 
@@ -2824,10 +2826,12 @@ distinct from a blocked allocation.
 
 ### Choosing evictions
 
-A register or a required fixed stack cell permits eviction exactly when
-every conflict has strictly lower [eviction priority](#eviction-priority) than the
-selected slice. An ordinary spill slot must be free. A fixed requirement
-gives only one candidate, so no tie-break is needed.
+The production strategy considers eviction for registers and required
+fixed locations. When choosing an ordinary spill slot, it prefers a free
+slot and allocates a fresh one if necessary. This is a strategy choice.
+The [placement rule](#eviction-priority) permits eviction at any eligible
+location when every conflicting owner has strictly lower priority.
+A fixed requirement gives only one candidate, so no tie-break is needed.
 
 When several registers permit eviction, prefer
 
@@ -3534,8 +3538,9 @@ at the same split point. Compare the
 [constant-time queries](#constant-time-coverage-length-and-register-benefit)
 with direct sums of interval lengths and marked occurrence frequencies.
 
-Check that a mandatory fixed stack cell can displace an occupant with
-lower eviction priority, while an occupied spill slot never permits eviction. Check that
+Check that fixed stack cells and logical spill slots both permit strictly
+higher-priority placements to evict occupants. Replacing the last occupant
+must preserve the next fresh slot index. Check that
 an incompatible slice takes a constraint-driven split before any probe.
 Compare [`nextChange` queries](#constant-time-requirement-queries) with a
 direct intersection scan for both the summary and first incompatible

@@ -100,14 +100,10 @@ namespace cl::jit::allocation
     };
 
     // The candidate is eligible and has at least one conflicting owner.
-    inline bool permits_eviction(PhysicalLocation location,
-                                 EvictionPriority incoming_eviction_priority,
+    inline bool permits_eviction(EvictionPriority incoming_eviction_priority,
                                  const ConflictSummary &conflicts)
     {
         assert(conflicts.count != 0);
-        if(location.is_stack() &&
-           location.stack().kind() == StackLocationKind::SpillSlot)
-            return false;
         return conflicts.maximum_eviction_priority < incoming_eviction_priority;
     }
 

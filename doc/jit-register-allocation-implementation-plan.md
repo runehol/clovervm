@@ -132,7 +132,7 @@ check the resulting occurrence order and ownership.
   [Prove](../proofs/jit/CloverJIT/Allocation/PlaceProofs.lean) that placement
   preserves eviction priorities, evicts only occupants with strictly lower
   eviction priority, leaves nonconflicting assignments intact and preserves
-  `Valid`. Require a free slot for every logical spill.
+  `Valid`. Apply the same eviction rule to logical spill slots.
 - [x] Exercise both steps with concrete states. Reject dangling endpoints,
   illegal locations and ties in eviction priority. [Test](../proofs/jit/CloverJIT/Allocation/PlaceExamples.lean)
   one full interval displacing two half intervals, conflicting siblings,
@@ -681,9 +681,8 @@ so the tests can populate occupancy through real placements and evictions.
 
 - [x] **8h.1** Check [eviction permission](../src/jit/allocation/allocation_state.h)
   for an eligible candidate with conflicts. As in [Lean](../proofs/jit/CloverJIT/Allocation/Place.lean),
-  registers and fixed stack cells permit eviction only when the maximum
-  eviction priority of the victims is strictly below that of the incoming
-  slice. Ordinary spill slots must be free.
+  all eligible locations permit eviction only when the maximum eviction
+  priority of the victims is strictly below that of the incoming slice.
 - [x] **8h.2** [Install conflict-free placements](../src/jit/allocation/place.cpp).
   Save the first insertion index in `FreePlacement` during the probe. Insert
   a single interval directly or merge clipped intervals into reusable scratch

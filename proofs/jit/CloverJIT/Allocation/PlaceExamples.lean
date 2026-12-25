@@ -83,9 +83,12 @@ private def zero : Weight target := fun _ _ => 0
   (s.place machine benefit 0 0 (.physical (.reg ⟨0⟩))).any fun t =>
     decide (t.Valid machine) && assignedBits t == [[true, false]]
 
--- The same priority advantage cannot displace a logical spill.
+-- The same priority advantage displaces the sole occupant of a logical spill.
 private def spilled := siblingsState.bind fun s => s.place machine benefit 0 1 (.spill ⟨8, 0⟩)
-#guard spilled.any fun s => (s.place machine benefit 0 0 (.spill ⟨8, 0⟩)).isNone
+#guard spilled.any fun s =>
+  (s.place machine benefit 0 0 (.spill ⟨8, 0⟩)).any fun t =>
+    decide (t.Valid machine) && assignedBits t == [[true, false]] &&
+      freshSlot target .gpr64 t.usedSlots == ⟨8, 1⟩
 #guard spilled.any fun s => (s.place machine benefit 0 0 (.spill ⟨4, 1⟩)).isNone
 #guard spilled.any fun s =>
   (s.place machine benefit 0 0 (.spill (freshSlot target .gpr64 [⟨8, 0⟩]))).any fun t =>

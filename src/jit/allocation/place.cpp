@@ -100,8 +100,6 @@ namespace cl::jit::allocation
                PhysicalLocation location)
     {
         assert(!state.slice_assignment(id));
-        assert(!location.is_stack() ||
-               location.stack().kind() != StackLocationKind::SpillSlot);
         const Bundle &bundle = problem.bundle(state.slice(id).bundle);
         Occupancy &entries = state.occupancy.get_or_create(location);
         // A requeued victim may outrank the incoming slice in the pending heap.

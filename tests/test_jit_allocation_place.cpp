@@ -223,8 +223,8 @@ namespace cl::jit::allocation
         install_free(state, problem, victim, cell, 0);
         state.conflict_marks.begin_decision(state.slices.size());
         const auto summary = conflicts(state, problem, fixed, cell);
-        ASSERT_TRUE(permits_eviction(cell, state.slice(fixed).eviction_priority,
-                                     summary));
+        ASSERT_TRUE(
+            permits_eviction(state.slice(fixed).eviction_priority, summary));
         place(state, problem, fixed, cell);
         test::check_assignment(test::target, problem, state);
         EXPECT_EQ(victim, state.pending.top());
@@ -244,8 +244,8 @@ namespace cl::jit::allocation
         state.conflict_marks.begin_decision(state.slices.size());
         const ConflictSummary summary = conflicts(state, problem, fixed, x1);
         ASSERT_EQ(1u, summary.count);
-        ASSERT_TRUE(permits_eviction(x1, state.slice(fixed).eviction_priority,
-                                     summary));
+        ASSERT_TRUE(
+            permits_eviction(state.slice(fixed).eviction_priority, summary));
         place(state, problem, fixed, x1);
         test::check_assignment(test::target, problem, state);
         const Occupancy expected{{{11, 12}, fixed}};
@@ -283,12 +283,11 @@ namespace cl::jit::allocation
         state.conflict_marks.begin_decision(state.slices.size());
         const ConflictSummary rejected =
             conflicts(state, problem, incoming, x1);
-        ASSERT_FALSE(
-            permits_eviction(x1, incoming_eviction_priority, rejected));
+        ASSERT_FALSE(permits_eviction(incoming_eviction_priority, rejected));
         const ConflictSummary accepted =
             conflicts(state, problem, incoming, x0);
         ASSERT_EQ(2u, accepted.count);
-        ASSERT_TRUE(permits_eviction(x0, incoming_eviction_priority, accepted));
+        ASSERT_TRUE(permits_eviction(incoming_eviction_priority, accepted));
         place(state, problem, incoming, x0);
         test::check_assignment(test::target, problem, state);
 
@@ -357,8 +356,17 @@ namespace cl::jit::allocation
         ASSERT_TRUE(try_place(test::target, problem, state, gap, 0, slot));
         EXPECT_EQ(location,
                   state.slice_assignment(state.owning_slice({gap, 0})));
-        expect_rejected(problem, state, overlap, 0, slot);
-        ASSERT_TRUE(try_place(test::target, problem, state, overlap, 0,
+        // The hotter slice displaces both owners of slot zero. Its own
+        // placement keeps that slot occupied and the next index stable.
+        ASSERT_TRUE(try_place(test::target, problem, state, overlap, 0, slot));
+        EXPECT_EQ(location,
+                  state.slice_assignment(state.owning_slice({overlap, 0})));
+        EXPECT_FALSE(state.slice_assignment(state.owning_slice({first, 0})));
+        EXPECT_FALSE(state.slice_assignment(state.owning_slice({gap, 0})));
+        EXPECT_EQ(1u, state.spill_region.count(AllocationType::GPR64));
+        test::check_assignment(test::target, problem, state);
+        expect_rejected(problem, state, first, 0, slot);
+        ASSERT_TRUE(try_place(test::target, problem, state, first, 0,
                               SpillRequest{8, 1}));
         EXPECT_EQ(-32, state.spill_region.boundary());
         test::check_assignment(test::target, problem, state);

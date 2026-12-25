@@ -294,7 +294,7 @@ private theorem evictions {inc : Occupant T} {p : Priority} (ok : s.permits a w 
   · intro d hd
     obtain ⟨e, he, rfl⟩ := List.mem_map.mp hd
     by_cases hit : e.victim a inc bs[j].occurrences
-    · exact .inr (.inl (permits_victim ok (mem e he) hit).2)
+    · exact .inr (.inl (permits_victim ok (mem e he) hit))
     · exact .inl (by simp only [change, clear, evict]; split; contradiction; rfl)
 
 theorem place_pendingBits {loc : Location T bs[i].allocationType}

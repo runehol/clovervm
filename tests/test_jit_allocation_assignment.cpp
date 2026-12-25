@@ -111,6 +111,37 @@ namespace cl::jit::allocation
         test::check_assignment(test::target, problem, state);
     }
 
+    TEST(JitAssignment, FixedCellCanEvictRegardlessOfStackKind)
+    {
+        for(auto kind:
+            {StackLocationKind::LocalOrTemporary, StackLocationKind::SpillSlot})
+        {
+            SCOPED_TRACE(testing::PrintToString(kind));
+            const auto cell = PhysicalLocation::stack({kind, -8});
+            // The longer range takes the cell before the shorter range
+            // splits and exposes its mandatory use at position 6.
+            const LiveRangeScan scan{
+                {{GPR64,
+                  {{1, Def, A::result(InstructionId(1)), FixedLocation{cell},
+                    false},
+                   {12, Use, A::operand(InstructionId(6), 0), AnyLocation{},
+                    false}}},
+                 {GPR64,
+                  {{3, Def, A::result(InstructionId(2)), FixedLocation{x0},
+                    true},
+                   {6, Use, A::operand(InstructionId(3), 0),
+                    FixedLocation{cell}, false}}}},
+                {}};
+            ASSERT_TRUE(well_formed(test::target, scan));
+            ASSERT_TRUE(feasible(test::target, scan));
+            const auto problem =
+                finalize(test::target, scan, pack(scan), uniform);
+            auto state = initial_allocation_state(test::target, problem, -8);
+            ASSERT_EQ(Complete, assign(test::target, problem, uniform, state));
+            test::check_assignment(test::target, problem, state);
+        }
+    }
+
     TEST(JitAssignment, InfeasibleFixedConflictIsBlocked)
     {
         const LiveRangeScan scan{{definition(0, 1, FixedLocation{x0}),

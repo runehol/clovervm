@@ -115,6 +115,17 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(compare.compare_actions(data),
                          ("feasible", [False, False, True, False, True, True]))
 
+    def test_hotter_spill_evicts_across_classes_and_preserves_slot_index(self):
+        data = fixture("allocation-spill-reuse")
+        hotter = data["live_ranges"][1]["occurrences"][0]
+        hotter["position"] = 1
+        hotter["benefits_from_register"] = True
+        slot = {"spill": 0, "size": 8}
+        data["actions"] = [place(1, slot), place(2, slot), place(1, slot),
+                           place(1, {"spill": 1, "size": 8}), place(4, slot)]
+        self.assertEqual(compare.compare_actions(data),
+                         ("feasible", [True, True, False, True, True]))
+
     def test_fixed_cell_alias_and_retry(self):
         data = fixture("allocation-reload")
         data["target"]["fixed_cells"] *= 2
