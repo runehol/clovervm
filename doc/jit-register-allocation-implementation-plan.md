@@ -717,12 +717,17 @@ so the tests can populate occupancy through real placements and evictions.
   intersections, distinct owners, maximum eviction priority and eviction
   permission with brute-force interference. Choose among legal placements
   and cuts, then run the 8h.4a checks after each transition.
-- [ ] **8h.5** Add `can_place` to validate arbitrary placement requests.
-  The production strategy can use its existing checks directly. Check locally
-  that rejected placements preserve assignments, partitions, occupancy,
-  pending work and frame extent. Extend [mechanism comparisons](#compare-allocation-mechanisms)
-  to mixed `Place` and `Split` fixtures, including eviction, retry and spill
-  reuse. Compare acceptance and the final assignment.
+- [x] **8h.5a** Keep [`try_place`](../tests/allocation_differential/placement.cpp)
+  in the test infrastructure. Resolve the current slice by bundle and
+  partition index. Validate the requested location and use the production
+  probe and placement paths. Check that rejection preserves assignments,
+  partitions, occupancy, pending work and frame extent.
+- [ ] **8h.5b** Extend the C++ runner to execute mixed `Place` and `Split`
+  actions. Translate spill indices to physical slots and report logical
+  indices in the final assignment.
+- [ ] **8h.5c** Extend [mechanism comparisons](#compare-allocation-mechanisms)
+  to mixed fixtures covering eviction, rejection, retry and spill reuse.
+  Compare acceptance and the final assignment against Lean.
 
 ### 8i.2–8i.10. Allocation strategy
 

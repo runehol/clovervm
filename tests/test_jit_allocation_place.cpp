@@ -1,12 +1,14 @@
 #include "jit/allocation/place.h"
 #include "jit/allocation/split.h"
 
+#include "allocation_differential/placement.h"
 #include "jit_allocation_reference.h"
 #include "jit_allocation_target.h"
 
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <variant>
 
@@ -110,6 +112,31 @@ namespace cl::jit::allocation
             place(state, problem, id, *free);
             test::check_assignment(problem, state);
             EXPECT_EQ(location, state.slice_assignment(id));
+        }
+
+        void expect_rejected(const PackedProblem &problem,
+                             AllocationState &state, BundleId bundle,
+                             uint64_t index,
+                             differential::PlacementRequest request)
+        {
+            const auto partitions = state.bundle_partitions;
+            const auto assignments = state.slice_assignments;
+            const SpillRegion region = state.spill_region;
+            ASSERT_FALSE(differential::try_place(test::target, problem, state,
+                                                 bundle, index, request));
+            EXPECT_EQ(assignments, state.slice_assignments);
+            ASSERT_EQ(partitions.size(), state.bundle_partitions.size());
+            for(size_t i = 0; i < partitions.size(); ++i)
+                EXPECT_EQ(partitions[i].slices,
+                          state.bundle_partitions[i].slices);
+            EXPECT_EQ(region.boundary(), state.spill_region.boundary());
+            for(AllocationType type:
+                {AllocationType::GPR32, AllocationType::GPR64,
+                 AllocationType::SIMD128})
+                EXPECT_EQ(region.count(type), state.spill_region.count(type));
+            // With unchanged partitions and assignments, reconstruction also
+            // checks the original occupancy and pending queue order.
+            test::check_assignment(problem, state);
         }
     }  // namespace
 
@@ -284,6 +311,83 @@ namespace cl::jit::allocation
             state.pending.remove(id);
         }
         EXPECT_TRUE(state.pending.empty());
+    }
+
+    TEST(JitAllocationPlace, CheckedPlacementEvictsRejectsAndRetries)
+    {
+        using differential::try_place;
+        const PackedProblem problem = eviction_problem();
+        AllocationState state =
+            initial_allocation_state(test::target, problem, 0);
+        const auto x0 = PhysicalLocation::reg(test::gprs[0]);
+        const auto x1 = PhysicalLocation::reg(test::gprs[1]);
+        const BundleId victim(0), fixed(3);
+        expect_rejected(problem, state, BundleId(99), 0, x0);
+        expect_rejected(problem, state, victim, 1, x0);
+        expect_rejected(problem, state, victim, 0,
+                        PhysicalLocation::reg(test::simds[0]));
+        expect_rejected(problem, state, fixed, 0, x0);
+        expect_rejected(problem, state, fixed, 0,
+                        differential::SpillRequest{8, 0});
+        ASSERT_TRUE(try_place(test::target, problem, state, victim, 0, x1));
+        expect_rejected(problem, state, victim, 0, x0);
+        ASSERT_TRUE(try_place(test::target, problem, state, fixed, 0, x1));
+        EXPECT_EQ(x1, state.slice_assignment(state.owning_slice({fixed, 0})));
+        EXPECT_FALSE(state.slice_assignment(state.owning_slice({victim, 0})));
+        expect_rejected(problem, state, victim, 0, x1);
+        ASSERT_TRUE(try_place(test::target, problem, state, victim, 0, x0));
+        test::check_assignment(problem, state);
+    }
+
+    TEST(JitAllocationPlace, CheckedSpillsRequireMatchingWidthAndCanonicalIndex)
+    {
+        using differential::SpillRequest;
+        using differential::try_place;
+        const PackedProblem problem = eviction_problem();
+        AllocationState state =
+            initial_allocation_state(test::target, problem, -16);
+        const BundleId first(0), gap(1), overlap(2);
+        const SpillRequest slot{8, 0};
+        expect_rejected(problem, state, first, 0, SpillRequest{4, 0});
+        expect_rejected(problem, state, first, 0, SpillRequest{8, 1});
+        ASSERT_TRUE(try_place(test::target, problem, state, first, 0, slot));
+        const auto location = state.spill_region.slot(AllocationType::GPR64, 0);
+        expect_rejected(problem, state, gap, 0, location);
+        expect_rejected(problem, state, gap, 0, SpillRequest{16, 0});
+        ASSERT_TRUE(try_place(test::target, problem, state, gap, 0, slot));
+        EXPECT_EQ(location,
+                  state.slice_assignment(state.owning_slice({gap, 0})));
+        expect_rejected(problem, state, overlap, 0, slot);
+        ASSERT_TRUE(try_place(test::target, problem, state, overlap, 0,
+                              SpillRequest{8, 1}));
+        EXPECT_EQ(-32, state.spill_region.boundary());
+        test::check_assignment(problem, state);
+
+        AllocationState full = initial_allocation_state(
+            test::target, problem, std::numeric_limits<int32_t>::min());
+        expect_rejected(problem, full, first, 0, slot);
+    }
+
+    TEST(JitAllocationPlace, CheckedPlacementUsesCurrentPartitionIndices)
+    {
+        const PackedProblem problem = placement_problem();
+        AllocationState state =
+            initial_allocation_state(test::target, problem, 0);
+        const BundleId bundle(0);
+        const SliceId parent = state.owning_slice({bundle, 0});
+        const auto [left, right] =
+            split(test::target, problem, state, parent, {1, 2});
+        const auto reg = PhysicalLocation::reg(test::gprs[0]);
+        ASSERT_TRUE(differential::try_place(test::target, problem, state,
+                                            bundle, 1, reg));
+        EXPECT_EQ(reg, state.slice_assignment(right));
+        EXPECT_FALSE(state.slice_assignment(left));
+        EXPECT_FALSE(state.slice_assignment(parent));
+        expect_rejected(problem, state, bundle, 1,
+                        differential::SpillRequest{8, 0});
+        ASSERT_TRUE(differential::try_place(test::target, problem, state,
+                                            bundle, 0, reg));
+        test::check_assignment(problem, state);
     }
 
     TEST(JitAllocationPlace, GeneratedHistoriesWithFragmentedCoverage)
