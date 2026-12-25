@@ -761,8 +761,8 @@ so the tests can populate occupancy through real placements and evictions.
   then fewest victims and probe order.
 - [x] **8i.5** Decide whether to spill or split. Use unscaled benefit for
   zero-benefit decisions and test integer rounding and saturation boundaries.
-- [ ] **8i.6** Split incompatible requirements at the longest compatible
-  prefix and choose the latest legal transfer point.
+- [x] **8i.6** [Split incompatible requirements](../src/jit/allocation/split_strategy.h)
+  at the longest compatible prefix and choose the latest legal transfer point.
 - [ ] **8i.7** Implement pressure-driven searches for the longest free prefix
   and earliest availability, with bisection and singleton trimming as fallbacks.
 - [ ] **8i.8** Compare cuts at enclosing loop boundaries using transfer and

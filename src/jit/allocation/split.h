@@ -4,6 +4,7 @@
 #include "jit/allocation/allocation_state.h"
 #include "jit/allocation/packing.h"
 
+#include <cassert>
 #include <optional>
 
 namespace cl::jit::allocation
@@ -16,6 +17,17 @@ namespace cl::jit::allocation
 
         friend bool operator==(Cut, Cut) = default;
     };
+
+    // Requires an interior occurrence index in the slice. Choose the latest
+    // legal transfer point unless the right side starts a new value.
+    inline Cut cut_before(const Bundle &bundle, OccurrenceIndex index)
+    {
+        assert(index > 0 && index < bundle.occurrences.size());
+        const Occurrence &right = bundle.occurrences[index];
+        if(right.kind == OccurrenceKind::Def)
+            return {index, std::nullopt};
+        return {index, right.order_position()};
+    }
 
     // Structural checks use valid bounds and are independent of placement.
     // Applying a cut also requires the slice to be unassigned.

@@ -109,13 +109,7 @@ namespace cl::jit::allocation
         }
 
         if(begin + 1 < end)
-        {
-            const OccurrenceIndex k = begin + 1;
-            const Occurrence &second = bundle.occurrences[k];
-            if(second.kind == OccurrenceKind::Def)
-                return Cut{k, std::nullopt};
-            return Cut{k, second.order_position()};
-        }
+            return cut_before(bundle, begin + 1);
 
         const Position point = bundle.occurrences[begin].order_position();
         // A definition has no incoming point. For a use, prefer the left cut.

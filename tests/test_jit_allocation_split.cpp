@@ -1,5 +1,6 @@
 #include "jit/allocation/place.h"
 #include "jit/allocation/split.h"
+#include "jit/allocation/split_strategy.h"
 
 #include "jit_allocation_reference.h"
 #include "jit_allocation_target.h"
@@ -337,6 +338,52 @@ namespace cl::jit::allocation
         check_cuts(b, {3, 4, 6, 10}, {{3, 8}, {4, 8}});
         check_cuts(b, {3, 4, 8, 10}, {{4, 8}});
         check_cuts(b, {4, 5, 12, std::nullopt}, {});
+    }
+
+    TEST(JitAllocationSplit, ConstraintCutsKeepLongestCompatiblePrefixes)
+    {
+        using A = OccurrenceAnchor;
+        using enum OccurrenceKind;
+        const FixedLocation x0{PhysicalLocation::reg(test::gprs[0])};
+        const FixedLocation x1{PhysicalLocation::reg(test::gprs[1])};
+        constexpr InstructionId reuse(3);
+        constexpr Frequency uniform[] = {{0, 1}};
+        const LiveRangeScan scan{
+            {{AllocationType::GPR64,
+              {{1, Def, A::result(InstructionId(0)), x0, true},
+               {6, Use, A::operand(InstructionId(1), 0), AnyRegister{}, true},
+               {6, Use, A::operand(InstructionId(1), 1), x1, true},
+               {9, Use, A::operand(InstructionId(2), 0), x0, true},
+               {12, Use, A::operand(reuse, 0), AnyRegister{}, true}}},
+             {AllocationType::GPR64, {{13, Def, A::result(reuse), x1, true}}}},
+            {{{LiveRangeId(0), 4}, {LiveRangeId(1), 0}}}};
+        const PackedProblem problem =
+            finalize(test::target, scan, pack(scan), uniform);
+        ASSERT_EQ(1u, problem.bundles.size());
+        const Bundle &bundle = problem.bundles.front();
+        AllocationState state =
+            initial_allocation_state(test::target, problem, 0);
+        SliceId parent = state.partition(BundleId(0)).slices.front();
+
+        // Separate repeated Early uses, then transfer at Early for a Late
+        // use, then separate independent definitions without a transfer.
+        for(const Cut expected: {Cut{2, 6}, Cut{3, 8}, Cut{5, std::nullopt}})
+        {
+            const Slice &slice = state.slice(parent);
+            ASSERT_TRUE(
+                std::holds_alternative<Incompatible>(slice.requirement));
+            const Cut cut = constraint_cut(bundle, slice);
+            ASSERT_EQ(expected, cut);
+            ASSERT_TRUE(legal_cut(bundle, slice.bounds, cut));
+            const auto [left, right] =
+                split(test::target, problem, state, parent, cut);
+            test::check_assignment(problem, state);
+            EXPECT_TRUE(std::holds_alternative<LocationRequirement>(
+                state.slice(left).requirement));
+            parent = right;
+        }
+        EXPECT_TRUE(std::holds_alternative<LocationRequirement>(
+            state.slice(parent).requirement));
     }
 
     TEST(JitAllocationSplit, InteriorCutUsesSecondOccurrence)
