@@ -70,6 +70,7 @@ target_sources(test_clovervm PRIVATE
 	test_jit_allocation_state.cpp
 	test_jit_allocation_packing.cpp
 	test_jit_slice_coverage.cpp
+	test_jit_allocation_overlap.cpp
 	test_jit_allocation_requirements.cpp
 	test_jit_allocation_split.cpp
 	test_jit_allocation_problem.cpp

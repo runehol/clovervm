@@ -662,8 +662,10 @@ Hold packing and the eviction weight function fixed throughout the search.
   of clipped intervals and owning slice IDs. [Index registers directly](../src/jit/allocation/occupancy.h)
   by class and number and stack cells by byte offset. Placement updates
   the vectors in 8h.
-- [ ] **8g.2** Implement a resumable overlap iterator over clipped coverage
-  and occupancy. Test gaps, touching intervals and resumption after a match.
+- [x] **8g.2** Implement a [resumable overlap iterator](../src/jit/allocation/overlap.h)
+  over clipped coverage and occupancy. Binary search the remaining occupancy
+  across gaps. [Test](../tests/test_jit_allocation_overlap.cpp) touching
+  intervals, clipping, exhaustion and independent resumption after a copy.
 - [ ] **8g.3** Use the iterator for conflict-free probes and first conflicts.
   Save the first match and cursor for subsequent searches.
 - [ ] **8g.4** [Deduplicate conflicting slices](jit-register-allocation-strategies.md#tracking-conflicting-slices)
