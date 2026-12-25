@@ -37,6 +37,7 @@ namespace cl::jit::allocation::differential
         LiveRangeScan scan;
         PackedProblem packed;
         std::vector<Action> actions;
+        int32_t spill_boundary = 0;
     };
 
     struct FormatError : std::runtime_error

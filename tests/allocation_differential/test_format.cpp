@@ -93,15 +93,6 @@ namespace cl::jit::allocation::differential
             return parse_problem(input.dump());
         }
 
-        int32_t spill_boundary(const Problem &p)
-        {
-            int32_t boundary = 0;
-            for(const StackExtent &cell: p.fixed_cells)
-                boundary =
-                    std::min(boundary, static_cast<int32_t>(cell.byte_offset));
-            return boundary;
-        }
-
         void check_strategy(Problem p, AssignmentStatus expected)
         {
             ASSERT_TRUE(well_formed(p.target, p.scan));
@@ -113,7 +104,7 @@ namespace cl::jit::allocation::differential
             const PackedProblem problem =
                 finalize(p.target, p.scan, pack(p.scan), p.frequencies);
             auto state =
-                initial_allocation_state(p.target, problem, spill_boundary(p));
+                initial_allocation_state(p.target, problem, p.spill_boundary);
             ASSERT_EQ(expected,
                       assign(p.target, problem, p.frequencies, state));
             EXPECT_EQ(expected == AssignmentStatus::Complete,
@@ -130,7 +121,7 @@ namespace cl::jit::allocation::differential
             const Problem p = without_actions(name);
             ASSERT_TRUE(feasible(p.target, p.scan));
             ASSERT_NO_FATAL_FAILURE(
-                test::check_histories(p.target, p.packed, spill_boundary(p)));
+                test::check_histories(p.target, p.packed, p.spill_boundary));
         }
     }
 

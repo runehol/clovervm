@@ -103,6 +103,20 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(compare.compare_actions(data),
                          ("feasible", [True, False, False, True, True]))
 
+    def test_frame_space_for_actions(self):
+        data = fixture("allocation-spill-reuse")
+        cell = data["target"]["fixed_cells"][0]
+        minimum = -(2**31)
+        cell["byte_offset"] = minimum
+        self.assertEqual(compare.compare_actions(data), ("rejected", []))
+        cell["byte_offset"] += 32 * len(data["actions"])
+        self.assertEqual(compare.compare_actions(data), ("feasible", [True, True, True]))
+        cell["byte_offset"] -= 1
+        self.assertEqual(compare.compare_actions(data), ("rejected", []))
+        data["actions"] = []
+        cell["byte_offset"] = minimum
+        self.assertEqual(compare.compare_actions(data), ("feasible", []))
+
     def test_spill_width_freshness_and_interference(self):
         data = fixture("allocation-spill-reuse")
         # The SIMD definition now overlaps the first GPR definition.

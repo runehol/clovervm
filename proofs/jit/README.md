@@ -166,6 +166,11 @@ A missing slice, illegal cut or prohibited placement is a rejected attempt.
 An unknown bundle, invalid location spelling or wrong allocation type
 prevents decoding. The CLI fails without emitting any partial result.
 
+Both decoders require 32 bytes of signed 32-bit displacement space per
+explicit action below the lower of zero and the lowest declared cell offset.
+This conservative bound covers one 16-byte spill and up to 15 bytes of
+alignment padding, even if every action creates a fresh slot.
+
 For differential testing, run `allocator_lean --compact FILE`. This uses
 the same action loop and returns `feasible`, `bundles`, an `accepted` array
 of booleans in attempt order and the **final** `assignment`. Missing or

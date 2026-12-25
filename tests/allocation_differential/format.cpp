@@ -348,7 +348,20 @@ namespace cl::jit::allocation::differential
                             {},
                             {}};
             for(const Json &cell: array(target.at("fixed_cells")))
-                problem.fixed_cells.push_back(fixed_cell(cell));
+            {
+                const StackExtent extent = fixed_cell(cell);
+                problem.fixed_cells.push_back(extent);
+                problem.spill_boundary =
+                    std::min(problem.spill_boundary,
+                             static_cast<int32_t>(extent.byte_offset));
+            }
+            // Each action can reserve at most 16 bytes plus 15 bytes of
+            // padding.
+            const int64_t available = int64_t{problem.spill_boundary} -
+                                      std::numeric_limits<int32_t>::min();
+            if(array(actions).size() > static_cast<uint64_t>(available) / 32)
+                throw FormatError(
+                    "insufficient spill space for fixture actions");
             for(const Json &range: array(input.at("live_ranges")))
                 problem.scan.live_ranges.push_back(
                     live_range(range, problem.fixed_cells));

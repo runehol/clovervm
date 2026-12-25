@@ -76,6 +76,10 @@ private def action {bs : Array (Bundle target)} (r : StepRecord bs) : Json :=
 
 def decodeActions (p : Problem) (bs : Array (Bundle target)) (actions : Array Json) :
     Except String (Array (StepRecord bs)) := do
+  -- Reserve room in the C++ signed frame for one aligned spill per action.
+  let boundary := p.config.fixedCells.foldl (fun b c => min b c.byteOffset) (0 : Int)
+  unless boundary - 32 * (actions.size : Int) ≥ -(2^31 : Int) do
+    throw "insufficient spill space for fixture actions"
   let mut records := #[]
   for j in actions do
     let r ← (decodeAction p.config bs j).mapError fun e => s!"actions[{records.size}]: {e}"

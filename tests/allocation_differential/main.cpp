@@ -205,14 +205,8 @@ namespace
         const auto &scan = problem.scan;
         const PackedProblem &packed = problem.packed;
         verify_connections(scan, packed);
-        // Fixture offsets are checked int32 displacements. Reserve all fixed
-        // cells, including any that the scan does not reference.
-        int32_t boundary = 0;
-        for(const auto &cell: problem.fixed_cells)
-            boundary =
-                std::min(boundary, static_cast<int32_t>(cell.byte_offset));
-        AllocationState state =
-            initial_allocation_state(problem.target, packed, boundary);
+        AllocationState state = initial_allocation_state(
+            problem.target, packed, problem.spill_boundary);
         const size_t count = packed.bundles.size();
         if(state.bundle_partitions.size() != count ||
            state.slices.size() != count ||
