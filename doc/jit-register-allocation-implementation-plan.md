@@ -658,8 +658,10 @@ Hold packing and the eviction weight function fixed throughout the search.
 
 ### 8g. Occupancy and conflict enumeration
 
-- [ ] **8g.1** Maintain a [sorted occupancy vector](jit-register-allocation-strategies.md#occupancy-by-physical-location)
-  per physical storage location with clipped intervals and owning slice IDs.
+- [x] **8g.1** Give each physical location a [sorted occupancy vector](jit-register-allocation-strategies.md#occupancy-by-physical-location)
+  of clipped intervals and owning slice IDs. [Index registers directly](../src/jit/allocation/occupancy.h)
+  by class and number and stack cells by byte offset. Placement updates
+  the vectors in 8h.
 - [ ] **8g.2** Implement a resumable overlap iterator over clipped coverage
   and occupancy. Test gaps, touching intervals and resumption after a match.
 - [ ] **8g.3** Use the iterator for conflict-free probes and first conflicts.

@@ -1,11 +1,11 @@
 #ifndef CL_JIT_ALLOCATION_ALLOCATION_STATE_H
 #define CL_JIT_ALLOCATION_ALLOCATION_STATE_H
 
+#include "jit/allocation/occupancy.h"
 #include "jit/allocation/priority.h"
 #include "jit/allocation/requirements.h"
 #include "jit/allocation/spill_region.h"
 #include "jit/physical_location.h"
-#include "util/dense_id.h"
 
 #include <absl/container/inlined_vector.h>
 #include <cstdint>
@@ -25,8 +25,6 @@ namespace cl::jit::allocation
         bool splittable;
     };
 
-    using SliceId = DenseId<Slice>;
-
     Slice make_slice(const AllocationTarget &target,
                      const PackedProblem &problem, BundleId id,
                      const SliceBounds &bounds);
@@ -44,6 +42,7 @@ namespace cl::jit::allocation
         }
 
         SpillRegion spill_region;
+        OccupancyTable occupancy;
         std::vector<Slice> slices;
         std::vector<std::optional<PhysicalLocation>> slice_assignments;
         std::vector<BundlePartition> bundle_partitions;

@@ -49,6 +49,65 @@ namespace cl::jit::allocation
         EXPECT_TRUE(state.bundle_partitions.empty());
     }
 
+    TEST(JitAllocationState, OccupancyUsesRegisterClassAndNumber)
+    {
+        using enum RegisterClass;
+        AllocationState state(0);
+        const PhysicalLocation x0 = PhysicalLocation::reg({GPR, 0});
+        const PhysicalLocation d0 = PhysicalLocation::reg({SIMD, 0});
+        constexpr uint8_t last = PhysicalRegister::MaxRegistersPerClass - 1;
+        const PhysicalLocation high = PhysicalLocation::reg({GPR, last});
+        const OccupiedInterval entry{{2, 8}, SliceId(7)};
+        auto &table = state.occupancy;
+        EXPECT_TRUE(table.lookup(x0).empty());
+        table.get_or_create(x0).push_back(entry);
+        table.get_or_create(high).push_back({{8, 10}, SliceId(8)});
+        EXPECT_TRUE(table.lookup(d0).empty());
+        EXPECT_TRUE(table.lookup(PhysicalLocation::reg({GPR, 1})).empty());
+        EXPECT_EQ(Occupancy{entry}, table.lookup(x0));
+        EXPECT_EQ(SliceId(8), table.lookup(high).at(0).owner);
+        // Width is absent from the register key, just as in the materializer.
+        EXPECT_EQ(storage(AllocationType::GPR32, x0),
+                  storage(AllocationType::GPR64, x0));
+    }
+
+    TEST(JitAllocationState, OccupancyUsesStackOffset)
+    {
+        using enum StackLocationKind;
+        OccupancyTable table;
+        const PhysicalLocation cell =
+            PhysicalLocation::stack({LocalOrTemporary, -8});
+        const PhysicalLocation alias =
+            PhysicalLocation::stack({OutgoingCallArgument, -8});
+        const PhysicalLocation spill =
+            PhysicalLocation::stack({SpillSlot, -16});
+        const OccupiedInterval entry{{2, 8}, SliceId(7)};
+        EXPECT_TRUE(table.lookup(cell).empty());
+        table.get_or_create(cell).push_back(entry);
+        EXPECT_EQ(Occupancy{entry}, table.lookup(alias));
+        EXPECT_TRUE(table.lookup(spill).empty());
+        table.get_or_create(spill).push_back({{2, 8}, SliceId(9)});
+        EXPECT_EQ(Occupancy{entry}, table.lookup(cell));
+        EXPECT_EQ(SliceId(9), table.lookup(spill).at(0).owner);
+    }
+
+    TEST(JitAllocationState, OccupiedIntervalsPreserveClippingGapsAndOwners)
+    {
+        Bundle bundle{};
+        bundle.coverage = {{1, 8}, {10, 12}, {12, 21}};
+        const SliceCoverage coverage{0, 2, 4, 18};
+        const SliceId owner(3);
+        Occupancy entries;
+        for(IntervalIndex i = coverage.first_interval;
+            i <= coverage.last_interval; ++i)
+            entries.push_back(occupied_interval(bundle, coverage, i, owner));
+        const Occupancy expected{
+            {{4, 8}, owner}, {{10, 12}, owner}, {{12, 18}, owner}};
+        EXPECT_EQ(expected, entries);
+        EXPECT_EQ((OccupiedInterval{{14, 16}, SliceId(4)}),
+                  occupied_interval(bundle, {2, 2, 14, 16}, 2, SliceId(4)));
+    }
+
     TEST(JitAllocationState, FreshSpillsGrowDownwardWithAlignment)
     {
         using enum AllocationType;
