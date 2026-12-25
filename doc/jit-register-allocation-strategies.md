@@ -4,17 +4,24 @@
 |---|---|
 | Document type | Design |
 | Status | Proposed |
-| Implementation | Proof sketches only. The proposal builds on the C++ allocator and the Lean materializer. |
+| Implementation | Partial |
 | Scope | Bundle packing, assignment strategies, termination, successful allocation and transfer derivation |
 | Owning layers | The scanner produces ranges and connections. The backend establishes feasibility. Allocation assigns slices and publishes locations and transfers. Materialization lowers transfers. |
-| Source baseline | C++ and Lean sources at `cd82278560c03097991dd05a06e6a2b8417a4da6` |
+| Validated against | `60c06bfca26851469e619b97558d0e1038b310cd` on 2026-12-25 |
+| Supersedes | N/A |
 
 **The allocator takes a target and a `LiveRangeScan`. It returns an
-occurrence map and a parallel transfer schedule, or reports failure.** The
-proof plan covers every [permitted strategy](#strategy-interface). The
-[allocation strategy](#allocation-strategy) describes the proposed choices.
-The [C++ representation](#c-representation-and-queries) explains how to
-implement them and which properties the cached results must preserve.
+occurrence map and a parallel transfer schedule, or reports failure.**
+The [Lean correctness theorem](../proofs/jit/CloverJIT/Allocation/Correctness.lean)
+covers every [permitted strategy](#strategy-interface) under the target
+and frame layout laws.
+
+The replacement C++ allocator implements [packing](../src/jit/allocation/packing.cpp)
+and [assignment](../src/jit/allocation/assignment.cpp), including the
+[allocation strategy](#allocation-strategy) and its [cached queries](#c-representation-and-queries).
+The [implementation plan](jit-register-allocation-implementation-plan.md)
+tracks the remaining scanner, publication and backend integration work.
+The existing allocator still serves production compilations.
 
 | Guarantee | Assumptions | Argument |
 |---|---|---|
@@ -3569,8 +3576,9 @@ without overlapping and an identity transfer can disappear.
 
 ## Verification plan
 
-These are proof sketches. The proposed theorems still need Lean proofs and
-inclusion in the [axiom audit](../proofs/jit/CloverJIT/Audit.lean).
+The [axiom audit](../proofs/jit/CloverJIT/Audit.lean) covers the Lean
+allocator theorems. The obligations below distinguish what Lean proves
+about a supplied scan from what the scanner and backend must establish.
 
 ### Proof obligations
 
