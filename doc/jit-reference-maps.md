@@ -80,7 +80,8 @@ The collector repairs it before the reload at N.
 
 Start with constructed Core graphs containing fully adapted calls. End
 with a verified Machine graph whose dump shows the transfers, map ID
-and writable locations at each stop.
+and writable locations at each stop. The [implementation checklist](jit-reference-maps-implementation.md)
+tracks the changes and their prerequisites.
 
 | Stage | Responsibility |
 |---|---|
