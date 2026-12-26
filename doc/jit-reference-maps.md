@@ -135,12 +135,35 @@ NoSafepointCall(args...)                 { target }
 NoSafepointCall(args...)                 { target }
 ```
 
-For native helpers the target names the function to invoke. Lowering
-preserves the target, arguments and result. The current
-[restricted trusted-handler calls](aarch64-jit-calling-convention.md#restricted-trusted-handler-calls)
-fit the `NoSafepointCall` contract. They use platform clobbers and require
-no map. All three mapped call families require stack-only maps and
-reserve all allocatable registers across the call.
+Both native forms use the same fixed-arity helper convention. The target
+names a function taking an implicit `ThreadState *` followed by zero or
+more tagged `Value` arguments and returning one tagged `Value`. The IR
+argument range contains only the explicit values. Lowering preserves the
+target, arguments and result.
+
+| AArch64 location | Role |
+|---|---|
+| `x0` before the call | The backend copies `ThreadState *` from `x25` after argument transfers. No SSA operand or allocator use is needed. |
+| `x1` through `x7` | Early fixed uses for explicit arguments 0 through 6 |
+| `x0` at Late | Fixed tagged result |
+
+While managed and native stacks are separate, AArch64 constraint
+construction rejects either native form with more than seven explicit
+arguments before allocation. Only managed calls pass arguments in
+`OutgoingCallArgument`. A materialized store can therefore select its
+base from the area alone, even when separated from the call. Once the
+stacks are unified, native arguments beyond `x7` can use the same area.
+
+The current [restricted trusted-handler calls](aarch64-jit-calling-convention.md#restricted-trusted-handler-calls)
+fit `NoSafepointCall`. It uses platform clobbers and has no map.
+`NativeCallWithRefMap` follows the same stack-only map and register
+reservation rules as both managed call forms.
+
+Keep operations with unboxed inputs or results as dedicated instructions.
+For example, [AArch64](../src/jit/aarch64_cfg_emitter.cpp) emits a direct
+payload load for `UnboxF64`. The `BoxF64` helper takes its double in `d0`
+and returns a tagged value in `x0`. Neither requires a general native
+signature descriptor.
 
 None of these calls takes a snapshot for GC. A pre-call guard owns its
 retry snapshot. A post-call check such as `CheckNotImplemented` owns a
@@ -390,6 +413,17 @@ Across a managed call, the caller's `OutgoingCallArgument(0)` and the
 callee's `IncomingParameter(0)` deliberately name the same address.
 On AArch64 this is the caller's call-time SP and the callee's FP + 32.
 
+### Resolving stack locations
+
+Keep area-relative locations through Machine IR, including inserted
+loads and stores, effective assignments and reference maps. After
+allocation the AArch64 backend combines the final spill extent with the
+outgoing reservation from constraint construction. Use one frame layout
+to resolve locations for [emission](../src/jit/aarch64_cfg_emitter.cpp),
+[side-exit bindings](../src/jit/aarch64_transition.cpp) and eventually
+reference map encoding. Convert the allocator's spill extent from
+`Value` slots to bytes before computing area bases.
+
 ### Outgoing argument locations
 
 Core keeps argument transport opaque. Call operands give adapted values
@@ -543,10 +577,20 @@ visits a slice even if it has zero occurrences. It requires no extra
 traversal of the graph or the assigned slices.
 
 Record each tagged GPR, spill or live incoming parameter by value.
-Exclude the fixed caller-code cell covered by the frame walker, while
-retaining any live copies in other locations. Reject unsupported fixed
-cells. Two cells containing the same live value both need repair. Their
-order in the vector has no significance.
+Skip `FrameHeader` locations. The [frame walker](../src/memory/managed_frame_roots.h)
+visits the tagged caller code cell at `FrameHeader(16)` exactly once,
+independently of SSA liveness. The other header words are raw. Apply
+this exclusion to the location only. A live copy of the caller code in
+a spill or a poll register still needs its own entry. Reject other
+unsupported fixed cells. Map entry order has no significance.
+
+This relies on the compiler preserving each header field's identity
+across control-flow edges. An entry constraint can keep the field in its
+fixed cell through a connected block parameter. An unrelated value
+cannot acquire a free header cell through ordinary allocation.
+[Unconstrained placement](../src/jit/regalloc/requirements.cpp) permits
+only pool registers and spill slots, and [spill preferences](../src/jit/regalloc/probe_order.cpp)
+are restricted to the allocator's spill region.
 
 For example, suppose the scanner records the following sites after a
 rewrite. The source array has four entries and #1 is unused.
@@ -696,6 +740,14 @@ executable poll, PC binding or `JitCodeObject` layout is required.
   Verify the first recovery state contains the copied cells and cannot
   resume inside entry. In later execution tests force an entry collection
   in both modes and check the relocated cells.
+- For both native forms, accept seven explicit arguments in `x1` through
+  `x7` and a Late result in `x0`. Reject eight during AArch64 constraint
+  construction. Only the collecting form owns a map and reserves all
+  allocatable registers. For both managed forms, verify that the ninth
+  explicit argument uses outgoing offset zero.
+- Keep the caller code in its fixed header cell across a join and check
+  that the map omits the cell. Repeat with a live copy in a poll register
+  or a spill across a call and check that the map includes the copy.
 - Check outgoing area reuse across calls of different arities, odd
   stack argument counts, equal offsets in all four areas and
   a poll before a call. Verify caller and callee addresses agree.
