@@ -24,7 +24,7 @@ their alignment.
 | Why the loop finishes | [Preservation](#preservation), [termination](#termination) and [progress](#progress-for-any-unassigned-slice) |
 | How C++ chooses and applies a step | [Strategy](#allocation-strategy) and [data structures](#c-representation-and-queries) |
 | How the emitter gets the right values | [Publication](#publishing-the-result), [frame layout](#managed-jit-frame), [value flow](#value-flow-in-assigned-locations) and [materialization](#materializer-contract) |
-| What the proofs and tests cover | [Verification and limitations](#verification-and-limitations) |
+| What the proofs and tests cover | [Proof scope](#verification-and-limitations), [verification record](#verification-record) and [open work](#open-work) |
 
 ## Allocation overview
 
@@ -3617,3 +3617,52 @@ can choose different legal steps. It needs no trace collection.
 
 See the [Lean build and test instructions](../proofs/jit/README.md) and
 [materializer differential tests](jit-register-allocation-materialization.md#differential-tests-for-the-materializer).
+
+### Verification record
+
+These results cover the AArch64 production switch at revision
+`abb2993a8a4721afc739afc7a93f9e69d795351e`, before the subsequent
+validator fix, regression tests and rebase.
+
+| Check | Result |
+|---|---|
+| Debug, tiering off, `ninja -C build-debug all check` | 2,951 passed |
+| Release, tiering on, `ninja -C build-release all check` | 2,927 passed, one skipped |
+| Release including heavy tests, `ninja -C build-release check-all` | 3,013 passed, same skip |
+| Lean, `lake build` and `lake build CloverJIT.Audit` in `proofs/jit` | 329 guarded axiom checks passed |
+| Lean allocator and materializer format and runner suites, materializer CLI suite | All five passed |
+| [Allocator differential suite](../tests/allocation_differential/) | 46 passed, including reference replay for 15 scanner fixtures |
+| [Materializer differential suite](../tests/materializer_differential/) | 32 passed, plus 100 campaign comparisons at seed 4200 |
+
+Release skips `SlabAllocatorDeathTest.RejectsInvalidStableSweepBitmap`
+because it tests a Debug assertion. The Release counts overlap. Both
+[generated register problems](../tests/test_jit_allocation_assignment.cpp)
+and [allocation histories](../tests/jit_allocation_histories.cpp) use seeds
+0 through 63.
+
+For [Mandelbrot](../benchmark/mandelbrot.py), the test warmed up with
+101 calls to `run(1)` before calling `run(100)`. Both Release configurations
+and CPython returned `252315`. With tiering enabled, the interpreter trace
+showed 99 entries into `run` and no interpreted body for the final call.
+A control trace of 102 calls to `run(1)` showed 102 interpreter entries
+with tiering off
+and 99 with it on. The JIT dump produced AArch64 code for `run`.
+
+Across the guarded checks, the [axiom audit](../proofs/jit/CloverJIT/Audit.lean)
+reported only `propext`, `Quot.sound` and `Classical.choice`.
+`allocation_correct` used only `propext` and `Quot.sound`.
+
+### Open work
+
+- **Scanner and backend fidelity.** Prove that scanning captures every
+  MachineSSA use, definition, clobber and edge binding with the right
+  timing. For each backend, prove that instruction lowering respects those
+  constraints, including preservation of recovery inputs when an instruction
+  overwrites a reused operand.
+- **Runtime integration.** Continuing compiled safepoints need
+  [stack maps](#stack-maps). Compiled Python calls and return adapters
+  remain part of the [calling convention work](aarch64-jit-calling-convention.md#cross-engine-calls).
+- **Coverage and performance.** Extend generated testing from scanned
+  problems to whole MachineSSA graphs. Measure compilation time and emitted
+  code before tuning the strategy. Test-only counts of probes, evictions,
+  splits, spills and transfers can help explain regressions.
