@@ -440,6 +440,13 @@ FP − 8 regardless of either extent. Include alignment and outgoing space
 in capacity checks before any argument store can execute. Keep the spill
 extent separate from that reservation.
 
+An outgoing cell can also be a source for interpreter recovery. A
+[guard's recovery operands](../src/jit/aarch64_allocation_constraints.cpp)
+accept `AnyLocation`, so a value staged for a later call can already
+occupy an outgoing cell when the guard fails. Resolve that cell against
+the final layout before constructing the side-exit binding. Passing its
+raw offset to the transition program would read from the wrong base.
+
 The [Lean storage law](../proofs/jit/CloverJIT/Allocation/Feasibility.lean)
 currently identifies equal-width stack cells by offset alone. Include
 the area in that comparison. [Frame layout](../proofs/jit/CloverJIT/Allocation/FrameLayout.lean)
@@ -776,6 +783,13 @@ already encode a stack kind. Preserve it in the
 when projecting accesses to storage. Use the four area names consistently
 in both suites.
 
+Carry the same identity through the Python test tools. Include the area
+in the [allocator comparator](../tests/allocation_differential/compare.py)
+when normalizing fixed cells and checking for identity moves or duplicate
+destinations. In the [materializer fixture generator](../tests/materializer_differential/strategies.py),
+group aliases and track access types by area and offset. Generate equal
+offsets in different areas deliberately.
+
 Exercise both cases in each suite and in the
 [publication alias test](../tests/test_jit_allocation_publication.cpp).
 
@@ -1063,6 +1077,11 @@ contract independently of allocator-managed values.
   the case where every stop has been removed.
 - Force a near-to-far emission retry and verify that every PC belongs
   to the successful layout.
+- Stage an argument in `OutgoingCallArgument(0)` before a guard that
+  captures it for recovery. Force the side exit before the call and
+  verify the interpreter receives the staged value. With 48 spill bytes
+  and 32 outgoing bytes, the binding must read FP − 80. FP + 0 holds
+  the previous frame pointer.
 - Force relocation with an active poll above suspended callers and across
   native reentry. Check normal return, exceptional return and a later side
   exit. Exercise both short and expanded call encodings and an empty map.
