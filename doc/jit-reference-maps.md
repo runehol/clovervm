@@ -10,79 +10,89 @@
 | Validated against | `064e4b95` (2026-12-26), including the merged register allocator from [#322](https://github.com/runehol/clovervm/pull/322) |
 | Supersedes | N/A |
 
-A reference map answers one question. **Which writable cells must the collector
-visit so that compiled execution resumes with relocated references?** At a
-poll, those cells can be stack slots or saved registers. In a suspended
-compiled caller, they are all stack slots.
+A reference map lists the **writable cells the collector must repair**
+at one compiled stop. If a value moves, the next instruction that uses
+it must read the repaired copy. A stale copy in a dead location is harmless.
 
-[Side exits](jit-side-exit-lowering.md) reconstruct Python state. A reference
-map needs no variable names, interpreter destinations or boxing recipes.
-A tagged value used only by a later exit still needs repair if recovery will
-read it. The [transition executor](jit-transition-program.md) continues to
-run without safepoints.
+| Stop | State to preserve | Possible map entries |
+|---|---|---|
+| Active poll | The current frame resumes at the poll continuation | Tagged spills, incoming parameters and saved GPRs |
+| Suspended call | The caller resumes after the callee returns | Tagged spills and incoming parameters |
+
+The frame walker visits the [caller code cell](#protecting-the-frame-header)
+separately. [Side exits](jit-side-exit-lowering.md) reconstruct Python
+state. A reference map needs no variable names, interpreter destinations
+or boxing recipes. A value needed only by a later side exit still counts
+as live. The [transition executor](jit-transition-program.md) runs
+without safepoints.
+
+## Which cells need repair?
+
+Select a cell when a single tagged value lives there across the entire
+stop. A call consumes argument copies on entry and produces its result
+on return. Neither belongs in the suspended map. A separate copy of an
+argument needed after return does. A poll has no operands or results,
+so every live tagged value survives it.
+
+### A call followed by a poll
+
+Suppose a caller passes `a` in `x0` and needs it again after the call.
+It saves `a` in `SpillSlot(-8)`, receives the result `b` in `x0`, then
+reloads `a` into `x2`. Both values are live at the following poll.
+
+| Location | During the call | At the poll |
+|---|---|---|
+| `SpillSlot(-8)` | Repair `a` | Dead after the reload |
+| `x0` | Argument consumed, result pending | Repair `b` |
+| `x2` | No surviving value | Repair `a` |
+| `SpillSlot(-16)` | Unboxed double, leave unchanged | Still unboxed |
+
+The slice in `SpillSlot(-8)` may have **zero occurrences**. Its store and
+reload establish its lifetime. Scanning only instruction operands would
+miss the one cell the caller needs repaired. If recovery could still
+read the spill at the poll, both the spill and `x2` would need repair.
+
+### One rule for both kinds of stop
+
+Use the allocator's [position numbering](jit-register-allocation.md#position-numbering)
+and [minimum coverage](jit-register-allocation.md#minimum-coverage).
+For a stop, let E be Early, L be Late and N be the next Early position.
+After incoming transfers, consider each assigned slice. One clipped
+interval must satisfy all three conditions.
+
+```text
+bundle.type == GPR64Tagged
+and interval.start <= E
+and interval.stop >= N
+```
+
+Intervals are half-open. An interval ending at N qualifies. Two touching
+intervals in the same slice must stay separate. An argument in `x0` over
+`[E,L)` and a result in `x0` over `[L,N)` can occupy the register continuously
+without either value surviving the call. Testing the union of coverage would
+incorrectly report a root.
+
+The [instruction constraints](#aarch64-allocation-constraints) make this
+test sufficient. In the example, the spill covers `[E,N)` exactly.
+The collector repairs it before the reload at N.
 
 ## First milestone through Machine IR
 
-Begin with constructed Core graphs containing resolved calls. Implement
-the call and poll forms, Core-to-MachineSSA lowering, allocation constraints,
-map publication, materialization and verification through Machine IR.
-Leave Semantic IR, cache specialization, argument adaptation, bytecode
-translation, fused interpreter entry and executable transitions for later.
-Tests supply adapted inputs directly.
+Start with constructed Core graphs containing fully adapted calls. End
+with a verified Machine graph whose dump shows the transfers, map ID
+and writable locations at each stop.
 
-The first milestone ends with a Machine IR dump showing the transfers,
-map ID and writable locations at each stop. The sections through
-[compiler verification](#compiler-verification) specify that contract.
-[Executable integration](#executable-integration) covers later work.
-The [runtime encoding sketch](#provisional-aarch64-encoding)
-remains provisional.
+| Stage | Responsibility |
+|---|---|
+| [Core to MachineSSA](#core-to-machinessa-lowering) | Give each stop an ID and an empty map in the CFG. |
+| [AArch64 constraints](#aarch64-allocation-constraints) | Fix argument and result locations and reserve clobbered cells. |
+| [Allocation](#constructing-maps) | Record stop positions, assign locations and populate maps during publication. |
+| [Materialization](#materializing-machine-ir) | Insert transfers and attach the populated array to the Machine CFG. |
+| [Verification](#compiler-verification) | Check the graph and simulate relocation through the next reads. |
 
-### Shared AArch64 lowering entry point
-
-Split [`compile_to_aarch64()`](../src/jit/aarch64_backend.cpp) at the
-boundary immediately before emission. Expose the first part in the
-[backend header](../src/jit/aarch64_backend.h) for both production and tests.
-
-```cpp
-[[nodiscard]] Result<RegisterAllocatedCFG, AArch64CompilationError>
-lower_to_aarch64_machine_ir(CompilationSession &session,
-                            ControlFlowGraph &graph,
-                            const JitCompilerOptions &options);
-```
-
-The input is an optimized Core graph. Run the following steps in order.
-
-1. Call `lower_to_machine_ssa(session, graph)` in place.
-2. Insert AArch64 link-register preservation, accounting for calls, helpers
-   and the poll slow path. Notify `on_machine_ssa_ir` if present.
-3. Build AArch64 allocation constraints and call
-   `regalloc::allocate_and_materialize`.
-4. Notify `on_machine_ir` with the published Machine graph and effective
-   assignments, then return the allocated CFG with its spill extent and
-   outgoing area size.
-   The session must outlive all use of the graphs.
-
-Propagate lowering and allocation failures to the caller. This entry
-point needs no code cache, assembler or side-exit thunk. The production
-wrapper calls it, passes the result to
-[`emit_aarch64_from_cfg()`](../src/jit/aarch64_cfg_emitter.cpp) and retains
-the spill extent with the emitted code. Each observer runs only once.
-
-### Failure handling
-
-Return a compilation error for valid input that the backend cannot
-support. Propagate it to the caller so execution can fall back to the
-interpreter. For example, AArch64 constraint construction returns an
-error for a native call with eight explicit arguments. Until executable
-support lands, keep production translation on its supported subset and
-reject unsupported opcodes before emission in both Debug and Release.
-
-A broken compiler invariant is fatal. Check each site's `ReferenceMapId`
-against the source map count when recording it, before publication can
-index the array. Call `fatal` on an invalid ID in both Debug and Release,
-even for a stop with no roots. The [graph rewriter](../src/jit/graph_rewriter.cpp)
-runs its verifier only in Debug. Use the existing [CFG verifier](../src/jit/cfg_verifier.cpp)
-for the remaining structural checks.
+[Executable integration](#executable-integration) comes later. This
+milestone needs no new Semantic IR, call specialization, bytecode
+translation, fused entry, machine PC binding or runtime table format.
 
 ## Reference maps in the IR
 
@@ -101,12 +111,6 @@ Machine.
 | `NoSafepointCall` | `NoSafepointCall` | None |
 | `BoxF64` | `BoxF64` | None |
 
-Both native calls can target VM helpers. Use `NativeCall` by default.
-Use `NoSafepointCall` only when neither the callee nor anything it calls
-can reach a safepoint. Allocation by itself does not decide this. The current
-`BoxF64` helper can allocate without collecting. A helper that can reenter
-collecting code needs the mapped path.
-
 The opcode determines whether the ID attribute exists. There is no
 sentinel or optional field. Even a stop with zero roots owns an ID.
 Unlike a snapshot, a map introduces no operands or uses.
@@ -123,12 +127,11 @@ including instructions introduced by later rewrites. Core carries the
 effect alone. If lowering expands a Core instruction into several
 potential stops, give each stop its own ID.
 
-- `Poll`, `ManagedCall`, `ManagedClosureCall` and `NativeCall` carry this
-  effect in Core.
-  Their `WithRefMap` variants retain it in MachineSSA and Machine.
-  Calls also retain their other effects.
-- `NoSafepointCall` and `BoxF64` lack this effect. Allocation alone
-  does not imply a safepoint.
+The mapped rows above carry the effect in Core and retain it alongside
+their other effects through Machine IR. Use `NativeCall` by default.
+Use `NoSafepointCall` only when neither the helper nor anything it calls
+can reach a safepoint. Allocation alone does not imply collection.
+For example, the current `BoxF64` helper allocates without collecting.
 
 **Exception handling is independent of safepoint eligibility.** The choice
 between `NativeCall` and `NoSafepointCall` depends only on whether execution
@@ -254,21 +257,9 @@ unused. Never compact the array while reusing instructions. For example,
 if a rewrite removes stop #1 from a graph with #0, #1 and #2, the next
 stop gets #3. The array has four entries and three owners.
 
-**Allocation and materialization.** Allocation publication creates a
-separate array of the same size and fills it by ID. The source MachineSSA
-graph stays unchanged. The [materializer](../src/jit/cfg_materializer.h)
-moves the completed array into the new Machine CFG and reuses the stop
-instructions, preserving call result IDs and their uses. Print the ID in
-MachineSSA dumps and the assigned locations alongside the owner in Machine
-dumps.
-
-A Machine stop with zero roots has a valid empty map and gets a PC entry. An unused
-index has no instruction and produces no PC entry. Drive emission from
-the instructions, even when every array entry is empty.
-
-A Machine peephole rewrite must preserve the physical root locations at
-the stop or rebuild the affected map. Merely retaining the ID cannot
-justify moving a poll across a spill or reload.
+A live stop with zero roots and an unused index both have empty vectors.
+Drive emission from the surviving instructions. Each gets a PC entry
+even when its map is empty. An unused index gets none.
 
 ### Core to MachineSSA lowering
 
@@ -297,21 +288,23 @@ arguments and recovery arguments.
 
 ## AArch64 allocation constraints
 
-A poll observes the active frame. A collecting call suspends the caller
-after consuming its arguments and before producing its result. These
-timings determine which cells can appear in the map.
+A poll has no operands, results, temporaries or register clobbers.
+A collecting call consumes its arguments Early and defines its result
+Late. Both kinds of stop clobber the [outgoing argument area](#outgoing-argument-locations)
+Late.
 
-| Stop | Instruction contract | Selected locations |
-|---|---|---|
-| Active poll | No operands, results, temporaries or register clobbers. Outgoing slots are clobbered Late. | Tagged spills, incoming parameters and GPRs |
-| Suspended call | Arguments consumed Early, result defined Late, all allocatable registers unavailable across the call | Tagged spills and incoming parameters |
+A tagged Late use or Early definition could cover `[E,N)` without
+surviving a call. Keep such uses and definitions out of mapped calls.
+For example, put a pre-call guard and its recovery uses in a separate
+instruction. Reject unsupported timing during compilation.
 
 Each mapped call reserves all allocatable registers at Late.
 A fixed Late result already reserves its register. Omit it from the
 clobber set to avoid a [constraint collision](../src/jit/allocation_constraints.cpp).
 The [platform call clobbers](../src/jit/aarch64_allocation_constraints.cpp)
 used by current non-collecting helpers leave preserved registers available
-and are insufficient for mapped calls.
+and are insufficient for mapped calls. A tagged register surviving a
+collecting call is an allocation error.
 
 ### Managed calls
 
@@ -382,6 +375,20 @@ Across a managed call, the caller's `OutgoingCallArgument(0)` and the
 callee's `IncomingParameter(32)` deliberately name the same address.
 The callee's FP is 32 bytes below the caller's call-time SP.
 
+### Incoming parameters
+
+Both polls and suspended calls must support live tagged
+`IncomingParameter` and `SpillSlot` cells. For managed argument `i >= 8`,
+the callee uses `IncomingParameter(32 + 8 * (i - 8))`.
+Only actual live parameter cells qualify. Exclude padding, frame-header
+cells and stale argument homes left by an entry thunk.
+
+For example, if a function receives a parameter on the stack and keeps
+it there across a nested call, its suspended map includes that incoming
+cell. Passing the value onward does not by itself make the outgoing
+argument a second surviving root in the caller. The callee or adapter
+takes responsibility for its incoming arguments before it can collect.
+
 ### Outgoing argument locations
 
 Core keeps argument transport opaque. Call operands give adapted values
@@ -409,19 +416,35 @@ set is empty. A clobber is a Late definition with no uses. Keep that
 restriction when extending the [C++ validator](../src/jit/regalloc/problem.cpp)
 and [Lean model](../proofs/jit/CloverJIT/Allocation/Problem.lean).
 
-### Incoming parameters
+### Resolving stack locations
 
-Both polls and suspended calls must support live tagged
-`IncomingParameter` and `SpillSlot` cells. For managed argument `i >= 8`,
-the callee uses `IncomingParameter(32 + 8 * (i - 8))`.
-Only actual live parameter cells qualify. Exclude padding, frame-header
-cells and stale argument homes left by an entry thunk.
+Only `OutgoingCallArgument` needs late resolution. Keep the existing
+[spill allocation](../src/jit/regalloc/spill_region.h) and the signed
+FP-relative offsets of spills, header fields and incoming parameters.
+[Emission](../src/jit/aarch64_cfg_emitter.cpp) and
+[side-exit bindings](../src/jit/aarch64_transition.cpp) can use those
+displacements directly. Both kinds of reference map contain only
+FP-relative stack cells.
 
-For example, if a function receives a parameter on the stack and keeps
-it there across a nested call, its suspended map includes that incoming
-cell. Passing the value onward does not by itself make the outgoing
-argument a second surviving root in the caller. The callee or adapter
-takes responsibility for its incoming arguments before it can collect.
+Keep outgoing offsets relative to the managed call-time SP throughout
+Machine IR, including inserted loads and stores. When adding executable
+support, use the [reserved call frame](aarch64-jit-calling-convention.md#planned-compiled-argument-window)
+to resolve every outgoing access before checking its displacement or
+encoding it. Convert the allocator's spill extent from `Value` slots to
+bytes once. For spill bytes S and aligned outgoing bytes A, the FP-relative
+displacement of `OutgoingCallArgument(d)` is `-align_up(S, 16) - A + d`.
+
+For example, with 48 spill bytes and 32 reserved outgoing bytes,
+`OutgoingCallArgument(8)` resolves to FP − 72. `SpillSlot(-8)` stays at
+FP − 8 regardless of either extent. Include alignment and outgoing space
+in capacity checks before any argument store can execute. Keep the spill
+extent separate from that reservation.
+
+The [Lean storage law](../proofs/jit/CloverJIT/Allocation/Feasibility.lean)
+currently identifies equal-width stack cells by offset alone. Include
+the area in that comparison. [Frame layout](../proofs/jit/CloverJIT/Allocation/FrameLayout.lean)
+must preserve the identity of a spill across typed accesses and the
+disjointness of distinct physical regions.
 
 ## Constructing maps
 
@@ -457,54 +480,6 @@ alongside the packed problem and assignment state. Packing, splitting and
 placement never consult it. The vector is already sorted by position. A
 rewrite can reorder or remove stops, so neither the ID order nor the array
 size tells us which stops a slice covers.
-
-### One rule for both kinds of stop
-
-Use the allocator's [position numbering](jit-register-allocation.md#position-numbering)
-and [minimum coverage](jit-register-allocation.md#minimum-coverage).
-For each designated instruction let E be Early, L be Late and N be the next
-Early position. After incoming transfers, select each assigned location for
-which **one value interval** in the slice satisfies
-
-```text
-bundle.type == GPR64Tagged
-and interval.start <= E
-and interval.stop >= N
-```
-
-Intervals are half-open. An interval ending at N qualifies. Two touching
-intervals in the same slice must stay separate. An argument in `x0` over
-`[E,L)` and a result in `x0` over `[L,N)` can occupy the register continuously
-without either value surviving the call. Testing the union of coverage would
-incorrectly report a root.
-
-These contracts make full-instruction coverage sufficient. A Late use or
-an Early definition can also occupy `[E,N)`. A collecting call must keep
-such instruction-local requirements out of the tagged intervals sampled
-by this rule. For example, put a pre-call guard and its recovery uses in a
-separate instruction. Reject an unsupported shape during compilation.
-A tagged register surviving a collecting call is an allocation error.
-
-### A call followed by a poll
-
-Suppose `a` is passed in `x0` and used again after the call. At E, a split
-copies it to an eight-byte spill at `SpillSlot(-8)`. At N the caller reloads it
-into `x2`. The call returns a tagged result `b` in `x0`. Both are live at
-the following poll.
-
-| Location | Coverage at the call | Suspended map | Active map after the reload |
-|---|---|---|---|
-| `x0` | `a` until L, then `b` from L through the poll | — | `b` |
-| `SpillSlot(-8)` | `a [E,N)` | `a` | — |
-| `x2` | Receives `a` at N | — | `a` |
-| `SpillSlot(-16)` | Unboxed double live across both stops | — | — |
-
-The spill slice can have **zero occurrences**. Its incoming store and
-outgoing reload establish its coverage. A collection inside the callee
-repairs the spill, which the reload then reads. At the poll the old spill
-is dead. If a later recovery path could still read it, the scan would have
-to keep it live and the map would have to cover it too. Repair every live
-copy, even when several cells hold the same reference.
 
 ### Populate maps in the existing publication loop
 
@@ -550,20 +525,6 @@ this exclusion to the location only. A live copy of the caller code in
 a spill or a poll register still needs its own entry. Reject other
 unsupported fixed cells. Map entry order has no significance.
 
-This relies on the compiler preserving each header field's identity
-across control-flow edges. An entry constraint can keep the field in its
-fixed cell through a connected block parameter. An unrelated value
-cannot acquire a free header cell through ordinary allocation.
-[Unconstrained placement](../src/jit/regalloc/requirements.cpp) permits
-only pool registers and spill slots, and [spill preferences](../src/jit/regalloc/probe_order.cpp)
-are restricted to the allocator's spill region.
-
-Packing can still propagate a fixed header assignment through a join.
-If one edge supplies the caller code and another supplies an unrelated
-tagged value, the second edge could overwrite the caller code. The
-[materializer enforces header integrity](#protecting-the-frame-header)
-independently of [future frame elision](#future-frame-elision).
-
 ### Example with reordered IDs
 
 For example, suppose the scanner records the following sites after a
@@ -602,12 +563,116 @@ PollWithRefMap         #3  {}
 Move the completed array from the plan through
 [`RegisterAllocation`](../src/jit/regalloc/allocator.h) into the Machine
 graph under construction. Discard the site list after publication.
+The original MachineSSA graph keeps its empty maps.
+
 Install the maps before [`GraphBuilder::finalize()`](../src/jit/graph_builder.cpp)
 verifies and publishes the graph. Reuse the original mapped instructions.
 The [materializer](../src/jit/cfg_materializer.h) emits the scheduled
 copies before the stop and never recomputes the locations. Finish the
 entire parallel move sequence before observing a stop. Scratch registers
 used to break cycles never enter a map.
+
+[`RegisterAllocatedCFG`](../src/jit/emission_assignments.h) refers to the
+published Machine graph. The [backend](../src/jit/aarch64_backend.cpp)
+borrows the maps from that graph. No allocator positions or references
+to slice storage escape into Machine IR.
+
+Print the ID alongside the MachineSSA instruction and the assigned
+locations alongside the Machine instruction. A Machine peephole rewrite
+must preserve the root locations at each stop or rebuild its map. Keeping
+the same ID does not justify moving a poll across a spill or reload.
+
+### Joins and backedges
+
+Suppose a loop header expects tagged `p` in `x1` and unboxed `n` in `x2`.
+The entry edge can bring them in reversed registers and swap through
+scratch. A backedge can load `p` from a spill and leave `n` in `x2`.
+After the transfers, both paths must establish every demanded live-in
+value in its assigned location with the agreed type. Dead copies may
+differ. A header poll needs one map and selects only `x1` for this pair.
+
+A poll on an edge needs a distinct instruction at a defined boundary,
+for example in a separate edge block. A stop halfway through a swap could
+leave the only live reference in scratch. Supporting that would require
+a different contract.
+
+### Protecting the frame header
+
+[Ordinary placement](../src/jit/regalloc/requirements.cpp) offers only
+pool registers and allocator spill slots. [Spill preferences](../src/jit/regalloc/probe_order.cpp)
+cannot select a header cell either. Packing can still propagate a fixed
+header assignment to a block parameter. If one edge supplies the caller
+code and another supplies an unrelated tagged value, the second edge
+could overwrite the caller code.
+
+Allocator-generated copies may read the frame header. They must never
+write it. In [`MaterializedBlockBuilder::emit_copies`](../src/jit/cfg_materializer.cpp),
+check each resolved `StoreStack` destination before constructing
+`RegisterStoreStack`. If its kind is `FrameHeader`, call `fatal` in both
+Debug and Release. This is an internal compiler invariant. Keep packing,
+allocation types and publication unchanged for this check.
+
+The check runs after transfer composition and parallel move resolution.
+An identity transfer that disappears needs no check. Explicit frame setup
+and [link-register preservation](../src/jit/aarch64_link_register_preservation.cpp)
+use separate operations outside this copy path.
+
+## Shared AArch64 lowering entry point
+
+Split [`compile_to_aarch64()`](../src/jit/aarch64_backend.cpp) at the
+boundary immediately before emission. Expose the first part in the
+[backend header](../src/jit/aarch64_backend.h) for both production and tests.
+
+```cpp
+[[nodiscard]] Result<RegisterAllocatedCFG, AArch64CompilationError>
+lower_to_aarch64_machine_ir(CompilationSession &session,
+                            ControlFlowGraph &graph,
+                            const JitCompilerOptions &options);
+```
+
+The input is an optimized Core graph. Run the following steps in order.
+
+1. Call `lower_to_machine_ssa(session, graph)` in place.
+2. Insert AArch64 link-register preservation, accounting for calls, helpers
+   and the poll slow path. Notify `on_machine_ssa_ir` if present.
+3. Build AArch64 allocation constraints and call
+   `regalloc::allocate_and_materialize`.
+4. Notify `on_machine_ir` with the published Machine graph and effective
+   assignments, then return the allocated CFG with its spill extent and
+   outgoing area size.
+   The session must outlive all use of the graphs.
+
+Propagate lowering and allocation failures to the caller. This entry
+point needs no code cache, assembler or side-exit thunk. The production
+wrapper calls it, passes the result to
+[`emit_aarch64_from_cfg()`](../src/jit/aarch64_cfg_emitter.cpp) and retains
+the spill extent with the emitted code. Each observer runs only once.
+
+### Failure handling
+
+Return a compilation error for valid input that the backend cannot
+support. Propagate it to the caller so execution can fall back to the
+interpreter. For example, AArch64 constraint construction returns an
+error for a native call with eight explicit arguments. Until executable
+support lands, keep production translation on its supported subset and
+reject unsupported opcodes before emission in both Debug and Release.
+
+A broken compiler invariant is fatal. Check each site's `ReferenceMapId`
+against the source map count when recording it, before publication can
+index the array. Call `fatal` on an invalid ID in both Debug and Release,
+even for a stop with no roots. The [graph rewriter](../src/jit/graph_rewriter.cpp)
+runs its verifier only in Debug. Use the existing [CFG verifier](../src/jit/cfg_verifier.cpp)
+for the remaining structural checks.
+
+## Compiler verification
+
+At a stop, simulate relocation by rewriting only the selected cells and
+structural roots. Every subsequent transfer, reload or recovery read
+must observe the relocated value. Live untagged values must survive
+unchanged. The allocator's value-flow proof covers ordinary transfers.
+Reference maps additionally depend on scanning, timing and root selection.
+
+### Graph checks
 
 The [CFG verifier](../src/jit/cfg_verifier.cpp) checks the following
 properties of the published graph.
@@ -626,78 +691,7 @@ The backend checks register eligibility and frame bounds once the
 target layout is available. Validate incoming cells against the parameter
 window and spills against the spill extent.
 
-[`RegisterAllocatedCFG`](../src/jit/emission_assignments.h) refers to the
-published Machine graph. The [backend](../src/jit/aarch64_backend.cpp)
-borrows the maps from that graph. No allocator positions or references
-to slice storage escape into Machine IR.
-
-### Protecting the frame header
-
-Allocator-generated copies may read the frame header. They must never
-write it. In [`MaterializedBlockBuilder::emit_copies`](../src/jit/cfg_materializer.cpp),
-check each resolved `StoreStack` destination before constructing
-`RegisterStoreStack`. If its kind is `FrameHeader`, call `fatal` in both
-Debug and Release. This is an internal compiler invariant. Keep packing,
-allocation types and publication unchanged for this check.
-
-The check runs after transfer composition and parallel move resolution.
-An identity transfer that disappears needs no check. Explicit frame setup
-and [link-register preservation](../src/jit/aarch64_link_register_preservation.cpp)
-use separate operations outside this copy path.
-
-### Joins and backedges
-
-Suppose a loop header expects tagged `p` in `x1` and unboxed `n` in `x2`.
-The entry edge can bring them in reversed registers and swap through
-scratch. A backedge can load `p` from a spill and leave `n` in `x2`.
-After the transfers, both paths must establish every demanded live-in
-value in its assigned location with the agreed type. Dead copies may
-differ. A header poll needs one map and selects only `x1` for this pair.
-
-A poll on an edge needs a distinct instruction at a defined boundary,
-for example in a separate edge block. A stop halfway through a swap could
-leave the only live reference in scratch. Supporting that would require
-a different contract.
-
-### Resolving stack locations
-
-Only `OutgoingCallArgument` needs late resolution. Keep the existing
-[spill allocation](../src/jit/regalloc/spill_region.h) and the signed
-FP-relative offsets of spills, header fields and incoming parameters.
-[Emission](../src/jit/aarch64_cfg_emitter.cpp) and
-[side-exit bindings](../src/jit/aarch64_transition.cpp) can use those
-displacements directly. Both kinds of reference map contain only
-FP-relative stack cells.
-
-Keep outgoing offsets relative to the managed call-time SP throughout
-Machine IR, including inserted loads and stores. When adding executable
-support, use the [reserved call frame](aarch64-jit-calling-convention.md#planned-compiled-argument-window)
-to resolve every outgoing access before checking its displacement or
-encoding it. Convert the allocator's spill extent from `Value` slots to
-bytes once. For spill bytes S and aligned outgoing bytes A, the FP-relative
-displacement of `OutgoingCallArgument(d)` is `-align_up(S, 16) - A + d`.
-
-For example, with 48 spill bytes and 32 reserved outgoing bytes,
-`OutgoingCallArgument(8)` resolves to FP − 72. `SpillSlot(-8)` stays at
-FP − 8 regardless of either extent. Include alignment and outgoing space
-in capacity checks before any argument store can execute. Keep the spill
-extent separate from that reservation.
-
-The [Lean storage law](../proofs/jit/CloverJIT/Allocation/Feasibility.lean)
-currently identifies equal-width stack cells by offset alone. Include
-the area in that comparison. [Frame layout](../proofs/jit/CloverJIT/Allocation/FrameLayout.lean)
-must preserve the identity of a spill across typed accesses and the
-disjointness of distinct physical regions.
-
-## Compiler verification
-
-At a stop, simulate relocation by rewriting only the selected cells and
-structural roots. Every subsequent transfer, reload or recovery read
-must observe the relocated value. Live untagged values must survive
-unchanged. The allocator's value-flow proof covers ordinary transfers.
-Reference maps additionally depend on scanning, timing and root selection.
-
-### Testing without emission
+### Test setup
 
 Build Core graphs with [`GraphBuilder`](../src/jit/graph_builder.h).
 Run [Core optimization](../src/jit/core_ir_optimization.h) when testing
@@ -706,7 +700,7 @@ point and inspect the returned Machine graph directly. Use the same
 constraints and materializer as production. Include a negative test that
 the emission path rejects unsupported mapped instructions.
 
-#### Lowering and ownership
+### Lowering and ownership
 
 - Check that rewriting a definition redirects all uses of its result,
   including edge and recovery arguments.
@@ -723,7 +717,7 @@ the emission path rejects unsupported mapped instructions.
 - In Release as well as Debug, verify that an out-of-range site ID faults
   before publication, including when no tagged slice covers the stop.
 
-#### Calls and frame layout
+### Calls and frame layout
 
 - Check that managed calls have no fixed `x24` input and clobber it Late.
   Check that only closure calls require an Early `x20` input and that both
@@ -750,27 +744,7 @@ the emission path rejects unsupported mapped instructions.
   home disappears from the next map. Vary the outgoing reservation and
   confirm that the spill displacement stays fixed.
 
-#### Differential tests for stack areas
-
-Carry the area through both C++ and Lean fixture formats, from parsing
-to comparison of physical storage. Update the [allocator fixtures](../tests/allocation_differential/format.cpp)
-and [Lean allocator model](../proofs/jit/CloverJIT/AllocationDifferential/Target.lean)
-to include the area in fixed-cell identity and interference checks.
-The [materializer fixtures](../tests/materializer_differential/format.cpp)
-already encode a stack kind. Preserve it in the
-[Lean materializer model](../proofs/jit/CloverJIT/MaterializerDifferential/Target.lean)
-when projecting accesses to storage. Use the four area names consistently
-in both suites.
-
-Exercise both sides of the alias rule in each suite. With five stacked
-arguments, require a real copy from `IncomingParameter(32)` to
-`OutgoingCallArgument(32)` while `SpillSlot(-8)` stays live. In the allocator,
-the Late clobber must leave the incoming cell and spill intact. For a copy between
-identical cells in the same area, expect no move. Update the
-[publication alias test](../tests/test_jit_allocation_publication.cpp)
-to distinguish these cases.
-
-#### Publication and materialization
+### Publication and materialization
 
 - Check that a tagged result defined Late is absent from its own call's
   map even when it reuses the register of an Early argument.
@@ -790,129 +764,39 @@ to distinguish these cases.
 - Exercise both incoming edges of a join, a swap and a loop backedge.
   Confirm that a dead stale copy is never read.
 
+### Differential tests for stack areas
+
+Carry the area through both C++ and Lean fixture formats, from parsing
+to comparison of physical storage. Update the [allocator fixtures](../tests/allocation_differential/format.cpp)
+and [Lean allocator model](../proofs/jit/CloverJIT/AllocationDifferential/Target.lean)
+to include the area in fixed-cell identity and interference checks.
+The [materializer fixtures](../tests/materializer_differential/format.cpp)
+already encode a stack kind. Preserve it in the
+[Lean materializer model](../proofs/jit/CloverJIT/MaterializerDifferential/Target.lean)
+when projecting accesses to storage. Use the four area names consistently
+in both suites.
+
+Exercise both cases in each suite and in the
+[publication alias test](../tests/test_jit_allocation_publication.cpp).
+
+- **Different areas, equal offsets.** With five stacked arguments,
+  require a copy from `IncomingParameter(32)` to `OutgoingCallArgument(32)`
+  while `SpillSlot(-8)` stays live. In the allocator, the Late clobber
+  must leave the incoming cell and spill intact.
+- **Same area, same cell.** An identity transfer emits no move.
+
 ## Executable integration
 
-The following sections cover later integration work. Compiled code
-can resume after a collection only when the emitted PC, published frame
-and runtime walker all agree with the map on the owning instruction.
+Compiled code can resume after collection only when the emitted PC,
+published frame and runtime walker agree with the map on the owning
+instruction.
 
-### Specialization before Core
+Start with [one executable poll](#first-executable-poll) in a frame
+entered from the interpreter. Direct managed calls, fused closure entry
+and native reentry can follow separately. The [encoding sketch](#provisional-aarch64-encoding)
+is provisional.
 
-A future Semantic IR could retain a general `PythonCall`. Before producing
-a managed Core call, specialize the Python call using its inline cache.
-
-- If the cache is cold, the compiled target is unavailable or the
-  required adaptation is unsupported, lower the call site to an
-  unconditional side exit at the original call. For example, a variadic
-  call may require tuple packing that specialization cannot yet perform.
-- Otherwise guard the cached assumptions, including callable identity
-  or type and any relevant validity dependencies. A mismatch takes a
-  pre-call side exit. Both paths resume with the original Python call
-  state, before committing the call.
-- Use the resolved function to [adapt arguments](function-call-adaptation.md)
-  into final parameter order, including receiver insertion and defaults
-  where supported. Select `ManagedClosureCall` and extract the instance's
-  closure tuple only when the guarded target has free variables.
-
-### Caller-owned frame setup
-
-For a direct compiled call from A to B, **A prepares B's frame header**.
-A can load its own tagged code object from its traced constant pool using
-backend scratch. Header setup introduces no additional SSA operands.
-
-| Byte offset from B's FP | Contents |
-|---|---|
-| +0 | A's managed FP |
-| +8 | A's compiled continuation immediately after the call |
-| +16 | A's tagged `CodeObject`, a structural root |
-| +24 | A's interpreter continuation from `interpreter_return_pc_offset` |
-
-The compiled continuation must match the label used for A's reference
-map. On AArch64 the call also produces that address in `x30`. Coordinate
-the header store with [link-register preservation](../src/jit/aarch64_link_register_preservation.cpp)
-when implementing emission. The walker must see a complete header before
-B can safepoint.
-
-A branches to B's resolved entry. Publication must retain a traced
-dependency on B's executable owner for as long as the direct call can
-run. An embedded address alone does not keep the target alive. At a poll
-B publishes its own owner independently of the caller information in its
-header.
-
-### Fused closure entry
-
-Introduce a second entry bytecode, provisionally named
-`EnterWithFreeVars`, and remove standalone `CopyFreeVars` from bytecode
-generation and interpreter dispatch. Keep plain `Enter` for functions
-without free variables, including functions that only create cells for
-their own locals. The [current function prologue](../src/compiler/codegen.cpp#L4111-L4130)
-already knows which functions need the copy. The
-[builder](../src/bytecode/code_object_builder.cpp) can select the opcode
-when patching the reserved entry instruction. Both forms can use the
-same padded slot-count operand. Read the free-variable count from the
-code object.
-
-**Entry invariant.** No side exit or interpreter resume may observe a
-partially initialized closure frame. The first recovery boundary follows
-the entire entry instruction. This replaces the current
-[immediate fallback at `CopyFreeVars`](closure-cells.md) for compiled
-closures. Until compiled entry supports the full operation, select the
-interpreter before committing to compiled entry.
-
-Both execution modes would use the following order.
-
-1. Initialize the frame. Copy the closure's cell references into the
-   first `n_freevars` locals and initialize the remaining slots and
-   padding to `not_present`. Compiled code can establish the equivalent
-   logical state without writing dead interpreter homes.
-2. Poll after the copy. The interpreter publishes the initialized frame
-   with the resume PC after the fused opcode. Compiled code uses an
-   explicit poll and resumes in the same activation after collection.
-   Its map covers live cell references in their assigned locations.
-   The tuple can die after its last use. An unconstrained or dead `x20`
-   must never be published as a tagged accumulator. Use `not_present`
-   for an absent accumulator in the interpreter-visible state.
-3. Continue with any `MakeCell` instructions and the body. A subsequent
-   side exit must recover the copied cells without repeating entry.
-
-The interpreter and compiled entry must agree on the closure input
-even when a pending request selects interpreted entry. Update the
-[entry accumulator constraint](../src/jit/aarch64_allocation_constraints.cpp)
-to require `x20` only for a closure. Test both modes with collection at
-entry. Verify that recovery sees the relocated cells and resumes after
-the fused operation.
-
-## Running and resuming
-
-**Active poll.** Emit `PollWithRefMap` at its scheduled position. When no
-request is pending, continue in compiled code. On the slow path the stub
-saves live registers in a known writable layout before entering the
-runtime. The collector visits selected saved GPR cells. Restore all live
-registers, including untagged values, from the saved image before resuming.
-
-**Suspended caller.** Managed calls preserve no allocator-visible registers.
-The caller keeps surviving values in its own managed frame. A callee or
-adapter must take responsibility for incoming references before collection
-is possible. A consumed argument can disappear from the caller's map.
-A separate copy needed after return remains the caller's responsibility.
-Fixed VM context follows the [calling convention](aarch64-jit-calling-convention.md).
-
-**Native calls.** `NoSafepointCall` uses the platform ABI directly.
-`NativeCallWithRefMap` publishes the suspended managed state through a
-transition that follows the [native rooting contract](native-rooting-policies.md).
-The walker skips opaque native frames through transition links. No older
-compiled root depends on finding a native callee's register save.
-
-**Mixed frames.** Start with the published execution mode. Distinguished
-adapter return addresses tell the walker when to switch between compiled
-maps and the [interpreter scanner](../src/memory/managed_frame_roots.h).
-A side exit into the interpreter above a compiled caller must retain a
-recognizable boundary and the caller's original compiled continuation.
-Adapter layout and insertion are separate transition work. Keep structural
-roots such as the owning code object covered by the frame or publication
-contract independently of allocator-managed values.
-
-## Finding a map from a stopped frame
+### Finding a map from a stopped frame
 
 At a managed call, the [caller](#caller-owned-frame-setup) stores its own
 tagged `CodeObject` in the callee's [frame header](../src/bytecode/code_object.h#L505-L509).
@@ -996,37 +880,13 @@ allowing replacement or multiple versions, retain the exact executing
 version for each activation or provide a version-aware PC index. Searching
 the latest version's table would be unsafe.
 
-### Future frame elision
+### First executable poll
 
-Keep the [four-word header](#caller-owned-frame-setup) as the baseline.
-The Machine IR milestone needs neither a global registry nor a change
-to frame setup. A promising later direction is to let the callee decide
-whether to establish a frame and recover caller state from the saved
-return PC on demand.
-
-For a direct compiled call from A to B, the return PC lies in A. A
-code-range index could identify the exact executing version of A and
-its bytecode owner. Within that version, the same exact continuation key
-could select both A's reference map and the interpreter continuation
-offset for the call. GC needs the map. Recovery and unwinding can also
-use the owner and offset. An ordinary compiled return needs no lookup.
-
-This could reduce a compiled frame record to the previous FP and return
-address. A leaf could omit even that record if every stop and exit can
-still recover the required state. Before adopting this convention,
-specify how to keep code and its bytecode owner alive during lookup,
-walk a frameless activation, recognize adapter returns outside compiled
-code and establish the interpreter's full frame on recovery.
-
-## Executable polls and runtime verification
-
-Start with one active compiled frame entered from the interpreter. The
-[existing visibility invariant](jit-register-allocation.md#frame-visibility-at-safepoints)
+The [existing visibility invariant](jit-register-allocation.md#frame-visibility-at-safepoints)
 keeps raw spills invisible to GC until the frame returns or completes
 recovery. A continuing poll changes that invariant. The first executable
-test should collect inside a compiled loop and continue in the same
-activation with a relocated object. Compiled Python calls and their
-adapters can follow separately.
+test must collect inside a loop and resume in the same compiled activation
+with a relocated object.
 
 1. **Bind real PCs.** Insert `Poll` in the
    [translator](../src/jit/core_bytecode_translator.cpp) at `LoopJump`,
@@ -1065,7 +925,8 @@ adapters can follow separately.
    frame outside the thread's managed stack requires its own valid
    publication protocol before it may execute a collecting poll.
 
-Use a distinct poll save image from the side-exit scratch buffer. Save all
+On the fast path, continue in compiled code. On the slow path, use a
+writable save image separate from the side-exit scratch buffer. Save all
 allocator-visible GPRs and the live SIMD widths before runtime work, using
 reserved scratch registers for the request test and stub dispatch. A poll
 has no result to replace the interpreter accumulator. In particular,
@@ -1081,7 +942,122 @@ thread no longer publishes the stub's save image after resumption. A
 test that only checks the final Python result can pass by falling back
 to the interpreter without ever exercising a compiled stop.
 
-### Runtime checks
+## Executable calls and transitions
+
+### Specialization before Core
+
+A future Semantic IR could retain a general `PythonCall`. Before producing
+a managed Core call, specialize the Python call using its inline cache.
+
+- If the cache is cold, the compiled target is unavailable or the
+  required adaptation is unsupported, lower the call site to an
+  unconditional side exit at the original call. For example, a variadic
+  call may require tuple packing that specialization cannot yet perform.
+- Otherwise guard the cached assumptions, including callable identity
+  or type and any relevant validity dependencies. A mismatch takes a
+  pre-call side exit. Both paths resume with the original Python call
+  state, before committing the call.
+- Use the resolved function to [adapt arguments](function-call-adaptation.md)
+  into final parameter order, including receiver insertion and defaults
+  where supported. Select `ManagedClosureCall` and extract the instance's
+  closure tuple only when the guarded target has free variables.
+
+### Caller-owned frame setup
+
+For a direct compiled call from A to B, **A prepares B's frame header**.
+[Frame elision](#future-frame-elision) is a separate proposal.
+A can load its own tagged code object from its traced constant pool using
+backend scratch. Header setup introduces no additional SSA operands.
+
+| Byte offset from B's FP | Contents |
+|---|---|
+| +0 | A's managed FP |
+| +8 | A's compiled continuation immediately after the call |
+| +16 | A's tagged `CodeObject`, a structural root |
+| +24 | A's interpreter continuation from `interpreter_return_pc_offset` |
+
+The interpreter continuation at +24 is the [encoded bytecode pointer](../src/runtime/interpreter.cpp#L471-L493)
+computed from the offset. The compiled continuation at +8 must match
+the label used for A's reference map. The call also produces that
+address in `x30`. Coordinate
+the header store with [link-register preservation](../src/jit/aarch64_link_register_preservation.cpp)
+when implementing emission. The walker must see a complete header before
+B can safepoint.
+
+A branches to B's resolved entry. Publication must retain a traced
+dependency on B's executable owner for as long as the direct call can
+run. An embedded address alone does not keep the target alive. At a poll
+B publishes its own owner independently of the caller information in its
+header.
+
+### Fused closure entry
+
+Introduce a second entry bytecode, provisionally named
+`EnterWithFreeVars`, and remove standalone `CopyFreeVars` from bytecode
+generation and interpreter dispatch. Keep plain `Enter` for functions
+without free variables, including functions that only create cells for
+their own locals. The [current function prologue](../src/compiler/codegen.cpp#L4111-L4130)
+already knows which functions need the copy. The
+[builder](../src/bytecode/code_object_builder.cpp) can select the opcode
+when patching the reserved entry instruction. Both forms can use the
+same padded slot-count operand. Read the free-variable count from the
+code object.
+
+**Entry invariant.** No side exit or interpreter resume may observe a
+partially initialized closure frame. The first recovery boundary follows
+the entire entry instruction. This replaces the current
+[immediate fallback at `CopyFreeVars`](closure-cells.md) for compiled
+closures. Until compiled entry supports the full operation, select the
+interpreter before committing to compiled entry.
+
+Both execution modes would use the following order.
+
+1. Initialize the frame. Copy the closure's cell references into the
+   first `n_freevars` locals and initialize the remaining slots and
+   padding to `not_present`. Compiled code can establish the equivalent
+   logical state without writing dead interpreter homes.
+2. Poll after the copy. The interpreter publishes the initialized frame
+   with the resume PC after the fused opcode. Compiled code uses an
+   explicit poll and resumes in the same activation after collection.
+   Its map covers live cell references in their assigned locations.
+   The tuple can die after its last use. An unconstrained or dead `x20`
+   must never be published as a tagged accumulator. Use `not_present`
+   for an absent accumulator in the interpreter-visible state.
+3. Continue with any `MakeCell` instructions and the body. A subsequent
+   side exit must recover the copied cells without repeating entry.
+
+The interpreter and compiled entry must agree on the closure input
+even when a pending request selects interpreted entry. Update the
+[entry accumulator constraint](../src/jit/aarch64_allocation_constraints.cpp)
+to require `x20` only for a closure. Test both modes with collection at
+entry. Verify that recovery sees the relocated cells and resumes after
+the fused operation.
+
+### Suspended callers and mixed frames
+
+**Suspended caller.** Managed calls preserve no allocator-visible registers.
+The caller keeps surviving values in its own managed frame. A callee or
+adapter must take responsibility for incoming references before collection
+is possible. A consumed argument can disappear from the caller's map.
+A separate copy needed after return remains the caller's responsibility.
+Fixed VM context follows the [calling convention](aarch64-jit-calling-convention.md).
+
+**Native calls.** `NoSafepointCall` uses the platform ABI directly.
+`NativeCallWithRefMap` publishes the suspended managed state through a
+transition that follows the [native rooting contract](native-rooting-policies.md).
+The walker skips opaque native frames through transition links. No older
+compiled root depends on finding a native callee's register save.
+
+**Mixed frames.** Start with the published execution mode. Distinguished
+adapter return addresses tell the walker when to switch between compiled
+maps and the [interpreter scanner](../src/memory/managed_frame_roots.h).
+A side exit into the interpreter above a compiled caller must retain a
+recognizable boundary and the caller's original compiled continuation.
+Adapter layout and insertion are separate transition work. Keep structural
+roots such as the owning code object covered by the frame or publication
+contract independently of allocator-managed values.
+
+## Runtime verification
 
 - Emit one key for a live empty map and none for a removed stop. Cover
   the case where every stop has been removed.
@@ -1095,6 +1071,28 @@ to the interpreter without ever exercising a compiled stop.
   bitmap byte boundaries, both key widths and a PC that
   falls between keys. Verify that two polls sharing one stub select their
   own maps. Reject an invalid call mask before publication.
+
+## Future frame elision
+
+Keep the [four-word header](#caller-owned-frame-setup) as the baseline.
+The Machine IR milestone needs neither a global registry nor a change
+to frame setup. A promising later direction is to let the callee decide
+whether to establish a frame and recover caller state from the saved
+return PC on demand.
+
+For a direct compiled call from A to B, the return PC lies in A. A
+code-range index could identify the exact executing version of A and
+its bytecode owner. Within that version, the same exact continuation key
+could select both A's reference map and the interpreter continuation
+offset for the call. GC needs the map. Recovery and unwinding can also
+use the owner and offset. An ordinary compiled return needs no lookup.
+
+This could reduce a compiled frame record to the previous FP and return
+address. A leaf could omit even that record if every stop and exit can
+still recover the required state. Before adopting this convention,
+specify how to keep code and its bytecode owner alive during lookup,
+walk a frameless activation, recognize adapter returns outside compiled
+code and establish the interpreter's full frame on recovery.
 
 ## Provisional AArch64 encoding
 
