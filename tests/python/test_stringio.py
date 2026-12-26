@@ -128,6 +128,79 @@ def test_reentrant_index():
     assert other.closed
 
 
+def test_truncate():
+    text = io.StringIO("\U0001f600ab\r\ncd", newline="")
+    snapshot = text.getvalue()
+    text.seek(5)
+    assert text.truncate() == 5
+    assert text.tell() == 5
+    assert text.getvalue() == "\U0001f600ab\r\n"
+    text.seek(4)
+    assert text.truncate(None) == 4
+    assert text.getvalue() == "\U0001f600ab\r"
+    assert text.truncate(Index()) == 2
+    assert text.truncate(StoredInt(2)) == 2
+    assert text.truncate(True) == 1
+    assert text.getvalue() == "\U0001f600"
+    assert text.tell() == 4
+    assert text.truncate() == 4
+    assert text.truncate(2**63 - 1) == 2**63 - 1
+    assert text.getvalue() == "\U0001f600"
+
+    raises(ValueError, text.truncate, -1)
+    raises(ValueError, text.truncate, -(2**63))
+    raises(OverflowError, text.truncate, 2**63)
+    raises(OverflowError, text.truncate, -(2**63) - 1)
+    raises(TypeError, text.truncate, 1.0)
+    raises(TypeError, text.truncate, BadIndex())
+    raises(TypeError, text.truncate, pos=1)
+    raises(TypeError, text.truncate, 1, 2)
+    assert text.tell() == 4
+    assert text.getvalue() == "\U0001f600"
+    assert text.truncate(0) == 0
+    assert text.getvalue() == ""
+    assert text.newlines == "\r\n"
+    assert snapshot == "\U0001f600ab\r\ncd"
+
+    raises(ValueError, text.truncate, ReentrantIndex(text))
+    assert text.closed
+    raises(ValueError, text.truncate)
+    raises(ValueError, text.truncate, None)
+    raises(ValueError, text.truncate, 0)
+    raises(TypeError, text.truncate, 1.0)
+    raises(OverflowError, text.truncate, 2**63)
+
+
+def test_truncate_blocks():
+    block = "x"
+    for i in range(10):
+        block += block
+    content = block + block + "tail"
+    content_size = len(content)
+
+    # Shrink on a block boundary, within a written block, and in a sparse hole.
+    for end in (1024, 1025, 3073):
+        text = io.StringIO(content)
+        text.seek(4097)
+        text.write("old")
+        assert text.truncate(end) == end
+        assert text.tell() == 4100
+        assert text.seek(0, 2) == end
+        retained = text.getvalue()
+        assert len(retained) == end
+        assert retained[:content_size] == content[:end]
+        assert retained[content_size:].count("\0") == max(0, end - content_size)
+        text.seek(end + 2)
+        text.write("!")
+        assert text.getvalue() == retained + "\0\0!"
+        text.seek(4100)
+        text.write("?")
+        text.seek(end + 3)
+        gap = text.read()
+        assert gap.count("\0") == 4100 - end - 3
+        assert gap[-1] == "?"
+
+
 def test_newline_modes():
     cases = (
         (None, "a\nb\nc\nd", ("a\n", "b\n", "c\n", "d"), ("\r", "\n", "\r\n")),
@@ -289,6 +362,8 @@ def test_close_receiver():
 
 test_cursor_and_errors()
 test_reentrant_index()
+test_truncate()
+test_truncate_blocks()
 test_newline_modes()
 test_newline_errors()
 test_internal_lengths()
