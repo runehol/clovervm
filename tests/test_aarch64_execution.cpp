@@ -8,6 +8,7 @@
 #include "jit/aarch64_cfg_emitter.h"
 #include "jit/aarch64_jit_entry.h"
 #include "jit/aarch64_link_register_preservation.h"
+#include "jit/aarch64_stubs.h"
 #include "jit/block_order.h"
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
@@ -414,6 +415,94 @@ def delete_equality():
             second.thread()->get_machine()->aarch64_stubs(*second.thread());
         ASSERT_TRUE(separate);
         EXPECT_NE(*stubs, *separate);
+    }
+
+    TEST(AArch64Execution, BoxF64StubPreservesRegistersAtExactFitAndRefill)
+    {
+        test::VmTestContext context;
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope active(thread);
+        auto stubs = context.vm().aarch64_stubs(*thread);
+        ASSERT_TRUE(stubs);
+
+        // Bridge the native ABI to the managed one and capture every
+        // caller-save register available to the allocator, including the input
+        // double.
+        CodeCache cache;
+        AArch64MacroAssembler a(AArch64ValuePoolMode::NearLiteral);
+        constexpr XRegister buffer(19), ts(25), lr(30);
+        a.emit_arithmetic_imm12(ArithmeticOp::Sub, xsp, xsp, 32);
+        a.str(buffer, xsp, 0);
+        a.str(ts, xsp, 8);
+        a.str(lr, xsp, 16);
+        a.mov(ts, XRegister(0));
+        a.mov(buffer, XRegister(1));
+        for(unsigned i = 1; i <= 15; ++i)
+            a.ldr(XRegister(i), buffer, i * 8);
+        for(unsigned i = 0; i < 30; ++i)
+            if(i < 8 || i >= 16)
+                a.ldr(DRegister(i), buffer, (32 + i) * 8);
+        a.bl((*stubs)->box_f64());
+        for(unsigned i = 1; i <= 15; ++i)
+            a.str(XRegister(i), buffer, i * 8);
+        for(unsigned i = 0; i < 30; ++i)
+            if(i < 8 || i >= 16)
+                a.str(DRegister(i), buffer, (32 + i) * 8);
+        a.ldr(buffer, xsp, 0);
+        a.ldr(ts, xsp, 8);
+        a.ldr(lr, xsp, 16);
+        a.emit_arithmetic_imm12(ArithmeticOp::Add, xsp, xsp, 32);
+        a.emit_ret();
+        auto code = a.emitter().finalize(cache);
+        ASSERT_TRUE(code);
+        ASSERT_TRUE(cache.publish(*code));
+        using Call = Value (*)(ThreadState *, uint64_t *);
+        Call call = reinterpret_cast<Call>(
+            code.value().code.execute_address().bits_for_indirect_target());
+
+        YoungBumpAllocator &young = thread->young_allocator_for_testing();
+        constexpr size_t capacity = DefaultSlabSize - value_ptr_granularity;
+        for(size_t i = 0; i <= capacity / sizeof(Float) &&
+                          young.active_bytes() != capacity - sizeof(Float);
+            ++i)
+            (void)box_float(thread, 0);
+        ASSERT_EQ(capacity - sizeof(Float), young.active_bytes());
+        const size_t slabs = young.space().ordinary_slab_count();
+        const size_t used = young.bytes_used();
+        std::array<uint64_t, 64> registers;
+        for(size_t i = 0; i < registers.size(); ++i)
+            registers[i] = 0xfeedface00000000ULL + i;
+        registers[32] = 0x8000000000000000ULL;
+        auto expected = registers;
+        StackRoot<Value> exact(thread, call(thread, registers.data()));
+        EXPECT_EQ(expected, registers);
+        EXPECT_EQ(used + sizeof(Float), young.bytes_used());
+        EXPECT_EQ(slabs, young.space().ordinary_slab_count());
+        ASSERT_TRUE(has_native_layout<Float>(exact.raw_value()));
+        Float *object = exact.raw_value().get_ptr<Float>();
+        EXPECT_EQ(expected[32], std::bit_cast<uint64_t>(object->value()));
+        EXPECT_EQ(object->get_shape(),
+                  thread->class_for_native_layout(Float::native_layout)
+                      ->get_instance_root_shape());
+        EXPECT_EQ(nullptr, object->overflow_storage.get());
+        EXPECT_TRUE(is_young(object->generation_state()));
+
+        registers[32] = 0x7ff8000000001234ULL;
+        expected = registers;
+        StackRoot<Value> refill(thread, call(thread, registers.data()));
+        EXPECT_EQ(expected, registers);
+        EXPECT_EQ(used + 2 * sizeof(Float), young.bytes_used());
+        EXPECT_EQ(slabs + 1, young.space().ordinary_slab_count());
+        ASSERT_TRUE(context.collect_at_safepoint());
+        EXPECT_EQ(0x8000000000000000ULL,
+                  std::bit_cast<uint64_t>(
+                      exact.raw_value().get_ptr<Float>()->value()));
+        EXPECT_EQ(expected[32],
+                  std::bit_cast<uint64_t>(
+                      refill.raw_value().get_ptr<Float>()->value()));
+        EXPECT_FALSE(
+            is_young(exact.raw_value().get_ptr<Float>()->generation_state()));
+        EXPECT_FALSE(thread->has_pending_exception());
     }
 
     TEST(AArch64Execution, OmitsUnconditionalBranchToFallthroughBlock)

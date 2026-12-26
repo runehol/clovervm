@@ -479,6 +479,12 @@ namespace cl
             return transition_execution_context_;
         }
 
+        static constexpr size_t young_cursor_offset()
+        {
+            static_assert(std::is_standard_layout_v<YoungBumpAllocator>);
+            return offsetof(ThreadState, young_allocator_) +
+                   YoungBumpAllocator::cursor_offset();
+        }
         static constexpr size_t transition_execution_context_offset();
 
     private:

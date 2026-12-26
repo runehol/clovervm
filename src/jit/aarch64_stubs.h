@@ -2,6 +2,7 @@
 #define CL_JIT_AARCH64_STUBS_H
 
 #include "jit/code_cache.h"
+#include <optional>
 
 namespace cl
 {
@@ -21,6 +22,7 @@ namespace cl::jit
 
     public:
         AArch64Stubs();
+        MachineAddress box_f64() const { return box_f64_.value(); }
 
     private:
         [[nodiscard]] Result<void, JitCodeError>
@@ -28,6 +30,7 @@ namespace cl::jit
         [[nodiscard]] Result<MachineAddress, JitCodeError>
         publish(AArch64MacroAssembler &assembler);
         CodeCache cache_;
+        std::optional<MachineAddress> box_f64_;
     };
 }  // namespace cl::jit
 #endif

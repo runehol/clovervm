@@ -16,6 +16,14 @@ namespace cl
     class BumpCursor
     {
     public:
+        static constexpr size_t current_offset()
+        {
+            return offsetof(BumpCursor, current_);
+        }
+        static constexpr size_t end_offset()
+        {
+            return offsetof(BumpCursor, end_);
+        }
         BumpCursor() = default;
         BumpCursor(const BumpCursor &) = delete;
         BumpCursor &operator=(const BumpCursor &) = delete;
