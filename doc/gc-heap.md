@@ -21,8 +21,7 @@ specifies which heaps supply sources and destinations.
 Separate mapping ownership from preparation for allocation. The constructor
 maps the requested extent. The slab pool owns mappings and caches empty
 slabs for reuse. The allocator that takes a slab from the pool
-calls `initialize` before installing it as its current slab or allocating from
-it.
+calls `initialize_bump` or `initialize_stable` before using it.
 
 `StableHeap` uses the collectible offset (16 bytes, `value_collectible_ptr_tag`)
 for ordinary and dedicated slabs. The VM passes the immortal offset (8 bytes,
@@ -53,32 +52,35 @@ role. Pool destruction unmaps all remaining slabs.
 
 ```cpp
 explicit SlabAllocator(size_t mapping_size);
-void initialize(SlabMode mode, size_t offset, size_t stride = 0);
+BumpCursor initialize_bump(size_t offset);
+void initialize_stable(size_t offset, size_t stride);
 ```
 
 Initialization derives the first slot from the mapping base and tag offset,
 computes the usable bounds, and prepares the metadata for the selected role.
 Stable slabs require a positive stride that preserves the pointer tag. Bump
-slabs require a zero stride.
+initialization returns a move-only cursor over the usable range.
 
 | Role | Allocation and reclamation |
 |---|---|
 | `Bump` | Advance the cursor without touching the bitmap. Immortal storage holds whole slabs until shutdown. Moving storage can reuse them after evacuation. |
 | `Stable` | Allocate fixed-stride slots and recycle individual slots through an inline free-slot bitmap. |
 
-The caller selects the `bump_` or `stable_` entry point directly. Each
-checks its role in Debug. The private mode field also lets tests count
-occupied stable slots across the shared pool without adding a dispatch
-to the allocation path.
+The cursor advances independently of the slab. The private mode field
+lets tests count occupied stable slots across the shared pool without
+adding a dispatch to the allocation path.
 
 ## Moving heap
 
-[BumpHeap](../src/memory/bump_heap.cpp) acquires its first ordinary slab
-on construction. Small reservations advance the cursor inline. If a request
-does not fit, the slow path switches to another ordinary slab. Requests of
-at least 32 KiB use a dedicated mapping and preserve the current cursor.
-The heap returns a byte pointer and records every slab for `visit_slabs`
-and `release_slabs`.
+Each [BumpHeap](../src/memory/bump_heap.h) owns a move-only
+[cursor](../src/memory/bump_cursor.h) and acquires an ordinary slab on
+construction. The slab supplies the initial range. Only the cursor holds
+its allocation position and limit.
+
+Small reservations advance the cursor inline. On refill, the heap accounts
+for the used extent of the current slab, including alignment padding, then
+installs a fresh range. Requests of at least 32 KiB use a dedicated mapping
+and charge the rounded extent immediately without changing the active cursor.
 
 Young and old heaps both use the collectible offset. Young and stable
 slab acquisitions charge separate VM-wide 4 MiB budgets. Old and immortal
@@ -95,8 +97,8 @@ Worklist evacuation discovers objects through roots and references. The moving
 allocation path can therefore omit per-object occupancy updates. Once evacuation
 has copied the survivors and completed strong and weak reference repair, the
 VM resets each live nursery in place. It keeps the ordinary cursor slab
-without charging it again and releases the remaining slabs. Retired
-threads release every nursery slab. Individual objects need no separate
+without charging it again and releases the remaining slabs. The VM
+releases all nursery slabs of retired threads. Individual objects need no separate
 release step. A minor appends survivors to the old heap. A full collection
 also evacuates the old heap and retires its source slabs.
 

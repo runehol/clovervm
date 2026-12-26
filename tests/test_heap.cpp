@@ -186,15 +186,16 @@ TEST(SlabAllocator, BumpPreservesTagAndCursorOnFailedAllocation)
     for(size_t offset: {value_collectible_ptr_tag, value_immortal_ptr_tag})
     {
         SlabAllocator slab(3 * value_ptr_granularity);
-        slab.initialize(SlabMode::Bump, offset);
-        EXPECT_EQ(0u, slab.bump_bytes_reserved());
-        EXPECT_EQ(slab.start() + offset, slab.bump_allocate(1));
-        EXPECT_EQ(nullptr, slab.bump_allocate(SIZE_MAX));
-        EXPECT_EQ(value_ptr_granularity, slab.bump_bytes_reserved());
+        BumpCursor cursor = slab.initialize_bump(offset);
+        EXPECT_EQ(0u, cursor.bytes_from(slab.bump_start()));
+        EXPECT_EQ(slab.start() + offset, cursor.try_allocate(1));
+        EXPECT_EQ(nullptr, cursor.try_allocate(SIZE_MAX));
+        EXPECT_EQ(value_ptr_granularity, cursor.bytes_from(slab.bump_start()));
         EXPECT_EQ(slab.start() + offset + value_ptr_granularity,
-                  slab.bump_allocate(value_ptr_granularity));
-        EXPECT_EQ(nullptr, slab.bump_allocate(1));
-        EXPECT_EQ(2 * value_ptr_granularity, slab.bump_bytes_reserved());
+                  cursor.try_allocate(value_ptr_granularity));
+        EXPECT_EQ(nullptr, cursor.try_allocate(1));
+        EXPECT_EQ(2 * value_ptr_granularity,
+                  cursor.bytes_from(slab.bump_start()));
     }
 }
 
@@ -205,7 +206,7 @@ TEST(SlabAllocator, StableSlotsReuseHolesAcrossBitmapWords)
     for(size_t slot_count: {64u, 65u})
     {
         SlabAllocator slab(offset + slot_count * stride);
-        slab.initialize(SlabMode::Stable, offset, stride);
+        slab.initialize_stable(offset, stride);
 
         std::vector<char *> slots;
         for(size_t i = 0; i < slot_count; ++i)
@@ -246,7 +247,7 @@ TEST(SlabAllocator, EnumeratesDeadSlotsWithoutPublishingSweep)
     constexpr size_t count = SlabBitmap::WordBits + 2;
     constexpr size_t stride = 96;
     SlabAllocator slab(value_collectible_ptr_tag + count * stride);
-    slab.initialize(SlabMode::Stable, value_collectible_ptr_tag, stride);
+    slab.initialize_stable(value_collectible_ptr_tag, stride);
     slab.stable_begin_collection();
     auto dead_slots = [&] {
         std::vector<char *> result;
@@ -588,7 +589,7 @@ TEST(SlabAllocatorDeathTest, RejectsInvalidStableSweepBitmap)
     constexpr size_t stride = 64;
     SlabAllocator slab(value_collectible_ptr_tag +
                        (SlabBitmap::WordBits + 1) * stride);
-    slab.initialize(SlabMode::Stable, value_collectible_ptr_tag, stride);
+    slab.initialize_stable(value_collectible_ptr_tag, stride);
     slab.stable_begin_collection();
     auto &free_slots = slab.stable_scratch_bitmap();
     // Slot zero would be visited before a malformed second word if the
@@ -648,16 +649,17 @@ TEST(SlabPool, ReinitializesReturnedBumpSlabAsStable)
 {
     SlabPool pool;
     SlabAllocator *slab = pool.acquire_slab();
-    slab->initialize(SlabMode::Bump, value_immortal_ptr_tag);
-    ASSERT_NE(nullptr, slab->bump_allocate(value_ptr_granularity));
+    BumpCursor cursor = slab->initialize_bump(value_immortal_ptr_tag);
+    ASSERT_NE(nullptr, cursor.try_allocate(value_ptr_granularity));
 
+    cursor = {};
     slab->bump_deinitialize();
     EXPECT_FALSE(slab->is_initialized());
     pool.return_empty_slab(slab);
 
     SlabAllocator *reused = pool.acquire_slab();
     ASSERT_EQ(slab, reused);
-    reused->initialize(SlabMode::Stable, value_collectible_ptr_tag, 64);
+    reused->initialize_stable(value_collectible_ptr_tag, 64);
     EXPECT_EQ(0u, pool.stable_allocated_slots_for_testing());
     char *slot = reused->stable_allocate();
     ASSERT_EQ(reused->start() + value_collectible_ptr_tag, slot);
@@ -670,7 +672,7 @@ TEST(SlabPool, ReinitializesReturnedStableSlabAsBump)
 {
     SlabPool pool;
     SlabAllocator *slab = pool.acquire_slab();
-    slab->initialize(SlabMode::Stable, value_collectible_ptr_tag, 64);
+    slab->initialize_stable(value_collectible_ptr_tag, 64);
     char *slot = slab->stable_allocate();
     ASSERT_NE(nullptr, slot);
     EXPECT_EQ(slab, SlabAllocator::from_object(slot));
@@ -681,9 +683,10 @@ TEST(SlabPool, ReinitializesReturnedStableSlabAsBump)
 
     SlabAllocator *reused = pool.acquire_slab();
     ASSERT_EQ(slab, reused);
-    reused->initialize(SlabMode::Bump, value_immortal_ptr_tag);
+    BumpCursor cursor = reused->initialize_bump(value_immortal_ptr_tag);
     EXPECT_EQ(reused->start() + value_immortal_ptr_tag,
-              reused->bump_allocate(value_ptr_granularity));
+              cursor.try_allocate(value_ptr_granularity));
+    cursor = {};
     reused->bump_deinitialize();
     pool.return_empty_slab(reused);
 }
@@ -694,7 +697,7 @@ TEST(SlabPool, CountsStableSlotsAcrossWordsAndIgnoresOtherSlabs)
     BumpHeap bump(pool, value_immortal_ptr_tag);
     bump.allocate(32);
     auto *slab = pool.acquire_slab();
-    slab->initialize(SlabMode::Stable, value_collectible_ptr_tag, 64);
+    slab->initialize_stable(value_collectible_ptr_tag, 64);
     EXPECT_EQ(0u, pool.stable_allocated_slots_for_testing());
     std::array<char *, SlabBitmap::WordBits + 1> slots;
     for(auto &slot: slots)
@@ -717,22 +720,19 @@ TEST(SlabPool, CountsStableSlotsAcrossWordsAndIgnoresOtherSlabs)
 TEST(SlabAllocatorDeathTest, RejectsInvalidStableLayouts)
 {
     SlabAllocator slab(64);
-    EXPECT_DEATH(slab.initialize(SlabMode::Stable, value_collectible_ptr_tag),
+    EXPECT_DEATH(slab.initialize_stable(value_collectible_ptr_tag, 0),
                  "invalid stable slab layout");
 #ifndef NDEBUG
-    EXPECT_DEATH(
-        slab.initialize(SlabMode::Stable, value_collectible_ptr_tag, 48),
-        "stride % value_ptr_granularity == 0");
+    EXPECT_DEATH(slab.initialize_stable(value_collectible_ptr_tag, 48),
+                 "stride % value_ptr_granularity == 0");
 #endif
-    EXPECT_DEATH(
-        slab.initialize(SlabMode::Stable, value_collectible_ptr_tag, 64),
-        "stable slab slot count out of range");
+    EXPECT_DEATH(slab.initialize_stable(value_collectible_ptr_tag, 64),
+                 "stable slab slot count out of range");
 
     SlabAllocator too_large(DefaultSlabSize + value_collectible_ptr_tag +
                             value_ptr_granularity);
-    EXPECT_DEATH(too_large.initialize(SlabMode::Stable,
-                                      value_collectible_ptr_tag,
-                                      value_ptr_granularity),
+    EXPECT_DEATH(too_large.initialize_stable(value_collectible_ptr_tag,
+                                             value_ptr_granularity),
                  "stable slab slot count out of range");
 }
 
@@ -752,7 +752,7 @@ TEST(SlabAllocatorDeathTest, RejectsUnrepresentableMappingBeforeAllocation)
 TEST(SlabAllocatorDeathTest, RejectsOffsetOverlappingBackpointer)
 {
     SlabAllocator slab(64);
-    EXPECT_DEATH(slab.initialize(SlabMode::Bump, sizeof(SlabAllocator *) - 1),
+    EXPECT_DEATH(slab.initialize_bump(sizeof(SlabAllocator *) - 1),
                  "offset >= sizeof");
 }
 
@@ -760,7 +760,7 @@ TEST(SlabAllocatorDeathTest, RejectsInvalidStableSlotRelease)
 {
     constexpr size_t stride = 64;
     SlabAllocator slab(value_collectible_ptr_tag + stride);
-    slab.initialize(SlabMode::Stable, value_collectible_ptr_tag, stride);
+    slab.initialize_stable(value_collectible_ptr_tag, stride);
     char *slot = slab.stable_allocate();
     ASSERT_NE(nullptr, slot);
     EXPECT_DEATH(slab.stable_release_slot(slot + 1), "delta % stable_stride");
@@ -771,28 +771,28 @@ TEST(SlabAllocatorDeathTest, RejectsInvalidStableSlotRelease)
     EXPECT_DEATH(slab.stable_release_slot(slot), "bitmap");
 }
 
-TEST(SlabAllocatorDeathTest, RejectsAllocationBeforeInitialization)
+TEST(SlabAllocatorDeathTest, RejectsBumpStartBeforeInitialization)
 {
     SlabAllocator slab(64);
-    EXPECT_DEATH(slab.bump_allocate(32), "SlabMode::Bump");
+    EXPECT_DEATH(slab.bump_start(), "SlabMode::Bump");
 }
 
-TEST(SlabAllocatorDeathTest, RejectsAllocationInWrongMode)
+TEST(SlabAllocatorDeathTest, RejectsAccessInWrongMode)
 {
     SlabAllocator slab(64);
-    slab.initialize(SlabMode::Bump, value_immortal_ptr_tag);
+    slab.initialize_bump(value_immortal_ptr_tag);
     EXPECT_DEATH(slab.stable_allocate(), "SlabMode::Stable");
 
     slab.bump_deinitialize();
-    slab.initialize(SlabMode::Stable, value_collectible_ptr_tag, 32);
-    EXPECT_DEATH(slab.bump_allocate(32), "SlabMode::Bump");
+    slab.initialize_stable(value_collectible_ptr_tag, 32);
+    EXPECT_DEATH(slab.bump_start(), "SlabMode::Bump");
 }
 
 TEST(SlabPoolDeathTest, RejectsReturningInitializedSlab)
 {
     SlabPool heap;
     SlabAllocator *slab = heap.acquire_slab();
-    slab->initialize(SlabMode::Bump, value_collectible_ptr_tag);
+    slab->initialize_bump(value_collectible_ptr_tag);
     EXPECT_DEATH(heap.return_empty_slab(slab), "is_initialized");
     slab->bump_deinitialize();
     heap.return_empty_slab(slab);

@@ -31,16 +31,8 @@ namespace cl
         // Requires an active heap, before release_slabs() or a move from it.
         char *allocate(size_t n_bytes)
         {
-            assert(current_slab != nullptr);
-            if(likely(n_bytes < LargeAllocationSize))
-            {
-                char *memory = current_slab->bump_allocate(n_bytes);
-                if(likely(memory != nullptr))
-                {
-                    return memory;
-                }
-            }
-
+            if(char *result = cursor_.try_allocate_object(n_bytes))
+                return result;
             return allocate_slow(n_bytes);
         }
 
@@ -63,14 +55,14 @@ namespace cl
         {
             return current_slab == nullptr
                        ? 0
-                       : bytes_reserved_outside_current_slab +
-                             current_slab->bump_bytes_reserved();
+                       : accounted_bytes_ +
+                             cursor_.bytes_from(current_slab->bump_start());
         }
 
     private:
         NOINLINE char *allocate_slow(size_t n_bytes);
-        SlabAllocator *initialize_slab(SlabAllocator *slab,
-                                       AllocationPressure *charge);
+        BumpCursor initialize_slab(SlabAllocator *slab,
+                                   AllocationPressure *charge);
         void clear_slabs(SlabAllocator *retain) noexcept;
         void take_state(BumpHeap &other) noexcept;
 
@@ -78,10 +70,10 @@ namespace cl
         size_t allocation_offset = 0;
         AllocationPressure *pressure = nullptr;
         std::vector<SlabAllocator *> slabs;
-        // initialize_slab updates this during current_slab construction.
         size_t ordinary_slab_count_ = 0;
         SlabAllocator *current_slab = nullptr;
-        size_t bytes_reserved_outside_current_slab = 0;
+        size_t accounted_bytes_ = 0;
+        BumpCursor cursor_;
     };
 }  // namespace cl
 

@@ -14,11 +14,12 @@ namespace cl
     BumpHeap::BumpHeap(SlabPool &pool, size_t allocation_offset,
                        AllocationPressure *pressure)
         : pool(&pool), allocation_offset(allocation_offset), pressure(pressure),
-          current_slab(initialize_slab(pool.acquire_slab(), pressure))
+          current_slab(pool.acquire_slab()),
+          cursor_(initialize_slab(current_slab, pressure))
     {
     }
 
-    BumpHeap::~BumpHeap() { release_slabs(); }
+    BumpHeap::~BumpHeap() { clear_slabs(nullptr); }
 
     BumpHeap::BumpHeap(BumpHeap &&other) noexcept { take_state(other); }
 
@@ -26,7 +27,7 @@ namespace cl
     {
         if(this != &other)
         {
-            release_slabs();
+            clear_slabs(nullptr);
             take_state(other);
         }
         return *this;
@@ -41,14 +42,15 @@ namespace cl
         slabs.swap(other.slabs);
         ordinary_slab_count_ = std::exchange(other.ordinary_slab_count_, 0);
         current_slab = std::exchange(other.current_slab, nullptr);
-        bytes_reserved_outside_current_slab =
-            std::exchange(other.bytes_reserved_outside_current_slab, 0);
+        accounted_bytes_ = std::exchange(other.accounted_bytes_, 0);
+        cursor_ = std::move(other.cursor_);
     }
 
     void BumpHeap::release_slabs() noexcept { clear_slabs(nullptr); }
 
     void BumpHeap::clear_slabs(SlabAllocator *retain) noexcept
     {
+        cursor_ = {};
         for(SlabAllocator *slab: slabs)
         {
             slab->bump_deinitialize();
@@ -58,16 +60,17 @@ namespace cl
         slabs.clear();
         ordinary_slab_count_ = 0;
         current_slab = nullptr;
-        bytes_reserved_outside_current_slab = 0;
+        accounted_bytes_ = 0;
     }
 
     void BumpHeap::reset_after_collection()
     {
         assert(pool && current_slab);
         // Dedicated mappings never replace the ordinary allocation cursor.
-        SlabAllocator *cursor = current_slab;
-        clear_slabs(cursor);
-        current_slab = initialize_slab(cursor, nullptr);
+        SlabAllocator *retain = current_slab;
+        clear_slabs(retain);
+        current_slab = retain;
+        cursor_ = initialize_slab(retain, nullptr);
     }
 
     void BumpHeap::visit_slabs(absl::FunctionRef<void(SlabAllocator &)> visitor)
@@ -78,21 +81,21 @@ namespace cl
         }
     }
 
-    SlabAllocator *BumpHeap::initialize_slab(SlabAllocator *slab,
-                                             AllocationPressure *charge)
+    BumpCursor BumpHeap::initialize_slab(SlabAllocator *slab,
+                                         AllocationPressure *charge)
     {
-        slab->initialize(SlabMode::Bump, allocation_offset);
+        BumpCursor cursor = slab->initialize_bump(allocation_offset);
         slabs.push_back(slab);
         if(pool->is_ordinary_slab_size(slab->size()))
             ++ordinary_slab_count_;
         if(charge != nullptr)
             charge->account(slab->size());
-        return slab;
+        return cursor;
     }
 
     char *BumpHeap::allocate_slow(size_t n_bytes)
     {
-        SlabAllocator *slab;
+        char *memory;
         if(n_bytes >= LargeAllocationSize)
         {
             size_t padding =
@@ -104,19 +107,19 @@ namespace cl
                 fatal("large allocation size overflow");
             }
 
-            slab = initialize_slab(
+            BumpCursor dedicated = initialize_slab(
                 pool->acquire_slab(allocation_offset + aligned_size), pressure);
-            bytes_reserved_outside_current_slab += aligned_size;
+            accounted_bytes_ += aligned_size;
+            memory = dedicated.try_allocate(n_bytes);
         }
         else
         {
-            bytes_reserved_outside_current_slab +=
-                current_slab->bump_bytes_reserved();
-            current_slab = initialize_slab(pool->acquire_slab(), pressure);
-            slab = current_slab;
+            accounted_bytes_ += cursor_.bytes_from(current_slab->bump_start());
+            current_slab = pool->acquire_slab();
+            cursor_ = initialize_slab(current_slab, pressure);
+            memory = cursor_.try_allocate(n_bytes);
         }
 
-        char *memory = slab->bump_allocate(n_bytes);
         assert(memory != nullptr);
         return memory;
     }

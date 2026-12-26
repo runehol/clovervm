@@ -156,7 +156,7 @@ TEST(GCStableSpaces, RecycledSlabStartsOutsideCollection)
     auto retire = test::retire_stable_on_exit(heap);
     SlabAllocator *slab = pool.acquire_slab();
     EXPECT_FALSE(slab->is_participating_in_collection());
-    slab->initialize(SlabMode::Stable, value_collectible_ptr_tag, 32);
+    slab->initialize_stable(value_collectible_ptr_tag, 32);
     slab->stable_begin_collection();
     slab->stable_scratch_bitmap().clear(0);
     slab->stable_end_collection();
@@ -180,7 +180,7 @@ TEST(GCStableSpacesDeathTest, RejectsInvalidParticipation)
     SlabPool pool;
     SlabAllocator *slab = pool.acquire_slab();
     EXPECT_DEATH(slab->stable_begin_collection(), "SlabMode::Stable");
-    slab->initialize(SlabMode::Stable, value_collectible_ptr_tag, 32);
+    slab->initialize_stable(value_collectible_ptr_tag, 32);
     EXPECT_DEATH(slab->stable_end_collection(), "participating_in_collection");
     EXPECT_DEATH(slab->stable_scratch_bitmap(), "participating_in_collection");
     slab->stable_begin_collection();

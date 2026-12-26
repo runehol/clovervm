@@ -34,7 +34,8 @@ are 64 KiB. Every mapping, including a dedicated one, starts on a 64 KiB
 boundary. The logical length of a dedicated slab can differ from that alignment.
 
 `acquire_slab` hands out an uninitialized slab. The borrower calls
-`initialize(mode, offset, stride)` before allocation. A mode stays fixed
+`initialize_bump(offset)` or `initialize_stable(offset, stride)` before
+allocation. A mode stays fixed
 until deinitialization. The pool serializes acquisition and return. Ordinary
 allocation within a current slab takes no pool lock.
 
