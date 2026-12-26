@@ -1,12 +1,13 @@
-"""Compare sequences and find close matches."""
+"""Compare sequences and generate unified text diffs."""
 
-# Matching algorithms adapted from CPython's Lib/difflib.py at v3.14.10.
+# Matching and diff algorithms adapted from CPython's Lib/difflib.py at v3.14.10.
 # Copyright (c) Python Software Foundation.
 # The derived portions are licensed under the PSF License Agreement.
 
+from builtins import __clover_runtime_type__ as _runtime_type
 from heapq import nlargest as _nlargest
 
-__all__ = ('Match', 'SequenceMatcher', 'get_close_matches')
+__all__ = ('Match', 'SequenceMatcher', 'get_close_matches', 'unified_diff')
 
 class Match(tuple):
     """The start in each sequence and the length of a matching block."""
@@ -279,7 +280,7 @@ _END = object()
 
 
 class _DiffIterator:
-    """Handle advancement and failure for grouped opcodes."""
+    """Share advancement and failure handling for the two lazy diff streams."""
 
     def __init__(self):
         self._running = False
@@ -376,3 +377,124 @@ class _GroupedOpcodes(_DiffIterator):
         self._max_gap = None
         self._codes = None
         self._split = None
+
+
+def _format_unified_range(start, stop):
+    length = stop - start
+    if length == 1:
+        return str(start + 1)
+    if length == 0:
+        return str(start) + ',0'
+    return str(start + 1) + ',' + str(length)
+
+
+def _check_text_inputs(a, b, metadata):
+    for sequence in (a, b):
+        if sequence and not isinstance(sequence[0], str):
+            name = _runtime_type(sequence[0]).__name__
+            raise TypeError('lines to compare must be str, not ' + name +
+                            ' (' + repr(sequence[0]) + ')')
+    for sequence in (a, b):
+        if isinstance(sequence, str):
+            raise TypeError('input must be a sequence of strings, not ' +
+                            _runtime_type(sequence).__name__)
+    for value in metadata:
+        if not isinstance(value, str):
+            raise TypeError('all arguments must be str, not: ' + repr(value))
+
+
+class _UnifiedDiff(_DiffIterator):
+    def __init__(self, a, b, fromfile, tofile, fromfiledate, tofiledate, n, lineterm):
+        _DiffIterator.__init__(self)
+        self._a = a
+        self._b = b
+        self._metadata = (fromfile, tofile, fromfiledate, tofiledate, lineterm)
+        self._n = n
+        self._groups = None
+        self._group = None
+        self._opcodes = None
+        self._lines = None
+        self._addition = None
+        self._to_header_pending = False
+
+    def _advance(self):
+        lineterm = self._metadata[4]
+        if self._groups is None:
+            _check_text_inputs(self._a, self._b, self._metadata)
+            matcher = SequenceMatcher(None, self._a, self._b)
+            self._groups = matcher.get_grouped_opcodes(self._n)
+            self._group = next(self._groups, _END)
+            if self._group is _END:
+                return _END
+            fromdate = self._metadata[2]
+            todate = self._metadata[3]
+            fromdate = '\t' + str(fromdate) if fromdate else ''
+            self._todate = '\t' + str(todate) if todate else ''
+            self._to_header_pending = True
+            return '--- ' + str(self._metadata[0]) + fromdate + str(lineterm)
+
+        if self._to_header_pending:
+            self._to_header_pending = False
+            return '+++ ' + str(self._metadata[1]) + self._todate + str(lineterm)
+
+        while True:
+            if self._lines is not None:
+                line = next(self._lines, _END)
+                if line is not _END:
+                    return self._prefix + line
+                self._lines = None
+
+            if self._addition is not None:
+                code = self._addition
+                self._addition = None
+                self._prefix = '+'
+                self._lines = iter(self._b[code[3]:code[4]])
+                continue
+
+            if self._opcodes is None:
+                group = self._group
+                first = group[0]
+                last = group[-1]
+                old_range = _format_unified_range(first[1], last[2])
+                new_range = _format_unified_range(first[3], last[4])
+                self._opcodes = iter(group)
+                return '@@ -' + old_range + ' +' + new_range + ' @@' + str(lineterm)
+
+            code = next(self._opcodes, _END)
+            if code is _END:
+                self._group = next(self._groups, _END)
+                if self._group is _END:
+                    return _END
+                self._opcodes = None
+                continue
+
+            tag = code[0]
+            if tag == 'equal':
+                self._prefix = ' '
+                self._lines = iter(self._a[code[1]:code[2]])
+            elif tag == 'replace' or tag == 'delete':
+                if tag == 'replace':
+                    self._addition = code
+                self._prefix = '-'
+                self._lines = iter(self._a[code[1]:code[2]])
+            else:
+                self._prefix = '+'
+                self._lines = iter(self._b[code[3]:code[4]])
+
+    def _release(self):
+        self._a = None
+        self._b = None
+        self._metadata = None
+        self._n = None
+        self._groups = None
+        self._group = None
+        self._opcodes = None
+        self._lines = None
+        self._addition = None
+        self._todate = None
+
+
+def unified_diff(a, b, fromfile='', tofile='', fromfiledate='', tofiledate='',
+                 n=3, lineterm='\n'):
+    """Iterate over the control and body lines of a unified text diff."""
+    return _UnifiedDiff(a, b, fromfile, tofile, fromfiledate, tofiledate, n, lineterm)

@@ -2,7 +2,7 @@
 # Copyright (c) Python Software Foundation.
 # The derived portions are licensed under the PSF License Agreement.
 
-from difflib import Match, SequenceMatcher, get_close_matches
+from difflib import Match, SequenceMatcher, get_close_matches, unified_diff
 
 
 def test_matching():
@@ -122,8 +122,38 @@ def test_close_matches():
             raise AssertionError('invalid cutoff')
 
 
+def test_unified_diff():
+    assert list(unified_diff([], [])) == []
+    assert list(unified_diff(['x', 2], ['x', 2])) == []
+    assert list(unified_diff([], ['x\n'], n=0, lineterm='')) == [
+        '--- ', '+++ ', '@@ -0,0 +1 @@', '+x\n']
+    assert list(unified_diff(['x\r\n'], [], 'old', 'new', fromfiledate='date',
+                             lineterm='!')) == [
+        '--- old\tdate!', '+++ new!', '@@ -1 +0,0 @@!', '-x\r\n']
+    assert list(unified_diff(['a\n', 'b', 'c', 'd\n', 'e'], ['a\n', 'B', 'c', 'd\n', 'E'],
+                             n=0)) == [
+        '--- \n', '+++ \n', '@@ -2 +2 @@\n', '-b', '+B',
+        '@@ -5 +5 @@\n', '-e', '+E']
+    for inputs in ((['x'], [b'x']), ('', []), ([], 'x')):
+        delta = unified_diff(inputs[0], inputs[1])
+        try:
+            next(delta)
+        except TypeError:
+            assert next(delta, None) is None
+        else:
+            raise AssertionError('first advance accepted non-text input')
+    delta = unified_diff([], [], lineterm=None)
+    try:
+        next(delta)
+    except TypeError:
+        assert next(delta, None) is None
+    else:
+        raise AssertionError('first advance accepted non-text lineterm')
+
+
 test_matching()
 test_popular()
 test_popular_callbacks()
 test_groups()
 test_close_matches()
+test_unified_diff()
