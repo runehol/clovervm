@@ -16,30 +16,18 @@ selected for sinking remain ordinary Core instructions in the main CFG. This
 preserves the existing SSA, use-list, code-motion, CSE, DCE, and sinking
 analyses.
 
-Immediately before register allocation, each executable non-returning side
-exit is lowered into two artifacts:
-
-```text
-SideExitRegion
-    parameter_ids[]
-    instruction_ids[]
-
-SideExitBinding
-    region
-    arguments[]
-```
-
-A `SideExitRegion` is a closed, block-like recovery region. It owns
-side-exit-local parameters and cloned body instructions. It has no CFG edges,
-predecessors, successors, dominance, loop membership, or normal-path execution
-position. Its final instruction is the MachineSSA terminator `ExitToInterpreter`.
-
-A `SideExitBinding` is one executable owner use of a region: the region ID plus
-the owner's ordinary program-value arguments. The binding invariant is:
+Before register allocation, lowering creates a `SideExitRegion` for the
+recovery computation. Its MachineSSA owner names the region and carries
+its inputs as trailing operands in region parameter order.
 
 ```text
 owner.side_exit_arguments[i] binds to region.parameter_ids[i]
 ```
+
+A region owns its parameters and cloned instructions. It has no CFG edges,
+dominance, loop membership or normal-path position. Its final instruction
+is `ExitToInterpreter`. After register allocation, the backend builds a
+`SideExitBinding` from the region ID and the ordered physical inputs.
 
 This keeps recovery state out of executable block order without retaining live
 references from a side exit back into replaced mainline instructions. A live
@@ -56,8 +44,7 @@ allocation:
 - liveness must keep each captured frontier value alive at the consumer;
 - splitting may change the physical incarnation of a value between the stored
   Snapshot and its consumer;
-- allocation materialization renames executable operands from an insertion
-  point onward, but does not naturally reach backward into an earlier Snapshot;
+- two consumers of the same Snapshot may require different physical inputs;
 - sunk instructions have SSA dependencies but no executable main-program
   position or register-allocated result.
 
@@ -227,7 +214,7 @@ may get a separate call-environment instruction rather than overloading
 
 The rule is:
 
-- side-exiting operations create `SideExitRegion`/`SideExitBinding` records;
+- side-exiting operations refer to regions through their MachineSSA owners;
 - call-boundary snapshots remain call metadata;
 - a standalone Snapshot in the graph is not itself a side exit.
 
@@ -277,7 +264,7 @@ owner instructions.
 This makes allocation preserve precisely the main-program values needed to
 enter the deferred computation. The same executable definition may have
 different side-exit occurrences at different consumers and may therefore be
-covered by different split bundles.
+covered by different slices of the same bundle.
 
 The allocator does not interpret interpreter-state positions, transition
 scratch, or deferred computation. It only observes the owner's executable
@@ -301,44 +288,34 @@ Dead regions can remain as harmless storage garbage. A cleanup pass may compact
 them later if allocation pressure justifies it, but reachability should be
 computed from executable owner instructions.
 
-## Split Materialization and Renaming
+## Split Transfers at an Exit
 
-Allocation may insert a transfer before the owning instruction and rename a
-main-program value from that point onward:
+Suppose an F64 value `%0` starts in `d0` and a split places its Late use
+at a check in the spill slot at FP − 8.
 
 ```text
-%1 = Mov %0
-check ... side_exit_arguments(%1) {side_exit_region = r0}
+store d0 -> [fp - 8]
+check ... side_exit_arguments(%0) {side_exit_region = r0}
 
 r0 parameters(%p0):
     %2 = BoxF64 %p0
     ExitToInterpreter ..., %2 {resume_pc_offset = 12}
 ```
 
-The region continues to name parameter `%p0`. The owner's parallel side-exit
-argument is an ordinary operand, so allocation materialization rewrites it to
-`%1` through the existing graph-rewriter path. No region field is mutated.
-
-After this step, ordinary post-materialization `LocationAssignments` are
-sufficient for transition emission: each owner argument names the program value
-that physically exists at that point. No occurrence IDs or allocator bundle
-identities need survive into the emitted transition program.
+The [materializer](jit-register-allocation-materialization.md#production-path)
+inserts the store. The owner still uses `%0` and the region still uses
+`%p0`. The [published occurrence map](jit-register-allocation.md#occurrence-assignments)
+gives the stack location for this particular use.
 
 ## Transition Emission and Late Deduplication
 
-The backend emits an executable instruction and prepares its attached side
-transition from the same normalized graph generation. The transition emitter
-takes a `SideExitBinding`:
-
-```text
-SideExitBinding
-    region
-    arguments[]
-```
-
-It resolves each `arguments[i]` through `LocationAssignments` and binds that
-physical source to `region.parameter_ids[i]`. It then walks the region
-instructions in order:
+For argument `i`, the [AArch64 binding builder](../src/jit/aarch64_transition.cpp)
+queries `EffectiveAssignments.input(owner, owner.side_exit_argument_start() + i)`.
+The index includes the owner's ordinary operands. The builder maps registers
+to saved register-file entries and converts aligned stack byte offsets to
+signed Value-slot offsets after checking the range. The transition emitter
+binds `binding.arguments[i]` to `region.parameter_ids[i]` and walks the
+region instructions in order:
 
 - an eligible region computation becomes the corresponding transition
   computation and writes transition scratch;
@@ -352,11 +329,8 @@ instructions in order:
   ordered `Transfer` instructions;
 - emission ends with transition-program `ResumeInterpreter`.
 
-For one emission run, `SideExitBinding` identifies the side-exit code because
-physical locations are resolved from the final location assignment. The AArch64
-CFG emitter deduplicates by binding while retaining deterministic output order:
-it keeps a vector of pending side exits in first-use order and a hash map from
-binding to vector index. Emission iterates the vector, never the hash map.
+The builder interns bindings by region ID and ordered physical inputs.
+A vector preserves first-use order independently of hash table order.
 
 Equivalent bindings share one published transition program and one cold
 side-exit block. Non-equivalent bindings remain separate even when they refer
@@ -393,7 +367,7 @@ Verification at the lowering and allocation boundaries must establish:
   every owner of the same original Snapshot receives the same region and
   argument environment;
 - late transition emission consumes the same `SideExitBinding` structure that
-  late deduplication keys on: region ID plus argument program-value refs;
+  late deduplication keys on, including the resolved physical inputs;
 - transition emission handles every lowered instruction kind and interpreter
   state position.
 
@@ -408,14 +382,12 @@ The structural implementation slices are complete:
 - the backend boundary lowers direct-Snapshot exits, including terminating
   interpreter resumes and value-producing inline tag guards, and changes the
   CFG from Core to MachineSSA;
-- allocation observes side-exit arguments at the owner's Late position and
-  materialization rewrites those executable arguments normally;
+- the scanner records side-exit arguments as Late uses on the owner;
 - the CFG verifier checks reachable side-exit regions from executable owner
   instructions;
 - `ExitToInterpreter`-only exits emit transition transfers and
   `ResumeInterpreter`;
-- the AArch64 CFG emitter deduplicates side-exit bindings during emission in
-  deterministic first-use order.
+- the AArch64 binding builder deduplicates side exits in first-use order.
 
 The initial sinking implementation handles snapshot-only `BoxF64`. Broader
 sinking extends the transition-capable instruction set while retaining the

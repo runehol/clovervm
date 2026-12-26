@@ -81,8 +81,7 @@ Use distinct terms for operations that are easily conflated:
 - **boxing**: create a tagged heap object for an unboxed scalar value;
 - **reification**: create runtime object state for a virtual semantic value;
   boxing is its simplest instance;
-- **root publication**: expose roots to reclamation machinery; the bring-up
-  policy does this by synchronizing canonical frames and the accumulator;
+- **root publication** makes managed roots visible to the collector.
 - **safepoint map**: metadata identifying the current machine locations of
   managed roots at one compiled safepoint;
 - **deoptimization translation**: metadata mapping optimized locations,
@@ -145,20 +144,21 @@ metadata format.
 
 ### Initial runtime policy
 
-The first implementation uses canonical frame publication for root discovery
-and generated recovery code for interpreter reconstruction. Generated Python
-accesses the existing Clover stack through a fixed managed-frame register while
-retaining the native architectural stack. The hand-written interpreter and all
-C or C++ targets use that same native stack. Reentrant adapters install and
-restore generated-code context; they do not switch stacks. These are staging
-policies rather than permanent runtime invariants.
+The interpreter and AArch64 JIT share a managed frame header. Below FP the
+JIT uses [spill storage](jit-register-allocation.md#managed-jit-frame)
+for tagged values, raw words and unboxed floats. Interpreter recovery
+destinations can overlap this storage. A side exit reconstructs the
+interpreter state before the interpreter can service a pending poll.
 
-The durable IR contract is that Snapshots, managed-value liveness, and
-post-allocation locations contain enough information to generate both exact
-recovery and, later, precise root maps independently of which runtime policy
-consumes them. Replacing the initial runtime policy requires updating this
-contract and the owning boundary documents rather than a separate bring-up
-plan.
+There are no safepoints in the current compiled execution path. A request
+pending at entry keeps execution in the interpreter. A later request waits
+for return or recovery. This [visibility invariant](jit-register-allocation.md#frame-visibility-at-safepoints)
+allows raw spills in the space the interpreter scans after recovery.
+Continuing compiled safepoints require a root-discovery policy such as
+[stack maps](jit-register-allocation.md#stack-maps).
+
+Generated code accesses the managed frame through a fixed register. The
+interpreter, generated code and native helpers retain the native stack.
 
 ### Interpreter-visible state
 
@@ -171,8 +171,8 @@ in order:
 4. outgoing arguments for the function about to be called.
 
 Moving the frame pointer changes the interpretation of these slots, similarly
-to register windows. Each bytecode register retains a stable canonical frame
-home even when its current value is cached in a machine register.
+to register windows. Each bytecode register has a stable interpreter recovery
+destination. Compiled code can use the corresponding bytes for unrelated spills.
 
 The accumulator already has special safepoint treatment: it is published
 through `ThreadState` separately from the scanned frame range. The JIT reuses
@@ -197,16 +197,12 @@ Exit state must therefore distinguish:
 - pre-effect exits that resume at the current bytecode;
 - exits after a committed result that resume at a later bytecode state.
 
-The current JIT does not model general compiled exception unwinding. A generic
-or otherwise replayable operation that would raise exits before taking the
-exception and retries the same bytecode in the interpreter. A native trusted
-handler is different: it may return `Value::exception_marker()` with pending
-exception state already installed on `ThreadState`, matching the interpreter's
-trusted-handler path. Such an exit must hand off to interpreter exception
-handling for the already-pending exception; it must not replay the bytecode or
-construct a replacement exception. The exact handoff encoding is backend policy,
-but the semantic state is the existing pending exception plus the recovered
-interpreter frames.
+The current JIT does not model general compiled exception unwinding.
+A replayable operation that would raise exits before taking the exception
+and retries the bytecode in the interpreter. Compiled trusted-handler
+calls are restricted to non-raising handlers. Supporting a handler that
+can install a pending exception would require a handoff that preserves
+the exception without replaying the operation.
 
 Every deoptimizing check retains a bytecode origin and consumes a Snapshot of
 its logical resume state. Moving or commoning checks must preserve a legal
@@ -214,9 +210,10 @@ Snapshot and replay point, not merely the same successful-path computation.
 
 ### Calls and runtime boundaries
 
-Interpreted and compiled Python execution share the managed frame layout,
-canonical argument window, and Python call-adaptation semantics. The compiled
-transport is defined separately in
+The current interpreter-to-JIT entry path shares the frame header and
+loads supported arguments into their ABI registers. Direct compiled
+Python calls and return adapters remain future work. The implemented
+entry path and planned call transport are described separately in
 [AArch64 JIT Calling Convention](aarch64-jit-calling-convention.md).
 The active `ThreadState *` is reserved execution context rather than an SSA
 entry value. On AArch64 it remains in fixed `x25` throughout compiled
@@ -235,17 +232,16 @@ discipline, re-entry, native result transport, and root publication across C or
 C++ calls are defined by
 [Native/Managed Boundary Contracts](native-managed-boundaries.md).
 
-Inlining remains the initial mechanism for eliminating Python boundary boxing
-and whole-call overhead. Inlining still creates a logical Python frame with
-canonical backing and ordinary caller metadata, so a real call from inside an
-inline instance uses the same managed frame and transition rules.
+The only calls emitted on the current AArch64 path are
+[restricted native calls](aarch64-jit-calling-convention.md#restricted-trusted-handler-calls).
+Live values can survive them in registers or ordinary spill slots.
 
-A Python call may be the successful action of any overloaded operator IC. State
-publication required before such a call is continuing successful-path work,
-not a non-returning speculative exit. A trusted handler certified
-`NoSafepoint`, `NoReclaim`, and `NoCallPython` requires only native ABI
-preservation; an unknown or safepoint-capable call uses the active root-discovery
-policy.
+### Planned Python calls
+
+The following contract describes future compiled calls. A Python call may
+be the successful action of an overloaded operator IC. State required for
+a continuing call must be available on the successful path, even when
+no speculative exit is taken.
 
 Core IR uses one Python-call operation. The call records the interpreter return
 pc as an instruction attribute, not as a dataflow operand. That pc is used if
@@ -263,23 +259,17 @@ exits through its own Snapshot to the paired continuation bytecode. That
 Snapshot's `resume_pc_offset` is the check's continuation PC offset, and
 Snapshot position
 zero records the call result required in the accumulator by the interpreter
-continuation. The check
-therefore does not rely on the preceding call's installed return pc or on the
-call having left every interpreter-visible value in canonical storage. This is
-intentionally redundant with the initial fully canonical call-boundary policy:
-it keeps all exit-capable Core instructions on the same recovery path and
-continues to work if calls later use precise safepoint metadata instead.
+continuation. The check owns its recovery state independently of how
+the call preserves live roots.
+
 Single-step protocols such as unary operators, membership, subscription, and
 ordinary calls do not add that check. The `NotImplemented` check must not be
 hidden inside the generic call node, because the continuation byte is a semantic
 resume target distinct from ordinary deoptimization retry and from successful
 operator completion.
 
-The cost of publishing dirty canonical homes at small non-inlined calls is a
-runtime-policy question rather than an IR ambiguity. Core IR and its backend
-metadata must support both generated publication and future precise stack maps.
-Measurements may justify replacing the initial choice, but do not change this
-metadata requirement.
+The call protocol must preserve precise root discovery independently of
+the recovery point selected for the operator.
 
 ### Exceptions, unsupported operations, and observability
 
@@ -354,8 +344,8 @@ This path deliberately omits:
 - relational type partitions and polymorphic code duplication.
 
 It can still generate useful code. Monomorphic IC cases already identify the
-predicates and successful action, while unknown or unsupported cases can use a
-conservative Python call or return to the interpreter. Core IR can perform
+predicates and successful action, while unknown or unsupported cases
+return to the interpreter. Core IR can perform
 ordinary SSA optimization, dominator-based redundant-check elimination, and
 effect-aware local code motion without a general Python type lattice.
 
@@ -405,21 +395,19 @@ Core attachment required by a later Core pass; the Semantic analysis attachment
 may then be discarded. A general semantic type system is not required by the
 direct compilation path.
 
-Core IR is the stable SSA CFG carried through progressively stronger verified
-forms rather than mandatory replacement representations:
+The [AArch64 pipeline](../src/jit/aarch64_backend.cpp) lowers the optimized
+Core graph through two machine levels.
 
 ```text
-constructed Core IR       -> explicit checks, effects, Snapshots, tagged values
-represented Core IR       -> selected operations and explicit representation conversions
-backend-prepared Core IR  -> lowering choices, legalized constants, AllocationConstraints
-allocated backend plan    -> locations, spills, and edge-move tables
-transition programs       -> Snapshot positions and sunk defs resolved through physical locations
+Core        checks, effects, Snapshots and explicit value conversions
+MachineSSA  side-exit owners, recovery operands and link-register preservation
+Machine     original computations, explicit copies and rebuilt branches
 ```
 
-Phase verification prevents arbitrary mixtures of these forms. Common
-instructions remain target-neutral; target constraints and allocated locations
-belong to backend side tables. If those tables grow into an implicit machine
-instruction graph, the backend may introduce Machine IR instead.
+Target constraints describe the published MachineSSA graph. The register
+allocator supplies occurrence locations and a transfer schedule.
+Materialization consumes the schedule. The emitter reads the Machine
+graph and the effective locations of its operands, results and temporaries.
 
 Every `ControlFlowGraph` declares one current IR level. Graph verification
 requires every executable parameter and instruction to be legal at that level.
@@ -435,22 +423,20 @@ operation may lower to several destination instructions, and several source
 operations may share one destination kind when their selected operation and
 schema are identical.
 
-### Optional backend Machine IR
+### Backend Machine IR
 
-A target backend owns register classes, target operations, calls, flags,
-addressing constraints, spills, branches, register allocation, scheduling, and
-final encoding. A simple backend may assign locations to Core program values
-in side tables and emit directly from the Core schedule. A harder target may
-introduce a machine-oriented SSA or virtual-register representation for one
-block, one region, or the complete function.
+The backend owns register classes, instruction forms, calls, flags,
+addressing constraints and encoding. AArch64 uses
+[register allocation](jit-register-allocation.md#driver-interface) and
+[materialization](jit-register-allocation-materialization.md#production-path)
+between MachineSSA and emission. These interfaces keep the location of
+each use independent of the location of the definition.
 
-A direct backend may maintain tables such as:
-
-```text
-ProgramValueRef -> register | spill | canonical slot
-BlockEdgeId      -> parallel move bundle
-InstructionId   -> AllocationConstraints and lowering choice
-```
+| Key | Backend information |
+|---|---|
+| `InstructionId` | Sparse input, result, temporary and clobber constraints |
+| `OccurrenceAnchor` | Physical location of one occurrence |
+| Original instruction, block or edge ID | Parallel transfers before an instruction, at block exit or on an outgoing arm |
 
 A target-specific `AllocationConstraints` record describes the input, output,
 temporary, and clobber requirements of selected lowerings, including fixed
@@ -477,16 +463,10 @@ the representation-derived defaults from
 part of this phase product; the selected lowering retains the `Value` until
 program-order emission.
 
-Backend preparation is atomic as a phase contract even if implemented by local
-selection and rewrite steps. Liveness, Snapshot point-use expansion, and
-register allocation run only after its completed graph is verified. The
-resulting `AllocationConstraints` apply to that exact published CFG generation,
-which remains frozen until allocation completes. Any later Core mutation
-invalidates lowering choices, legalization decisions, and constraints together
-and requires backend preparation to run again. The initial implementation
-enforces this as phase ordering rather than adding per-access generation checks.
-A later backend-preparation wrapper may bundle additional lowering products when
-their concrete shape exists; it is not a generic instruction property bag.
+Side-exit lowering exposes recovery inputs before live-range scanning.
+Constraints and the numbered transfer points belong to that exact
+MachineSSA graph. Keep it unchanged through schedule attachment and
+materialization. A rewrite requires preparing the affected graph again.
 
 Core has no constant-producing `ResultClass`: `Const` produces an ordinary
 `ProgramValue` from a constant attribute. This keeps immediate shape
@@ -506,9 +486,9 @@ target register and spill classes. The backend maps target-independent
 representations to its own classes, for example:
 
 ```text
-TaggedValue -> general-purpose register class
-F64         -> floating-point/SIMD register class
-Pointer     -> general-purpose register class
+TaggedValue -> GPR64Tagged
+F64         -> SIMD64
+Pointer     -> GPR64Raw
 ```
 
 `Pointer` is for untagged pointers that genuinely live across Core instructions
@@ -527,32 +507,19 @@ These are backend results, not mutations of Core instructions. Every internal
 temporary required by a selected lowering is explicit in its
 `AllocationConstraints`. A target may also exclude a globally reserved
 register from its allocatable classes, but emission may not consume hidden
-scratch state. If a backend needs enough independently allocated temporaries or
-cross-instruction machine optimization that these tables become an implicit
-instruction graph, that is evidence for introducing an explicit Machine IR at
-the required scope.
+scratch state.
 
-After backend preparation, the register allocator and location tables accept
-only `ProgramValueRef`s. Instructions with `ResultClass::None` and compiler-only
-`SnapshotRef`s receive no location, although the program-value operands named by
-a Snapshot remain point uses for liveness and recovery. Every live
-`ProgramValueRef` has one authoritative allocated location at a particular
-machine-code position.
-Live range splitting may move it between locations over time; synchronized
-canonical homes and temporary machine copies do not become additional
-allocator-owned locations for the same SSA value. A move over a split live range
-remains within the representation's compatible register or spill class;
-changing class requires an explicit representation-conversion instruction.
+The scanner records each ordinary definition, input, temporary, clobber
+and edge argument as an [occurrence](jit-register-allocation.md#occurrence-identity).
+Snapshot references have no physical location. After lowering, recovery
+arguments are Late uses on the executable owner. A forwarding result
+aliases its input range and needs no separate result location.
 
-This choice belongs to each target backend; the common compiler does not
-require all targets to pay for another graph construction and traversal.
-Backend-local machine copies, spills, and reloads change physical location, not
-Python value identity. If a Machine IR is used, it should remain primarily a
-lowering and allocation representation unless measurements justify broader
-machine-level optimization.
+Copies preserve the allocation type. Register and stack locations can
+change without changing the SSA reference. A change of representation
+requires an explicit conversion.
 
-Final program-order encoding does not itself require Machine IR. The target
-backend may encode ordinary instructions directly into `CodeFragment`s while
+The AArch64 emitter encodes Machine instructions into `CodeFragment`s while
 retaining distance-dependent branches for final layout, as defined by
 [JIT Machine-Code Emission](jit-machine-code-emission.md).
 
@@ -647,21 +614,22 @@ identities, but allocator preparation maps them to one block-local live range.
 The result becomes semantically available only after the instruction even when
 the allocator prepares its physical location earlier. Forwarding identity
 stops at block boundaries: a block parameter always begins a distinct live
-range and ordinary edge coalescing decides whether a transfer is needed.
+range. Publication compares the argument and parameter locations on each
+edge, even if packing merged their ranges.
 
 Canonical slots belong to logical frame states, not SSA values. One
 `ProgramValueRef` may supply several logical slots or inlined frames, while one
 canonical slot denotes different SSA values at different program points. A
 logical Python value represented in several machine forms has a distinct
-`ProgramValueRef` for each form rather than several locations for one SSA value.
+`ProgramValueRef` for each form. Several occurrences of one form may
+require different physical locations at the same position.
 
 ### Logical frame states and Snapshot results
 
-Function arguments are SSA definitions at entry even when their values remain
-physically in canonical argument slots until first use. During construction, a
-mutable environment maps the global accumulator and each active logical
-frame's bytecode registers to `ProgramValueRef`s. Different live incoming values
-receive block parameters at a join; dead interpreter locations need none.
+Function arguments are SSA definitions at entry with ABI-defined locations.
+During construction, a mutable environment maps the global accumulator and each active logical
+frame's bytecode registers to `ProgramValueRef`s. The current translator
+creates a parameter for each position in a non-entry block.
 
 Recoverable bytecode boundaries use immutable, structurally shared logical
 state:
@@ -724,17 +692,16 @@ Outgoing arguments and the next inlined frame's parameters are the same slots.
 They occur once. Each frame header contributes reserved positions for
 interpreted PC, compiled PC, FP, and code object wherever that inlined frame
 begins. Every position, including padding and frame-header positions, contains
-a `ProgramValueRef`. The two PCs and FP require a non-tagged representation
-whose exact form remains deferred; the return code object is tagged. Pure Core
-definitions can produce these contents without eagerly writing their canonical
+a `ProgramValueRef`. The two PCs and FP use `Pointer`. The return code object
+is tagged. Pure Core definitions can produce these contents without eagerly writing their canonical
 homes. Normal sinking may then move those definitions into side
 exits before frame synchronization writes the complete prefix.
 
 The canonical ordering description is attached to the CFG. For each non-entry
 block, block parameter `i`, incoming edge argument `i`, and Snapshot operand
-`i` all denote state position `i`. The same position maps a block parameter to
-its canonical home for register allocation. A block interface has the complete
-state extent; a Snapshot may contain only a prefix.
+`i` all denote state position `i`. That position identifies an interpreter
+recovery destination. Ordinary block parameters can use flexible locations. A block interface
+has the complete state extent. A Snapshot may contain only a prefix.
 
 Core IR captures a recoverable state with a zero-code `Snapshot` instruction:
 
@@ -1685,8 +1652,9 @@ SideExitRegion ending in ExitToInterpreter
     -> TransitionProgram
 ```
 
-Location assignments resolve each owner argument to its register, spill, or
-canonical slot at the exit. Its position matches one region parameter, so
+The [binding builder](../src/jit/aarch64_transition.cpp) resolves each
+owner argument through `EffectiveAssignments.input(owner, index)` at the exit.
+Its position matches one region parameter, so
 transition emission can interpret region operands without register-allocating
 the region body. `BytecodeStateOrder` maps each `ExitToInterpreter` captured
 value to the accumulator or a canonical frame home. The active thread is ambient
@@ -1705,14 +1673,12 @@ Precise GC root maps are a separate future backend projection. They select all
 managed values live at a continuing safepoint, including any compiler-only
 temporaries, and resolve them through the same post-allocation location
 vocabulary. They omit non-root F64 values, rematerializable non-pointer
-constants, boxing, and interpreter resume state. The initial compiler instead
-uses canonical frame publication and emits no general root-map artifact.
+constants, boxing, and interpreter resume state. Current compiled code
+has no continuing safepoint and emits no general root map.
 
-Compiled code and its metadata remain alive as one code object. Safepoint lookup
-from a compiled PC is deterministic, and a call safepoint can be identified
-from the compiled caller return PC while walking a suspended callee chain. Code
-retirement must preserve every active return continuation; the initial immortal
-code policy is specified by the bring-up plan.
+A future implementation must keep metadata alive alongside compiled
+code and preserve all active return continuations. A suspended caller's
+return PC can identify the corresponding call safepoint.
 
 ### Side exits and transition planning
 
@@ -1732,30 +1698,19 @@ SideExitRegion:
 
 MachineSSA owner:
     executable argument corresponding to each region parameter
-    post-allocation argument -> register | spill | canonical slot
+    post-allocation argument -> saved register or managed stack location
 ```
 
-The resulting transition program makes logical and synchronized state agree. It
-includes dirty canonical-slot publications, accumulator publication,
-frame-header synchronization, and any explicitly eligible no-safepoint
-computation or materialization. Active inline frames already have canonical
-backing regions and do not require allocation or layout reconstruction.
+[Side-exit lowering](jit-side-exit-lowering.md#register-allocation) follows
+the dependencies of sunk instructions to find the external values needed
+by the region. The scanner sees these operands on the owner. The
+[transition program](jit-transition-program.md#transfers-and-publication)
+evaluates deferred computations and publishes the captured state.
 
-MachineSSA liveness at the exit does not blindly include every def transitively
-named by the Snapshot. It recursively traverses sunk instructions and includes
-only the non-sunk physical frontier. The transition program evaluates the sunk
-closure after obtaining those values.
-
-The Snapshot says which `ProgramValueRef` each state position requires,
-`BytecodeStateOrder` supplies its canonical destination, and location assignment
-says where the value can be obtained at the exit. Exit planning skips a transfer
-when the allocated source already aliases its canonical destination; otherwise
-it obtains the source from its allocated location and evaluates any sunk
-definitions needed to produce it before publishing.
-
-Canonical-slot writes are parallel assignments. A source home may be overwritten
-before its old value has been copied elsewhere, so transition planning must
-schedule publications safely or stage their sources in scratch slots.
+`BytecodeStateOrder` identifies the destination of each recovered value.
+A JIT spill may occupy the bytes needed for another interpreter slot.
+Publication therefore orders the parallel writes so that each source
+is read before it can be overwritten.
 
 Because the transition representation remains structural, a future compiler
 may be able to use it to seed compilation from a hot side exit rather than
@@ -1764,50 +1719,17 @@ compiled continuations is future design.
 
 ### Continuing call state
 
-Calls use the same logical-versus-synchronized frame analysis as exits but not
-the same non-returning code shape. The selected lowering determines the
-required boundary strength:
+The implemented native helpers return to compiled code without a
+safepoint. Their fixed operands and clobbers let the allocator preserve
+live values across the call. They require no interpreter frame publication.
 
-```text
-cannot safepoint and must return to JIT
-    no publication
-
-may safepoint but must return to JIT
-    publish canonical managed roots
-
-may throw or otherwise leave JIT without a JIT continuation
-    materialize complete canonical frame state before entry
-```
-
-Root publication stores every live tagged managed value in the canonical slots
-seen by the initial stack scanner. It clears a canonical slot to a non-pointer
-sentinel when stale contents could otherwise be mistaken for a root, and clears
-the dead input accumulator's published slot rather than preserving its value.
-It does not box F64 values or materialize constants. Full eager materialization
-additionally stores constants and boxes any F64
-value needed by interpreter-visible frame state. It covers the complete
-outer-to-inner active frame chain, but the call-boundary Snapshot marks the
-input accumulator dead.
-
-Initially, calls that may throw or leave JIT use full eager materialization.
-This is deliberately conservative while those outcomes can bypass a generated
-continuation. The intended call convention eventually returns every outcome to
-a generated JIT continuation. That continuation dispatches a normal result back
-to compiled code, enters a compiled exception handler when the active exception
-table has one, or expands the same Snapshot into exact recovery only when the
-exception or other exit must return to the interpreter. Once that convention is
-available, the normal pre-call path needs only root publication.
-
-The planner may share location, frame-difference, and parallel-copy machinery
-with exit recovery. Publication instructions themselves remain on the normal
-path because execution returns to compiled code. They cannot be delegated to a
-deduplicated cold recovery tail. Full eager materialization also remains on the
-normal path until the return-through-JIT convention is available.
-
-Eager F64 boxing may allocate. Unboxed values must not be enabled across such a
-boundary until the boxing path can publish its pre-existing roots and handle
-allocation failure without losing the Snapshot state. This does not block the
-initial tagged-only compiler.
+A future call that can safepoint needs precise discovery of the suspended
+caller's live roots. A call that can leave compiled execution also needs
+a way to recover the required interpreter state. The
+[planned call protocol](aarch64-jit-calling-convention.md#cross-engine-calls)
+must account for both normal and exceptional outcomes. If recovery
+requires boxing an unboxed value, the recovery path must preserve its
+existing roots while creating the box.
 
 ### Tagged `Value` baseline
 
@@ -1818,12 +1740,13 @@ The existing `Value` representation is the initial JIT representation:
 - SMI addition and subtraction usually operate directly on encoded values and
   use native overflow flags;
 - multiplication and address indexing shift only where required;
-- tagged values move directly between registers and canonical frame homes.
+- tagged values can occupy registers or JIT spill slots.
 
-The initial JIT uses tagged `Value`s exclusively. It does not require general
-unboxing to execute ordinary compiled code.
+The backend also supports raw pointers and unboxed doubles. Tagged and
+raw GPR values have different allocation types even though both use
+eight-byte GPR moves.
 
-### One representation and location per Core SSA value
+### One representation per Core SSA value
 
 Every Core `ProgramValueRef` has exactly one immutable
 `ValueRepresentation`. The first schema supports `TaggedValue`, `F64`, and
@@ -1861,21 +1784,16 @@ Core block parameters also have one representation. Every incoming edge must
 supply the representation fixed by the concrete parameter kind, inserting an
 explicit conversion in the predecessor or edge block when necessary.
 
-At each machine-code position, a live SSA value has one authoritative allocated
-location. Live-range splitting may move that value between a register, spill,
-canonical slot, or constant location over time. A synchronized canonical home
-or temporary machine copy does not give the same `ProgramValueRef` a second
-allocator-owned location. If tagged and unboxed forms must both remain live,
-each has its own `ProgramValueRef` and location.
-
-Machine liveness remains separate from logical availability. A function
-argument is defined at entry and may initially use its canonical argument slot
-as its authoritative location until a guard or use makes loading it profitable.
+One SSA value can occupy several locations at once. For example, passing
+`a` twice to a trusted handler can require it in both `x1` and `x2`.
+The [two operand occurrences](jit-register-allocation.md#repeated-call-arguments)
+have distinct indices. Both can read the same incoming source through
+one parallel transfer phase. Each occurrence has exactly one published
+location.
 
 ### Future unboxed floats and reification
 
-Unboxed floats are an advanced optimization, not an initial requirement. An
-`UnboxF64` of an existing tagged float produces a separate `F64` SSA value
+An `UnboxF64` of an existing tagged float produces a separate `F64` SSA value
 while the original tagged value preserves the existing object identity. If
 interpreter state still denotes that object, its Snapshot entry uses the
 original tagged `ProgramValueRef`; the compiler must not discard it and later
@@ -1986,13 +1904,11 @@ The direct path requires neither Semantic IR nor type inference:
    present, use a distinct post-effect Snapshot.
 6. Core optimization may remove a redundant dominating check when effects,
    Snapshot availability, and replay semantics permit it.
-7. The target backend assigns locations, combines each Snapshot and any sunk
-   closure with `BytecodeStateOrder` and physical state, constructs the required
-   transition, and encodes the function, optionally through Machine IR.
+7. The backend lowers exits to MachineSSA, assigns locations to occurrences
+   and materializes transfers in the Machine graph. Each exit binding
+   supplies the physical inputs to its transition program.
 
-Unsupported or polymorphic cases may conservatively call Python or return to
-the interpreter. The direct compiler need not infer a type merely to reproduce
-an IC specialization that already names its predicates and action.
+Unsupported cases return to the interpreter.
 
 The corresponding higher-effort polymorphic example is in
 [Semantic IR and Specialization](jit-semantic-ir-and-specialization.md).
@@ -2045,6 +1961,7 @@ every recovery policy must reconstruct the same canonical interpreter state.
 - [JIT Near-Term Implementation Roadmap](jit-near-term-roadmap.md)
 - [JIT Control-Flow Graph](jit-control-flow-graph.md)
 - [JIT Register Allocation](jit-register-allocation.md)
+- [JIT Register Allocation Materialization](jit-register-allocation-materialization.md)
 - [JIT Transition Programs](jit-transition-program.md)
 - [JIT Machine-Code Emission](jit-machine-code-emission.md)
 - [JIT Code Cache and Publication](jit-code-cache.md)

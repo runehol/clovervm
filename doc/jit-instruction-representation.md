@@ -1027,9 +1027,16 @@ for example:
 ```text
 SemanticValueAnalysis   Semantic ProgramValueRef -> ValueFacts
 CoreEffectAnalysis      Core InstructionId       -> ProvenAbsentEffects
-LocationAssignments     Core ProgramValueRef     -> backend locations
+OccurrenceAssignments   OccurrenceAnchor         -> PhysicalLocation
 UseLists                InstructionId            -> temporary UseRecords
 ```
+
+The [register allocator](jit-register-allocation.md#occurrence-identity)
+identifies an input or temporary by instruction ID and index and an ordinary
+result by instruction ID. A forwarding guard needs only its input location.
+After [materialization](jit-register-allocation-materialization.md#production-path),
+`EffectiveAssignments` owns the occurrence map and the `InstructionIdOverlay`
+that maps rebuilt branches back to their original IDs for emitter queries.
 
 Core `ValueRepresentation` is deliberately not an attachment. It is an
 immutable def and operand contract used to type the SSA graph itself.

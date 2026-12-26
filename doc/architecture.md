@@ -227,8 +227,12 @@ Detailed docs:
 The opt-in AArch64 baseline JIT consumes bytecode, frame metadata, inline-cache
 feedback, shapes, validity cells, and runtime helper conventions. It lowers a
 structural bytecode CFG into SSA Core IR, performs focused optimizations,
-allocates machine locations, emits executable code, and reconstructs canonical
-interpreter state through side-exit transition programs.
+and lowers side exits to MachineSSA. The [register allocator](jit-register-allocation.md)
+publishes occurrence locations and parallel transfers. The
+[materializer](jit-register-allocation-materialization.md) lowers those
+transfers to explicit copies in the Machine graph. The AArch64 emitter
+uses that graph and the occurrence locations to generate native code and
+bind inputs for side-exit recovery.
 
 Current runtime tiering is synchronous and deliberately narrow. It supports
 selected integer operations, comparisons, loops, executable shape and validity
@@ -247,6 +251,7 @@ Detailed docs:
 
 - [JIT Compiler and IR](jit-compiler-and-ir.md)
 - [JIT Register Allocation](jit-register-allocation.md)
+- [JIT Register Allocation Materialization](jit-register-allocation-materialization.md)
 - [JIT Transition Programs](jit-transition-program.md)
 - [Trusted Handler Declarations](trusted-handler-declarations.md)
 - [Semantic IR and Specialization](jit-semantic-ir-and-specialization.md)

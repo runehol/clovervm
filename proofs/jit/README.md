@@ -1,12 +1,22 @@
 # CloverJIT
 
-This standalone Lean project models [JIT register allocation materialization](../../doc/jit-register-allocation-materialization.md).
-The [verification record](../../doc/jit-register-allocation-materialization.md#verification-record)
-summarizes the proof audit, differential comparisons and production checks.
+This Lean project models [JIT register allocation](../../doc/jit-register-allocation.md)
+and [transfer materialization](../../doc/jit-register-allocation-materialization.md).
 
-The Lean and C++ runners share [version 3](materializer-differential-format.md)
-[fixtures](../../tests/materializer_differential/fixtures/) for GPR64Raw and
-SIMD64. Lean also exercises GPR64Tagged, GPR32Raw and SIMD128 independently.
+- [`allocation_correct`](CloverJIT/Allocation/Correctness.lean) starts from a
+  well-formed, feasible scan. Under the target and frame layout laws, every
+  permitted strategy completes, its trace replays, projected occupants do
+  not interfere and publication agrees with the scan.
+- [`allocation_materialize_sound`](CloverJIT/Allocation/Materialization.lean)
+  additionally assumes that block exits match the scan. Each materialized
+  block refines its published parallel schedule, including every outgoing arm.
+
+The [proof boundary](../../doc/jit-register-allocation.md#verification-and-limitations)
+leaves scan fidelity and instruction semantics to the scanner and backend.
+Differential tests compare the implementations at two boundaries. The
+[allocator](#allocation-problem-format-v1) consumes a scanned problem.
+The [materializer](materializer-differential-format.md) consumes a graph
+and transfer schedule independently of the allocator's strategy.
 
 ## Build
 
@@ -22,11 +32,11 @@ The default target checks the model, examples, proofs and axiom audit
 with warnings treated as errors. The project uses only the bundled Lean libraries and builds
 independently of the VM.
 
-In [Clang Debug CI](../../.github/workflows/cmake-multi-platform.yml),
-the JIT checks follow the GC checks. The job runs the default Lean build
-and the three materializer suites below, then compares Lean with the C++ runner from
-the same build. It runs the Python suite and 100 generated comparisons
-at seed 4200. The [full campaign](materializer-differential-format.md#bounded-hypothesis-campaigns)
+[Clang Debug CI](../../.github/workflows/cmake-multi-platform.yml) builds
+the project and runs `allocator_format_tests`, `allocator_runner_tests` and
+the three materializer suites below. It compares both Lean runners with
+their C++ counterparts and runs the materializer Python suite and 100
+generated comparisons at seed 4200. The [full campaign](materializer-differential-format.md#bounded-hypothesis-campaigns)
 uses five seeds and runs separately.
 
 ## Allocation problem format v1
@@ -376,7 +386,7 @@ still report logical spill IDs. If any used spill starts outside the signed
 
 ## Materializer differential runner
 
-From `proofs/jit`, run the [v2 example](fixtures/example.json) and compare
+From `proofs/jit`, run the [v3 example](fixtures/example.json) and compare
 the result with its [expected CFG](fixtures/example.expected.json).
 
 ```sh
@@ -409,10 +419,11 @@ The JSON adapters are outside the proof and axiom audit.
 ### Checking the C++ implementation
 
 The [C++ runner](../../tests/materializer_differential/runner.cpp) and
-[AArch64 backend](../../src/jit/aarch64_backend.cpp) call the same
-`materialize_cfg`. The runner supplies explicit schedules, including slot
-reuse that the current allocator avoids. It checks the emitted copies and
-serializes the assembled graph before layout and machine code emission.
+[production driver](../../src/jit/regalloc/allocator.cpp) call the same
+`materialize_cfg`. The runner supplies explicit schedules, checks the
+emitted copies and serializes the graph before layout and machine code
+emission. A phase can read one register class from a stack slot and write
+another to that same slot when their lifetimes meet at the transfer.
 
 After building Lean, run `ninja -C build-debug check_materializer_cpp`
 from the repository root with a configured Debug build. Follow the

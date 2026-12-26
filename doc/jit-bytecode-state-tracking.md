@@ -134,7 +134,7 @@ values as parameters fixed to their existing canonical stack positions.
 accumulator and has no frame offset or canonical frame home. The tracker uses
 positions one onward to translate decoded `BytecodeValueLocation`s into
 canonical stack positions. The same description is attached to a
-bytecode-derived CFG so later verification, register allocation, and recovery
+bytecode-derived CFG so verification and recovery
 can interpret positions without consulting the mutable translation
 environment.
 
@@ -157,10 +157,10 @@ state position i
     = Snapshot operand i, when the Snapshot includes it
 ```
 
-Position zero identifies the accumulator, and positions one onward identify
-canonical frame homes. A canonical home is a preferred spill and
-frame-synchronization location rather than a claim that it is continuously
-current.
+Position zero identifies the accumulator. The remaining positions identify
+interpreter recovery destinations. The JIT can reuse the same storage below
+FP for unrelated spills. On exit, the [transition program](jit-transition-program.md#transfers-and-publication)
+restores the interpreter state with parallel transfers.
 
 ### Initial values
 
@@ -190,15 +190,14 @@ materialize it.
 The structural Core translator appends four frame-header parameters after the
 ordinary function parameters. Previous FP, compiled return PC, and interpreter
 return PC are pointer values; the return `CodeObject` is tagged. Target
-constraints place them at exact stack offsets `fp[0]` through `fp[3]` using the
-ordinary stack-location model. Non-entry block parameters preserve the same
-representations. No special frame-header stack-location category or reserved
-allocator area is required.
+constraints fix these entry definitions at byte offsets 0, 8, 16 and 24
+from FP, corresponding to `fp[0]` through `fp[3]` in Value slots.
 
-An ordinary non-entry block begins with eager target block parameters in
-the tracker's canonical order. The register allocator may merge their live
-ranges and eliminate unnecessary edge moves. The translator does not need a
-separate trivial-parameter construction policy.
+An ordinary non-entry block begins with eager parameters in the tracker's
+canonical order. Their representations carry over, but their locations
+can change. The [register allocator](jit-register-allocation.md) retains
+each argument–parameter connection through packing and emits an edge
+transfer whenever the two locations differ.
 
 ## Opcode-Blind State Updates
 

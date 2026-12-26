@@ -19,9 +19,12 @@ decisions are outside its scope.
 
 The [shared fixtures](../../tests/materializer_differential/fixtures/)
 use `x` and `d` for eight-byte accesses. The [Lean width fixture](fixtures/widths.json)
-also exercises `w` and `q`. Lean uses `t` for tagged GPR64Raw values.
-The C++ runner and Python comparator support
-only the shared subset. Both runners reject earlier versions. To migrate a version 2 fixture, replace
+also exercises `w` and `q`. Lean uses `t` for `GPR64Tagged` values.
+The C++ fixture runner and Python comparator accept only `x` and `d`.
+[Production AArch64](../../doc/jit-register-allocation-materialization.md#aarch64-instantiation)
+supports `GPR64Raw`, `GPR64Tagged` and `SIMD64`.
+
+Both runners reject earlier versions. To migrate a version 2 fixture, replace
 each `offset` with `byte_offset` equal to eight times the old value. The
 result must fit a signed 32-bit integer. Set `version` to 3.
 

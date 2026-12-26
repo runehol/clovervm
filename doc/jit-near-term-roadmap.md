@@ -8,7 +8,7 @@
 | Owning layers | JIT lowering and recovery, interpreter reentry and runtime collection policy |
 | Supersedes | N/A |
 | Scope | Prioritized work that turns the current executable AArch64 JIT slice into a broader and runtime-complete compiler |
-| Design authority | [JIT Compiler and IR](jit-compiler-and-ir.md), [JIT Register Allocation](jit-register-allocation.md), [JIT Side-Exit Lowering](jit-side-exit-lowering.md), and [JIT Transition Programs](jit-transition-program.md) |
+| Design authority | [JIT Compiler and IR](jit-compiler-and-ir.md), [JIT Register Allocation](jit-register-allocation.md), [JIT Register Allocation Materialization](jit-register-allocation-materialization.md), [JIT Side-Exit Lowering](jit-side-exit-lowering.md), and [JIT Transition Programs](jit-transition-program.md) |
 | Validated against | Original compiler sequence at `f2fe20d8`, GC boundaries at `b47c67f1` |
 
 This roadmap records implementation order rather than adding architecture. The
@@ -37,7 +37,9 @@ Near-term work follows four rules:
 The [interpreter](generational-copying-gc-implementation.md#interpreter-loop-safepoints)
 polls at `LoopJump`, `LoopJumpIfTrue` and `LoopJumpIfFalse` before testing
 the condition. The [translator](../src/jit/core_bytecode_translator.cpp)
-currently handles these as branches. A long compiled loop can delay service.
+uses loop backedges to compute block depths for register allocation.
+It still lowers the jumps to branches without compiled polls. A long
+compiled loop can delay service.
 
 Poll at those explicit bytecode sites. Keep the clear path in generated code.
 On a pending request, reconstruct the committed state before the loop jump
@@ -93,8 +95,8 @@ pressure require them. A leaf function can then keep the return context in
 registers and return without frame-header stores.
 
 General calls still require managed frame-header construction, stack-passed
-arguments, interpreter-state synchronization, safepoint publication, exception
-dispatch, and adaptation owned by the runtime call layer. Those boundaries
+arguments, recovery of interpreter state, [stack maps](jit-register-allocation.md#stack-maps)
+for continuing safepoints, exception dispatch and runtime call adaptation. Those boundaries
 remain later work rather than being inferred from the restricted trusted-call
 path.
 
