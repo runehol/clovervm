@@ -1,12 +1,19 @@
 #include "builtin_types/str_percent_format.h"
 
+#include "builtin_types/float.h"
+#include "builtin_types/int.h"
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
 #include "memory/root.h"
+#include "object_model/attr.h"
+#include "object_model/class_object.h"
 #include "object_model/value_string.h"
 #include "runtime/exception_propagation.h"
+#include "runtime/protocol_helper_functions.h"
 #include "runtime/thread_state.h"
+#include "runtime/virtual_machine.h"
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <fmt/format.h>
@@ -26,6 +33,15 @@ namespace cl
             size_t width = 0;
             int precision = -1;
             bool left = false;
+            bool plus = false;
+            bool blank = false;
+            bool alternate = false;
+            bool zero = false;
+
+            bool is_text() const
+            {
+                return conversion == L's' || conversion == L'r';
+            }
         };
 
         constexpr size_t string_limit =
@@ -62,9 +78,16 @@ namespace cl
                         spec.left = true;
                         break;
                     case L'+':
+                        spec.plus = true;
+                        break;
                     case L' ':
+                        spec.blank = true;
+                        break;
                     case L'#':
+                        spec.alternate = true;
+                        break;
                     case L'0':
+                        spec.zero = true;
                         break;
                     default:
                         goto end_flags;
@@ -118,8 +141,21 @@ namespace cl
             [[nodiscard]] Value next_argument();
             [[nodiscard]] Value format_text(const FormatSpec &spec,
                                             Value value);
+            [[nodiscard]] Value format_decimal(const FormatSpec &spec,
+                                               Value value);
+            [[nodiscard]] Value format_fixed(const FormatSpec &spec,
+                                             Value value);
+            [[nodiscard]] Expected<double> real_value(Value value);
+            [[nodiscard]] Value write_integer(const FormatSpec &spec,
+                                              Value value);
             [[nodiscard]] Value write_text(const FormatSpec &spec,
                                            std::wstring_view text);
+            [[nodiscard]] Value write_number(const FormatSpec &spec,
+                                             std::wstring_view digits,
+                                             bool negative, size_t min_digits);
+            [[nodiscard]] Value write_field(const FormatSpec &spec,
+                                            std::wstring_view text,
+                                            wchar_t sign, size_t min_digits);
             [[nodiscard]] Value output_overflow();
             [[nodiscard]] Value unused_arguments();
             bool fits(size_t count) const
@@ -228,6 +264,11 @@ namespace cl
                 case L's':
                 case L'r':
                     return format_text(spec, argument.value());
+                case L'd':
+                case L'i':
+                    return format_decimal(spec, argument.value());
+                case L'f':
+                    return format_fixed(spec, argument.value());
                 default:
                     {
                         wchar_t ch = spec.conversion;
@@ -244,6 +285,11 @@ namespace cl
 
         Value PercentFormatter::format_text(const FormatSpec &spec, Value value)
         {
+            if(value.is_bool())
+                return write_text(spec,
+                                  value == Value::True() ? L"True" : L"False");
+            if(value.is_smi())
+                return write_integer(spec, value);
             if(is_exact_string(thread, value))
             {
                 TValue<String> string =
@@ -252,6 +298,18 @@ namespace cl
                     string = string_repr(thread, string);
                 return write_text(spec, string_view(string));
             }
+            VirtualMachine *vm = thread->get_machine();
+            if(value.is_ptr())
+            {
+                Shape *shape = value.get_ptr<Object>()->get_shape();
+                if(shape == vm->int_class()->get_instance_root_shape())
+                    return write_integer(spec, value);
+                if(shape == vm->float_class()->get_instance_root_shape())
+                    return write_text(
+                        spec,
+                        format_float_value(value.get_ptr<Float>()->value()));
+            }
+
             Value converted = spec.conversion == L's'
                                   ? value_to_str_string(thread, value)
                                   : value_to_repr_string(thread, value);
@@ -261,17 +319,176 @@ namespace cl
                 string_view(TValue<String>::from_value_assumed(converted)));
         }
 
+        Value PercentFormatter::format_decimal(const FormatSpec &spec,
+                                               Value value)
+        {
+            if(is_intlike_value(value))
+                return write_integer(spec, value);
+            if(!has_native_layout<Float>(value))
+                return thread->set_pending_builtin_exception_string(
+                    L"TypeError", L"decimal format requires a real number");
+
+            Float *number = value.get_ptr<Float>();
+            if(number->get_shape() ==
+               thread->get_machine()->float_class()->get_instance_root_shape())
+            {
+                Value integer =
+                    CL_TRY(int_value_from_double(thread, number->value()));
+                return write_integer(spec, integer);
+            }
+
+            StackRoot<> receiver(thread, value);
+            TValue<String> method =
+                thread->get_machine()->get_or_create_interned_string_value(
+                    L"__int__");
+            Value integer =
+                call_special_method(*thread, receiver.value(), method);
+            CL_PROPAGATE_EXCEPTION(integer);
+            if(!is_intlike_value(integer))
+                return thread->set_pending_builtin_exception_string(
+                    L"TypeError", L"__int__ returned a non-integer");
+            return write_integer(spec, integer);
+        }
+
+        Expected<double> PercentFormatter::real_value(Value value)
+        {
+            if(value.is_smi())
+                return Expected<double>::ok(
+                    static_cast<double>(value.get_smi()));
+            if(value.is_bool())
+                return Expected<double>::ok(value == Value::True() ? 1.0 : 0.0);
+            if(has_native_layout<Float>(value))
+                return Expected<double>::ok(value.get_ptr<Float>()->value());
+            if(!has_native_layout<BigInt>(value))
+                return Expected<double>::raise_exception(
+                    thread, L"TypeError",
+                    L"float format requires a real number");
+
+            VirtualMachine *vm = thread->get_machine();
+            if(value.get_ptr<BigInt>()->get_shape() ==
+               vm->int_class()->get_instance_root_shape())
+                return bigint_to_double(thread,
+                                        value.get_ptr<BigInt>()->view());
+
+            StackRoot<> receiver(thread, value);
+            TValue<String> method =
+                vm->get_or_create_interned_string_value(L"__float__");
+            if(resolve_special_method_read_descriptor(thread, receiver.value(),
+                                                      method)
+                   .is_found())
+            {
+                Value converted =
+                    call_special_method(*thread, receiver.value(), method);
+                if(converted.is_exception_marker())
+                    return Expected<double>::propagate_exception(thread);
+                if(!has_native_layout<Float>(converted))
+                    return Expected<double>::raise_exception(
+                        thread, L"TypeError",
+                        L"__float__ returned a non-float");
+                return Expected<double>::ok(
+                    converted.get_ptr<Float>()->value());
+            }
+            return bigint_to_double(thread,
+                                    receiver.value().get_ptr<BigInt>()->view());
+        }
+
+        Value PercentFormatter::format_fixed(const FormatSpec &spec,
+                                             Value value)
+        {
+            double number = CL_TRY(real_value(value));
+            if(std::isnan(number))
+                return write_number(spec, L"nan", false, 0);
+            bool negative = std::signbit(number);
+            if(std::isinf(number))
+                return write_number(spec, L"inf", negative, 0);
+            int precision = spec.precision < 0 ? 6 : spec.precision;
+            // fmt uses int-sized lengths. Leave room for all binary64 integer
+            // digits and the decimal point before passing it a precision.
+            constexpr int max_integer_digits =
+                std::numeric_limits<double>::max_exponent10 + 1;
+            if(precision >
+                   std::numeric_limits<int>::max() - max_integer_digits - 1 ||
+               !fits(std::max(spec.width, size_t(precision) + 1)))
+                return output_overflow();
+
+            double magnitude = std::fabs(number);
+            const std::wstring digits =
+                spec.alternate ? fmt::format(L"{:#.{}f}", magnitude, precision)
+                               : fmt::format(L"{:.{}f}", magnitude, precision);
+            return write_number(spec, digits, negative, 0);
+        }
+
+        Value PercentFormatter::write_integer(const FormatSpec &spec,
+                                              Value value)
+        {
+            std::wstring heap_digits;
+            wchar_t small_digits[32];
+            std::wstring_view text;
+            if(value.is_smi() || value.is_bool())
+            {
+                int64_t integer = value.is_smi()
+                                      ? value.get_smi()
+                                      : int64_t(value == Value::True());
+                fmt::format_int ascii(integer);
+                for(size_t index = 0; index < ascii.size(); ++index)
+                    small_digits[index] = wchar_t(ascii.data()[index]);
+                text = std::wstring_view(small_digits, ascii.size());
+            }
+            else
+            {
+                heap_digits =
+                    bigint_to_decimal_string(value.get_ptr<BigInt>()->view());
+                text = heap_digits;
+            }
+
+            if(spec.is_text())
+                return write_text(spec, text);
+            bool negative = text.front() == L'-';
+            if(negative)
+                text.remove_prefix(1);
+            return write_number(spec, text, negative,
+                                size_t(std::max(spec.precision, 0)));
+        }
+
         Value PercentFormatter::write_text(const FormatSpec &spec,
                                            std::wstring_view text)
         {
             if(spec.precision >= 0)
                 text = text.substr(0, size_t(spec.precision));
-            size_t width = std::max(spec.width, text.size());
+            return write_field(spec, text, 0, 0);
+        }
+
+        Value PercentFormatter::write_number(const FormatSpec &spec,
+                                             std::wstring_view digits,
+                                             bool negative, size_t min_digits)
+        {
+            wchar_t sign = 0;
+            if(negative)
+                sign = L'-';
+            else if(spec.plus)
+                sign = L'+';
+            else if(spec.blank)
+                sign = L' ';
+            return write_field(spec, digits, sign, min_digits);
+        }
+
+        Value PercentFormatter::write_field(const FormatSpec &spec,
+                                            std::wstring_view text,
+                                            wchar_t sign, size_t min_digits)
+        {
+            size_t digit_count = std::max(min_digits, text.size());
+            size_t length = digit_count + size_t(sign != 0);
+            size_t width = std::max(spec.width, length);
             if(!fits(width))
                 return output_overflow();
-            size_t padding = width - text.size();
-            if(!spec.left)
+            size_t padding = width - length;
+            bool zero_pad = !spec.is_text() && spec.zero && !spec.left;
+            if(!spec.left && !zero_pad)
                 output.append(padding, L' ');
+            if(sign != 0)
+                output += sign;
+            output.append(digit_count - text.size() + (zero_pad ? padding : 0),
+                          L'0');
             output.append(text);
             if(spec.left)
                 output.append(padding, L' ');
