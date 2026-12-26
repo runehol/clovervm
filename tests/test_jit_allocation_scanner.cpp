@@ -291,6 +291,10 @@ namespace cl::jit::regalloc
         ASSERT_TRUE(result.has_error());
         EXPECT_EQ(RegisterAllocationError::UnsatisfiableRegisterConstraints,
                   result.error());
+        const auto materialized =
+            regalloc::allocate_and_materialize(session, graph, constraints);
+        ASSERT_TRUE(materialized.has_error());
+        EXPECT_EQ(result.error(), materialized.error());
     }
 
     TEST(JitAllocationScanner, DistinguishesBothArmsAtSharedJoin)
@@ -354,6 +358,42 @@ namespace cl::jit::regalloc
             }
         }
         EXPECT_GT(moved, 0u);
+
+        const auto materialized =
+            regalloc::allocate_and_materialize(session, graph, constraints);
+        ASSERT_TRUE(materialized);
+        const RegisterAllocatedCFG &compiled = materialized.value();
+        const auto blocks = compiled.graph->blocks();
+        ASSERT_GE(blocks.size(), 2u);
+        const auto rebuilt =
+            blocks[0]
+                ->instruction_at(blocks[0]->instruction_ids().size() - 1)
+                .as<ConditionalBranchInstruction>();
+        EXPECT_NE(entry->instruction_ids().back(), rebuilt.id());
+        EXPECT_EQ(
+            locations.at(Anchor::operand(entry->instruction_ids().back(),
+                                         rebuilt.condition_operand_index)),
+            compiled.assignments.input(rebuilt,
+                                       rebuilt.condition_operand_index));
+        EXPECT_EQ(condition.id(), rebuilt.condition().instruction_id());
+        const auto check_arm = [&](const BlockEdge *original,
+                                   const BlockEdge *arm) {
+            EXPECT_EQ(original->arguments(), arm->arguments());
+            const Block *target = arm->target();
+            if(result.value().transfer_schedule.edge(original->id()).empty())
+            {
+                EXPECT_EQ(blocks[1], target);
+                return;
+            }
+            ASSERT_NE(blocks[1], target);
+            ASSERT_GT(target->instruction_ids().size(), 1u);
+            EXPECT_EQ(InstructionKind::RegisterMove,
+                      target->instruction_at(0).kind());
+            ASSERT_EQ(1u, target->block_successor_edges().size());
+            EXPECT_EQ(blocks[1], target->block_successor_edges()[0]->target());
+        };
+        check_arm(yes, rebuilt.true_edge());
+        check_arm(no, rebuilt.false_edge());
 
         // Both corruptions still satisfy the allocator's input contract.
         std::swap(scan.connections[0].destination,
@@ -909,6 +949,28 @@ namespace cl::jit::regalloc
                         stores.front().get().end());
             EXPECT_TRUE(std::ranges::find(loads.front().get(), load) !=
                         loads.front().get().end());
+
+            const auto materialized =
+                regalloc::allocate_and_materialize(session, graph, constraints);
+            ASSERT_TRUE(materialized);
+            const RegisterAllocatedCFG &compiled = materialized.value();
+            EXPECT_EQ(spill_extent, compiled.managed_frame_spill_extent);
+            EXPECT_EQ(store.source, compiled.assignments.result(value.id()));
+            EXPECT_EQ(load.destination,
+                      compiled.assignments.input(
+                          ret, ret.return_value_operand_index));
+            const Block *block = compiled.graph->normal_entry_block();
+            ASSERT_EQ(4u, block->instruction_ids().size());
+            const auto saved =
+                block->instruction_at(0).as<RegisterStoreStackInstruction>();
+            EXPECT_EQ(store.source.reg(), saved.source());
+            EXPECT_EQ(slot, PhysicalLocation::stack(saved.destination()));
+            EXPECT_EQ(call.id(), block->instruction_at(1).id());
+            const auto restored =
+                block->instruction_at(2).as<RegisterLoadStackInstruction>();
+            EXPECT_EQ(slot, PhysicalLocation::stack(restored.source()));
+            EXPECT_EQ(load.destination.reg(), restored.destination());
+            EXPECT_EQ(ret.id(), block->instruction_at(3).id());
         }
     }  // namespace
 
@@ -970,6 +1032,12 @@ namespace cl::jit::regalloc
         const LiveRangeScan &scan = scanned.value().scan;
         ASSERT_TRUE(check_scan(graph, constraints, scan));
         check_allocation(graph, constraints, scanned.value());
+        const auto materialized =
+            regalloc::allocate_and_materialize(session, graph, constraints);
+        ASSERT_TRUE(materialized);
+        EXPECT_EQ(fixed,
+                  materialized.value().assignments.temporary(ret.id(), 1));
+
         const auto &ranges = scan.live_ranges;
         ASSERT_EQ(3u, ranges.size());
         for(size_t i = 0; i < 2; ++i)

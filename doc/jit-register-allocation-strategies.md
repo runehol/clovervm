@@ -1827,16 +1827,18 @@ and record each slice's location under every anchor it owns. Unique anchors and
 entry per scanned occurrence, including operands, results, temporaries,
 clobbers, recovery uses, edge arguments and parameters.
 
-The emitter's `EffectiveAssignments` provides `input`, `result` and `temporary`
-queries over this map. Each operand has its own entry, eliminating the need
-for input overrides.
+After materialization, [`RegisterAllocatedCFG`](../src/jit/regalloc/allocator.h)
+holds the session-owned graph pointer, `EffectiveAssignments` and spill extent.
+`EffectiveAssignments` owns the occurrence map and instruction ID overlay and
+provides `input`, `result` and `temporary` queries. Each operand has its own
+entry, eliminating the need for input overrides.
 The emitter can compare the entries for a
 [destructive input and result](#destructive-inputs) directly.
 
 The materializer can rebuild a conditional branch with a new instruction
 ID while preserving its condition operand. Keep
 [`InstructionIdOverlay`](../src/jit/cfg_materializer.h#L18) so the
-[emitter](../src/jit/emission_assignments.h) can recover the original ID
+emitter can recover the original ID
 before constructing the operand or temporary anchor. The index stays the
 same. Unchanged instructions retain their IDs.
 

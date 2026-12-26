@@ -53,4 +53,20 @@ namespace cl::jit::regalloc
                  graph, std::move(transfer_plan)),
              assigned_problem.managed_frame_spill_extent()});
     }
+
+    Result<RegisterAllocatedCFG, RegisterAllocationError>
+    allocate_and_materialize(CompilationSession &session,
+                             const ControlFlowGraph &graph,
+                             const AllocationConstraints &constraints)
+    {
+        RegisterAllocation published =
+            CL_TRY(regalloc::allocate_registers(graph, constraints));
+        auto [materialized, overlay] =
+            materialize_cfg(session, graph, published.transfer_schedule,
+                            constraints.target().materialization_scratch());
+        return Result<RegisterAllocatedCFG, RegisterAllocationError>::ok(
+            {materialized,
+             {std::move(published.occurrence_assignments), std::move(overlay)},
+             published.managed_frame_spill_extent});
+    }
 }  // namespace cl::jit::regalloc

@@ -914,8 +914,9 @@ with a compatible header and only spills below FP.
 
 ### 9e. Materialization and emission
 
-- [ ] **9e.1** Connect publication to the materializer. Verify schedule
-  ownership and retain `InstructionIdOverlay` for rebuilt branches.
+- [x] **9e.1** Connect publication to the materializer. Discard the transfer
+  schedule after materialization. Return the session-owned graph, owning
+  `EffectiveAssignments` and spill extent together in `RegisterAllocatedCFG`.
 - [ ] **9e.2** Adapt the emitter, printer and verifier. Keep `input`, `result`
   and `temporary` on `EffectiveAssignments` over the occurrence map. Check
   branch operands, temporaries and destructive-input moves after transfers.
