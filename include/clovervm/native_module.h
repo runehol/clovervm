@@ -134,6 +134,12 @@ extern "C"
                                                       clover_handle value,
                                                       uint32_t *out);
 
+    /* Copy caller-owned native storage into bytes. Data must remain stable
+     * across VM allocation and may be null only for an empty payload. */
+    CL_EXPORT clover_handle clover_bytes_from_data(clover_context *ctx,
+                                                   const uint8_t *data,
+                                                   size_t size);
+
     /* Stored bytes/bytearray payloads only, including supported subclasses. */
     CL_EXPORT clover_status clover_byteslike_size(clover_context *ctx,
                                                   clover_handle value,

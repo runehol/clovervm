@@ -565,6 +565,22 @@ extern "C" CL_EXPORT clover_status clover_int_as_uint32_mask(
     return CLOVER_STATUS_OK;
 }
 
+extern "C" CL_EXPORT clover_handle clover_bytes_from_data(clover_context *ctx,
+                                                          const uint8_t *data,
+                                                          size_t size)
+{
+    if(data == nullptr && size != 0)
+        return clover_raise_value_error(ctx,
+                                        "native bytes data must not be null");
+    if(size > static_cast<size_t>(cl::value_smi_max) ||
+       size > SIZE_MAX - sizeof(cl::Bytes) - cl::value_ptr_granularity)
+        return clover_raise_overflow_error(ctx, "byte string is too large");
+
+    cl::TValue<cl::Bytes> bytes = ctx->thread->make_object_value<cl::Bytes>(
+        std::span<const uint8_t>(data, size));
+    return cl::allocate_handle(ctx, bytes.raw_value());
+}
+
 extern "C" CL_EXPORT clover_status clover_byteslike_size(clover_context *ctx,
                                                          clover_handle value,
                                                          size_t *out)

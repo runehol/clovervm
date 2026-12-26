@@ -297,6 +297,8 @@ clover_status clover_int_as_uint64(clover_context *ctx,
 clover_status clover_int_as_uint32_mask(clover_context *ctx,
                                        clover_handle value,
                                        uint32_t *out);
+clover_handle clover_bytes_from_data(clover_context *ctx,
+                                     const uint8_t *data, size_t size);
 clover_status clover_byteslike_size(clover_context *ctx,
                                    clover_handle value,
                                    size_t *out);
@@ -360,6 +362,12 @@ integers do not raise overflow. It calls no Python conversion hooks; custom
 `__index__` objects are rejected with `TypeError`. The existing range-checked
 integer converters retain their behavior.
 
+`clover_bytes_from_data` copies native storage into an exact bytes object.
+The caller owns the storage and must keep it stable through VM allocation.
+A null pointer is valid only for zero length. Invalid null input raises
+`ValueError` and unrepresentable sizes raise `OverflowError`. On failure
+the returned handle carries the exception marker.
+
 `clover_byteslike_size` and `clover_byteslike_with_readonly_data` accept stored
 bytes/bytearray payloads, including supported subclasses, without calling Python
 length, indexing or conversion hooks. They provide no general buffer protocol.
@@ -377,7 +385,7 @@ mutate or resize the payload through any alias, throw, or retain its pointer.
 Native execution must remain exclusive throughout the borrow. Current pointer
 stability relies on this no-collection contract, not a pin. Future pinning belongs
 inside the API boundary, without requiring changes to callback callers. Save
-scalar results in caller state and box them only after the API returns.
+results in caller-owned native storage and box them only after the API returns.
 
 These APIs return `CLOVER_STATUS_ERROR` with a pending exception on failure.
 These APIs reject wrong payload or seed types, sentinel handles, and null

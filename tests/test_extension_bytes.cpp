@@ -243,3 +243,28 @@ TEST(ExtensionBytes, InvalidCArgumentsAndExceptionMarkersPropagateErrors)
     EXPECT_EQ(0u, visit.calls);
     expect_api_error(context, L"TypeError");
 }
+
+TEST(ExtensionBytes, CopiesNativeStorageAndChecksLengths)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    test::NativeHandleRootRegion roots(context.thread());
+    auto ctx = roots.make_context();
+    uint8_t data[] = {0, 128, 255};
+    clover_handle result = clover_bytes_from_data(&ctx, data, sizeof(data));
+    data[1] = 0;
+    Value value = resolve_handle(result);
+    ASSERT_TRUE(has_native_layout<Bytes>(value));
+    EXPECT_EQ(3, value.get_ptr<Bytes>()->count.extract());
+    EXPECT_EQ(128, value.get_ptr<Bytes>()->data[1]);
+
+    clover_handle empty = clover_bytes_from_data(&ctx, nullptr, 0);
+    ASSERT_TRUE(has_native_layout<Bytes>(resolve_handle(empty)));
+    EXPECT_EQ(0, resolve_handle(empty).get_ptr<Bytes>()->count.extract());
+    EXPECT_TRUE(resolve_handle(clover_bytes_from_data(&ctx, nullptr, 1))
+                    .is_exception_marker());
+    expect_api_error(context, L"ValueError");
+    EXPECT_TRUE(resolve_handle(clover_bytes_from_data(&ctx, data, SIZE_MAX))
+                    .is_exception_marker());
+    expect_api_error(context, L"OverflowError");
+}
