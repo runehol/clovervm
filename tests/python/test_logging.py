@@ -140,5 +140,154 @@ def test_propagation_and_handlers():
     logging.root.removeHandler(root_handler)
 
 
+def test_lazy_messages_and_formatters():
+    clear_root()
+    conversion_events.clear()
+
+    stream = StringIO()
+    logger = logging.getLogger("clover_logging_lazy")
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    first = logging.StreamHandler(stream)
+    second = logging.StreamHandler(stream)
+    second.setLevel(logging.ERROR)
+    logger.addHandler(first)
+    logger.addHandler(second)
+    logger.debug("hidden %s", Message())
+    assert conversion_events == []
+    logger.info("shown %s", Message())
+    assert conversion_events == ["convert"]
+    assert stream.getvalue() == "shown value\n"
+    logger.error("twice %s", Message())
+    assert conversion_events == ["convert", "convert", "convert"]
+    assert stream.getvalue().endswith("twice value\ntwice value\n")
+    logger.removeHandler(first)
+    logger.removeHandler(second)
+    capture = RecordCapture()
+    logger.addHandler(capture)
+    logger.info("captured %s", Message())
+    assert conversion_events == ["convert", "convert", "convert"]
+    assert capture.record.msg == "captured %s"
+    assert capture.record.getMessage() == "captured value"
+    assert conversion_events == ["convert", "convert", "convert", "convert"]
+    try:
+        logging.Formatter("%(missing)s").format(capture.record)
+    except ValueError as error:
+        assert str(error) == "Formatting field not found in record: 'missing'"
+    else:
+        raise AssertionError("missing record fields must fail")
+    for case in (
+        (EmptyKeyFormat("%(message)s"), "Formatting field not found in record: "),
+        (MultipleKeyFormat("%(message)s"),
+         "Formatting field not found in record: ('first', 'second')"),
+        (CustomKeyFormat("%(message)s"),
+         "Formatting field not found in record: custom-key"),
+    ):
+        fmt = case[0]
+        expected = case[1]
+        try:
+            logging.Formatter(fmt).format(capture.record)
+        except ValueError as error:
+            assert str(error) == expected
+        else:
+            raise AssertionError("format field lookup errors must be wrapped")
+    for fmt in ("plain", "%s", "%(message).s", "%(message).d"):
+        try:
+            logging.Formatter(fmt)
+        except ValueError as error:
+            assert str(error) == "Invalid format '" + fmt + "' for '%' style"
+        else:
+            raise AssertionError("percent style needs a named field")
+    malformed = "%("
+    for unused in range(14):
+        malformed += malformed
+    try:
+        logging.Formatter(malformed + ")s")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("malformed format must fail validation")
+    raw_message = Message()
+    before = len(conversion_events)
+    logger.info(raw_message)
+    assert len(conversion_events) == before
+    assert capture.record.msg is raw_message
+    assert capture.record.getMessage() == "value"
+    assert len(conversion_events) == before + 1
+    logger.removeHandler(capture)
+    logger.propagate = True
+
+
+def test_falsy_stream_flush():
+    clear_root()
+    logger = logging.getLogger("clover_logging_falsy_stream")
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    stream = FalsyStream()
+    handler = logging.StreamHandler(stream)
+    logger.addHandler(handler)
+    logger.info("line")
+    assert stream.events == [("write", "line\n")]
+    logger.removeHandler(handler)
+    logger.propagate = True
+
+
+def test_basic_config_and_module_methods():
+    clear_root()
+    first = StringIO()
+    second = StringIO()
+    logging.basicConfig(stream=first, format="%(levelname)s|%(message)s", level="INFO")
+    original_handler = logging.root.handlers[0]
+    logging.basicConfig(stream=second, level=logging.DEBUG)
+    assert logging.root.handlers[0] is original_handler
+    assert logging.root.level == logging.INFO
+    logging.debug("hidden")
+    logging.info("mapped %(item)s", {"item": "ok"})
+    logging.warning("warning %d", 2)
+    logging.error("error %s", "text")
+    logging.critical("critical")
+    logging.log(logging.INFO, "general %r", "value")
+    assert first.getvalue() == (
+        "INFO|mapped ok\nWARNING|warning 2\nERROR|error text\n" +
+        "CRITICAL|critical\nINFO|general 'value'\n"
+    )
+    assert second.getvalue() == ""
+    logging.basicConfig(force=True, stream=second, level=logging.DEBUG)
+    assert logging.root.handlers[0] is not original_handler
+    logging.debug("new")
+    assert second.getvalue() == "DEBUG:root:new\n"
+    clear_root()
+
+
+def test_stderr_binding_and_last_resort():
+    clear_root()
+    saved_stderr = sys.stderr
+    first = StringIO()
+    second = StringIO()
+    try:
+        sys.stderr = first
+        handler = logging.StreamHandler()
+        sys.stderr = second
+        assert logging.lastResort.stream is second
+        logger = logging.getLogger("clover_logging_unconfigured")
+        logger.warning("fallback %s", "text")
+        assert first.getvalue() == ""
+        assert second.getvalue() == "fallback text\n"
+        logger.addHandler(handler)
+        logger.error("bound")
+        assert first.getvalue() == "bound\n"
+        logger.removeHandler(handler)
+        clear_root()
+        logging.warning("automatic %d", 3)
+        assert second.getvalue() == "fallback text\nWARNING:root:automatic 3\n"
+    finally:
+        sys.stderr = saved_stderr
+        clear_root()
+
+
 test_hierarchy_and_levels()
 test_propagation_and_handlers()
+test_lazy_messages_and_formatters()
+test_falsy_stream_flush()
+test_basic_config_and_module_methods()
+test_stderr_binding_and_last_resort()
