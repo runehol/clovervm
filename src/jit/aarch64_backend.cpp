@@ -3,6 +3,7 @@
 #include "jit/aarch64_allocation_constraints.h"
 #include "jit/aarch64_cfg_emitter.h"
 #include "jit/aarch64_link_register_preservation.h"
+#include "jit/aarch64_stubs.h"
 #include "jit/compilation_session.h"
 #include "jit/emission_assignments.h"
 #include "jit/jit_compiler.h"
@@ -57,8 +58,9 @@ namespace cl::jit
         {
             options.observer->on_machine_ir(*machine_graph, assignments);
         }
-        Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
-            *machine_graph, assignments, cache, side_exit_thunk);
+        Result<PublishedCode, JitCodeError> emission =
+            emit_aarch64_from_cfg(*machine_graph, assignments, cache,
+                                  {side_exit_thunk, (*stubs)->box_f64()});
         if(!emission)
         {
             return Result<AArch64CompiledCode, AArch64CompilationError>::error(

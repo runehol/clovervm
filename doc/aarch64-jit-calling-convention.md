@@ -172,28 +172,29 @@ graphs retain their prologue-free return shape. The initial pass does not
 shrink-wrap this preservation.
 
 The [AArch64 link-register preservation pass](../src/jit/aarch64_link_register_preservation.cpp)
-recognizes `TrustedHandlerCall` and `BoxF64` as native calls. The backend
+preserves LR across both `TrustedHandlerCall` and `BoxF64`. The backend
 supplies [operand locations and clobbers](../src/jit/aarch64_allocation_constraints.cpp)
 for each lowering. The register allocator uses those constraints to decide
 where to split and spill.
 
-`BoxF64` uses a dedicated non-raising, non-safepointing allocation helper with
-the mixed platform ABI:
+The [shared BoxF64 stub](../src/jit/aarch64_stubs.cpp) takes the raw double
+in `d0` (Early fixed use) and returns a fresh tagged Float in `x0` (Late fixed
+definition). It reads the active thread from `x25`. Only the result, reserved
+scratch registers `x16` and `x17`, LR and NZCV may change among the managed
+registers and flags. The usual call relaxation handles both a direct `bl` and
+a far call through `x16`.
 
-```text
-x0 = ThreadState * copied from fixed x25
-d0 = unboxed double
-x0 = freshly allocated tagged Float result
-```
+Each VM publishes its own stub code once. Only the fresh header and the
+canonical Float class's rooted, stable shape are copied from a sample.
+The young allocation cursor already carries the collectible pointer tag.
+One Float consumes exactly one granule, so equal bounds mean refill.
 
-The F64 source is an Early use with a `FixedLocation` requirement in
-`d0`. The tagged result is a Late definition in `x0`. The call clobbers
-the same registers as a trusted handler call. Allocation does not imply
-a safepoint.
-
-The backend uses ordinary near/far call relaxation for the native target. More
-general handlers require separate contracts for exception-marker results,
-safepoint root publication, and Python reentry.
+On exhaustion the stub saves LR and the allocator-visible caller-save
+registers in the thread's idle transition register file, calls `box_float`
+with `x0 = x25`, and restores the saved state including `d0`. This helper
+can request GC but cannot collect, poll, raise or reenter. The saved words
+are untraced. Introducing a safepoint here would require publishing and
+repairing all live roots before resuming.
 
 ## Cross-Engine Calls
 

@@ -83,6 +83,18 @@ namespace cl::jit
             return detail::MachineAddressAccess::from_bits(0);
         }
 
+        AArch64RuntimeTargets no_runtime_targets()
+        {
+            return {no_side_exit_thunk(), no_side_exit_thunk()};
+        }
+
+        AArch64RuntimeTargets boxing_targets(test::VmTestContext &context)
+        {
+            const AArch64Stubs *stubs =
+                context.vm().aarch64_stubs(*context.thread()).value();
+            return {no_side_exit_thunk(), stubs->box_f64()};
+        }
+
         uint64_t inline_tag_guard_side_exit()
         {
             return static_cast<uint64_t>(Value::Ellipsis().as.integer);
@@ -469,6 +481,9 @@ def delete_equality():
         ASSERT_EQ(capacity - sizeof(Float), young.active_bytes());
         const size_t slabs = young.space().ordinary_slab_count();
         const size_t used = young.bytes_used();
+        context.vm().clear_safepoint_request();
+        context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
+        context.vm().request_collection(CollectionKind::Minor);
         std::array<uint64_t, 64> registers;
         for(size_t i = 0; i < registers.size(); ++i)
             registers[i] = 0xfeedface00000000ULL + i;
@@ -478,6 +493,8 @@ def delete_equality():
         EXPECT_EQ(expected, registers);
         EXPECT_EQ(used + sizeof(Float), young.bytes_used());
         EXPECT_EQ(slabs, young.space().ordinary_slab_count());
+        EXPECT_FALSE(context.vm().safepoint_requests().requested(
+            SafepointAction::AllocationPressure));
         ASSERT_TRUE(has_native_layout<Float>(exact.raw_value()));
         Float *object = exact.raw_value().get_ptr<Float>();
         EXPECT_EQ(expected[32], std::bit_cast<uint64_t>(object->value()));
@@ -493,6 +510,10 @@ def delete_equality():
         EXPECT_EQ(expected, registers);
         EXPECT_EQ(used + 2 * sizeof(Float), young.bytes_used());
         EXPECT_EQ(slabs + 1, young.space().ordinary_slab_count());
+        EXPECT_TRUE(context.vm().safepoint_requests().requested(
+            SafepointAction::AllocationPressure));
+        EXPECT_TRUE(context.vm().safepoint_requests().requested(
+            SafepointAction::ExplicitMinorCollection));
         ASSERT_TRUE(context.collect_at_safepoint());
         EXPECT_EQ(0x8000000000000000ULL,
                   std::bit_cast<uint64_t>(
@@ -527,7 +548,7 @@ def delete_equality():
 
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
-                                              no_side_exit_thunk());
+                                              no_runtime_targets());
 
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
@@ -550,7 +571,7 @@ def delete_equality():
             assign_program_values_to_x0(*graph).finish(*graph);
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
-                                              no_side_exit_thunk());
+                                              no_runtime_targets());
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 
@@ -588,7 +609,7 @@ def delete_equality():
 
             CodeCache cache;
             auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
-                                                  no_side_exit_thunk());
+                                                  no_runtime_targets());
             EXPECT_TRUE(emission);
             PublishedCode code = std::move(emission).value();
             return execute_published_jit(
@@ -635,7 +656,7 @@ def delete_equality():
 
             CodeCache cache;
             auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
-                                                  no_side_exit_thunk());
+                                                  no_runtime_targets());
             EXPECT_TRUE(emission);
             PublishedCode code = std::move(emission).value();
             using Function = uint64_t (*)(double, double);
@@ -721,7 +742,7 @@ def delete_equality():
 
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
-                                              no_side_exit_thunk());
+                                              no_runtime_targets());
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
         const void *instructions = reinterpret_cast<const void *>(
@@ -773,7 +794,7 @@ def delete_equality():
 
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
-                                              no_side_exit_thunk());
+                                              no_runtime_targets());
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
         const void *instructions = reinterpret_cast<const void *>(
@@ -818,8 +839,8 @@ def delete_equality():
             const auto &assignments = output.assignments;
 
             CodeCache cache;
-            auto emission = emit_aarch64_from_cfg(*output.graph, assignments,
-                                                  cache, no_side_exit_thunk());
+            auto emission = emit_aarch64_from_cfg(
+                *output.graph, assignments, cache, boxing_targets(context));
             ASSERT_TRUE(emission);
             PublishedCode code = std::move(emission).value();
 
@@ -898,7 +919,7 @@ def delete_equality():
 
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
-                                              no_side_exit_thunk());
+                                              no_runtime_targets());
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
         using Function = uint64_t (*)(double, double);
@@ -990,7 +1011,7 @@ def delete_equality():
             CodeCache cache;
             Result<PublishedCode, JitCodeError> emission =
                 emit_aarch64_from_cfg(*graph, assigned, cache,
-                                      no_side_exit_thunk());
+                                      no_runtime_targets());
             ASSERT_TRUE(emission);
             const PublishedCode &code = emission.value();
             EXPECT_EQ(fallthrough == Fallthrough::Neither ? 1u : 0u,
@@ -1053,7 +1074,7 @@ def delete_equality():
             ordered_blocks(*output.graph, BlockOrder::Forward));
         CodeCache cache;
         Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
-            *output.graph, assignments, cache, no_side_exit_thunk());
+            *output.graph, assignments, cache, no_runtime_targets());
         ASSERT_TRUE(emission);
         const PublishedCode &code = emission.value();
         EXPECT_EQ(storage, output.graph->blocks());
@@ -1101,7 +1122,7 @@ def delete_equality():
             assign_program_values_to_x0(*graph).finish(*graph);
         CodeCache cache;
         Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
-            *graph, locations, cache, no_side_exit_thunk());
+            *graph, locations, cache, no_runtime_targets());
         ASSERT_TRUE(emission);
         const PublishedCode &code = emission.value();
         // Both the loop body and the exception entry jump backwards.
@@ -1168,7 +1189,7 @@ def delete_equality():
                                        std::move(overlay));
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(*machine, locations, cache,
-                                              no_side_exit_thunk());
+                                              no_runtime_targets());
         ASSERT_TRUE(emission);
         auto run = [&](Value flag) {
             return execute_published_jit(
@@ -1231,7 +1252,7 @@ def delete_equality():
         EXPECT_EQ(PhysicalLocation::reg(x2), assignments.input(both, 1));
         CodeCache cache;
         Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
-            *output.graph, assignments, cache, no_side_exit_thunk());
+            *output.graph, assignments, cache, no_runtime_targets());
         ASSERT_TRUE(emission);
         // The inputs have disjoint bits. A missing copy makes the AND zero.
         auto run = [&](Value flag) {
@@ -1314,7 +1335,7 @@ def delete_equality():
 
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(*output.graph, assignments, cache,
-                                              no_side_exit_thunk());
+                                              no_runtime_targets());
 
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
@@ -1376,8 +1397,9 @@ def delete_equality():
                 detail::MachineAddressAccess::from_pointer(
                     reinterpret_cast<const void *>(
                         &inline_tag_guard_side_exit));
-            auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
-                                                  side_exit_thunk);
+            auto emission =
+                emit_aarch64_from_cfg(*graph, locations, cache,
+                                      {side_exit_thunk, no_side_exit_thunk()});
             EXPECT_TRUE(emission);
             PublishedCode code = std::move(emission).value();
 
@@ -1471,8 +1493,9 @@ def delete_equality():
                 detail::MachineAddressAccess::from_pointer(
                     reinterpret_cast<const void *>(
                         &inline_tag_guard_side_exit));
-            auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
-                                                  side_exit_thunk);
+            auto emission =
+                emit_aarch64_from_cfg(*graph, locations, cache,
+                                      {side_exit_thunk, no_side_exit_thunk()});
             EXPECT_TRUE(emission);
             PublishedCode code = std::move(emission).value();
             return execute_published_jit(
@@ -1554,8 +1577,8 @@ def delete_equality():
         MachineAddress side_exit_thunk =
             detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&inline_tag_guard_side_exit));
-        auto emission =
-            emit_aarch64_from_cfg(*graph, locations, cache, side_exit_thunk);
+        auto emission = emit_aarch64_from_cfg(
+            *graph, locations, cache, {side_exit_thunk, no_side_exit_thunk()});
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
         Value input = Value::from_smi(42);
@@ -1630,8 +1653,9 @@ def delete_equality():
                 detail::MachineAddressAccess::from_pointer(
                     reinterpret_cast<const void *>(
                         &inline_tag_guard_side_exit));
-            auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
-                                                  side_exit_thunk);
+            auto emission =
+                emit_aarch64_from_cfg(*graph, locations, cache,
+                                      {side_exit_thunk, no_side_exit_thunk()});
             EXPECT_TRUE(emission);
             return std::move(emission).value();
         };
@@ -1746,8 +1770,8 @@ def delete_equality():
         MachineAddress side_exit_thunk =
             detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&inline_tag_guard_side_exit));
-        auto emission =
-            emit_aarch64_from_cfg(*graph, locations, cache, side_exit_thunk);
+        auto emission = emit_aarch64_from_cfg(
+            *graph, locations, cache, {side_exit_thunk, no_side_exit_thunk()});
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 
@@ -1814,8 +1838,8 @@ def delete_equality():
         MachineAddress side_exit_thunk =
             detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&inline_tag_guard_side_exit));
-        auto emission =
-            emit_aarch64_from_cfg(*graph, locations, cache, side_exit_thunk);
+        auto emission = emit_aarch64_from_cfg(
+            *graph, locations, cache, {side_exit_thunk, no_side_exit_thunk()});
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 
@@ -1884,8 +1908,8 @@ def delete_equality():
         MachineAddress side_exit_thunk =
             detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&inline_tag_guard_side_exit));
-        auto emission =
-            emit_aarch64_from_cfg(*graph, locations, cache, side_exit_thunk);
+        auto emission = emit_aarch64_from_cfg(
+            *graph, locations, cache, {side_exit_thunk, no_side_exit_thunk()});
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 
@@ -3509,7 +3533,7 @@ def replace_equal():
         }
         CodeCache cache;
         ASSERT_TRUE(emit_aarch64_from_cfg(*output.graph, assignments, cache,
-                                          no_side_exit_thunk()));
+                                          no_runtime_targets()));
     }
 
     TEST(AArch64Execution, EmitsExplicitMachineCopiesWithoutAssignments)
@@ -3544,7 +3568,7 @@ def replace_equal():
         const EffectiveAssignments locations({}, {});
         AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
         generate_aarch64_assembly(*graph, locations, assembler,
-                                  no_side_exit_thunk());
+                                  no_runtime_targets());
         CodeCache cache;
         auto finalization = assembler.emitter().finalize(cache);
         ASSERT_TRUE(finalization);
@@ -3589,7 +3613,7 @@ def replace_equal():
         AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
 
         generate_aarch64_assembly(*graph, locations, assembler,
-                                  no_side_exit_thunk());
+                                  no_runtime_targets());
         CodeCache cache;
         Result<CodeAllocation, JitCodeError> finalization =
             assembler.emitter().finalize(cache);
@@ -3650,7 +3674,7 @@ def replace_equal():
         AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
 
         generate_aarch64_assembly(*graph, locations, assembler,
-                                  no_side_exit_thunk());
+                                  no_runtime_targets());
         CodeCache cache;
         Result<CodeAllocation, JitCodeError> finalization =
             assembler.emitter().finalize(cache);
@@ -3686,7 +3710,7 @@ def replace_equal():
         AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
 
         generate_aarch64_assembly(*graph, locations, assembler,
-                                  no_side_exit_thunk());
+                                  no_runtime_targets());
         CodeCache cache;
         Result<CodeAllocation, JitCodeError> finalization =
             assembler.emitter().finalize(cache);
@@ -3730,7 +3754,7 @@ def replace_equal():
 
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(*output.graph, assignments, cache,
-                                              no_side_exit_thunk());
+                                              no_runtime_targets());
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 
@@ -3951,7 +3975,7 @@ def replace_equal():
             CodeCache cache;
             Result<PublishedCode, JitCodeError> emission =
                 emit_aarch64_from_cfg(*output.graph, assignments, cache,
-                                      no_side_exit_thunk());
+                                      no_runtime_targets());
             ASSERT_TRUE(emission);
             const PublishedCode &code = emission.value();
             size_t index = first_conditional_branch_index(code);
@@ -4039,7 +4063,7 @@ def replace_equal():
 
         CodeCache cache;
         Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
-            *output.graph, assignments, cache, no_side_exit_thunk());
+            *output.graph, assignments, cache, no_runtime_targets());
         ASSERT_TRUE(emission);
         uint64_t a = static_cast<uint64_t>(Value::from_smi(7).as.integer);
         uint64_t b = static_cast<uint64_t>(Value::from_smi(8).as.integer);
@@ -4062,16 +4086,14 @@ def replace_equal():
         CodeCache cache;
         auto result = emit_aarch64_from_cfg(*builder.finalize(),
                                             EffectiveAssignments({}, {}), cache,
-                                            no_side_exit_thunk());
+                                            no_runtime_targets());
         ASSERT_FALSE(result);
         EXPECT_EQ(JitCodeError::StackOffsetOutOfRange, result.error());
     }
 
-    TEST(AArch64Execution, InterpreterLocalsDoNotDisplaceFloatSpills)
+    TEST(AArch64Execution, BoxesWithManyInterpreterLocalsWithoutSpilling)
     {
         PythonJitExecutionFixture fixture;
-        // Putting the first spill below these locals would exceed the
-        // encodable offset even though the compiled body needs one slot.
         std::wstring source = L"def calculate(a, b):\n";
         for(int i = 0; i < 34; ++i)
         {
@@ -4089,7 +4111,7 @@ calculate(5.0, 2.0)
         fixture.execute_module(source.c_str());
         ASSERT_FALSE(fixture.thread()->has_pending_exception());
         ASSERT_TRUE(fixture.jit_compile(L"calculate"));
-        ASSERT_EQ(1u, fixture.code_object(L"calculate")
+        ASSERT_EQ(0u, fixture.code_object(L"calculate")
                           ->get_jit_code()
                           ->managed_frame_spill_extent());
         ThreadState *thread = fixture.thread();
@@ -4111,7 +4133,7 @@ calculate(5.0, 2.0)
         EXPECT_DOUBLE_EQ(3.0, result.raw_value().get_ptr<Float>()->value());
     }
 
-    TEST(AArch64Execution, ReloadsFloatSpillAfterBoxingBeforeBranch)
+    TEST(AArch64Execution, KeepsDifferenceInRegisterWhileBoxingBeforeBranch)
     {
         class Observer : public JitCompilationObserver
         {
@@ -4126,46 +4148,13 @@ calculate(5.0, 2.0)
                     InstructionKind::ConditionalBranch,
                     entry->instruction_at(entry->instructions().size() - 1)
                         .kind());
-                bool stored = false;
                 for(Instruction instruction: entry->instructions())
                 {
-                    if(instruction.kind() ==
-                       InstructionKind::RegisterStoreStack)
-                    {
-                        auto store =
-                            instruction.as<RegisterStoreStackInstruction>();
-                        if(store.destination().kind() ==
-                           StackLocationKind::SpillSlot)
-                        {
-                            EXPECT_EQ(RegisterClass::SIMD,
-                                      store.source().register_class());
-                            EXPECT_EQ(-8, store.destination().byte_offset());
-                            stored = true;
-                        }
-                    }
                     if(instruction.kind() == InstructionKind::BoxF64)
-                    {
-                        EXPECT_TRUE(stored);
                         saw_box = true;
-                    }
-                    if(instruction.kind() == InstructionKind::RegisterLoadStack)
-                    {
-                        auto load =
-                            instruction.as<RegisterLoadStackInstruction>();
-                        if(load.source().kind() == StackLocationKind::SpillSlot)
-                        {
-                            EXPECT_EQ(-8, load.source().byte_offset());
-                            EXPECT_EQ(RegisterClass::SIMD,
-                                      load.destination().register_class());
-                            EXPECT_TRUE(saw_box);
-                            saw_reload = true;
-                        }
-                    }
                 }
             }
-
             bool saw_box = false;
-            bool saw_reload = false;
         };
 
         PythonJitExecutionFixture fixture;
@@ -4184,10 +4173,7 @@ calculate(5.0, 2.0)
         ASSERT_TRUE(
             fixture.jit_compile(L"calculate", JitCompilerOptions{&observer}));
         ASSERT_TRUE(observer.saw_box);
-        ASSERT_TRUE(observer.saw_reload);
         ASSERT_TRUE(fixture.is_jit_compiled(L"calculate"));
-        // Inspect the raw spill in a standalone frame before exercising the
-        // same body through the interpreter's managed stack.
         ThreadState *thread = fixture.thread();
         StackRoot<TValue<Float>> lhs(thread,
                                      thread->make_object_value<Float>(3.25));
@@ -4195,7 +4181,7 @@ calculate(5.0, 2.0)
                                      thread->make_object_value<Float>(1.0));
         CodeObject *code = fixture.code_object(L"calculate");
         JitCodeObject *compiled = code->get_jit_code();
-        ASSERT_EQ(1u, compiled->managed_frame_spill_extent());
+        ASSERT_EQ(0u, compiled->managed_frame_spill_extent());
         alignas(16) std::array<Value, 64> frame;
         frame.fill(Value::not_present());
         Value *fp = frame.data() + 32;
@@ -4207,7 +4193,7 @@ calculate(5.0, 2.0)
                                             *thread, fp, *code, *compiled));
         ASSERT_TRUE(has_native_layout<Float>(result.raw_value()));
         EXPECT_DOUBLE_EQ(2.25, result.raw_value().get_ptr<Float>()->value());
-        EXPECT_EQ(std::bit_cast<int64_t>(2.25), fp[-1].as.integer);
+        EXPECT_EQ(Value::not_present(), fp[-1]);
 
         thread->get_machine()->clear_safepoint_request();
         thread->set_trace_interpreter_instructions(true);
@@ -4278,7 +4264,7 @@ subtract(5.0, 2.0)
             << trace;
     }
 
-    TEST(AArch64Execution, MachineReusesF64SpillSlotAcrossNativeCalls)
+    TEST(AArch64Execution, KeepsF64ValuesInRegistersAcrossRepeatedBoxing)
     {
         test::VmTestContext context;
         ThreadState::ActivationScope activation_scope(context.thread());
@@ -4312,38 +4298,10 @@ subtract(5.0, 2.0)
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;
-        ASSERT_EQ(1u, output.managed_frame_spill_extent);
-        // Each call spills a different value to the same physical frame slot.
-        size_t stores = 0;
-        size_t loads = 0;
-        for(Instruction instruction:
-            output.graph->normal_entry_block()->instructions())
-        {
-            if(instruction.kind() == InstructionKind::RegisterStoreStack)
-            {
-                StackLocation slot =
-                    instruction.as<RegisterStoreStackInstruction>()
-                        .destination();
-                EXPECT_EQ(StackLocationKind::SpillSlot, slot.kind());
-                EXPECT_EQ(-8, slot.byte_offset());
-                EXPECT_EQ(stores, loads);
-                ++stores;
-            }
-            if(instruction.kind() == InstructionKind::RegisterLoadStack)
-            {
-                StackLocation slot =
-                    instruction.as<RegisterLoadStackInstruction>().source();
-                EXPECT_EQ(StackLocationKind::SpillSlot, slot.kind());
-                EXPECT_EQ(-8, slot.byte_offset());
-                EXPECT_EQ(stores, loads + 1);
-                ++loads;
-            }
-        }
-        EXPECT_EQ(2u, stores);
-        EXPECT_EQ(2u, loads);
+        EXPECT_EQ(0u, output.managed_frame_spill_extent);
         CodeCache cache;
         Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
-            *output.graph, assignments, cache, no_side_exit_thunk());
+            *output.graph, assignments, cache, boxing_targets(context));
         ASSERT_TRUE(emission);
         Value boxed_result;
         boxed_result.as.integer = static_cast<int64_t>(
@@ -4400,7 +4358,7 @@ subtract(5.0, 2.0)
 
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(*output.graph, assignments, cache,
-                                              no_side_exit_thunk());
+                                              boxing_targets(context));
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 
@@ -4565,7 +4523,7 @@ subtract(5.0, 2.0)
 
         CodeCache cache(2 * CodeCache::DefaultSlabSize);
         auto emission = emit_aarch64_from_cfg(*output.graph, assignments, cache,
-                                              no_side_exit_thunk());
+                                              boxing_targets(context));
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 

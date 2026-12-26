@@ -114,12 +114,6 @@ namespace cl::jit
                 reinterpret_cast<const void *>(handler));
         }
 
-        MachineAddress box_float_address()
-        {
-            return detail::MachineAddressAccess::from_pointer(
-                reinterpret_cast<const void *>(&box_float));
-        }
-
         void emit_binary_logical_smi(AArch64MacroAssembler &assembler,
                                      const EffectiveAssignments &assignments,
                                      BinaryLogicalSMIInstruction logical)
@@ -424,7 +418,7 @@ namespace cl::jit
                                   const EffectiveAssignments &assignments,
                                   const SideExitBindings &bindings,
                                   AArch64MacroAssembler &assembler,
-                                  MachineAddress side_exit_thunk)
+                                  AArch64RuntimeTargets targets)
     {
         const std::vector<const Block *> layout =
             ordered_blocks(graph, BlockOrder::Forward);
@@ -734,8 +728,7 @@ namespace cl::jit
                     }
                     assert(gpr(assignments.result(box_instruction.id()))
                                .encoding() == 0);
-                    assembler.mov(XRegister(0), AArch64ThreadStateRegister);
-                    assembler.bl(box_float_address());
+                    assembler.bl(targets.box_f64);
                     break;
                 }
 
@@ -1077,21 +1070,20 @@ namespace cl::jit
                     *graph.storage(), *graph.bytecode_state_order(), binding);
             ConstantPoolEntry entry = assembler.add_transition_program(program);
             assembler.adr(XRegister(16), entry);
-            assembler.b(side_exit_thunk, XRegister(17));
+            assembler.b(targets.side_exit_thunk, XRegister(17));
         }
     }
 
     void generate_aarch64_assembly(const ControlFlowGraph &graph,
                                    const EffectiveAssignments &assignments,
                                    AArch64MacroAssembler &assembler,
-                                   MachineAddress side_exit_thunk)
+                                   AArch64RuntimeTargets targets)
     {
         assert(graph.is_published());
         assert(graph.ir_level() == IRLevel::Machine);
         const SideExitBindings bindings =
             build_aarch64_side_exit_bindings(graph, assignments);
-        generate_assembly(graph, assignments, bindings, assembler,
-                          side_exit_thunk);
+        generate_assembly(graph, assignments, bindings, assembler, targets);
     }
 
     namespace
@@ -1101,11 +1093,10 @@ namespace cl::jit
                       const EffectiveAssignments &assignments,
                       const SideExitBindings &bindings,
                       AArch64ValuePoolMode pool_mode,
-                      MachineAddress side_exit_thunk)
+                      AArch64RuntimeTargets targets)
         {
             AArch64MacroAssembler assembler(pool_mode);
-            generate_assembly(graph, assignments, bindings, assembler,
-                              side_exit_thunk);
+            generate_assembly(graph, assignments, bindings, assembler, targets);
             CodeAllocation allocation =
                 CL_TRY(assembler.emitter().finalize(cache));
             size_t tagged_value_count =
@@ -1121,7 +1112,7 @@ namespace cl::jit
     Result<PublishedCode, JitCodeError>
     emit_aarch64_from_cfg(const ControlFlowGraph &graph,
                           const EffectiveAssignments &assignments,
-                          CodeCache &cache, MachineAddress side_exit_thunk)
+                          CodeCache &cache, AArch64RuntimeTargets targets)
     {
         assert(graph.is_published());
         assert(graph.ir_level() == IRLevel::Machine);
@@ -1140,14 +1131,13 @@ namespace cl::jit
             build_aarch64_side_exit_bindings(graph, assignments);
         Result<PublishedCode, JitCodeError> near =
             generate_code(graph, cache, assignments, bindings,
-                          AArch64ValuePoolMode::NearLiteral, side_exit_thunk);
+                          AArch64ValuePoolMode::NearLiteral, targets);
         if(near || near.error() != JitCodeError::PoolOutOfRange)
         {
             return near;
         }
         return generate_code(graph, cache, assignments, bindings,
-                             AArch64ValuePoolMode::FarPageRelative,
-                             side_exit_thunk);
+                             AArch64ValuePoolMode::FarPageRelative, targets);
     }
 
 }  // namespace cl::jit
