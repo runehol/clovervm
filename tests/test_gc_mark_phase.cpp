@@ -483,13 +483,13 @@ TEST(GCCloverHeapAdapter, FullCollectionPromotesAcrossThreadsAndMovesOldAgain)
     run();
 
     // Construct test sources directly while production layouts remain stable.
-    auto make_young = [&](cl::BumpHeap &heap, double value) {
+    auto make_young = [&](cl::YoungBumpAllocator &heap, double value) {
         auto *obj =
             cl::construct_object<cl::Float>(heap, vm.float_class(), value);
         obj->set_generation_state(cl::HeapGenerationState::Young);
         return obj;
     };
-    auto &young = thread.young_heap_for_testing();
+    auto &young = thread.young_allocator_for_testing();
     auto *local = make_young(young, 1.25);
     cl::RegisteredBorrowedHeapRoot<cl::Float> local_root(&thread, &local);
     cl::BorrowedHeap<cl::Float> local_view(&local);
@@ -500,17 +500,18 @@ TEST(GCCloverHeapAdapter, FullCollectionPromotesAcrossThreadsAndMovesOldAgain)
     cl::StackHeapRoot<cl::List> list(&thread,
                                      thread.make_object_raw<cl::List>());
     list->append(context.thread(), cl::Value::from_oop(local));
-    auto &departed = vm.make_new_thread()->young_heap_for_testing();
+    auto &departed = vm.make_new_thread()->young_allocator_for_testing();
     auto *other = make_young(departed, 2.5);
     cl::StackRoot<cl::TValue<cl::Float>> other_root(
         &thread, cl::TValue<cl::Float>::from_oop(other));
     cl::RegisteredRoot<> other_value(&thread, other_root.raw_value());
     cl::RegisteredHeapRoot<cl::Float> other_heap(&thread, other);
+    cl::BumpSpace &retired = departed.space();
     auto *dedicated = departed.allocate(cl::DefaultSlabSize);
     vm.pop_thread_for_testing();
 
     // The live nursery follows a retired entry in the VM heap inventory.
-    auto &fresh = vm.make_new_thread()->young_heap_for_testing();
+    auto &fresh = vm.make_new_thread()->young_allocator_for_testing();
     auto *cursor = make_young(fresh, 4.5);
     for(int round = 0; round < 2; ++round)
     {
@@ -520,7 +521,7 @@ TEST(GCCloverHeapAdapter, FullCollectionPromotesAcrossThreadsAndMovesOldAgain)
         run();
 
         std::array spaces{cl::gc::EvacuationSource{
-            &vm.old_heap_for_testing(), cl::HeapGenerationState::Old}};
+            &vm.old_heap_for_testing().space(), cl::HeapGenerationState::Old}};
         cl::gc::EvacuationSources old(spaces);
         ASSERT_NE(before, local);
         ASSERT_NE(other_before, other_root.extract());
@@ -536,10 +537,10 @@ TEST(GCCloverHeapAdapter, FullCollectionPromotesAcrossThreadsAndMovesOldAgain)
         EXPECT_EQ(1.25, local->value());
         EXPECT_EQ(2.5, other_root.extract()->value());
         EXPECT_EQ(cl::Value::from_oop(local), list->item_unchecked(0));
-        EXPECT_EQ(&young, &thread.young_heap_for_testing());
+        EXPECT_EQ(&young, &thread.young_allocator_for_testing());
         EXPECT_EQ(0u, young.bytes_used());
-        EXPECT_EQ(0u, departed.bytes_used());
-        departed.visit_slabs([](cl::SlabAllocator &) { ADD_FAILURE(); });
+        EXPECT_EQ(0u, retired.accounted_bytes());
+        retired.visit_slabs([](cl::SlabAllocator &) { ADD_FAILURE(); });
         EXPECT_EQ(0u, fresh.bytes_used());
         EXPECT_EQ(cursor, make_young(fresh, 4.5));
         EXPECT_FALSE(

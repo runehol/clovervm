@@ -645,13 +645,11 @@ namespace cl
         return result;
     }
 
-    BumpHeap *VirtualMachine::make_young_heap()
+    BumpSpace &VirtualMachine::make_young_space()
     {
-        return young_heaps
-            .emplace_back(std::make_unique<BumpHeap>(
-                slab_pool, value_collectible_ptr_tag,
-                &collection_policy_.nursery_pressure()))
-            .get();
+        return *young_spaces.emplace_back(std::make_unique<BumpSpace>(
+            slab_pool, value_collectible_ptr_tag,
+            &collection_policy_.nursery_pressure()));
     }
 
     StableHeap *VirtualMachine::make_stable_heap()
@@ -757,22 +755,13 @@ namespace cl
         start += CollectionClock::now() - before;
     }
 
-    void VirtualMachine::reset_young_heaps()
+    void VirtualMachine::reset_young_spaces()
     {
-        // Both inventories follow creation order. Only young_heaps keeps
-        // retired entries, so a single pass can skip those gaps.
-        auto live = threads.begin();
-        for(auto &young: young_heaps)
-        {
-            if(live != threads.end() && (*live)->young_heap_ == young.get())
-            {
-                young->reset_after_collection();
-                ++live;
-            }
-            else
-                young->release_slabs();
-        }
-        assert(live == threads.end());
+        for(const auto &thread: threads)
+            thread->young_allocator_.reset_after_collection();
+        for(const auto &space: young_spaces)
+            if(space->is_retired())
+                space->release_retired_slabs();
     }
 
     void
@@ -780,8 +769,8 @@ namespace cl
     {
         {
             std::vector<gc::EvacuationSource> spaces;
-            spaces.reserve(young_heaps.size());
-            for(const auto &young: young_heaps)
+            spaces.reserve(young_spaces.size());
+            for(const auto &young: young_spaces)
                 spaces.push_back({young.get(), HeapGenerationState::Young});
 
             // The current old heap receives survivors and is never a source.
@@ -807,7 +796,7 @@ namespace cl
             reset_remembered_sets();
             observe_collection(adapter, start);
         }
-        reset_young_heaps();
+        reset_young_spaces();
     }
 
     void VirtualMachine::run_full_collection(gc::CollectionSample &sample,
@@ -817,10 +806,10 @@ namespace cl
         BumpHeap next_old(slab_pool, value_collectible_ptr_tag);
         {
             std::vector<gc::EvacuationSource> spaces;
-            spaces.reserve(young_heaps.size() + 1);
-            for(const auto &young: young_heaps)
+            spaces.reserve(young_spaces.size() + 1);
+            for(const auto &young: young_spaces)
                 spaces.push_back({young.get(), HeapGenerationState::Young});
-            spaces.push_back({&old_heap, HeapGenerationState::Old});
+            spaces.push_back({&old_heap.space(), HeapGenerationState::Old});
             gc::EvacuationSources sources(spaces);
             gc::EvacuationDestinations destinations(
                 next_old, *stable_heaps.front(), &sample.promoted_bytes);
@@ -845,7 +834,7 @@ namespace cl
         slab_pool.set_full_collection_cache_target(
             next_old.ordinary_slab_count());
         old_heap = std::move(next_old);
-        reset_young_heaps();
+        reset_young_spaces();
     }
 
     void VirtualMachine::request_collection(CollectionKind kind)
@@ -870,8 +859,12 @@ namespace cl
         gc::CollectionSample sample{kind};
         sample.mutator_duration =
             duration_cast<nanoseconds>(CollectionClock::now() - mutator_start_);
-        for(const auto &heap: young_heaps)
-            sample.young_allocated_bytes += heap->bytes_used();
+        // Closed extents include all allocations from retired threads.
+        for(const auto &space: young_spaces)
+            sample.young_allocated_bytes += space->accounted_bytes();
+        for(const auto &thread: threads)
+            sample.young_allocated_bytes +=
+                thread->young_allocator_.active_bytes();
         for(const auto &heap: stable_heaps)
             sample.stable_allocated_bytes += heap->allocated_bytes();
         sample.stable_allocated_bytes -=

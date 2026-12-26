@@ -41,7 +41,7 @@ a full collection, including simultaneous crossings. Otherwise the pressure
 is from the nursery. A disabled budget never reports over budget.
 
 Charge mutator slab acquisitions once, including cached and oversized mappings.
-Keep expansion charges in [BumpHeap](../src/memory/bump_heap.cpp),
+Keep expansion charges in [BumpSpace](../src/memory/bump_heap.cpp),
 [StableSizeClass](../src/memory/stable_size_class.cpp) and
 [StableHeap](../src/memory/stable_heap.cpp). An allocation within an existing
 slab adds no pressure. Old and immortal heaps have no pressure counter. A zero
@@ -132,7 +132,7 @@ record for the same owner. A bare poll does not run the verifier.
 ## Minor and full collections
 
 The [VM](../src/runtime/virtual_machine.cpp) shares `visit_collection_roots`
-and `reset_young_heaps` across both paths. The [tracing collector](../src/gc/tracing_collector.h)
+and `reset_young_spaces` across both paths. The [tracing collector](../src/gc/tracing_collector.h)
 is independent of scheduling. The [adapter](../src/gc/clover_heap_adapter.h)
 defines which targets participate.
 

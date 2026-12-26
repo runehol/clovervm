@@ -11,7 +11,7 @@ namespace cl::gc
     EvacuationSources::EvacuationSources(
         std::span<const EvacuationSource> sources) noexcept
     {
-        heaps_.reserve(sources.size());
+        spaces_.reserve(sources.size());
         for(const EvacuationSource &source: sources)
         {
             if(source.space == nullptr)
@@ -26,7 +26,7 @@ namespace cl::gc
             auto kind = source.generation == HeapGenerationState::Young
                             ? EvacuationSourceKind::Young
                             : EvacuationSourceKind::Old;
-            heaps_.push_back(source.space);
+            spaces_.push_back(source.space);
             source.space->visit_slabs(
                 [kind](SlabAllocator &slab) { slab.begin_evacuation(kind); });
         }
@@ -34,8 +34,8 @@ namespace cl::gc
 
     EvacuationSources::~EvacuationSources()
     {
-        for(BumpHeap *heap: heaps_)
-            heap->visit_slabs(
+        for(BumpSpace *space: spaces_)
+            space->visit_slabs(
                 [](SlabAllocator &slab) { slab.end_evacuation(); });
     }
 

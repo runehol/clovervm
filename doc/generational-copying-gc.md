@@ -83,15 +83,16 @@ of reachability. Finish weak repair and native teardown before storage reuse.
 
 ### Heap ownership and allocation
 
-The VM owns the heaps and their shared slab pool. Each thread borrows a
-young heap for new movable objects and a stable heap for allocations that
-require a fixed address. The collector alone allocates into the old heap.
+The VM owns the heaps and their shared slab pool. Each thread embeds a
+young allocation cursor and borrows a young space for new movable objects.
+It borrows a stable heap for objects that require a fixed address.
+The collector alone allocates into the old heap.
 A survivor can outlive its allocating thread, so its destination is
 independent of which thread allocated it.
 
 ```text
 VirtualMachine
-├── young_heaps     BumpHeap per thread    ← movable allocations
+├── young_spaces    BumpSpace per thread    ← movable allocations
 ├── stable_heaps    StableHeap per thread  ← stable allocations
 ├── old_heap        one shared BumpHeap    ← collector copies only
 └── immortal heap   one shared BumpHeap    ← canonical interned objects

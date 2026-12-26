@@ -509,7 +509,7 @@ namespace cl
         friend class ThreadState;
 
         jit::CodeCache *make_code_cache();
-        BumpHeap *make_young_heap();
+        BumpSpace &make_young_space();
         StableHeap *make_stable_heap();
         gc::RememberedSet *make_remembered_set();
         void record_new_immortal_owner(HeapObject *owner);
@@ -525,7 +525,7 @@ namespace cl
         void observe_collection(const gc::CloverHeapAdapter &adapter,
                                 CollectionClock::time_point &start);
         void collect(CollectionKind kind);
-        void reset_young_heaps();
+        void reset_young_spaces();
         void run_minor_collection(CollectionClock::time_point &start);
         void run_full_collection(gc::CollectionSample &sample,
                                  CollectionClock::time_point &start);
@@ -578,7 +578,7 @@ namespace cl
         CollectionClock::time_point mutator_start_ = CollectionClock::now();
         BumpHeap old_heap{slab_pool, value_collectible_ptr_tag};
         // Thread exit leaves its allocations available to future collections.
-        std::vector<std::unique_ptr<BumpHeap>> young_heaps;
+        std::vector<std::unique_ptr<BumpSpace>> young_spaces;
         std::vector<std::unique_ptr<StableHeap>> stable_heaps;
         // Retain each thread's records in the VM inventory after thread exit.
         std::vector<std::unique_ptr<gc::RememberedSet>> remembered_sets_;

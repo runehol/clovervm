@@ -197,7 +197,7 @@ namespace
             auto first_before = snapshot_payload(first);
             auto second_before = snapshot_payload(second);
             std::array spaces{
-                EvacuationSource{&nursery, HeapGenerationState::Young}};
+                EvacuationSource{&nursery.space(), HeapGenerationState::Young}};
             EvacuationSources sources(spaces);
             EvacuationDestinations destinations(old, non_moving);
             auto placement = [second](HeapObject *object) {
@@ -320,8 +320,8 @@ namespace
                     EXPECT_TRUE(recorded.contains(object));
                 }
 
-                std::array spaces{
-                    EvacuationSource{&nursery, HeapGenerationState::Young}};
+                std::array spaces{EvacuationSource{&nursery.space(),
+                                                   HeapGenerationState::Young}};
                 EvacuationSources sources(spaces);
                 EvacuationDestinations destinations(old, non_moving);
                 auto placement = [](HeapObject *) {
@@ -382,7 +382,7 @@ namespace
         ASSERT_EQ(1u, slab->stable_slot_index(reinterpret_cast<char *>(owner)));
 
         std::array spaces{
-            EvacuationSource{&nursery, HeapGenerationState::Young}};
+            EvacuationSource{&nursery.space(), HeapGenerationState::Young}};
         EvacuationSources sources(spaces);
         EvacuationDestinations destinations(next_old, stable);
         auto placement = [](HeapObject *) { return CopyDestination::Stable; };
@@ -477,7 +477,7 @@ namespace
             connect(large, 0, a);
 
             std::array spaces{
-                EvacuationSource{&nursery, HeapGenerationState::Young}};
+                EvacuationSource{&nursery.space(), HeapGenerationState::Young}};
             EvacuationSources sources(spaces);
             StableSpaces selected({&stable});
             CloverHeapAdapter adapter(
@@ -578,7 +578,7 @@ namespace
             connect(young, 0, live);
 
             std::array spaces{
-                EvacuationSource{&nursery, HeapGenerationState::Young}};
+                EvacuationSource{&nursery.space(), HeapGenerationState::Young}};
             EvacuationSources sources(spaces);
             StableSpaces selected({&stable});
             EvacuationDestinations destinations(old, stable);
@@ -759,8 +759,9 @@ namespace
             auto second_before = snapshot_payload(second);
             auto third_before = snapshot_payload(third);
             std::array spaces{
-                EvacuationSource{&nursery, HeapGenerationState::Young},
-                EvacuationSource{&previous_old, HeapGenerationState::Old}};
+                EvacuationSource{&nursery.space(), HeapGenerationState::Young},
+                EvacuationSource{&previous_old.space(),
+                                 HeapGenerationState::Old}};
             EvacuationSources sources(spaces);
             StableSpaces selected({&non_moving});
             EvacuationDestinations destinations(next_old, non_moving);
@@ -849,7 +850,7 @@ namespace
             connect(objects[0], 0, empty);
             root = objects[0];
             std::array spaces{
-                EvacuationSource{&nursery, HeapGenerationState::Young}};
+                EvacuationSource{&nursery.space(), HeapGenerationState::Young}};
             EvacuationSources sources(spaces);
             EvacuationDestinations destinations(old, non_moving);
             auto placement = [&](HeapObject *object) {
@@ -901,7 +902,7 @@ namespace
         connect(owner, 0, young);
         HeapObject *root = owner;
         std::array spaces{
-            EvacuationSource{&nursery, HeapGenerationState::Young}};
+            EvacuationSource{&nursery.space(), HeapGenerationState::Young}};
         EvacuationSources sources(spaces);
         EvacuationDestinations destinations(old, stable);
         auto placement = [](HeapObject *) { return CopyDestination::Old; };
@@ -943,7 +944,7 @@ namespace
             EXPECT_NE(dead, slot.load_pointer());
         });
         std::array spaces{
-            EvacuationSource{&nursery, HeapGenerationState::Young}};
+            EvacuationSource{&nursery.space(), HeapGenerationState::Young}};
         EvacuationSources sources(spaces);
         EvacuationDestinations destinations(old, stable);
         auto placement = [](HeapObject *) { return CopyDestination::Old; };

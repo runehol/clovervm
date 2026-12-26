@@ -35,31 +35,23 @@ namespace cl
         platform::deallocate_virtual_memory(start_ptr, slab_size);
     }
 
-    void SlabAllocator::initialize(SlabMode mode, size_t offset, size_t stride)
+    BumpCursor SlabAllocator::initialize_bump(size_t offset)
     {
         assert(mode_ == SlabMode::Uninitialized);
-        assert(mode != SlabMode::Uninitialized);
         assert(offset >= sizeof(SlabAllocator *));
-        if(mode == SlabMode::Stable)
-        {
-            initialize_stable(offset, stride);
-            mode_ = mode;
-            return;
-        }
-
-        assert(stride == 0);
         assert(offset < value_ptr_granularity && offset < slab_size);
-        curr_ptr = start_ptr + offset;
-        char *mapping_end = start_ptr + slab_size;
-        size_t usable_bytes = static_cast<size_t>(mapping_end - curr_ptr);
+        mode_ = SlabMode::Bump;
+        first_slot = start_ptr + offset;
+        size_t usable_bytes = slab_size - offset;
         usable_bytes -= usable_bytes % value_ptr_granularity;
-        allocation_end_ptr = curr_ptr + usable_bytes;
-        first_slot = curr_ptr;
-        mode_ = mode;
+        return BumpCursor(first_slot, first_slot + usable_bytes);
     }
 
     void SlabAllocator::initialize_stable(size_t offset, size_t stride)
     {
+        assert(mode_ == SlabMode::Uninitialized);
+        assert(offset >= sizeof(SlabAllocator *));
+        mode_ = SlabMode::Stable;
         if(unlikely(offset >= value_ptr_granularity || offset >= slab_size ||
                     stride == 0))
         {
@@ -224,8 +216,6 @@ namespace cl
     {
         assert(mode_ == SlabMode::Bump);
         assert(evacuation_source_ == EvacuationSourceKind::None);
-        curr_ptr = nullptr;
-        allocation_end_ptr = nullptr;
         first_slot = nullptr;
         mode_ = SlabMode::Uninitialized;
     }

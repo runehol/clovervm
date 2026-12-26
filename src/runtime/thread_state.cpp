@@ -85,9 +85,9 @@ namespace cl
 
     ThreadState::ThreadState(VirtualMachine *_machine,
                              jit::CodeCache *_code_cache)
-        : machine(_machine), code_cache_(_code_cache),
+        : young_allocator_(_machine->make_young_space()), machine(_machine),
+          code_cache_(_code_cache),
           safepoint_requests_(&machine->safepoint_requests()),
-          young_heap_(machine->make_young_heap()),
           stable_heap_(machine->make_stable_heap()),
           remembered_set_(machine->make_remembered_set()), stack(1024 * 1024)
     {

@@ -20,11 +20,12 @@ evacuation. This contract covers their common storage.
 
 | Allocator | Slab role | Discovery and release |
 |---|---|---|
-| `BumpHeap` | `Bump` | The heap records all slabs. Its owner retires their contents before bulk release. |
+| `YoungBumpAllocator` and `BumpHeap` | `Bump` | The space records all slabs. Its owner retires their contents before bulk release. |
 | `StableHeap` | `Stable` | Size classes and dedicated slabs. Sweep can reclaim individual slots or return empty slabs. |
 
-The VM uses `BumpHeap` for young, old and immortal storage and `StableHeap`
-for collectible objects that must stay in place.
+The VM uses `YoungBumpAllocator` for young storage, `BumpHeap` for old and
+immortal storage, and `StableHeap` for collectible objects that must stay
+in place.
 
 ### Mapping and reuse
 
@@ -34,7 +35,8 @@ are 64 KiB. Every mapping, including a dedicated one, starts on a 64 KiB
 boundary. The logical length of a dedicated slab can differ from that alignment.
 
 `acquire_slab` hands out an uninitialized slab. The borrower calls
-`initialize(mode, offset, stride)` before allocation. A mode stays fixed
+`initialize_bump(offset)` or `initialize_stable(offset, stride)` before
+allocation. A mode stays fixed
 until deinitialization. The pool serializes acquisition and return. Ordinary
 allocation within a current slab takes no pool lock.
 
@@ -44,7 +46,7 @@ slab address for expected constant-time removal. The initial cache limit is
 `4 * DefaultAllocationBudget / DefaultSlabSize` mappings of its configured
 size (256 slabs or 16 MiB by default). Before retiring the sources of a full
 collection, set the limit to the larger of this floor and the number of
-pool-sized slabs in the new old heap. Each `BumpHeap` tracks that count as
+pool-sized slabs in the new old heap. Each `BumpSpace` tracks that count as
 it acquires and releases slabs, so setting the target needs no heap walk.
 Trim excess cached slabs immediately.
 This lets repeated full collections reuse a destination heap while bounding

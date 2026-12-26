@@ -11,28 +11,27 @@
 
 namespace cl
 {
-    BumpHeap::BumpHeap(SlabPool &pool, size_t allocation_offset,
-                       AllocationPressure *pressure)
-        : pool(&pool), allocation_offset(allocation_offset), pressure(pressure),
-          current_slab(initialize_slab(pool.acquire_slab(), pressure))
+    BumpSpace::BumpSpace(SlabPool &pool, size_t allocation_offset,
+                         AllocationPressure *pressure)
+        : pool(&pool), allocation_offset(allocation_offset), pressure(pressure)
     {
     }
 
-    BumpHeap::~BumpHeap() { release_slabs(); }
+    BumpSpace::~BumpSpace() { clear_slabs(nullptr); }
 
-    BumpHeap::BumpHeap(BumpHeap &&other) noexcept { take_state(other); }
+    BumpSpace::BumpSpace(BumpSpace &&other) noexcept { take_state(other); }
 
-    BumpHeap &BumpHeap::operator=(BumpHeap &&other) noexcept
+    BumpSpace &BumpSpace::operator=(BumpSpace &&other) noexcept
     {
         if(this != &other)
         {
-            release_slabs();
+            clear_slabs(nullptr);
             take_state(other);
         }
         return *this;
     }
 
-    void BumpHeap::take_state(BumpHeap &other) noexcept
+    void BumpSpace::take_state(BumpSpace &other) noexcept
     {
         assert(slabs.empty());
         pool = std::exchange(other.pool, nullptr);
@@ -41,13 +40,30 @@ namespace cl
         slabs.swap(other.slabs);
         ordinary_slab_count_ = std::exchange(other.ordinary_slab_count_, 0);
         current_slab = std::exchange(other.current_slab, nullptr);
-        bytes_reserved_outside_current_slab =
-            std::exchange(other.bytes_reserved_outside_current_slab, 0);
+        accounted_bytes_ = std::exchange(other.accounted_bytes_, 0);
     }
 
-    void BumpHeap::release_slabs() noexcept { clear_slabs(nullptr); }
+    BumpCursor BumpSpace::initialize()
+    {
+        assert(pool && slabs.empty() && !current_slab);
+        current_slab = pool->acquire_slab();
+        return initialize_slab(current_slab, pressure);
+    }
 
-    void BumpHeap::clear_slabs(SlabAllocator *retain) noexcept
+    void BumpSpace::retire(BumpCursor &cursor) noexcept
+    {
+        accounted_bytes_ += active_bytes(cursor);
+        cursor = {};
+        current_slab = nullptr;
+    }
+
+    void BumpSpace::release_retired_slabs() noexcept
+    {
+        assert(is_retired());
+        clear_slabs(nullptr);
+    }
+
+    void BumpSpace::clear_slabs(SlabAllocator *retain) noexcept
     {
         for(SlabAllocator *slab: slabs)
         {
@@ -58,19 +74,22 @@ namespace cl
         slabs.clear();
         ordinary_slab_count_ = 0;
         current_slab = nullptr;
-        bytes_reserved_outside_current_slab = 0;
+        accounted_bytes_ = 0;
     }
 
-    void BumpHeap::reset_after_collection()
+    void BumpSpace::reset_after_collection(BumpCursor &cursor)
     {
         assert(pool && current_slab);
         // Dedicated mappings never replace the ordinary allocation cursor.
-        SlabAllocator *cursor = current_slab;
-        clear_slabs(cursor);
-        current_slab = initialize_slab(cursor, nullptr);
+        SlabAllocator *retain = current_slab;
+        cursor = {};
+        clear_slabs(retain);
+        current_slab = retain;
+        cursor = initialize_slab(retain, nullptr);
     }
 
-    void BumpHeap::visit_slabs(absl::FunctionRef<void(SlabAllocator &)> visitor)
+    void
+    BumpSpace::visit_slabs(absl::FunctionRef<void(SlabAllocator &)> visitor)
     {
         for(SlabAllocator *slab: slabs)
         {
@@ -78,21 +97,21 @@ namespace cl
         }
     }
 
-    SlabAllocator *BumpHeap::initialize_slab(SlabAllocator *slab,
-                                             AllocationPressure *charge)
+    BumpCursor BumpSpace::initialize_slab(SlabAllocator *slab,
+                                          AllocationPressure *charge)
     {
-        slab->initialize(SlabMode::Bump, allocation_offset);
+        BumpCursor cursor = slab->initialize_bump(allocation_offset);
         slabs.push_back(slab);
         if(pool->is_ordinary_slab_size(slab->size()))
             ++ordinary_slab_count_;
         if(charge != nullptr)
             charge->account(slab->size());
-        return slab;
+        return cursor;
     }
 
-    char *BumpHeap::allocate_slow(size_t n_bytes)
+    char *BumpSpace::allocate_slow(BumpCursor &cursor, size_t n_bytes)
     {
-        SlabAllocator *slab;
+        char *memory;
         if(n_bytes >= LargeAllocationSize)
         {
             size_t padding =
@@ -104,19 +123,19 @@ namespace cl
                 fatal("large allocation size overflow");
             }
 
-            slab = initialize_slab(
+            BumpCursor dedicated = initialize_slab(
                 pool->acquire_slab(allocation_offset + aligned_size), pressure);
-            bytes_reserved_outside_current_slab += aligned_size;
+            accounted_bytes_ += aligned_size;
+            memory = dedicated.try_allocate(n_bytes);
         }
         else
         {
-            bytes_reserved_outside_current_slab +=
-                current_slab->bump_bytes_reserved();
-            current_slab = initialize_slab(pool->acquire_slab(), pressure);
-            slab = current_slab;
+            accounted_bytes_ += active_bytes(cursor);
+            current_slab = pool->acquire_slab();
+            cursor = initialize_slab(current_slab, pressure);
+            memory = cursor.try_allocate(n_bytes);
         }
 
-        char *memory = slab->bump_allocate(n_bytes);
         assert(memory != nullptr);
         return memory;
     }

@@ -333,7 +333,7 @@ namespace cl
             static_assert(IsRegisteredNativeLayout<T>::value);
             if constexpr(T::mobility == Mobility::Movable)
             {
-                return construct_object<T>(*young_heap_,
+                return construct_object<T>(young_allocator_,
                                            std::forward<Args>(args)...);
             }
             else
@@ -457,7 +457,10 @@ namespace cl
             LanguageMode language_mode,
             CompileContinuationInfo *compile_continuation_info = nullptr);
 
-        BumpHeap &young_heap_for_testing() { return *young_heap_; }
+        YoungBumpAllocator &young_allocator_for_testing()
+        {
+            return young_allocator_;
+        }
         gc::RememberedSet &remembered_set() { return *remembered_set_; }
         VirtualMachine *get_machine() const { return machine; }
         inline TValue<String> dunder_name(DunderName name) const;
@@ -509,11 +512,11 @@ namespace cl
         NOINLINE Shape *shape_of_inline_value(Value value) const;
 
         jit::TransitionExecutionContext transition_execution_context_;
+        YoungBumpAllocator young_allocator_;
         VirtualMachine *machine;
         jit::CodeCache *code_cache_;
         SafepointRequests *safepoint_requests_;
 
-        BumpHeap *young_heap_;
         StableHeap *stable_heap_;
         gc::RememberedSet *remembered_set_;
         std::array<ClassObject *, static_cast<size_t>(NativeLayoutId::Count)>

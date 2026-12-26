@@ -1,6 +1,7 @@
 #ifndef CL_SLAB_ALLOCATOR_H
 #define CL_SLAB_ALLOCATOR_H
 
+#include "memory/bump_cursor.h"
 #include "memory/heap_constants.h"
 #include "memory/slab_bitmap.h"
 #include "object_model/value_tags.h"
@@ -57,7 +58,8 @@ namespace cl
             return *reinterpret_cast<SlabAllocator *const *>(base);
         }
 
-        void initialize(SlabMode mode, size_t offset, size_t stride = 0);
+        BumpCursor initialize_bump(size_t offset);
+        void initialize_stable(size_t offset, size_t stride);
         // The caller has retired the entire slab.
         void bump_deinitialize();
         // Every slot must have been released and users must have dropped the
@@ -73,26 +75,10 @@ namespace cl
         // zero.
         size_t stable_allocated_slots_for_testing() const;
 
-        char *bump_allocate(size_t n_bytes)
+        char *bump_start() const
         {
             assert(mode_ == SlabMode::Bump);
-            size_t remaining =
-                static_cast<size_t>(allocation_end_ptr - curr_ptr);
-            if(unlikely(n_bytes > remaining))
-            {
-                return nullptr;
-            }
-            char *result = curr_ptr;
-            n_bytes = (n_bytes + value_ptr_granularity - 1) &
-                      ~(value_ptr_granularity - 1);
-            curr_ptr += n_bytes;
-            return result;
-        }
-
-        size_t bump_bytes_reserved() const
-        {
-            assert(mode_ == SlabMode::Bump);
-            return static_cast<size_t>(curr_ptr - first_slot);
+            return first_slot;
         }
 
         char *stable_allocate()
@@ -199,7 +185,6 @@ namespace cl
         StableSweepResult stable_apply_sweep();
 
     private:
-        void initialize_stable(size_t offset, size_t stride);
         void fill_stable_free_bitmap(SlabBitmap &free_slots) const;
         bool stable_sweep_is_valid() const;
         NOINLINE char *stable_allocate_slow();
@@ -221,8 +206,6 @@ namespace cl
         }
 
         char *start_ptr;
-        char *curr_ptr = nullptr;
-        char *allocation_end_ptr = nullptr;
         char *first_slot = nullptr;
         size_t slab_size;
         // Set bits represent free slots in stable slabs.

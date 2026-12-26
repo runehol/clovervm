@@ -58,8 +58,8 @@ namespace
     TEST_F(VMMinorCollection, ClearsSourceFlagsBeforeResumingAfterMinorAndFull)
     {
         auto check = [&] {
-            for(auto *heap:
-                {&thread->young_heap_for_testing(), &vm.old_heap_for_testing()})
+            for(auto *heap: {&thread->young_allocator_for_testing().space(),
+                             &vm.old_heap_for_testing().space()})
                 heap->visit_slabs([](const SlabAllocator &slab) {
                     EXPECT_EQ(EvacuationSourceKind::None,
                               slab.evacuation_source());
@@ -1013,7 +1013,7 @@ def replace(exc, value):
         for(unsigned i = 0; i < 10; ++i)
         {
             auto *before = old.get();
-            thread->young_heap_for_testing().allocate(DefaultSlabSize);
+            thread->young_allocator_for_testing().allocate(DefaultSlabSize);
             ASSERT_TRUE(vm.safepoint_requests().pending());
             ASSERT_EQ(Value::from_smi(42),
                       thread->run_clovervm_code_object(code.get()));
