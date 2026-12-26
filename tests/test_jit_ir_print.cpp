@@ -1,11 +1,11 @@
 #include "jit/ir_print.h"
 
 #include "jit/aarch64_allocation_constraints.h"
-#include "jit/aarch64_backend.h"
 #include "jit/compilation_session.h"
 #include "jit/emission_assignments.h"
 #include "jit/graph_builder.h"
 #include "jit/instruction.h"
+#include "jit/regalloc/allocator.h"
 #include "test_helpers.h"
 
 #include <gtest/gtest.h>
@@ -100,7 +100,7 @@ namespace cl::jit
             entry, TaggedValueRef(call));
         ControlFlowGraph *graph = builder.finalize();
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            allocate_and_materialize(
+            regalloc::allocate_and_materialize(
                 session, *graph, make_aarch64_allocation_constraints(*graph));
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
@@ -141,10 +141,16 @@ namespace cl::jit
                         {branch.condition_operand_index, AccessTiming::Early,
                          LocationRequirement::fixed(
                              PhysicalLocation::reg({RegisterClass::GPR, 1}))}});
+        // Require the copies on the edges, before the shared target.
+        overrides.emplace_back(
+            result, std::vector<ProgramValueUseConstraint>{},
+            ResultConstraint{AccessTiming::Late,
+                             LocationRequirement::fixed(PhysicalLocation::reg(
+                                 {RegisterClass::GPR, 0}))});
         AllocationConstraints constraints(platform.target(),
                                           std::move(overrides));
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            allocate_and_materialize(session, *graph, constraints);
+            regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;
@@ -192,37 +198,36 @@ namespace cl::jit
             entry, TaggedValueRef(saved));
         ControlFlowGraph *graph = builder.finalize();
 
-        // The exit arguments start after the checked value. The saved
-        // definition has a different location at each of its two uses.
-        AllocationConstraints platform =
+        // Clobber all GPRs at Late. The guard reads its input at Early,
+        // while the side exit must recover the saved value from a spill.
+        const AllocationConstraints platform =
             make_aarch64_allocation_constraints(*graph);
         std::vector<InstructionAllocationConstraints> overrides =
             platform.instruction_overrides();
-        for(InstructionAllocationConstraints &constraint: overrides)
+        for(auto &constraint: overrides)
         {
             if(constraint.instruction_id() == guard.id())
-            {
                 constraint = InstructionAllocationConstraints(
-                    guard, {{guard.side_exit_arguments_operand_index,
-                             AccessTiming::Late,
-                             LocationRequirement::fixed(PhysicalLocation::stack(
-                                 {StackLocationKind::SpillSlot, -7}))}});
-            }
+                    guard, constraint.input_overrides(),
+                    constraint.result_override(), constraint.temporaries(),
+                    platform.target()
+                        .register_class(RegisterClass::GPR)
+                        .members());
         }
         AllocationConstraints constraints(platform.target(),
                                           std::move(overrides));
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            allocate_and_materialize(session, *graph, constraints);
+            regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;
         EXPECT_EQ("graph {\n"
                   "bb0(%0@x0, %1@x1):\n"
-                  "  spill_slot(-7) = store x1\n"
-                  "  %2@x0 = inline_tag_guard_with_side_exit %0@x0, "
-                  "[%1@spill_slot(-7)] "
+                  "  spill_slot(-8) = store x1\n"
+                  "  %2 = inline_tag_guard_with_side_exit %0@x0, "
+                  "[%1@spill_slot(-8)] "
                   "{expected_class = smi, side_exit_region = sr0}\n"
-                  "  x0 = load spill_slot(-7)\n"
+                  "  x0 = load spill_slot(-8)\n"
                   "  bare_return %1@x0\n"
                   "}\n",
                   format_ir(*output.graph, assignments));

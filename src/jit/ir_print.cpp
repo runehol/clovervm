@@ -118,10 +118,15 @@ namespace cl::jit
             }
 
             void print_definition(fmt::memory_buffer &out,
-                                  InstructionId id) const
+                                  Instruction instruction) const
             {
+                const InstructionId id = instruction.id();
                 fmt::format_to(std::back_inserter(out), "%{}", result_id(id));
-                if(assignments_)
+                // Forwarding guards name an SSA value but have no result
+                // occurrence.
+                if(assignments_ &&
+                   instruction_kind_metadata(instruction.kind())
+                           .result_definition_kind == ResultDefinitionKind::Def)
                 {
                     fmt::format_to(
                         std::back_inserter(out), "@{}",
@@ -224,7 +229,7 @@ namespace cl::jit
             {
                 if(instruction.result_class() != ResultClass::None)
                 {
-                    state_.print_definition(out_, instruction.id());
+                    state_.print_definition(out_, instruction);
                     write(" = ");
                 }
                 write(instruction_mnemonic(class_name));
@@ -565,7 +570,7 @@ namespace cl::jit
         void print_parameter(fmt::memory_buffer &out, IRPrintState &state,
                              const Instruction &parameter)
         {
-            state.print_definition(out, parameter.id());
+            state.print_definition(out, parameter);
             switch(parameter.value_representation())
             {
                 case ValueRepresentation::TaggedValue:

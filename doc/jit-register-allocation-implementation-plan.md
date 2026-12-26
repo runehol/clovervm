@@ -925,7 +925,8 @@ with a compatible header and only spills below FP.
     `regalloc::allocate_and_materialize`. Check branch operands, temporaries,
     fixed call operands, spill reuse and side-exit recovery. Keep production
     compilation on the legacy driver until 9g.1.
-  - [ ] **9e.2c** Print forwarding guards without requiring a result occurrence.
+  - [x] **9e.2c** Annotate only ordinary definitions with physical locations.
+    Keep forwarding guards' SSA names and annotate their input occurrences.
   - [ ] **9e.2d** Verify the replacement pipeline independently of the legacy
     allocator's internal representation.
 
