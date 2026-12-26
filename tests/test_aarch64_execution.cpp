@@ -19,7 +19,7 @@
 #include "jit/jit_compiler.h"
 #include "jit/jit_config.h"
 #include "jit/machine_address_internal.h"
-#include "jit/register_allocator.h"
+#include "jit/regalloc/allocator.h"
 #include "jit_assignment_test_support.h"
 #include "memory/managed_frame_roots.h"
 #include "memory/root.h"
@@ -693,7 +693,8 @@ def delete_equality():
             AllocationConstraints constraints =
                 make_aarch64_allocation_constraints(*graph);
             Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-                allocate_and_materialize(session, *graph, constraints);
+                regalloc::allocate_and_materialize(session, *graph,
+                                                   constraints);
             ASSERT_TRUE(allocation);
             const auto &output = allocation.value();
             const auto &assignments = output.assignments;
@@ -921,7 +922,7 @@ def delete_equality():
         AllocationConstraints constraints(platform.target(),
                                           std::move(overrides));
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            allocate_and_materialize(session, *graph, constraints);
+            regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;
@@ -1042,7 +1043,7 @@ def delete_equality():
         AllocationConstraints constraints(platform.target(),
                                           std::move(overrides));
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            allocate_and_materialize(session, *graph, constraints);
+            regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;
@@ -1115,7 +1116,7 @@ def delete_equality():
             std::move(overrides));
 
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            allocate_and_materialize(session, *graph, constraints);
+            regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;
@@ -3316,7 +3317,7 @@ def replace_equal():
         ControlFlowGraph *graph = builder.finalize();
 
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            allocate_and_materialize(
+            regalloc::allocate_and_materialize(
                 session, *graph, make_aarch64_allocation_constraints(*graph));
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
@@ -3542,7 +3543,7 @@ def replace_equal():
         AllocationConstraints constraints =
             make_aarch64_allocation_constraints(*graph);
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            allocate_and_materialize(session, *graph, constraints);
+            regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;
@@ -3739,7 +3740,8 @@ def replace_equal():
             AllocationConstraints constraints(platform.target(),
                                               std::move(overrides));
             Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-                allocate_and_materialize(session, *graph, constraints);
+                regalloc::allocate_and_materialize(session, *graph,
+                                                   constraints);
             ASSERT_TRUE(allocation);
             const auto &output = allocation.value();
             const auto &assignments = output.assignments;
@@ -3841,7 +3843,7 @@ def replace_equal():
         AllocationConstraints constraints(platform.target(),
                                           std::move(overrides));
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            allocate_and_materialize(session, *graph, constraints);
+            regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;
@@ -4106,7 +4108,7 @@ subtract(5.0, 2.0)
         ControlFlowGraph *graph = builder.finalize();
         insert_aarch64_link_register_preservation(session, *graph);
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            allocate_and_materialize(
+            regalloc::allocate_and_materialize(
                 session, *graph, make_aarch64_allocation_constraints(*graph));
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
@@ -4115,10 +4117,6 @@ subtract(5.0, 2.0)
         // Each call spills a different value to the same physical frame slot.
         size_t stores = 0;
         size_t loads = 0;
-        const int32_t offset =
-            -static_cast<int32_t>(round_up_to_abi_alignment(
-                code_object->n_locals + code_object->n_temporaries)) -
-            1;
         for(Instruction instruction:
             output.graph->normal_entry_block()->instructions())
         {
@@ -4128,7 +4126,7 @@ subtract(5.0, 2.0)
                     instruction.as<RegisterStoreStackInstruction>()
                         .destination();
                 EXPECT_EQ(StackLocationKind::SpillSlot, slot.kind());
-                EXPECT_EQ(offset * 8, slot.byte_offset());
+                EXPECT_EQ(-8, slot.byte_offset());
                 EXPECT_EQ(stores, loads);
                 ++stores;
             }
@@ -4137,7 +4135,7 @@ subtract(5.0, 2.0)
                 StackLocation slot =
                     instruction.as<RegisterLoadStackInstruction>().source();
                 EXPECT_EQ(StackLocationKind::SpillSlot, slot.kind());
-                EXPECT_EQ(offset * 8, slot.byte_offset());
+                EXPECT_EQ(-8, slot.byte_offset());
                 EXPECT_EQ(stores, loads + 1);
                 ++loads;
             }
@@ -4196,7 +4194,7 @@ subtract(5.0, 2.0)
         AllocationConstraints constraints =
             make_aarch64_allocation_constraints(*graph);
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            allocate_and_materialize(session, *graph, constraints);
+            regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;
@@ -4361,7 +4359,7 @@ subtract(5.0, 2.0)
         insert_aarch64_link_register_preservation(session, *graph);
         auto constraints = make_aarch64_allocation_constraints(*graph);
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            allocate_and_materialize(session, *graph, constraints);
+            regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;

@@ -2,14 +2,13 @@
 
 #include "builtin_types/float.h"
 #include "jit/aarch64_allocation_constraints.h"
-#include "jit/aarch64_backend.h"
 #include "jit/aarch64_cfg_emitter.h"
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
 #include "jit/emission_assignments.h"
 #include "jit/graph_builder.h"
 #include "jit/machine_address_internal.h"
-#include "jit/register_allocator.h"
+#include "jit/regalloc/allocator.h"
 #include "jit/side_exit_lowering.h"
 #include "jit/transition_executor.h"
 #include "jit/transition_program_emitter.h"
@@ -26,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -394,7 +394,7 @@ namespace cl::jit
               {{owner.side_exit_arguments_operand_index, AccessTiming::Late,
                 LocationRequirement::fixed(PhysicalLocation::reg(x(1)))}}}});
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            allocate_and_materialize(session, *graph, constraints);
+            regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;
@@ -453,18 +453,20 @@ namespace cl::jit
             ResumeInInterpreterWithSideExitInstruction>(entry, args, region);
         ControlFlowGraph *graph = builder.finalize();
 
-        // A call-local spill normally reloads before the exit. Pin just
-        // this use so recovery must read the spill instead of the definition.
-        constexpr int16_t spill_offset = -7;
-        const PhysicalLocation spill = PhysicalLocation::stack(
-            {StackLocationKind::SpillSlot, spill_offset * 8});
-        AllocationConstraints constraints(
-            make_aarch64_allocation_constraints(*graph).target(),
+        // Reserve every SIMD register at Late so the exit must read a real
+        // spill slot, independently of the definition's register.
+        const AllocationTarget target =
+            make_aarch64_allocation_constraints(*graph).target();
+        const AllocationConstraints constraints(
+            target,
             {{owner,
               {{owner.side_exit_arguments_operand_index, AccessTiming::Late,
-                LocationRequirement::fixed(spill)}}}});
+                LocationRequirement::any_location()}},
+              std::nullopt,
+              {},
+              target.register_class(RegisterClass::SIMD).members()}});
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            allocate_and_materialize(session, *graph, constraints);
+            regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;
@@ -473,7 +475,11 @@ namespace cl::jit
             assignments.input(owner, owner.side_exit_arguments_operand_index);
         ASSERT_TRUE(definition.is_register());
         ASSERT_EQ(RegisterClass::SIMD, definition.reg().register_class());
-        ASSERT_TRUE(source.exactly_matches(spill));
+        ASSERT_EQ(1u, output.managed_frame_spill_extent);
+        constexpr int16_t spill_offset = -1;
+        ASSERT_TRUE(source.is_stack());
+        EXPECT_EQ(StackLocationKind::SpillSlot, source.stack().kind());
+        EXPECT_EQ(spill_offset * 8, source.stack().byte_offset());
         const Block *rebuilt = output.graph->normal_entry_block();
         ASSERT_EQ(3u, rebuilt->instructions().size());
         ASSERT_EQ(InstructionKind::RegisterStoreStack,
@@ -547,7 +553,7 @@ namespace cl::jit
         AllocationConstraints constraints =
             make_aarch64_allocation_constraints(*graph);
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            allocate_and_materialize(session, *graph, constraints);
+            regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;

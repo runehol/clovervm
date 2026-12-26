@@ -794,8 +794,8 @@ so the tests can populate occupancy through real placements and evictions.
 
 ## 9. Integrate and replace the existing allocator
 
-Keep the production pipeline running alongside the replacement through
-9f. Give both the same MachineSSA graph and backend constraints. Avoid
+Keep production compilation on the legacy driver through 9f. Move direct
+integration tests to the replacement as each consumer is ready. Avoid
 shared abstractions needed only during migration. The replacement uses
 the [managed JIT frame](jit-register-allocation-strategies.md#managed-jit-frame)
 with a compatible header and only spills below FP.
@@ -921,14 +921,15 @@ with a compatible header and only spills below FP.
   - [x] **9e.2a** Publish both pipelines into the same occurrence map.
     Share one owning `EffectiveAssignments` for `input`, `result` and `temporary`
     lookups. Retain the legacy fixed-copy phase until switchover.
-  - [ ] **9e.2b** Exercise AArch64 emission with the replacement pipeline.
-    Check branch operands, temporaries, side exits and destructive-input
-    moves after transfers where applicable.
+  - [x] **9e.2b** Switch the direct AArch64 execution and transition tests to
+    `regalloc::allocate_and_materialize`. Check branch operands, temporaries,
+    fixed call operands, spill reuse and side-exit recovery. Keep production
+    compilation on the legacy driver until 9g.1.
   - [ ] **9e.2c** Print forwarding guards without requiring a result occurrence.
   - [ ] **9e.2d** Verify the replacement pipeline independently of the legacy
     allocator's internal representation.
 
-### 9f. Recovery and side-by-side verification
+### 9f. Recovery and end-to-end regression testing
 
 - [ ] **9f.1** Test [overlapping recovery](jit-register-allocation-strategies.md#reusing-the-frame-on-a-side-exit)
   with swaps, repeated sources, register inputs and boxed F64 spills.
@@ -939,13 +940,13 @@ with a compatible header and only spills below FP.
   transitions so raw spills cannot be scanned as interpreter roots.
   Agree on any interpreter changes separately before implementation.
 - [ ] **9f.3** Run [allocator regressions](../tests/test_jit_register_allocator.cpp),
-  materializer comparisons and end-to-end JIT tests with both pipelines.
-  Compare observable behavior even when the locations differ.
+  materializer comparisons and end-to-end JIT tests. Check observable
+  behavior against the expected results.
 
 ### 9g. Production switchover and cleanup
 
 - [ ] **9g.1** Switch the production driver after the recovery and
-  side-by-side checks pass. Keep Python calls outside compiled code.
+  regression checks pass. Keep Python calls outside compiled code.
 - [ ] **9g.2** Remove the legacy scanner, allocator and publication paths,
   pre-splitting, fixed operand copy phases,
   `CallLocalSpillPolicy` and special spill carriers.
