@@ -341,6 +341,17 @@ namespace cl::jit
 
     }  // namespace
 
+    TEST(AArch64Execution, EntrySharesCapacityBetweenSpillsAndRecovery)
+    {
+        EXPECT_TRUE(jit_frame_fits(0, 0, 0));
+        EXPECT_TRUE(jit_frame_fits(8, 8, 2));
+        EXPECT_FALSE(jit_frame_fits(7, 8, 2));
+        EXPECT_TRUE(jit_frame_fits(10, 4, 10));
+        EXPECT_FALSE(jit_frame_fits(9, 4, 10));
+        EXPECT_TRUE(jit_frame_fits(6, 6, 6));
+        EXPECT_FALSE(jit_frame_fits(5, 6, 6));
+    }
+
     TEST(AArch64Execution, SliceEqualityCallbacksAndInvalidation)
     {
         PythonJitExecutionFixture fixture;

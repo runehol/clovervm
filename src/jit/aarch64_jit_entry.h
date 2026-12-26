@@ -5,6 +5,8 @@
 #include "object_model/value.h"
 #include "util/compiler.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 
 namespace cl
@@ -17,6 +19,16 @@ namespace cl
         class JitCodeObject;
 
         inline constexpr uint32_t MaxRegisterEntryParameters = 8;
+
+        // Both extents count Value slots from FP, including padding.
+        // Recovery overwrites the spill area in place.
+        constexpr bool jit_frame_fits(size_t available_below_fp,
+                                      uint32_t interpreter_below_fp_slots,
+                                      uint32_t spill_extent)
+        {
+            return std::max(interpreter_below_fp_slots, spill_extent) <=
+                   available_below_fp;
+        }
 
         using AArch64StandaloneJitEntryThunk =
             Value(PRESERVE_NONE *)(Value, Value *, const uint8_t *, void *,

@@ -937,9 +937,10 @@ with a compatible header and only spills below FP.
 - [x] **9f.1** Test [overlapping recovery](jit-register-allocation-strategies.md#reusing-the-frame-on-a-side-exit)
   with swaps, repeated sources, register inputs and boxed F64 spills.
   Check the accumulator, header, locals, temporaries and continuation cleanup.
-- [ ] **9f.2** Check entry capacity for the larger of the interpreter
-  recovery extent and the JIT spill extent. Test both orderings and
-  insufficient space. Verify frame visibility at supported runtime
+- [x] **9f.2a** Define `jit_frame_fits` for overlapping frames using the larger
+  of the full interpreter recovery extent and the JIT spill extent. Test
+  exact and insufficient capacity for both orderings and equal extents.
+- [ ] **9f.2b** Verify frame visibility at supported runtime
   transitions so raw spills cannot be scanned as interpreter roots.
   Agree on any interpreter changes separately before implementation.
 - [ ] **9f.3** Run [allocator regressions](../tests/test_jit_register_allocator.cpp),
@@ -948,8 +949,10 @@ with a compatible header and only spills below FP.
 
 ### 9g. Production switchover and cleanup
 
-- [ ] **9g.1** Switch the production driver after the recovery and
-  regression checks pass. Keep Python calls outside compiled code.
+- [ ] **9g.1** Switch the production driver and change `published_jit_entry`
+  to use `jit_frame_fits` in the same change. The legacy driver still places
+  spills below ordinary interpreter slots. Run the recovery and regression
+  checks before switchover. Keep Python calls outside compiled code.
 - [ ] **9g.2** Remove the legacy scanner, allocator and publication paths,
   pre-splitting, fixed operand copy phases,
   `CallLocalSpillPolicy` and special spill carriers. Retain
