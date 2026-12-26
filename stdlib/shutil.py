@@ -1,11 +1,12 @@
 """High-level file operations."""
 
+import _os
 import io
 import os
 import stat
 
 
-__all__ = ["copyfileobj", "copyfile", "copy", "Error", "SameFileError",
+__all__ = ["copyfileobj", "copyfile", "copymode", "copy", "Error", "SameFileError",
            "SpecialFileError", "which"]
 
 COPY_BUFSIZE = 256 * 1024
@@ -95,6 +96,36 @@ def copy(src, dst, *, follow_symlinks=True):
     copyfile(src, dst, follow_symlinks=follow_symlinks)
     os.chmod(dst, stat.S_IMODE(os.stat(src)[stat.ST_MODE]))
     return dst
+
+
+def _mode_islink(path):
+    try:
+        _check_path(path)
+    except ValueError:
+        # A failed link probe leaves the error to the subsequent stat or chmod.
+        return False
+    return os.path.islink(path)
+
+
+def copymode(src, dst, *, follow_symlinks=True):
+    """Copy mode bits between POSIX string paths and return None.
+
+    With follow_symlinks=False, copy the mode of the link itself when both
+    paths are symlinks. This case does nothing where link modes are unsupported.
+    """
+    if not follow_symlinks and _mode_islink(src) and _mode_islink(dst):
+        if _os._has_lchmod:
+            chmod_path = _os._lchmod
+            mode = os.lstat(src)[stat.ST_MODE]
+            chmod_path(dst, stat.S_IMODE(mode))
+        return
+
+    chmod_path = os.chmod
+    _check_path(src)
+    mode = os.stat(src)[stat.ST_MODE]
+    mode = stat.S_IMODE(mode)
+    _check_path(dst)
+    chmod_path(dst, mode)
 
 
 def which(cmd, mode=os.F_OK | os.X_OK, path=None):

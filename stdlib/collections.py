@@ -381,6 +381,15 @@ class ChainMap:
         # Earlier mappings shadow values without moving keys from later maps.
         return iter(_chainmap_keys(self.maps[::-1], allow_early_stop=True))
 
+    def keys(self):
+        return _KeysView(self)
+
+    def items(self):
+        return _ItemsView(self)
+
+    def values(self):
+        return _ValuesView(self)
+
     def new_child(self, m=None, **kwargs):
         if m is None:
             m = kwargs

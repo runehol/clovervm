@@ -1,8 +1,12 @@
 """JSON encoding and decoding for CloverVM strings and text streams.
 
 This subset follows CPython 3.14 for builtin values and ordinary function
-callbacks. Bytes input, encoder/decoder classes, cls, indentation,
-skipkeys, parse_constant, object_pairs_hook, and strict=False are not provided.
+callbacks. JSONDecoder supports the keyword-only object_hook, parse_float,
+and parse_int options. It accepts str input and signed 64-bit integer offsets
+with no custom __index__ support. The scanner and its attributes are private
+implementation details. Bytes input, JSONEncoder, cls, indentation, skipkeys,
+and the decoder options parse_constant, object_pairs_hook, and strict are
+outside this subset.
 Nesting (including default conversions) is limited to 512; exceeding it raises
 RuntimeError under this module's explicit cap until VM recursion guards are
 available. Integer conversion
@@ -17,8 +21,9 @@ surrogate pairs combine and lone surrogates are preserved. NaN and signed
 Infinity are accepted on input and controlled by allow_nan on output. Encoder
 keys may be str, int, float, bool, or None, sorted before string conversion when
 requested.
-Callback exceptions propagate. Error messages and positions follow CPython's
-accelerated decoder, without exception notes or pickling compatibility.
+Callback exceptions propagate, except that JSONDecoder translates StopIteration
+using its value as the error position. JSONDecodeError positions follow
+CPython's accelerated decoder, without exception notes or pickling compatibility.
 Unsorted dict traversal follows CloverVM's storage layout. Changes to the key
 set during callbacks can change the output or error compared with CPython.
 Callbacks that only replace existing values do not have this limitation.
@@ -35,9 +40,12 @@ Dump uses ordinary iteration and writes each chunk as it is encoded.
 
 from _json import is_exact_dict as _is_exact_dict, dict_next as _dict_next
 
-__all__ = ["dump", "dumps", "load", "loads", "JSONDecodeError"]
+__all__ = ["dump", "dumps", "load", "loads", "JSONDecoder", "JSONDecodeError"]
 
 _MAX_DEPTH = 512
+# sys.maxsize exposes CloverVM's narrower SMI limit.
+_SSIZE_MIN = -(2**63)
+_SSIZE_MAX = 2**63 - 1
 _DIGITS = "0123456789"
 _HEX = "0123456789abcdef"
 _UNESCAPE = {
@@ -68,17 +76,25 @@ class JSONDecodeError(ValueError):
 
 
 class _Parser:
-    def __init__(self, doc, object_hook, parse_float, parse_int):
+    def __init__(self, doc, object_hook, parse_float, parse_int, *,
+                 defer_value_errors=False):
         self.original_doc = doc
         self.doc = str.__str__(doc)
         self.end = len(self.doc)
         self.pos = 0
         self.object_hook = object_hook
-        self.parse_float = parse_float or float
-        self.parse_int = parse_int or int
+        self.parse_float = parse_float
+        self.parse_int = parse_int
+        self.defer_value_errors = defer_value_errors
 
     def _error(self, msg, pos):
         raise JSONDecodeError(msg, self.original_doc, pos)
+
+    def _expecting_value(self, pos):
+        # The scanner boundary diagnoses missing values after it catches StopIteration.
+        if self.defer_value_errors:
+            raise StopIteration(pos)
+        self._error("Expecting value", pos)
 
     def _peek(self):
         if self.pos < self.end:
@@ -154,7 +170,7 @@ class _Parser:
         if self.doc[idx] == "-":
             idx += 1
         if idx == self.end:
-            self._error("Expecting value", start)
+            self._expecting_value(start)
         if self.doc[idx] == "0":
             idx += 1
         elif "1" <= self.doc[idx] and self.doc[idx] <= "9":
@@ -162,7 +178,7 @@ class _Parser:
             while idx < self.end and self.doc[idx] in _DIGITS:
                 idx += 1
         else:
-            self._error("Expecting value", start)
+            self._expecting_value(start)
         is_float = False
         if idx + 1 < self.end and self.doc[idx] == ".":
             if self.doc[idx + 1] in _DIGITS:
@@ -266,7 +282,59 @@ class _Parser:
                 return float("-inf")
         if ch != "" and ch in "-0123456789":
             return self._number()
-        self._error("Expecting value", self.pos)
+        self._expecting_value(self.pos)
+
+
+def _skip_json_space(text, pos, end):
+    while pos < end and str.__getitem__(text, pos) in " \t\r\n":
+        pos += 1
+    return pos
+
+
+class JSONDecoder:
+    """Decode JSON text with optional object and numeric token callbacks."""
+
+    def __init__(self, *, object_hook=None, parse_float=None, parse_int=None):
+        self._object_hook = object_hook
+        self._parse_float = parse_float or float
+        self._parse_int = parse_int or int
+
+    def decode(self, s):
+        """Decode a complete JSON document, allowing surrounding whitespace."""
+        if not isinstance(s, str):
+            raise TypeError("the JSON document must be str")
+        length = str.__len__(s)
+        decoded = self.raw_decode(s, idx=_skip_json_space(s, 0, length))
+        if decoded.__class__ is not tuple or len(decoded) != 2:
+            decoded = _read_pair(decoded, "raw_decode must return two items")
+        result = decoded[0]
+        end = _skip_json_space(s, decoded[1], length)
+        if end != len(s):
+            raise JSONDecodeError("Extra data", s, end)
+        return result
+
+    def raw_decode(self, s, idx=0):
+        """Decode one value at idx and return it with its ending character offset."""
+        if not isinstance(idx, int):
+            raise TypeError("idx must be an integer")
+        idx = int.__index__(idx)
+        if idx < _SSIZE_MIN or idx > _SSIZE_MAX:
+            raise OverflowError("Python int too large to convert to C ssize_t")
+        if not isinstance(s, str):
+            raise TypeError("the JSON document must be str")
+        if idx < 0:
+            raise ValueError("idx cannot be negative")
+
+        parser = _Parser(s, self._object_hook, self._parse_float, self._parse_int,
+                         defer_value_errors=True)
+        if idx >= parser.end:
+            raise JSONDecodeError("Expecting value", s, idx)
+        parser.pos = idx
+        try:
+            result = parser._value(0)
+        except StopIteration as error:
+            raise JSONDecodeError("Expecting value", s, error.value)
+        return result, parser.pos
 
 
 def load(fp, *, object_hook=None, parse_float=None, parse_int=None):
@@ -281,7 +349,7 @@ def loads(s, *, object_hook=None, parse_float=None, parse_int=None):
         raise TypeError("the JSON object must be str")
     if s.startswith(chr(65279)):
         raise JSONDecodeError("Unexpected UTF-8 BOM (decode using utf-8-sig)", s, 0)
-    parser = _Parser(s, object_hook, parse_float, parse_int)
+    parser = _Parser(s, object_hook, parse_float or float, parse_int or int)
     parser._space()
     result = parser._value(0)
     parser._space()

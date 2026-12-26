@@ -157,6 +157,35 @@ class StringIO(TextIOBase):
             StringIO._write_text(self, s)
         return size
 
+    def truncate(self, pos=None, /):
+        _require_receiver(self)
+        if pos is not None:
+            pos = _read_size(pos)
+        StringIO._require_open(self)
+        if pos is None:
+            pos = self._pos
+        if pos < 0:
+            raise ValueError("Negative size value " + str(pos))
+        if pos >= self._size:
+            return pos
+
+        blocks = self._blocks
+        boundary = pos // _BLOCK_SIZE
+        offset = pos % _BLOCK_SIZE
+        first_discarded = boundary + 1 if offset else boundary
+        discarded = []
+        for index in blocks:
+            if index >= first_discarded:
+                discarded.append(index)
+        if offset:
+            block = blocks.get(boundary, "")
+            if str.__len__(block) > offset:
+                blocks[boundary] = block[:offset]
+        for index in discarded:
+            del blocks[index]
+        self._size = pos
+        return pos
+
     def _write_text(self, text):
         mode = self._newline
         seen = self._seen_newlines

@@ -117,6 +117,29 @@ def test_length_uses_maps_iteration():
     assert len(chain) == 2
 
 
+def test_view_iterators_take_eager_key_snapshots():
+    front = {'first': 1, 'removed': 2}
+    chain = ChainMap(front)
+    keys = iter(chain.keys())
+    items = iter(chain.items())
+    values = iter(chain.values())
+
+    front['late'] = 3
+    front['first'] = 4
+    del front['removed']
+
+    assert list(keys) == ['first', 'removed']
+    assert next(items) == ('first', 4)
+    assert next(values) == 4
+    for iterator in (items, values):
+        try:
+            next(iterator)
+            assert False
+        except KeyError as error:
+            assert error.args == ('removed',)
+        assert next(iterator, None) is None
+
+
 def test_iterator_acquisition_failure():
     class StopsOnIter:
         def __iter__(self):
@@ -202,6 +225,7 @@ def test_call_binding():
 test_item_operations()
 test_dispatch_and_iteration()
 test_length_uses_maps_iteration()
+test_view_iterators_take_eager_key_snapshots()
 test_iterator_acquisition_failure()
 test_children_and_parents()
 test_call_binding()

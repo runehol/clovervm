@@ -22,6 +22,40 @@ if hasattr(json, "_MAX_DEPTH"):
             pass
         else:
             assert False
+
+    for options in ({"strict": True}, {"strict": False}, {"cls": None},
+                    {"parse_constant": None}, {"object_pairs_hook": None}):
+        try:
+            json.JSONDecoder(**options)
+        except TypeError:
+            pass
+        else:
+            assert False
+
+    class CustomOffset:
+        def __index__(self):
+            raise AssertionError("custom index conversion")
+
+    decoder = json.JSONDecoder()
+    try:
+        decoder.raw_decode("0", CustomOffset())
+    except TypeError:
+        pass
+    else:
+        assert False
+
+    stopping_error = StopIteration(7)
+
+    def stop(token):
+        raise stopping_error
+
+    try:
+        json.loads("1", parse_int=stop)
+    except StopIteration as error:
+        assert error is stopping_error
+    else:
+        assert False
+
     limit = json._MAX_DEPTH
     nested_text = repeat("[", limit) + "0" + repeat("]", limit)
     nested = json.loads(nested_text)

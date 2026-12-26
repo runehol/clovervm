@@ -1,5 +1,8 @@
 #define _DEFAULT_SOURCE
 #define _POSIX_C_SOURCE 200809L
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE
+#endif
 
 #include <clovervm/native_module.h>
 
@@ -26,6 +29,7 @@ static clover_handle raise_errno(clover_context *ctx, int error_number,
 typedef struct
 {
     char *data;
+    size_t size;
 } path_string;
 
 static clover_status path_string_init(clover_context *ctx, clover_handle value,
@@ -53,6 +57,7 @@ static clover_status path_string_init(clover_context *ctx, clover_handle value,
     }
 
     out->data = buffer;
+    out->size = size;
     return CLOVER_STATUS_OK;
 }
 
@@ -373,8 +378,15 @@ static clover_handle os_access(clover_context *ctx, clover_handle path_value,
     return clover_int_from_int64(ctx, rc == 0 ? 1 : 0);
 }
 
-static clover_handle os_chmod(clover_context *ctx, clover_handle path_value,
-                              clover_handle mode_value)
+typedef enum
+{
+    MODE_FOLLOW_LINKS,
+    MODE_KEEP_LINKS,
+} mode_change_target;
+
+static clover_handle change_mode(clover_context *ctx, clover_handle path_value,
+                                 clover_handle mode_value,
+                                 mode_change_target target)
 {
     path_string path;
     int mode;
@@ -382,12 +394,22 @@ static clover_handle os_chmod(clover_context *ctx, clover_handle path_value,
     {
         return clover_propagate_error(ctx);
     }
+    if(target == MODE_KEEP_LINKS && memchr(path.data, '\0', path.size) != NULL)
+    {
+        path_string_destroy(&path);
+        return clover_raise_value_error(ctx, "embedded null character in path");
+    }
     if(value_as_int(ctx, mode_value, &mode) != CLOVER_STATUS_OK)
     {
         path_string_destroy(&path);
         return clover_propagate_error(ctx);
     }
+#ifdef __APPLE__
+    int rc = target == MODE_KEEP_LINKS ? lchmod(path.data, (mode_t)mode)
+                                       : chmod(path.data, (mode_t)mode);
+#else
     int rc = chmod(path.data, (mode_t)mode);
+#endif
     int saved_errno = errno;
     path_string_destroy(&path);
     if(rc != 0)
@@ -395,6 +417,24 @@ static clover_handle os_chmod(clover_context *ctx, clover_handle path_value,
         return raise_errno(ctx, saved_errno, path_value, clover_none(ctx));
     }
     return clover_none(ctx);
+}
+
+static clover_handle os_chmod(clover_context *ctx, clover_handle path_value,
+                              clover_handle mode_value)
+{
+    return change_mode(ctx, path_value, mode_value, MODE_FOLLOW_LINKS);
+}
+
+static clover_handle os_lchmod(clover_context *ctx, clover_handle path_value,
+                               clover_handle mode_value)
+{
+#ifdef __APPLE__
+    return change_mode(ctx, path_value, mode_value, MODE_KEEP_LINKS);
+#else
+    (void)path_value;
+    (void)mode_value;
+    return clover_none(ctx);
+#endif
 }
 
 static clover_handle os_mkdir(clover_context *ctx, clover_handle path_value,
@@ -553,6 +593,13 @@ clover_status clover_module_init__os(clover_context *ctx,
     ADD_FUNCTION_2("putenv", os_putenv, "Set an environment variable.");
     ADD_FUNCTION_2("access", os_access, "Test path accessibility.");
     ADD_FUNCTION_2("chmod", os_chmod, "Change path mode bits.");
+    ADD_FUNCTION_2("_lchmod", os_lchmod,
+                   "Change mode bits without following links.");
+#ifdef __APPLE__
+    ADD_INT("_has_lchmod", 1);
+#else
+    ADD_INT("_has_lchmod", 0);
+#endif
     ADD_FUNCTION_2("mkdir", os_mkdir, "Create a directory.");
     ADD_FUNCTION_2("rename", os_rename, "Rename a path.");
     ADD_INT("F_OK", F_OK);
