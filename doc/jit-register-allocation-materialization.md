@@ -8,6 +8,7 @@
 | Scope | Lowering scheduled transfers to Machine CFGs for JIT emission |
 | Owning layers | The allocator supplies assignments and transfers. The materializer lowers transfers and projects the CFG. The emitter consumes the result. |
 | Validated against | `61332164`, 2026-12-26. See the [verification record](#verification-record). |
+| Supersedes | The [original post-allocation rewrite](https://github.com/runehol/clovervm/blob/46934f7f8793e19bb43253987b728055d0230489/doc/jit-register-allocation.md#L104-L111) |
 | Producer | [JIT register allocation](jit-register-allocation.md#driver-interface) |
 
 The materializer takes a `MachineSSA` graph, an ordered transfer schedule
