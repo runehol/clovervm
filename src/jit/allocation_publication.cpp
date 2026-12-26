@@ -111,25 +111,30 @@ namespace cl::jit
         const ControlFlowGraph &graph, regalloc::RegisterTransferPlan &&plan)
     {
         RegisterTransferSchedule schedule;
-        auto attach = [&](regalloc::Position position, auto &points, auto id) {
-            auto it = plan.splits.find(position);
-            if(it == plan.splits.end())
-                return;
-            points[id].regular = std::move(it->second);
-            plan.splits.erase(it);
-        };
-
+        auto split = plan.splits.begin();
         regalloc::for_each_numbered_block(
             graph,
             [&](const Block &block, const regalloc::BlockPositions &positions) {
-                size_t index = 0;
-                for(InstructionId id: block.instruction_ids())
-                    attach(positions.instruction(index++),
-                           schedule.instructions_, id);
-                if(!block.block_successor_edges().empty())
-                    attach(positions.exit, schedule.exits_, block.id());
+                // Only branching blocks include their exit in [start, stop).
+                while(split != plan.splits.end() &&
+                      split->first < positions.stop)
+                {
+                    auto &[position, transfers] = *split;
+                    if(position == positions.exit)
+                        schedule.exits_[block.id()].regular =
+                            std::move(transfers);
+                    else
+                    {
+                        const size_t index =
+                            positions.instruction_index(position);
+                        const InstructionId id = block.instruction_ids()[index];
+                        schedule.instructions_[id].regular =
+                            std::move(transfers);
+                    }
+                    ++split;
+                }
             });
-        assert(plan.splits.empty());
+        assert(split == plan.splits.end());
 
         for(auto &[id, transfers]: plan.edges)
             schedule.edges_[id].regular = std::move(transfers);

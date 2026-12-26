@@ -2371,13 +2371,15 @@ Every published edge phase then follows the common exit sequence on
 exactly one arm. The scanner remains responsible for supplying every
 required binding and matching it to the correct successor parameter.
 
-The [allocation driver](../src/jit/register_allocator.cpp) retains the
-original graph while the assigner works on numerical positions. Publication
-groups split transfers by position and repeats the scanner’s
-[numbering traversal](#position-numbering) on the unchanged graph.
-At each populated position, it attaches the transfers to the original
-instruction ID or block ID. Edge transfers already use `BlockEdgeId`, so
-publication can move the edge map directly into the schedule. The materializer
+Publication groups split transfers by position in an `absl::btree_map`.
+[Graph attachment](../src/jit/allocation_publication.cpp) repeats the scanner’s
+[numbering traversal](#position-numbering) on the unchanged graph. A single
+iterator advances through the populated positions below each block’s exclusive
+stop. At a branch exit the phase belongs to the block ID. Otherwise
+[`BlockPositions::instruction_index`](../src/jit/regalloc/numbering.h) maps
+the Early position directly to the instruction’s index within the block.
+This visits each block and each populated split point once. Edge phases
+move into the schedule under their existing `BlockEdgeId`. The materializer
 queries the schedule using the original graph's IDs before rebuilding blocks
 and edges. It needs no knowledge of numerical positions.
 

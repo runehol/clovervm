@@ -4,6 +4,7 @@
 #include "jit/regalloc/problem.h"
 #include "jit/transfer_schedule.h"
 
+#include <absl/container/btree_map.h>
 #include <absl/container/flat_hash_map.h>
 
 namespace cl::jit::regalloc
@@ -16,7 +17,7 @@ namespace cl::jit::regalloc
 
     struct RegisterTransferPlan
     {
-        absl::flat_hash_map<Position, ParallelTransfer> splits;
+        absl::btree_map<Position, ParallelTransfer> splits;
         absl::flat_hash_map<BlockEdgeId, ParallelTransfer> edges;
     };
 

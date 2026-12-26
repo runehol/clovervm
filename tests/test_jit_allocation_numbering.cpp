@@ -137,6 +137,34 @@ namespace cl::jit::regalloc
         EXPECT_TRUE(schedule.exit(done.id()).empty());
     }
 
+    TEST(JitAllocationNumbering, SparseSplitsSkipAnEntireBlock)
+    {
+        CompilationSession session{cl::test::compiler_thread()};
+        const ControlFlowGraph &graph = *loop_graph(session);
+        const Block &entry = *graph.blocks()[0];
+        const Block &done = *graph.blocks()[2];
+        const auto x0 = PhysicalLocation::reg({RegisterClass::GPR, 0});
+        const auto x1 = PhysicalLocation::reg({RegisterClass::GPR, 1});
+        const ParallelTransfer forward{{AllocationType::GPR64Raw, x0, x1}};
+        const ParallelTransfer reverse{{AllocationType::GPR64Raw, x1, x0}};
+
+        // Bundle order can put the last block first. Neither split belongs
+        // to the intervening loop block.
+        RegisterTransferPlan plan;
+        plan.splits[16] = reverse;
+        plan.splits[4] = forward;
+        const auto schedule =
+            RegisterTransferSchedule::attach_transfers(graph, std::move(plan));
+
+        EXPECT_EQ(2u, schedule.point_count());
+        const auto branch = schedule.before(entry.instruction_ids()[1]);
+        const auto ret = schedule.before(done.instruction_ids()[0]);
+        ASSERT_EQ(1u, branch.size());
+        ASSERT_EQ(1u, ret.size());
+        EXPECT_EQ(forward, branch.front().get());
+        EXPECT_EQ(reverse, ret.front().get());
+    }
+
     TEST(JitAllocationNumbering, FrequenciesChangeAtBlockStarts)
     {
         CompilationSession session{cl::test::compiler_thread()};

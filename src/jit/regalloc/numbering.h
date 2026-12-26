@@ -5,6 +5,7 @@
 #include "jit/regalloc/problem.h"
 #include "util/result.h"
 
+#include <cassert>
 #include <cstddef>
 #include <type_traits>
 
@@ -22,6 +23,12 @@ namespace cl::jit::regalloc
         Position instruction(size_t index) const
         {
             return next(start) + 2 * index;
+        }
+        size_t instruction_index(Position position) const
+        {
+            assert(next(start) <= position && position < exit);
+            assert(position == early(position));
+            return (position - next(start)) / 2;
         }
         Position next_block() const { return next(exit); }
     };

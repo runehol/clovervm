@@ -18,9 +18,9 @@ namespace cl::jit::regalloc
             PhysicalLocation location;
         };
 
-        template <typename Key>
-        void add_transfer(absl::flat_hash_map<Key, ParallelTransfer> &sets,
-                          Key key, AllocationType type, PhysicalLocation source,
+        template <typename Map>
+        void add_transfer(Map &sets, typename Map::key_type key,
+                          AllocationType type, PhysicalLocation source,
                           PhysicalLocation destination)
         {
             if(storage(type, source) != storage(type, destination))
