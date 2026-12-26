@@ -24,6 +24,26 @@ def run(positional_count, tail, cases):
         parser.add_argument("p" + str(index))
     if tail is not None:
         parser.add_argument("tail", nargs=tail)
+    probe(parser, cases)
+
+
+def run_subparsers(positional_count, cases):
+    parser = argparse.ArgumentParser("tool", add_help=False, exit_on_error=False)
+    parser.suggest_on_error = False
+    parser.add_argument("-v", action="store_true")
+    parser.add_argument("--mode", default="parent")
+    for index in range(positional_count):
+        parser.add_argument("p" + str(index))
+    sub = parser.add_subparsers(dest="command", required=True)
+    child = sub.add_parser("run", aliases=["r"], add_help=False, exit_on_error=False)
+    child.add_argument("payload", nargs="?")
+    child.add_argument("--mode", default="child")
+    child.add_argument("-n", type=int)
+    sub.add_parser("other", add_help=False, exit_on_error=False)
+    probe(parser, cases)
+
+
+def probe(parser, cases):
     for args in cases:
         for known in (False, True):
             namespace = argparse.Namespace(existing=True)
@@ -49,10 +69,28 @@ def run(command, path):
     ).stdout.splitlines()
 
 
+def compare(vm, path, driver_call, cases):
+    path.write_text(DRIVER + f"\n{driver_call}\n")
+    expected = run(sys.executable, path)
+    actual = run(vm, path)
+    parsed_cases = list(itertools.product(cases, ("parse_args", "parse_known_args")))
+    if len(expected) != len(parsed_cases) or len(actual) != len(parsed_cases):
+        raise AssertionError((driver_call, len(expected), len(actual)))
+    for (argv, method), reference, result in zip(parsed_cases, expected, actual):
+        if reference != result:
+            raise AssertionError(
+                f"{method}: argv={argv!r}\n"
+                f"CPython {reference}\nCloverVM {result}\n"
+                f"Probe {driver_call.partition('[')[0]}"
+            )
+    return len(parsed_cases)
+
+
 def main():
     vm = str(Path(sys.argv[1]).resolve())
     shared = Path(__file__).resolve().parents[1] / "python"
-    for fixture in ("test_argparse.py", "test_argparse_callbacks.py", "test_argparse_cli.py"):
+    for fixture in ("test_argparse.py", "test_argparse_callbacks.py", "test_argparse_cli.py",
+                    "test_argparse_subparsers.py"):
         run(sys.executable, shared / fixture)
         run(vm, shared / fixture)
 
@@ -78,19 +116,23 @@ def main():
         for count, tail in itertools.product(range(3), (None, "?", "*", "+")):
             for start in range(0, len(cases), 80):
                 batch = cases[start:start + 80]
-                path.write_text(DRIVER + f"\nrun({count}, {tail!r}, {batch!r})\n")
-                expected = run(sys.executable, path)
-                actual = run(vm, path)
-                parsed_cases = list(itertools.product(batch, ("parse_args", "parse_known_args")))
-                if len(expected) != len(parsed_cases) or len(actual) != len(parsed_cases):
-                    raise AssertionError((count, tail, len(expected), len(actual)))
-                for (argv, method), reference, result in zip(parsed_cases, expected, actual):
-                    if reference != result:
-                        raise AssertionError(
-                            f"{method}: positionals={count}, tail={tail!r}, argv={argv!r}\n"
-                            f"CPython {reference}\nCloverVM {result}"
-                        )
-                checked += len(parsed_cases)
+                checked += compare(vm, path, f"run({count}, {tail!r}, {batch!r})", batch)
+
+        for count in range(3):
+            prefixes = [("project",) * count, ("--",) + ("project",) * count]
+            prefixes.extend(("-vx", "--unknown", "--mode=explicit") + prefix
+                            for prefix in prefixes[:])
+            cases = [
+                prefix + command + suffix
+                for prefix, command, suffix in itertools.product(
+                    prefixes, ((), ("run",), ("r",), ("other",), ("unknown",)),
+                    ((), ("--", "-v"), ("--", "--"), ("-v", "--unknown", "payload"),
+                     ("--mode", "chosen", "payload"), ("-n", "invalid"),
+                     ("-n", "2", "--unknown", "payload"), ("--mode",)))
+            ]
+            for start in range(0, len(cases), 80):
+                batch = cases[start:start + 80]
+                checked += compare(vm, path, f"run_subparsers({count}, {batch!r})", batch)
     print(f"CPython and CloverVM matched on {checked} parser calls")
 
 
