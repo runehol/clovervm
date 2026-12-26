@@ -6,6 +6,10 @@ clovervm_add_native_module(_os
     SOURCES
         native_modules/os_module.c)
 
+clovervm_add_native_module(_tempfile
+    SOURCES
+        native_modules/tempfile_module.c)
+
 clovervm_add_native_module(_math
     SOURCES
         native_modules/math_module.c)

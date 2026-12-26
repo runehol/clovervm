@@ -788,6 +788,23 @@ TEST(FileIO, PathOpenIsNonInheritable)
     EXPECT_EQ(Value::None(), run(context, L"io.f.close()\n"));
 }
 
+TEST(Tempfile, MkstempDescriptorIsNonInheritable)
+{
+    test::VmTestContext context;
+    Value result = run(context, LR"(
+import os
+import tempfile
+result = tempfile.mkstemp()
+os.unlink(result[1])
+result[0]
+)");
+    ASSERT_TRUE(result.is_smi());
+    TestFd fd(static_cast<int>(result.get_smi()));
+    int flags = fcntl(fd.fd, F_GETFD);
+    ASSERT_GE(flags, 0);
+    EXPECT_NE(flags & FD_CLOEXEC, 0);
+}
+
 TEST(FileIO, UsesHostSignalPolicyAndReportsBrokenPipeWhenIgnored)
 {
     // Set policy only in the test child. FileIO and VM construction must not
