@@ -1,10 +1,10 @@
 #include "jit/regalloc/frequency.h"
 #include "jit/regalloc/numbering.h"
 
-#include "jit/allocation_publication.h"
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
 #include "jit/regalloc/publication.h"
+#include "jit/register_transfer_schedule.h"
 #include "test_helpers.h"
 
 #include <gtest/gtest.h>

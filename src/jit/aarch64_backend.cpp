@@ -13,22 +13,6 @@
 
 namespace cl::jit
 {
-    Result<RegisterAllocatedCFG, RegisterAllocationError>
-    allocate_and_materialize(CompilationSession &session,
-                             const ControlFlowGraph &graph,
-                             const AllocationConstraints &constraints)
-    {
-        auto published = CL_TRY(allocate_registers(graph, constraints));
-        auto [materialized, overlay] =
-            materialize_cfg(session, graph, published.transfers(),
-                            constraints.target().materialization_scratch());
-        const uint32_t extent = published.managed_frame_spill_extent();
-        return Result<RegisterAllocatedCFG, RegisterAllocationError>::ok(
-            {materialized,
-             {std::move(published).take_occurrences(), std::move(overlay)},
-             extent});
-    }
-
     Result<AArch64CompiledCode, AArch64CompilationError>
     compile_to_aarch64(CompilationSession &session, ControlFlowGraph &graph,
                        CodeCache &cache, MachineAddress side_exit_thunk,

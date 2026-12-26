@@ -2,16 +2,15 @@
 #define CL_JIT_REGALLOC_LIVE_RANGE_SCANNER_H
 
 #include "jit/regalloc/frequency.h"
+#include "jit/register_allocation_error.h"
 #include "util/result.h"
 
-#include <cstdint>
 #include <vector>
 
 namespace cl::jit
 {
     class AllocationConstraints;
     class ControlFlowGraph;
-    enum class RegisterAllocationError : uint8_t;
 }  // namespace cl::jit
 
 namespace cl::jit::regalloc

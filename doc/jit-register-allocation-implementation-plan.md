@@ -891,7 +891,7 @@ with a compatible header and only spills below FP.
   by original `BlockId`, `InstructionId` and `BlockEdgeId`. Convert the old
   register allocator's pointer-based transfer points during publication.
 - [x] **9d.5a.2** Rename the existing schedule to
-  [`RegisterTransferSchedule`](../src/jit/allocation_publication.h) for reuse
+  [`RegisterTransferSchedule`](../src/jit/register_transfer_schedule.h) for reuse
   by both register allocators.
 - [x] **9d.5b** Reuse 9a.1 to attach split transfers to instruction and
   block exit IDs. Move each edge phase under its existing edge ID. The new
@@ -954,10 +954,18 @@ with a compatible header and only spills below FP.
   `published_jit_entry`. Verify native execution with a spill at FP − 8
   even when the interpreter has many locals. Keep Python calls outside
   compiled code.
-- [ ] **9g.2** Remove the legacy scanner, allocator and publication paths,
-  pre-splitting, fixed operand copy phases,
-  `CallLocalSpillPolicy` and special spill carriers. Retain
-  `verify_transfer_sequence` in test support when retiring the legacy verifier.
+- [x] **9g.2.1** Extract [`RegisterAllocationError`](../src/jit/register_allocation_error.h)
+  and [`RegisterTransferSchedule`](../src/jit/register_transfer_schedule.h)
+  from the legacy headers. Move [`verify_transfer_sequence`](../tests/jit_transfer_verifier.cpp) to test support
+  and build the legacy driver and its verifier only for tests.
+- [ ] **9g.2.2** Review legacy tests for unique coverage, then remove the
+  legacy scanner, pre-splitting, register allocator, spill carriers, verifier
+  and publication paths. Remove errors that lose their last caller.
+- [ ] **9g.2.3** Store one `ParallelTransfer` per populated schedule point.
+  Remove fixed operand copy phases and block-entry storage. Keep `entry()`
+  returning an empty sequence for the materializer.
+- [ ] **9g.2.4** Remove `CallLocalSpillPolicy` and remaining backend
+  restrictions specific to the legacy driver.
 - [ ] **9g.2a** After retiring the legacy scanner, replace
   `FixedOperandCopy` with the existing `FixedLocation` requirement in the
   backend constraint API and its callers. Keep this cleanup in a separate

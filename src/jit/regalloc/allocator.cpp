@@ -4,7 +4,6 @@
 #include "jit/regalloc/allocator_internal.h"
 #include "jit/regalloc/assignment.h"
 #include "jit/regalloc/live_range_scanner.h"
-#include "jit/register_allocator.h"
 
 #include <utility>
 

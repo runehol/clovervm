@@ -189,8 +189,6 @@ add_library(libclovervm_objects OBJECT
     jit/allocation_constraints.cpp
     jit/allocation_constraints.h
     jit/physical_location.h
-    jit/allocation_publication.cpp
-    jit/allocation_problem.cpp
     jit/allocation_problem.h
     jit/allocation_target.h
     jit/regalloc/allocation_state.cpp
@@ -232,11 +230,7 @@ add_library(libclovervm_objects OBJECT
     jit/regalloc/split_strategy.cpp
     jit/regalloc/split_strategy.h
     jit/allocation_type.h
-    jit/allocation_bundles.cpp
-    jit/allocation_print.cpp
-    jit/allocation_verifier.cpp
     jit/bundle_location_assignments.h
-    jit/bundle_splitter.cpp
     jit/block_fixed_point.h
     jit/block_id.h
     jit/block_order.cpp
@@ -294,8 +288,6 @@ add_library(libclovervm_objects OBJECT
     jit/jit_compiler.h
     jit/jit_code_object.cpp
     jit/jit_code_object.h
-    jit/live_range_scanner.cpp
-    jit/location_constraint_splitter.cpp
     jit/code_cache_types.h
     jit/machine_address.h
     jit/machine_address_internal.h
@@ -304,9 +296,10 @@ add_library(libclovervm_objects OBJECT
     jit/physical_register.cpp
     jit/physical_register.h
     jit/preferred_code_memory.cpp
+    jit/register_allocation_error.h
+    jit/register_transfer_schedule.cpp
+    jit/register_transfer_schedule.h
     jit/register_allocator.h
-    jit/register_allocator.cpp
-    jit/register_assigner.cpp
     jit/register_allocator_internal.h
     jit/side_exit_binding.h
     jit/side_exit_region.cpp

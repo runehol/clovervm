@@ -2254,9 +2254,10 @@ a stack swap, so a future large-frame implementation must preserve both.
 
 ### Allocator verification
 
-The materializer assumes a valid schedule. The [publication checks](../src/jit/allocation_verifier.cpp)
-and the [differential decoder](../tests/materializer_differential/format.cpp)
-enforce the input contract before lowering.
+The materializer assumes a valid schedule. The [transfer verifier](../tests/jit_transfer_verifier.cpp)
+checks storage and type consistency in tests. The
+[differential decoder](../tests/materializer_differential/format.cpp)
+checks the input contract before lowering.
 
 - The first position combines entry with the first instruction’s phases.
   Each outgoing arm combines the full exit sequence with its own phases,

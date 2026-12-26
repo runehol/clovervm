@@ -3,6 +3,7 @@
 
 #include "jit/regalloc/allocation_state.h"
 #include "jit/regalloc/packing.h"
+#include "jit/register_allocation_error.h"
 #include "object_model/value.h"
 #include "util/result.h"
 
@@ -13,7 +14,6 @@ namespace cl::jit
 {
     class AllocationConstraints;
     class ControlFlowGraph;
-    enum class RegisterAllocationError : uint8_t;
 }  // namespace cl::jit
 
 namespace cl::jit::regalloc

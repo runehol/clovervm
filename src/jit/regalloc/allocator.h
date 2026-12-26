@@ -1,12 +1,18 @@
 #ifndef CL_JIT_REGALLOC_ALLOCATOR_H
 #define CL_JIT_REGALLOC_ALLOCATOR_H
 
-#include "jit/allocation_publication.h"
 #include "jit/emission_assignments.h"
 #include "jit/regalloc/publication.h"
+#include "jit/register_allocation_error.h"
+#include "jit/register_transfer_schedule.h"
 #include "util/result.h"
 
 #include <cstdint>
+
+namespace cl::jit
+{
+    class AllocationConstraints;
+}
 
 namespace cl::jit::regalloc
 {

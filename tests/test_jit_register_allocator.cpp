@@ -3,7 +3,6 @@
 #include "test_helpers.h"
 
 #include "jit/aarch64_allocation_constraints.h"
-#include "jit/aarch64_backend.h"
 #include "jit/aarch64_transition.h"
 #include "jit/allocation_publication.h"
 #include "jit/compilation_session.h"
@@ -29,6 +28,22 @@ namespace cl::jit
     namespace
     {
         using test_support::HandAssignedLocations;
+
+        Result<RegisterAllocatedCFG, RegisterAllocationError>
+        allocate_and_materialize(CompilationSession &session,
+                                 const ControlFlowGraph &graph,
+                                 const AllocationConstraints &constraints)
+        {
+            auto published = CL_TRY(allocate_registers(graph, constraints));
+            auto [materialized, overlay] =
+                materialize_cfg(session, graph, published.transfers(),
+                                constraints.target().materialization_scratch());
+            const uint32_t extent = published.managed_frame_spill_extent();
+            return Result<RegisterAllocatedCFG, RegisterAllocationError>::ok(
+                {materialized,
+                 {std::move(published).take_occurrences(), std::move(overlay)},
+                 extent});
+        }
 
         constexpr PhysicalRegister x0(RegisterClass::GPR, 0);
         constexpr PhysicalRegister x1(RegisterClass::GPR, 1);

@@ -1,7 +1,7 @@
 #include "jit/transfer_storage.h"
 
-#include "jit/allocation_publication.h"
 #include "jit/allocation_target.h"
+#include "jit_transfer_verifier.h"
 
 #include <gtest/gtest.h>
 

@@ -1856,12 +1856,10 @@ b = guard a        x1
 return b           x0
 ```
 
-Today's [lookup](../src/jit/allocation_publication.h) defaults to the
-published result of the named definition `b`, so this test needs an override
-to `x0`. With [scanner aliases](#forwarding-guards), the guard looks up its
-input operand anchor and gets `x1`. The return looks up its own operand
-anchor and gets `x0`. Neither lookup requires a result occurrence or a map
-entry for `b`.
+With [scanner aliases](#forwarding-guards), the guard
+[looks up](../src/jit/emission_assignments.h) its input operand anchor and
+gets `x1`. The return looks up its own operand anchor and gets `x0`.
+Neither lookup requires a result occurrence or a map entry for `b`.
 
 ### Parallel transfer schedule
 
@@ -2390,7 +2388,7 @@ exactly one arm. The scanner remains responsible for supplying every
 required binding and matching it to the correct successor parameter.
 
 Publication groups split transfers by position in an `absl::btree_map`.
-[Graph attachment](../src/jit/allocation_publication.cpp) repeats the scanner’s
+[Graph attachment](../src/jit/register_transfer_schedule.cpp) repeats the scanner’s
 [numbering traversal](#position-numbering) on the unchanged graph. A single
 iterator advances through the populated positions below each block’s exclusive
 stop. At a branch exit the phase belongs to the block ID. Otherwise
@@ -2420,7 +2418,7 @@ instruction.
 | Block exit after a branch | `exit(block)` | `exit` |
 | Individual successor edge | `edge(edge)` | `edge.moves` |
 
-The proposed [published schedule](../src/jit/allocation_publication.h)
+The proposed [published schedule](../src/jit/register_transfer_schedule.h)
 stores one `ParallelTransfer` per populated point. Remove the
 separate fixed operand copy phase.
 Each [fixed use](#fixed-locations) already owns its required location
@@ -2501,7 +2499,7 @@ parts.
 A phase may reload a SIMD64 value and store a GPR64Raw value into the same
 eight-byte cell. A subsequent read of that cell must then use GPR64Raw until
 another write changes its type. The
-[current verifier](../src/jit/allocation_verifier.cpp) checks reads and
+[test verifier](../tests/jit_transfer_verifier.cpp) checks reads and
 writes in this order.
 
 #### Type consistency across block exit and edge transfers

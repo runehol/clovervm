@@ -4,6 +4,7 @@
 #include "jit/allocation_constraints.h"
 #include "jit/allocation_problem.h"
 #include "jit/bundle_location_assignments.h"
+#include "jit/register_allocation_error.h"
 #include "util/result.h"
 
 #include <cstdint>
@@ -14,18 +15,6 @@
 
 namespace cl::jit
 {
-    enum class RegisterAllocationError : uint8_t
-    {
-        UnsupportedSnapshotConsumer,
-        UnsupportedSameAsInput,
-        RequiresConstraintFixup,
-        RequiresSplittingOrSpilling,
-        MissingBytecodeStateOrder,
-        FrameOffsetOverflow,
-        UnsupportedEntryArity,
-        UnsatisfiableRegisterConstraints,
-    };
-
     struct FixedOperandCopyFixup
     {
         OccurrenceId source;

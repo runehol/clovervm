@@ -2,7 +2,6 @@
 
 #include "allocation_differential/format.h"
 #include "jit/aarch64_allocation_constraints.h"
-#include "jit/allocation_publication.h"
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
@@ -10,9 +9,11 @@
 #include "jit/regalloc/allocator_internal.h"
 #include "jit/regalloc/packing.h"
 #include "jit/regalloc/publication.h"
-#include "jit/register_allocator.h"
+#include "jit/register_allocation_error.h"
+#include "jit/register_transfer_schedule.h"
 #include "jit_allocation_reference.h"
 #include "jit_allocation_target.h"
+#include "jit_transfer_verifier.h"
 #include "runtime/trusted_handler.h"
 #include "test_helpers.h"
 

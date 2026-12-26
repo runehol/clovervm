@@ -3,7 +3,6 @@
 #include "jit/allocation_constraints.h"
 #include "jit/compilation_storage.h"
 #include "jit/regalloc/numbering.h"
-#include "jit/register_allocator.h"
 #include "runtime/fatal.h"
 
 #include <absl/container/flat_hash_map.h>

@@ -2,7 +2,7 @@
 #define CL_JIT_JIT_COMPILATION_ERROR_H
 
 #include "jit/code_cache_types.h"
-#include "jit/register_allocator.h"
+#include "jit/register_allocation_error.h"
 
 #include <variant>
 
