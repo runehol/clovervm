@@ -483,7 +483,7 @@ TEST(GCCloverHeapAdapter, FullCollectionPromotesAcrossThreadsAndMovesOldAgain)
     run();
 
     // Construct test sources directly while production layouts remain stable.
-    auto make_young = [&](cl::YoungAllocator &heap, double value) {
+    auto make_young = [&](cl::YoungBumpAllocator &heap, double value) {
         auto *obj =
             cl::construct_object<cl::Float>(heap, vm.float_class(), value);
         obj->set_generation_state(cl::HeapGenerationState::Young);

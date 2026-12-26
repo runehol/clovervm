@@ -20,10 +20,10 @@ evacuation. This contract covers their common storage.
 
 | Allocator | Slab role | Discovery and release |
 |---|---|---|
-| `YoungAllocator` and `BumpHeap` | `Bump` | The space records all slabs. Its owner retires their contents before bulk release. |
+| `YoungBumpAllocator` and `BumpHeap` | `Bump` | The space records all slabs. Its owner retires their contents before bulk release. |
 | `StableHeap` | `Stable` | Size classes and dedicated slabs. Sweep can reclaim individual slots or return empty slabs. |
 
-The VM uses `YoungAllocator` for young storage, `BumpHeap` for old and
+The VM uses `YoungBumpAllocator` for young storage, `BumpHeap` for old and
 immortal storage, and `StableHeap` for collectible objects that must stay
 in place.
 

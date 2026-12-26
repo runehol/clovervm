@@ -457,7 +457,7 @@ namespace cl
             LanguageMode language_mode,
             CompileContinuationInfo *compile_continuation_info = nullptr);
 
-        YoungAllocator &young_allocator_for_testing()
+        YoungBumpAllocator &young_allocator_for_testing()
         {
             return young_allocator_;
         }
@@ -512,7 +512,7 @@ namespace cl
         NOINLINE Shape *shape_of_inline_value(Value value) const;
 
         jit::TransitionExecutionContext transition_execution_context_;
-        YoungAllocator young_allocator_;
+        YoungBumpAllocator young_allocator_;
         VirtualMachine *machine;
         jit::CodeCache *code_cache_;
         SafepointRequests *safepoint_requests_;

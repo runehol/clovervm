@@ -34,7 +34,7 @@ namespace cl
 
     private:
         friend class BumpHeap;
-        friend class YoungAllocator;
+        friend class YoungBumpAllocator;
         BumpSpace(BumpSpace &&other) noexcept;
         BumpSpace &operator=(BumpSpace &&other) noexcept;
         BumpCursor initialize();
@@ -107,14 +107,14 @@ namespace cl
     };
 
     // Embedded in a nonmovable ThreadState. The VM outlives this borrow.
-    class YoungAllocator
+    class YoungBumpAllocator
     {
     public:
-        explicit YoungAllocator(BumpSpace &space)
+        explicit YoungBumpAllocator(BumpSpace &space)
             : cursor_(space.initialize()), space_(&space)
         {
         }
-        ~YoungAllocator() { space_->retire(cursor_); }
+        ~YoungBumpAllocator() { space_->retire(cursor_); }
 
         char *allocate(size_t bytes)
         {
