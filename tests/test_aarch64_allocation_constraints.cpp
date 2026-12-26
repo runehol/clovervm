@@ -326,10 +326,10 @@ namespace cl::jit
                         argument_index,
                     argument.operand_index);
                 EXPECT_EQ(AccessTiming::Early, argument.timing);
-                EXPECT_EQ(LocationRequirement::Kind::FixedOperandCopy,
+                ASSERT_EQ(LocationRequirement::Kind::FixedLocation,
                           argument.requirement.kind());
                 EXPECT_EQ(x(static_cast<uint8_t>(argument_index + 1)),
-                          argument.requirement.fixed_operand_copy_register());
+                          argument.requirement.fixed_location().reg());
             }
 
             ASSERT_TRUE(call->result_override().has_value());
@@ -391,9 +391,9 @@ namespace cl::jit
         EXPECT_EQ(BoxF64Instruction::source_operand_index,
                   source.operand_index);
         EXPECT_EQ(AccessTiming::Early, source.timing);
-        EXPECT_EQ(LocationRequirement::Kind::FixedOperandCopy,
+        ASSERT_EQ(LocationRequirement::Kind::FixedLocation,
                   source.requirement.kind());
-        EXPECT_EQ(v(0), source.requirement.fixed_operand_copy_register());
+        EXPECT_EQ(v(0), source.requirement.fixed_location().reg());
 
         ASSERT_TRUE(call->result_override().has_value());
         EXPECT_EQ(AccessTiming::Late, call->result_override()->timing);

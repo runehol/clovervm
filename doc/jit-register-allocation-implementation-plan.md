@@ -970,7 +970,7 @@ with a compatible header and only spills below FP.
   returning an empty sequence for the materializer.
 - [x] **9g.2.4** Remove `CallLocalSpillPolicy` and keep native call detection
   local to [AArch64 link-register preservation](../src/jit/aarch64_link_register_preservation.cpp).
-- [ ] **9g.2a** After retiring the legacy scanner, replace
+- [x] **9g.2a** After retiring the legacy scanner, replace
   `FixedOperandCopy` with the existing `FixedLocation` requirement in the
   backend constraint API and its callers. Keep this cleanup in a separate
   commit.

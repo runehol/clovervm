@@ -178,8 +178,8 @@ namespace cl::jit
                     TrustedHandlerCallInstruction::arguments_operand_index +
                         index,
                     AccessTiming::Early,
-                    LocationRequirement::fixed_operand_copy(
-                        gpr(static_cast<uint8_t>(index + 1))));
+                    LocationRequirement::fixed(PhysicalLocation::reg(
+                        gpr(static_cast<uint8_t>(index + 1)))));
             }
             return InstructionAllocationConstraints(
                 instruction, std::move(input_overrides),
@@ -195,7 +195,7 @@ namespace cl::jit
             return InstructionAllocationConstraints(
                 instruction,
                 {{BoxF64Instruction::source_operand_index, AccessTiming::Early,
-                  LocationRequirement::fixed_operand_copy(simd(0))}},
+                  LocationRequirement::fixed(PhysicalLocation::reg(simd(0)))}},
                 ResultConstraint{
                     AccessTiming::Late,
                     LocationRequirement::fixed(PhysicalLocation::reg(gpr(0)))},

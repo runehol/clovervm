@@ -153,12 +153,11 @@ x1..x3 = one through three tagged handler arguments
 x0      = tagged handler result
 ```
 
-Allocation constraints represent each argument as an early
-`FixedOperandCopy`, the result as a late fixed `x0` definition, and every other
-allocatable caller-saved register as a call clobber. A fixed operand copy
-changes only that occurrence; it does not force the source bundle to inhabit
-the ABI register. The register allocator preserves live values across these
-calls in registers that survive the call or in ordinary JIT spill slots.
+Each argument is an Early use with a `FixedLocation` requirement in its
+ABI register. The result is a Late definition in `x0`. The call clobbers
+every other allocatable caller-saved register. The requirement applies to
+the argument occurrence. The register allocator can preserve the same
+value across the call in a surviving register or an ordinary JIT spill slot.
 These calls cannot trigger a safepoint. Spilling a tagged value does not
 by itself make that value visible to the collector.
 
@@ -184,9 +183,10 @@ d0 = unboxed double
 x0 = freshly allocated tagged Float result
 ```
 
-Its F64 source is an early `FixedOperandCopy`, its tagged result is a late fixed
-definition, and it uses the same allocatable caller-save clobber set as trusted
-handler calls. Allocation does not imply a safepoint.
+The F64 source is an Early use with a `FixedLocation` requirement in
+`d0`. The tagged result is a Late definition in `x0`. The call clobbers
+the same registers as a trusted handler call. Allocation does not imply
+a safepoint.
 
 The backend uses ordinary near/far call relaxation for the native target. More
 general handlers require separate contracts for exception-marker results,

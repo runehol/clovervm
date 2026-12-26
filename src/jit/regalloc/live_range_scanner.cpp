@@ -199,9 +199,6 @@ namespace cl::jit::regalloc
                         req.register_preference());
                 case Kind::FixedLocation:
                     return LocationRequirement::fixed(req.fixed_location());
-                case Kind::FixedOperandCopy:
-                    return LocationRequirement::fixed(PhysicalLocation::reg(
-                        req.fixed_operand_copy_register()));
                 case Kind::SameAsInput:
                     fatal("unhandled JIT SameAsInput constraint");
             }

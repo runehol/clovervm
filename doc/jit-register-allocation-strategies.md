@@ -423,10 +423,9 @@ value from `loc`. A definition produces its value there. For example, a
 calling convention can require an Early argument in `x0` and a Late result
 in `x0`. Each occurrence carries its own requirement.
 
-The proposed scanner represents the
-[current `FixedOperandCopy` requirement](../src/jit/allocation_constraints.h)
-as `FixedLocation` on the use. It needs no separate `fixed_operand_copies`
-list. A Late clobber of an argument register is a separate definition.
+The [backend](../src/jit/aarch64_allocation_constraints.cpp) supplies
+`FixedLocation` directly on each argument use. A Late clobber of an
+argument register is a separate definition.
 
 A call passing the same value in several registers has one occurrence per
 argument. [Splitting between occurrences](#linear-splits) isolates
@@ -1923,10 +1922,7 @@ execution order. Connecting consecutive slices instead would introduce
 contents of `x0`. Using the common source slice avoids that cycle.
 
 Suppose a call needs `a` in `x1` and the allocator spills `a` from `x2`
-across the call. The
-[current publication path](jit-register-allocation-materialization.md#publishing-transfers-after-assignment)
-first stores `x2` and then reads the new slot for the fixed copy. Both
-destinations can read `x2` directly.
+across the call. Both destinations read the same incoming location.
 
 ```text
 before call    { stack[0] ← x2, x1 ← x2 }

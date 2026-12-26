@@ -29,7 +29,6 @@ namespace cl::jit
             AnyLocation,
             AnyRegister,
             FixedLocation,
-            FixedOperandCopy,
             SameAsInput,
         };
 
@@ -45,10 +44,6 @@ namespace cl::jit
         static LocationRequirement fixed(PhysicalLocation location)
         {
             return LocationRequirement(location);
-        }
-        static LocationRequirement fixed_operand_copy(PhysicalRegister reg)
-        {
-            return LocationRequirement(reg);
         }
         static LocationRequirement same_as_input(uint32_t operand_index)
         {
@@ -70,11 +65,6 @@ namespace cl::jit
         {
             assert(kind_ == Kind::FixedLocation);
             return location_;
-        }
-        PhysicalRegister fixed_operand_copy_register() const
-        {
-            assert(kind_ == Kind::FixedOperandCopy);
-            return copy_register_;
         }
         uint32_t input_index() const
         {
@@ -99,10 +89,6 @@ namespace cl::jit
             : kind_(Kind::FixedLocation), location_(location)
         {
         }
-        explicit LocationRequirement(PhysicalRegister reg)
-            : kind_(Kind::FixedOperandCopy), copy_register_(reg)
-        {
-        }
         explicit LocationRequirement(uint32_t operand_index)
             : kind_(Kind::SameAsInput), input_index_(operand_index)
         {
@@ -114,7 +100,6 @@ namespace cl::jit
             RegisterPreference preference_;
             RegisterClass register_class_;
             PhysicalLocation location_;
-            PhysicalRegister copy_register_;
             uint32_t input_index_;
         };
     };

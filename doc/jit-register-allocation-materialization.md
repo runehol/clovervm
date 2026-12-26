@@ -2196,21 +2196,19 @@ original `BlockEdgeId`, even when targets coincide.
 sequence and returns one owning vector in [first-destination order](#composition),
 retaining the last writer’s type.
 
-### Ordered phases before an instruction
+### Fixed arguments and spills before a call
 
-Suppose a call requires its first input in `x1` and the same value
-spills from `x2` immediately before the call. The schedule supplies two
-phases through `before(id)`. Combining them into one parallel phase
-would make the fixed copy read the old slot.
+Suppose a value arrives in `x2`. The call requires it in `x1` and the
+allocator spills it across the call. Both slices start at the same split
+point, so `before(id)` supplies one parallel phase.
 
 ```text
-Regular            { stack[0] ← x2 }
-FixedOperandCopy   { x1 ← stack[0] }
-Composed           { stack[0] ← x2, x1 ← x2 }
+{ stack[0] ← x2, x1 ← x2 }
 ```
 
-Ordinary [composition](#composition) traces both destinations back to
-`x2`, so the fixed copy needs no reload.
+Both transfers read the incoming register. The argument is available
+in `x1` when the call starts, and the stack slot preserves the value
+after the call clobbers the register.
 
 ### Occurrence assignments
 
@@ -2221,8 +2219,7 @@ change a use’s location without changing its SSA reference.
 
 [`EffectiveAssignments`](../src/jit/emission_assignments.h) translates
 rebuilt IDs through the overlay. Each input has its own occurrence entry.
-The legacy publisher records a fixed copy's destination on the operand
-after recording the source location in the transfer schedule.
+For a fixed argument that entry names the required ABI location.
 Inserted copies have explicit locations and need no assignment lookup.
 
 ### Shared frame layout
