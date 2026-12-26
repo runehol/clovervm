@@ -150,7 +150,7 @@ caller argument 8..N  -> Use FixedLocation(
 
 callee parameter 0..7 -> Def FixedLocation(x0..x7)
 callee parameter 8..N -> Def FixedLocation(
-                              IncomingParameter(argument_offset))
+                              IncomingParameter(32 + argument_offset))
 
 bare return result      -> FixedLocation(x0)
 managed return result   -> FixedLocation(x0)
@@ -159,9 +159,11 @@ managed return CodeObject -> FixedLocation(x24)
 managed previous fp     -> AnyLocation
 ```
 
-For argument `i >= 8`, both [stack areas](jit-reference-maps.md#stack-areas)
-use `argument_offset = 8 * (i - 8)`. Frame layout adds the caller's
-call-time SP or the callee's FP + 32 to obtain the address.
+For argument `i >= 8`, let `argument_offset = 8 * (i - 8)`. The
+[stack locations](jit-reference-maps.md#stack-areas) use different bases.
+The caller stores at that offset from its managed call-time SP. The
+callee uses the complete FP-relative displacement, including the
+32-byte header. Only the caller's outgoing area needs late resolution.
 
 `x25` does not appear as an allocation constraint because it is not an
 allocated value. Managed calls inherit the active thread context. Native-helper

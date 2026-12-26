@@ -68,10 +68,21 @@ wrapper calls it, passes the result to
 [`emit_aarch64_from_cfg()`](../src/jit/aarch64_cfg_emitter.cpp) and retains
 the spill extent with the emitted code. Each observer runs only once.
 
-Until executable support lands, keep production bytecode translation on
-its supported subset. Reject unsupported opcodes before emitting code,
-including in Release builds. A debug assertion alone could let a poll or
-call disappear from the generated program.
+### Failure handling
+
+Return a compilation error for valid input that the backend cannot
+support. Propagate it to the caller so execution can fall back to the
+interpreter. For example, AArch64 constraint construction returns an
+error for a native call with eight explicit arguments. Until executable
+support lands, keep production translation on its supported subset and
+reject unsupported opcodes before emission in both Debug and Release.
+
+A broken compiler invariant is fatal. Check each site's `ReferenceMapId`
+against the source map count when recording it, before publication can
+index the array. Call `fatal` on an invalid ID in both Debug and Release,
+even for a stop with no roots. The [graph rewriter](../src/jit/graph_rewriter.cpp)
+runs its verifier only in Debug. Use the existing [CFG verifier](../src/jit/cfg_verifier.cpp)
+for the remaining structural checks.
 
 ## Reference maps in the IR
 
@@ -118,6 +129,18 @@ potential stops, give each stop its own ID.
   Calls also retain their other effects.
 - `NoSafepointCall` and `BoxF64` lack this effect. Allocation alone
   does not imply a safepoint.
+
+**Exception handling is independent of safepoint eligibility.** The choice
+between `NativeCall` and `NoSafepointCall` depends only on whether execution
+can reach a safepoint. Neither opcode guarantees that the helper cannot
+raise. Until the JIT supports exception propagation and unwinding,
+[production translation](../src/jit/core_bytecode_translator.cpp) continues
+to reject raising helpers independently of the safepoint check.
+
+Both native call families retain `EffectProfile::MachineState` through
+lowering. A helper can mutate state even when it cannot collect and its
+result is unused. [Dead-code elimination](../src/jit/dead_code_elimination.cpp)
+must preserve that call.
 
 Optimizers must retain a reachable poll even though it produces no value.
 Scheduling within its block must respect effect ordering and keep raw
@@ -181,9 +204,8 @@ payload load for `UnboxF64`. The `BoxF64` helper takes its double in `d0`
 and returns a tagged value in `x0`. Neither requires a general native
 signature descriptor.
 
-None of these calls takes a snapshot for GC. A pre-call guard owns its
-retry snapshot. A post-call check such as `CheckNotImplemented` owns a
-separate snapshot that includes the result and resumes after the call.
+None of these calls takes a snapshot for GC. Each side exit owns its
+recovery state independently of the reference map.
 If an exception requires reconstruction of a suspended caller, exception
 lowering must provide that recovery state separately. A reference map
 cannot supply it, and recovery must never replay a committed call.
@@ -270,11 +292,8 @@ supplies only the session and the optimized Core graph.
    applies link-register preservation and target constraints afterwards.
 
 Use original callback inputs so side-exit plans still match their owners.
-The rewriter redirects uses of replaced call results, including edge
-arguments and the recovery arguments of later side exits. For example,
-when a post-call guard captures the call result, its lowered recovery
-argument must refer to the lowered call result. The map
-for the suspended call excludes that result because it does not exist yet.
+The rewriter redirects all uses of replaced definitions, including edge
+arguments and recovery arguments.
 
 ## AArch64 allocation constraints
 
@@ -346,23 +365,22 @@ Use the existing [StackLocationKind](../src/jit/physical_location.h) as
 the storage area. Rename `LocalOrTemporary` to `FrameHeader`. Locals and
 temporaries that need stack storage use spill slots.
 
-| Area | Offset zero |
-| --- | --- |
-| `FrameHeader` | First header word |
-| `IncomingParameter` | First stack-passed parameter |
-| `SpillSlot` | Start of the spill area |
-| `OutgoingCallArgument` | First stack-passed argument |
+| Area | AArch64 byte displacement | First cell |
+|---|---|---|
+| `FrameHeader` | From FP, increasing | `FrameHeader(0)` |
+| `IncomingParameter` | From FP, above the four-word header | `IncomingParameter(32)` |
+| `SpillSlot` | From FP, growing down | `SpillSlot(-8)` for an eight-byte spill |
+| `OutgoingCallArgument` | From the managed call-time SP, increasing | `OutgoingCallArgument(0)` |
 
-Within one frame, a cell is identified by its area and zero-based byte
-offset. Different areas never alias. Within an area, compare offsets
-for cell identity and byte ranges for overlap. Use the same rule in
-allocation, occupancy, transfer resolution and the Lean model. Frame
-layout must establish that the four physical regions are disjoint and
-preserve offsets within each area.
+Within one frame, identify a cell by its area and signed byte displacement.
+Different areas are disjoint. Within an area, compare offsets for cell
+identity and byte ranges for overlap. Apply this rule in allocation,
+occupancy, transfer resolution and the Lean model. For example,
+`FrameHeader(0)` and `OutgoingCallArgument(0)` have different bases.
 
 Across a managed call, the caller's `OutgoingCallArgument(0)` and the
-callee's `IncomingParameter(0)` deliberately name the same address.
-On AArch64 this is the caller's call-time SP and the callee's FP + 32.
+callee's `IncomingParameter(32)` deliberately name the same address.
+The callee's FP is 32 bytes below the caller's call-time SP.
 
 ### Outgoing argument locations
 
@@ -394,8 +412,8 @@ and [Lean model](../proofs/jit/CloverJIT/Allocation/Problem.lean).
 ### Incoming parameters
 
 Both polls and suspended calls must support live tagged
-`IncomingParameter` and `SpillSlot` cells. On AArch64, frame layout resolves
-incoming cells to positive FP offsets and spills to negative FP offsets.
+`IncomingParameter` and `SpillSlot` cells. For managed argument `i >= 8`,
+the callee uses `IncomingParameter(32 + 8 * (i - 8))`.
 Only actual live parameter cells qualify. Exclude padding, frame-header
 cells and stale argument homes left by an entry thunk.
 
@@ -470,16 +488,16 @@ A tagged register surviving a collecting call is an allocation error.
 ### A call followed by a poll
 
 Suppose `a` is passed in `x0` and used again after the call. At E, a split
-copies it to an eight-byte spill at `SpillSlot(8)`. At N the caller reloads it
+copies it to an eight-byte spill at `SpillSlot(-8)`. At N the caller reloads it
 into `x2`. The call returns a tagged result `b` in `x0`. Both are live at
 the following poll.
 
 | Location | Coverage at the call | Suspended map | Active map after the reload |
 |---|---|---|---|
 | `x0` | `a` until L, then `b` from L through the poll | — | `b` |
-| `SpillSlot(8)` | `a [E,N)` | `a` | — |
+| `SpillSlot(-8)` | `a [E,N)` | `a` | — |
 | `x2` | Receives `a` at N | — | `a` |
-| `SpillSlot(0)` | Unboxed double live across both stops | — | — |
+| `SpillSlot(-16)` | Unboxed double live across both stops | — | — |
 
 The spill slice can have **zero occurrences**. Its incoming store and
 outgoing reload establish its coverage. A collection inside the callee
@@ -558,7 +576,7 @@ rewrite. The source array has four entries and #1 is unused.
 | 14 | `PollWithRefMap` | #3 |
 
 A tagged slice in `x3` covering `[6,10)` contributes to #2. Its successor
-in `SpillSlot(0)` covers `[10,12)` and contributes to #0 even if its only
+in `SpillSlot(-8)` covers `[10,12)` and contributes to #0 even if its only
 purpose is to carry the value between a store and a reload. If the
 reloaded value dies before position 14 and no other tagged values are
 live there, #3 is a valid empty poll map. Both #1 and #3 have empty
@@ -570,9 +588,9 @@ The inserted copies have no positions in the original site list.
 
 ```text
 PollWithRefMap         #2  { x3 }
-RegisterStoreStack     SpillSlot(0) <- x3
-ManagedCallWithRefMap  #0  { SpillSlot(0) }
-RegisterLoadStack      x5 <- SpillSlot(0)
+RegisterStoreStack     SpillSlot(-8) <- x3
+ManagedCallWithRefMap  #0  { SpillSlot(-8) }
+RegisterLoadStack      x5 <- SpillSlot(-8)
 ... last use of x5 ...
 PollWithRefMap         #3  {}
 ```
@@ -643,21 +661,27 @@ a different contract.
 
 ### Resolving stack locations
 
-Keep area-relative locations through Machine IR, including inserted
-loads and stores, effective assignments and reference maps. After
-allocation the AArch64 backend combines the final spill extent with the
-outgoing reservation from constraint construction. Use one frame layout
-to resolve locations for [emission](../src/jit/aarch64_cfg_emitter.cpp),
-[side-exit bindings](../src/jit/aarch64_transition.cpp) and eventually
-reference map encoding. Convert the allocator's spill extent from
-`Value` slots to bytes before computing area bases.
+Only `OutgoingCallArgument` needs late resolution. Keep the existing
+[spill allocation](../src/jit/regalloc/spill_region.h) and the signed
+FP-relative offsets of spills, header fields and incoming parameters.
+[Emission](../src/jit/aarch64_cfg_emitter.cpp) and
+[side-exit bindings](../src/jit/aarch64_transition.cpp) can use those
+displacements directly. Both kinds of reference map contain only
+FP-relative stack cells.
 
-For example, with 48 spill bytes and 32 reserved outgoing bytes, the
-bases relative to FP are +32 for incoming parameters, 0 for the header,
-−48 for spills and −80 for outgoing arguments. `SpillSlot(8)` resolves
-to FP − 40. `OutgoingCallArgument(8)` resolves to FP − 72. Include
-alignment and outgoing space in capacity checks before any argument
-store can execute. Keep the spill extent separate from that reservation.
+Keep outgoing offsets relative to the managed call-time SP throughout
+Machine IR, including inserted loads and stores. When adding executable
+support, use the [reserved call frame](aarch64-jit-calling-convention.md#planned-compiled-argument-window)
+to resolve every outgoing access before checking its displacement or
+encoding it. Convert the allocator's spill extent from `Value` slots to
+bytes once. For spill bytes S and aligned outgoing bytes A, the FP-relative
+displacement of `OutgoingCallArgument(d)` is `-align_up(S, 16) - A + d`.
+
+For example, with 48 spill bytes and 32 reserved outgoing bytes,
+`OutgoingCallArgument(8)` resolves to FP − 72. `SpillSlot(-8)` stays at
+FP − 8 regardless of either extent. Include alignment and outgoing space
+in capacity checks before any argument store can execute. Keep the spill
+extent separate from that reservation.
 
 The [Lean storage law](../proofs/jit/CloverJIT/Allocation/Feasibility.lean)
 currently identifies equal-width stack cells by offset alone. Include
@@ -684,18 +708,20 @@ the emission path rejects unsupported mapped instructions.
 
 #### Lowering and ownership
 
-- Lower a Core graph containing a managed call followed by a guard whose
-  snapshot captures the call result and a snapshot-only `BoxF64`. Check
-  that lowering sinks the box, redirects the recovery use to the mapped
-  call result and keeps that result out of the suspended map.
+- Check that rewriting a definition redirects all uses of its result,
+  including edge and recovery arguments.
 - Check that lowering preserves `MayEnterSafepoint` and gives each
   resulting stop its own ID. Reject a MachineSSA or Machine instruction
   carrying the effect without an ID. Check that dead-code elimination
-  retains an operand-free poll.
+  retains an operand-free poll and both native call forms with unused
+  results. Check separately that production translation rejects a helper
+  marked only with `TrustedHandlerEffects::Raise`.
 - Check IR-level legality and unique, in-range IDs among surviving stops.
   Remove and clone stops, then check that new IDs append after unused
   entries. Verify that materialization leaves MachineSSA maps empty and
   preserves call result uses.
+- In Release as well as Debug, verify that an out-of-range site ID faults
+  before publication, including when no tagged slice covers the stop.
 
 #### Calls and frame layout
 
@@ -706,10 +732,10 @@ the emission path rejects unsupported mapped instructions.
   that the closure never shifts argument register numbering. Exercise
   distinct closures sharing a code object.
 - For both native forms, accept seven explicit arguments in `x1` through
-  `x7` and a Late result in `x0`. Reject eight during AArch64 constraint
-  construction. Only the collecting form owns a map and reserves all
-  allocatable registers. For both managed forms, verify that the ninth
-  explicit argument uses outgoing offset zero.
+  `x7` and a Late result in `x0`. Check that eight arguments produce a
+  recoverable compilation error. Only the collecting form owns a map
+  and reserves all allocatable registers. For both managed forms, verify
+  that the ninth explicit argument uses outgoing offset zero.
 - Keep the caller code in its fixed header cell across a join and check
   that the map omits the cell. Repeat with a live copy in a poll register
   or a spill across a call and check that the map includes the copy.
@@ -717,15 +743,20 @@ the emission path rejects unsupported mapped instructions.
   into `FrameHeader(16)`. Check that materialization faults. Cover a split
   store too. Header loads and eliminated identity copies must succeed.
 - Check outgoing area reuse across calls of different arities, odd
-  stack argument counts, equal offsets in all four areas and
-  a poll before a call. Verify caller and callee addresses agree.
-- Keep `IncomingParameter(0)` and `SpillSlot(0)` live together at both stop
-  kinds. Check that both appear in the map, that an outgoing clobber at
-  offset zero affects neither and that a dead parameter home disappears
-  from the next map.
+  stack argument counts and a poll before a call. Verify that caller
+  offset 0 and callee offset 32 resolve to the same address.
+- Keep `IncomingParameter(32)` and `SpillSlot(-8)` live together at both
+  stop kinds. Check that both appear in the map and that a dead parameter
+  home disappears from the next map. Vary the outgoing reservation and
+  confirm that the spill displacement stays fixed.
+- With at least five stacked arguments, require a real transfer from
+  `IncomingParameter(32)` to `OutgoingCallArgument(32)`. The Late clobber
+  must leave the incoming cell intact.
 
 #### Publication and materialization
 
+- Check that a tagged result defined Late is absent from its own call's
+  map even when it reuses the register of an Early argument.
 - [Scanner tests](../tests/test_jit_allocation_scanner.cpp) should check
   an operand-free poll, reordered IDs, removed stops and unmapped helpers.
 - [Publication tests](../tests/test_jit_allocation_publication.cpp) should
@@ -1079,8 +1110,8 @@ strictly inside the encoded code, so the largest small key is 65535.
 The code object already records the encoded size. Padding in the code
 allocation never extends the valid range.
 
-For this estimate, bit zero names `fp[-1]`. After resolving a spill to
-a negative byte displacement d, check alignment and compute
+For this estimate, bit zero names `fp[-1]`. For a spill with negative
+FP-relative byte displacement d, check alignment and compute
 `i = (-int64_t(d) / 8) - 1`. Widen before negating and check i against
 the compiled spill extent in cells.
 
