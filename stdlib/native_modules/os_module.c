@@ -359,6 +359,63 @@ static clover_handle os_lstat(clover_context *ctx, clover_handle path_value)
     return stat_to_tuple(ctx, &st);
 }
 
+static clover_handle os_readlink(clover_context *ctx, clover_handle path_value)
+{
+    path_string path;
+    if(path_string_init(ctx, path_value, &path) != CLOVER_STATUS_OK)
+    {
+        return clover_propagate_error(ctx);
+    }
+    if(memchr(path.data, '\0', path.size) != NULL)
+    {
+        path_string_destroy(&path);
+        return clover_raise_value_error(ctx, "embedded null character in path");
+    }
+
+    char *target = NULL;
+    size_t capacity = 256;
+    clover_handle result;
+    for(;;)
+    {
+        char *grown = (char *)realloc(target, capacity + 1);
+        if(grown == NULL)
+        {
+            result = clover_raise_value_error(ctx, "out of memory");
+            break;
+        }
+        target = grown;
+        ssize_t length;
+        do
+        {
+            length = readlink(path.data, target, capacity);
+        }
+        while(length < 0 && errno == EINTR);
+        if(length < 0)
+        {
+            int saved_errno = errno;
+            result =
+                raise_errno(ctx, saved_errno, path_value, clover_none(ctx));
+            break;
+        }
+        if((size_t)length < capacity)
+        {
+            target[length] = '\0';
+            result = clover_string_from_utf8(ctx, target);
+            break;
+        }
+        if(capacity > (size_t)SSIZE_MAX / 2)
+        {
+            result =
+                clover_raise_overflow_error(ctx, "symlink target too long");
+            break;
+        }
+        capacity *= 2;
+    }
+    free(target);
+    path_string_destroy(&path);
+    return result;
+}
+
 static clover_handle os_access(clover_context *ctx, clover_handle path_value,
                                clover_handle mode_value)
 {
@@ -588,6 +645,7 @@ clover_status clover_module_init__os(clover_context *ctx,
     ADD_FUNCTION_1("umask", os_umask, "Set and return the process umask.");
     ADD_FUNCTION_1("stat", os_stat, "Return a stat tuple.");
     ADD_FUNCTION_1("lstat", os_lstat, "Return an lstat tuple.");
+    ADD_FUNCTION_1("_readlink", os_readlink, "Read a UTF-8 symlink target.");
     ADD_FUNCTION_1("rmdir", os_rmdir, "Remove a directory.");
     ADD_FUNCTION_1("unlink", os_unlink, "Remove a file.");
     ADD_FUNCTION_2("putenv", os_putenv, "Set an environment variable.");

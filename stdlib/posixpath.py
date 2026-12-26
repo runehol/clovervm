@@ -240,6 +240,68 @@ def abspath(path):
     return normpath(join(os.getcwd(), path))
 
 
+# Adapted from CPython's Lib/posixpath.py at v3.14.10.
+# Copyright (c) Python Software Foundation.
+# The derived portions are licensed under the PSF License Agreement.
+def _realpath(path, strict):
+    import _os
+    import errno
+
+    strict = bool(strict)
+    resolved = sep if isabs(path) else os.getcwd()
+    pending = path.split(sep)[::-1]
+    remaining = len(pending)
+    links = {}
+    while pending:
+        part = pending.pop()
+        if part is None:
+            # The target is complete. Cache it under the original link name.
+            links[pending.pop()] = resolved
+            continue
+        remaining -= 1
+        if not part or part == curdir:
+            continue
+        if part == pardir:
+            resolved = dirname(resolved)
+            continue
+        if "\x00" in part:
+            raise ValueError("embedded null character")
+
+        candidate = join(resolved, part)
+        try:
+            mode = os.lstat(candidate)[stat.ST_MODE]
+            if not stat.S_ISLNK(mode):
+                if strict and remaining and not stat.S_ISDIR(mode):
+                    raise OSError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), candidate)
+                resolved = candidate
+                continue
+            if candidate in links:
+                target = links[candidate]
+                if target is not None:
+                    resolved = target
+                    continue
+                if strict:
+                    raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), candidate)
+                resolved = candidate
+                continue
+            target = _os._readlink(candidate)
+        except OSError:
+            if strict:
+                raise
+            resolved = candidate
+            continue
+
+        if isabs(target):
+            resolved = sep
+        links[candidate] = None
+        pending.append(candidate)
+        pending.append(None)
+        target_parts = target.split(sep)
+        pending.extend(target_parts[::-1])
+        remaining += len(target_parts)
+    return resolved
+
+
 def expanduser(path):
     if not path.startswith("~"):
         return path
