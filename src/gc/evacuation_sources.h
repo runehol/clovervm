@@ -8,19 +8,19 @@
 
 namespace cl
 {
-    class BumpHeap;
+    class BumpSpace;
 }  // namespace cl
 
 namespace cl::gc
 {
     struct EvacuationSource
     {
-        BumpHeap *space;
+        BumpSpace *space;
         // Young or Old. Old includes OldRemembered object headers.
         HeapGenerationState generation;
     };
 
-    // One guard per collection. Keep the selected heaps alive and frozen
+    // One guard per collection. Keep the selected spaces alive and frozen
     // until the guard clears their flags. Destinations must be disjoint.
     class EvacuationSources
     {
@@ -39,7 +39,7 @@ namespace cl::gc
         bool contains(const HeapObject *object) const noexcept;
 
     private:
-        std::vector<BumpHeap *> heaps_;
+        std::vector<BumpSpace *> spaces_;
     };
 }  // namespace cl::gc
 

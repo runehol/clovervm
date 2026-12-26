@@ -3,9 +3,8 @@
 
 #include <absl/functional/function_ref.h>
 
-#include "memory/heap_constants.h"
+#include "memory/bump_cursor.h"
 #include "memory/slab_allocator.h"
-#include <cassert>
 #include <cstddef>
 #include <vector>
 
@@ -14,57 +13,38 @@ namespace cl
     class AllocationPressure;
     class SlabPool;
 
-    // The pool owns the mappings. The caller serializes access and retires
-    // all objects before the heap returns its slabs.
-    class BumpHeap
+    // The pool owns the mappings. The space retains slabs until bulk release.
+    class BumpSpace
     {
     public:
-        BumpHeap(SlabPool &pool, size_t allocation_offset,
-                 AllocationPressure *pressure = nullptr);
-        ~BumpHeap();
+        BumpSpace(SlabPool &pool, size_t allocation_offset,
+                  AllocationPressure *pressure = nullptr);
+        ~BumpSpace();
+        BumpSpace(const BumpSpace &) = delete;
+        BumpSpace &operator=(const BumpSpace &) = delete;
 
-        BumpHeap(const BumpHeap &) = delete;
-        BumpHeap &operator=(const BumpHeap &) = delete;
-        BumpHeap(BumpHeap &&other) noexcept;
-        BumpHeap &operator=(BumpHeap &&other) noexcept;
-
-        // Requires an active heap, before release_slabs() or a move from it.
-        char *allocate(size_t n_bytes)
-        {
-            if(char *result = cursor_.try_allocate_object(n_bytes))
-                return result;
-            return allocate_slow(n_bytes);
-        }
-
-        // Leaves the heap empty. All references into its slabs must be retired.
-        void release_slabs() noexcept;
-
-        // Reset a live nursery in place after retiring all its objects.
-        // The retained cursor slab does not charge allocation pressure.
-        void reset_after_collection();
-
-        // Visits borrowed slabs synchronously. Keep the slab list unchanged
-        // during the visit and the mappings alive while using their pointers.
+        // Visits borrowed slabs synchronously. Keep the inventory frozen.
         void visit_slabs(absl::FunctionRef<void(SlabAllocator &)> visitor);
-
-        // Slabs reusable by this pool, including any matching dedicated extent.
         size_t ordinary_slab_count() const { return ordinary_slab_count_; }
-
-        // Includes alignment padding, but excludes unused slab space.
-        size_t bytes_used() const
-        {
-            return current_slab == nullptr
-                       ? 0
-                       : accounted_bytes_ +
-                             cursor_.bytes_from(current_slab->bump_start());
-        }
+        // Includes dedicated extents and completed ordinary slabs.
+        size_t accounted_bytes() const { return accounted_bytes_; }
+        bool empty() const { return current_slab == nullptr; }
 
     private:
-        NOINLINE char *allocate_slow(size_t n_bytes);
+        friend class BumpHeap;
+        BumpSpace(BumpSpace &&other) noexcept;
+        BumpSpace &operator=(BumpSpace &&other) noexcept;
+        BumpCursor initialize();
+        NOINLINE char *allocate_slow(BumpCursor &cursor, size_t n_bytes);
+        size_t active_bytes(const BumpCursor &cursor) const
+        {
+            return cursor.bytes_from(current_slab->bump_start());
+        }
+        void reset_after_collection(BumpCursor &cursor);
         BumpCursor initialize_slab(SlabAllocator *slab,
                                    AllocationPressure *charge);
         void clear_slabs(SlabAllocator *retain) noexcept;
-        void take_state(BumpHeap &other) noexcept;
+        void take_state(BumpSpace &other) noexcept;
 
         SlabPool *pool = nullptr;
         size_t allocation_offset = 0;
@@ -73,8 +53,54 @@ namespace cl
         size_t ordinary_slab_count_ = 0;
         SlabAllocator *current_slab = nullptr;
         size_t accounted_bytes_ = 0;
+    };
+
+    // The heap owns both the cursor and its storage.
+    class BumpHeap
+    {
+    public:
+        BumpHeap(SlabPool &pool, size_t offset,
+                 AllocationPressure *pressure = nullptr)
+            : space_(pool, offset, pressure), cursor_(space_.initialize())
+        {
+        }
+
+        char *allocate(size_t bytes)
+        {
+            if(char *result = cursor_.try_allocate_object(bytes))
+                return result;
+            return space_.allocate_slow(cursor_, bytes);
+        }
+
+        BumpSpace &space() { return space_; }
+        void visit_slabs(absl::FunctionRef<void(SlabAllocator &)> visitor)
+        {
+            space_.visit_slabs(visitor);
+        }
+        size_t ordinary_slab_count() const
+        {
+            return space_.ordinary_slab_count();
+        }
+        size_t bytes_used() const
+        {
+            return space_.empty() ? 0
+                                  : space_.accounted_bytes() +
+                                        space_.active_bytes(cursor_);
+        }
+        void release_slabs() noexcept
+        {
+            cursor_ = {};
+            space_.clear_slabs(nullptr);
+        }
+        void reset_after_collection()
+        {
+            space_.reset_after_collection(cursor_);
+        }
+
+    private:
+        BumpSpace space_;
         BumpCursor cursor_;
     };
-}  // namespace cl
 
-#endif  // CL_BUMP_HEAP_H
+}  // namespace cl
+#endif

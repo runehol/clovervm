@@ -40,7 +40,7 @@ addresses of released mappings cannot use this lookup.
 
 Stable heaps initialize slabs in `Stable` mode. Sweep retires dead objects
 before publishing reusable slots and returns empty slabs to the pool.
-`BumpHeap` records all slabs it acquires
+`BumpSpace` records all slabs it acquires
 and returns them on explicit release or destruction. The caller must retire
 the contents first. Move operations transfer the slab list, allocation state and pool
 association together. The VM's immortal allocator holds its slabs until
@@ -73,11 +73,11 @@ adding a dispatch to the allocation path.
 ## Moving heap
 
 Each [BumpHeap](../src/memory/bump_heap.h) owns a move-only
-[cursor](../src/memory/bump_cursor.h) and acquires an ordinary slab on
+[cursor](../src/memory/bump_cursor.h) and a `BumpSpace`. It acquires an ordinary slab on
 construction. The slab supplies the initial range. Only the cursor holds
 its allocation position and limit.
 
-Small reservations advance the cursor inline. On refill, the heap accounts
+Small reservations advance the cursor inline. On refill, the space accounts
 for the used extent of the current slab, including alignment padding, then
 installs a fresh range. Requests of at least 32 KiB use a dedicated mapping
 and charge the rounded extent immediately without changing the active cursor.

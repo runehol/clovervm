@@ -45,7 +45,7 @@ slab address for expected constant-time removal. The initial cache limit is
 `4 * DefaultAllocationBudget / DefaultSlabSize` mappings of its configured
 size (256 slabs or 16 MiB by default). Before retiring the sources of a full
 collection, set the limit to the larger of this floor and the number of
-pool-sized slabs in the new old heap. Each `BumpHeap` tracks that count as
+pool-sized slabs in the new old heap. Each `BumpSpace` tracks that count as
 it acquires and releases slabs, so setting the target needs no heap walk.
 Trim excess cached slabs immediately.
 This lets repeated full collections reuse a destination heap while bounding

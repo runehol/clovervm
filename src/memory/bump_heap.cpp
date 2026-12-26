@@ -11,19 +11,17 @@
 
 namespace cl
 {
-    BumpHeap::BumpHeap(SlabPool &pool, size_t allocation_offset,
-                       AllocationPressure *pressure)
-        : pool(&pool), allocation_offset(allocation_offset), pressure(pressure),
-          current_slab(pool.acquire_slab()),
-          cursor_(initialize_slab(current_slab, pressure))
+    BumpSpace::BumpSpace(SlabPool &pool, size_t allocation_offset,
+                         AllocationPressure *pressure)
+        : pool(&pool), allocation_offset(allocation_offset), pressure(pressure)
     {
     }
 
-    BumpHeap::~BumpHeap() { clear_slabs(nullptr); }
+    BumpSpace::~BumpSpace() { clear_slabs(nullptr); }
 
-    BumpHeap::BumpHeap(BumpHeap &&other) noexcept { take_state(other); }
+    BumpSpace::BumpSpace(BumpSpace &&other) noexcept { take_state(other); }
 
-    BumpHeap &BumpHeap::operator=(BumpHeap &&other) noexcept
+    BumpSpace &BumpSpace::operator=(BumpSpace &&other) noexcept
     {
         if(this != &other)
         {
@@ -33,7 +31,7 @@ namespace cl
         return *this;
     }
 
-    void BumpHeap::take_state(BumpHeap &other) noexcept
+    void BumpSpace::take_state(BumpSpace &other) noexcept
     {
         assert(slabs.empty());
         pool = std::exchange(other.pool, nullptr);
@@ -43,14 +41,17 @@ namespace cl
         ordinary_slab_count_ = std::exchange(other.ordinary_slab_count_, 0);
         current_slab = std::exchange(other.current_slab, nullptr);
         accounted_bytes_ = std::exchange(other.accounted_bytes_, 0);
-        cursor_ = std::move(other.cursor_);
     }
 
-    void BumpHeap::release_slabs() noexcept { clear_slabs(nullptr); }
-
-    void BumpHeap::clear_slabs(SlabAllocator *retain) noexcept
+    BumpCursor BumpSpace::initialize()
     {
-        cursor_ = {};
+        assert(pool && slabs.empty() && !current_slab);
+        current_slab = pool->acquire_slab();
+        return initialize_slab(current_slab, pressure);
+    }
+
+    void BumpSpace::clear_slabs(SlabAllocator *retain) noexcept
+    {
         for(SlabAllocator *slab: slabs)
         {
             slab->bump_deinitialize();
@@ -63,17 +64,19 @@ namespace cl
         accounted_bytes_ = 0;
     }
 
-    void BumpHeap::reset_after_collection()
+    void BumpSpace::reset_after_collection(BumpCursor &cursor)
     {
         assert(pool && current_slab);
         // Dedicated mappings never replace the ordinary allocation cursor.
         SlabAllocator *retain = current_slab;
+        cursor = {};
         clear_slabs(retain);
         current_slab = retain;
-        cursor_ = initialize_slab(retain, nullptr);
+        cursor = initialize_slab(retain, nullptr);
     }
 
-    void BumpHeap::visit_slabs(absl::FunctionRef<void(SlabAllocator &)> visitor)
+    void
+    BumpSpace::visit_slabs(absl::FunctionRef<void(SlabAllocator &)> visitor)
     {
         for(SlabAllocator *slab: slabs)
         {
@@ -81,8 +84,8 @@ namespace cl
         }
     }
 
-    BumpCursor BumpHeap::initialize_slab(SlabAllocator *slab,
-                                         AllocationPressure *charge)
+    BumpCursor BumpSpace::initialize_slab(SlabAllocator *slab,
+                                          AllocationPressure *charge)
     {
         BumpCursor cursor = slab->initialize_bump(allocation_offset);
         slabs.push_back(slab);
@@ -93,7 +96,7 @@ namespace cl
         return cursor;
     }
 
-    char *BumpHeap::allocate_slow(size_t n_bytes)
+    char *BumpSpace::allocate_slow(BumpCursor &cursor, size_t n_bytes)
     {
         char *memory;
         if(n_bytes >= LargeAllocationSize)
@@ -114,10 +117,10 @@ namespace cl
         }
         else
         {
-            accounted_bytes_ += cursor_.bytes_from(current_slab->bump_start());
+            accounted_bytes_ += active_bytes(cursor);
             current_slab = pool->acquire_slab();
-            cursor_ = initialize_slab(current_slab, pressure);
-            memory = cursor_.try_allocate(n_bytes);
+            cursor = initialize_slab(current_slab, pressure);
+            memory = cursor.try_allocate(n_bytes);
         }
 
         assert(memory != nullptr);

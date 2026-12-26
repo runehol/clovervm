@@ -41,7 +41,7 @@ a full collection, including simultaneous crossings. Otherwise the pressure
 is from the nursery. A disabled budget never reports over budget.
 
 Charge mutator slab acquisitions once, including cached and oversized mappings.
-Keep expansion charges in [BumpHeap](../src/memory/bump_heap.cpp),
+Keep expansion charges in [BumpSpace](../src/memory/bump_heap.cpp),
 [StableSizeClass](../src/memory/stable_size_class.cpp) and
 [StableHeap](../src/memory/stable_heap.cpp). An allocation within an existing
 slab adds no pressure. Old and immortal heaps have no pressure counter. A zero

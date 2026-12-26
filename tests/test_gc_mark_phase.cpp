@@ -520,7 +520,7 @@ TEST(GCCloverHeapAdapter, FullCollectionPromotesAcrossThreadsAndMovesOldAgain)
         run();
 
         std::array spaces{cl::gc::EvacuationSource{
-            &vm.old_heap_for_testing(), cl::HeapGenerationState::Old}};
+            &vm.old_heap_for_testing().space(), cl::HeapGenerationState::Old}};
         cl::gc::EvacuationSources old(spaces);
         ASSERT_NE(before, local);
         ASSERT_NE(other_before, other_root.extract());

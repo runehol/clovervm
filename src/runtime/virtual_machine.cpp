@@ -782,7 +782,7 @@ namespace cl
             std::vector<gc::EvacuationSource> spaces;
             spaces.reserve(young_heaps.size());
             for(const auto &young: young_heaps)
-                spaces.push_back({young.get(), HeapGenerationState::Young});
+                spaces.push_back({&young->space(), HeapGenerationState::Young});
 
             // The current old heap receives survivors and is never a source.
             gc::EvacuationSources sources(spaces);
@@ -819,8 +819,8 @@ namespace cl
             std::vector<gc::EvacuationSource> spaces;
             spaces.reserve(young_heaps.size() + 1);
             for(const auto &young: young_heaps)
-                spaces.push_back({young.get(), HeapGenerationState::Young});
-            spaces.push_back({&old_heap, HeapGenerationState::Old});
+                spaces.push_back({&young->space(), HeapGenerationState::Young});
+            spaces.push_back({&old_heap.space(), HeapGenerationState::Old});
             gc::EvacuationSources sources(spaces);
             gc::EvacuationDestinations destinations(
                 next_old, *stable_heaps.front(), &sample.promoted_bytes);

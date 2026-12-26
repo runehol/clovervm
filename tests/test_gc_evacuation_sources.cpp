@@ -63,8 +63,9 @@ TEST(GCEvacuationSources, ClearsAllSourceFlagsOnScopeExit)
     auto *small = make_header(young, HeapGenerationState::Young);
     auto *large =
         make_header(old, HeapGenerationState::Old, DefaultSlabSize + 1);
-    std::array spaces{EvacuationSource{&young, HeapGenerationState::Young},
-                      EvacuationSource{&old, HeapGenerationState::Old}};
+    std::array spaces{
+        EvacuationSource{&young.space(), HeapGenerationState::Young},
+        EvacuationSource{&old.space(), HeapGenerationState::Old}};
     {
         EvacuationSources selected(spaces);
         EXPECT_TRUE(selected.contains(small));
@@ -98,7 +99,8 @@ TEST(GCEvacuationSources, MinorRoutingAppendsToExistingDestinations)
     {
         input = make_header(nursery, HeapGenerationState::Young);
     }
-    std::array spaces{EvacuationSource{&nursery, HeapGenerationState::Young}};
+    std::array spaces{
+        EvacuationSource{&nursery.space(), HeapGenerationState::Young}};
     EvacuationSources selected(spaces);
 
     // Raw headers exercise routing and storage only, not copying or GC lifetime
@@ -143,8 +145,8 @@ TEST(GCEvacuationSources, FullRoutingRetainsFreshOldAndExistingNonMovingStorage)
             make_header(previous_old, HeapGenerationState::Old),
             make_header(previous_old, HeapGenerationState::OldRemembered)};
         std::array spaces{
-            EvacuationSource{&nursery, HeapGenerationState::Young},
-            EvacuationSource{&previous_old, HeapGenerationState::Old}};
+            EvacuationSource{&nursery.space(), HeapGenerationState::Young},
+            EvacuationSource{&previous_old.space(), HeapGenerationState::Old}};
         EvacuationSources selected(spaces);
         for(HeapObject *input: inputs)
         {
@@ -189,7 +191,8 @@ TEST(GCEvacuationSources, EmptySelectionAndEmptySpaceContainNoObjects)
         EvacuationSources no_sources(std::span<const EvacuationSource>{});
         EXPECT_FALSE(no_sources.contains(object));
     }
-    std::array selected{EvacuationSource{&empty, HeapGenerationState::Young}};
+    std::array selected{
+        EvacuationSource{&empty.space(), HeapGenerationState::Young}};
     EvacuationSources empty_source(selected);
     EXPECT_FALSE(empty_source.contains(object));
 }
@@ -209,10 +212,10 @@ TEST(GCEvacuationSources, ContainsSelectedInputsButNotSameGenerationCopies)
     auto *fixed = make_header(stable, HeapGenerationState::Old);
     fixed->make_non_moving();
     std::array young_spaces{
-        EvacuationSource{&nursery, HeapGenerationState::Young}};
+        EvacuationSource{&nursery.space(), HeapGenerationState::Young}};
     std::array full_spaces{
-        EvacuationSource{&old, HeapGenerationState::Old},
-        EvacuationSource{&nursery, HeapGenerationState::Young}};
+        EvacuationSource{&old.space(), HeapGenerationState::Old},
+        EvacuationSource{&nursery.space(), HeapGenerationState::Young}};
     {
         EvacuationSources minor(young_spaces);
         EXPECT_TRUE(minor.contains(young));
@@ -250,10 +253,10 @@ TEST(GCEvacuationSources, ForwardingPreservesContainmentWithoutReadingLayout)
         auto *fixed_copy = make_header(destination, HeapGenerationState::Old);
         fixed_copy->make_non_moving();
         auto *second = make_header(source, generation);
-        std::array spaces{
-            EvacuationSource{&source, generation == HeapGenerationState::Young
-                                          ? HeapGenerationState::Young
-                                          : HeapGenerationState::Old}};
+        std::array spaces{EvacuationSource{
+            &source.space(), generation == HeapGenerationState::Young
+                                 ? HeapGenerationState::Young
+                                 : HeapGenerationState::Old}};
         EvacuationSources selected(spaces);
         HeaderBytes before = std::bit_cast<HeaderBytes>(*original);
         EXPECT_TRUE(selected.contains(original));
@@ -283,7 +286,8 @@ TEST(GCEvacuationSources, FindsEveryMappingAcrossSlabGrowthAndLargeReservations)
         objects.push_back(make_header(source, HeapGenerationState::Young,
                                       DefaultSlabSize + idx * 32));
     }
-    std::array spaces{EvacuationSource{&source, HeapGenerationState::Young}};
+    std::array spaces{
+        EvacuationSource{&source.space(), HeapGenerationState::Young}};
     EvacuationSources selected(spaces);
     for(HeapObject *object: objects)
     {
@@ -305,7 +309,8 @@ TEST(GCEvacuationSources, FindsObjectsOnLaterPagesOfTheSameSlab)
     ASSERT_NE(reinterpret_cast<uintptr_t>(first) >> SlabLookupGranuleShift,
               reinterpret_cast<uintptr_t>(later) >> SlabLookupGranuleShift);
 
-    std::array spaces{EvacuationSource{&source, HeapGenerationState::Young}};
+    std::array spaces{
+        EvacuationSource{&source.space(), HeapGenerationState::Young}};
     EvacuationSources selected(spaces);
     EXPECT_TRUE(selected.contains(first));
     EXPECT_TRUE(selected.contains(later));
@@ -319,7 +324,7 @@ TEST(GCEvacuationSourcesDeathTest, RejectsNullSpaceAndInvalidSpaceGeneration)
         EvacuationSource{nullptr, HeapGenerationState::Young}};
     EXPECT_DEATH((void)EvacuationSources(null_space), "must not be null");
     std::array invalid{
-        EvacuationSource{&space, HeapGenerationState::OldRemembered}};
+        EvacuationSource{&space.space(), HeapGenerationState::OldRemembered}};
     EXPECT_DEATH((void)EvacuationSources(invalid), "must be Young or Old");
 }
 
@@ -328,8 +333,9 @@ TEST(GCEvacuationSourcesDeathTest, RejectsOverlappingSelections)
     SlabPool pool;
     BumpHeap space(pool, value_collectible_ptr_tag);
     make_header(space, HeapGenerationState::Young);
-    std::array duplicate{EvacuationSource{&space, HeapGenerationState::Young},
-                         EvacuationSource{&space, HeapGenerationState::Young}};
+    std::array duplicate{
+        EvacuationSource{&space.space(), HeapGenerationState::Young},
+        EvacuationSource{&space.space(), HeapGenerationState::Young}};
     EXPECT_DEATH((void)EvacuationSources(duplicate), "mappings overlap");
 }
 
@@ -340,7 +346,8 @@ TEST(GCEvacuationSourcesDeathTest,
     BumpHeap space(pool, value_collectible_ptr_tag);
     auto *object = make_header(space, HeapGenerationState::Young);
     object->make_non_moving();
-    std::array spaces{EvacuationSource{&space, HeapGenerationState::Young}};
+    std::array spaces{
+        EvacuationSource{&space.space(), HeapGenerationState::Young}};
     EvacuationSources selected(spaces);
     EXPECT_DEATH((void)selected.contains(object), "non-moving object");
 }
@@ -354,8 +361,9 @@ TEST(GCEvacuationSourcesDeathTest,
     auto *old = make_header(space, HeapGenerationState::Old);
     auto *remembered = make_header(space, HeapGenerationState::OldRemembered);
     std::array young_spaces{
-        EvacuationSource{&space, HeapGenerationState::Young}};
-    std::array old_spaces{EvacuationSource{&space, HeapGenerationState::Old}};
+        EvacuationSource{&space.space(), HeapGenerationState::Young}};
+    std::array old_spaces{
+        EvacuationSource{&space.space(), HeapGenerationState::Old}};
     {
         EvacuationSources old_selection(old_spaces);
         EXPECT_DEATH((void)old_selection.contains(young),
