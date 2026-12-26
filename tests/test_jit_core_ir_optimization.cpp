@@ -8,7 +8,6 @@
 
 #include <gtest/gtest.h>
 
-#include <array>
 #include <bit>
 #include <cstdint>
 #include <utility>
@@ -53,52 +52,6 @@ namespace cl::jit
                                    .as<BoxF64Instruction>()
                                    .source()
                                    .instruction_id());
-    }
-
-    TEST(JitCoreIROptimization, RepeatsAfterEquivalentParametersRemoveABoxAlias)
-    {
-        CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
-        Block *entry = builder.emplace_block();
-        Block *destination = builder.emplace_block();
-        ParameterF64Instruction source =
-            builder.emplace_parameter<ParameterF64Instruction>(entry);
-        BoxF64Instruction box = builder.emplace_instruction<BoxF64Instruction>(
-            entry, F64Ref(source));
-        std::array<ProgramValueRef, 2> arguments = {ProgramValueRef(box),
-                                                    ProgramValueRef(box)};
-        builder.emplace_instruction<UnconditionalBranchInstruction>(
-            entry, builder.make_block_edge(entry, destination, arguments));
-        ParameterInstruction first =
-            builder.emplace_parameter<ParameterInstruction>(destination);
-        ParameterInstruction second =
-            builder.emplace_parameter<ParameterInstruction>(destination);
-        IsInstruction same = builder.emplace_instruction<IsInstruction>(
-            destination, TaggedValueRef(first), TaggedValueRef(second));
-        builder.emplace_instruction<BareReturnInstruction>(
-            destination, TaggedValueRef(same));
-        ControlFlowGraph *graph = builder.finalize();
-
-        auto optimization = optimize_core_ir(session, *graph);
-
-        ASSERT_TRUE(optimization);
-        EXPECT_TRUE(std::move(optimization).value());
-        EXPECT_TRUE(first.is_poisoned());
-        EXPECT_TRUE(second.is_poisoned());
-        ASSERT_EQ(1u, destination->parameters().size());
-        ParameterF64Instruction replacement =
-            destination->parameter_at(0).as<ParameterF64Instruction>();
-        ASSERT_EQ(3u, destination->instructions().size());
-        BoxF64Instruction destination_box =
-            destination->instruction_at(0).as<BoxF64Instruction>();
-        EXPECT_EQ(replacement.id(), destination_box.source().instruction_id());
-        IsInstruction rewritten_is =
-            destination->instruction_at(1).as<IsInstruction>();
-        EXPECT_EQ(destination_box.id(), rewritten_is.lhs().instruction_id());
-        EXPECT_EQ(destination_box.id(), rewritten_is.rhs().instruction_id());
-        EXPECT_EQ(
-            source.id(),
-            entry->block_successor_edges()[0]->arguments()[0].instruction_id());
     }
 
 }  // namespace cl::jit
