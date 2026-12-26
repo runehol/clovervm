@@ -6,7 +6,7 @@
 | Status | Accepted |
 | Implementation | Partial; Core-to-MachineSSA owner lowering, side-exit regions and bindings, allocation-visible owner arguments, allocation materialization, IR printing, CFG verification, `ExitToInterpreter` publication emission, deterministic AArch64 binding deduplication, target register-save thunks, transition execution, interpreter handoff, and snapshot-only `BoxF64` sinking are implemented; broader transition computation support remains |
 | Scope | Moving non-returning recovery state out of executable block order while preserving a normal operand surface for allocation and emission |
-| Owning layers | Core optimization owns sinking analysis while instructions remain in the main CFG; side-exit lowering owns region construction and executable owner bindings; ordinary instruction rewriting, use lists, and register allocation own the owner argument operands; transition emission owns deferred computation and interpreter-state publication |
+| Owning layers | Core-to-MachineSSA lowering selects instructions for sinking. Side-exit lowering owns region construction and executable owner bindings; ordinary instruction rewriting, use lists, and register allocation own the owner argument operands; transition emission owns deferred computation and interpreter-state publication |
 | Validated against | `tests/test_jit_side_exit_lowering.cpp`, `tests/test_jit_cfg.cpp`, `tests/test_jit_allocation_integration.cpp`, `tests/test_transition_program_emitter.cpp`, and `tests/test_aarch64_cfg_emitter.cpp` |
 | Supersedes | The direct-Snapshot backend model previously described by [JIT Compiler and IR](jit-compiler-and-ir.md) |
 
@@ -138,15 +138,17 @@ Transition execution is a no-safepoint region. Allocation may request a later
 safepoint, but the transition program cannot enter one while raw reconstructed
 values remain in transition scratch.
 
-The sinking decision remains derived metadata while optimization continues. The
-instruction is not immediately removed, poisoned, cloned, or rewritten into a
-second IR. Consequently existing analyses continue to see ordinary SSA
-dependencies and ordinary instruction effects.
+Core optimization retains ordinary SSA definitions and uses. Sinking
+selection produces temporary metadata for lowering. Selected instructions
+remain in the original graph until the rewrite.
 
 ## Lowering Boundary
 
-Side-exit lowering runs after Core optimization and sinking decisions have
-stabilized, immediately before register-allocation preparation. It discovers
+The planned [`lower_to_machine_ssa` pass](jit-reference-maps.md#core-to-machinessa-lowering)
+selects instructions for sinking after Core optimization, then plans
+side exits before rewriting the graph. The backend supplies no sinking
+decisions. Side-exit lowering shares the rewrite with reference map ID
+assignment for safepointing instructions. It discovers
 regions only from side-exiting instruction kinds that explicitly use a Snapshot
 for non-returning recovery. It must not scan all Snapshot instructions
 globally.
@@ -202,21 +204,16 @@ owning instruction at its side-exit position.
 `Snapshot` remains generic recovery/resume metadata. Not every Snapshot becomes
 a side exit.
 
-Function-call snapshots have different semantics: they describe
-interpreter-visible state for successful-path call synchronization and return
-metadata. Side-exit lowering must not generate regions for these snapshots
-unless they are explicitly referenced by a non-returning side-exiting
-instruction kind.
+Under the [planned call lowering](jit-reference-maps.md#call-instructions-and-lowering),
+`ManagedCall` and `ManagedClosureCall` replace the snapshot-bearing
+`PythonCall`. Each call keeps
+its interpreter return PC. Lowering adds a reference map ID to managed
+and potentially safepointing native calls. This creates no side-exit
+region and introduces no recovery uses.
 
-Call-boundary lowering is deferred. If call state needs a different shape, it
-may get a separate call-environment instruction rather than overloading
-`Snapshot` or side-exit regions.
-
-The rule is:
-
-- side-exiting operations refer to regions through their MachineSSA owners;
-- call-boundary snapshots remain call metadata;
-- a standalone Snapshot in the graph is not itself a side exit.
+Guards and post-call checks retain their own snapshots. Side-exiting
+operations refer to regions through their MachineSSA owners. A standalone
+snapshot does not itself trigger a side exit.
 
 ## Graph Ownership
 
@@ -395,5 +392,5 @@ same effect, operand, and use checks. MachineSSA constraints and target emission
 for individual nonterminal side-exit owners are added as those owners become
 executable.
 
-Call-boundary Snapshot lowering is a separate adjacent design and is not part of
-these slices.
+Recovery of a suspended caller during exception unwinding remains separate
+from these slices.
