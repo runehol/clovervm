@@ -1,6 +1,6 @@
 # Proven register allocation implementation plan
 
-**Status** The [register allocator](jit-register-allocation-strategies.md)
+**Status** The [register allocator](jit-register-allocation.md)
 is in production. See the [verification record](#verification-record) for
 the tested revision and the remaining review and documentation work.
 
@@ -25,12 +25,12 @@ The [model](../proofs/jit/CloverJIT/Allocation/Problem.lean),
   Every slice inherits its bundle's type, even when it has no occurrences.
 - [x] Implement numerical positions, Early, Late, Next, half-open intervals
   and minimum coverage. Prove nonemptiness, containment within one instruction
-  and the four [timing cases](jit-register-allocation-strategies.md#minimum-coverage).
+  and the four [timing cases](jit-register-allocation.md#minimum-coverage).
 - [x] Define anchors, explicit occurrence kinds, location requirements and
   register preferences. Store one allocation type and **one occurrence list**
   per live range. Derive connection anchors from IDs and indices.
   Construct `LiveRangeScan` from ranges and connections.
-- [x] Define [WellFormedRange](jit-register-allocation-strategies.md#well-formed-allocation-problems)
+- [x] Define [WellFormedRange](jit-register-allocation.md#well-formed-allocation-problems)
   and an executable decision procedure. Prove that a valid list decomposes as
   `d :: uses`, where `d` is a definition and every remaining occurrence is a
   use. Check ordering, `Next(d) ≤ Early(u)` for each use, target requirements
@@ -56,7 +56,7 @@ supply the bounds for the [counting lemma](../proofs/jit/CloverJIT/Allocation/Fe
 The [examples](../proofs/jit/CloverJIT/Allocation/FeasibilityExamples.lean)
 include an instance of the target laws.
 
-- [x] Implement [Feasible](jit-register-allocation-strategies.md#backend-feasibility-contract)
+- [x] Implement [Feasible](jit-register-allocation.md#backend-feasibility-contract)
   over the original occurrences. Check fixed compatibility and one capacity
   bound per flexible register demand, including entry and exit positions.
 - [x] State target laws for storage aliases, disjoint register classes and
@@ -84,9 +84,9 @@ check the resulting occurrence order and ownership.
 - [x] Prove that any request sequence preserves the scanned ranges exactly
   once in nonempty, ordered lists of disjoint ranges of one type per list.
   Include rejected requests and an empty request sequence.
-- [x] [Flatten each final list](jit-register-allocation-strategies.md#finalizing-bundles)
+- [x] [Flatten each final list](jit-register-allocation.md#finalizing-bundles)
   once into an immutable bundle. Prove `WellFormedBundle` and
-  [PackingCorrect](jit-register-allocation-strategies.md#packing-correctness),
+  [PackingCorrect](jit-register-allocation.md#packing-correctness),
   preserving anchors, occurrence order within each range and each
   definition with exactly its uses.
 - [x] Check touching intervals, gaps, backedges, a reused input still live
@@ -176,7 +176,7 @@ check the resulting occurrence order and ownership.
   [counting lemma](#2-backend-feasibility) to their distinct anchors.
   Prove that every conflict on the resulting candidate has lower rank,
   even when the conservative list includes evictable occupants.
-- [x] **5e.4. [Progress](jit-register-allocation-strategies.md#progress-for-any-unassigned-slice).**
+- [x] **5e.4. [Progress](jit-register-allocation.md#progress-for-any-unassigned-slice).**
   Prove [`Assignment.progress`](../proofs/jit/CloverJIT/Allocation/Completion.lean)
   for every pending slice under packing correctness, validity and feasibility.
   Rule out blocked outcomes for every permitted strategy. Combine with
@@ -194,7 +194,7 @@ check the resulting occurrence order and ownership.
   repeated cuts. [ValueFlow.lean](../proofs/jit/CloverJIT/Allocation/ValueFlow.lean)
   uses the definition anchor for identity and its position for the timing
   bound. The proof needs no split history.
-- [x] Build [occurrence assignments](jit-register-allocation-strategies.md#occurrence-assignments)
+- [x] Build [occurrence assignments](jit-register-allocation.md#occurrence-assignments)
   and derive one parallel set per point. Include every supplied edge pair,
   even after a rejected merge. Remove identities after projecting locations.
   [Publication](../proofs/jit/CloverJIT/Allocation/Publication.lean) groups
@@ -538,7 +538,7 @@ which steps are permitted.
   IDs and occurrence indices, deriving connection kind from the source
   anchor. Check bounds, roles and timing, including a reused operand
   followed by another use. Keep Lean and the JSON format unchanged.
-- [x] **8b.3** [Merge sorted vectors](jit-register-allocation-strategies.md#merging-bundles)
+- [x] **8b.3** [Merge sorted vectors](jit-register-allocation.md#merging-bundles)
   of range IDs. Append or prepend physically separated vectors directly. Otherwise
   check for overlap while merging into reusable scratch storage. Test
   touching intervals, interleaved ranges and a late conflict that leaves
@@ -548,7 +548,7 @@ which steps are permitted.
   favoring the source on ties. Update only the retired bundle's owners on
   success. Test both physical orders, repeated requests and competing
   merges. Keep all connections unchanged.
-- [x] **8b.5** [Finalize bundles](jit-register-allocation-strategies.md#finalizing-bundles).
+- [x] **8b.5** [Finalize bundles](jit-register-allocation.md#finalizing-bundles).
   Compact surviving slots from `PackingBundleId` to `BundleId` and flatten
   each surviving vector once. Record the final bundle ID and
   starting index of every range, then translate connection endpoints
@@ -561,7 +561,7 @@ which steps are permitted.
 
 ### 8c. Immutable bundle tables
 
-- [x] **8c.1** Build [physical coverage](jit-register-allocation-strategies.md#clipping-bundle-coverage)
+- [x] **8c.1** Build [physical coverage](jit-register-allocation.md#clipping-bundle-coverage)
   and a 32-bit interval index per occurrence during finalization. Keep
   touching intervals distinct and compare coverage with Lean's initial slices.
 - [x] **8c.2** Group the occurrence indices and optional split points in
@@ -570,7 +570,7 @@ which steps are permitted.
   For an empty slice `[k, k)`, derive the interval from occurrence `k`.
   Compare clipped intervals with a direct scan in
   [slice coverage tests](../tests/test_jit_slice_coverage.cpp).
-- [x] **8c.3** Precompute [cumulative gaps](jit-register-allocation-strategies.md#constant-time-coverage-length-and-register-benefit)
+- [x] **8c.3** Precompute [cumulative gaps](jit-register-allocation.md#constant-time-coverage-length-and-register-benefit)
   per interval. Check constant-time `SliceCoverage::length` against the
   sum of interval lengths from a direct scan.
 - [x] **8c.4** Build frequency-weighted register benefit prefix sums during
@@ -579,7 +579,7 @@ which steps are permitted.
 - [x] **8c.5** Construct [`nextChange`](../src/jit/regalloc/requirements.cpp)
   in one backwards pass using the target's register pool. Compare every
   entry with a [forward scan](../tests/test_jit_allocation_requirements.cpp).
-- [x] **8c.6** Follow [`nextChange` links](jit-register-allocation-strategies.md#constant-time-requirement-queries)
+- [x] **8c.6** Follow [`nextChange` links](jit-register-allocation.md#constant-time-requirement-queries)
   directly to find the requirement summary or first incompatible occurrence.
   Compare every subrange of the four-occurrence test sequences with a direct scan.
 - [x] **8c.7** Compare accelerated queries with direct scans. Check coverage,
@@ -611,14 +611,14 @@ which steps are permitted.
   using the index and timing rules in [Lean's `LegalCut`](../proofs/jit/CloverJIT/Allocation/Split.lean).
   [Enumerate candidates](../tests/test_jit_allocation_split.cpp) on small
   slices and check that `find_cut` returns a legal cut exactly when one exists.
-- [x] **8e.2** Derive [both children's bounds](jit-register-allocation-strategies.md#updating-split-points)
+- [x] **8e.2** Derive [both children's bounds](jit-register-allocation.md#updating-split-points)
   from the parent and cut alone. Check cached outgoing points against
   adjacency, including repeated incoming and outgoing boundaries.
 - [x] **8e.3** Separate [`can_split` and `split`](../src/jit/regalloc/split.cpp).
-  [Locate the parent by binary search](jit-register-allocation-strategies.md#locating-a-parent-for-splitting)
+  [Locate the parent by binary search](jit-register-allocation.md#locating-a-parent-for-splitting)
   on `(begin_idx, incoming)`. Append both children and replace the active,
   unassigned parent in the partition. Retired IDs remain readable.
-- [x] **8e.4** Find the [owning slice](../src/jit/regalloc/allocation_state.cpp) by [binary search on exclusive ends](jit-register-allocation-strategies.md#looking-up-an-occurrence-during-assignment).
+- [x] **8e.4** Find the [owning slice](../src/jit/regalloc/allocation_state.cpp) by [binary search on exclusive ends](jit-register-allocation.md#looking-up-an-occurrence-during-assignment).
   Check consecutive empty slices against a linear scan.
 - [x] **8e.5** [Compare split actions](#compare-allocation-mechanisms).
   - [x] **8e.5a** Add `--compact` to the [Lean runner](../proofs/jit/CloverJIT/AllocationDifferential/Runner.lean).
@@ -651,14 +651,14 @@ which steps are permitted.
   completeness without an extra naming assumption.
 - [x] **8f.4b** [Test C++ frame layout](../tests/test_jit_allocation_state.cpp)
   against the laws for
-  [Lean's logical slots](jit-register-allocation-strategies.md#spill-slot-frame-layout).
+  [Lean's logical slots](jit-register-allocation.md#spill-slot-frame-layout).
   Check alignment, separation from fixed storage and stable offsets across
   allocation types. Verify that physical interference coincides with equality
   of the logical width and index after each allocation.
 
 ### 8g. Occupancy and conflict enumeration
 
-- [x] **8g.1** Give each physical location a [sorted occupancy vector](jit-register-allocation-strategies.md#occupancy-by-physical-location)
+- [x] **8g.1** Give each physical location a [sorted occupancy vector](jit-register-allocation.md#occupancy-by-physical-location)
   of clipped intervals and owning slice IDs. [Index registers directly](../src/jit/regalloc/occupancy.h)
   by class and number and stack cells by byte offset. Placement updates
   the vectors in 8h.
@@ -669,7 +669,7 @@ which steps are permitted.
 - [x] **8g.3** [Probe an eligible location](../src/jit/regalloc/overlap.h)
   for occupancy. Return a `FreePlacement` if free. Otherwise save the candidate
   location, first clipped intersection and remaining iterator in `ConflictProbe`.
-- [x] **8g.4** [Deduplicate conflicting slices](jit-register-allocation-strategies.md#tracking-conflicting-slices)
+- [x] **8g.4** [Deduplicate conflicting slices](jit-register-allocation.md#tracking-conflicting-slices)
   with one generation per decision. [Summarize each candidate](../src/jit/regalloc/allocation_state.cpp)
   by distinct owner count and maximum eviction priority. Test repeated hits,
   independent probe resumption, stamp growth and counter wrap.
@@ -692,7 +692,7 @@ so the tests can populate occupancy through real placements and evictions.
 
 - [x] **8i.1** Add the [pending queue](../src/jit/regalloc/allocation_state.h)
   to `AllocationState` and implement
-  [slice selection](jit-register-allocation-strategies.md#slice-selection)
+  [slice selection](jit-register-allocation.md#slice-selection)
   independently of eviction priority. Cache each slice's immutable allocation
   priority alongside its ID in the heap. Enqueue initial slices. Placement
   removes the selected slice and splitting replaces it with both children.
@@ -702,7 +702,7 @@ so the tests can populate occupancy through real placements and evictions.
 ### 8h.3–8h.5. Eviction and verification
 
 - [x] **8h.3** Share the [sorted merge](../src/jit/regalloc/place.cpp)
-  between conflict-free placement and [eviction](jit-register-allocation-strategies.md#updating-occupancy-during-placement).
+  between conflict-free placement and [eviction](jit-register-allocation.md#updating-occupancy-during-placement).
   Remove the incoming slice from the queue before requeueing each victim
   once. Remove all victim intervals, including those outside the incoming
   slice's coverage.
@@ -734,10 +734,10 @@ so the tests can populate occupancy through real placements and evictions.
 ### 8i.2–8i.10. Allocation strategy
 
 - [x] **8i.2a** Attach execution frequencies to connections. Stable-sort
-  the scan's connections in place for production [merge order](jit-register-allocation-strategies.md#merge-order).
+  the scan's connections in place for production [merge order](jit-register-allocation.md#merge-order).
   Derive frequencies from position intervals in the differential decoder
   and preserve fixture order. Carry frequencies through finalization.
-- [x] **8i.2b** Build a flat [incident connection index](jit-register-allocation-strategies.md#finalizing-bundles)
+- [x] **8i.2b** Build a flat [incident connection index](jit-register-allocation.md#finalizing-bundles)
   per bundle. Store the opposite endpoint and frequency at both ends in
   place of a separate packed connection vector. Check both directions
   against the scan and test contiguous queries over occurrence ranges.
@@ -746,11 +746,11 @@ so the tests can populate occupancy through real placements and evictions.
   vector of location benefits from current assignments on each decision.
   [Test](../tests/test_jit_allocation_preferences.cpp) repeated receivers,
   empty slices, internal connections, eviction and reassignment.
-- [x] **8i.3a** [Order register probes](jit-register-allocation-strategies.md#register-probe-order).
+- [x] **8i.3a** [Order register probes](jit-register-allocation.md#register-probe-order).
   Sort only positive preferences. Use the target preservation set and current
   occupancy to group the rest. Rotate ties independently with one shared
   `uint64_t` decision counter.
-- [x] **8i.3b** [Order existing spill slots](jit-register-allocation-strategies.md#spill-slot-selection)
+- [x] **8i.3b** [Order existing spill slots](jit-register-allocation.md#spill-slot-selection)
   alongside registers for deferred slices. Sort positive preferences together
   and visit remaining slots lazily before unused callee-saved registers.
   Leave fresh allocation to the caller after exhaustion.
@@ -795,7 +795,7 @@ so the tests can populate occupancy through real placements and evictions.
 ## 9. Integrate and replace the existing allocator
 
 Production compilation uses the replacement register allocator and
-the [managed JIT frame](jit-register-allocation-strategies.md#managed-jit-frame)
+the [managed JIT frame](jit-register-allocation.md#managed-jit-frame)
 with a compatible header and only spills below FP.
 
 ### 9a. Graph numbering and scanner inputs
@@ -931,13 +931,13 @@ with a compatible header and only spills below FP.
 
 ### 9f. Recovery and end-to-end regression testing
 
-- [x] **9f.1** Test [overlapping recovery](jit-register-allocation-strategies.md#reusing-the-frame-on-a-side-exit)
+- [x] **9f.1** Test [overlapping recovery](jit-register-allocation.md#reusing-the-frame-on-a-side-exit)
   with swaps, repeated sources, register inputs and boxed F64 spills.
   Check the accumulator, header, locals, temporaries and continuation cleanup.
 - [x] **9f.2a** Define `jit_frame_fits` for overlapping frames using the larger
   of the full interpreter recovery extent and the JIT spill extent. Test
   exact and insufficient capacity for both orderings and equal extents.
-- [x] **9f.2b** Document [frame visibility at safepoints](jit-register-allocation-strategies.md#frame-visibility-at-safepoints).
+- [x] **9f.2b** Document [frame visibility at safepoints](jit-register-allocation.md#frame-visibility-at-safepoints).
   Compiled code and the transition executor defer pending requests until
   the callee has returned or interpreter state has been restored. Existing
   [transition tests](../tests/test_aarch64_execution.cpp) cover both paths.
@@ -978,6 +978,10 @@ with a compatible header and only spills below FP.
 - [x] **9g.3b** Review implementation against plan, Lean and C++ correspondence,
   allocator correctness and VM safety independently.
 - [ ] **9g.3c** Consolidate the register allocator and materializer documentation.
+  - [x] **9g.3c.1** Make [JIT Register Allocation](jit-register-allocation.md)
+    the canonical description of the production allocator and proof boundary.
+  - [ ] **9g.3c.2** Reconcile the materializer document with production.
+  - [ ] **9g.3c.3** Check integration references across the JIT and Lean docs.
 - [ ] **9g.3d** Preserve the verification record and outstanding work, then
   retire this plan and the [legacy ledger](jit-register-allocation-progress.md).
 

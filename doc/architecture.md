@@ -246,7 +246,7 @@ publication while retaining the native architectural stack.
 Detailed docs:
 
 - [JIT Compiler and IR](jit-compiler-and-ir.md)
-- [JIT Register Allocation Strategies and Proofs](jit-register-allocation-strategies.md)
+- [JIT Register Allocation](jit-register-allocation.md)
 - [JIT Transition Programs](jit-transition-program.md)
 - [Trusted Handler Declarations](trusted-handler-declarations.md)
 - [Semantic IR and Specialization](jit-semantic-ir-and-specialization.md)
