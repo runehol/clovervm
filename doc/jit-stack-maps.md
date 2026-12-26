@@ -7,7 +7,7 @@
 | Implementation | Not started |
 | Scope | Writable roots at explicit compiled polls and in callers suspended at collecting calls |
 | Owning layers | JIT lowering and allocation publication select roots. The backend binds maps to machine PCs. The runtime walks frames and repairs roots. |
-| Validated against | `7dedaa55` and [allocator PR #322 at `37456543`](https://github.com/runehol/clovervm/commit/374565432d31c62ce862aa32fce2886c024a6e07) (2026-12-25) |
+| Validated against | `064e4b95` (2026-12-26), including the merged register allocator from [#322](https://github.com/runehol/clovervm/pull/322) |
 | Supersedes | N/A |
 
 A stack map answers one question. **Which writable cells must the collector
@@ -23,13 +23,14 @@ run without safepoints.
 
 ## One rule for both kinds of stop
 
-Use the replacement allocator's [position numbering and minimum coverage](https://github.com/runehol/clovervm/blob/374565432d31c62ce862aa32fce2886c024a6e07/doc/jit-register-allocation-strategies.md#minimum-coverage).
+Use the allocator's [position numbering](jit-register-allocation.md#position-numbering)
+and [minimum coverage](jit-register-allocation.md#minimum-coverage).
 For each designated instruction let E be Early, L be Late and N be the next
 Early position. After incoming transfers, select each assigned location for
 which **one value interval** in the slice satisfies
 
 ```text
-bundle.type == TaggedGPR64
+bundle.type == GPR64Tagged
 and interval.start <= E
 and interval.stop >= N
 ```
@@ -78,17 +79,17 @@ copy, even when several cells hold the same reference.
 1. **Lowering and scanning.** Identify polls and calls that may collect,
    including through callbacks or reentry. Number them with the same
    traversal used for allocation. Include all execution and recovery uses.
-   Derive `TaggedGPR64` from the value representation. Untagged integers,
+   Derive `GPR64Tagged` from the value representation. Untagged integers,
    doubles and native pointers are outside the root set. Raw movable heap
    pointers and derived addresses must not survive a stop. Recompute them
    from repaired base values when needed.
 2. **Packing and assignment.** Equal allocation types are required for a
    merge and for both ends of an edge connection. Each slice inherits its
-   bundle's type. `GPR64` and `TaggedGPR64` share physical register choices,
+   bundle's type. `GPR64Raw` and `GPR64Tagged` share physical register choices,
    scratch registers and spill storage. A slot may hold different types
    at disjoint times. The allocator needs no GC-specific decisions.
 3. **Publication.** Before discarding the completed assignment, intersect
-   each tagged slice's [clipped coverage intervals](https://github.com/runehol/clovervm/blob/374565432d31c62ce862aa32fce2886c024a6e07/doc/jit-register-allocation-strategies.md#clipping-bundle-coverage)
+   each tagged slice's [clipped coverage intervals](jit-register-allocation.md#clipping-bundle-coverage)
    with the ordered stop positions. Preserve gaps and definition boundaries.
    Record the locations alongside the occurrence assignments and transfer
    schedule, keyed by original instruction identity. Occurrences alone
@@ -104,6 +105,45 @@ copy, even when several cells hold the same reference.
    relaxation](jit-machine-code-emission.md). Keep immutable maps with the
    executing [JitCodeObject](../src/jit/jit_code_object.h) for as long as
    any activation can resume in it.
+
+### Building logical maps during publication
+
+In the [allocation driver](../src/jit/regalloc/allocator.cpp), build the
+logical maps in `allocate_registers` after `assign_registers` succeeds and
+before dropping `AssignedProblem`. At this point the original graph, packed
+problem and complete assignment are all available.
+Keep [`publish(problem, state)`](../src/jit/regalloc/publication.cpp)
+usable by graph-free allocation fixtures. The proposed map builder sits
+beside it and takes a list of stops explicitly.
+
+1. Walk the unchanged MachineSSA graph with
+   [`for_each_numbered_block`](../src/jit/regalloc/numbering.h). For each
+   designated stop append its instruction ID, `positions.instruction(i)`
+   and kind in position order. Include stops with no roots. Omit
+   `TrustedHandlerCall` and `BoxF64`. They can issue machine calls but
+   cannot collect. Skip map construction entirely for an empty list.
+2. Walk the final partitions in
+   [`AllocationState`](../src/jit/regalloc/allocation_state.h). For each
+   tagged slice, obtain its assigned physical location once. Iterate
+   [`slice.coverage.interval(bundle, index)`](../src/jit/regalloc/coverage.h)
+   from `first_interval` through `last_interval` inclusive. Binary-search
+   the first stop with E at or after the interval start and record the
+   location while `next(E) <= interval.stop`. This visits empty slices
+   without walking their occurrences. Never scan the envelope from the
+   first start to the last stop across gaps.
+3. Move the owned maps through [`RegisterAllocation`](../src/jit/regalloc/allocator.h)
+   and [`RegisterAllocatedCFG`](../src/jit/emission_assignments.h) to the
+   [backend](../src/jit/aarch64_backend.cpp). Stop instructions keep their
+   IDs through materialization. Only the emitter turns these IDs into
+   machine continuations. No runtime record borrows a graph, slice or
+   compilation-session address.
+
+For example, at E = 10 the required interval is `[10,12)`. A spill
+received at 10 and passed on at 12 qualifies even with no intervening
+occurrence. Two intervals `[8,11)` and `[11,14)` assigned to the same
+register each fail the test. A useful independent check is to enumerate
+stops first and compare the result with a simple scan of every clipped
+interval, including the physically assigned location.
 
 ### Joins and backedges
 
@@ -197,18 +237,21 @@ strictly inside the encoded code, so the largest small key is 65535.
 The code object already records the encoded size. Padding in the code
 allocation never extends the valid range.
 
-Number cells downwards from the highest possible value slot. The walker
-passes the scanner a pointer to that cell, the bitmap and B. With incoming
-parameter slots, the first cell is the [highest parameter](../src/bytecode/code_object.h#L674-L681)
-in the committed frame layout, including alignment in the offset calculation.
-Without incoming stack slots, start at `fp[-1]`. With register-passed
-arguments, use the actual frame layout to decide whether stack slots exist.
-Bit zero need not be set.
+For the [current AArch64 frame](jit-register-allocation.md#managed-jit-frame),
+bit zero always names `fp[-1]`. The first spill starts at byte displacement
+−8 and the [entry constraints](../src/jit/aarch64_allocation_constraints.cpp)
+put all supported arguments in registers. Parameter slots read by an
+interpreter entry thunk are no longer authoritative once those arguments
+have been loaded. They do not shift the bitmap origin. For a negative
+spill byte displacement d, compute `i = (-int64_t(d) / 8) - 1` after
+checking alignment. Widen before negating. Check i against the compiled
+spill extent in cells. A future ABI with live stack-passed arguments
+must specify how to cover those cells before enabling such calls.
 
 Bit i is bit `i % 8` of byte `i / 8`, least significant bit first, and
-selects `first[-i]` using a signed cell index. Count through any header
-and padding cells but leave their bits clear. The walker visits structural
-roots separately. Unused bits in the final byte are zero.
+selects `fp[-1 - i]` using a signed cell index. Holes, padding and unused
+high bits in the last byte are zero. The walker visits structural roots
+separately.
 
 At construction, find the largest selected bit index D across both tables.
 Store `B = floor(D / 8) + 1`, or zero if there are no stack roots. Every
@@ -250,8 +293,7 @@ when it is the youngest compiled frame.
    selected saved registers as well. Resume from the repaired storage.
    Lookup and scanning allocate no memory and invoke no managed code.
 
-In the earlier example, assume the frame has no incoming stack slots.
-Bit zero names `fp[-1]`, so `fp - 96` bytes is `fp[-12]`, bit 11. With
+In the earlier example, the cell 96 bytes below FP is `fp[-12]`, bit 11. With
 no deeper root in any map, B is 2. The call row is `00 08`. The poll row
 is `00 00` with register mask `0x00000005` for `x0` and `x2`. The unboxed
 double at `fp[-13]` leaves bit 12 clear.
@@ -299,14 +341,77 @@ contract independently of allocator-managed values.
 
 ## Implementation boundary and checks
 
-The [allocator integration plan](https://github.com/runehol/clovervm/blob/374565432d31c62ce862aa32fce2886c024a6e07/doc/jit-register-allocation-implementation-plan.md#9-integrate-and-replace-the-existing-allocator)
-still has to connect the replacement scanner and publication to production.
-Existing call-local spills can reuse interpreter continuation storage.
-Compiled scanning must use the compiled layout and live map before such
-spills can cross collection. The [roadmap](jit-near-term-roadmap.md)
-describes an earlier route through interpreter recovery for pending polls.
-This design covers direct resumption in compiled code. Pruning dead
-temporaries from snapshots remains separate work.
+### First implementation proposal
+
+Start with one active compiled frame entered from the interpreter. The
+[existing visibility invariant](jit-register-allocation.md#frame-visibility-at-safepoints)
+keeps raw spills invisible to GC until the frame returns or completes
+recovery. A continuing poll changes that invariant. The first executable
+test should collect inside a compiled loop and continue in the same
+activation with a relocated object. Compiled Python calls and their
+adapters can follow separately.
+
+1. **Check publication without executing a poll.** Extend the
+   [publication fixtures](../tests/test_jit_allocation_publication.cpp)
+   with explicit stop positions, then exercise table encoding and lookup.
+   Keep the check for forbidden register roots at a suspended call even
+   before managed call lowering exists.
+2. **Bind real PCs.** Insert `SafepointPoll` in the
+   [translator](../src/jit/core_bytecode_translator.cpp) at `LoopJump`,
+   `LoopJumpIfTrue` and `LoopJumpIfFalse`, before guard or branch lowering.
+   Keep it through Core optimization and MachineSSA lowering. Loop depth
+   alone cannot identify these sites. Include its slow call in
+   [link-register preservation](../src/jit/aarch64_link_register_preservation.cpp).
+   The allocator sees a preserving instruction. The backend sees a call
+   that overwrites the link register. Resolve labels after relaxation in
+   [finalization](../src/jit/machine_code_emitter.h) and hand the checked
+   table to `JitCodeObject` with the code. Keep executable polling disabled
+   until the runtime can scan and resume the frame.
+3. **Publish a compiled stop.** Give
+   [`PublishedFrameState`](../src/runtime/thread_state.h) an explicit
+   compiled alternative with managed FP, rooted owner, machine continuation
+   and a borrowed writable save image. The current
+   [publication path](../src/runtime/thread_state.cpp) validates bytecode
+   PCs and derives the frame low address from interpreter slots. A compiled
+   stop uses its own PC validation and compiled spill extent. Retain the
+   [entry capacity check](../src/jit/aarch64_jit_entry.h) for the larger
+   of spill and recovery space. Keep the save image stable until the
+   runtime withdraws the record, before restoring registers or releasing
+   the stub frame. A nested entry must preserve the outer publication.
+4. **Walk and resume.** The [frame visitor](../src/memory/managed_frame_roots.h)
+   scans only mapped spills and saved GPR cells in the compiled activation.
+   Pass their actual addresses as [`HeapReferenceSlot`](../src/memory/heap_reference_slot.h)
+   views. Never run the interpreter locals or continuation scan over raw
+   spills. Visit the caller code cell at FP + 16 exactly once as a
+   structural root, even if allocation also names that tagged location.
+   Exclude that exact cell from the bitmap. A separately live copy in a
+   spill or register still needs its own entry. Follow the repaired caller
+   code cell and previous FP into the interpreter walk. A standalone test
+   frame outside the thread's managed stack requires its own valid
+   publication protocol before it may execute a collecting poll.
+
+Use a distinct poll save image from the side-exit scratch buffer. Save all
+allocator-visible GPRs and the live SIMD widths before runtime work, using
+reserved scratch registers for the request test and stub dispatch. A poll
+has no result to replace the interpreter accumulator. In particular,
+`x20` and `x24` may both contain ordinary allocated values. Restore them
+from the repaired image. The slow path must service the VM's pending
+request without converting the machine PC to a bytecode offset.
+
+Exercise a conditional loop with a request raised **after** compiled
+entry, since a pending request at entry selects the interpreter. Make
+both the taken and fall-through cases consume relocated values. Check
+that a subsequent side exit reconstructs those values, and that the
+thread no longer publishes the stub's save image after resumption. A
+test that only checks the final Python result can pass by falling back
+to the interpreter without ever exercising a compiled stop.
+
+The [roadmap](jit-near-term-roadmap.md) describes recovery to the
+interpreter on a pending loop poll. That remains a different execution
+path from direct compiled resumption. Pruning dead temporaries from
+snapshots remains separate work.
+
+### Verification
 
 The central verification property is that relocating the selected cells
 and then executing transfers, reloads or recovery yields the relocated
@@ -323,7 +428,7 @@ binding and runtime repair.
   native reentry. Check normal return, exceptional return and a later side
   exit. Exercise both short and expanded call encodings and an empty map.
 - Round-trip call-only, poll-only and mixed tables. Check zero-width rows,
-  odd and even parameter counts, frames without stack parameters,
+  odd and even register argument counts with the same bitmap origin,
   bitmap byte boundaries, both key widths and a PC that
   falls between keys. Verify that two polls sharing one stub select their
   own maps. Reject an invalid call mask before publication.
