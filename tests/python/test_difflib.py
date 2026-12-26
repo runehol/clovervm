@@ -1,0 +1,111 @@
+# Selected cases adapted from CPython's Lib/test/test_difflib.py at v3.14.10.
+# Copyright (c) Python Software Foundation.
+# The derived portions are licensed under the PSF License Agreement.
+
+from difflib import Match, SequenceMatcher, get_close_matches
+
+
+def test_matching():
+    match = Match(a=1, b=2, size=3)
+    assert (match.a, match.b, match.size) == (1, 2, 3)
+    assert match == (1, 2, 3) and hash(match) == hash((1, 2, 3))
+    assert repr(match) == 'Match(a=1, b=2, size=3)'
+    matcher = SequenceMatcher(a='tide', b='diet')
+    assert matcher.find_longest_match() == Match(0, 3, 1)
+    assert matcher.ratio() == 0.25
+    assert SequenceMatcher(a='diet', b='tide').ratio() == 0.5
+    assert SequenceMatcher(a='aba', b='aba-aba').find_longest_match() == (0, 0, 3)
+    matcher = SequenceMatcher(a='foo bar', b='foo baz bar')
+    assert matcher.find_longest_match(alo=2, blo=4) == (3, 7, 4)
+    assert matcher.find_longest_match(bhi=5, blo=1) == (1, 1, 4)
+    matcher = SequenceMatcher(a='qabxcd', b='abycdf')
+    assert matcher.get_matching_blocks() == [(1, 0, 2), (4, 3, 2), (6, 6, 0)]
+    assert matcher.get_opcodes() == [
+        ('delete', 0, 1, 0, 0), ('equal', 1, 3, 0, 2),
+        ('replace', 3, 4, 2, 3), ('equal', 4, 6, 3, 5), ('insert', 6, 6, 5, 6)]
+    assert matcher.ratio() <= matcher.quick_ratio()
+    assert matcher.quick_ratio() <= matcher.real_quick_ratio()
+
+    empty = SequenceMatcher()
+    assert empty.get_matching_blocks() == [Match(0, 0, 0)]
+    assert empty.ratio() == empty.quick_ratio() == empty.real_quick_ratio() == 1.0
+
+
+def test_popular():
+    before = ['x', 'x', 'x', 'x']
+    for i in range(195):
+        before.append(i)
+    after = before + ['y']
+    boundary = ['x', 'x', 'x']
+    for i in range(197):
+        boundary.append(i)
+    assert SequenceMatcher(a=(), b=before).b2j['x'] == [0, 1, 2, 3]
+    assert 'x' not in SequenceMatcher(a=(), b=after).b2j
+    assert 'x' in SequenceMatcher(a=(), b=boundary).b2j
+    assert 'x' in SequenceMatcher(a=(), b=after, autojunk=False).b2j
+    repeated = []
+    for i in range(100):
+        repeated.append('d')
+    assert SequenceMatcher(None, repeated + repeated, ['a'] + repeated + repeated).ratio() == 0.0
+    matcher = SequenceMatcher(None, 'dabcd', repeated + ['a', 'b', 'c'] + repeated)
+    assert matcher.find_longest_match() == (0, 99, 5)
+
+
+class PopularKey:
+    def __init__(self):
+        self.hashes = None
+
+    def __hash__(self):
+        if self.hashes is not None:
+            self.hashes += 1
+            if self.hashes == 2:
+                raise LookupError('popular key hash failed')
+        return 7
+
+
+class PopularSequence(list):
+    def __len__(self):
+        self[0].hashes = 0
+        return list.__len__(self)
+
+
+def test_popular_callbacks():
+    key = PopularKey()
+    seq = PopularSequence()
+    for i in range(200):
+        seq.append(key)
+    try:
+        SequenceMatcher(b=seq)
+    except LookupError:
+        assert key.hashes == 2
+    else:
+        raise AssertionError('missing popular key hash error')
+
+
+def test_close_matches():
+    choices = iter(['aa', 'bb', 'ac', 'ba'])
+    assert get_close_matches('ab', choices, n=2, cutoff=0.5) == ['bb', 'ba']
+    assert get_close_matches('appel', ['ape', 'apple', 'peach', 'puppy']) == ['apple', 'ape']
+    assert get_close_matches((1, 2), [(1, 3), (3, 2), (1, 2)]) == [(1, 2)]
+    assert get_close_matches('a', ['a'], n=True) == ['a']
+    assert get_close_matches('a', ['a'], n=1.0) == ['a']
+    for count in (0, -1):
+        try:
+            get_close_matches(None, None, n=count)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('invalid count')
+    for cutoff in (-0.1, 1.1, float('nan')):
+        try:
+            get_close_matches(None, None, cutoff=cutoff)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('invalid cutoff')
+
+
+test_matching()
+test_popular()
+test_popular_callbacks()
+test_close_matches()
