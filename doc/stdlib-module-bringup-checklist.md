@@ -114,7 +114,7 @@ edge cases, platform behavior, or APIs are still missing.
 
 | Status | Module | Why it matters | Not handled / notes |
 | --- | --- | --- | --- |
-| [ ] | `zlib` | Compression primitive for archives and protocols. | Native extension likely needed. |
+| [~] | `zlib` | Compression primitive for archives and protocols. | One-shot `compress` and `decompress`, `error`, window, buffer and level constants. System zlib via private `_zlib`, stored bytes (including subclasses) and bytearray, builtin integer arguments. Supports zlib and raw DEFLATE, header-derived window size and first-stream decoding. The initial output reservation is bounded, with growth and a final copy into VM bytes. VM slab allocation failure remains fatal. General buffers, custom index hooks, gzip and mixed detection modes, streaming objects, dictionaries, checksums and remaining constants are deferred. Diagnostic wording differs. Compare with CPython 3.15.2 using `python3 tests/host/test_zlib.py`. |
 | [ ] | `gzip` | Common compressed file format. | Depends on `zlib` and `io`. |
 | [ ] | `zipfile` | Wheels, eggs, package data, archives. | Depends on `zlib`, `io`, `struct`, `os`, and path handling. |
 | [ ] | `tarfile` | Source archives and package tooling. | Depends on file I/O, paths, compression modules. |

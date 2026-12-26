@@ -28,6 +28,7 @@ set(CLOVERVM_EXTENSION_MODULE_BUILDER_API_SYMBOLS
 
 set(CLOVERVM_EXTENSION_RUNTIME_API_SYMBOLS
     clover_bool_from_bool
+    clover_bytes_from_data
     clover_byteslike_size
     clover_byteslike_with_readonly_data
     clover_dict_check
