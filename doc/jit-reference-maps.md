@@ -540,6 +540,12 @@ cannot acquire a free header cell through ordinary allocation.
 only pool registers and spill slots, and [spill preferences](../src/jit/regalloc/probe_order.cpp)
 are restricted to the allocator's spill region.
 
+Packing can still propagate a fixed header assignment through a join.
+If one edge supplies the caller code and another supplies an unrelated
+tagged value, the second edge could overwrite the caller code. The
+[materializer enforces header integrity](#protecting-the-frame-header)
+independently of [future frame elision](#future-frame-elision).
+
 ### Example with reordered IDs
 
 For example, suppose the scanner records the following sites after a
@@ -606,6 +612,20 @@ window and spills against the spill extent.
 published Machine graph. The [backend](../src/jit/aarch64_backend.cpp)
 borrows the maps from that graph. No allocator positions or references
 to slice storage escape into Machine IR.
+
+### Protecting the frame header
+
+Allocator-generated copies may read the frame header. They must never
+write it. In [`MaterializedBlockBuilder::emit_copies`](../src/jit/cfg_materializer.cpp),
+check each resolved `StoreStack` destination before constructing
+`RegisterStoreStack`. If its kind is `FrameHeader`, call `fatal` in both
+Debug and Release. This is an internal compiler invariant. Keep packing,
+allocation types and publication unchanged for this check.
+
+The check runs after transfer composition and parallel move resolution.
+An identity transfer that disappears needs no check. Explicit frame setup
+and [link-register preservation](../src/jit/aarch64_link_register_preservation.cpp)
+use separate operations outside this copy path.
 
 ### Joins and backedges
 
@@ -693,6 +713,9 @@ the emission path rejects unsupported mapped instructions.
 - Keep the caller code in its fixed header cell across a join and check
   that the map omits the cell. Repeat with a live copy in a poll register
   or a spill across a call and check that the map includes the copy.
+- Force a mixed-input join whose edge would store another tagged value
+  into `FrameHeader(16)`. Check that materialization faults. Cover a split
+  store too. Header loads and eliminated identity copies must succeed.
 - Check outgoing area reuse across calls of different arities, odd
   stack argument counts, equal offsets in all four areas and
   a poll before a call. Verify caller and callee addresses agree.
@@ -924,6 +947,28 @@ from the rooted bytecode owner. It requires no global PC registry. Before
 allowing replacement or multiple versions, retain the exact executing
 version for each activation or provide a version-aware PC index. Searching
 the latest version's table would be unsafe.
+
+### Future frame elision
+
+Keep the [four-word header](#caller-owned-frame-setup) as the baseline.
+The Machine IR milestone needs neither a global registry nor a change
+to frame setup. A promising later direction is to let the callee decide
+whether to establish a frame and recover caller state from the saved
+return PC on demand.
+
+For a direct compiled call from A to B, the return PC lies in A. A
+code-range index could identify the exact executing version of A and
+its bytecode owner. Within that version, the same exact continuation key
+could select both A's reference map and the interpreter continuation
+offset for the call. GC needs the map. Recovery and unwinding can also
+use the owner and offset. An ordinary compiled return needs no lookup.
+
+This could reduce a compiled frame record to the previous FP and return
+address. A leaf could omit even that record if every stop and exit can
+still recover the required state. Before adopting this convention,
+specify how to keep code and its bytecode owner alive during lookup,
+walk a frameless activation, recognize adapter returns outside compiled
+code and establish the interpreter's full frame on recovery.
 
 ## Executable polls and runtime verification
 
