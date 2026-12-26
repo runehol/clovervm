@@ -260,6 +260,129 @@ finally:
 """
 
 
+MODE_LINKS = """\
+import os
+import shutil
+import stat
+
+
+def mode(path):
+    return stat.S_IMODE(os.lstat(path)[stat.ST_MODE])
+
+
+def missing(src, dst, filename, follow_symlinks):
+    try:
+        shutil.copymode(src, dst, follow_symlinks=follow_symlinks)
+    except FileNotFoundError as error:
+        assert error.filename == filename
+    else:
+        assert False
+
+
+def no_link_change():
+    before = mode("mode-link"), mode("dangling-dst"), mode("mode-dst")
+    assert shutil.copymode("link", "mode-link", follow_symlinks=False) is None
+    assert shutil.copymode("dangling-src", "dangling-dst", follow_symlinks=False) is None
+    assert (mode("mode-link"), mode("dangling-dst"), mode("mode-dst")) == before
+
+
+source_mode = mode("src")
+old_mode = mode("mode-dst")
+link_mode = mode("mode-link")
+assert shutil.copymode("src", "hard") is None
+assert shutil.copymode("link", "mode-link") is None
+assert mode("mode-dst") == source_mode and mode("mode-link") == link_mode
+for paths in (("link", "mode-dst"), ("src", "mode-link")):
+    os.chmod("mode-dst", old_mode)
+    assert shutil.copymode(paths[0], paths[1], follow_symlinks=False) is None
+    assert mode("mode-dst") == source_mode and mode("mode-link") == link_mode
+
+missing("dangling-src", "mode-dst", "dangling-src", False)
+missing("src", "dangling-dst", "dangling-dst", False)
+missing("dangling-src", "dangling-dst", "dangling-src", True)
+os.chmod("mode-dst", old_mode)
+
+if hasattr(shutil, "_os"):
+    native = shutil._os
+    lchmod = native._lchmod
+    supports_link_modes = native._has_lchmod
+else:
+    native = None
+    supports_link_modes = hasattr(os, "lchmod")
+
+if supports_link_modes:
+    assert shutil.copymode("link", "mode-link", follow_symlinks=False) is None
+    assert mode("mode-link") == mode("link") and mode("mode-dst") == old_mode
+    assert shutil.copymode("dangling-src", "dangling-dst", follow_symlinks=False) is None
+    assert mode("dangling-dst") == mode("dangling-src")
+
+    if native is None:
+        lchmod = os.lchmod
+        os.lchmod("mode-link", link_mode)
+        del os.lchmod
+        try:
+            no_link_change()
+        finally:
+            os.lchmod = lchmod
+    else:
+        try:
+            lchmod("mode-link\\x00tail", link_mode)
+        except ValueError:
+            assert mode("mode-link") == mode("link")
+        else:
+            assert False
+        assert lchmod("mode-link", link_mode) is None
+        native._has_lchmod = 0
+        try:
+            no_link_change()
+        finally:
+            native._has_lchmod = supports_link_modes
+else:
+    no_link_change()
+    if native is not None:
+        assert lchmod("mode-link", source_mode) is None
+        assert mode("mode-link") == link_mode and mode("mode-dst") == old_mode
+
+failure = PermissionError("chmod failed")
+
+
+def fail_chmod(path, bits):
+    assert path == "mode-dst" and bits == source_mode
+    raise failure
+
+
+original_chmod = os.chmod
+os.chmod = fail_chmod
+try:
+    shutil.copymode("src", "mode-dst")
+except PermissionError as error:
+    assert error is failure
+else:
+    assert False
+finally:
+    os.chmod = original_chmod
+
+
+def check_stat_callback():
+    original_stat = os.stat
+
+    def replace_chmod(path):
+        os.chmod = fail_chmod
+        return original_stat(path)
+
+    os.stat = replace_chmod
+    try:
+        assert shutil.copymode("src", "mode-dst") is None
+    finally:
+        os.stat = original_stat
+        os.chmod = original_chmod
+    assert mode("mode-dst") == source_mode
+
+
+check_stat_callback()
+"""
+
+
 def compare(executable, vm, shared_test):
     with tempfile.TemporaryDirectory(prefix="clover-shutil-oracle-") as tmp:
         root = Path(tmp)
@@ -271,11 +394,24 @@ def compare(executable, vm, shared_test):
         os.symlink("src", root / "link")
         os.symlink("missing", root / "dangling-src")
         os.symlink("target", root / "dangling-dst")
+        (root / "mode-dst").touch(mode=0o600)
+        os.symlink("mode-dst", root / "mode-link")
+        if hasattr(os, "lchmod"):
+            os.lchmod(root / "link", 0o741)
+            os.lchmod(root / "mode-link", 0o601)
+            os.lchmod(root / "dangling-src", 0o731)
+            os.lchmod(root / "dangling-dst", 0o601)
         os.mkfifo(root / "fifo", 0o600)
         os.symlink("fifo", root / "fifo-link")
         (root / "dir").mkdir()
         os.symlink("dir", root / "dir-link")
         subprocess.run([executable, shared_test], cwd=root, check=True, timeout=30)
+        subprocess.run([executable, shared_test.with_name("test_shutil_copymode.py")],
+                       cwd=root, check=True, timeout=10)
+
+        script = root / "mode_links.py"
+        script.write_text(MODE_LINKS)
+        subprocess.run([executable, script], cwd=root, check=True, timeout=10)
 
         script = root / "aliases.py"
         script.write_text(ALIASES)
