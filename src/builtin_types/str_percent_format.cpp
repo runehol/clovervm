@@ -45,10 +45,7 @@ namespace cl
             }
         };
 
-        constexpr size_t string_limit =
-            std::min(size_t(value_smi_max),
-                     (std::numeric_limits<size_t>::max() - sizeof(String)) /
-                         sizeof(cl_wchar));
+        constexpr size_t result_limit = 1'048'576;
 
         std::optional<size_t> read_decimal(std::wstring_view format,
                                            size_t &position, size_t limit)
@@ -155,16 +152,17 @@ namespace cl
                                            std::wstring_view text);
             [[nodiscard]] Value write_number(const FormatSpec &spec,
                                              std::wstring_view digits,
-                                             bool negative, size_t min_digits);
+                                             bool negative, size_t min_digits,
+                                             size_t trailing_zeroes = 0);
             [[nodiscard]] Value write_field(const FormatSpec &spec,
                                             std::wstring_view text,
-                                            wchar_t sign, size_t min_digits);
+                                            wchar_t sign, size_t min_digits,
+                                            size_t trailing_zeroes = 0);
             [[nodiscard]] Value output_overflow();
             [[nodiscard]] Value unused_arguments();
             bool fits(size_t count) const
             {
-                return count <= std::min(string_limit, output.max_size()) -
-                                    output.size();
+                return count <= result_limit - output.size();
             }
 
             ThreadState *thread;
@@ -181,7 +179,8 @@ namespace cl
         Value PercentFormatter::output_overflow()
         {
             return thread->set_pending_builtin_exception_string(
-                L"OverflowError", L"formatted string exceeds storage limit");
+                L"OverflowError",
+                L"formatted string exceeds the 1,048,576-character limit");
         }
 
         Value PercentFormatter::unused_arguments()
@@ -270,9 +269,11 @@ namespace cl
                 thread,
                 thread->get_machine()->get_or_create_interned_string_value(
                     L"__getitem__"));
-            TValue<String> key_value = thread->make_object_value<String>(key);
+            StackRoot<TValue<String>> key_value(
+                thread, thread->make_object_value<String>(key));
             return call_special_method(*thread, arguments.value(),
-                                       method.value(), key_value.raw_value());
+                                       method.value(),
+                                       key_value.value().raw_value());
         }
 
         Value PercentFormatter::format_field()
@@ -449,21 +450,32 @@ namespace cl
             bool negative = std::signbit(number);
             if(std::isinf(number))
                 return write_number(spec, L"inf", negative, 0);
-            int precision = spec.precision < 0 ? 6 : spec.precision;
-            // fmt uses int-sized lengths. Leave room for all binary64 integer
-            // digits and the decimal point before passing it a precision.
-            constexpr int max_integer_digits =
-                std::numeric_limits<double>::max_exponent10 + 1;
-            if(precision >
-                   std::numeric_limits<int>::max() - max_integer_digits - 1 ||
-               !fits(std::max(spec.width, size_t(precision) + 1)))
+            const int precision = spec.precision < 0 ? 6 : spec.precision;
+            const size_t minimum_length =
+                1 + size_t(precision) +
+                size_t(precision != 0 || spec.alternate);
+            if(!fits(std::max(spec.width, minimum_length)))
                 return output_overflow();
 
-            double magnitude = std::fabs(number);
+            // Even the smallest binary64 subnormal terminates after 1074
+            // fractional decimal places. Append any remaining zeroes only
+            // after checking the exact field size, including sign and padding.
+            constexpr int exact_precision =
+                std::numeric_limits<double>::digits -
+                std::numeric_limits<double>::min_exponent;
+            const int render_precision = std::min(precision, exact_precision);
+            const double magnitude = std::fabs(number);
             const std::wstring digits =
-                spec.alternate ? fmt::format(L"{:#.{}f}", magnitude, precision)
-                               : fmt::format(L"{:.{}f}", magnitude, precision);
-            return write_number(spec, digits, negative, 0);
+                spec.alternate
+                    ? fmt::format(L"{:#.{}f}", magnitude, render_precision)
+                    : fmt::format(L"{:.{}f}", magnitude, render_precision);
+            const size_t decimal_point = digits.find(L'.');
+            const size_t rendered_fractional_digits =
+                decimal_point == std::wstring::npos
+                    ? 0
+                    : digits.size() - decimal_point - 1;
+            return write_number(spec, digits, negative, 0,
+                                size_t(precision) - rendered_fractional_digits);
         }
 
         Value PercentFormatter::write_integer(const FormatSpec &spec,
@@ -508,7 +520,8 @@ namespace cl
 
         Value PercentFormatter::write_number(const FormatSpec &spec,
                                              std::wstring_view digits,
-                                             bool negative, size_t min_digits)
+                                             bool negative, size_t min_digits,
+                                             size_t trailing_zeroes)
         {
             wchar_t sign = 0;
             if(negative)
@@ -517,14 +530,19 @@ namespace cl
                 sign = L'+';
             else if(spec.blank)
                 sign = L' ';
-            return write_field(spec, digits, sign, min_digits);
+            return write_field(spec, digits, sign, min_digits, trailing_zeroes);
         }
 
         Value PercentFormatter::write_field(const FormatSpec &spec,
                                             std::wstring_view text,
-                                            wchar_t sign, size_t min_digits)
+                                            wchar_t sign, size_t min_digits,
+                                            size_t trailing_zeroes)
         {
-            size_t digit_count = std::max(min_digits, text.size());
+            if(!fits(text.size()) ||
+               trailing_zeroes > result_limit - text.size())
+                return output_overflow();
+            const size_t text_length = text.size() + trailing_zeroes;
+            size_t digit_count = std::max(min_digits, text_length);
             size_t length = digit_count + size_t(sign != 0);
             size_t width = std::max(spec.width, length);
             if(!fits(width))
@@ -535,9 +553,10 @@ namespace cl
                 output.append(padding, L' ');
             if(sign != 0)
                 output += sign;
-            output.append(digit_count - text.size() + (zero_pad ? padding : 0),
+            output.append(digit_count - text_length + (zero_pad ? padding : 0),
                           L'0');
             output.append(text);
+            output.append(trailing_zeroes, L'0');
             if(spec.left)
                 output.append(padding, L' ');
             return Value::None();

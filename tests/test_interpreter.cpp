@@ -1720,9 +1720,9 @@ TEST(Interpreter, modulo_reports_errors)
         L"not all arguments converted during string formatting");
     expect_python_error(L"1 % \"a\"\n", L"TypeError",
                         L"unsupported operand type(s) for %");
-    expect_python_error(L"\"%9223372036854775807s\" % \"test\"\n",
-                        L"OverflowError",
-                        L"formatted string exceeds storage limit");
+    expect_python_error(
+        L"\"%9223372036854775807s\" % \"test\"\n", L"OverflowError",
+        L"formatted string exceeds the 1,048,576-character limit");
 }
 
 TEST(Interpreter, arithmetic_reports_unsupported_operands)
