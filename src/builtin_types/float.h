@@ -5,6 +5,7 @@
 #include "object_model/object.h"
 
 #include <cstddef>
+#include <string>
 
 namespace cl
 {
@@ -37,6 +38,7 @@ namespace cl
 
     inline size_t Float::value_offset() { return CL_OFFSETOF(Float, value_); }
 
+    std::wstring format_float_value(double value);
     [[nodiscard]] Value box_float(ThreadState *thread, double value);
     BuiltinClassDefinition make_float_class(VirtualMachine *vm);
     void install_float_class_methods(VirtualMachine *vm);

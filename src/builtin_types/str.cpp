@@ -9,6 +9,7 @@
 #include "builtin_types/search_range.h"
 #include "builtin_types/separator_search.h"
 #include "builtin_types/slice.h"
+#include "builtin_types/str_percent_format.h"
 #include "builtin_types/string_builder.h"
 #include "builtin_types/string_iterator.h"
 #include "builtin_types/strip_scan.h"
@@ -207,7 +208,13 @@ namespace cl
                 L"TypeError", L"str.__repr__ expects a str receiver");
         }
 
-        String *str = self.get_ptr<String>();
+        return string_repr(thread, TValue<String>::from_value_assumed(self))
+            .raw_value();
+    }
+
+    TValue<String> string_repr(ThreadState *thread, TValue<String> string)
+    {
+        String *str = string.extract();
         StringBuilder builder;
         builder.append_char(L'\'');
         size_t n_chars = size_t(str->count.extract());
@@ -236,7 +243,35 @@ namespace cl
             }
         }
         builder.append_char(L'\'');
-        return builder.finish(thread);
+        return TValue<String>::from_value_assumed(builder.finish(thread));
+    }
+
+    [[nodiscard]] static Value native_str_mod(ThreadState *thread, Value self,
+                                              Value arguments)
+    {
+        if(!has_native_layout<String>(self))
+        {
+            return thread->set_pending_builtin_exception_string(
+                L"TypeError", L"str.__mod__ expects a str receiver");
+        }
+        return format_percent_string(
+            thread, TValue<String>::from_value_assumed(self), arguments);
+    }
+
+    [[nodiscard]] static Value native_str_rmod(ThreadState *thread, Value self,
+                                               Value format)
+    {
+        if(!has_native_layout<String>(self))
+        {
+            return thread->set_pending_builtin_exception_string(
+                L"TypeError", L"str.__rmod__ expects a str receiver");
+        }
+        if(!has_native_layout<String>(format))
+        {
+            return Value::NotImplemented();
+        }
+        return format_percent_string(
+            thread, TValue<String>::from_value_assumed(format), self);
     }
 
     static Value native_str_len(ThreadState *thread, Value self)
@@ -1974,6 +2009,10 @@ namespace cl
                                      L"Return str(self)."),
             builtin_intrinsic_method(L"__repr__", native_str_repr,
                                      L"Return repr(self)."),
+            builtin_intrinsic_method(L"__mod__", native_str_mod,
+                                     L"Return self % value."),
+            builtin_intrinsic_method(L"__rmod__", native_str_rmod,
+                                     L"Return value % self."),
             builtin_intrinsic_method(L"__iter__", native_str_iter,
                                      L"Implement iter(self)."),
             builtin_intrinsic_method(L"__len__", native_str_len,

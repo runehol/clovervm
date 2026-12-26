@@ -35,7 +35,7 @@ namespace cl
     }
 
     Value call_special_method(ThreadState &thread, Value receiver,
-                              TValue<String> name)
+                              TValue<String> name, Value argument)
     {
         const auto read =
             resolve_special_method_read_descriptor(&thread, receiver, name);
@@ -43,21 +43,22 @@ namespace cl
         Value self;
         const auto target = prepare_method_call_target_from_descriptor(
             receiver, read, callable, self);
-        switch(target)
+        if(target == MethodCallTargetStatus::Missing)
         {
-            case MethodCallTargetStatus::Missing:
-                return thread.set_pending_builtin_exception_none(
-                    L"AttributeError");
-            case MethodCallTargetStatus::RequiresDescriptorDispatch:
-                callable = execute_attribute_read(thread, receiver, read);
-                CL_PROPAGATE_EXCEPTION(callable);
-                break;
-            case MethodCallTargetStatus::Ready:
-                break;
+            return thread.set_pending_builtin_exception_none(L"AttributeError");
         }
-        return self.is_not_present()
-                   ? thread.call_value_positional(callable, nullptr, 0)
-                   : thread.call_value_positional(callable, &self, 1);
+        if(target == MethodCallTargetStatus::RequiresDescriptorDispatch)
+        {
+            StackRoot<> retained_argument(&thread, argument);
+            callable = execute_attribute_read(thread, receiver, read);
+            CL_PROPAGATE_EXCEPTION(callable);
+            argument = retained_argument.value();
+        }
+        const Value args[] = {self.is_not_present() ? argument : self,
+                              argument};
+        const uint32_t count = uint32_t(!self.is_not_present()) +
+                               uint32_t(!argument.is_not_present());
+        return thread.call_value_positional(callable, args, count);
     }
 
     Expected<void>

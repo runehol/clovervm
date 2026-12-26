@@ -91,6 +91,17 @@ TEST_P(PythonSourceFileTest, RunsSelfCheckingSource)
         << "self-checking Python source raised an exception";
 }
 
+TEST(HeavyPythonSourceFiles,
+     StringPercentCallbacksSurviveEverySafepointReclamation)
+{
+    std::wstring source =
+        read_source_file("tests/python/str_percent_format_callbacks.py");
+    cl::test::VmTestContext context;
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
 TEST(HeavyPythonSourceFiles, SequenceContainsSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/sequence_contains.py");

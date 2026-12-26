@@ -39,7 +39,7 @@ namespace cl
         return thread->make_object_value<Float>(value).raw_value();
     }
 
-    static std::wstring format_float_value(double value)
+    std::wstring format_float_value(double value)
     {
         if(std::isnan(value))
         {
