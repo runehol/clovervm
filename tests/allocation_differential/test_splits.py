@@ -3,7 +3,9 @@
 from copy import deepcopy
 from itertools import product
 import json
+from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -226,3 +228,54 @@ class SplitComparisonTests(unittest.TestCase):
                     slices[-1]["weight"] += 1
                 with self.assertRaises(AssertionError):
                     self.compare_report(modified)
+
+
+class PublicationTests(unittest.TestCase):
+    def report(self, data):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "problem.json"
+            path.write_text(json.dumps(data))
+            return json.loads(subprocess.check_output([compare.CPP, path]))
+
+    def test_only_complete_partitions_publish(self):
+        data = fixture("allocation-reload")
+        report = self.report(data)
+        self.assertNotIn("publication", report)
+        self.assertNotIn("publication_error", report)
+        data["live_ranges"] = []
+        self.assertEqual(self.report(data)["publication"],
+                         {"occurrences": [], "splits": [], "edges": []})
+
+    def test_split_and_edge_direction(self):
+        data = fixture("allocation")
+        data["actions"] = fixture("allocation.reference.expected")["trace"]
+        pub = self.report(data)["publication"]
+        self.assertEqual(pub["splits"], [{"position": 4, "moves": [["x0", "xstack0"]]}])
+        self.assertEqual(pub["edges"], [{"edge": 8, "moves": [["x0", "x1"]]}])
+
+    def test_shared_spill_keeps_access_type(self):
+        pub = self.report(fixture("allocation-spill-reuse"))["publication"]
+        self.assertCountEqual(pub["occurrences"], [
+            [["result", 1], "xstack1"], [["result", 2], "dstack1"],
+            [["result", 4], "tstack1"]])
+
+    def test_empty_slice_spill(self):
+        data = fixture("allocation-reload")
+        data["actions"] = [cut(0, 0, 1, 2), cut(0, 1, 1, 4),
+                           place(0, "xstack0"), place(0, {"spill": 0, "size": 8}, 1),
+                           place(0, "x0", 2)]
+        self.assertEqual(self.report(data)["publication"]["splits"], [
+            {"position": 2, "moves": [["xstack1", "xstack0"]]},
+            {"position": 4, "moves": [["x0", "xstack1"]]}])
+        data["target"]["fixed_cells"][0]["byte_offset"] = 2**31 - 8
+        self.assertEqual(self.report(data)["publication_error"], "frame_offset_overflow")
+
+    def test_width_restriction_only_applies_to_spills(self):
+        data = fixture("allocation-spill-reuse")
+        data["live_ranges"] = data["live_ranges"][:1]
+        data["live_ranges"][0]["type"] = "gpr32_raw"
+        data["actions"] = [place(1, {"spill": 0, "size": 4})]
+        self.assertEqual(self.report(data)["publication_error"], "unsupported_spill_width")
+        data["actions"] = [place(1, "w0")]
+        self.assertEqual(self.report(data)["publication"]["occurrences"],
+                         [[["result", 1], "w0"]])

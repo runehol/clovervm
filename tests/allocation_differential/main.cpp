@@ -1,6 +1,7 @@
 #include "format.h"
 
 #include "jit/regalloc/allocation_state.h"
+#include "jit/regalloc/publication.h"
 #include "jit/regalloc/split.h"
 
 #include <absl/container/flat_hash_map.h>
@@ -68,10 +69,17 @@ namespace
             throw std::logic_error("packing lost connection endpoints");
     }
 
+    struct UsedSpills
+    {
+        bool unsupported_width = false;
+        size_t count = 0;
+    };
+
     Json inspect_slice(const differential::Problem &problem,
                        const SpillRegion &spills, const Bundle &bundle,
                        const Slice &slice,
-                       std::optional<cl::jit::PhysicalLocation> location)
+                       std::optional<cl::jit::PhysicalLocation> location,
+                       UsedSpills &used)
     {
         const auto &view = slice.coverage;
         if(view.first_interval > view.last_interval ||
@@ -112,6 +120,10 @@ namespace
                     ++i;
                 if(i == spills.count(bundle.type))
                     throw std::logic_error("unknown spill slot");
+                if(cl::jit::byte_width(bundle.type) != 8)
+                    used.unsupported_width = true;
+                else
+                    used.count = std::max(used.count, i + 1);
                 result["location"] = {
                     {"spill", i}, {"size", cl::jit::byte_width(bundle.type)}};
             }
@@ -138,6 +150,75 @@ namespace
                         : "any_location";
         }
         return result;
+    }
+
+    Json encode_publication(const LiveRangeScan &scan,
+                            const RegisterAllocationPlan &plan,
+                            const std::vector<cl::jit::StackExtent> &cells)
+    {
+        Json occurrences = Json::array();
+        for(const LiveRange &range: scan.live_ranges)
+            for(const Occurrence &o: range.occurrences)
+                occurrences.push_back(
+                    {differential::encode_anchor(o.anchor),
+                     differential::encode_location(
+                         cells, range.type,
+                         plan.occurrence_assignments.at(o.anchor))});
+        if(occurrences.size() != plan.occurrence_assignments.size())
+            throw std::logic_error("unexpected published occurrence");
+
+        const auto moves = [&](const cl::jit::ParallelTransfer &transfers) {
+            Json result = Json::array();
+            for(const cl::jit::Transfer &move: transfers)
+                result.push_back({differential::encode_location(
+                                      cells, move.type, move.destination),
+                                  differential::encode_location(
+                                      cells, move.type, move.source)});
+            return result;
+        };
+        Json splits = Json::array();
+        for(const auto &[position, transfers]: plan.transfer_plan.splits)
+            splits.push_back(
+                {{"position", position}, {"moves", moves(transfers)}});
+        Json edges = Json::array();
+        for(const auto &[edge, transfers]: plan.transfer_plan.edges)
+            edges.push_back(
+                {{"edge", edge.value()}, {"moves", moves(transfers)}});
+        return {{"occurrences", std::move(occurrences)},
+                {"splits", std::move(splits)},
+                {"edges", std::move(edges)}};
+    }
+
+    void report_publication(Json &report, const differential::Problem &problem,
+                            const AllocationState &state, UsedSpills used)
+    {
+        if(used.unsupported_width)
+        {
+            report["publication_error"] = "unsupported_spill_width";
+            return;
+        }
+
+        // Check the upward-growing Lean fixture layout. Use the actual C++
+        // extents for encoding, in the same index order after the fixed cells.
+        std::vector<cl::jit::StackExtent> cells = problem.fixed_cells;
+        int64_t end = 0;
+        for(const auto &cell: cells)
+            end = std::max(end, cell.byte_offset + cell.byte_width);
+        const int64_t base = (end + 7) / 8 * 8;
+        for(size_t i = 0; i < used.count; ++i)
+        {
+            if(!std::in_range<int32_t>(base + 8 * int64_t(i)))
+            {
+                report["publication_error"] = "frame_offset_overflow";
+                return;
+            }
+            // All eight-byte accesses share the same spill indices.
+            const auto slot =
+                state.spill_region.slot(cl::jit::AllocationType::GPR64Raw, i);
+            cells.push_back({slot.stack().byte_offset(), 8});
+        }
+        report["publication"] = encode_publication(
+            problem.scan, publish(problem.packed, state), cells);
     }
 
     bool apply_action(const differential::Problem &problem,
@@ -208,7 +289,8 @@ namespace
         for(const auto &action: problem.actions)
             accepted.push_back(apply_action(problem, state, action));
 
-        Json assignment = Json::array();
+        UsedSpills used;
+        Json bundle_partitions = Json::array();
         for(size_t index = 0; index < count; ++index)
         {
             const BundleId id(static_cast<uint32_t>(index));
@@ -218,16 +300,19 @@ namespace
                 const Slice &slice = state.slices.at(sid.value());
                 if(slice.bundle != id)
                     throw std::logic_error("slice belongs to another bundle");
-                slices.push_back(inspect_slice(problem, state.spill_region,
-                                               packed.bundle(id), slice,
-                                               state.slice_assignment(sid)));
+                slices.push_back(inspect_slice(
+                    problem, state.spill_region, packed.bundle(id), slice,
+                    state.slice_assignment(sid), used));
             }
-            assignment.push_back(std::move(slices));
+            bundle_partitions.push_back(std::move(slices));
         }
-        return {{"feasible", feasible(problem.target, scan)},
-                {"accepted", std::move(accepted)},
-                {"assignment", std::move(assignment)},
-                {"bundles", std::move(bundles)}};
+        Json report = {{"feasible", feasible(problem.target, scan)},
+                       {"accepted", std::move(accepted)},
+                       {"assignment", std::move(bundle_partitions)},
+                       {"bundles", std::move(bundles)}};
+        if(state.pending.empty())
+            report_publication(report, problem, state, used);
+        return report;
     }
 }  // namespace
 

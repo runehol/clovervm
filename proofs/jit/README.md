@@ -257,7 +257,13 @@ python3 tests/allocation_differential/compare.py proofs/jit/fixtures/allocation-
 
 When invoked directly, `allocator_cpp FILE` accepts optional split and placement
 actions and reports feasibility, bundles, acceptance bits and the final
-assignment in C++ bundle order. Each action selects a slice by its current
+assignment in C++ bundle order. Complete partitions also report `publication`
+before graph attachment, using the same typed locations and destination-first
+moves as Lean. Spill indices follow the fixed cells. The runner reports
+`publication_error` if a used spill has an unsupported width or exceeds the
+signed offset limit in the Lean fixture layout.
+
+Each action selects a slice by its current
 partition index. An unknown bundle fails the fixture. A missing slice or
 illegal cut adds
 `false` to `accepted` and leaves the partition unchanged.
