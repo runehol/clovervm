@@ -217,10 +217,10 @@ namespace cl::jit
                 entry.encoded_code_size(), 0));
         }
 
-        OccurrenceAssignments
+        HandAssignedLocations
         assign_program_values_to_x0(const ControlFlowGraph &graph)
         {
-            OccurrenceAssignments locations;
+            HandAssignedLocations locations;
             for(Block *block: graph.blocks())
             {
                 for(Instruction parameter: block->parameters())
@@ -404,12 +404,12 @@ def delete_equality():
         builder.emplace_instruction<BareReturnInstruction>(
             target, TaggedValueRef(result));
         ControlFlowGraph *graph = builder.finalize();
-        const HandAssignedLocations locations(
-            assign_program_values_to_x0(*graph));
+        const EffectiveAssignments locations =
+            assign_program_values_to_x0(*graph).finish(*graph);
 
         CodeCache cache;
-        auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
-                                              cache, no_side_exit_thunk());
+        auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
+                                              no_side_exit_thunk());
 
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
@@ -428,11 +428,11 @@ def delete_equality():
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(value));
         ControlFlowGraph *graph = builder.finalize();
-        const HandAssignedLocations locations(
-            assign_program_values_to_x0(*graph));
+        const EffectiveAssignments locations =
+            assign_program_values_to_x0(*graph).finish(*graph);
         CodeCache cache;
-        auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
-                                              cache, no_side_exit_thunk());
+        auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
+                                              no_side_exit_thunk());
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 
@@ -459,17 +459,18 @@ def delete_equality():
                 entry, TaggedValueRef(result));
             ControlFlowGraph *graph = builder.finalize();
 
-            OccurrenceAssignments occurrences;
+            HandAssignedLocations occurrences;
             occurrences.assign_result(lhs_parameter.id(),
                                       PhysicalLocation::reg(x0));
             occurrences.assign_result(rhs_parameter.id(),
                                       PhysicalLocation::reg(x1));
             occurrences.assign_result(result.id(), PhysicalLocation::reg(x0));
-            const HandAssignedLocations locations(std::move(occurrences));
+            const EffectiveAssignments locations =
+                std::move(occurrences).finish(*graph);
 
             CodeCache cache;
-            auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
-                                                  cache, no_side_exit_thunk());
+            auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
+                                                  no_side_exit_thunk());
             EXPECT_TRUE(emission);
             PublishedCode code = std::move(emission).value();
             return execute_published_jit(
@@ -503,7 +504,7 @@ def delete_equality():
                 entry, TaggedValueRef(result));
             ControlFlowGraph *graph = builder.finalize();
 
-            OccurrenceAssignments occurrences;
+            HandAssignedLocations occurrences;
             occurrences.assign_result(lhs_parameter.id(),
                                       PhysicalLocation::reg(v0));
             occurrences.assign_result(rhs_parameter.id(),
@@ -511,11 +512,12 @@ def delete_equality():
             occurrences.assign_result(result.id(), PhysicalLocation::reg(x0));
             occurrences.assign_temporary(result.id(), 0,
                                          PhysicalLocation::reg(x1));
-            const HandAssignedLocations locations(std::move(occurrences));
+            const EffectiveAssignments locations =
+                std::move(occurrences).finish(*graph);
 
             CodeCache cache;
-            auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
-                                                  cache, no_side_exit_thunk());
+            auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
+                                                  no_side_exit_thunk());
             EXPECT_TRUE(emission);
             PublishedCode code = std::move(emission).value();
             using Function = uint64_t (*)(double, double);
@@ -587,7 +589,7 @@ def delete_equality():
             entry, TaggedValueRef(result));
         ControlFlowGraph *graph = builder.finalize();
 
-        OccurrenceAssignments occurrences;
+        HandAssignedLocations occurrences;
         occurrences.assign_result(lhs_parameter.id(),
                                   PhysicalLocation::reg(x0));
         occurrences.assign_result(rhs_parameter.id(),
@@ -596,11 +598,12 @@ def delete_equality():
         occurrences.assign_result(unboxed_rhs.id(), PhysicalLocation::reg(v1));
         occurrences.assign_result(result.id(), PhysicalLocation::reg(x0));
         occurrences.assign_temporary(result.id(), 0, PhysicalLocation::reg(x2));
-        const HandAssignedLocations locations(std::move(occurrences));
+        const EffectiveAssignments locations =
+            std::move(occurrences).finish(*graph);
 
         CodeCache cache;
-        auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
-                                              cache, no_side_exit_thunk());
+        auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
+                                              no_side_exit_thunk());
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
         const void *instructions = reinterpret_cast<const void *>(
@@ -642,16 +645,17 @@ def delete_equality():
             entry, TaggedValueRef(boxed));
         ControlFlowGraph *graph = builder.finalize();
 
-        OccurrenceAssignments occurrences;
+        HandAssignedLocations occurrences;
         occurrences.assign_result(parameter.id(),
                                   PhysicalLocation::stack(StackLocation(
                                       StackLocationKind::SpillSlot, -8)));
         occurrences.assign_result(boxed.id(), PhysicalLocation::reg(x0));
-        const HandAssignedLocations locations(std::move(occurrences));
+        const EffectiveAssignments locations =
+            std::move(occurrences).finish(*graph);
 
         CodeCache cache;
-        auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
-                                              cache, no_side_exit_thunk());
+        auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
+                                              no_side_exit_thunk());
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
         const void *instructions = reinterpret_cast<const void *>(
@@ -688,12 +692,11 @@ def delete_equality():
             insert_aarch64_link_register_preservation(session, *graph);
             AllocationConstraints constraints =
                 make_aarch64_allocation_constraints(*graph);
-            Result<AllocationAndCFG, RegisterAllocationError> allocation =
+            Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
                 allocate_and_materialize(session, *graph, constraints);
             ASSERT_TRUE(allocation);
-            const auto &[published, output] = allocation.value();
-            const EffectiveAssignments assignments(published.assignments(),
-                                                   output.overlay);
+            const auto &output = allocation.value();
+            const auto &assignments = output.assignments;
 
             CodeCache cache;
             auto emission = emit_aarch64_from_cfg(*output.graph, assignments,
@@ -766,16 +769,17 @@ def delete_equality():
             if_false, TaggedValueRef(false_result));
         ControlFlowGraph *graph = builder.finalize();
 
-        OccurrenceAssignments occurrences;
+        HandAssignedLocations occurrences;
         occurrences.assign_result(lhs.id(), PhysicalLocation::reg(v0));
         occurrences.assign_result(rhs.id(), PhysicalLocation::reg(v1));
         occurrences.assign_result(true_result.id(), PhysicalLocation::reg(x0));
         occurrences.assign_result(false_result.id(), PhysicalLocation::reg(x0));
-        const HandAssignedLocations locations(std::move(occurrences));
+        const EffectiveAssignments locations =
+            std::move(occurrences).finish(*graph);
 
         CodeCache cache;
-        auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
-                                              cache, no_side_exit_thunk());
+        auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
+                                              no_side_exit_thunk());
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
         using Function = uint64_t (*)(double, double);
@@ -811,7 +815,7 @@ def delete_equality():
             auto condition =
                 builder.emplace_parameter<ParameterInstruction>(test);
 
-            OccurrenceAssignments locations;
+            HandAssignedLocations locations;
             // DFS visits the bypass first. Only targets not reached by
             // that path can fall through from the block under test.
             Block *other =
@@ -862,10 +866,11 @@ def delete_equality():
             locations.assign_result(false_result.id(),
                                     PhysicalLocation::reg(x0));
 
-            const HandAssignedLocations assigned(std::move(locations));
+            const EffectiveAssignments assigned =
+                std::move(locations).finish(*graph);
             CodeCache cache;
             Result<PublishedCode, JitCodeError> emission =
-                emit_aarch64_from_cfg(*graph, assigned.effective(), cache,
+                emit_aarch64_from_cfg(*graph, assigned, cache,
                                       no_side_exit_thunk());
             ASSERT_TRUE(emission);
             const PublishedCode &code = emission.value();
@@ -915,12 +920,11 @@ def delete_equality():
                 LocationRequirement::fixed(PhysicalLocation::reg(x0))});
         AllocationConstraints constraints(platform.target(),
                                           std::move(overrides));
-        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+        Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
-        const auto &[published, output] = allocation.value();
-        const EffectiveAssignments assignments(published.assignments(),
-                                               output.overlay);
+        const auto &output = allocation.value();
+        const auto &assignments = output.assignments;
         const std::vector<Block *> storage = output.graph->blocks();
         ASSERT_EQ(3u, storage.size());
         ASSERT_EQ(InstructionKind::RegisterMove,
@@ -974,11 +978,11 @@ def delete_equality():
         ASSERT_EQ(
             (std::vector<const Block *>{entry, header, exit, body, handler}),
             ordered_blocks(*graph, BlockOrder::Forward));
-        const HandAssignedLocations locations(
-            assign_program_values_to_x0(*graph));
+        const EffectiveAssignments locations =
+            assign_program_values_to_x0(*graph).finish(*graph);
         CodeCache cache;
         Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
-            *graph, locations.effective(), cache, no_side_exit_thunk());
+            *graph, locations, cache, no_side_exit_thunk());
         ASSERT_TRUE(emission);
         const PublishedCode &code = emission.value();
         // Both the loop body and the exception entry jump backwards.
@@ -1037,12 +1041,11 @@ def delete_equality():
         pin(right, x2);
         AllocationConstraints constraints(platform.target(),
                                           std::move(overrides));
-        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+        Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
-        const auto &[published, output] = allocation.value();
-        const EffectiveAssignments assignments(published.assignments(),
-                                               output.overlay);
+        const auto &output = allocation.value();
+        const auto &assignments = output.assignments;
         EXPECT_EQ(PhysicalLocation::reg(x1), assignments.input(both, 0));
         EXPECT_EQ(PhysicalLocation::reg(x2), assignments.input(both, 1));
         CodeCache cache;
@@ -1111,12 +1114,11 @@ def delete_equality():
              {RegisterClass::SIMD, {}, simd_scratch}},
             std::move(overrides));
 
-        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+        Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
-        const auto &[published, output] = allocation.value();
-        const EffectiveAssignments assignments(published.assignments(),
-                                               output.overlay);
+        const auto &output = allocation.value();
+        const auto &assignments = output.assignments;
         ASSERT_EQ(3u, output.graph->blocks().size());
         const Block *rebuilt = output.graph->normal_entry_block();
         ASSERT_EQ(1u, rebuilt->block_successor_edges().size());
@@ -1180,20 +1182,21 @@ def delete_equality():
                 entry, TaggedValueRef(move));
             ControlFlowGraph *graph = builder.finalize();
 
-            OccurrenceAssignments occurrences;
+            HandAssignedLocations occurrences;
             occurrences.assign_result(parameter.id(),
                                       PhysicalLocation::reg(x0));
             occurrences.assign_result(guard.id(), PhysicalLocation::reg(x0));
             occurrences.assign_result(move.id(), PhysicalLocation::reg(x0));
-            const HandAssignedLocations locations(std::move(occurrences));
+            const EffectiveAssignments locations =
+                std::move(occurrences).finish(*graph);
 
             CodeCache cache;
             MachineAddress side_exit_thunk =
                 detail::MachineAddressAccess::from_pointer(
                     reinterpret_cast<const void *>(
                         &inline_tag_guard_side_exit));
-            auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
-                                                  cache, side_exit_thunk);
+            auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
+                                                  side_exit_thunk);
             EXPECT_TRUE(emission);
             PublishedCode code = std::move(emission).value();
 
@@ -1274,20 +1277,21 @@ def delete_equality():
                 entry, TaggedValueRef(move));
             ControlFlowGraph *graph = builder.finalize();
 
-            OccurrenceAssignments occurrences;
+            HandAssignedLocations occurrences;
             occurrences.assign_result(parameter.id(),
                                       PhysicalLocation::reg(x0));
             occurrences.assign_result(guard.id(), PhysicalLocation::reg(x0));
             occurrences.assign_result(move.id(), PhysicalLocation::reg(x0));
-            const HandAssignedLocations locations(std::move(occurrences));
+            const EffectiveAssignments locations =
+                std::move(occurrences).finish(*graph);
 
             CodeCache cache;
             MachineAddress side_exit_thunk =
                 detail::MachineAddressAccess::from_pointer(
                     reinterpret_cast<const void *>(
                         &inline_tag_guard_side_exit));
-            auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
-                                                  cache, side_exit_thunk);
+            auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
+                                                  side_exit_thunk);
             EXPECT_TRUE(emission);
             PublishedCode code = std::move(emission).value();
             return execute_published_jit(
@@ -1358,18 +1362,19 @@ def delete_equality():
             entry, TaggedValueRef(move));
         ControlFlowGraph *graph = builder.finalize();
 
-        OccurrenceAssignments occurrences;
+        HandAssignedLocations occurrences;
         occurrences.assign_result(parameter.id(), PhysicalLocation::reg(x0));
         occurrences.assign_result(guard.id(), PhysicalLocation::reg(x0));
         occurrences.assign_result(move.id(), PhysicalLocation::reg(x0));
-        const HandAssignedLocations locations(std::move(occurrences));
+        const EffectiveAssignments locations =
+            std::move(occurrences).finish(*graph);
 
         CodeCache cache;
         MachineAddress side_exit_thunk =
             detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&inline_tag_guard_side_exit));
-        auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
-                                              cache, side_exit_thunk);
+        auto emission =
+            emit_aarch64_from_cfg(*graph, locations, cache, side_exit_thunk);
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
         Value input = Value::from_smi(42);
@@ -1430,21 +1435,22 @@ def delete_equality():
                 entry, TaggedValueRef(lhs_guard));
             ControlFlowGraph *graph = builder.finalize();
 
-            OccurrenceAssignments occurrences;
+            HandAssignedLocations occurrences;
             occurrences.assign_result(lhs.id(), PhysicalLocation::reg(x0));
             occurrences.assign_result(rhs.id(), PhysicalLocation::reg(x1));
             occurrences.assign_result(lhs_guard.id(),
                                       PhysicalLocation::reg(x0));
             occurrences.assign_result(rhs_guard.id(),
                                       PhysicalLocation::reg(x1));
-            const HandAssignedLocations locations(std::move(occurrences));
+            const EffectiveAssignments locations =
+                std::move(occurrences).finish(*graph);
 
             MachineAddress side_exit_thunk =
                 detail::MachineAddressAccess::from_pointer(
                     reinterpret_cast<const void *>(
                         &inline_tag_guard_side_exit));
-            auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
-                                                  cache, side_exit_thunk);
+            auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
+                                                  side_exit_thunk);
             EXPECT_TRUE(emission);
             return std::move(emission).value();
         };
@@ -1547,19 +1553,20 @@ def delete_equality():
             entry, TaggedValueRef(move));
         ControlFlowGraph *graph = builder.finalize();
 
-        OccurrenceAssignments occurrences;
+        HandAssignedLocations occurrences;
         occurrences.assign_result(lhs.id(), PhysicalLocation::reg(x0));
         occurrences.assign_result(rhs.id(), PhysicalLocation::reg(x1));
         occurrences.assign_result(add.id(), PhysicalLocation::reg(x2));
         occurrences.assign_result(move.id(), PhysicalLocation::reg(x0));
-        const HandAssignedLocations locations(std::move(occurrences));
+        const EffectiveAssignments locations =
+            std::move(occurrences).finish(*graph);
 
         CodeCache cache;
         MachineAddress side_exit_thunk =
             detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&inline_tag_guard_side_exit));
-        auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
-                                              cache, side_exit_thunk);
+        auto emission =
+            emit_aarch64_from_cfg(*graph, locations, cache, side_exit_thunk);
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 
@@ -1614,19 +1621,20 @@ def delete_equality():
             entry, TaggedValueRef(move));
         ControlFlowGraph *graph = builder.finalize();
 
-        OccurrenceAssignments occurrences;
+        HandAssignedLocations occurrences;
         occurrences.assign_result(lhs.id(), PhysicalLocation::reg(x0));
         occurrences.assign_result(rhs.id(), PhysicalLocation::reg(x1));
         occurrences.assign_result(sub.id(), PhysicalLocation::reg(x2));
         occurrences.assign_result(move.id(), PhysicalLocation::reg(x0));
-        const HandAssignedLocations locations(std::move(occurrences));
+        const EffectiveAssignments locations =
+            std::move(occurrences).finish(*graph);
 
         CodeCache cache;
         MachineAddress side_exit_thunk =
             detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&inline_tag_guard_side_exit));
-        auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
-                                              cache, side_exit_thunk);
+        auto emission =
+            emit_aarch64_from_cfg(*graph, locations, cache, side_exit_thunk);
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 
@@ -1681,21 +1689,22 @@ def delete_equality():
             entry, TaggedValueRef(move));
         ControlFlowGraph *graph = builder.finalize();
 
-        OccurrenceAssignments occurrences;
+        HandAssignedLocations occurrences;
         occurrences.assign_result(lhs.id(), PhysicalLocation::reg(x0));
         occurrences.assign_result(rhs.id(), PhysicalLocation::reg(x1));
         occurrences.assign_result(multiply.id(), PhysicalLocation::reg(x2));
         occurrences.assign_temporary(multiply.id(), 0,
                                      PhysicalLocation::reg(x3));
         occurrences.assign_result(move.id(), PhysicalLocation::reg(x0));
-        const HandAssignedLocations locations(std::move(occurrences));
+        const EffectiveAssignments locations =
+            std::move(occurrences).finish(*graph);
 
         CodeCache cache;
         MachineAddress side_exit_thunk =
             detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&inline_tag_guard_side_exit));
-        auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
-                                              cache, side_exit_thunk);
+        auto emission =
+            emit_aarch64_from_cfg(*graph, locations, cache, side_exit_thunk);
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 
@@ -3306,13 +3315,12 @@ def replace_equal():
             TaggedValueRef(caller), PointerRef(pc));
         ControlFlowGraph *graph = builder.finalize();
 
-        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+        Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(
                 session, *graph, make_aarch64_allocation_constraints(*graph));
         ASSERT_TRUE(allocation);
-        const auto &[published, output] = allocation.value();
-        const EffectiveAssignments assignments(published.assignments(),
-                                               output.overlay);
+        const auto &output = allocation.value();
+        const auto &assignments = output.assignments;
         const auto &ids = output.graph->normal_entry_block()->instruction_ids();
         for(InstructionId id: {number.id(), pointer.id(), result.id()})
         {
@@ -3352,9 +3360,9 @@ def replace_equal():
         builder.emplace_instruction<UnconditionalBranchInstruction>(
             loop, builder.make_block_edge(loop, loop));
         ControlFlowGraph *graph = builder.finalize();
-        const HandAssignedLocations locations(OccurrenceAssignments{});
+        const EffectiveAssignments locations({}, {});
         AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
-        generate_aarch64_assembly(*graph, locations.effective(), assembler,
+        generate_aarch64_assembly(*graph, locations, assembler,
                                   no_side_exit_thunk());
         CodeCache cache;
         auto finalization = assembler.emitter().finalize(cache);
@@ -3393,12 +3401,13 @@ def replace_equal():
             entry, TaggedValueRef(parameter));
         ControlFlowGraph *graph = builder.finalize();
 
-        OccurrenceAssignments occurrences;
+        HandAssignedLocations occurrences;
         occurrences.assign_result(parameter.id(), PhysicalLocation::reg(x0));
-        const HandAssignedLocations locations(std::move(occurrences));
+        const EffectiveAssignments locations =
+            std::move(occurrences).finish(*graph);
         AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
 
-        generate_aarch64_assembly(*graph, locations.effective(), assembler,
+        generate_aarch64_assembly(*graph, locations, assembler,
                                   no_side_exit_thunk());
         CodeCache cache;
         Result<CodeAllocation, JitCodeError> finalization =
@@ -3447,7 +3456,7 @@ def replace_equal():
             entry, TaggedValueRef(return_value));
         ControlFlowGraph *graph = builder.finalize();
 
-        OccurrenceAssignments occurrences;
+        HandAssignedLocations occurrences;
         occurrences.assign_result(return_value.id(), PhysicalLocation::reg(x0));
         occurrences.assign_result(parameter.id(), PhysicalLocation::reg(v1));
         occurrences.assign_result(add.id(), PhysicalLocation::reg(v2));
@@ -3455,10 +3464,11 @@ def replace_equal():
         occurrences.assign_result(multiply.id(), PhysicalLocation::reg(v4));
         occurrences.assign_result(divide.id(), PhysicalLocation::reg(v4));
         occurrences.assign_result(move.id(), PhysicalLocation::reg(v5));
-        const HandAssignedLocations locations(std::move(occurrences));
+        const EffectiveAssignments locations =
+            std::move(occurrences).finish(*graph);
         AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
 
-        generate_aarch64_assembly(*graph, locations.effective(), assembler,
+        generate_aarch64_assembly(*graph, locations, assembler,
                                   no_side_exit_thunk());
         CodeCache cache;
         Result<CodeAllocation, JitCodeError> finalization =
@@ -3490,11 +3500,11 @@ def replace_equal():
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(result));
         ControlFlowGraph *graph = builder.finalize();
-        const HandAssignedLocations locations(
-            assign_program_values_to_x0(*graph));
+        const EffectiveAssignments locations =
+            assign_program_values_to_x0(*graph).finish(*graph);
         AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
 
-        generate_aarch64_assembly(*graph, locations.effective(), assembler,
+        generate_aarch64_assembly(*graph, locations, assembler,
                                   no_side_exit_thunk());
         CodeCache cache;
         Result<CodeAllocation, JitCodeError> finalization =
@@ -3531,12 +3541,11 @@ def replace_equal():
         insert_aarch64_link_register_preservation(session, *graph);
         AllocationConstraints constraints =
             make_aarch64_allocation_constraints(*graph);
-        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+        Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
-        const auto &[published, output] = allocation.value();
-        const EffectiveAssignments assignments(published.assignments(),
-                                               output.overlay);
+        const auto &output = allocation.value();
+        const auto &assignments = output.assignments;
 
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(*output.graph, assignments, cache,
@@ -3729,17 +3738,17 @@ def replace_equal():
             }
             AllocationConstraints constraints(platform.target(),
                                               std::move(overrides));
-            Result<AllocationAndCFG, RegisterAllocationError> allocation =
+            Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
                 allocate_and_materialize(session, *graph, constraints);
             ASSERT_TRUE(allocation);
-            const auto &[published, output] = allocation.value();
-            const EffectiveAssignments assignments(published.assignments(),
-                                                   output.overlay);
+            const auto &output = allocation.value();
+            const auto &assignments = output.assignments;
             const Block *rebuilt = output.graph->normal_entry_block();
             auto terminal =
                 rebuilt->instruction_at(rebuilt->instructions().size() - 1)
                     .as<ConditionalBranchInstruction>();
-            ASSERT_EQ(branch.id(), output.overlay.original_id(terminal.id()));
+            ASSERT_EQ(branch.id(),
+                      output.assignments.original_id(terminal.id()));
             if(coalesced)
             {
                 ASSERT_EQ(3u, output.graph->blocks().size());
@@ -3831,12 +3840,11 @@ def replace_equal():
         }
         AllocationConstraints constraints(platform.target(),
                                           std::move(overrides));
-        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+        Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
-        const auto &[published, output] = allocation.value();
-        const EffectiveAssignments assignments(published.assignments(),
-                                               output.overlay);
+        const auto &output = allocation.value();
+        const auto &assignments = output.assignments;
         ASSERT_EQ(InstructionKind::RegisterMove,
                   output.graph->normal_entry_block()->instruction_at(0).kind());
         ASSERT_EQ(PhysicalLocation::reg(x0), assignments.result(lhs.id()));
@@ -4097,14 +4105,13 @@ subtract(5.0, 2.0)
             entry, TaggedValueRef(result));
         ControlFlowGraph *graph = builder.finalize();
         insert_aarch64_link_register_preservation(session, *graph);
-        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+        Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(
                 session, *graph, make_aarch64_allocation_constraints(*graph));
         ASSERT_TRUE(allocation);
-        const auto &[published, output] = allocation.value();
-        const EffectiveAssignments assignments(published.assignments(),
-                                               output.overlay);
-        ASSERT_EQ(1u, published.managed_frame_spill_extent());
+        const auto &output = allocation.value();
+        const auto &assignments = output.assignments;
+        ASSERT_EQ(1u, output.managed_frame_spill_extent);
         // Each call spills a different value to the same physical frame slot.
         size_t stores = 0;
         size_t loads = 0;
@@ -4188,12 +4195,11 @@ subtract(5.0, 2.0)
         insert_aarch64_link_register_preservation(session, *graph);
         AllocationConstraints constraints =
             make_aarch64_allocation_constraints(*graph);
-        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+        Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
-        const auto &[published, output] = allocation.value();
-        const EffectiveAssignments assignments(published.assignments(),
-                                               output.overlay);
+        const auto &output = allocation.value();
+        const auto &assignments = output.assignments;
 
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(*output.graph, assignments, cache,
@@ -4354,12 +4360,11 @@ subtract(5.0, 2.0)
 
         insert_aarch64_link_register_preservation(session, *graph);
         auto constraints = make_aarch64_allocation_constraints(*graph);
-        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+        Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
-        const auto &[published, output] = allocation.value();
-        const EffectiveAssignments assignments(published.assignments(),
-                                               output.overlay);
+        const auto &output = allocation.value();
+        const auto &assignments = output.assignments;
 
         CodeCache cache(2 * CodeCache::DefaultSlabSize);
         auto emission = emit_aarch64_from_cfg(*output.graph, assignments, cache,

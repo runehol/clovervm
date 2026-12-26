@@ -960,10 +960,9 @@ namespace cl::jit
         }
 
         void verify_published_occurrences(
-            const ControlFlowGraph &graph,
             const PreparedAllocationProblem &problem,
             const AllocationConstraints &constraints,
-            const OccurrenceAssignments &assignments,
+            const regalloc::OccurrenceAssignments &locations,
             std::span<const std::optional<PhysicalLocation>> carriers)
         {
             struct ExpectedFixedCopy
@@ -1011,6 +1010,9 @@ namespace cl::jit
                 }
                 copy->second.requested = true;
             }
+            using Anchor = regalloc::OccurrenceAnchor;
+            if(locations.size() != carriers.size())
+                fatal("incorrect published JIT occurrence count");
             for(size_t i = 0; i < carriers.size(); ++i)
             {
                 const auto &anchor = problem.occurrences()[i].anchor;
@@ -1018,17 +1020,17 @@ namespace cl::jit
                 switch(anchor.kind())
                 {
                     case OccurrenceAnchor::Kind::InstructionResult:
-                        if(!same_location(
-                               assignments.result(anchor.instruction_id()),
-                               expected))
+                        if(!same_location(locations.at(Anchor::result(
+                                              anchor.instruction_id())),
+                                          expected))
                         {
                             fatal("incorrect published JIT result location");
                         }
                         break;
                     case OccurrenceAnchor::Kind::InstructionTemporary:
                         if(!same_location(
-                               assignments.temporary(anchor.instruction_id(),
-                                                     anchor.index()),
+                               locations.at(Anchor::temporary(
+                                   anchor.instruction_id(), anchor.index())),
                                expected))
                         {
                             fatal("incorrect published JIT temporary location");
@@ -1036,10 +1038,8 @@ namespace cl::jit
                         break;
                     case OccurrenceAnchor::Kind::InstructionOperand:
                         {
-                            auto instruction = graph.storage()->instruction(
-                                anchor.instruction_id());
-                            auto copy =
-                                fixed.find({instruction.id(), anchor.index()});
+                            auto copy = fixed.find(
+                                {anchor.instruction_id(), anchor.index()});
                             if(copy != fixed.end())
                             {
                                 if(!copy->second.requested)
@@ -1051,8 +1051,9 @@ namespace cl::jit
                                     copy->second.destination);
                                 fixed.erase(copy);
                             }
-                            if(!same_location(assignments.input(instruction,
-                                                                anchor.index()),
+                            if(!same_location(locations.at(Anchor::operand(
+                                                  anchor.instruction_id(),
+                                                  anchor.index())),
                                               expected))
                             {
                                 fatal("incorrect published JIT input location");
@@ -1060,6 +1061,12 @@ namespace cl::jit
                             break;
                         }
                     case OccurrenceAnchor::Kind::BlockEdgeArgument:
+                        if(!same_location(
+                               locations.at(Anchor::edge_argument(
+                                   anchor.block_edge()->id(), anchor.index())),
+                               expected))
+                            fatal("incorrect published JIT edge argument "
+                                  "location");
                         break;
                 }
             }
@@ -1190,7 +1197,7 @@ namespace cl::jit
         auto locations = expected_bundle_locations(graph, allocation);
         auto carriers =
             expected_carriers(problem, allocation.bundles(), locations);
-        verify_published_occurrences(graph, problem, constraints,
+        verify_published_occurrences(problem, constraints,
                                      published.assignments(), carriers);
 
         absl::flat_hash_map<TransferPoint, ExpectedTransfers> pending;

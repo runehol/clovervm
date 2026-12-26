@@ -107,8 +107,7 @@ namespace cl::jit
     TEST(AArch64Transition, DistinguishesNoExitsFromAnExitWithoutArguments)
     {
         CompilationSession session{test::compiler_thread()};
-        const HandAssignedLocations locations(OccurrenceAssignments{});
-        const EffectiveAssignments assignments = locations.effective();
+        const EffectiveAssignments assignments({}, {});
         GraphBuilder plain(session, IRLevel::Machine);
         auto *entry = plain.emplace_block();
         auto value = plain.emplace_parameter<ParameterInstruction>(entry);
@@ -191,15 +190,16 @@ namespace cl::jit
             ResumeInInterpreterWithSideExitInstruction>(entry, ab, region);
         auto *graph = builder.finalize();
 
-        OccurrenceAssignments locations;
+        HandAssignedLocations locations;
         locations.assign_result(a.id(), PhysicalLocation::reg(x(3)));
         locations.assign_result(tag.id(), PhysicalLocation::reg(x(3)));
         locations.assign_result(
             b.id(),
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -56}));
-        const HandAssignedLocations assigned(std::move(locations));
+        const EffectiveAssignments assigned =
+            std::move(locations).finish(*graph);
         const SideExitBindings table =
-            build_aarch64_side_exit_bindings(*graph, assigned.effective());
+            build_aarch64_side_exit_bindings(*graph, assigned);
         const auto reg = TransitionLocation::register_file(3);
         const auto slot = TransitionLocation::stack(-7);
         ASSERT_EQ(4u, table.bindings().size());
@@ -283,19 +283,19 @@ namespace cl::jit
             builder.emplace_instruction<BareReturnInstruction>(
                 entry, TaggedValueRef(first));
             ControlFlowGraph *graph = builder.finalize();
-            OccurrenceAssignments occurrences;
+            HandAssignedLocations occurrences;
             occurrences.assign_result(lhs.id(), PhysicalLocation::reg(x(0)));
             occurrences.assign_result(first.id(), PhysicalLocation::reg(x(0)));
             occurrences.assign_result(rhs.id(), PhysicalLocation::reg(x(1)));
             occurrences.assign_result(second.id(), PhysicalLocation::reg(x(1)));
-            const HandAssignedLocations locations(std::move(occurrences));
+            const EffectiveAssignments locations =
+                std::move(occurrences).finish(*graph);
 
             CacheAndPlatform fixture(16, slab_size);
             MachineAddress thunk = detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&unused_side_exit_thunk));
             Result<PublishedCode, JitCodeError> emission =
-                emit_aarch64_from_cfg(*graph, locations.effective(),
-                                      *fixture.cache, thunk);
+                emit_aarch64_from_cfg(*graph, locations, *fixture.cache, thunk);
             ASSERT_TRUE(emission);
             const PublishedCode &code = emission.value();
 
@@ -393,12 +393,11 @@ namespace cl::jit
              {owner,
               {{owner.side_exit_arguments_operand_index, AccessTiming::Late,
                 LocationRequirement::fixed(PhysicalLocation::reg(x(1)))}}}});
-        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+        Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
-        const auto &[published, output] = allocation.value();
-        const EffectiveAssignments assignments(published.assignments(),
-                                               output.overlay);
+        const auto &output = allocation.value();
+        const auto &assignments = output.assignments;
         ASSERT_EQ(PhysicalLocation::reg(x(0)),
                   assignments.result(argument.id()));
         ASSERT_EQ(
@@ -464,12 +463,11 @@ namespace cl::jit
             {{owner,
               {{owner.side_exit_arguments_operand_index, AccessTiming::Late,
                 LocationRequirement::fixed(spill)}}}});
-        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+        Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
-        const auto &[published, output] = allocation.value();
-        const EffectiveAssignments assignments(published.assignments(),
-                                               output.overlay);
+        const auto &output = allocation.value();
+        const auto &assignments = output.assignments;
         PhysicalLocation definition = assignments.result(value.id());
         PhysicalLocation source =
             assignments.input(owner, owner.side_exit_arguments_operand_index);
@@ -548,12 +546,11 @@ namespace cl::jit
 
         AllocationConstraints constraints =
             make_aarch64_allocation_constraints(*graph);
-        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+        Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
-        const auto &[published, output] = allocation.value();
-        const EffectiveAssignments assignments(published.assignments(),
-                                               output.overlay);
+        const auto &output = allocation.value();
+        const auto &assignments = output.assignments;
         const Block *rebuilt = output.graph->normal_entry_block();
         ResumeInInterpreterWithSideExitInstruction owner =
             rebuilt->instruction_at(rebuilt->instructions().size() - 1)

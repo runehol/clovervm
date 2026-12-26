@@ -1016,7 +1016,7 @@ Clobber ranges remain separate because they are immutable reservations rather
 than allocatable bundles. They are sorted and coalesced once, then queried by
 the same predecessor-and-successor rule.
 Publication uses the same frame layout for transfers, instruction
-results, input overrides and temporaries.
+results, operand locations and temporaries.
 
 The corresponding prepared bundle is conceptually:
 

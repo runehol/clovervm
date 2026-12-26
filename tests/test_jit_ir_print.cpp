@@ -99,13 +99,12 @@ namespace cl::jit
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
         ControlFlowGraph *graph = builder.finalize();
-        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+        Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(
                 session, *graph, make_aarch64_allocation_constraints(*graph));
         ASSERT_TRUE(allocation);
-        const auto &[published, output] = allocation.value();
-        const EffectiveAssignments assignments(published.assignments(),
-                                               output.overlay);
+        const auto &output = allocation.value();
+        const auto &assignments = output.assignments;
         EXPECT_EQ("graph {\n"
                   "bb0(%0@x0):\n"
                   "  x1 = mov x0\n"
@@ -144,12 +143,11 @@ namespace cl::jit
                              PhysicalLocation::reg({RegisterClass::GPR, 1}))}});
         AllocationConstraints constraints(platform.target(),
                                           std::move(overrides));
-        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+        Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
-        const auto &[published, output] = allocation.value();
-        const EffectiveAssignments assignments(published.assignments(),
-                                               output.overlay);
+        const auto &output = allocation.value();
+        const auto &assignments = output.assignments;
         EXPECT_EQ(
             "graph {\n"
             "bb0(%0@x0):\n"
@@ -213,12 +211,11 @@ namespace cl::jit
         }
         AllocationConstraints constraints(platform.target(),
                                           std::move(overrides));
-        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+        Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
-        const auto &[published, output] = allocation.value();
-        const EffectiveAssignments assignments(published.assignments(),
-                                               output.overlay);
+        const auto &output = allocation.value();
+        const auto &assignments = output.assignments;
         EXPECT_EQ("graph {\n"
                   "bb0(%0@x0, %1@x1):\n"
                   "  spill_slot(-7) = store x1\n"

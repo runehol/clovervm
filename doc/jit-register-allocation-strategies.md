@@ -1827,7 +1827,7 @@ and record each slice's location under every anchor it owns. Unique anchors and
 entry per scanned occurrence, including operands, results, temporaries,
 clobbers, recovery uses, edge arguments and parameters.
 
-After materialization, [`RegisterAllocatedCFG`](../src/jit/regalloc/allocator.h)
+After materialization, [`RegisterAllocatedCFG`](../src/jit/emission_assignments.h)
 holds the session-owned graph pointer, `EffectiveAssignments` and spill extent.
 `EffectiveAssignments` owns the occurrence map and instruction ID overlay and
 provides `input`, `result` and `temporary` queries. Each operand has its own

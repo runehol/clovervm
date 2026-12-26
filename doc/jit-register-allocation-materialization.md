@@ -2164,9 +2164,10 @@ auto output = materialize_cfg(session, graph, published.transfers(),
 The [schedule](../src/jit/transfer_schedule.h) is the materializer’s only
 input from the published allocation. The materializer never queries
 [occurrence assignments](#occurrence-assignments). Both graphs live in
-one compilation session. [`AllocationAndCFG`](../src/jit/aarch64_backend.h)
-keeps the publication and [branch overlay](#instruction-id-overlay) alive
-through observation and emission.
+one compilation session. [`RegisterAllocatedCFG`](../src/jit/emission_assignments.h)
+retains the rebuilt graph pointer, effective assignments and spill extent
+through observation and emission. The transfer schedule can be discarded
+as soon as materialization finishes.
 
 Production and the differential runner supply the same transfer types.
 
@@ -2219,9 +2220,9 @@ definition appear in several registers at the same call. A split can
 change a use’s location without changing its SSA reference.
 
 [`EffectiveAssignments`](../src/jit/emission_assignments.h) translates
-rebuilt IDs through the overlay. An input override takes precedence over
-the location of the definition named by the operand. The fallback uses
-that specific definition, including when it is a forwarding guard.
+rebuilt IDs through the overlay. Each input has its own occurrence entry.
+The legacy publisher records a fixed copy's destination on the operand
+after recording the source location in the transfer schedule.
 Inserted copies have explicit locations and need no assignment lookup.
 
 ### Shared frame layout
@@ -2401,11 +2402,10 @@ bound at the exit and performs conversions such as `BoxF64` in the
 
 ## Emitter responsibilities
 
-[`EffectiveAssignments`](../src/jit/emission_assignments.h) borrows
-the occurrence tables and [branch ID overlay](#instruction-id-overlay).
+[`EffectiveAssignments`](../src/jit/emission_assignments.h) owns
+the occurrence map and [branch ID overlay](#instruction-id-overlay).
 Only a rebuilt conditional branch has both a new ID and a program input.
-Its override key uses the original ID, while the fallback reads the
-unchanged operand on the rebuilt instruction. Other inputs and all
+Its operand key uses the original ID and unchanged index. Other inputs and all
 results use their own IDs. Temporary lookup translates the ID through
 the overlay. Inserted copies carry their own locations.
 

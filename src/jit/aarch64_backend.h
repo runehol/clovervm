@@ -2,8 +2,8 @@
 #define CL_JIT_AARCH64_BACKEND_H
 
 #include "jit/allocation_publication.h"
-#include "jit/cfg_materializer.h"
 #include "jit/code_cache.h"
+#include "jit/emission_assignments.h"
 #include "jit/register_allocator.h"
 
 #include <cstdint>
@@ -18,15 +18,7 @@ namespace cl::jit
     using AArch64CompilationError =
         std::variant<RegisterAllocationError, JitCodeError>;
 
-    // Keep both graphs in the same session and retain this result through
-    // observation and emission.
-    struct AllocationAndCFG
-    {
-        PublishedAllocation published;
-        MaterializedCFG output;
-    };
-
-    Result<AllocationAndCFG, RegisterAllocationError>
+    Result<RegisterAllocatedCFG, RegisterAllocationError>
     allocate_and_materialize(CompilationSession &session,
                              const ControlFlowGraph &graph,
                              const AllocationConstraints &constraints);

@@ -187,42 +187,30 @@ namespace cl::jit
 
         const auto bundles = index_occurrence_bundles(problem, allocation);
         const auto &occurrences = problem.occurrences();
-        OccurrenceAssignments assignments;
-        for(size_t i = 0; i < occurrences.size(); ++i)
-        {
-            const auto &anchor = occurrences[i].anchor;
+        using Anchor = regalloc::OccurrenceAnchor;
+        const auto translate = [](const OccurrenceAnchor &anchor) {
+            using enum OccurrenceAnchor::Kind;
             switch(anchor.kind())
             {
-                case OccurrenceAnchor::Kind::InstructionResult:
-                    assignments.assign_result(anchor.instruction_id(),
-                                              resolve(bundles[i]));
-                    break;
-                case OccurrenceAnchor::Kind::InstructionTemporary:
-                    assignments.assign_temporary(anchor.instruction_id(),
-                                                 anchor.index(),
-                                                 resolve(bundles[i]));
-                    break;
-                case OccurrenceAnchor::Kind::InstructionOperand:
-                case OccurrenceAnchor::Kind::BlockEdgeArgument:
-                    break;
+                case InstructionResult:
+                    return Anchor::result(anchor.instruction_id());
+                case InstructionTemporary:
+                    return Anchor::temporary(anchor.instruction_id(),
+                                             anchor.index());
+                case InstructionOperand:
+                    return Anchor::operand(anchor.instruction_id(),
+                                           anchor.index());
+                case BlockEdgeArgument:
+                    return Anchor::edge_argument(anchor.block_edge()->id(),
+                                                 anchor.index());
             }
-        }
-
-        auto assign_input = [&](const Occurrence &use,
-                                PhysicalLocation location) {
-            const auto &range = problem.live_ranges()[use.live_range.value()];
-            Instruction instruction = range.block->storage()->instruction(
-                use.anchor.instruction_id());
-            assignments.assign_input(instruction, use.anchor.index(), location);
+            __builtin_unreachable();
         };
+        regalloc::OccurrenceAssignments locations;
+        locations.reserve(occurrences.size());
         for(size_t i = 0; i < occurrences.size(); ++i)
-        {
-            const Occurrence &use = occurrences[i];
-            if(use.anchor.kind() == OccurrenceAnchor::Kind::InstructionOperand)
-            {
-                assign_input(use, resolve(bundles[i]));
-            }
-        }
+            locations.emplace(translate(occurrences[i].anchor),
+                              resolve(bundles[i]));
 
         // A fixed copy reads the covering bundle, but the instruction
         // reads the destination register. Apply that assignment last.
@@ -239,9 +227,9 @@ namespace cl::jit
                     {allocation_type_64(
                          allocation.bundles()[source.value()].register_class),
                      resolve(source), destination});
-            assign_input(use, destination);
+            locations.at(translate(anchor)) = destination;
         }
-        return PublishedAllocation(std::move(schedule), std::move(assignments),
+        return PublishedAllocation(std::move(schedule), std::move(locations),
                                    layout.managed_frame_spill_extent());
     }
 }  // namespace cl::jit

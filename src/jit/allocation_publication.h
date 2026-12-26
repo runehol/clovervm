@@ -1,6 +1,7 @@
 #ifndef CL_JIT_ALLOCATION_PUBLICATION_H
 #define CL_JIT_ALLOCATION_PUBLICATION_H
 
+#include "jit/regalloc/publication.h"
 #include "jit/register_allocator.h"
 #include "jit/transfer_schedule.h"
 
@@ -35,11 +36,6 @@ namespace cl::jit
         uint32_t ordinary_extent_;
         uint32_t spill_slot_count_;
     };
-
-    namespace regalloc
-    {
-        struct RegisterTransferPlan;
-    }
 
     class PublishedAllocation;
 
@@ -113,94 +109,17 @@ namespace cl::jit
 
     static_assert(TransferSchedule<RegisterTransferSchedule>);
 
-    class OccurrenceAssignments
-    {
-    public:
-        // Establish all result locations before assigning inputs.
-        void assign_result(InstructionId id, PhysicalLocation location)
-        {
-            results_.insert_or_assign(id, location);
-        }
-
-        void assign_temporary(InstructionId id, size_t index,
-                              PhysicalLocation location)
-        {
-            temporaries_.insert_or_assign(Key{id, index}, location);
-        }
-
-        void assign_input(Instruction instruction, size_t operand_index,
-                          PhysicalLocation location)
-        {
-            const Key key{instruction.id(), operand_index};
-            if(location.exactly_matches(
-                   default_input(instruction, operand_index)))
-            {
-                input_overrides_.erase(key);
-            }
-            else
-            {
-                input_overrides_.insert_or_assign(key, location);
-            }
-        }
-
-        // Only program-value inputs of original instructions have locations.
-        PhysicalLocation input(Instruction instruction,
-                               size_t operand_index) const
-        {
-            return input_at(instruction.id(), instruction, operand_index);
-        }
-
-        PhysicalLocation result(InstructionId id) const
-        {
-            return results_.at(id);
-        }
-
-        PhysicalLocation temporary(InstructionId id, size_t index) const
-        {
-            return temporaries_.at({id, index});
-        }
-
-    private:
-        friend class EffectiveAssignments;
-        using Key = std::pair<InstructionId, size_t>;
-
-        PhysicalLocation input_at(InstructionId original_id,
-                                  Instruction instruction,
-                                  size_t operand_index) const
-        {
-            if(!input_overrides_.empty())
-            {
-                auto found =
-                    input_overrides_.find({original_id, operand_index});
-                if(found != input_overrides_.end())
-                {
-                    return found->second;
-                }
-            }
-            return default_input(instruction, operand_index);
-        }
-
-        // Use the operand's named definition. A forwarding definition can
-        // share a live range with its source but occupy a different register.
-        PhysicalLocation default_input(Instruction instruction,
-                                       size_t operand_index) const
-        {
-            return result(
-                InstructionId(instruction.operand_word(operand_index)));
-        }
-
-        absl::flat_hash_map<InstructionId, PhysicalLocation> results_;
-        absl::flat_hash_map<Key, PhysicalLocation> temporaries_;
-        absl::flat_hash_map<Key, PhysicalLocation> input_overrides_;
-    };
-
     class PublishedAllocation
     {
     public:
         const RegisterTransferSchedule &transfers() const { return transfers_; }
-        const OccurrenceAssignments &assignments() const
+        const regalloc::OccurrenceAssignments &assignments() const &
         {
             return assignments_;
+        }
+        regalloc::OccurrenceAssignments take_occurrences() &&
+        {
+            return std::move(assignments_);
         }
         uint32_t managed_frame_spill_extent() const
         {
@@ -214,7 +133,7 @@ namespace cl::jit
                            const AllocationFrameLayout &);
 
         PublishedAllocation(RegisterTransferSchedule transfers,
-                            OccurrenceAssignments assignments,
+                            regalloc::OccurrenceAssignments assignments,
                             uint32_t spill_extent)
             : transfers_(std::move(transfers)),
               assignments_(std::move(assignments)),
@@ -223,7 +142,7 @@ namespace cl::jit
         }
 
         RegisterTransferSchedule transfers_;
-        OccurrenceAssignments assignments_;
+        regalloc::OccurrenceAssignments assignments_;
         uint32_t managed_frame_spill_extent_;
     };
 

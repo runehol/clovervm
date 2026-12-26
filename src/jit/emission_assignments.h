@@ -1,50 +1,60 @@
 #ifndef CL_JIT_EMISSION_ASSIGNMENTS_H
 #define CL_JIT_EMISSION_ASSIGNMENTS_H
 
-#include "jit/allocation_publication.h"
 #include "jit/cfg_materializer.h"
+#include "jit/regalloc/publication.h"
 
 #include <cstddef>
+#include <cstdint>
+#include <utility>
 
 namespace cl::jit
 {
-    // Borrow both tables from the backend's AllocationAndCFG.
     class EffectiveAssignments
     {
     public:
-        EffectiveAssignments(const OccurrenceAssignments &assignments,
-                             const InstructionIdOverlay &overlay)
-            : assignments_(assignments), overlay_(overlay)
+        EffectiveAssignments(regalloc::OccurrenceAssignments occurrences,
+                             InstructionIdOverlay overlay)
+            : occurrences_(std::move(occurrences)), overlay_(std::move(overlay))
         {
         }
 
-        PhysicalLocation input(Instruction instruction,
-                               size_t operand_index) const
+        PhysicalLocation input(Instruction instruction, size_t index) const
         {
-            // Only conditional branches acquire a new ID and retain a
-            // program-value input. The condition operand itself is unchanged.
+            InstructionId id = instruction.id();
             if(instruction.kind() == InstructionKind::ConditionalBranch)
-            {
-                return assignments_.input_at(
-                    overlay_.original_id(instruction.id()), instruction,
-                    operand_index);
-            }
-            return assignments_.input(instruction, operand_index);
+                id = original_id(id);
+            return occurrences_.at(
+                regalloc::OccurrenceAnchor::operand(id, index));
         }
 
         PhysicalLocation result(InstructionId id) const
         {
-            return assignments_.result(id);
+            return occurrences_.at(regalloc::OccurrenceAnchor::result(id));
         }
 
         PhysicalLocation temporary(InstructionId id, size_t index) const
         {
-            return assignments_.temporary(overlay_.original_id(id), index);
+            return occurrences_.at(
+                regalloc::OccurrenceAnchor::temporary(original_id(id), index));
+        }
+
+        InstructionId original_id(InstructionId id) const
+        {
+            return overlay_.original_id(id);
         }
 
     private:
-        const OccurrenceAssignments &assignments_;
-        const InstructionIdOverlay &overlay_;
+        regalloc::OccurrenceAssignments occurrences_;
+        InstructionIdOverlay overlay_;
+    };
+
+    // The session owns both graphs. The lookup tables outlive the schedule.
+    struct RegisterAllocatedCFG
+    {
+        ControlFlowGraph *graph;
+        EffectiveAssignments assignments;
+        uint32_t managed_frame_spill_extent;
     };
 }  // namespace cl::jit
 

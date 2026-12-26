@@ -313,12 +313,11 @@ namespace cl::jit
         AllocationConstraints constraints =
             allocator_test_constraints({parameter}, return_instruction);
 
-        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+        Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
-        const auto &[published, output] = allocation.value();
-        const EffectiveAssignments assignments(published.assignments(),
-                                               output.overlay);
+        const auto &output = allocation.value();
+        const auto &assignments = output.assignments;
         EXPECT_EQ(IRLevel::Machine, output.graph->ir_level());
         EXPECT_EQ(PhysicalLocation::reg(x0),
                   assignments.result(parameter.id()));
@@ -367,12 +366,11 @@ namespace cl::jit
         AllocationConstraints constraints =
             gpr_constraints(registers, std::move(overrides));
 
-        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+        Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
-        const auto &[published, output] = allocation.value();
-        const EffectiveAssignments assignments(published.assignments(),
-                                               output.overlay);
+        const auto &output = allocation.value();
+        const auto &assignments = output.assignments;
         const Block *rebuilt = output.graph->normal_entry_block();
         ASSERT_EQ(2u, rebuilt->instructions().size());
         expect_register_move(rebuilt->instruction_at(0), x1, x0);
@@ -1065,11 +1063,13 @@ namespace cl::jit
         verify_published_allocation(*graph, prepared, allocation, constraints,
                                     published);
         EXPECT_EQ(PhysicalLocation::reg(x0),
-                  published.assignments().result(parameter.id()));
-        EXPECT_EQ(PhysicalLocation::reg(x1),
-                  published.assignments().input(
-                      return_instruction,
-                      BareReturnInstruction::return_value_operand_index));
+                  published.assignments().at(
+                      regalloc::OccurrenceAnchor::result(parameter.id())));
+        EXPECT_EQ(
+            PhysicalLocation::reg(x1),
+            published.assignments().at(regalloc::OccurrenceAnchor::operand(
+                return_instruction.id(),
+                BareReturnInstruction::return_value_operand_index)));
     }
 
     TEST(JitAllocationPublication, PreservesStackKindAcrossAliasingSplit)
@@ -1114,12 +1114,16 @@ namespace cl::jit
         auto published = publish_allocation(problem.value(), allocation.value(),
                                             layout.value());
         const auto &assignments = published.assignments();
-        auto definition = assignments.result(parameter.id());
-        auto input = assignments.input(ret, index);
+        auto definition =
+            assignments.at(regalloc::OccurrenceAnchor::result(parameter.id()));
+        auto input = assignments.at(
+            regalloc::OccurrenceAnchor::operand(ret.id(), index));
         ASSERT_TRUE(definition.is_stack());
         EXPECT_EQ(StackLocationKind::IncomingParameter,
                   definition.stack().kind());
-        EXPECT_TRUE(assignments.input(op, 0).is_register());
+        EXPECT_TRUE(
+            assignments.at(regalloc::OccurrenceAnchor::operand(op.id(), 0))
+                .is_register());
         ASSERT_TRUE(input.is_stack());
         EXPECT_EQ(32, input.stack().byte_offset());
         ASSERT_EQ(StackLocationKind::OutgoingCallArgument,
@@ -1277,9 +1281,10 @@ namespace cl::jit
             publish_allocation(prepared, allocation, layout.value());
         verify_published_allocation(*graph, prepared, allocation, constraints,
                                     published);
-        auto input = published.assignments().input(
-            owner, ResumeInInterpreterWithSideExitInstruction::
-                       side_exit_arguments_operand_index);
+        auto input =
+            published.assignments().at(regalloc::OccurrenceAnchor::operand(
+                owner.id(), ResumeInInterpreterWithSideExitInstruction::
+                                side_exit_arguments_operand_index));
         ASSERT_TRUE(input.is_stack());
         EXPECT_EQ(StackLocationKind::IncomingParameter, input.stack().kind());
         EXPECT_EQ(location, input);
@@ -1688,14 +1693,14 @@ namespace cl::jit
                         AccessTiming::Early, fixed(x1)},
                        {ReturnInstruction::return_pc_operand_index,
                         AccessTiming::Early, fixed(x2)}})});
-        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+        Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
             allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
-        const auto &[published, output] = allocation.value();
+        const auto &output = allocation.value();
         const Block *rebuilt = output.graph->normal_entry_block();
         ASSERT_EQ(3u, rebuilt->instructions().size());
         EXPECT_EQ(ret.id(), rebuilt->instruction_at(2).id());
-        const OccurrenceAssignments &assignments = published.assignments();
+        const auto &assignments = output.assignments;
         EXPECT_EQ(
             PhysicalLocation::reg(x1),
             assignments.input(
@@ -1751,8 +1756,8 @@ namespace cl::jit
                         fixed_result(retained, x6)});
         auto result = allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(result);
-        const auto &[published, output] = result.value();
-        const auto &locations = published.assignments();
+        const auto &output = result.value();
+        const auto &locations = output.assignments;
         EXPECT_EQ(PhysicalLocation::reg(x6), locations.result(mid.id()));
         EXPECT_EQ(PhysicalLocation::reg(x13), locations.result(bound.id()));
         EXPECT_EQ(PhysicalLocation::reg(x6), locations.result(retained.id()));
@@ -1765,7 +1770,7 @@ namespace cl::jit
         const auto &blocks = output.graph->blocks();
         ASSERT_EQ(3u, blocks.size());
         ASSERT_EQ(1u, blocks[0]->instruction_ids().size());
-        EXPECT_EQ(jump.id(), output.overlay.original_id(
+        EXPECT_EQ(jump.id(), output.assignments.original_id(
                                  blocks[0]->instruction_ids().front()));
         ASSERT_EQ(1u, blocks[0]->block_successor_edges().size());
         auto *incoming = blocks[0]->block_successor_edges()[0];
@@ -1796,30 +1801,26 @@ namespace cl::jit
             entry, TaggedValueRef(left), TaggedValueRef(right));
         builder.emplace_instruction<BareReturnInstruction>(entry,
                                                            TaggedValueRef(op));
-        builder.finalize();
+        const auto *graph = builder.finalize();
 
-        OccurrenceAssignments locations;
+        HandAssignedLocations locations;
         locations.assign_result(left.id(), PhysicalLocation::reg(x0));
         locations.assign_result(right.id(), PhysicalLocation::reg(x1));
         locations.assign_result(op.id(), PhysicalLocation::reg(x2));
         locations.assign_temporary(op.id(), 0, PhysicalLocation::reg(x1));
-        // The covering bundle is spilled, then a fixed copy puts this
-        // operand back in the register named by its definition.
         const PhysicalLocation spill =
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -8});
         locations.assign_input(op, 0, spill);
-        EXPECT_TRUE(locations.input(op, 0).exactly_matches(spill));
-        locations.assign_input(op, 0, PhysicalLocation::reg(x0));
-        const HandAssignedLocations assigned(std::move(locations));
-        const EffectiveAssignments assignments = assigned.effective();
-        EXPECT_EQ(PhysicalLocation::reg(x0), assignments.input(op, 0));
+        const EffectiveAssignments assignments =
+            std::move(locations).finish(*graph);
+        EXPECT_EQ(spill, assignments.input(op, 0));
+        EXPECT_EQ(PhysicalLocation::reg(x0), assignments.result(left.id()));
         EXPECT_EQ(PhysicalLocation::reg(x1), assignments.input(op, 1));
         EXPECT_EQ(PhysicalLocation::reg(x2), assignments.result(op.id()));
         EXPECT_EQ(PhysicalLocation::reg(x1), assignments.temporary(op.id(), 0));
     }
 
-    TEST(JitAllocationIntegration,
-         RebuiltBranchUsesOriginalOverrideAndTemporary)
+    TEST(JitAllocationIntegration, RebuiltBranchUsesOriginalOperandAndTemporary)
     {
         CompilationSession session{test::compiler_thread()};
         GraphBuilder builder(session, IRLevel::MachineSSA);
@@ -1844,14 +1845,13 @@ namespace cl::jit
                  std::nullopt, {TemporaryConstraint(fixed(x2))})});
         auto result = allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(result);
-        const auto &[published, output] = result.value();
+        const auto &output = result.value();
         auto *block = output.graph->normal_entry_block();
         auto rebuilt =
             block->instruction_at(block->instruction_ids().size() - 1);
         ASSERT_EQ(InstructionKind::ConditionalBranch, rebuilt.kind());
         ASSERT_NE(branch.id(), rebuilt.id());
-        EffectiveAssignments assignments(published.assignments(),
-                                         output.overlay);
+        const auto &assignments = output.assignments;
         EXPECT_EQ(PhysicalLocation::reg(x0),
                   assignments.result(condition.id()));
         EXPECT_EQ(PhysicalLocation::reg(x1), assignments.input(rebuilt, index));
@@ -1880,9 +1880,12 @@ namespace cl::jit
         auto constraints = gpr_constraints(
             default_gprs, {fixed_result(a, x0), fixed_result(b, x1),
                            fixed_result(param, x0)});
-        auto result = allocate_and_materialize(session, *graph, constraints);
+        auto result = allocate_registers(*graph, constraints);
         ASSERT_TRUE(result);
-        const auto &[published, output] = result.value();
+        auto &published = result.value();
+        auto output =
+            materialize_cfg(session, *graph, published.transfers(),
+                            constraints.target().materialization_scratch());
         EXPECT_TRUE(published.transfers().edge(yes->id()).empty());
         EXPECT_FALSE(published.transfers().edge(no->id()).empty());
         const auto &blocks = output.graph->blocks();
@@ -1895,8 +1898,8 @@ namespace cl::jit
         EXPECT_NE(branch.id(), rebuilt.id());
         EXPECT_EQ(branch.id(), output.overlay.original_id(rebuilt.id()));
         EXPECT_EQ(a.id(), rebuilt.condition().instruction_id());
-        EffectiveAssignments assignments(published.assignments(),
-                                         output.overlay);
+        const EffectiveAssignments assignments(
+            std::move(published).take_occurrences(), std::move(output.overlay));
         EXPECT_EQ(PhysicalLocation::reg(x0),
                   assignments.input(
                       rebuilt,
@@ -1934,10 +1937,12 @@ namespace cl::jit
         AllocationConstraints constraints = gpr_constraints(
             default_gprs, {fixed_result(a, x0), fixed_result(b, x1),
                            fixed_result(left, x0), fixed_result(right, x1)});
-        Result<AllocationAndCFG, RegisterAllocationError> allocation =
-            allocate_and_materialize(session, *graph, constraints);
-        ASSERT_TRUE(allocation);
-        const auto &[published, output] = allocation.value();
+        auto result = allocate_registers(*graph, constraints);
+        ASSERT_TRUE(result);
+        auto &published = result.value();
+        auto output =
+            materialize_cfg(session, *graph, published.transfers(),
+                            constraints.target().materialization_scratch());
         EXPECT_TRUE(published.transfers().edge(start->id()).empty());
         ASSERT_FALSE(published.transfers().edge(back->id()).empty());
         const auto &blocks = output.graph->blocks();
@@ -1961,10 +1966,13 @@ namespace cl::jit
         auto value = emplace_constant(builder, entry, Value::from_smi(7));
         builder.emplace_instruction<BareReturnInstruction>(entry, value);
         auto *graph = builder.finalize();
-        auto result = allocate_and_materialize(session, *graph,
-                                               gpr_constraints(default_gprs));
+        const auto constraints = gpr_constraints(default_gprs);
+        auto result = allocate_registers(*graph, constraints);
         ASSERT_TRUE(result);
-        const auto &[published, output] = result.value();
+        auto &published = result.value();
+        auto output =
+            materialize_cfg(session, *graph, published.transfers(),
+                            constraints.target().materialization_scratch());
         EXPECT_EQ(0u, published.transfers().point_count());
         EXPECT_NE(graph, output.graph);
         EXPECT_EQ(IRLevel::MachineSSA, graph->ir_level());
@@ -2007,9 +2015,8 @@ namespace cl::jit
                            AccessTiming::Late, fixed(x1)}})});
         auto result = allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(result);
-        const auto &[published, output] = result.value();
-        EffectiveAssignments assignments(published.assignments(),
-                                         output.overlay);
+        const auto &output = result.value();
+        const auto &assignments = output.assignments;
         auto table =
             build_aarch64_side_exit_bindings(*output.graph, assignments);
         ASSERT_EQ(2u, table.bindings().size());
@@ -2053,9 +2060,8 @@ namespace cl::jit
                                ret, {{0, AccessTiming::Early, fixed(x0)}})});
         auto result = allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(result);
-        const auto &[published, output] = result.value();
-        EffectiveAssignments assignments(published.assignments(),
-                                         output.overlay);
+        const auto &output = result.value();
+        const auto &assignments = output.assignments;
         ASSERT_EQ(PhysicalLocation::reg(x0),
                   assignments.result(parameter.id()));
         ASSERT_EQ(PhysicalLocation::reg(x1), assignments.result(guard.id()));
@@ -2107,12 +2113,16 @@ namespace cl::jit
                                             layout.value());
         verify_published_allocation(*graph, problem.value(), allocation.value(),
                                     constraints, published);
-        InstructionIdOverlay overlay;
-        EffectiveAssignments assignments(published.assignments(), overlay);
-        EXPECT_EQ(PhysicalLocation::reg(x2),
-                  assignments.result(parameter.id()));
-        EXPECT_EQ(PhysicalLocation::reg(x0), assignments.input(op, 0));
-        EXPECT_EQ(PhysicalLocation::reg(x1), assignments.input(op, 1));
+        const auto &assignments = published.assignments();
+        EXPECT_EQ(
+            PhysicalLocation::reg(x2),
+            assignments.at(regalloc::OccurrenceAnchor::result(parameter.id())));
+        EXPECT_EQ(
+            PhysicalLocation::reg(x0),
+            assignments.at(regalloc::OccurrenceAnchor::operand(op.id(), 0)));
+        EXPECT_EQ(
+            PhysicalLocation::reg(x1),
+            assignments.at(regalloc::OccurrenceAnchor::operand(op.id(), 1)));
 
         auto unconstrained =
             gpr_constraints(default_gprs, {fixed_result(parameter, x2)});
@@ -2190,9 +2200,9 @@ namespace cl::jit
                 publish_allocation(problem, allocation.value(), layout.value());
             ASSERT_EQ(
                 PhysicalLocation::reg(x1),
-                published.assignments().input(
-                    call,
-                    TrustedHandlerCallInstruction::arguments_operand_index));
+                published.assignments().at(regalloc::OccurrenceAnchor::operand(
+                    call.id(),
+                    TrustedHandlerCallInstruction::arguments_operand_index)));
             verify_published_allocation(*graph, problem, allocation.value(),
                                         constraints, published);
             auto phases = published.transfers().before(call.id());
@@ -2247,16 +2257,20 @@ namespace cl::jit
         }
         const auto &assignments = published->assignments();
         EXPECT_EQ(0u, published->managed_frame_spill_extent());
-        EXPECT_EQ(PhysicalLocation::reg(x2),
-                  assignments.result(parameter.id()));
         EXPECT_EQ(
-            PhysicalLocation::reg(x1),
-            assignments.input(
-                call, TrustedHandlerCallInstruction::arguments_operand_index));
-        EXPECT_EQ(PhysicalLocation::reg(x0), assignments.result(call.id()));
-        EXPECT_EQ(PhysicalLocation::reg(x0),
-                  assignments.input(
-                      ret, BareReturnInstruction::return_value_operand_index));
+            PhysicalLocation::reg(x2),
+            assignments.at(regalloc::OccurrenceAnchor::result(parameter.id())));
+        EXPECT_EQ(PhysicalLocation::reg(x1),
+                  assignments.at(regalloc::OccurrenceAnchor::operand(
+                      call.id(),
+                      TrustedHandlerCallInstruction::arguments_operand_index)));
+        EXPECT_EQ(
+            PhysicalLocation::reg(x0),
+            assignments.at(regalloc::OccurrenceAnchor::result(call.id())));
+        EXPECT_EQ(
+            PhysicalLocation::reg(x0),
+            assignments.at(regalloc::OccurrenceAnchor::operand(
+                ret.id(), BareReturnInstruction::return_value_operand_index)));
         auto phases = published->transfers().before(call.id());
         ASSERT_EQ(1u, phases.size());
         ASSERT_EQ(1u, phases[0].get().size());
@@ -2338,11 +2352,16 @@ namespace cl::jit
         EXPECT_EQ(RegisterAllocationError::FrameOffsetOverflow,
                   overflow.error());
 
-        auto result = allocate_and_materialize(session, *graph, constraints);
+        auto result = allocate_registers(*graph, constraints);
         ASSERT_TRUE(result);
-        const auto &[published, output] = result.value();
+        auto &published = result.value();
+        auto output =
+            materialize_cfg(session, *graph, published.transfers(),
+                            constraints.target().materialization_scratch());
         EXPECT_EQ(1u, published.managed_frame_spill_extent());
-        const auto &assignments = published.assignments();
+        const auto &schedule = published.transfers();
+        const EffectiveAssignments assignments(
+            std::move(published).take_occurrences(), std::move(output.overlay));
         EXPECT_EQ(
             PhysicalLocation::reg(x1),
             assignments.input(
@@ -2351,7 +2370,6 @@ namespace cl::jit
                   assignments.input(
                       return_instruction,
                       BareReturnInstruction::return_value_operand_index));
-        const auto &schedule = published.transfers();
         auto phases = schedule.before(call.id());
         ASSERT_EQ(2u, phases.size());
         ASSERT_EQ(1u, phases[0].get().size());
@@ -2837,11 +2855,17 @@ namespace cl::jit
                                     constraints, published);
         const auto &assignments = published.assignments();
         auto op = graph->storage()->instruction(result.instruction_id());
-        EXPECT_EQ(PhysicalLocation::reg(x1), assignments.temporary(op.id(), 0));
-        EXPECT_EQ(assignments.result(parameter.instruction_id()),
-                  assignments.input(op, 0));
-        EXPECT_EQ(assignments.result(parameter.instruction_id()),
-                  assignments.input(op, 1));
+        EXPECT_EQ(
+            PhysicalLocation::reg(x1),
+            assignments.at(regalloc::OccurrenceAnchor::temporary(op.id(), 0)));
+        EXPECT_EQ(
+            assignments.at(
+                regalloc::OccurrenceAnchor::result(parameter.instruction_id())),
+            assignments.at(regalloc::OccurrenceAnchor::operand(op.id(), 0)));
+        EXPECT_EQ(
+            assignments.at(
+                regalloc::OccurrenceAnchor::result(parameter.instruction_id())),
+            assignments.at(regalloc::OccurrenceAnchor::operand(op.id(), 1)));
     }
 
     TEST(JitRegisterAllocator, GivesDeadDefinitionsMinimalRanges)
