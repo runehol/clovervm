@@ -1,0 +1,38 @@
+{
+  "assignment": [
+    [
+      {
+        "begin": 0, "end": 1, "incoming": null, "outgoing": 2,
+        "coverage": [[1, 2]], "requirement": "any_location", "first_incompatible": null,
+        "splittable": false, "rank": 0, "weight": 0, "location": {"size": 8, "spill": 0}
+      },
+      {
+        "begin": 1, "end": 2, "incoming": 2, "outgoing": null,
+        "coverage": [[2, 3]], "requirement": "any_register", "first_incompatible": null,
+        "splittable": false, "rank": 1, "weight": 0, "location": null
+      }
+    ],
+    [{
+      "begin": 0, "end": 1, "incoming": null, "outgoing": null,
+      "coverage": [[3, 4]], "requirement": "any_register", "first_incompatible": null,
+      "splittable": false, "rank": 1, "weight": 0, "location": null
+    }],
+    [{
+      "begin": 0, "end": 1, "incoming": null, "outgoing": null,
+      "coverage": [[2, 4]], "requirement": "any_register", "first_incompatible": null,
+      "splittable": false, "rank": 2, "weight": 0, "location": null
+    }]
+  ],
+  "blocked": {"bundle": ["result", 0], "slice": 1},
+  "bundles": [
+    {"anchors": [["result", 0], ["operand", 1, 0]], "type": "gpr64_raw"},
+    {"anchors": [["result", 1]], "type": "gpr64_raw"},
+    {"anchors": [["temporary", 1, 0]], "type": "gpr64_raw"}
+  ],
+  "feasible": false,
+  "outcome": "blocked",
+  "trace": [
+    {"split": {"bundle": ["result", 0], "index": 1, "slice": 0, "transfer": 2}},
+    {"place": {"bundle": ["result", 0], "location": {"size": 8, "spill": 0}, "slice": 0}}
+  ]
+}

@@ -13,8 +13,11 @@
 
 The implemented boundary enters published AArch64 code from the interpreter
 and supports normal return and side-exit recovery. Entry accepts up to eight
-logical parameters if the aligned ordinary slots and published spill extent
-fit on the managed stack. A pending safepoint uses interpreted `Enter`.
+logical parameters. The [entry check](../src/jit/aarch64_jit_entry.h)
+requires enough Value slots below FP for the larger of the interpreter
+frame extent and the published JIT spill extent. The two layouts
+[reuse the same storage](jit-register-allocation.md#managed-jit-frame).
+A pending safepoint uses interpreted `Enter`.
 Automatic tiering is opt-in. Stack-passed parameters and direct calls
 between compiled Python functions are future work. The compiled-call
 transport sections below describe that future design.
@@ -153,14 +156,13 @@ x1..x3 = one through three tagged handler arguments
 x0      = tagged handler result
 ```
 
-Allocation constraints represent each argument as an early
-`FixedOperandCopy`, the result as a late fixed `x0` definition, and every other
-allocatable caller-saved register as a call clobber. A fixed operand copy
-changes only that occurrence; it does not force the source bundle to inhabit
-the ABI register. The generic allocator may preserve live values in registers
-or in its restricted call-local managed-frame spill carriers. Those carriers
-cannot cross a Snapshot, side exit, safepoint, Python call, or interpreter
-reentry and therefore are not general root-visible spills.
+Each argument is an Early use with a `FixedLocation` requirement in its
+ABI register. The result is a Late definition in `x0`. The call clobbers
+every other allocatable caller-saved register. The requirement applies to
+the argument occurrence. The register allocator can preserve the same
+value across the call in a surviving register or an ordinary JIT spill slot.
+These calls cannot trigger a safepoint. Spilling a tagged value does not
+by itself make that value visible to the collector.
 
 A graph containing a native call is non-leaf. After side-exit lowering, MachineSSA
 IR stores incoming `x30` in the compiled-return frame-header slot at function
@@ -169,12 +171,11 @@ restores are explicit `MachineState` effects, not hidden emitter behavior. Leaf
 graphs retain their prologue-free return shape. The initial pass does not
 shrink-wrap this preservation.
 
-Whether a MachineSSA instruction lowers to a call is AArch64 backend policy, not
-target-independent instruction metadata. One backend call-properties query is
-shared by link-register preservation and allocation-constraint construction.
-Call presence requires link-register preservation; permission to use restricted
-call-local spill carriers is a separate property because future safepointing or
-Python calls may disallow them.
+The [AArch64 link-register preservation pass](../src/jit/aarch64_link_register_preservation.cpp)
+recognizes `TrustedHandlerCall` and `BoxF64` as native calls. The backend
+supplies [operand locations and clobbers](../src/jit/aarch64_allocation_constraints.cpp)
+for each lowering. The register allocator uses those constraints to decide
+where to split and spill.
 
 `BoxF64` uses a dedicated non-raising, non-safepointing allocation helper with
 the mixed platform ABI:
@@ -185,9 +186,10 @@ d0 = unboxed double
 x0 = freshly allocated tagged Float result
 ```
 
-Its F64 source is an early `FixedOperandCopy`, its tagged result is a late fixed
-definition, and it uses the same allocatable caller-save clobber set as trusted
-handler calls. Allocation does not imply a safepoint.
+The F64 source is an Early use with a `FixedLocation` requirement in
+`d0`. The tagged result is a Late definition in `x0`. The call clobbers
+the same registers as a trusted handler call. Allocation does not imply
+a safepoint.
 
 The backend uses ordinary near/far call relaxation for the native target. More
 general handlers require separate contracts for exception-marker results,

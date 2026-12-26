@@ -789,7 +789,9 @@ namespace cl::jit
         ControlFlowGraph *second_graph = second_builder.finalize();
 
         EXPECT_NE(first_graph, second_graph);
-        EXPECT_NE(first_graph->serial(), second_graph->serial());
+        EXPECT_EQ(ControlFlowGraphId(0), first_graph->id());
+        EXPECT_EQ(ControlFlowGraphId(1), second_graph->id());
+        EXPECT_NE(first_entry->id(), second_entry->id());
         EXPECT_TRUE(first_graph->is_published());
         EXPECT_TRUE(second_graph->is_published());
     }

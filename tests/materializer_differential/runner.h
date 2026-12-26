@@ -15,17 +15,17 @@ namespace cl::jit::differential
     class FixtureSchedule
     {
     public:
-        TransferSequence entry(const Block *block) const;
+        TransferSequence entry(BlockId block) const;
         TransferSequence before(InstructionId id) const;
-        TransferSequence exit(const Block *block) const;
-        TransferSequence edge(const BlockEdge *edge) const;
+        TransferSequence exit(BlockId block) const;
+        TransferSequence edge(BlockEdgeId edge) const;
 
     private:
         friend FixtureInput build_input(CompilationSession &, const Fixture &);
 
-        absl::flat_hash_map<const Block *, const FixtureBlock *> blocks_;
+        absl::flat_hash_map<BlockId, const FixtureBlock *> blocks_;
         absl::flat_hash_map<InstructionId, const Sequence *> before_;
-        absl::flat_hash_map<const BlockEdge *, const Sequence *> edges_;
+        absl::flat_hash_map<BlockEdgeId, const Sequence *> edges_;
     };
 
     static_assert(TransferSchedule<FixtureSchedule>);
@@ -40,7 +40,7 @@ namespace cl::jit::differential
     };
 
     // The session owns the graph. Keep the decoded fixture alive and unchanged
-    // while using the schedule or any phase spans returned by its queries.
+    // while using the schedule or any phase references returned by its queries.
     FixtureInput build_input(CompilationSession &session,
                              const Fixture &fixture);
     FixtureInput build_input(CompilationSession &, const Fixture &&) = delete;

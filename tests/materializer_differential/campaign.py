@@ -60,7 +60,7 @@ def _input_features(slots, phases):
         if not name[1:].startswith("stack"):
             return name
         index = int(name[6:])
-        offset = slots[index]["offset"]
+        offset = slots[index]["byte_offset"]
         if indices.setdefault(offset, index) != index:
             features.add("slot_alias")
         return offset

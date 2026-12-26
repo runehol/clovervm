@@ -49,7 +49,7 @@ namespace cl::jit
                                    const Schedule &schedule)
             {
                 Block *block = rebuilt_.at(&original);
-                TransferSequence entry = schedule.entry(&original);
+                TransferSequence entry = schedule.entry(original.id());
                 for(Instruction instruction: original.instructions())
                 {
                     // The first instruction can itself be the terminator.
@@ -65,11 +65,11 @@ namespace cl::jit
                         continue;
                     }
 
-                    const TransferSequence exit = schedule.exit(&original);
+                    const TransferSequence exit = schedule.exit(original.id());
                     auto lower_edge = [&](const BlockEdge *edge) {
                         return make_edge(
                             block, *edge,
-                            lower_combined(exit, schedule.edge(edge)));
+                            lower_combined(exit, schedule.edge(edge->id())));
                     };
                     if(kind == InstructionKind::UnconditionalBranch)
                     {
@@ -103,7 +103,7 @@ namespace cl::jit
         private:
             static void verify_machine_widths(const TransferSequence &sequence)
             {
-                for(ParallelTransfer phase: sequence)
+                for(const ParallelTransfer &phase: sequence)
                 {
                     for(const Transfer &transfer: phase)
                     {

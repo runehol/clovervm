@@ -28,7 +28,7 @@ namespace cl::jit
             {
                 return "null block";
             }
-            return "block b" + std::to_string(block->serial().value());
+            return "block b" + std::to_string(block->id().value());
         }
 
         std::string edge_name(const BlockEdge *edge)

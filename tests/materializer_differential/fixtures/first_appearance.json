@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "scratch": {"gpr": {"saved": 16, "temporary": 17}, "simd": {"saved": 30, "temporary": 31}},
   "stack_slots": [],
   "blocks": [

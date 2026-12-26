@@ -67,6 +67,27 @@ target_sources(test_clovervm PRIVATE
 	test_code_cache.cpp
 	test_jit_allocation_constraints.cpp
 	test_jit_allocation_type.cpp
+	jit_allocation_histories.cpp
+	jit_allocation_reference.cpp
+	jit_transfer_verifier.cpp
+	jit_transfer_verifier.h
+	test_jit_allocation_assignment.cpp
+	test_jit_allocation_integration.cpp
+	test_jit_allocation_numbering.cpp
+	test_jit_allocation_scanner.cpp
+	test_jit_allocation_state.cpp
+	test_jit_allocation_packing.cpp
+	test_jit_slice_coverage.cpp
+	test_jit_allocation_overlap.cpp
+	test_jit_allocation_place.cpp
+	test_jit_allocation_requirements.cpp
+	test_jit_allocation_split.cpp
+	test_jit_allocation_problem.cpp
+	test_jit_allocation_preferences.cpp
+	test_jit_allocation_priority.cpp
+	test_jit_allocation_placement_search.cpp
+	test_jit_allocation_probe_order.cpp
+	test_jit_allocation_publication.cpp
 	test_jit_parallel_assignment_resolver.cpp
 	test_jit_storage.cpp
 	test_jit_tagged_value_facts.cpp
@@ -88,7 +109,6 @@ target_sources(test_clovervm PRIVATE
 	test_jit_graph_rewrites.cpp
 	test_jit_code_object.cpp
 	test_jit_ir_print.cpp
-	test_jit_register_allocator.cpp
 	test_jit_side_exit_lowering.cpp
 	test_jit_materializer_composition.cpp
 	test_jit_materializer_resolver.cpp
@@ -126,6 +146,7 @@ set_source_files_properties(test_gc_no_exceptions.cpp PROPERTIES
 
 add_subdirectory(gc_differential)
 add_subdirectory(materializer_differential)
+add_subdirectory(allocation_differential)
 
 target_link_libraries(test_clovervm PRIVATE gtest_main)
 target_link_libraries(test_clovervm PRIVATE libclovervm_objects)

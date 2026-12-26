@@ -85,15 +85,24 @@ jobs:
         "$python" tests/gc_differential/campaign.py "${runners[@]}" \
           --algorithm evacuate --collection young --examples 20 --max-objects 12 --seed 132
 
-    - name: Build Lean JIT proofs and run materializer tests
+    - name: Build Lean JIT proofs and run allocator and materializer tests
       if: matrix.build_type == 'Debug'
       working-directory: proofs/jit
       shell: bash
       run: |
         lake build
+        lake exe allocator_format_tests
+        lake exe allocator_runner_tests
         lake exe materializer_format_tests
         lake exe materializer_runner_tests
         lake exe materializer_cli_tests
+
+    - name: Compare JIT allocator scan validation and packing with Lean
+      if: matrix.build_type == 'Debug'
+      env:
+        TEST_CLOVERVM: ${{ steps.strings.outputs.build-output-dir }}/tests/test_clovervm
+        ALLOCATOR_CPP: ${{ steps.strings.outputs.build-output-dir }}/tests/allocation_differential/allocator_cpp
+      run: python3 -m unittest discover -s tests/allocation_differential
 
     - name: Run JIT materializer differential checks
       if: matrix.build_type == 'Debug'

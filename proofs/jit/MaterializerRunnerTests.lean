@@ -12,9 +12,9 @@ private def check (label input expected : String) : IO Unit := do
       throw (IO.userError s!"{label}: expected {expected.compress}, got {actual.compress}")
 
 private def fixture (blocks : String) := r#"{
-  "version":2,
+  "version":3,
   "scratch":{"gpr":{"saved":0,"temporary":1},"simd":{"saved":0,"temporary":1}},
-  "stack_slots":[{"kind":"outgoing_call_argument","offset":0},{"kind":"spill_slot","offset":-4}],
+  "stack_slots":[{"kind":"outgoing_call_argument","byte_offset":0},{"kind":"spill_slot","byte_offset":-32}],
   "blocks":"# ++ blocks ++ "}"
 
 def main : IO Unit := do
@@ -22,6 +22,13 @@ def main : IO Unit := do
   for name in ["example", "mixed-cycle", "widths"] do
     check name (← IO.FS.readFile (dir / s!"{name}.json"))
       (← IO.FS.readFile (dir / s!"{name}.expected.json"))
+
+  -- Read a tagged root before reusing the same cell for an untagged value.
+  check "tagged spill reuse" (fixture r#"[
+    {"id":0,"entry":[[["xstack0","x3"],["t2","tstack0"]]],"body":[],
+     "terminator":{"kind":"terminal","id":1,"before":[]}}]"#)
+    r#"{"blocks":[{"id":0,"body":[["load","t2","tstack0"],["store","xstack0","x3"]],
+      "terminator":{"kind":"terminal","id":1}}]}"#
 
   -- The first swap cancels only on the true arm. Both arms target the same block.
   check "exit and edge cancellation" (fixture r#"[

@@ -2,14 +2,13 @@
 
 #include "builtin_types/float.h"
 #include "jit/aarch64_allocation_constraints.h"
-#include "jit/aarch64_backend.h"
 #include "jit/aarch64_cfg_emitter.h"
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
 #include "jit/emission_assignments.h"
 #include "jit/graph_builder.h"
 #include "jit/machine_address_internal.h"
-#include "jit/register_allocator.h"
+#include "jit/regalloc/allocator.h"
 #include "jit/side_exit_lowering.h"
 #include "jit/transition_executor.h"
 #include "jit/transition_program_emitter.h"
@@ -26,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -89,19 +89,25 @@ namespace cl::jit
                   aarch64_transition_location(PhysicalLocation::reg(d(31))));
         EXPECT_EQ(TransitionLocation::stack(-17),
                   aarch64_transition_location(PhysicalLocation::stack(
-                      StackLocation(StackLocationKind::SpillSlot, -17))));
+                      StackLocation(StackLocationKind::SpillSlot, -136))));
         EXPECT_EQ(
             TransitionLocation::stack(23),
             aarch64_transition_location(PhysicalLocation::stack(
-                StackLocation(StackLocationKind::IncomingParameter, 23))));
+                StackLocation(StackLocationKind::IncomingParameter, 184))));
+        for(int32_t bytes: {4, 8 * 32768, -8 * 32769})
+        {
+            EXPECT_DEATH(
+                (void)aarch64_transition_location(PhysicalLocation::stack(
+                    {StackLocationKind::SpillSlot, bytes})),
+                "invalid JIT transition stack displacement");
+        }
         EXPECT_EQ(64u, AArch64TransitionRegisterSlotCount);
     }
 
     TEST(AArch64Transition, DistinguishesNoExitsFromAnExitWithoutArguments)
     {
         CompilationSession session{test::compiler_thread()};
-        const HandAssignedLocations locations(OccurrenceAssignments{});
-        const EffectiveAssignments assignments = locations.effective();
+        const EffectiveAssignments assignments({}, {});
         GraphBuilder plain(session, IRLevel::Machine);
         auto *entry = plain.emplace_block();
         auto value = plain.emplace_parameter<ParameterInstruction>(entry);
@@ -184,15 +190,16 @@ namespace cl::jit
             ResumeInInterpreterWithSideExitInstruction>(entry, ab, region);
         auto *graph = builder.finalize();
 
-        OccurrenceAssignments locations;
+        HandAssignedLocations locations;
         locations.assign_result(a.id(), PhysicalLocation::reg(x(3)));
         locations.assign_result(tag.id(), PhysicalLocation::reg(x(3)));
         locations.assign_result(
             b.id(),
-            PhysicalLocation::stack({StackLocationKind::SpillSlot, -7}));
-        const HandAssignedLocations assigned(std::move(locations));
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -56}));
+        const EffectiveAssignments assigned =
+            std::move(locations).finish(*graph);
         const SideExitBindings table =
-            build_aarch64_side_exit_bindings(*graph, assigned.effective());
+            build_aarch64_side_exit_bindings(*graph, assigned);
         const auto reg = TransitionLocation::register_file(3);
         const auto slot = TransitionLocation::stack(-7);
         ASSERT_EQ(4u, table.bindings().size());
@@ -276,19 +283,19 @@ namespace cl::jit
             builder.emplace_instruction<BareReturnInstruction>(
                 entry, TaggedValueRef(first));
             ControlFlowGraph *graph = builder.finalize();
-            OccurrenceAssignments occurrences;
+            HandAssignedLocations occurrences;
             occurrences.assign_result(lhs.id(), PhysicalLocation::reg(x(0)));
             occurrences.assign_result(first.id(), PhysicalLocation::reg(x(0)));
             occurrences.assign_result(rhs.id(), PhysicalLocation::reg(x(1)));
             occurrences.assign_result(second.id(), PhysicalLocation::reg(x(1)));
-            const HandAssignedLocations locations(std::move(occurrences));
+            const EffectiveAssignments locations =
+                std::move(occurrences).finish(*graph);
 
             CacheAndPlatform fixture(16, slab_size);
             MachineAddress thunk = detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&unused_side_exit_thunk));
             Result<PublishedCode, JitCodeError> emission =
-                emit_aarch64_from_cfg(*graph, locations.effective(),
-                                      *fixture.cache, thunk);
+                emit_aarch64_from_cfg(*graph, locations, *fixture.cache, thunk);
             ASSERT_TRUE(emission);
             const PublishedCode &code = emission.value();
 
@@ -377,7 +384,7 @@ namespace cl::jit
         ControlFlowGraph *graph = builder.finalize();
 
         AllocationConstraints constraints(
-            make_aarch64_allocation_constraints(*graph).register_classes(),
+            make_aarch64_allocation_constraints(*graph).target(),
             {{argument,
               {},
               ResultConstraint{
@@ -386,12 +393,11 @@ namespace cl::jit
              {owner,
               {{owner.side_exit_arguments_operand_index, AccessTiming::Late,
                 LocationRequirement::fixed(PhysicalLocation::reg(x(1)))}}}});
-        Result<AllocationAndCFG, RegisterAllocationError> allocation =
-            allocate_and_materialize(session, *graph, constraints);
+        Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
+            regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
-        const auto &[published, output] = allocation.value();
-        const EffectiveAssignments assignments(published.assignments(),
-                                               output.overlay);
+        const auto &output = allocation.value();
+        const auto &assignments = output.assignments;
         ASSERT_EQ(PhysicalLocation::reg(x(0)),
                   assignments.result(argument.id()));
         ASSERT_EQ(
@@ -447,28 +453,33 @@ namespace cl::jit
             ResumeInInterpreterWithSideExitInstruction>(entry, args, region);
         ControlFlowGraph *graph = builder.finalize();
 
-        // A call-local spill normally reloads before the exit. Pin just
-        // this use so recovery must read the spill instead of the definition.
-        constexpr int16_t spill_offset = -7;
-        const PhysicalLocation spill = PhysicalLocation::stack(
-            {StackLocationKind::SpillSlot, spill_offset});
-        AllocationConstraints constraints(
-            make_aarch64_allocation_constraints(*graph).register_classes(),
+        // Reserve every SIMD register at Late so the exit must read a real
+        // spill slot, independently of the definition's register.
+        const AllocationTarget target =
+            make_aarch64_allocation_constraints(*graph).target();
+        const AllocationConstraints constraints(
+            target,
             {{owner,
               {{owner.side_exit_arguments_operand_index, AccessTiming::Late,
-                LocationRequirement::fixed(spill)}}}});
-        Result<AllocationAndCFG, RegisterAllocationError> allocation =
-            allocate_and_materialize(session, *graph, constraints);
+                LocationRequirement::any_location()}},
+              std::nullopt,
+              {},
+              target.register_class(RegisterClass::SIMD).members()}});
+        Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
+            regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
-        const auto &[published, output] = allocation.value();
-        const EffectiveAssignments assignments(published.assignments(),
-                                               output.overlay);
+        const auto &output = allocation.value();
+        const auto &assignments = output.assignments;
         PhysicalLocation definition = assignments.result(value.id());
         PhysicalLocation source =
             assignments.input(owner, owner.side_exit_arguments_operand_index);
         ASSERT_TRUE(definition.is_register());
         ASSERT_EQ(RegisterClass::SIMD, definition.reg().register_class());
-        ASSERT_TRUE(source.exactly_matches(spill));
+        ASSERT_EQ(1u, output.managed_frame_spill_extent);
+        constexpr int16_t spill_offset = -1;
+        ASSERT_TRUE(source.is_stack());
+        EXPECT_EQ(StackLocationKind::SpillSlot, source.stack().kind());
+        EXPECT_EQ(spill_offset * 8, source.stack().byte_offset());
         const Block *rebuilt = output.graph->normal_entry_block();
         ASSERT_EQ(3u, rebuilt->instructions().size());
         ASSERT_EQ(InstructionKind::RegisterStoreStack,
@@ -476,7 +487,7 @@ namespace cl::jit
         RegisterStoreStackInstruction store =
             rebuilt->instruction_at(1).as<RegisterStoreStackInstruction>();
         EXPECT_EQ(definition.reg(), store.source());
-        EXPECT_EQ(spill_offset, store.destination().frame_offset());
+        EXPECT_EQ(spill_offset * 8, store.destination().byte_offset());
 
         const SideExitBindings bindings =
             build_aarch64_side_exit_bindings(*output.graph, assignments);
@@ -541,12 +552,11 @@ namespace cl::jit
 
         AllocationConstraints constraints =
             make_aarch64_allocation_constraints(*graph);
-        Result<AllocationAndCFG, RegisterAllocationError> allocation =
-            allocate_and_materialize(session, *graph, constraints);
+        Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
+            regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
-        const auto &[published, output] = allocation.value();
-        const EffectiveAssignments assignments(published.assignments(),
-                                               output.overlay);
+        const auto &output = allocation.value();
+        const auto &assignments = output.assignments;
         const Block *rebuilt = output.graph->normal_entry_block();
         ResumeInInterpreterWithSideExitInstruction owner =
             rebuilt->instruction_at(rebuilt->instructions().size() - 1)

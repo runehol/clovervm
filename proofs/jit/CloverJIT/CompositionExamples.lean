@@ -9,14 +9,14 @@ open TransferExamples
 private def verified {T : Target} (s : Sequence T) :=
   verifyRefinement (ofSchedule s) (ofSchedule [(compose s).val])
 
-private def x1 : ProgramLocation target .gpr64 := .reg ⟨1⟩
-private def x2 : ProgramLocation target .gpr64 := .reg ⟨2⟩
-private def x3 : ProgramLocation target .gpr64 := .reg ⟨3⟩
-private def x4 : ProgramLocation target .gpr64 := .reg ⟨4⟩
-private def slot : ProgramLocation target .gpr64 := .stack ⟨0⟩
+private def x1 : ProgramLocation target .gpr64Raw := .reg ⟨1⟩
+private def x2 : ProgramLocation target .gpr64Raw := .reg ⟨2⟩
+private def x3 : ProgramLocation target .gpr64Raw := .reg ⟨3⟩
+private def x4 : ProgramLocation target .gpr64Raw := .reg ⟨4⟩
+private def slot : ProgramLocation target .gpr64Raw := .stack ⟨0⟩
 
-private def gpr (dst src : ProgramLocation target .gpr64) : Transfer target :=
-  ⟨.gpr64, dst, src⟩
+private def gpr (dst src : ProgramLocation target .gpr64Raw) : Transfer target :=
+  ⟨.gpr64Raw, dst, src⟩
 
 private def identities : ParallelTransfer target :=
   ⟨[gpr x1 x1, gpr slot slot], by decide⟩
@@ -69,7 +69,7 @@ example : TypeConsistent [(compose retypedSlot).val] := by
 
 -- w1 and x1 denote one destination. The final writer determines its width.
 private def widenedDestination : Sequence target :=
-  [⟨[⟨.gpr32, .reg ⟨1⟩, .reg ⟨2⟩⟩], by decide⟩, ⟨[gpr x1 x3], by decide⟩]
+  [⟨[⟨.gpr32Raw, .reg ⟨1⟩, .reg ⟨2⟩⟩], by decide⟩, ⟨[gpr x1 x3], by decide⟩]
 
 example : (compose widenedDestination).val.assignments = [gpr x1 x3] := rfl
 example : verified widenedDestination = true := rfl
@@ -84,17 +84,17 @@ private abbrev aliasTarget : Target :=
 
 -- The source keeps its original access metadata across an aliased read.
 private def aliases : Sequence aliasTarget :=
-  [⟨[⟨.gpr64, .stack (⟨0⟩, .localSlot), .stack (⟨8⟩, .spill)⟩], by decide⟩,
-   ⟨[⟨.gpr64, .reg ⟨3⟩, .stack (⟨0⟩, .spill)⟩,
-     ⟨.gpr64, .stack (⟨0⟩, .spill), .reg ⟨1⟩⟩], by decide⟩]
+  [⟨[⟨.gpr64Raw, .stack (⟨0⟩, .localSlot), .stack (⟨8⟩, .spill)⟩], by decide⟩,
+   ⟨[⟨.gpr64Raw, .reg ⟨3⟩, .stack (⟨0⟩, .spill)⟩,
+     ⟨.gpr64Raw, .stack (⟨0⟩, .spill), .reg ⟨1⟩⟩], by decide⟩]
 
 example : (compose aliases).val.assignments =
-    [⟨.gpr64, .stack (⟨0⟩, .spill), .reg ⟨1⟩⟩,
-     ⟨.gpr64, .reg ⟨3⟩, .stack (⟨8⟩, .spill)⟩] := rfl
+    [⟨.gpr64Raw, .stack (⟨0⟩, .spill), .reg ⟨1⟩⟩,
+     ⟨.gpr64Raw, .reg ⟨3⟩, .stack (⟨8⟩, .spill)⟩] := rfl
 example : verified aliases = true := rfl
 
 private def aliasIdentity : ParallelTransfer aliasTarget :=
-  ⟨[⟨.gpr64, .stack (⟨0⟩, .localSlot), .stack (⟨0⟩, .spill)⟩], by decide⟩
+  ⟨[⟨.gpr64Raw, .stack (⟨0⟩, .localSlot), .stack (⟨0⟩, .spill)⟩], by decide⟩
 
 example : (compose [aliasIdentity]).val.assignments = [] := rfl
 example : verified [aliasIdentity] = true := rfl
@@ -111,13 +111,13 @@ example : verified overwrittenThenShared = true := rfl
 private def demands (s : Sequence target) :=
   (inferTypes (ofSchedule s)).map fun r => (r (.program x2.storage), r (.program x3.storage))
 
-example : demands overwrittenThenShared = some (some .gpr64, some .gpr64) := rfl
-example : demands [shared.val] = some (none, some .gpr64) := rfl
+example : demands overwrittenThenShared = some (some .gpr64Raw, some .gpr64Raw) := rfl
+example : demands [shared.val] = some (none, some .gpr64Raw) := rfl
 
 -- Reversing the two independent copies still requires exactly the same input.
 private def reversedCopies : Trace target :=
-  ofCopies scratch [.mov (.program ⟨4⟩) (.program ⟨3⟩) (ty := .gpr64),
-                    .mov (.program ⟨1⟩) (.program ⟨3⟩) (ty := .gpr64)]
+  ofCopies scratch [.mov (.program ⟨4⟩) (.program ⟨3⟩) (ty := .gpr64Raw),
+                    .mov (.program ⟨1⟩) (.program ⟨3⟩) (ty := .gpr64Raw)]
 
 example : Refines reversedCopies (ofSchedule [shared.val]) :=
   compose_optimal (s := overwrittenThenShared) ((verifyRefinement_correct _ _).mp rfl)

@@ -3,7 +3,7 @@
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
-#include "jit/register_allocator.h"
+#include "jit/regalloc/live_range_scanner.h"
 #include "runtime/trusted_handler.h"
 #include "test_helpers.h"
 
@@ -106,8 +106,9 @@ namespace cl::jit
         AllocationConstraints constraints =
             make_aarch64_allocation_constraints(*graph);
 
-        ASSERT_EQ(2u, constraints.register_classes().size());
-        const RegisterClassDefinition &gprs = constraints.register_classes()[0];
+        const AllocationTarget &target = constraints.target();
+        const RegisterClassDefinition &gprs =
+            target.register_class(RegisterClass::GPR);
         EXPECT_EQ(RegisterClass::GPR, gprs.register_class());
         EXPECT_EQ(24u, gprs.members().size());
         EXPECT_TRUE(gprs.members().contains(x(0)));
@@ -127,11 +128,16 @@ namespace cl::jit
         ASSERT_EQ(24u, gprs.allocation_order().size());
         EXPECT_EQ(x(0), gprs.allocation_order().front());
         EXPECT_EQ(x(28), gprs.allocation_order().back());
-        auto scratch = constraints.materialization_scratch();
+        EXPECT_EQ(8u, gprs.requires_preservation().size());
+        for(PhysicalRegister reg: gprs.allocation_order())
+            EXPECT_EQ(reg.number() >= 19,
+                      gprs.requires_preservation().contains(reg));
+        auto scratch = target.materialization_scratch();
         EXPECT_EQ(x(16), scratch.gpr.saved);
         EXPECT_EQ(x(17), scratch.gpr.temporary);
 
-        const RegisterClassDefinition &simd = constraints.register_classes()[1];
+        const RegisterClassDefinition &simd =
+            target.register_class(RegisterClass::SIMD);
         EXPECT_EQ(RegisterClass::SIMD, simd.register_class());
         EXPECT_EQ(22u, simd.members().size());
         EXPECT_TRUE(simd.members().contains(v(0)));
@@ -144,8 +150,25 @@ namespace cl::jit
         ASSERT_EQ(22u, simd.allocation_order().size());
         EXPECT_EQ(v(0), simd.allocation_order().front());
         EXPECT_EQ(v(29), simd.allocation_order().back());
+        EXPECT_EQ(0u, simd.requires_preservation().size());
         EXPECT_EQ(v(30), scratch.simd.saved);
         EXPECT_EQ(v(31), scratch.simd.temporary);
+
+        for(AllocationType type:
+            {AllocationType::GPR32Raw, AllocationType::GPR64Raw,
+             AllocationType::GPR64Tagged, AllocationType::SIMD64,
+             AllocationType::SIMD128})
+        {
+            const ScratchPair pair = scratch_for(scratch, type);
+            EXPECT_FALSE(
+                target.valid_fixed(type, PhysicalLocation::reg(pair.saved)));
+            EXPECT_FALSE(target.valid_fixed(
+                type, PhysicalLocation::reg(pair.temporary)));
+            for(PhysicalRegister reg:
+                target.register_class(register_class(type)).allocation_order())
+                EXPECT_TRUE(
+                    target.valid_fixed(type, PhysicalLocation::reg(reg)));
+        }
 
         ASSERT_EQ(4u, constraints.instruction_overrides().size());
         std::array<Instruction, 3> parameters = {first, second, third};
@@ -227,7 +250,7 @@ namespace cl::jit
             PhysicalLocation location = header_constraints->result_override()
                                             ->requirement.fixed_location();
             ASSERT_TRUE(location.is_stack());
-            EXPECT_EQ(int32_t(index), location.stack().frame_offset());
+            EXPECT_EQ(int32_t(index) * 8, location.stack().byte_offset());
         }
 
         const InstructionAllocationConstraints *return_constraints =
@@ -285,7 +308,7 @@ namespace cl::jit
 
         AllocationConstraints constraints =
             make_aarch64_allocation_constraints(*graph);
-        ASSERT_TRUE(prepare_register_allocation(*graph, constraints));
+        ASSERT_TRUE(regalloc::scan_live_ranges(*graph, constraints));
 
         for(size_t call_index = 0; call_index < calls.size(); ++call_index)
         {
@@ -303,10 +326,10 @@ namespace cl::jit
                         argument_index,
                     argument.operand_index);
                 EXPECT_EQ(AccessTiming::Early, argument.timing);
-                EXPECT_EQ(LocationRequirement::Kind::FixedOperandCopy,
+                ASSERT_EQ(LocationRequirement::Kind::FixedLocation,
                           argument.requirement.kind());
                 EXPECT_EQ(x(static_cast<uint8_t>(argument_index + 1)),
-                          argument.requirement.fixed_operand_copy_register());
+                          argument.requirement.fixed_location().reg());
             }
 
             ASSERT_TRUE(call->result_override().has_value());
@@ -316,8 +339,6 @@ namespace cl::jit
                 call->result_override()->requirement.fixed_location().reg());
 
             const RegisterSet &clobbers = call->clobbers();
-            EXPECT_EQ(CallLocalSpillPolicy::Allow,
-                      call->call_local_spill_policy());
             EXPECT_EQ(37u, clobbers.size());
             EXPECT_FALSE(clobbers.contains(x(0)));
             for(uint8_t number = 1; number <= 15; ++number)
@@ -360,7 +381,7 @@ namespace cl::jit
 
         AllocationConstraints constraints =
             make_aarch64_allocation_constraints(*graph);
-        ASSERT_TRUE(prepare_register_allocation(*graph, constraints));
+        ASSERT_TRUE(regalloc::scan_live_ranges(*graph, constraints));
 
         const InstructionAllocationConstraints *call =
             find_override(constraints, box);
@@ -370,9 +391,9 @@ namespace cl::jit
         EXPECT_EQ(BoxF64Instruction::source_operand_index,
                   source.operand_index);
         EXPECT_EQ(AccessTiming::Early, source.timing);
-        EXPECT_EQ(LocationRequirement::Kind::FixedOperandCopy,
+        ASSERT_EQ(LocationRequirement::Kind::FixedLocation,
                   source.requirement.kind());
-        EXPECT_EQ(v(0), source.requirement.fixed_operand_copy_register());
+        EXPECT_EQ(v(0), source.requirement.fixed_location().reg());
 
         ASSERT_TRUE(call->result_override().has_value());
         EXPECT_EQ(AccessTiming::Late, call->result_override()->timing);
@@ -380,7 +401,6 @@ namespace cl::jit
                   call->result_override()->requirement.fixed_location().reg());
 
         const RegisterSet &clobbers = call->clobbers();
-        EXPECT_EQ(CallLocalSpillPolicy::Allow, call->call_local_spill_policy());
         EXPECT_EQ(37u, clobbers.size());
         EXPECT_FALSE(clobbers.contains(x(0)));
         for(uint8_t number = 1; number <= 15; ++number)

@@ -6,10 +6,11 @@ namespace cl::jit
 {
     RegisterClassDefinition::RegisterClassDefinition(
         RegisterClass register_class,
-        std::span<const PhysicalRegister> allocation_order, ScratchPair scratch)
+        std::span<const PhysicalRegister> allocation_order, ScratchPair scratch,
+        RegisterSet requires_preservation)
         : register_class_(register_class),
           allocation_order_(allocation_order.begin(), allocation_order.end()),
-          scratch_(scratch)
+          scratch_(scratch), requires_preservation_(requires_preservation)
     {
         if(register_class >= RegisterClass::Count)
         {
@@ -28,7 +29,10 @@ namespace cl::jit
                 fatal("JIT register allocation order contains a duplicate");
             }
             members_.insert(reg);
+            requires_preservation.erase(reg);
         }
+        if(requires_preservation.size() != 0)
+            fatal("JIT preservation set contains a non-allocatable register");
 
         for(PhysicalRegister reg: {scratch.saved, scratch.temporary})
         {

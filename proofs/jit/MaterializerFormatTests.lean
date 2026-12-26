@@ -3,9 +3,9 @@ import CloverJIT.MaterializerDifferential.Format
 open CloverJIT.MaterializerDifferential
 
 private def input := r#"{
-  "version":2,
+  "version":3,
   "scratch":{"gpr":{"saved":16,"temporary":17},"simd":{"saved":30,"temporary":31}},
-  "stack_slots":[{"kind":"spill_slot","offset":-1},{"kind":"incoming_parameter","offset":2}],
+  "stack_slots":[{"kind":"spill_slot","byte_offset":-8},{"kind":"incoming_parameter","byte_offset":16}],
   "blocks":[{"id":8,"entry":[[["x1","xstack0"]]],"body":[],
     "terminator":{"kind":"conditional_branch","id":8,"before":[[["x2","x1"]]],
       "exit":[],"true":{"target":8,"transfers":[[["dstack0","d0"]]]},
@@ -34,7 +34,7 @@ private def checkAliases (aliases : String) : IO Unit := do
   let [phase] := block.entry | throw (IO.userError "expected one entry phase")
   let [store, load, narrow, wide] := phase.assignments
     | throw (IO.userError "expected four transfers")
-  unless [store.ty, load.ty, narrow.ty, wide.ty] == [.gpr64, .simd64, .gpr32, .simd128] do
+  unless [store.ty, load.ty, narrow.ty, wide.ty] == [.gpr64Raw, .simd64, .gpr32Raw, .simd128] do
     throw (IO.userError "mixed allocation types reordered")
   let .stack dst := store.dst | throw (IO.userError "expected stack destination")
   let .stack src := load.src | throw (IO.userError "expected stack source")
@@ -46,8 +46,8 @@ def main : IO Unit := do
   -- Same slot used by different classes after a branch and on opposite arms.
   check input none
   let reject := fun old new msg => check (input.replace old new) (some msg)
-  reject "\"version\":2" "\"version\":1" "unsupported version"
-  reject "\"version\":2" "\"version\":true" "version"
+  reject "\"version\":3" "\"version\":2" "unsupported version"
+  reject "\"version\":3" "\"version\":true" "version"
   reject "\"entry\":" "\"other\":" "missing field"
   reject "\"body\":[]" "\"body\":[],\"extra\":1" "unexpected field"
   reject "\"id\":8" "\"id\":-1" "id"
@@ -57,12 +57,12 @@ def main : IO Unit := do
   reject "temporary\":17" "temporary\":16" "distinct scratch"
   reject "saved\":30" "saved\":64" "distinct scratch"
   reject "incoming_parameter" "bad" "unknown stack kind"
-  let aliases := input.replace r#""offset":2"# r#""offset":-1"#
+  let aliases := input.replace r#""byte_offset":16"# r#""byte_offset":-8"#
   check aliases none
   checkAliases aliases
   check (aliases.replace "incoming_parameter" "spill_slot") (some "duplicate stack slot")
-  reject "offset\":2" "offset\":2147483648" "outside int32"
-  reject "offset\":-1" "offset\":-2147483649" "outside int32"
+  reject "byte_offset\":16" "byte_offset\":2147483648" "outside int32"
+  reject "byte_offset\":-8" "byte_offset\":-2147483649" "outside int32"
   reject r#"["x2","x1"]"# r#"["xstack0","xstack1"],["xstack0","x2"]"# "duplicate destination"
   reject "xstack0" "xstack2" "unknown stack slot"
   reject "xstack0" "xstack00" "noncanonical"
@@ -71,6 +71,9 @@ def main : IO Unit := do
   reject "x1" "x64" "out of range"
   reject "x2" "x16" "reserved scratch"
   reject "d0" "d31" "reserved scratch"
+  reject "x2" "t2" "wrong allocation type"
+  reject r#"["x2","x1"]"# r#"["t2","t16"]"# "reserved scratch"
+  reject r#"["x2","x1"]"# r#"["t2","t3"],["x2","x1"]"# "duplicate destination"
   reject "x2" "v2" "unknown allocation type"
   reject "x2" "d2" "wrong allocation type"
   reject "x2" "w2" "wrong allocation type"
@@ -101,11 +104,16 @@ def main : IO Unit := do
   reject pair r#"["w2","wstack0"]"# "partially overlapping"
   check (aliases.replace pair r#"["xstack0","x1"],["dstack1","d1"]"#) (some "duplicate destination")
   check (aliases.replace pair r#"["d2","dstack1"]"#) (some "inconsistent allocation types")
-  -- A q access spans two frame slots. A second slot at +2 is adjacent.
+  let partialCells := input.replace r#""byte_offset":16"# r#""byte_offset":-4"#
+  check (partialCells.replace pair r#"["x2","xstack1"]"#) (some "partially overlapping")
+  check (partialCells.replace r#""exit":[]"# r#""exit":[[["x2","xstack1"]]]"#)
+    (some "partially overlapping")
+  check (partialCells.replace r#"["x0","xstack0"]"# r#"["x0","xstack1"]"#) none
+  -- A q access at -8 spans 16 bytes. A second cell at +8 is adjacent.
   let wide := input.replace r#"["x1","xstack0"]"# r#"["q1","qstack0"]"#
     |>.replace pair r#"["x2","xstack1"]"#
-  check (wide.replace r#""offset":2"# r#""offset":0"#) (some "partially overlapping")
-  check (wide.replace r#""offset":2"# r#""offset":1"#) none
+  check (wide.replace r#""byte_offset":16"# r#""byte_offset":0"#) (some "partially overlapping")
+  check (wide.replace r#""byte_offset":16"# r#""byte_offset":8"#) none
   reject r#""exit":[]"# r#""exit":[[["q1","qstack0"]]]"# "partially overlapping"
   -- An opaque instruction separates the overlapping extents.
   check (input.replace r#""body":[]"# r#""body":[{"id":9,"before":[]}]"#
@@ -118,5 +126,5 @@ def main : IO Unit := do
   check (header ++ "\"blocks\":[]}") (some "at least one block")
   -- Identities, repeated sources, empty phases and repeated destinations across phases.
   check (input.replace r#"[[["x2","x1"]]]"# r#"[[["x2","x2"],["x3","x2"]],[],[["x2","x1"]]]"#) none
-  check (input.replace "offset\":2" "offset\":2147483647" |>.replace "offset\":-1" "offset\":-2147483648") none
+  check (input.replace "byte_offset\":16" "byte_offset\":2147483647" |>.replace "byte_offset\":-8" "byte_offset\":-2147483648") none
   IO.println "Materializer format tests passed"

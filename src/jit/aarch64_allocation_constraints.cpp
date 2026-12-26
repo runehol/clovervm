@@ -1,6 +1,5 @@
 #include "jit/aarch64_allocation_constraints.h"
 
-#include "jit/aarch64_call.h"
 #include "jit/compilation_storage.h"
 #include "jit/control_flow_graph.h"
 #include "runtime/fatal.h"
@@ -93,9 +92,11 @@ namespace cl::jit
                     parameter, {},
                     ResultConstraint{
                         AccessTiming::Late,
-                        LocationRequirement::fixed(PhysicalLocation::stack(
-                            StackLocation(StackLocationKind::LocalOrTemporary,
-                                          frame_offset)))});
+                        LocationRequirement::fixed(
+                            PhysicalLocation::stack(StackLocation(
+                                StackLocationKind::LocalOrTemporary,
+                                frame_offset *
+                                    static_cast<int32_t>(sizeof(Value)))))});
             }
 
             if(parameter.kind() != InstructionKind::Parameter)
@@ -126,7 +127,9 @@ namespace cl::jit
                 LocationRequirement::fixed(PhysicalLocation::reg(gpr(0))));
             input_overrides.emplace_back(
                 ReturnInstruction::previous_frame_pointer_operand_index,
-                AccessTiming::Early, LocationRequirement::any_location());
+                AccessTiming::Early,
+                LocationRequirement::any_location(
+                    RegisterPreference::PreferRegister));
             input_overrides.emplace_back(
                 ReturnInstruction::return_code_object_operand_index,
                 AccessTiming::Early,
@@ -164,16 +167,6 @@ namespace cl::jit
             return result;
         }
 
-        CallLocalSpillPolicy call_local_spill_policy(Instruction instruction)
-        {
-            std::optional<AArch64CallProperties> properties =
-                aarch64_call_properties(instruction.kind());
-            assert(properties.has_value());
-            return properties->permits_call_local_spills
-                       ? CallLocalSpillPolicy::Allow
-                       : CallLocalSpillPolicy::Disallow;
-        }
-
         InstructionAllocationConstraints trusted_handler_call_constraints(
             TrustedHandlerCallInstruction instruction,
             std::vector<ProgramValueUseConstraint> input_overrides)
@@ -185,16 +178,15 @@ namespace cl::jit
                     TrustedHandlerCallInstruction::arguments_operand_index +
                         index,
                     AccessTiming::Early,
-                    LocationRequirement::fixed_operand_copy(
-                        gpr(static_cast<uint8_t>(index + 1))));
+                    LocationRequirement::fixed(PhysicalLocation::reg(
+                        gpr(static_cast<uint8_t>(index + 1)))));
             }
             return InstructionAllocationConstraints(
                 instruction, std::move(input_overrides),
                 ResultConstraint{
                     AccessTiming::Late,
                     LocationRequirement::fixed(PhysicalLocation::reg(gpr(0)))},
-                {}, aarch64_aapcs_call_clobbers(),
-                call_local_spill_policy(instruction));
+                {}, aarch64_aapcs_call_clobbers());
         }
 
         InstructionAllocationConstraints
@@ -203,12 +195,11 @@ namespace cl::jit
             return InstructionAllocationConstraints(
                 instruction,
                 {{BoxF64Instruction::source_operand_index, AccessTiming::Early,
-                  LocationRequirement::fixed_operand_copy(simd(0))}},
+                  LocationRequirement::fixed(PhysicalLocation::reg(simd(0)))}},
                 ResultConstraint{
                     AccessTiming::Late,
                     LocationRequirement::fixed(PhysicalLocation::reg(gpr(0)))},
-                {}, aarch64_aapcs_call_clobbers(),
-                call_local_spill_policy(instruction));
+                {}, aarch64_aapcs_call_clobbers());
         }
 
         InstructionAllocationConstraints gpr_temporary_constraints(
@@ -433,13 +424,16 @@ namespace cl::jit
             }
         }
 
-        std::vector<RegisterClassDefinition> register_classes;
-        register_classes.emplace_back(RegisterClass::GPR, GPRAllocationOrder,
-                                      GPRScratchRegisters);
-        register_classes.emplace_back(RegisterClass::SIMD, SIMDAllocationOrder,
-                                      SIMDScratchRegisters);
-        return AllocationConstraints(std::move(register_classes),
-                                     std::move(overrides));
+        RegisterSet preserved_gprs;
+        for(PhysicalRegister reg: GPRAllocationOrder)
+            if(reg.number() >= 19 && reg.number() <= 28)
+                preserved_gprs.insert(reg);
+
+        AllocationTarget target(
+            {RegisterClass::GPR, GPRAllocationOrder, GPRScratchRegisters,
+             preserved_gprs},
+            {RegisterClass::SIMD, SIMDAllocationOrder, SIMDScratchRegisters});
+        return AllocationConstraints(std::move(target), std::move(overrides));
     }
 
 }  // namespace cl::jit

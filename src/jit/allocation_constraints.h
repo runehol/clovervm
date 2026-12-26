@@ -1,13 +1,16 @@
 #ifndef CL_JIT_ALLOCATION_CONSTRAINTS_H
 #define CL_JIT_ALLOCATION_CONSTRAINTS_H
 
+#include "jit/allocation_target.h"
+#include "jit/allocation_type.h"
 #include "jit/instruction.h"
 #include "jit/physical_location.h"
+#include "jit/register_preference.h"
 #include "runtime/fatal.h"
 
+#include <cassert>
 #include <optional>
 #include <utility>
-#include <variant>
 #include <vector>
 
 namespace cl::jit
@@ -26,13 +29,13 @@ namespace cl::jit
             AnyLocation,
             AnyRegister,
             FixedLocation,
-            FixedOperandCopy,
             SameAsInput,
         };
 
-        static LocationRequirement any_location()
+        static LocationRequirement
+        any_location(RegisterPreference preference = RegisterPreference::None)
         {
-            return LocationRequirement(std::monostate{});
+            return LocationRequirement(preference);
         }
         static LocationRequirement any_register(RegisterClass register_class)
         {
@@ -42,73 +45,40 @@ namespace cl::jit
         {
             return LocationRequirement(location);
         }
-        static LocationRequirement fixed_operand_copy(PhysicalRegister reg)
-        {
-            return LocationRequirement(reg);
-        }
         static LocationRequirement same_as_input(uint32_t operand_index)
         {
             return LocationRequirement(operand_index);
         }
 
-        Kind kind() const
+        Kind kind() const { return kind_; }
+        RegisterPreference register_preference() const
         {
-            switch(payload_.index())
-            {
-                case 0:
-                    return Kind::AnyLocation;
-                case 1:
-                    return Kind::AnyRegister;
-                case 2:
-                    return Kind::FixedLocation;
-                case 3:
-                    return Kind::FixedOperandCopy;
-                case 4:
-                    return Kind::SameAsInput;
-            }
-            fatal("invalid JIT location requirement");
+            assert(kind_ == Kind::AnyLocation);
+            return preference_;
         }
         RegisterClass register_class() const
         {
-            if(kind() != Kind::AnyRegister)
-            {
-                fatal("register_class() requires an AnyRegister requirement");
-            }
-            return std::get<RegisterClass>(payload_);
+            assert(kind_ == Kind::AnyRegister);
+            return register_class_;
         }
         PhysicalLocation fixed_location() const
         {
-            if(kind() != Kind::FixedLocation)
-            {
-                fatal("fixed_location() requires a FixedLocation requirement");
-            }
-            return std::get<PhysicalLocation>(payload_);
-        }
-        PhysicalRegister fixed_operand_copy_register() const
-        {
-            if(kind() != Kind::FixedOperandCopy)
-            {
-                fatal("fixed_operand_copy_register() requires a "
-                      "FixedOperandCopy requirement");
-            }
-            return std::get<PhysicalRegister>(payload_);
+            assert(kind_ == Kind::FixedLocation);
+            return location_;
         }
         uint32_t input_index() const
         {
-            if(kind() != Kind::SameAsInput)
-            {
-                fatal("input_index() requires a SameAsInput location "
-                      "requirement");
-            }
-            return std::get<uint32_t>(payload_);
+            assert(kind_ == Kind::SameAsInput);
+            return input_index_;
         }
 
     private:
-        explicit LocationRequirement(std::monostate payload) : payload_(payload)
+        explicit LocationRequirement(RegisterPreference preference)
+            : kind_(Kind::AnyLocation), preference_(preference)
         {
         }
         explicit LocationRequirement(RegisterClass register_class)
-            : payload_(register_class)
+            : kind_(Kind::AnyRegister), register_class_(register_class)
         {
             if(register_class >= RegisterClass::Count)
             {
@@ -116,18 +86,22 @@ namespace cl::jit
             }
         }
         explicit LocationRequirement(PhysicalLocation location)
-            : payload_(location)
+            : kind_(Kind::FixedLocation), location_(location)
         {
         }
-        explicit LocationRequirement(PhysicalRegister reg) : payload_(reg) {}
         explicit LocationRequirement(uint32_t operand_index)
-            : payload_(operand_index)
+            : kind_(Kind::SameAsInput), input_index_(operand_index)
         {
         }
 
-        std::variant<std::monostate, RegisterClass, PhysicalLocation,
-                     PhysicalRegister, uint32_t>
-            payload_;
+        Kind kind_;
+        union
+        {
+            RegisterPreference preference_;
+            RegisterClass register_class_;
+            PhysicalLocation location_;
+            uint32_t input_index_;
+        };
     };
 
     struct ProgramValueUseConstraint
@@ -139,6 +113,18 @@ namespace cl::jit
         AccessTiming timing;
         LocationRequirement requirement;
     };
+
+    // A destructive operation may copy the reused input to its result
+    // register before reading the other operands. Keep those live through Late.
+    inline AccessTiming
+    effective_input_timing(uint32_t index, AccessTiming timing,
+                           std::optional<uint32_t> reused_operand)
+    {
+        if(!reused_operand)
+            return timing;
+        return index == *reused_operand ? AccessTiming::Early
+                                        : AccessTiming::Late;
+    }
 
     struct ResultConstraint
     {
@@ -153,12 +139,6 @@ namespace cl::jit
         LocationRequirement requirement;
     };
 
-    enum class CallLocalSpillPolicy : uint8_t
-    {
-        Disallow,
-        Allow,
-    };
-
     class InstructionAllocationConstraints
     {
     public:
@@ -167,9 +147,7 @@ namespace cl::jit
             std::vector<ProgramValueUseConstraint> input_overrides = {},
             std::optional<ResultConstraint> result_override = std::nullopt,
             std::vector<TemporaryConstraint> temporaries = {},
-            RegisterSet clobbers = {},
-            CallLocalSpillPolicy call_local_spill_policy =
-                CallLocalSpillPolicy::Disallow);
+            RegisterSet clobbers = {});
 
         void validate(const CompilationStorage &storage) const;
 
@@ -191,10 +169,6 @@ namespace cl::jit
         }
 
         const RegisterSet &clobbers() const { return clobbers_; }
-        CallLocalSpillPolicy call_local_spill_policy() const
-        {
-            return call_local_spill_policy_;
-        }
 
     private:
         InstructionId instruction_;
@@ -202,28 +176,20 @@ namespace cl::jit
         std::optional<ResultConstraint> result_override_;
         std::vector<TemporaryConstraint> temporaries_;
         RegisterSet clobbers_;
-        CallLocalSpillPolicy call_local_spill_policy_;
     };
 
     class AllocationConstraints
     {
     public:
         AllocationConstraints(
-            std::vector<RegisterClassDefinition> register_classes,
-            std::vector<InstructionAllocationConstraints>
-                instruction_overrides);
-
-        const RegisterClassDefinition &register_class(RegisterClass cls) const;
-        MaterializationScratch materialization_scratch() const
+            AllocationTarget target,
+            std::vector<InstructionAllocationConstraints> instruction_overrides)
+            : target_(std::move(target)),
+              instruction_overrides_(std::move(instruction_overrides))
         {
-            return {register_class(RegisterClass::GPR).scratch(),
-                    register_class(RegisterClass::SIMD).scratch()};
         }
 
-        const std::vector<RegisterClassDefinition> &register_classes() const
-        {
-            return register_classes_;
-        }
+        const AllocationTarget &target() const { return target_; }
 
         const std::vector<InstructionAllocationConstraints> &
         instruction_overrides() const
@@ -232,10 +198,12 @@ namespace cl::jit
         }
 
     private:
-        std::vector<RegisterClassDefinition> register_classes_;
+        AllocationTarget target_;
         std::vector<InstructionAllocationConstraints> instruction_overrides_;
     };
 
+    AllocationType
+    allocation_type_for_representation(ValueRepresentation representation);
     RegisterClass
     register_class_for_representation(ValueRepresentation representation);
     ProgramValueUseConstraint

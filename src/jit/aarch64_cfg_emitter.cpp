@@ -74,12 +74,6 @@ namespace cl::jit
             return DRegister(reg.number());
         }
 
-        int64_t stack_byte_offset(StackLocation stack)
-        {
-            static_assert(sizeof(Value) == 8);
-            return static_cast<int64_t>(stack.frame_offset()) * sizeof(Value);
-        }
-
         // Only direct loads and stores need an encodable displacement.
         // Transition programs access their stack operands through C++.
         bool stack_access_fits(Instruction instruction,
@@ -88,7 +82,7 @@ namespace cl::jit
             auto fits = [](StackLocation slot) {
                 return aarch64_detail::try_encode_load_store_address(
                            AArch64ManagedFramePointerRegister,
-                           stack_byte_offset(slot), sizeof(Value))
+                           slot.byte_offset(), sizeof(Value))
                     .has_value();
             };
             auto input_fits = [&](size_t index) {
@@ -609,7 +603,7 @@ namespace cl::jit
                 CL_JIT_MACHINE_INSTRUCTION_CASE(RegisterLoadStack, load)
                 {
                     const PhysicalRegister dst = load.destination();
-                    const int64_t offset = stack_byte_offset(load.source());
+                    const int64_t offset = load.source().byte_offset();
                     switch(dst.register_class())
                     {
                         case RegisterClass::GPR:
@@ -631,8 +625,7 @@ namespace cl::jit
                 CL_JIT_MACHINE_INSTRUCTION_CASE(RegisterStoreStack, store)
                 {
                     const PhysicalRegister src = store.source();
-                    const int64_t offset =
-                        stack_byte_offset(store.destination());
+                    const int64_t offset = store.destination().byte_offset();
                     switch(src.register_class())
                     {
                         case RegisterClass::GPR:
@@ -737,7 +730,7 @@ namespace cl::jit
                     {
                         assembler.ldr(DRegister(0),
                                       AArch64ManagedFramePointerRegister,
-                                      stack_byte_offset(source.stack()));
+                                      source.stack().byte_offset());
                     }
                     assert(gpr(assignments.result(box_instruction.id()))
                                .encoding() == 0);
@@ -935,7 +928,7 @@ namespace cl::jit
                         assembler.ldr(
                             AArch64ManagedFramePointerRegister,
                             AArch64ManagedFramePointerRegister,
-                            stack_byte_offset(previous_frame_pointer.stack()));
+                            previous_frame_pointer.stack().byte_offset());
                     }
                     assembler.emit_ret();
                     break;

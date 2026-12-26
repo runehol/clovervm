@@ -1,0 +1,139 @@
+{
+  "assignment": [[{
+    "begin": 0, "end": 3, "incoming": null, "outgoing": null,
+    "coverage": [[1, 5]], "requirement": "x0", "first_incompatible": null,
+    "splittable": true, "rank": 0, "weight": 512, "location": null
+  }]],
+  "bundles": [{"anchors": [["result", 0], ["operand", 1, 0], ["operand", 1, 1]], "type": "gpr64_raw"}],
+  "feasible": true,
+  "publication": {
+    "edges": [],
+    "occurrences": [[["result", 0], "xstack1"], [["operand", 1, 0], "x0"], [["operand", 1, 1], "x1"]],
+    "splits": [{"moves": [["x0", "xstack1"], ["x1", "xstack1"]], "position": 4}]
+  },
+  "steps": [
+    {
+      "accepted": false,
+      "assignment": [[{
+        "begin": 0, "end": 3, "incoming": null, "outgoing": null,
+        "coverage": [[1, 5]], "requirement": "x0", "first_incompatible": null,
+        "splittable": true, "rank": 0, "weight": 512, "location": null
+      }]]
+    },
+    {
+      "accepted": true,
+      "assignment": [[
+        {
+          "begin": 0, "end": 1, "incoming": null, "outgoing": 4,
+          "coverage": [[1, 4]], "requirement": "any_location", "first_incompatible": null,
+          "splittable": true, "rank": 0, "weight": 0, "location": null
+        },
+        {
+          "begin": 1, "end": 3, "incoming": 4, "outgoing": null,
+          "coverage": [[4, 5]], "requirement": "x0", "first_incompatible": null,
+          "splittable": true, "rank": 0, "weight": 2048, "location": null
+        }
+      ]]
+    },
+    {
+      "accepted": true,
+      "assignment": [[
+        {
+          "begin": 0, "end": 1, "incoming": null, "outgoing": 4,
+          "coverage": [[1, 4]], "requirement": "any_location", "first_incompatible": null,
+          "splittable": true, "rank": 0, "weight": 0, "location": null
+        },
+        {
+          "begin": 1, "end": 2, "incoming": 4, "outgoing": null,
+          "coverage": [[4, 5]], "requirement": "x0", "first_incompatible": null,
+          "splittable": false, "rank": 3, "weight": 0, "location": null
+        },
+        {
+          "begin": 2, "end": 3, "incoming": 4, "outgoing": null,
+          "coverage": [[4, 5]], "requirement": "any_register", "first_incompatible": null,
+          "splittable": false, "rank": 1, "weight": 0, "location": null
+        }
+      ]]
+    },
+    {
+      "accepted": false,
+      "assignment": [[
+        {
+          "begin": 0, "end": 1, "incoming": null, "outgoing": 4,
+          "coverage": [[1, 4]], "requirement": "any_location", "first_incompatible": null,
+          "splittable": true, "rank": 0, "weight": 0, "location": null
+        },
+        {
+          "begin": 1, "end": 2, "incoming": 4, "outgoing": null,
+          "coverage": [[4, 5]], "requirement": "x0", "first_incompatible": null,
+          "splittable": false, "rank": 3, "weight": 0, "location": null
+        },
+        {
+          "begin": 2, "end": 3, "incoming": 4, "outgoing": null,
+          "coverage": [[4, 5]], "requirement": "any_register", "first_incompatible": null,
+          "splittable": false, "rank": 1, "weight": 0, "location": null
+        }
+      ]]
+    },
+    {
+      "accepted": true,
+      "assignment": [[
+        {
+          "begin": 0, "end": 1, "incoming": null, "outgoing": 4,
+          "coverage": [[1, 4]], "requirement": "any_location", "first_incompatible": null,
+          "splittable": true, "rank": 0, "weight": 0, "location": {"size": 8, "spill": 0}
+        },
+        {
+          "begin": 1, "end": 2, "incoming": 4, "outgoing": null,
+          "coverage": [[4, 5]], "requirement": "x0", "first_incompatible": null,
+          "splittable": false, "rank": 3, "weight": 0, "location": null
+        },
+        {
+          "begin": 2, "end": 3, "incoming": 4, "outgoing": null,
+          "coverage": [[4, 5]], "requirement": "any_register", "first_incompatible": null,
+          "splittable": false, "rank": 1, "weight": 0, "location": null
+        }
+      ]]
+    },
+    {
+      "accepted": true,
+      "assignment": [[
+        {
+          "begin": 0, "end": 1, "incoming": null, "outgoing": 4,
+          "coverage": [[1, 4]], "requirement": "any_location", "first_incompatible": null,
+          "splittable": true, "rank": 0, "weight": 0, "location": {"size": 8, "spill": 0}
+        },
+        {
+          "begin": 1, "end": 2, "incoming": 4, "outgoing": null,
+          "coverage": [[4, 5]], "requirement": "x0", "first_incompatible": null,
+          "splittable": false, "rank": 3, "weight": 0, "location": "x0"
+        },
+        {
+          "begin": 2, "end": 3, "incoming": 4, "outgoing": null,
+          "coverage": [[4, 5]], "requirement": "any_register", "first_incompatible": null,
+          "splittable": false, "rank": 1, "weight": 0, "location": null
+        }
+      ]]
+    },
+    {
+      "accepted": true,
+      "assignment": [[
+        {
+          "begin": 0, "end": 1, "incoming": null, "outgoing": 4,
+          "coverage": [[1, 4]], "requirement": "any_location", "first_incompatible": null,
+          "splittable": true, "rank": 0, "weight": 0, "location": {"size": 8, "spill": 0}
+        },
+        {
+          "begin": 1, "end": 2, "incoming": 4, "outgoing": null,
+          "coverage": [[4, 5]], "requirement": "x0", "first_incompatible": null,
+          "splittable": false, "rank": 3, "weight": 0, "location": "x0"
+        },
+        {
+          "begin": 2, "end": 3, "incoming": 4, "outgoing": null,
+          "coverage": [[4, 5]], "requirement": "any_register", "first_incompatible": null,
+          "splittable": false, "rank": 1, "weight": 0, "location": "x1"
+        }
+      ]]
+    }
+  ]
+}

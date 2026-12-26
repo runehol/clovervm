@@ -85,7 +85,7 @@ namespace cl::jit::differential
             {
                 auto slot = fixture.slots[i];
                 if(slot.kind() == stack.kind() &&
-                   slot.frame_offset() == stack.frame_offset())
+                   slot.byte_offset() == stack.byte_offset())
                     return (reg.register_class() == RegisterClass::GPR
                                 ? "xstack"
                                 : "dstack") +
@@ -155,10 +155,10 @@ namespace cl::jit::differential
                    blocks.size() != order.size())
                     throw std::runtime_error("unexpected block count");
 
-                absl::flat_hash_set<uint64_t> serials;
+                absl::flat_hash_set<BlockId> block_ids;
                 for(auto *source: input.graph->blocks())
                 {
-                    serials.insert(source->serial().value());
+                    block_ids.insert(source->id());
                     for(auto id: source->parameter_ids())
                         used_.insert(id);
                     for(auto id: source->instruction_ids())
@@ -167,7 +167,7 @@ namespace cl::jit::differential
                 // Pair by assembly order before looking at any branch target.
                 for(size_t i = 0; i < blocks.size(); ++i)
                 {
-                    if(!serials.insert(blocks[i]->serial().value()).second)
+                    if(!block_ids.insert(blocks[i]->id()).second)
                         throw std::runtime_error(
                             "expected fresh block identity");
                     ids_.emplace(blocks[i], order[i]);

@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "target": {
+    "gpr": {"allocatable": [0, 1], "saved": 16, "temporary": 17},
+    "simd": {"allocatable": [0], "saved": 30, "temporary": 31},
+    "fixed_cells": [{"byte_offset": -8, "size": 8}]
+  },
+  "frequencies": [[0, 1], [6, 10]],
+  "live_ranges": [
+    {
+      "type": "gpr64_raw",
+      "occurrences": [
+        {
+          "position": 1,
+          "kind": "def",
+          "anchor": ["result", 10],
+          "requirement": "xstack0"
+        },
+        {
+          "position": 4,
+          "kind": "use",
+          "anchor": ["edge_argument", 7, 0],
+          "requirement": "any_location"
+        }
+      ]
+    },
+    {
+      "type": "gpr64_raw",
+      "occurrences": [
+        {
+          "position": 3,
+          "kind": "def",
+          "anchor": ["result", 11],
+          "requirement": "any_register"
+        },
+        {
+          "position": 4,
+          "kind": "use",
+          "anchor": ["edge_argument", 8, 0],
+          "requirement": "any_location"
+        }
+      ]
+    },
+    {
+      "type": "gpr64_raw",
+      "occurrences": [
+        {
+          "position": 7,
+          "kind": "def",
+          "anchor": ["result", 12],
+          "requirement": "any_location"
+        },
+        {
+          "position": 8,
+          "kind": "use",
+          "anchor": ["operand", 13, 0],
+          "requirement": "x0"
+        }
+      ]
+    },
+    {
+      "type": "gpr64_raw",
+      "occurrences": [{
+        "position": 9,
+        "kind": "def",
+        "anchor": ["result", 13],
+        "requirement": "any_register"
+      }]
+    }
+  ],
+  "connections": [
+    ["block_edge", ["edge_argument", 8, 0], ["result", 12]],
+    ["block_edge", ["edge_argument", 7, 0], ["result", 12]],
+    ["same_as_input", ["operand", 13, 0], ["result", 13]]
+  ]
+}

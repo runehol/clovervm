@@ -1,4 +1,4 @@
-# Materializer Differential Format v2
+# Materializer Differential Format v3
 
 | Field | Value |
 |---|---|
@@ -7,8 +7,8 @@
 | Implementation | Implemented |
 | Scope | Differential fixtures for JIT materialization before layout and fallthrough elimination |
 | Owning layers | Lean and C++ validate fixtures and serialize results. C++ checks projection invariants. Python compares the two results. |
-| Validated against | `e6bd52e3`, 2026-12-22 |
-| Supersedes | [Version 1](#historical-version-1-results) |
+| Stack displacement | Signed 32-bit bytes |
+| Supersedes | Version 2 (eight-byte slot offsets) |
 
 The [materializer](../../doc/jit-register-allocation-materialization.md)
 takes an allocated CFG with parallel transfers and produces a CFG with
@@ -19,8 +19,14 @@ decisions are outside its scope.
 
 The [shared fixtures](../../tests/materializer_differential/fixtures/)
 use `x` and `d` for eight-byte accesses. The [Lean width fixture](fixtures/widths.json)
-also exercises `w` and `q`. The C++ runner and Python comparator support
-only the shared subset. Both runners reject version 1 input.
+also exercises `w` and `q`. Lean uses `t` for `GPR64Tagged` values.
+The C++ fixture runner and Python comparator accept only `x` and `d`.
+[Production AArch64](../../doc/jit-register-allocation-materialization.md#aarch64-instantiation)
+supports `GPR64Raw`, `GPR64Tagged` and `SIMD64`.
+
+Both runners reject earlier versions. To migrate a version 2 fixture, replace
+each `offset` with `byte_offset` equal to eight times the old value. The
+result must fit a signed 32-bit integer. Set `version` to 3.
 
 ## Running the materializers
 
@@ -198,14 +204,14 @@ The two phases before instruction 1 execute in order.
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "scratch": {
     "gpr":  { "saved": 16, "temporary": 17 },
     "simd": { "saved": 30, "temporary": 31 }
   },
   "stack_slots": [
-    { "kind": "spill_slot", "offset": -7 },
-    { "kind": "local_or_temporary", "offset": -2 }
+    { "kind": "spill_slot", "byte_offset": -56 },
+    { "kind": "local_or_temporary", "byte_offset": -16 }
   ],
   "blocks": [
     {
@@ -264,7 +270,7 @@ The two phases before instruction 1 execute in order.
 
 Write every integer field as plain decimal digits with no leading zeros
 except `0` itself. Only a negative stack offset takes a minus sign.
-Use `0` for zero and `2` for the version. Fractions, exponent notation and
+Use `0` for zero and `3` for the version. Fractions, exponent notation and
 negative zero are outside the shared format. The JSON parsers can disagree
 on these spellings. For example, Lean accepts `-0` as an ID and `2e0` as the
 version, while C++ rejects them.
@@ -273,9 +279,10 @@ version, while C++ rejects them.
 
 | Allocation type | Register | Stack | Saved | Temporary | Runners |
 |---|---|---|---|---|---|
-| GPR64 | `x3` | `xstack0` | `xsaved` | `xtemporary` | Lean and C++ |
+| GPR64Raw | `x3` | `xstack0` | `xsaved` | `xtemporary` | Lean and C++ |
+| GPR64Tagged | `t3` | `tstack0` | `tsaved` | `ttemporary` | Lean only |
 | SIMD64 | `d3` | `dstack0` | `dsaved` | `dtemporary` | Lean and C++ |
-| GPR32 | `w3` | `wstack0` | `wsaved` | `wtemporary` | Lean only |
+| GPR32Raw | `w3` | `wstack0` | `wsaved` | `wtemporary` | Lean only |
 | SIMD128 | `q3` | `qstack0` | `qsaved` | `qtemporary` | Lean only |
 
 Use lowercase names and unsigned decimal indices without leading zeros
@@ -289,9 +296,9 @@ name a reserved register as a program operand.
 Stack indices select entries in the zero-based `stack_slots` array.
 Each entry pairs a [kind](../../src/jit/physical_location.h)
 (`incoming_parameter`, `local_or_temporary`, `outgoing_call_argument` or
-`spill_slot`) with a signed 32-bit frame offset in eight-byte units.
-Require unique `(kind, offset)` pairs. Storage is the half-open byte range
-starting at `8 * offset` with the access width. Within one uninterrupted
+`spill_slot`) with a signed 32-bit `byte_offset` from the frame pointer.
+Require unique `(kind, byte_offset)` pairs. Storage is the half-open byte range
+starting at `byte_offset` with the access width. Within one uninterrupted
 sequence all stack ranges must be identical or disjoint. Aliases share
 dependencies, but the output preserves each actual access’s slot index.
 
@@ -330,13 +337,13 @@ store replaces it. A later phase can then read the GPR value via either
 
 [Opposing dependencies](../../tests/materializer_differential/fixtures/opposing_dependencies.json)
 isolates the acyclic case. A SIMD load must precede a GPR store at offset
-−7, while a GPR load must precede a SIMD store at offset −8. Neither class
+−56, while a GPR load must precede a SIMD store at offset −64. Neither class
 can run first in its entirety. The [expected graph](../../tests/materializer_differential/fixtures/opposing_dependencies.expected.json)
 loads both values before either store and needs no cycle save.
 
 ### Blocks and terminators
 
-Require integer `version` 2 and a nonempty array of blocks in source order. The first
+Require integer `version` 3 and a nonempty array of blocks in source order. The first
 is the normal entry. Block IDs and instruction IDs are unsigned 64-bit
 integers in separate namespaces. The same bound applies to branch targets
 and the source block ID in helper IDs. Each ID is unique within its

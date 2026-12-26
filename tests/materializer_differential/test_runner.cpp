@@ -23,10 +23,7 @@ namespace cl::jit::differential
         {
             ASSERT_EQ(expected.size(), actual.size());
             for(size_t i = 0; i < expected.size(); ++i)
-            {
-                EXPECT_EQ(expected[i].size(), actual[i].size());
-                EXPECT_EQ(expected[i].data(), actual[i].data());
-            }
+                EXPECT_EQ(&expected[i], &actual[i].get());
         }
     }  // namespace
 
@@ -52,7 +49,7 @@ namespace cl::jit::differential
             auto parameter = block->parameter_ids().front();
             EXPECT_FALSE(input.instruction_ids.contains(parameter));
             EXPECT_TRUE(input.schedule.before(parameter).empty());
-            expect_borrowed(source.entry, input.schedule.entry(block));
+            expect_borrowed(source.entry, input.schedule.entry(block->id()));
             ASSERT_EQ(source.body.size() + 1, block->instruction_ids().size());
             for(size_t j = 0; j < source.body.size(); ++j)
             {
@@ -67,7 +64,8 @@ namespace cl::jit::differential
             EXPECT_EQ(source.terminator.id, input.instruction_ids.at(id));
             expect_borrowed(source.terminator.before,
                             input.schedule.before(id));
-            expect_borrowed(source.terminator.exit, input.schedule.exit(block));
+            expect_borrowed(source.terminator.exit,
+                            input.schedule.exit(block->id()));
             auto edges = block->block_successor_edges();
             ASSERT_EQ(source.terminator.edges.size(), edges.size());
             for(size_t j = 0; j < edges.size(); ++j)
@@ -77,7 +75,7 @@ namespace cl::jit::differential
                 EXPECT_EQ(parameter,
                           edge->arguments().front().instruction_id());
                 expect_borrowed(source.terminator.edges[j].transfers,
-                                input.schedule.edge(edge));
+                                input.schedule.edge(edge->id()));
             }
         }
         auto arms = originals[0]->block_successor_edges();
@@ -126,7 +124,7 @@ namespace cl::jit::differential
     TEST(JitMaterializerRunner, SparseIdsAndCancelledSelfEdge)
     {
         const auto fixture = parse_fixture(R"({
-          "version":2,
+          "version":3,
           "scratch":{"gpr":{"saved":16,"temporary":17},"simd":{"saved":30,"temporary":31}},
           "stack_slots":[],
           "blocks":[
@@ -152,11 +150,12 @@ namespace cl::jit::differential
         auto id = loop->instruction_ids().back();
         EXPECT_EQ(13u, input.instruction_ids.at(id));
         const auto &source = fixture.blocks[1];
-        expect_borrowed(source.entry, input.schedule.entry(loop));
+        expect_borrowed(source.entry, input.schedule.entry(loop->id()));
         expect_borrowed(source.terminator.before, input.schedule.before(id));
-        expect_borrowed(source.terminator.exit, input.schedule.exit(loop));
+        expect_borrowed(source.terminator.exit,
+                        input.schedule.exit(loop->id()));
         expect_borrowed(source.terminator.edges[0].transfers,
-                        input.schedule.edge(back));
+                        input.schedule.edge(back->id()));
 
         auto [graph, overlay] = materialize_cfg(
             session, *input.graph, input.schedule, fixture.scratch);
@@ -181,9 +180,9 @@ namespace cl::jit::differential
         Json branch_input()
         {
             return Json::parse(R"({
-              "version":2,
+              "version":3,
               "scratch":{"gpr":{"saved":16,"temporary":17},"simd":{"saved":30,"temporary":31}},
-              "stack_slots":[{"kind":"spill_slot","offset":-3},{"kind":"local_or_temporary","offset":-9}],
+              "stack_slots":[{"kind":"spill_slot","byte_offset":-24},{"kind":"local_or_temporary","byte_offset":-72}],
               "blocks":[{"id":9,"entry":[],"body":[{"id":13,"before":[]}],
                 "terminator":{"id":7,"kind":"conditional_branch","before":[],"exit":[],
                   "true":{"target":9,"transfers":[[["xstack0","xstack1"],["xstack1","xstack0"]]]},
@@ -248,16 +247,16 @@ namespace cl::jit::differential
         auto changed = Json::parse(serialize_result(other, input, output));
         EXPECT_EQ(changed["blocks"][1]["body"][0],
                   Json::array({"load", "xtemporary", "xstack1"}));
-        other.slots[1] = {StackLocationKind::IncomingParameter, -3};
+        other.slots[1] = {StackLocationKind::IncomingParameter, -24};
         expect_rejection(other, input, output, "unmapped stack location");
-        other.slots[1] = {StackLocationKind::SpillSlot, -4};
+        other.slots[1] = {StackLocationKind::SpillSlot, -32};
         expect_rejection(other, input, output, "unmapped stack location");
     }
 
     TEST(JitMaterializerRunner, VerifiesEachRunIncludingEmptyRuns)
     {
         const Fixture fixture = parse_fixture(R"({
-          "version":2,
+          "version":3,
           "scratch":{"gpr":{"saved":16,"temporary":17},"simd":{"saved":30,"temporary":31}},
           "stack_slots":[],
           "blocks":[{"id":9,"entry":[[["x1","x2"]]],"body":[{"id":13,"before":[]}],

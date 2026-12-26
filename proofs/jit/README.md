@@ -1,12 +1,22 @@
 # CloverJIT
 
-This standalone Lean project models [JIT register allocation materialization](../../doc/jit-register-allocation-materialization.md).
-The [verification record](../../doc/jit-register-allocation-materialization.md#verification-record)
-summarizes the proof audit, differential comparisons and production checks.
+This Lean project models [JIT register allocation](../../doc/jit-register-allocation.md)
+and [transfer materialization](../../doc/jit-register-allocation-materialization.md).
 
-The Lean and C++ runners share [version 2](materializer-differential-format.md)
-[fixtures](../../tests/materializer_differential/fixtures/) for GPR64 and
-SIMD64. Lean also exercises GPR32 and SIMD128 independently.
+- [`allocation_correct`](CloverJIT/Allocation/Correctness.lean) starts from a
+  well-formed, feasible scan. Under the target and frame layout laws, every
+  permitted strategy completes, its trace replays, projected occupants do
+  not interfere and publication agrees with the scan.
+- [`allocation_materialize_sound`](CloverJIT/Allocation/Materialization.lean)
+  additionally assumes that block exits match the scan. Each materialized
+  block refines its published parallel schedule, including every outgoing arm.
+
+The [proof boundary](../../doc/jit-register-allocation.md#verification-and-limitations)
+leaves scan fidelity and instruction semantics to the scanner and backend.
+Differential tests compare the implementations at two boundaries. The
+[allocator](#allocation-problem-format-v1) consumes a scanned problem.
+The [materializer](materializer-differential-format.md) consumes a graph
+and transfer schedule independently of the allocator's strategy.
 
 ## Build
 
@@ -22,16 +32,361 @@ The default target checks the model, examples, proofs and axiom audit
 with warnings treated as errors. The project uses only the bundled Lean libraries and builds
 independently of the VM.
 
-In [Clang Debug CI](../../.github/workflows/cmake-multi-platform.yml),
-the JIT checks follow the GC checks. The job runs the default Lean build
-and the three suites below, then compares Lean with the C++ runner from
-the same build. It runs the Python suite and 100 generated comparisons
-at seed 4200. The [full campaign](materializer-differential-format.md#bounded-hypothesis-campaigns)
+[Clang Debug CI](../../.github/workflows/cmake-multi-platform.yml) builds
+the project and runs `allocator_format_tests`, `allocator_runner_tests` and
+the three materializer suites below. It compares both Lean runners with
+their C++ counterparts and runs the materializer Python suite and 100
+generated comparisons at seed 4200. The [full campaign](materializer-differential-format.md#bounded-hypothesis-campaigns)
 uses five seeds and runs separately.
+
+## Allocation problem format v1
+
+The [example](fixtures/allocation.json) contains the entire input to
+packing. Run `lake exe allocator_format_tests` from `proofs/jit` to check the
+[decoder](CloverJIT/AllocationDifferential/Format.lean) and the example.
+The decoder checks `Config.Valid` and `WellFormed`. A well-formed problem
+with conflicting fixed locations or insufficient registers still decodes.
+Use `Problem.feasible` to check it separately.
+
+The [C++ problem decoder](../../tests/allocation_differential/format.cpp)
+reads the same five fields into an allocation target, fixed cells, frequency
+intervals and a live range scan. It checks well-formedness before returning.
+The caller checks feasibility separately. The problem decoder takes only the
+problem fields. Action decoding belongs to the runner.
+
+The five problem fields below are required. Fixtures can also supply an
+optional [actions array](#explicit-allocation-actions). Unknown fields are rejected.
+Instruction and edge IDs fit unsigned 32 bits, including in action anchors.
+Frame offsets are signed 32-bit byte displacements. Other integers must fit
+unsigned 64 bits. Each occurrence must also leave room for the next
+Early position, so the largest occurrence position is 2⁶⁴ − 3.
+
+- `version` is 1.
+- `target` gives the `gpr` and `simd` pools and a `fixed_cells` array.
+  Each pool gives the ordered `allocatable` register numbers and two
+  distinct reserved numbers, `saved` and `temporary`. Numbers range from
+  0 to 63. Each fixed cell has a signed `byte_offset` and a `size` of 4,
+  8 or 16 bytes. The table resolves fixture indices and reserves space for
+  frame layout. Only cells referenced by fixed occurrences participate in
+  `WellFormed`. Those extents must be identical or disjoint regardless of timing.
+- `frequencies` is a nonempty array of `[start, frequency]` pairs.
+  Starts are strictly increasing even positions beginning at zero.
+  Frequencies range from 1 to 10⁹. Each applies until the next start,
+  with the last applying to all remaining positions. The decoder
+  coalesces adjacent runs of equal frequency. For example,
+  `[[0, 1], [6, 10]]` gives positions 0–5 frequency 1 and positions
+  6 onward frequency 10. The [weight calculation](CloverJIT/Allocation/Frequency.lean)
+  uses the frequency at each marked occurrence's position.
+- `live_ranges` contains each range's `type` and ordered `occurrences`.
+  An occurrence supplies a numerical `position` (even Early, odd Late),
+  explicit `kind` (`def` or `use`), `anchor` and `requirement`. Anchors are `["result", instructionId]`,
+  `["edge_argument", edgeId, index]` or `[kind, instructionId, index]`
+  for `operand`, `temporary` and `clobber`.
+- `connections` lists `["block_edge", argumentAnchor, parameterAnchor]`
+  and `["same_as_input", inputAnchor, resultAnchor]` in packing order.
+  An edge connects an edge argument to a parameter result. A reused
+  operand and its result must name the same instruction. The decoder
+  retains only the IDs and index needed to reconstruct both anchors.
+  Each connection generates one merge request. In the example, the ranges
+  feeding parameter 12 overlap, so reversing the two edge connections
+  changes which one joins the parameter's bundle.
+
+Requirements are `any_location`, `any_location_prefer_register`, `any_register`
+or a typed fixed location. The two flexible forms accept identical locations.
+Only the second contributes register benefit. Register-only requirements
+always contribute benefit and fixed stack locations never do.
+The types `gpr32_raw`, `gpr64_raw`, `gpr64_tagged`, `simd64` and `simd128` use the
+materializer prefixes `w`, `x`, `t`, `d` and `q` respectively. For example,
+`x0` selects GPR 0 and `xstack0` selects the first fixed cell.
+
+## Allocator inspection runner
+
+From `proofs/jit`, inspect the initial assignment after packing and run
+the CLI and summary checks.
+
+```sh
+lake exe allocator_lean fixtures/allocation.json
+lake exe allocator_runner_tests
+```
+
+The [runner](CloverJIT/AllocationDifferential/Runner.lean) writes one JSON
+object to stdout. Invalid input produces a diagnostic on stderr and a
+nonzero exit code. Well-formed infeasible problems produce an inspection
+with `feasible` set to false.
+
+In the [expected output](fixtures/allocation.expected.json), `bundles[i]`
+gives the allocation type and ordered anchors. The corresponding
+`assignment[i][j]` describes slice `j` of bundle `i`. Both indices start at
+zero. Initially each bundle has one unassigned slice.
+
+The first occurrence anchor identifies the bundle throughout allocation.
+Packing preserves globally unique anchors and every bundle starts with a
+definition, so ties are impossible. Both runners should order bundles by
+this anchor, first by kind (`operand`, `result`, `temporary`, `clobber`,
+`edge_argument`), then by numeric ID and finally by numeric index where
+present. This leaves occurrence order within each bundle unchanged.
+
+- `begin` and `end` delimit a half-open range of occurrence indices.
+  `incoming` and `outgoing` are optional transfer positions. Each pair in
+  `coverage` is a half-open interval of physical positions.
+- `requirement` gives the intersection of the selected requirements.
+  An empty slice accepts `any_location`. For `incompatible` slices,
+  `first_incompatible` identifies the first conflicting occurrence by
+  index in the bundle. Otherwise the index is null.
+- `splittable`, `rank` and `weight` report the allocator's own calculations.
+  `location` is null until placement. Physical locations use the input
+  spelling. Logical spills use `{"spill": 0, "size": 8}` for the first
+  eight-byte slot. Each size class starts at zero. A placement may reuse
+  an available slot or create the next slot in that class. Skipping an
+  index rejects the action and leaves the assignment unchanged.
+
+Bundle 0 illustrates why a feasible problem can contain an incompatible
+slice. Its first occurrence requires `xstack0` and occurrence 3 requires
+`x0`. The slice can split to satisfy both.
+
+### Explicit allocation actions
+
+Run `lake exe allocator_lean fixtures/allocation-actions.json` to inspect
+[an eviction and retry](fixtures/allocation-actions.json). The temporary
+takes `x0` from two lower-ranked slices. An attempt to reclaim `x0` fails,
+then both displaced slices take `x1` at disjoint positions.
+
+Each entry of `actions` names one operation. For example, these actions
+split the first bundle of [the packing example](fixtures/allocation.json)
+before an independent definition and place both children.
+
+```json
+[
+  {"split": {"bundle": ["result", 10], "slice": 0, "index": 2, "transfer": null}},
+  {"place": {"bundle": ["result", 10], "slice": 0, "location": "xstack0"}},
+  {"place": {"bundle": ["result", 10], "slice": 1, "location": "x0"}}
+]
+```
+
+- `bundle` is the first anchor of a packed bundle. `slice` selects its current slice at
+  the time of the action. A split replaces that slice with two children.
+- A split's `index` is an absolute occurrence index in the immutable
+  bundle. Supply a numerical transfer position within a value or `null`
+  before an independent definition.
+- A placement uses the same physical or logical location spelling as the
+  output. Lean checks suitability, interference and eviction priority.
+
+The top-level `assignment` remains the initial state. When `actions` is
+present, `steps` contains one `{accepted, assignment}` object per attempt
+in order. Rejection leaves the assignment unchanged and execution continues.
+A missing slice, illegal cut or prohibited placement is a rejected attempt.
+An unknown bundle, invalid location spelling or wrong allocation type
+prevents decoding. The CLI fails without emitting any partial result.
+
+Both decoders require 32 bytes of signed 32-bit displacement space per
+explicit action below the lower of zero and the lowest declared cell offset.
+This conservative bound covers one 16-byte spill and up to 15 bytes of
+alignment padding, even if every action creates a fresh slot.
+
+For differential testing, run `allocator_lean --compact FILE`. This uses
+the same action loop and returns `feasible`, `bundles`, an `accepted` array
+of booleans in attempt order and the **final** `assignment`. Missing or
+empty `actions` give an empty array and the initial assignment. Compact
+mode skips intermediate snapshots and includes [automatic publication](#automatic-publication)
+for a complete result.
+
+### Reference allocation
+
+Run the [reference strategy](CloverJIT/Allocation/ReferenceStrategy.lean)
+from the initial assignment after packing.
+
+```sh
+lake exe allocator_lean --reference fixtures/allocation.json
+```
+
+The runner validates any fixture actions but leaves the strategy to choose
+its own steps. It selects the first pending slice in bundle and slice order,
+tries a required fixed location or probes registers in target order, then
+tries a fresh spill slot if allowed or a legal split otherwise. Placement
+can evict lower-priority occupants.
+
+The [example result](fixtures/allocation.reference.expected.json) contains
+the packed bundles, feasibility, final `assignment` and a `trace` of successful
+actions in fixture format. The example splits bundle `["result", 10]` at index 1
+with a transfer at position 4, then makes three placements.
+
+- `outcome: "complete"` means every slice has a location.
+- `outcome: "blocked"` includes a `blocked` object identifying the bundle and
+  current slice for which no legal action exists. The assignment and trace
+  show the state reached before that decision. This is a successful CLI run.
+
+To inspect intermediate assignments, put the trace in the fixture's
+`actions` field and run the default inspection mode.
+
+### Allocation search
+
+From `proofs/jit`, compare the reference strategy with a bounded depth-first
+search using the same packing, problem and eviction weights.
+
+```sh
+lake exe allocator_lean --search 100 fixtures/allocation-reload.json
+```
+
+The [example report](fixtures/allocation-reload.search.expected.json)
+shows a reload moving from position 4 (frequency 10) to position 2
+(frequency 1). The estimated cost drops from 40 to 4. Both allocations
+emit one load.
+
+The nonnegative limit counts distinct assignments, including the initial
+state. The runner validates supplied actions but starts from scratch.
+Search requires eight-byte allocation types so every potential spill fits
+the fixture frame. Other modes still accept narrower and wider types.
+
+- `search` reports the limit, distinct states visited, completions,
+  duplicate visits and unfinished dead ends. `limit_reached` becomes true
+  only when another unseen state would exceed the limit. The limit bounds
+  visits, not the number of successors generated at a single state.
+- `reference` contains the reference score and counts, or `null` if blocked.
+  The search budget does not apply to the reference run.
+- `best` contains the lowest score found, counts, trace, assignment and
+  publication. Ties retain the first trace. Copy `best.trace` into the
+  input's `actions` to inspect every step. A null `best` means no complete
+  assignment was found within the budget. Check `limit_reached` to
+  distinguish truncation from exhaustion.
+
+The [scorer](CloverJIT/AllocationDifferential/Cost.lean) weights each count
+by estimated execution frequency. Each move, emitter fixup and marked stack
+occurrence costs one unit. Each load and store costs four. Split and edge
+phases are lowered independently, so cancellations across phases can make
+the actual emitted sequence shorter.
+
+### Differential scan validation and packing
+
+After building Lean and the Debug C++ targets, run these commands from the
+repository root.
+
+```sh
+python3 -m unittest discover -s tests/allocation_differential
+python3 tests/allocation_differential/compare.py proofs/jit/fixtures/allocation-blocked.json
+```
+
+When invoked directly, `allocator_cpp FILE` accepts optional split and placement
+actions and reports feasibility, bundles, acceptance bits and the final
+assignment in C++ bundle order. Complete partitions also report `publication`
+before graph attachment, using the same typed locations and destination-first
+moves as Lean. Spill indices follow the fixed cells. The runner reports
+`publication_error` if a used spill has an unsupported width or exceeds the
+signed offset limit in the Lean fixture layout.
+
+Each action selects a slice by its current
+partition index. An unknown bundle fails the fixture. A missing slice or
+illegal cut adds
+`false` to `accepted` and leaves the partition unchanged.
+
+The [comparison harness](../../tests/allocation_differential/compare.py)
+passes the same problem and actions to `allocator_lean --compact` and
+`allocator_cpp`. Both runners must agree on fixture rejection. For decoded
+fixtures, the harness compares feasibility, one acceptance bit per attempt
+and the final assignment. With no actions this checks the initial state.
+It pairs each bundle with its active partition before sorting bundles by
+first anchor. Occurrence and slice order within each bundle must match.
+The [split tests](../../tests/allocation_differential/test_splits.py) batch
+independent candidate cuts in one fixture and use separate sequences to
+exercise changing partition indices.
+
+For complete partitions the harness compares published locations by occurrence
+anchor and parallel transfers by split position or edge ID. Move order inside
+a parallel transfer is immaterial. Each destination must be unique by storage
+identity, even across different typed views of a register or stack cell.
+Comparison retains the access type and move direction. Fixed cell aliases
+compare by extent and spills by logical slot index. Both runners must report
+the expected fixture layout error when a used spill cannot be published.
+
+The harness compares bounds, split points, coverage, requirement, first
+incompatible occurrence, splittability, eviction rank, weight and location.
+Touching intervals remain distinct. Fixed stack requirements compare by
+byte offset and width because different fixture indices can name the same
+cell. The C++ runner checks the occurrence-to-interval index against the definition
+order. It also resolves both endpoints of every translated connection
+and checks their anchors against the scan. A translation failure is a
+runner error, distinct from rejecting the input.
+
+The [scanner test](../../tests/allocation_differential/test_scanner.py)
+runs `JitAllocationScanner.*` and reads each ordered allocation problem
+from the GoogleTest JSON property `allocation_problem`. Each scan must be
+feasible, agree through packing and initial assignment, and reach
+`outcome: "complete"` under `allocator_lean --reference`. The test then
+replays the reference trace in both runners. Every action must succeed,
+and the final partitions and publications must agree. Replay checks how
+the runners apply the same decisions. The production C++ strategy remains
+free to choose different slices, locations and cuts.
+
+Set `ALLOCATOR_CPP` and `TEST_CLOVERVM` to use the C++ runner and test
+binary outside `build-debug`.
+
+### Shared allocator fixtures
+
+Run `lake exe allocator_runner_tests` after the build. Each input in
+[fixtures](fixtures/) has a matching `.expected.json` for inspection,
+`.reference.expected.json` for `--reference` or `.search.expected.json` for
+`--search` with the recorded limit. Compare parsed JSON, preserving
+array order. Inspection includes the full assignment after each action,
+including rejected attempts. Reference traces describe Lean's strategy.
+Other strategies can make different legal choices.
+
+| Input | What to check |
+| --- | --- |
+| [Packing](fixtures/allocation.json) and [reversed requests](fixtures/allocation-reversed.json) | The first competing edge wins the merge. |
+| [Fan-out](fixtures/allocation-fanout.json) | Both destinations read the same spill slot at position 4. |
+| [Eviction](fixtures/allocation-actions.json) | The rejected retry leaves the assignment unchanged. |
+| [Spill reuse](fixtures/allocation-spill-reuse.json) | Three allocation types reuse one eight-byte slot. |
+| [Blocked](fixtures/allocation-blocked.json) | Reference allocation preserves the successful prefix and reports the pending slice. |
+| [Duplicate anchor](fixtures/allocation-duplicate-anchor.json) and [unknown bundle](fixtures/allocation-unknown-bundle.json) | Decoding fails in all three modes. |
+
+An expected file containing `{"decode_error": true}` tells the test harness
+to require a failed invocation with empty stdout. The CLI writes the
+diagnostic to stderr. Its wording is specific to each implementation.
+
+### Automatic publication
+
+Inspection, compact and reference modes publish the final assignment when
+every slice has a location. Inspection and compact modes use the state
+after the last attempted action.
+In reference mode it is the strategy's completed result. Search publishes
+its best completion under `best.publication`. Each publication contains
+three arrays.
+
+- `occurrences` pairs each anchor with its typed physical location.
+- `splits` groups parallel moves by numerical `position`.
+- `edges` groups parallel moves by `edge` ID.
+
+Each move is `[destination, source]`. All moves in a group read the incoming
+state. Publication drops identities and omits empty groups. In the
+[reference result](fixtures/allocation.reference.expected.json), position
+4 loads `x0` from `xstack0`. Edge 7 already has its argument in `x0`, so
+only edge 8 needs a move from `x1` to `x0`.
+
+Incomplete and blocked runs omit publication. If a completed assignment
+uses a spill of another width, the runner preserves the result and returns
+`"publication_error": "unsupported_spill_width"` in place of `publication`.
+The [agreement theorem](CloverJIT/Allocation/Correctness.lean) applies to
+the Lean publication before JSON serialization.
+
+### Allocator fixture frame layout
+
+The [fixture layout](CloverJIT/AllocationDifferential/FrameLayout.lean)
+projects eight-byte spills for publication. Take the greatest exclusive
+end of the declared fixed cells or zero, whichever is larger. Round up to
+a multiple of eight to obtain the spill base. Slot `i` starts at
+`base + 8 * i` and has fixture index `fixed_cells.length + i`.
+
+The executable `EightByteSpills` check applies to the spill slots used by
+the assignment. Fixed cells and register assignments retain their existing
+widths. GPR64Raw, GPR64Tagged and SIMD64 share the same slot numbering.
+`frameLayoutLaws` proves alignment, stable offsets and disjoint storage for
+distinct spill slots and fixed cells. Inspection and reference allocation
+still report logical spill IDs. If any used spill starts outside the signed
+32-bit byte range, the runner retains the assignment and reports
+`"publication_error": "frame_offset_overflow"` instead of a publication.
 
 ## Materializer differential runner
 
-From `proofs/jit`, run the [v2 example](fixtures/example.json) and compare
+From `proofs/jit`, run the [v3 example](fixtures/example.json) and compare
 the result with its [expected CFG](fixtures/example.expected.json).
 
 ```sh
@@ -64,10 +419,11 @@ The JSON adapters are outside the proof and axiom audit.
 ### Checking the C++ implementation
 
 The [C++ runner](../../tests/materializer_differential/runner.cpp) and
-[AArch64 backend](../../src/jit/aarch64_backend.cpp) call the same
-`materialize_cfg`. The runner supplies explicit schedules, including slot
-reuse that the current allocator avoids. It checks the emitted copies and
-serializes the assembled graph before layout and machine code emission.
+[production driver](../../src/jit/regalloc/allocator.cpp) call the same
+`materialize_cfg`. The runner supplies explicit schedules, checks the
+emitted copies and serializes the graph before layout and machine code
+emission. A phase can read one register class from a stack slot and write
+another to that same slot when their lifetimes meet at the transfer.
 
 After building Lean, run `ninja -C build-debug check_materializer_cpp`
 from the repository root with a configured Debug build. Follow the

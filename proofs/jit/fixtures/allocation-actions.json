@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "target": {
+    "gpr": {"allocatable": [0, 1], "saved": 16, "temporary": 17},
+    "simd": {"allocatable": [], "saved": 30, "temporary": 31},
+    "fixed_cells": []
+  },
+  "frequencies": [[0, 1]],
+  "live_ranges": [
+    {"type": "gpr64_raw", "occurrences": [
+      {"position": 1, "kind": "def", "anchor": ["result", 0],
+       "requirement": "any_location"},
+      {"position": 2, "kind": "use", "anchor": ["operand", 1, 0],
+       "requirement": "any_register"}
+    ]},
+    {"type": "gpr64_raw", "occurrences": [
+      {"position": 3, "kind": "def", "anchor": ["result", 1],
+       "requirement": "any_register"}
+    ]},
+    {"type": "gpr64_raw", "occurrences": [
+      {"position": 2, "kind": "def", "anchor": ["temporary", 1, 0],
+       "requirement": "any_register"}
+    ]}
+  ],
+  "connections": [],
+  "actions": [
+    {"split": {"bundle": ["result", 0], "slice": 0, "index": 1, "transfer": 2}},
+    {"place": {"bundle": ["result", 0], "slice": 0, "location": "x0"}},
+    {"place": {"bundle": ["result", 0], "slice": 1, "location": "x0"}},
+    {"place": {"bundle": ["result", 1], "slice": 0, "location": "x0"}},
+    {"place": {"bundle": ["temporary", 1, 0], "slice": 0, "location": "x0"}},
+    {"place": {"bundle": ["result", 0], "slice": 1, "location": "x0"}},
+    {"place": {"bundle": ["result", 0], "slice": 1, "location": "x1"}},
+    {"place": {"bundle": ["result", 1], "slice": 0, "location": "x1"}}
+  ]
+}

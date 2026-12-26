@@ -189,15 +189,48 @@ add_library(libclovervm_objects OBJECT
     jit/allocation_constraints.cpp
     jit/allocation_constraints.h
     jit/physical_location.h
-    jit/allocation_publication.cpp
-    jit/allocation_problem.cpp
-    jit/allocation_problem.h
-    jit/allocation_bundles.cpp
-    jit/allocation_print.cpp
-    jit/allocation_verifier.cpp
-    jit/bundle_location_assignments.h
-    jit/bundle_splitter.cpp
+    jit/allocation_target.h
+    jit/regalloc/allocation_state.cpp
+    jit/regalloc/allocation_state.h
+    jit/regalloc/allocator.cpp
+    jit/regalloc/allocator.h
+    jit/regalloc/allocator_internal.h
+    jit/regalloc/assignment.cpp
+    jit/regalloc/assignment.h
+    jit/regalloc/frequency.h
+    jit/regalloc/live_range_scanner.cpp
+    jit/regalloc/live_range_scanner.h
+    jit/regalloc/numbering.h
+    jit/regalloc/packing.cpp
+    jit/regalloc/packing.h
+    jit/regalloc/coverage.cpp
+    jit/regalloc/coverage.h
+    jit/regalloc/occupancy.h
+    jit/regalloc/overlap.h
+    jit/regalloc/place.cpp
+    jit/regalloc/place.h
+    jit/regalloc/preferences.cpp
+    jit/regalloc/preferences.h
+    jit/regalloc/problem.cpp
+    jit/regalloc/problem.h
+    jit/regalloc/publication.cpp
+    jit/regalloc/publication.h
+    jit/regalloc/priority.cpp
+    jit/regalloc/priority.h
+    jit/regalloc/placement_search.cpp
+    jit/regalloc/placement_search.h
+    jit/regalloc/probe_order.cpp
+    jit/regalloc/probe_order.h
+    jit/regalloc/requirements.cpp
+    jit/regalloc/requirements.h
+    jit/regalloc/slice_bounds.h
+    jit/regalloc/split.cpp
+    jit/regalloc/split.h
+    jit/regalloc/split_strategy.cpp
+    jit/regalloc/split_strategy.h
+    jit/allocation_type.h
     jit/block_fixed_point.h
+    jit/block_id.h
     jit/block_order.cpp
     jit/block_order.h
     jit/block_parameter_join.cpp
@@ -213,6 +246,7 @@ add_library(libclovervm_objects OBJECT
     jit/constant_folding.h
     jit/control_flow_graph.cpp
     jit/control_flow_graph.h
+    jit/control_flow_graph_id.h
     jit/core_bytecode_translator.cpp
     jit/core_bytecode_translator.h
     jit/core_ir_optimization.cpp
@@ -239,6 +273,7 @@ add_library(libclovervm_objects OBJECT
     jit/code_cache.h
     jit/instruction.cpp
     jit/instruction.h
+    jit/instruction_id.h
     jit/instruction_reconstruction.h
     jit/instruction_traversal.h
     jit/ir_print.cpp
@@ -251,22 +286,17 @@ add_library(libclovervm_objects OBJECT
     jit/jit_compiler.h
     jit/jit_code_object.cpp
     jit/jit_code_object.h
-    jit/live_range_scanner.cpp
-    jit/location_constraint_splitter.cpp
     jit/code_cache_types.h
     jit/machine_address.h
     jit/machine_address_internal.h
     jit/machine_code_emitter.h
-    jit/object_pool.h
     jit/platform_code_memory.h
     jit/physical_register.cpp
     jit/physical_register.h
     jit/preferred_code_memory.cpp
-    jit/register_allocator.h
-    jit/register_allocator.cpp
-    jit/register_assigner.cpp
-    jit/register_allocator_internal.h
-    jit/serial.h
+    jit/register_allocation_error.h
+    jit/register_transfer_schedule.cpp
+    jit/register_transfer_schedule.h
     jit/side_exit_binding.h
     jit/side_exit_region.cpp
     jit/side_exit_region.h

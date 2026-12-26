@@ -119,20 +119,20 @@ namespace cl::jit
         std::array order = {x0, x1};
         RegisterClassDefinition gpr(RegisterClass::GPR, order, gpr_scratch);
         RegisterClassDefinition simd(RegisterClass::SIMD, {}, simd_scratch);
-        EXPECT_DEATH((void)AllocationConstraints({}, {}),
-                     "missing JIT register class definition");
-        EXPECT_DEATH((void)AllocationConstraints({gpr}, {}),
-                     "missing JIT register class definition");
-        EXPECT_DEATH((void)AllocationConstraints({simd}, {}),
-                     "missing JIT register class definition");
-        EXPECT_DEATH((void)AllocationConstraints({gpr, gpr}, {}),
-                     "duplicate JIT register class definition");
+        static_assert(!std::is_default_constructible_v<AllocationTarget>);
+        static_assert(!std::is_constructible_v<AllocationTarget,
+                                               RegisterClassDefinition>);
+        EXPECT_DEATH((void)AllocationTarget(gpr, gpr),
+                     "target register classes");
+        EXPECT_DEATH((void)AllocationTarget(simd, simd),
+                     "target register classes");
 
-        AllocationConstraints constraints({simd, gpr}, {});
-        EXPECT_TRUE(constraints.register_class(RegisterClass::SIMD)
+        AllocationConstraints constraints({gpr, simd}, {});
+        EXPECT_TRUE(constraints.target()
+                        .register_class(RegisterClass::SIMD)
                         .allocation_order()
                         .empty());
-        auto scratch = constraints.materialization_scratch();
+        auto scratch = constraints.target().materialization_scratch();
         EXPECT_EQ(gpr_scratch.saved, scratch.gpr.saved);
         EXPECT_EQ(gpr_scratch.temporary, scratch.gpr.temporary);
         EXPECT_EQ(simd_scratch.saved, scratch.simd.saved);
@@ -150,8 +150,8 @@ namespace cl::jit
         EXPECT_EQ(StackLocationKind::OutgoingCallArgument, outgoing.kind());
         EXPECT_EQ(StackLocationKind::LocalOrTemporary, local.kind());
         EXPECT_EQ(StackLocationKind::SpillSlot, spill.kind());
-        EXPECT_EQ(7, incoming.frame_offset());
-        EXPECT_EQ(-19, spill.frame_offset());
+        EXPECT_EQ(7, incoming.byte_offset());
+        EXPECT_EQ(-19, spill.byte_offset());
         EXPECT_TRUE(incoming.aliases(outgoing));
         EXPECT_FALSE(incoming.aliases(local));
     }
@@ -187,8 +187,7 @@ namespace cl::jit
         EXPECT_EQ(2, locations.at(outgoing));
     }
 
-    TEST(JitLocationRequirement,
-         RepresentsAnyLocationFixedOperandCopyAndSameAsInput)
+    TEST(JitLocationRequirement, RepresentsLocationRequirements)
     {
         LocationRequirement any_location = LocationRequirement::any_location();
         EXPECT_EQ(LocationRequirement::Kind::AnyLocation, any_location.kind());
@@ -207,13 +206,7 @@ namespace cl::jit
             LocationRequirement::fixed(PhysicalLocation::stack(
                 StackLocation(StackLocationKind::OutgoingCallArgument, -17)));
         EXPECT_EQ(LocationRequirement::Kind::FixedLocation, fixed_stack.kind());
-        EXPECT_EQ(-17, fixed_stack.fixed_location().stack().frame_offset());
-
-        LocationRequirement fixed_operand_copy =
-            LocationRequirement::fixed_operand_copy(x63);
-        EXPECT_EQ(LocationRequirement::Kind::FixedOperandCopy,
-                  fixed_operand_copy.kind());
-        EXPECT_EQ(x63, fixed_operand_copy.fixed_operand_copy_register());
+        EXPECT_EQ(-17, fixed_stack.fixed_location().stack().byte_offset());
 
         LocationRequirement same = LocationRequirement::same_as_input(1234);
         EXPECT_EQ(LocationRequirement::Kind::SameAsInput, same.kind());
@@ -245,9 +238,6 @@ namespace cl::jit
         EXPECT_DEATH(
             (void)TemporaryConstraint(LocationRequirement::any_location()),
             "temporary cannot accept any location");
-        EXPECT_DEATH((void)TemporaryConstraint(
-                         LocationRequirement::fixed_operand_copy(x0)),
-                     "temporary cannot have a FixedOperandCopy");
         EXPECT_DEATH(
             {
                 InstructionAllocationConstraints invalid(
@@ -257,16 +247,6 @@ namespace cl::jit
                 invalid.validate(*session.storage());
             },
             "result cannot accept any location");
-        EXPECT_DEATH(
-            {
-                InstructionAllocationConstraints invalid(
-                    move, {},
-                    ResultConstraint{
-                        AccessTiming::Late,
-                        LocationRequirement::fixed_operand_copy(x0)});
-                invalid.validate(*session.storage());
-            },
-            "result cannot have a FixedOperandCopy");
     }
 
     TEST(JitAllocationConstraints, ValidatesFixedInstructionShape)
@@ -334,6 +314,20 @@ namespace cl::jit
 
         EXPECT_TRUE(constraints.input_overrides().empty());
         EXPECT_FALSE(constraints.result_override().has_value());
+    }
+
+    TEST(JitAllocationConstraints, MapsValueRepresentationsToAllocationTypes)
+    {
+        using enum ValueRepresentation;
+        EXPECT_EQ(AllocationType::GPR64Tagged,
+                  allocation_type_for_representation(TaggedValue));
+        EXPECT_EQ(AllocationType::GPR64Raw,
+                  allocation_type_for_representation(Pointer));
+        EXPECT_EQ(AllocationType::SIMD64,
+                  allocation_type_for_representation(F64));
+        for(ValueRepresentation invalid: {None, Count})
+            EXPECT_DEATH((void)allocation_type_for_representation(invalid),
+                         "no allocation type");
     }
 
     TEST(JitAllocationConstraints, MapsValueRepresentationsToRegisterClasses)
@@ -465,36 +459,6 @@ namespace cl::jit
             {}, x0_clobber);
         EXPECT_TRUE(allowed.clobbers().contains(x0));
 
-        InstructionAllocationConstraints operand_copy_allowed(
-            move,
-            {{0, AccessTiming::Early,
-              LocationRequirement::fixed_operand_copy(x0)}},
-            ResultConstraint{
-                AccessTiming::Late,
-                LocationRequirement::any_register(RegisterClass::GPR)},
-            {}, x0_clobber);
-        EXPECT_TRUE(operand_copy_allowed.clobbers().contains(x0));
-
-        EXPECT_DEATH(
-            {
-                InstructionAllocationConstraints invalid(
-                    move, {{0, AccessTiming::Early,
-                            LocationRequirement::fixed_operand_copy(x0)}});
-                invalid.validate(*session.storage());
-            },
-            "FixedOperandCopy destination must be clobbered");
-
-        EXPECT_DEATH(
-            {
-                InstructionAllocationConstraints invalid(
-                    move,
-                    {{0, AccessTiming::Late,
-                      LocationRequirement::fixed_operand_copy(x0)}},
-                    std::nullopt, {}, x0_clobber);
-                invalid.validate(*session.storage());
-            },
-            "FixedOperandCopy must be an Early input");
-
         EXPECT_DEATH(
             {
                 InstructionAllocationConstraints invalid(
@@ -533,16 +497,34 @@ namespace cl::jit
             },
             "clobber collides with a fixed temporary");
 
+        // SameAsInput leaves the result free to use a different register.
+        for(AccessTiming timing: {AccessTiming::Early, AccessTiming::Late})
+        {
+            InstructionAllocationConstraints reuse(
+                move, {{0, timing, fixed(x0)}},
+                ResultConstraint{AccessTiming::Late,
+                                 LocationRequirement::same_as_input(0)},
+                {}, x0_clobber);
+            reuse.validate(*session.storage());
+        }
+
+        // The other input is effectively Late even with an Early override.
+        F64Ref lhs(builder.make_instruction<ParameterF64Instruction>());
+        F64Ref rhs(builder.make_instruction<ParameterF64Instruction>());
+        AddF64Instruction add =
+            builder.make_instruction<AddF64Instruction>(lhs, rhs);
+        RegisterSet d0_clobber;
+        d0_clobber.insert(d0);
         EXPECT_DEATH(
             {
                 InstructionAllocationConstraints invalid(
-                    move, {{0, AccessTiming::Early, fixed(x0)}},
+                    add, {{1, AccessTiming::Early, fixed(d0)}},
                     ResultConstraint{AccessTiming::Late,
                                      LocationRequirement::same_as_input(0)},
-                    {}, x0_clobber);
+                    {}, d0_clobber);
                 invalid.validate(*session.storage());
             },
-            "clobber collides with a fixed result");
+            "clobber collides with a fixed late input");
     }
 
 }  // namespace cl::jit

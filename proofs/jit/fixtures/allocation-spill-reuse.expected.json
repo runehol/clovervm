@@ -1,0 +1,92 @@
+{
+  "assignment": [
+    [{
+      "begin": 0, "end": 1, "incoming": null, "outgoing": null,
+      "coverage": [[1, 2]], "requirement": "any_location", "first_incompatible": null,
+      "splittable": false, "rank": 0, "weight": 0, "location": null
+    }],
+    [{
+      "begin": 0, "end": 1, "incoming": null, "outgoing": null,
+      "coverage": [[2, 4]], "requirement": "any_location", "first_incompatible": null,
+      "splittable": false, "rank": 0, "weight": 0, "location": null
+    }],
+    [{
+      "begin": 0, "end": 1, "incoming": null, "outgoing": null,
+      "coverage": [[4, 6]], "requirement": "any_location", "first_incompatible": null,
+      "splittable": false, "rank": 0, "weight": 0, "location": null
+    }]
+  ],
+  "bundles": [
+    {"anchors": [["result", 1]], "type": "gpr64_raw"},
+    {"anchors": [["result", 2]], "type": "simd64"},
+    {"anchors": [["result", 4]], "type": "gpr64_tagged"}
+  ],
+  "feasible": true,
+  "publication": {
+    "edges": [],
+    "occurrences": [[["result", 1], "xstack1"], [["result", 2], "dstack1"], [["result", 4], "tstack1"]],
+    "splits": []
+  },
+  "steps": [
+    {
+      "accepted": true,
+      "assignment": [
+        [{
+          "begin": 0, "end": 1, "incoming": null, "outgoing": null,
+          "coverage": [[1, 2]], "requirement": "any_location", "first_incompatible": null,
+          "splittable": false, "rank": 0, "weight": 0, "location": {"size": 8, "spill": 0}
+        }],
+        [{
+          "begin": 0, "end": 1, "incoming": null, "outgoing": null,
+          "coverage": [[2, 4]], "requirement": "any_location", "first_incompatible": null,
+          "splittable": false, "rank": 0, "weight": 0, "location": null
+        }],
+        [{
+          "begin": 0, "end": 1, "incoming": null, "outgoing": null,
+          "coverage": [[4, 6]], "requirement": "any_location", "first_incompatible": null,
+          "splittable": false, "rank": 0, "weight": 0, "location": null
+        }]
+      ]
+    },
+    {
+      "accepted": true,
+      "assignment": [
+        [{
+          "begin": 0, "end": 1, "incoming": null, "outgoing": null,
+          "coverage": [[1, 2]], "requirement": "any_location", "first_incompatible": null,
+          "splittable": false, "rank": 0, "weight": 0, "location": {"size": 8, "spill": 0}
+        }],
+        [{
+          "begin": 0, "end": 1, "incoming": null, "outgoing": null,
+          "coverage": [[2, 4]], "requirement": "any_location", "first_incompatible": null,
+          "splittable": false, "rank": 0, "weight": 0, "location": {"size": 8, "spill": 0}
+        }],
+        [{
+          "begin": 0, "end": 1, "incoming": null, "outgoing": null,
+          "coverage": [[4, 6]], "requirement": "any_location", "first_incompatible": null,
+          "splittable": false, "rank": 0, "weight": 0, "location": null
+        }]
+      ]
+    },
+    {
+      "accepted": true,
+      "assignment": [
+        [{
+          "begin": 0, "end": 1, "incoming": null, "outgoing": null,
+          "coverage": [[1, 2]], "requirement": "any_location", "first_incompatible": null,
+          "splittable": false, "rank": 0, "weight": 0, "location": {"size": 8, "spill": 0}
+        }],
+        [{
+          "begin": 0, "end": 1, "incoming": null, "outgoing": null,
+          "coverage": [[2, 4]], "requirement": "any_location", "first_incompatible": null,
+          "splittable": false, "rank": 0, "weight": 0, "location": {"size": 8, "spill": 0}
+        }],
+        [{
+          "begin": 0, "end": 1, "incoming": null, "outgoing": null,
+          "coverage": [[4, 6]], "requirement": "any_location", "first_incompatible": null,
+          "splittable": false, "rank": 0, "weight": 0, "location": {"size": 8, "spill": 0}
+        }]
+      ]
+    }
+  ]
+}

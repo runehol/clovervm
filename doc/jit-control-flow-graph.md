@@ -57,11 +57,13 @@ and analysis attachments can enforce the appropriate instruction set.
 
 ## Block Identity, Order, and Numbering
 
-An allocation serial identifies a block for its lifetime. The graph also owns
-an explicit mutable block order. These are deliberately separate:
+`CompilationStorage` assigns each graph a `ControlFlowGraphId` and each block
+a `BlockId`. Each ID is a dense 32-bit index within its own table for the
+lifetime of the compilation. Reordering blocks leaves their IDs unchanged.
+Rebuilding a graph in the same compilation gives its new blocks fresh IDs.
 
 ```text
-block serial       stable allocation identity
+BlockId            stable block identity
 graph block order  current deterministic block schedule
 RPO number         derived analysis result
 dominator number   derived analysis result
@@ -384,7 +386,7 @@ restriction with dominance and add these checks:
 - instruction results, parameter types, and edge argument types satisfy their
   operation contracts.
 
-Future block-argument diagnostics should name stable serials and semantic
+Future block-argument diagnostics should name stable IDs and semantic
 source roles, for example:
 
 ```text
@@ -432,10 +434,10 @@ The current implementation establishes:
   as its entry, publication state, mutation generation, and query caches;
 - `Block` stores ordered parameter definitions, an ordered body-instruction
   list, and an ordered predecessor-edge index;
-- `BlockEdge` stores a typed serial, source block, target block, and ordered
+- `BlockEdge` stores a `BlockEdgeId`, source block, target block, and ordered
   `ProgramValueRef` arguments;
-- `CompilationSession` owns the `CompilationStorage`, which allocates blocks,
-  block edges, and instructions from their designated pools;
+- `CompilationSession` owns the `CompilationStorage`, which stores graphs,
+  blocks, block edges, and instructions in separate tables;
 - schema-generated concrete instruction views provide typed branch conditions,
   return operands, block parameters, and terminator edges;
 - `GraphBuilder` supports make/append/emplace construction, derives predecessor

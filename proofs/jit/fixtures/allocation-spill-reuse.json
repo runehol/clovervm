@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "target": {
+    "gpr": {"allocatable": [0, 1], "saved": 16, "temporary": 17},
+    "simd": {"allocatable": [0], "saved": 30, "temporary": 31},
+    "fixed_cells": [{"byte_offset": -8, "size": 8}]
+  },
+  "frequencies": [[0, 1]],
+  "live_ranges": [
+    {
+      "type": "gpr64_raw",
+      "occurrences": [{
+        "position": 1,
+        "kind": "def",
+        "anchor": ["result", 1],
+        "requirement": "any_location"
+      }]
+    },
+    {
+      "type": "simd64",
+      "occurrences": [{
+        "position": 2,
+        "kind": "def",
+        "anchor": ["result", 2],
+        "requirement": "any_location"
+      }]
+    },
+    {
+      "type": "gpr64_tagged",
+      "occurrences": [{
+        "position": 4,
+        "kind": "def",
+        "anchor": ["result", 4],
+        "requirement": "any_location"
+      }]
+    }
+  ],
+  "connections": [],
+  "actions": [
+    {"place": {"bundle": ["result", 1], "slice": 0, "location": {"spill": 0, "size": 8}}},
+    {"place": {"bundle": ["result", 2], "slice": 0, "location": {"spill": 0, "size": 8}}},
+    {"place": {"bundle": ["result", 4], "slice": 0, "location": {"spill": 0, "size": 8}}}
+  ]
+}

@@ -8,7 +8,6 @@
 #include <absl/container/flat_hash_map.h>
 
 #include <cassert>
-#include <limits>
 #include <utility>
 
 namespace cl::jit
@@ -20,11 +19,13 @@ namespace cl::jit
     {
         if(location.is_stack())
         {
-            int32_t frame_offset = location.stack().frame_offset();
-            assert(frame_offset >= std::numeric_limits<int16_t>::min());
-            assert(frame_offset <= std::numeric_limits<int16_t>::max());
+            constexpr int32_t slot_bytes = sizeof(Value);
+            const int32_t bytes = location.stack().byte_offset();
+            if(bytes % slot_bytes != 0 ||
+               !std::in_range<int16_t>(bytes / slot_bytes))
+                fatal("invalid JIT transition stack displacement");
             return TransitionLocation::stack(
-                static_cast<int16_t>(frame_offset));
+                static_cast<int16_t>(bytes / slot_bytes));
         }
 
         PhysicalRegister reg = location.reg();

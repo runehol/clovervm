@@ -18,25 +18,26 @@ namespace cl::jit
         SpillSlot,
     };
 
+    // Signed byte displacement from the managed frame pointer.
     class StackLocation
     {
     public:
-        constexpr StackLocation(StackLocationKind kind, int32_t frame_offset)
-            : kind_(kind), frame_offset_(frame_offset)
+        constexpr StackLocation(StackLocationKind kind, int32_t byte_offset)
+            : kind_(kind), byte_offset_(byte_offset)
         {
         }
 
         constexpr StackLocationKind kind() const { return kind_; }
-        constexpr int32_t frame_offset() const { return frame_offset_; }
+        constexpr int32_t byte_offset() const { return byte_offset_; }
 
         constexpr bool aliases(const StackLocation &other) const
         {
-            return frame_offset_ == other.frame_offset_;
+            return byte_offset_ == other.byte_offset_;
         }
 
     private:
         StackLocationKind kind_;
-        int32_t frame_offset_;
+        int32_t byte_offset_;
     };
 
     class PhysicalLocation
@@ -117,7 +118,7 @@ namespace cl::jit
                                   reg.number());
             }
             return H::combine(std::move(hash), false,
-                              location.stack().frame_offset());
+                              location.stack().byte_offset());
         }
 
     private:

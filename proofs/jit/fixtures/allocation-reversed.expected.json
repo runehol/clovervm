@@ -1,0 +1,22 @@
+{
+  "assignment": [
+    [{
+      "begin": 0, "end": 2, "incoming": null, "outgoing": null,
+      "coverage": [[1, 5]], "requirement": "xstack0", "first_incompatible": null,
+      "splittable": true, "rank": 0, "weight": 0, "location": null
+    }],
+    [{
+      "begin": 0, "end": 5, "incoming": null, "outgoing": null,
+      "coverage": [[3, 5], [7, 9], [9, 10]], "requirement": "x0", "first_incompatible": null,
+      "splittable": true, "rank": 0, "weight": 4300, "location": null
+    }]
+  ],
+  "bundles": [
+    {"anchors": [["result", 10], ["edge_argument", 7, 0]], "type": "gpr64_raw"},
+    {
+      "anchors": [["result", 11], ["edge_argument", 8, 0], ["result", 12], ["operand", 13, 0], ["result", 13]],
+      "type": "gpr64_raw"
+    }
+  ],
+  "feasible": true
+}

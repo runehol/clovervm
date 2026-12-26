@@ -367,10 +367,10 @@ read-only. Any temporary or computed value goes to the scratch area.
 
 The side-exit `ExitToInterpreter` terminator identifies the value required at
 each state position, and the CFG's `BytecodeStateOrder` maps those positions to
-the accumulator and canonical frame homes. `LocationAssignments` resolve owner
-binding arguments to registers and spill locations. Transition emission combines
-these with the region body; it does not ask register allocation to assign
-locations to region-local defs.
+the accumulator and canonical frame homes. The backend resolves the owner's
+Late operand occurrences through `EffectiveAssignments` and records their
+physical inputs in a [side-exit binding](jit-side-exit-lowering.md#transition-emission-and-late-deduplication).
+Region-local definitions use transition scratch.
 
 The initial side-exit implementation supports only the outer bytecode frame.
 `BytecodeStateOrder` supplies that frame's complete position mapping. Inlining
@@ -388,8 +388,9 @@ The logical publication step has parallel-assignment semantics. For
 `ResumeInterpreter`, side-exit emission always publishes the accumulator to
 `Scratch[0]` alongside the canonical frame destinations. Entry zero belongs to
 the resultless `BeginTransition`, so no implicit computation can occupy that
-slot. A source canonical home may also be a
-destination. Transition emission resolves the complete assignment into ordered
+slot. A JIT spill may occupy an interpreter destination. For example, the
+value in FP − 8 may need to move to FP − 16 while the value in FP − 16 must
+move to FP − 8. Transition emission resolves the complete assignment into ordered
 `Transfer` instructions, introducing a move-scratch transfer before a write
 would clobber a value still needed later.
 
@@ -444,17 +445,11 @@ saved-register slots, compiled-frame locations, canonical destinations, and
 their source values are encoded by `TransitionLocation` operands and
 attributes.
 
-The generic emitter consumes a `SideExitBinding`, `BytecodeStateOrder`, and a
-parallel list of resolved `TransitionLocation` inputs for the binding
-arguments. A backend adapter is responsible for translating the owner's
-post-allocation locations into that list. The resulting plan retains none of
-those compiler structures. It is self-contained immutable metadata owned by one
-compiled code object. Core graph identity and graph generation end at emission.
-
-The emitter walks the side-exit region instruction sequence in order and
-dispatches each ordinary instruction kind. `ExitToInterpreter` publication is
-the only implemented terminal case initially; other region computation kinds
-fail at that dispatch point until their transition lowering is added.
+The generic emitter reads the region from compilation storage and consumes
+`BytecodeStateOrder` and a `SideExitBinding`. The binding already contains
+the resolved `TransitionLocation` inputs. The emitter lowers sunk `BoxF64`
+computations and the final `ExitToInterpreter` in region order. The compiled
+code object owns the resulting immutable program independently of the graph.
 
 The selected instruction sequence begins with `BeginTransition`, contains
 schema-generated eligible Core operations and `Transfer`, and ends with one
@@ -462,10 +457,8 @@ terminal handoff. Its ordering supplies every dependency. There is no
 publication offset, phase tag, secondary transfer vector, or separate
 completion record.
 
-Several exits may share structurally identical compute fragments, but sharing
-is an optimization. The initial implementation may build one plan per side
-exit. The representation must still preserve enough structure to allow later
-interning or alternate-path compilation.
+Owners with the same region ID and ordered physical inputs share a binding
+and a transition program. Different input locations require separate bindings.
 
 ## Reinflating an Exit
 

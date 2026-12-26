@@ -1,7 +1,7 @@
 {
-  "version": 2,
+  "version": 3,
   "scratch": {"gpr": {"saved": 16, "temporary": 17}, "simd": {"saved": 30, "temporary": 31}},
-  "stack_slots": [{"kind": "spill_slot", "offset": -7}],
+  "stack_slots": [{"kind": "spill_slot", "byte_offset": -56}],
   "blocks": [
     {
       "id": 0,
