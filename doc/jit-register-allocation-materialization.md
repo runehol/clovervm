@@ -4,11 +4,11 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Implemented for GPR64Raw and SIMD64 |
+| Implementation | Implemented for GPR64Raw, GPR64Tagged and SIMD64 |
 | Scope | Lowering scheduled transfers to Machine CFGs for JIT emission |
 | Owning layers | The allocator supplies assignments and transfers. The materializer lowers transfers and projects the CFG. The emitter consumes the result. |
-| Validated against | `c634f90e`, 2026-12-23. See the [verification record](#verification-record). |
-| Supersedes | The post-allocation rewrite in [JIT register allocation](jit-register-allocation.md) |
+| Validated against | `61332164`, 2026-12-26. See the [verification record](#verification-record). |
+| Producer | [JIT register allocation](jit-register-allocation.md#driver-interface) |
 
 The materializer takes a `MachineSSA` graph, an ordered transfer schedule
 and reserved scratch registers. It produces a `Machine` graph with explicit
@@ -52,9 +52,11 @@ Transfer examples use [AArch64 access names](#aarch64-differential-notation).
 
 ## Production path
 
-The [AArch64 backend](../src/jit/aarch64_backend.cpp) uses one path for every
-compilation. A split changes where an operand is read. It does not require
-a new SSA definition for each move.
+The [AArch64 backend](../src/jit/aarch64_backend.cpp) calls
+`regalloc::allocate_and_materialize` after lowering side exits and
+preserving the link register. Follow the same repeated argument from the
+[allocator overview](jit-register-allocation.md#allocation-overview)
+through to emission.
 
 ![AArch64 JIT data flow. The transfer schedule feeds the Machine CFG builder. Occurrence assignments reach emission through the rebuilt branch ID overlay.](jit-register-allocation-materialization.svg)
 
@@ -80,10 +82,11 @@ The emitter consumes the rebuilt graph immediately after observation.
 
 ## Materialization contract
 
-The [Lean model](../proofs/jit/README.md) starts with a valid schedule
-and [safe scratch pairs](#scratch-contract). Allocation owns SSA dataflow,
-timing and recovery. Materialization must faithfully execute the schedule,
-even if allocation chose the wrong value to move.
+The [Lean model](../proofs/jit/README.md) starts with a valid schedule and
+[safe scratch pairs](#scratch-contract). The [register allocator](jit-register-allocation.md#materializer-contract)
+establishes which values must move, where they move and when. The
+materializer preserves the effects of those transfers, including the
+contents of every unrelated program location.
 
 Joint lowering gives three guarantees at each uninterrupted position.
 
@@ -108,6 +111,24 @@ A Lean `MaterializedBlock` carries copies on edges. After assembly,
 [differential tests](#differential-tests-for-the-materializer) compare
 the projected [CFG](#mapping-over-the-cfg) with C++ [`IRLevel::Machine`](#assembling-the-emission-cfg).
 Lean sketches omit some bodies, proofs and deriving clauses.
+
+### Connecting the proofs
+
+[`allocation_correct`](../proofs/jit/CloverJIT/Allocation/Correctness.lean)
+relates the published transfers and occurrence locations to the scanned
+definitions and uses. [Transfer placement](jit-register-allocation.md#transfer-placement)
+connects numerical split points and edge bindings to graph boundaries.
+This step relies on the scanner keeping each range within a block and
+identifying every outgoing arm with a unique edge ID.
+
+[`allocation_materialize_sound`](../proofs/jit/CloverJIT/Allocation/Materialization.lean)
+takes the supplied block shapes and assumes their exits match the scan.
+For every block produced by placement it applies the
+[block theorem](#block-theorem), `materialize_sound`, to the complete
+scheduled sequences. The resulting copies refine the schedule on each
+arm, even when composition removes an intermediate write. Scanner
+completeness and instruction semantics remain
+[backend obligations](jit-register-allocation.md#instruction-fidelity).
 
 ### Why one block is enough
 
@@ -208,8 +229,10 @@ retyping.
 The Lean contract takes an `interferes` predicate covering every machine alias,
 including scratch aliases. The proof assumes reflexivity, so
 noninterference implies distinct storage identities.
-For each uninterrupted sequence the allocator checks every program
-source and destination, including identities and discarded writes.
+[Storage compatibility](jit-register-allocation.md#storage-compatibility)
+covers every program source and destination in an uninterrupted sequence,
+including identities and discarded writes. The allocator establishes this
+from the frame layout and register identities.
 
 ```lean
 abbrev Interference := AnyStorage → AnyStorage → Prop
@@ -242,7 +265,7 @@ in the transfer schedule.
 ### Scratch contract
 
 The target binds each scratch role to a register storage identity for
-each allocation type. The allocator checks these bindings across all types,
+each allocation type. The target laws cover these bindings across all types,
 including types absent from the current sequence.
 
 ```lean
@@ -488,7 +511,7 @@ def TraceReads (σ : Typing) : Trace → Prop
 
 A trace is type-consistent if some incoming typing makes every read
 legal. Apply the same definition to a schedule through its projection.
-The allocator also checks storage compatibility at each
+Storage compatibility must also hold at each
 [scheduled position](#uninterrupted-transfer-sequences).
 
 ```lean
@@ -507,7 +530,8 @@ def ValidSequence (interferes : Interference) (phases : Sequence) : Prop :=
   TypeConsistent phases ∧ CompatibleStorage interferes (Mentions (ofSchedule phases))
 ```
 
-The allocator can supply a witness directly from its live ranges.
+The allocator's [agreement invariant](jit-register-allocation.md#transfer-preservation-over-an-arbitrary-value-domain)
+supplies the incoming typing at the start of each sequence.
 Lowering must work for **every** admissible witness.
 
 ## Sequence refinement
@@ -778,8 +802,8 @@ prefix and every extension.
 
 The result is the least typing under `Extends`. It admits execution
 and every admissible typing extends it. Thus successful inference
-decides `TypeConsistentTrace`. The allocator checks storage compatibility
-separately.
+decides `TypeConsistentTrace`. Storage compatibility is a separate
+precondition.
 
 ```lean
 theorem scratchIndependent_iff {t : Trace} :
@@ -1578,7 +1602,8 @@ theorem verifyJoint_lowerSequence (s : Sequence) (h : TypeConsistent s) :
 ```
 
 This theorem covers Lean’s checker on typed copies under the scratch
-contract. The allocator checks storage compatibility. [Differential tests](#differential-tests-for-the-materializer) cover correspondence
+contract. Storage compatibility follows from the allocator contract.
+[Differential tests](#differential-tests-for-the-materializer) cover correspondence
 with C++ and deterministic choices omitted from the contract.
 
 ### Independently lowering subsequences
@@ -2111,30 +2136,31 @@ AArch64.AllocationType.registerClass : AArch64.AllocationType → RegisterClass
 AArch64.AllocationType.width         : AArch64.AllocationType → Nat
 ```
 
-Each [AArch64 case](../proofs/jit/CloverJIT/AArch64.lean) returns a positive
-byte count (4, 8 or 16). A spill, reload or
-register move copies the actual value width. An instruction’s implicit
-extension never authorizes a change of allocation type. The table includes
-the wider set of examples in the [differential design](#aarch64-differential-notation).
+The [Lean target](../proofs/jit/CloverJIT/AArch64.lean) and
+[C++ type definitions](../src/jit/allocation_type.h) describe five types.
+The Machine instruction set and the JSON adapters support different subsets.
 
-| Access | Allocation type | Interference |
-|---|---|---|
-| `w1` or `x1` | GPR32Raw or GPR64Raw | Same register `(GPR, 1)` |
-| `d2` or `q2` | SIMD64 or SIMD128 | Same register `(SIMD, 2)` |
-| GPR64Raw or SIMD64 at offset 0 | GPR64Raw or SIMD64 | Same extent `[0, 8)` |
-| SIMD128 at offset 0 | SIMD128 | `[0, 16)` overlaps `[0, 8)` |
+| Type | Bytes | Lean model and runner | C++ Machine projection | C++ materializer JSON |
+|---|---:|---|---|---|
+| `GPR32Raw` | 4 | Yes | No | No |
+| `GPR64Raw` | 8 | Yes | Yes | Yes |
+| `GPR64Tagged` | 8 | Yes | Yes | No |
+| `SIMD64` | 8 | Yes | Yes | Yes |
+| `SIMD128` | 16 | Yes | No | No |
 
-For example, the allocator can define interference as intersection of
-storage footprints. A register occupies one unit regardless of access
-width. A stack access occupies the units in its half-open address range.
-Bytes work universally. A coarser unit works when every offset and width
-is a multiple of its size. An interval comparison gives the same answer
-without constructing sets.
+A copy preserves its allocation type. `GPR64Tagged` and `GPR64Raw` share
+register eligibility, scratch bindings and spill storage. A raw value in
+`x1` cannot satisfy a tagged read of that register. A conversion requires
+an instruction. After resolution, both types use the same eight-byte GPR
+copy instructions.
 
-With this predicate, stack extents in one sequence must be identical or
-disjoint. The last two table rows cannot occur together, even in different
-phases. Adjacent ranges are legal. Partial overlap could let one read block
-several destinations, invalidating the [cycle argument](#breaking-cycles-and-reusing-loads).
+[Storage identity](../src/jit/transfer_storage.h) ignores register width
+and taggedness. For example, `w1` and `x1` interfere. A stack identity is
+the full byte extent. An eight-byte SIMD read and a tagged GPR write at
+offset zero refer to the same cell. A sixteen-byte access at zero would
+partially overlap it and is illegal anywhere in that uninterrupted
+sequence. Partial overlap could let a single read block several
+destinations, invalidating the [cycle argument](#breaking-cycles-and-reusing-loads).
 
 ## C++ allocation contract
 
@@ -2142,8 +2168,8 @@ several destinations, invalidating the [cycle argument](#breaking-cycles-and-reu
 
 The [AArch64 target](../src/jit/aarch64_allocation_constraints.cpp)
 reserves `x16` and `x17` for GPRs and `v30` and `v31` for SIMD.
-[AllocationConstraints](../src/jit/allocation_constraints.h) stores a
-pair per class. Its [register definitions](../src/jit/physical_register.cpp)
+[`AllocationTarget`](../src/jit/allocation_target.h) supplies a pair per class.
+Its [register definitions](../src/jit/physical_register.cpp)
 check the class, distinctness and exclusion from the allocation order.
 
 [Projection](../src/jit/cfg_materializer.cpp) resolves each symbolic role
@@ -2153,23 +2179,24 @@ Machine projection currently accepts only eight-byte accesses.
 
 ### Allocator output
 
-The [backend](../src/jit/aarch64_backend.cpp) calls the same entry point
-for every successful allocation.
+The [driver](../src/jit/regalloc/allocator.cpp) calls `allocate_registers`
+and passes the resulting `RegisterAllocation` schedule to the materializer.
 
 ```cpp
-auto output = materialize_cfg(session, graph, published.transfers(),
-                              constraints.target().materialization_scratch());
+auto [materialized, overlay] =
+    materialize_cfg(session, graph, published.transfer_schedule,
+                    constraints.target().materialization_scratch());
 ```
 
-The [schedule](../src/jit/transfer_schedule.h) is the materializer’s only
-input from the published allocation. The materializer never queries
-[occurrence assignments](#occurrence-assignments). Both graphs live in
-one compilation session. [`RegisterAllocatedCFG`](../src/jit/emission_assignments.h)
-retains the rebuilt graph pointer, effective assignments and spill extent
-through observation and emission. The transfer schedule can be discarded
-as soon as materialization finishes.
+The [schedule](../src/jit/transfer_schedule.h) is the materializer's only
+input from publication. The compilation session owns the original and
+rebuilt graphs. The driver moves the occurrence map and returned overlay
+into [`EffectiveAssignments`](#emitter-responsibilities). It returns the
+rebuilt graph pointer, effective assignments and spill extent together in
+[`RegisterAllocatedCFG`](../src/jit/emission_assignments.h). The schedule
+can be discarded before observation and emission.
 
-Production and the differential runner supply the same transfer types.
+Production and the differential runner share these C++ representations.
 
 ```cpp
 struct Transfer
@@ -2191,6 +2218,13 @@ Concatenating sequences copies only references to those vectors.
 Query entry and exit by the original `BlockId` and instructions by their
 original `InstructionId`. Query exit once per branch and each arm by its
 original `BlockEdgeId`, even when targets coincide.
+
+The [production schedule](../src/jit/register_transfer_schedule.h) returns
+an empty `entry` sequence. A split following a block parameter attaches
+before the first instruction, which may be the terminator. Each other
+query returns zero or one phase. A common exit phase and the chosen edge
+phase form an ordered pair. The generic interface also accepts nonempty
+entry sequences and multiple phases per query.
 
 [`compose_transfers`](../src/jit/materializer_composition.cpp) takes the complete
 sequence and returns one owning vector in [first-destination order](#composition),
@@ -2231,15 +2265,13 @@ starting at that offset, with length given by the allocation type.
 Projection preserves the kind and byte offset for emission. Distinct
 spellings of the same extent therefore share dependencies.
 
-The [spill region](../src/jit/regalloc/spill_region.h) grows down from
-offset zero. With eight-byte slots, slot `i` starts at byte offset
-`-8 * (i + 1)`. The [interpreter transition](../src/jit/aarch64_transition.cpp)
+The [frame layout](jit-register-allocation.md#spill-slot-frame-layout)
+guarantees identical or disjoint cells. Half-open lifetimes allow a
+parallel reload and store to reuse an entire cell across register classes.
+All reads observe the incoming value. The next phase sees the new occupant.
+The materializer receives the final byte offsets and has no role in slot
+selection. The [transition adapter](../src/jit/aarch64_transition.cpp)
 converts aligned byte offsets back to frame slots.
-
-A parallel reload and store can reuse a whole slot even across register
-classes. All reads observe the incoming value. The next phase sees the
-new occupant. The materializer neither chooses the slot nor changes the
-frame layout.
 
 **AArch64 addressing limit.** The [address encoder](../src/jit/aarch64_assembler.cpp)
 accepts eight-byte slots from `-32` through `4095` relative to the managed
@@ -2266,10 +2298,10 @@ checks the input contract before lowering.
 - Program register operands match their allocation types and exclude
   the reserved scratch registers.
 
-These checks concern the supplied transfers. The materializer cannot
-establish that they implement SSA dataflow or protect unrelated
-[live-through values](#storage-and-interference). Its proof starts at the
-schedule and ends at the assembled graph. The [joint verifier](#correctness-of-the-joint-verifier)
+The allocator establishes that destinations exclude unrelated
+[live-through values](jit-register-allocation.md#destination-uniqueness).
+The materializer preserves all program storage outside those destinations,
+including cells absent from the schedule. The [joint verifier](#correctness-of-the-joint-verifier)
 checks the lowered copies independently in the differential harness.
 
 ## C++ projection
@@ -2527,6 +2559,7 @@ gives each allocation type its own prefix.
 |---|---|---|---|---|
 | GPR32Raw | `w0` | `wstack0` | `wsaved` | `wtemporary` |
 | GPR64Raw | `x0` | `xstack0` | `xsaved` | `xtemporary` |
+| GPR64Tagged | `t0` | `tstack0` | `tsaved` | `ttemporary` |
 | SIMD64 | `d0` | `dstack0` | `dsaved` | `dtemporary` |
 | SIMD128 | `q0` | `qstack0` | `qsaved` | `qtemporary` |
 
@@ -2551,7 +2584,9 @@ operand prefix. For example, the Lean-only cycle
 ]
 ```
 
-The shared fixtures cover GPR64Raw and SIMD64. The [Lean width fixture](../proofs/jit/fixtures/widths.json)
+The [C++ fixture decoder](../tests/materializer_differential/format.cpp)
+accepts `x` and `d`. The [Lean decoder](../proofs/jit/CloverJIT/MaterializerDifferential/Format.lean)
+also accepts `w`, `t` and `q`. The shared fixtures cover GPR64Raw and SIMD64. The [Lean width fixture](../proofs/jit/fixtures/widths.json)
 and [C++ resolver tests](../tests/test_jit_materializer_resolver.cpp)
 exercise other widths before Machine projection. The generic proofs
 remain independent of AArch64 names and supported types.
@@ -2658,19 +2693,24 @@ independently of how often those cases occur in production.
 |---|---|
 | Allocation | [Constraint tests](../tests/test_jit_allocation_constraints.cpp) check scratch pairs. [Integration tests](../tests/test_jit_allocation_integration.cpp) cover forwarding across splits and stack recovery. [Publication tests](../tests/test_jit_allocation_publication.cpp) cover duplicate arguments. |
 | Projection | [CFG materializer tests](../tests/test_jit_cfg_materializer.cpp) exercise entry and terminal composition, arm order, cancellation on one arm, backedges, scratch bindings, exception entries and copied metadata. [CFG tests](../tests/test_jit_cfg.cpp) check IR legality. |
-| Emission | [AArch64 execution tests](../tests/test_aarch64_execution.cpp) cover the bisect regression, branch fusion, fallthrough and spill reuse. An encoding-only graph checks eight exact move, load and store words with empty assignments. |
-| Recovery | The [transition tests](../tests/test_aarch64_transition.cpp) place `3.25` in spill slot `-7` and `99.0` in the saved SIMD register. The emitted transition delivers a boxed `3.25` to the interpreter accumulator. |
+| Emission | [AArch64 execution tests](../tests/test_aarch64_execution.cpp) exercise both arms of a branch whose common exit transfer overwrites the condition register, branch fusion, fallthrough and spill reuse. An encoding-only graph checks eight exact move, load and store words with empty assignments. |
+| Recovery | The [transition tests](../tests/test_aarch64_transition.cpp) place `3.25` at `FP − 8` (transition slot `-1`) and `99.0` in the saved SIMD register. The emitted transition delivers a boxed `3.25` to the interpreter accumulator. |
 | Observation | [Observer tests](../tests/test_aarch64_execution.cpp) cover an empty schedule and repeated call arguments. [Printing tests](../tests/test_jit_ir_print.cpp) distinguish a definition's original register from each use's location. |
 
 ### Verification record
 
-**Width-aware Lean model (version 2).** The standalone Lean 4.35.0
-[build and runner tests](../proofs/jit/README.md#build) passed, including
-the format, runner and CLI suites. The [audit](../proofs/jit/CloverJIT/Audit.lean)
-guards 82 claims. Two use no axioms, six use only `propext`, 66 use
-`propext` and `Quot.sound`, and eight additionally use `Classical.choice`.
-The latter occurs in optimal requirements, write verification and helper
-prediction. The audit excludes the JSON adapters.
+**Integrated verification at `abb2993a`.** The JIT proof build and
+[axiom audit](../proofs/jit/CloverJIT/Audit.lean) passed all 329 guarded
+checks across the allocator and materializer. The Lean format, runner
+and CLI suites passed. The materializer differential suite passed 32
+tests and 100 generated comparisons at seed 4200. The audit covers the
+Lean proofs. The [differential tests](#differential-tests-for-the-materializer)
+exercise the JSON adapters and C++ implementation.
+
+**Historical width-aware model at `c634f90e`.** The standalone Lean 4.35.0
+build and runner tests passed. At that revision the audit guarded 82
+claims. Two used no axioms, six used only `propext`, 66 used `propext`
+and `Quot.sound`, and eight additionally used `Classical.choice`.
 
 **Mixed C++ path (version 2).** At `e6bd52e3` the C++ joint verifier
 accepted every generated output. Lean and C++ produced identical graphs
@@ -2679,10 +2719,9 @@ Each seed reproduced all ten coverage counts from `6bbc7159`. The 32
 Python tests passed, including comparisons of both runners against all
 13 hand-written [shared fixtures](../tests/materializer_differential/fixtures/).
 
-The campaign exercises eight-byte GPR and SIMD transfers through the
-production materializer. Explicit schedules cover slot reuse across
-classes even though the current allocator separates touching spill
-intervals. The comparison ends before layout and native emission.
+The campaign exercised eight-byte GPR and SIMD transfers through the
+production materializer, including whole-slot reuse across classes.
+The comparison ended before layout and native emission.
 The [production adapter tests](#integration-tests-for-production-adapters)
 cover those boundaries separately. All 55 focused C++ tests, the C++ CLI
 check and the full Debug suite passed.

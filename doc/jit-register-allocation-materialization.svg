@@ -1,17 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="800" height="1090" viewBox="0 0 800 1090"
      role="img" aria-labelledby="title desc">
-  <title id="title">CloverVM · AArch64 JIT</title>
+  <title id="title">CloverVM · AArch64 materialization</title>
   <desc id="desc">MachineSSA supplies the original graph to allocation and materialization.
-    PublishedAllocation supplies a transfer schedule to the builder and occurrence assignments
-    to emission. The builder produces the Machine graph and a branch ID overlay. EffectiveAssignments
+    RegisterAllocation supplies a transfer schedule to the builder and occurrence assignments
+    to emission through RegisterAllocatedCFG. The builder produces the Machine graph and a branch ID overlay. EffectiveAssignments
     combines that overlay with the occurrence assignments. Two copies of the same call argument
     reach x1 and x2. The backend returns published code and the managed frame spill extent.</desc>
   <style>
-    text { fill: #212121; font: 500 16px ui-monospace, Menlo, Consolas, monospace; text-anchor: middle }
-    .heading { font: 600 19px system-ui, sans-serif; text-anchor: start }
-    .hint { font: 14px system-ui, sans-serif; fill: #4d4d4d }
-    .label { font: 600 12px system-ui, sans-serif; letter-spacing: 1.1px; fill: #555 }
-    .code { font-size: 14px }
+    .main { font-family: Menlo, Consolas, monospace; font-size: 16px; text-anchor: middle; fill: #212121 }
+    .code { font-family: Menlo, Consolas, monospace; font-size: 14px; text-anchor: middle; fill: #212121 }
+    .heading { font-family: system-ui, sans-serif; font-weight: 600; font-size: 19px; text-anchor: start; fill: #212121 }
+    .hint { font-family: system-ui, sans-serif; font-size: 14px; text-anchor: middle; fill: #4d4d4d }
+    .label { font-family: system-ui, sans-serif; font-weight: 600; font-size: 12px; text-anchor: middle; letter-spacing: 1.1px; fill: #555 }
     .paper { fill: #fff }
     .group { fill: none; stroke: #d7d7d7 }
     .neutral { fill: #f7f7f7; stroke: #b2b2b2 }
@@ -25,7 +25,10 @@
     .b { stroke: #bc682b }
     .rule { stroke-width: 1; opacity: .38 }
     @media (prefers-color-scheme: dark) {
-      text { fill: #f2f2f2 }
+      svg { color-scheme: dark }
+      .main { fill: #f2f2f2 }
+      .code { fill: #f2f2f2 }
+      .heading { fill: #f2f2f2 }
       .hint,.label { fill: #ccc }
       .paper { fill: #181818 }
       .group { stroke: #414141 }
@@ -40,14 +43,14 @@
     }
   </style>
   <rect class="paper" width="800" height="1090" rx="12"/>
-  <text class="heading" x="18" y="32">CloverVM · AArch64 JIT</text>
+  <text class="heading" x="18" y="32">CloverVM · AArch64 materialization</text>
 
   <g id="source">
-    <text x="243" y="69">Core</text>
+    <text class="main" x="243" y="69">Core</text>
     <path class="line" d="M276 63H331m-6 -5 6 5 -6 5"/>
-    <text x="480" y="69">ControlFlowGraph · MachineSSA</text>
+    <text class="main" x="480" y="69">ControlFlowGraph · MachineSSA</text>
     <text class="hint" x="410" y="93">Lower side exits · Preserve the link register</text>
-    <text x="410" y="118">trusted_handler_call [%0, %0]</text>
+    <text class="main" x="410" y="118">trusted_handler_call [%0, %0]</text>
     <path class="line" d="M410 128V151m-5 -6 5 6 5 -6"/>
     <path class="a" d="M410 136H17V586H35m-6 -5 6 5 -6 5"/>
     <circle class="blue" cx="410" cy="136" r="3"/>
@@ -56,25 +59,25 @@
   <g id="allocation">
     <rect class="neutral" x="42" y="158" width="736" height="114" rx="8"/>
     <text class="label" x="410" y="181">REGISTER ALLOCATION</text>
-    <text x="410" y="207">allocate_registers(graph, constraints)</text>
-    <text class="hint" x="410" y="232">AllocationConstraints + PreparedAllocationProblem → RegisterAllocationResult</text>
-    <text class="hint" x="410" y="254">Bundle locations and transfers · Fixed copies · AllocationFrameLayout</text>
+    <text class="main" x="410" y="207">allocate_and_materialize(session, graph, constraints)</text>
+    <text class="hint" x="410" y="232">Scan live ranges → Pack bundles → Place or split slices → Publish</text>
+    <text class="hint" x="410" y="254">allocate_registers(graph, constraints) produces the tables below</text>
     <path class="line" d="M410 278V301m-5 -6 5 6 5 -6"/>
   </g>
 
   <g id="publication">
     <rect class="group" x="42" y="308" width="736" height="178" rx="10"/>
-    <text x="410" y="334">PublishedAllocation</text>
+    <text class="main" x="410" y="334">RegisterAllocation</text>
     <rect class="moves" x="52" y="347" width="338" height="129" rx="8"/>
     <text class="label blue" x="221" y="368">WHAT MOVES</text>
-    <text x="221" y="392">RegisterTransferSchedule</text>
-    <text class="hint" x="221" y="414">Entry · Before · Exit · Edge</text>
+    <text class="main" x="221" y="392">RegisterTransferSchedule</text>
+    <text class="hint" x="221" y="414">Before · Exit · Edge</text>
     <path class="a rule" d="M52 424H390"/>
     <text class="code" x="221" y="445">x1 ← x0</text>
     <text class="code" x="221" y="465">x2 ← x0</text>
     <rect class="uses" x="430" y="347" width="338" height="129" rx="8"/>
     <text class="label orange" x="599" y="368">WHERE VALUES LIVE</text>
-    <text x="599" y="392">OccurrenceAssignments</text>
+    <text class="main" x="599" y="392">OccurrenceAssignments</text>
     <text class="hint" x="599" y="414">Results · Inputs · Temporaries</text>
     <path class="b rule" d="M430 424H768"/>
     <text class="code" x="599" y="445">call[0] → x1</text>
@@ -84,10 +87,10 @@
   <g id="lowering">
     <path class="a" d="M216 492V515m-5 -6 5 6 5 -6"/>
     <rect class="moves" x="42" y="522" width="348" height="132" rx="8"/>
-    <text x="216" y="547">materialize_cfg</text>
+    <text class="main" x="216" y="547">materialize_cfg</text>
     <text class="hint" x="216" y="569">Original graph + scratch pairs</text>
     <path class="a rule" d="M57 580H375"/>
-    <text x="216" y="603">MaterializedBlockBuilder</text>
+    <text class="main" x="216" y="603">MaterializedBlockBuilder</text>
     <text class="hint" x="216" y="624">Compose phases → Resolve copies</text>
     <text class="hint" x="216" y="643">Rebuild branches and add helpers</text>
     <path class="a" d="M216 660V683m-5 -6 5 6 5 -6"/>
@@ -100,17 +103,17 @@
 
   <g id="emitter-inputs">
     <rect class="moves" x="42" y="690" width="348" height="167" rx="8"/>
-    <text x="216" y="715">MaterializedCFG</text>
+    <text class="main" x="216" y="715">MaterializedCFG</text>
     <text class="hint" x="216" y="737">ControlFlowGraph · Machine</text>
     <path class="a rule" d="M42 748H390M57 801H375"/>
     <text class="code" x="216" y="770">x1 = mov x0</text>
     <text class="code" x="216" y="790">x2 = mov x0</text>
-    <text x="216" y="825">InstructionIdOverlay</text>
+    <text class="main" x="216" y="825">InstructionIdOverlay</text>
     <text class="hint" x="216" y="846">Rebuilt ID → original ID</text>
     <path class="a" d="M396 825H424m-6 -5 6 5 -6 5"/>
     <rect class="uses" x="430" y="690" width="348" height="167" rx="8"/>
-    <text x="604" y="733">EffectiveAssignments</text>
-    <text class="hint" x="604" y="757">Borrowed lookup with branch ID translation</text>
+    <text class="main" x="604" y="733">EffectiveAssignments</text>
+    <text class="hint" x="604" y="757">Owns the occurrence map and ID overlay</text>
     <path class="b rule" d="M430 775H778"/>
     <text class="code" x="604" y="802">input(call, 0) → x1</text>
     <text class="code" x="604" y="825">input(call, 1) → x2</text>
@@ -121,13 +124,13 @@
 
   <g id="emission">
     <rect class="neutral" x="42" y="893" width="736" height="117" rx="8"/>
-    <text class="label" x="410" y="915">MACHINE CFG + EFFECTIVE ASSIGNMENTS</text>
-    <text x="410" y="940">emit_aarch64_from_cfg</text>
-    <text x="410" y="964">%1@x0 = trusted_handler_call [%0@x1, %0@x2]</text>
+    <text class="hint" x="410" y="915">RegisterAllocatedCFG · Machine graph + effective assignments + spill extent</text>
+    <text class="main" x="410" y="940">emit_aarch64_from_cfg</text>
+    <text class="main" x="410" y="964">%1@x0 = trusted_handler_call [%0@x1, %0@x2]</text>
     <path class="line rule" d="M58 976H762"/>
     <text class="hint" x="410" y="998">SideExitBindings · Reverse postorder · AArch64MacroAssembler</text>
     <path class="line" d="M410 1016V1035m-5 -6 5 6 5 -6M42 1041H778"/>
-    <text x="410" y="1061">AArch64CompiledCode</text>
-    <text class="hint" x="410" y="1081">PublishedCode from CodeCache + spill extent from PublishedAllocation</text>
+    <text class="main" x="410" y="1061">AArch64CompiledCode</text>
+    <text class="hint" x="410" y="1081">PublishedCode from CodeCache + spill extent from RegisterAllocatedCFG</text>
   </g>
 </svg>

@@ -980,7 +980,8 @@ with a compatible header and only spills below FP.
 - [ ] **9g.3c** Consolidate the register allocator and materializer documentation.
   - [x] **9g.3c.1** Make [JIT Register Allocation](jit-register-allocation.md)
     the canonical description of the production allocator and proof boundary.
-  - [ ] **9g.3c.2** Reconcile the materializer document with production.
+  - [x] **9g.3c.2** Reconcile the materializer document with production and
+    illustrate the allocator and materializer passes with a shared example.
   - [ ] **9g.3c.3** Check integration references across the JIT and Lean docs.
 - [ ] **9g.3d** Preserve the verification record and outstanding work, then
   retire this plan and the [legacy ledger](jit-register-allocation-progress.md).

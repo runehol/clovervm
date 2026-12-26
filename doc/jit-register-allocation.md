@@ -42,28 +42,11 @@ may evict occupants with lower eviction priority. `Split` replaces the
 slice with two unassigned slices. If neither step is legal for the selected
 slice, the strategy reports that the constraints cannot be satisfied.
 
-```text
-MachineSSA + target constraints
-        │  prepare operand timing and scan live ranges
-        ▼
-LiveRangeScan
-        │  merge compatible lists of live ranges
-        │  flatten each final list once
-        ▼
-immutable bundles                         PackingCorrect a scan bundles
-        │  create one unassigned slice per bundle
-        ▼
-valid partial assignment ◄──────┐          s.Valid a
-        │                       │
-        ├── Place or Split ─────┘
-        ├── blocked slice ─────────────────────► failure
-        │
-        ▼
-complete assignment
-        │  publish locations and attach transfers to the graph
-        ├── occurrence locations ──────────────► emission
-        └── parallel transfers ──► materializer ─► emission
-```
+![Register allocation passes from MachineSSA through scanning, packing, placement and publication. Both call arguments receive the same incoming value from x0.](jit-register-allocation.svg)
+
+The dashed path carries the immutable bundles directly to publication.
+The two arguments share a source and a transfer boundary. Follow their
+[parallel copies through materialization](jit-register-allocation-materialization.md#production-path).
 
 [Packing](#packing-correctness) establishes `PackingCorrect` once. The
 assignment loop [preserves](#preservation) `Valid` as it places and splits

@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1120" viewBox="0 0 800 1120"
+     role="img" aria-labelledby="title desc">
+  <title id="title">CloverVM · Register allocation</title>
+  <desc id="desc">The scanner records one definition in x0 and two uses of the
+    same value in x1 and x2. Packing freezes the occurrence list. The strategy
+    places or splits pending slices until all have locations. Publication reads
+    both the immutable bundles and completed partitions. The two uses receive
+    their values from x0 at the same boundary. The schedule goes to the
+    materializer and the occurrence map goes to the emitter.</desc>
+  <style>
+    .main { font-family: Menlo, Consolas, monospace; font-size: 16px; text-anchor: middle; fill: #212121 }
+    .code { font-family: Menlo, Consolas, monospace; font-size: 14px; text-anchor: middle; fill: #212121 }
+    .heading { font-family: system-ui, sans-serif; font-weight: 600; font-size: 19px; text-anchor: start; fill: #212121 }
+    .hint { font-family: system-ui, sans-serif; font-size: 14px; text-anchor: middle; fill: #4d4d4d }
+    .label { font-family: system-ui, sans-serif; font-weight: 600; font-size: 12px; text-anchor: middle; letter-spacing: 1.1px; fill: #555 }
+    .paper { fill: #fff }
+    .group { fill: none; stroke: #d7d7d7 }
+    .neutral { fill: #f7f7f7; stroke: #b2b2b2 }
+    .moves { fill: #f1f7fd; stroke: #81b5e8 }
+    .uses { fill: #fff7ef; stroke: #e5a879 }
+    .blue { fill: #235682 }
+    .orange { fill: #844721 }
+    .line,.a,.b { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7 }
+    .line { stroke: #777 }
+    .a { stroke: #2c7bbf }
+    .b { stroke: #bc682b }
+    .rule { stroke-width: 1; opacity: .38 }
+    @media (prefers-color-scheme: dark) {
+      svg { color-scheme: dark }
+      .main { fill: #f2f2f2 }
+      .code { fill: #f2f2f2 }
+      .heading { fill: #f2f2f2 }
+      .hint,.label { fill: #ccc }
+      .paper { fill: #181818 }
+      .group { stroke: #414141 }
+      .neutral { fill: #202020; stroke: #686868 }
+      .moves { fill: #1f2426; stroke: #6392b6 }
+      .uses { fill: #25211e; stroke: #b47d55 }
+      .blue { fill: #abd5fc }
+      .orange { fill: #ffc292 }
+      .line { stroke: #a0a0a0 }
+      .a { stroke: #9dcdfb }
+      .b { stroke: #f5b27c }
+    }
+  </style>
+  <rect class="paper" width="800" height="1120" rx="12"/>
+  <text class="heading" x="18" y="32">CloverVM · Register allocation</text>
+
+  <g id="input">
+    <text class="main" x="400" y="69">MachineSSA + AllocationConstraints</text>
+    <text class="hint" x="400" y="92">One value arrives in x0 and supplies two arguments of the same call</text>
+    <text class="main" x="400" y="118">trusted_handler_call [%0, %0]</text>
+    <path class="line" d="M400 128V151m-5 -6 5 6 5 -6"/>
+  </g>
+
+  <g id="scan">
+    <rect class="neutral" x="42" y="158" width="716" height="123" rx="8"/>
+    <text class="label" x="400" y="181">SCAN LIVE RANGES</text>
+    <text class="main" x="400" y="206">LiveRangeScan + frequency intervals</text>
+    <text class="hint" x="400" y="228">Number positions · Resolve aliases · Match edge arguments to parameters</text>
+    <path class="line rule" d="M58 240H742"/>
+    <text class="code" x="400" y="265">%0   [ def @ x0,   call[0] @ x1,   call[1] @ x2 ]</text>
+    <path class="line" d="M400 287V310m-5 -6 5 6 5 -6"/>
+  </g>
+
+  <g id="packing">
+    <rect class="neutral" x="42" y="317" width="716" height="107" rx="8"/>
+    <text class="label" x="400" y="341">PACK AND FINALIZE</text>
+    <text class="main" x="400" y="367">PackedProblem</text>
+    <text class="hint" x="400" y="390">Merge compatible ranges · Flatten each bundle once · Index connections</text>
+    <text class="hint" x="400" y="410">Keep this data immutable · Start with one slice per bundle</text>
+    <path class="line" d="M400 430V471m-5 -6 5 6 5 -6"/>
+    <path class="line" stroke-dasharray="5 5" d="M400 440H18V838H36"/>
+    <path class="line" d="M30 833l6 5 -6 5"/>
+    <circle cx="400" cy="440" r="3" class="line"/>
+  </g>
+
+  <g id="placement">
+    <rect class="group" x="42" y="478" width="716" height="294" rx="10"/>
+    <text class="label" x="400" y="502">ASSIGN SLICES</text>
+    <text class="main" x="400" y="528">AllocationState</text>
+    <text class="hint" x="400" y="550">Select a pending slice</text>
+    <path class="line" d="M400 560V568H222V582m-5 -6 5 6 5 -6M400 568H578V582m-5 -6 5 6 5 -6"/>
+    <rect class="neutral" x="64" y="589" width="316" height="79" rx="8"/>
+    <text class="main" x="222" y="613">Place</text>
+    <text class="hint" x="222" y="636">Choose a register or stack cell</text>
+    <text class="hint" x="222" y="655">Requeue any evicted slices</text>
+    <rect class="neutral" x="420" y="589" width="316" height="79" rx="8"/>
+    <text class="main" x="578" y="613">Split</text>
+    <text class="hint" x="578" y="636">Cut a slice at an occurrence index</text>
+    <text class="hint" x="578" y="655">Queue both children</text>
+    <path class="line" d="M222 674V685H578V674M400 685V699m-5 -6 5 6 5 -6"/>
+    <path class="line" d="M569 716H779V545H505m6 -5 -6 5 6 5"/>
+    <text class="hint" x="400" y="720">Repeat until the pending queue is empty</text>
+    <text class="code" x="400" y="750">[ def ] → x0       [ call[0] ] → x1       [ call[1] ] → x2</text>
+    <path class="line" d="M400 778V801m-5 -6 5 6 5 -6"/>
+  </g>
+
+  <g id="publication">
+    <rect class="neutral" x="42" y="808" width="716" height="90" rx="8"/>
+    <text class="label" x="400" y="831">PUBLISH AND ATTACH</text>
+    <text class="main" x="400" y="856">publish(problem, state)</text>
+    <text class="hint" x="400" y="880">Read each active slice · Attach transfers to the original graph by ID</text>
+    <path class="a" d="M221 904V927m-5 -6 5 6 5 -6"/>
+    <path class="b" d="M579 904V927m-5 -6 5 6 5 -6"/>
+    <rect class="moves" x="42" y="934" width="348" height="132" rx="8"/>
+    <text class="label blue" x="216" y="958">TO MATERIALIZATION</text>
+    <text class="main" x="216" y="982">RegisterTransferSchedule</text>
+    <path class="a rule" d="M42 994H390"/>
+    <text class="hint" x="216" y="1017">One parallel phase before the call</text>
+    <text class="code" x="216" y="1044">{ x1 ← x0, x2 ← x0 }</text>
+    <rect class="uses" x="410" y="934" width="348" height="132" rx="8"/>
+    <text class="label orange" x="584" y="958">TO EMISSION</text>
+    <text class="main" x="584" y="982">OccurrenceAssignments</text>
+    <path class="b rule" d="M410 994H758"/>
+    <text class="hint" x="584" y="1017">Two operand locations</text>
+    <text class="code" x="584" y="1044">call[0] → x1    call[1] → x2</text>
+    <text class="hint" x="400" y="1098">RegisterAllocation owns both tables and reports the spill extent</text>
+  </g>
+</svg>
