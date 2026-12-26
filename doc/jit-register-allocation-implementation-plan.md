@@ -940,9 +940,10 @@ with a compatible header and only spills below FP.
 - [x] **9f.2a** Define `jit_frame_fits` for overlapping frames using the larger
   of the full interpreter recovery extent and the JIT spill extent. Test
   exact and insufficient capacity for both orderings and equal extents.
-- [ ] **9f.2b** Verify frame visibility at supported runtime
-  transitions so raw spills cannot be scanned as interpreter roots.
-  Agree on any interpreter changes separately before implementation.
+- [x] **9f.2b** Document [frame visibility at safepoints](jit-register-allocation-strategies.md#frame-visibility-at-safepoints).
+  Compiled code and the transition executor defer pending requests until
+  the callee has returned or interpreter state has been restored. Existing
+  [transition tests](../tests/test_aarch64_execution.cpp) cover both paths.
 - [ ] **9f.3** Run [allocator regressions](../tests/test_jit_register_allocator.cpp),
   materializer comparisons and end-to-end JIT tests. Check observable
   behavior against the expected results.

@@ -2014,10 +2014,26 @@ JIT spill extent and the full interpreter recovery extent, both in the
 same units and including their respective padding. This capacity check
 does not reserve interpreter homes during JIT execution. The
 [current entry check](../src/runtime/interpreter.cpp) adds spills below
-ordinary interpreter storage and must be reconciled with the new layout
-before switchover. Verify that raw JIT words cannot be scanned as tagged
-interpreter values while the frame is compiled. Python calls from compiled
-code, return adapters and [stack maps](#stack-maps) remain separate work.
+ordinary interpreter storage. Switch it to
+[`jit_frame_fits`](../src/jit/aarch64_jit_entry.h) with the production driver.
+
+#### Frame visibility at safepoints
+
+Whenever the [root visitor](../src/memory/managed_frame_roots.h) can inspect
+a frame, its interpreter root slots must contain valid tagged values.
+A pending safepoint request prevents compiled entry. A request that arrives
+after the entry check stays pending because neither compiled code nor the
+transition executor services safepoints.
+
+On normal return, the compiled callee has left the frame chain before the
+interpreter can service the request. On a side exit, the executor restores
+the captured values and clears padding and continuation slots before
+resuming the interpreter. In both cases raw spills are invisible to the
+interpreter root visitor.
+
+Introducing a safepoint while a compiled frame is live requires revisiting
+this invariant and providing [stack maps](#stack-maps). Python calls from
+compiled code and return adapters remain separate work.
 
 ### Spill-slot frame layout
 
