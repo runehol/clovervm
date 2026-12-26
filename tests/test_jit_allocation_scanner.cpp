@@ -2,6 +2,7 @@
 
 #include "allocation_differential/format.h"
 #include "jit/aarch64_allocation_constraints.h"
+#include "jit/allocation_publication.h"
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
@@ -229,6 +230,25 @@ namespace cl::jit::regalloc
             }
         }
 
+        void check_transfer_sequences(const ControlFlowGraph &graph,
+                                      RegisterTransferPlan &&plan)
+        {
+            const auto schedule = RegisterTransferSchedule::attach_transfers(
+                graph, std::move(plan));
+            for(const Block *block: graph.blocks())
+            {
+                auto entry = schedule.entry(block->id());
+                for(InstructionId id: block->instruction_ids())
+                {
+                    verify_transfer_sequence(entry, schedule.before(id));
+                    entry.clear();
+                }
+                const auto exit = schedule.exit(block->id());
+                for(const BlockEdge *edge: block->block_successor_edges())
+                    verify_transfer_sequence(exit, schedule.edge(edge->id()));
+            }
+        }
+
         void check_allocation(const ControlFlowGraph &graph,
                               const AllocationConstraints &constraints,
                               const ScanResult &scanned)
@@ -237,11 +257,13 @@ namespace cl::jit::regalloc
             const auto assigned_problem = assign_registers(graph, constraints);
             ASSERT_TRUE(assigned_problem);
             const auto &[problem, state] = assigned_problem.value();
-            EXPECT_TRUE(state.pending.empty());
+            ASSERT_TRUE(state.pending.empty());
             test::check_assignment(constraints.target(), problem, state);
-            check_published_occurrences(
-                scanned.scan, assigned_problem.value(),
-                publish(problem, state).occurrence_assignments);
+            auto publication = test::publish_and_check(problem, state);
+            check_published_occurrences(scanned.scan, assigned_problem.value(),
+                                        publication.occurrence_assignments);
+            check_transfer_sequences(graph,
+                                     std::move(publication.transfer_plan));
         }
     }  // namespace
 
@@ -817,7 +839,7 @@ namespace cl::jit::regalloc
             ASSERT_TRUE(state.pending.empty());
             test::check_assignment(constraints.target(), problem, state);
 
-            const auto publication = publish(problem, state);
+            auto publication = test::publish_and_check(problem, state);
             check_published_occurrences(scan, assigned_problem.value(),
                                         publication.occurrence_assignments);
 
@@ -877,6 +899,8 @@ namespace cl::jit::regalloc
                     int64_t(
                         assigned_problem.value().managed_frame_spill_extent()) *
                         int64_t(sizeof(Value)));
+                check_transfer_sequences(graph,
+                                         std::move(publication.transfer_plan));
                 return;
             }
             FAIL() << "Live value has no slice across the call clobbers";

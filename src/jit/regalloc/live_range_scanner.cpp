@@ -76,7 +76,10 @@ namespace cl::jit::regalloc
     scan_live_ranges(const ControlFlowGraph &graph,
                      const AllocationConstraints &constraints)
     {
-        return LiveRangeScanner(graph, constraints).scan();
+        auto result = LiveRangeScanner(graph, constraints).scan();
+        assert(!result ||
+               well_formed(constraints.target(), result.value().scan));
+        return result;
     }
 
     LiveRangeScanner::LiveRangeScanner(const ControlFlowGraph &graph,

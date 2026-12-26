@@ -927,8 +927,10 @@ with a compatible header and only spills below FP.
     compilation on the legacy driver until 9g.1.
   - [x] **9e.2c** Annotate only ordinary definitions with physical locations.
     Keep forwarding guards' SSA names and annotate their input occurrences.
-  - [ ] **9e.2d** Verify the replacement pipeline independently of the legacy
-    allocator's internal representation.
+  - [x] **9e.2d** Assert `well_formed` on successful scans in Debug builds.
+    In scanner tests, verify complete transfer sequences after graph attachment,
+    including entry followed by the first instruction's transfers and exit
+    followed by each outgoing edge's transfers.
 
 ### 9f. Recovery and end-to-end regression testing
 
@@ -950,7 +952,8 @@ with a compatible header and only spills below FP.
   regression checks pass. Keep Python calls outside compiled code.
 - [ ] **9g.2** Remove the legacy scanner, allocator and publication paths,
   pre-splitting, fixed operand copy phases,
-  `CallLocalSpillPolicy` and special spill carriers.
+  `CallLocalSpillPolicy` and special spill carriers. Retain
+  `verify_transfer_sequence` in test support when retiring the legacy verifier.
 - [ ] **9g.2a** After retiring the legacy scanner, replace
   `FixedOperandCopy` with the existing `FixedLocation` requirement in the
   backend constraint API and its callers. Keep this cleanup in a separate
