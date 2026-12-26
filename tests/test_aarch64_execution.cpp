@@ -398,6 +398,24 @@ def delete_equality():
         EXPECT_FALSE(fixture.thread()->has_pending_exception());
     }
 
+    TEST(AArch64Execution, SharedStubsBelongToTheVM)
+    {
+        test::VmTestContext first;
+        test::VmTestContext second;
+        VirtualMachine *vm = first.thread()->get_machine();
+        auto stubs = vm->aarch64_stubs(*first.thread());
+        ASSERT_TRUE(stubs);
+        ThreadState *child = vm->make_new_thread();
+        auto shared = vm->aarch64_stubs(*child);
+        ASSERT_TRUE(shared);
+        EXPECT_EQ(*stubs, *shared);
+        vm->pop_thread_for_testing();
+        auto separate =
+            second.thread()->get_machine()->aarch64_stubs(*second.thread());
+        ASSERT_TRUE(separate);
+        EXPECT_NE(*stubs, *separate);
+    }
+
     TEST(AArch64Execution, OmitsUnconditionalBranchToFallthroughBlock)
     {
         CompilationSession session{test::compiler_thread()};
