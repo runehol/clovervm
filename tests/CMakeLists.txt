@@ -88,6 +88,7 @@ target_sources(test_clovervm PRIVATE
 	jit_transfer_verifier.cpp
 	jit_transfer_verifier.h
 	test_jit_allocation_assignment.cpp
+	test_jit_allocation_integration.cpp
 	test_jit_allocation_numbering.cpp
 	test_jit_allocation_scanner.cpp
 	test_jit_allocation_state.cpp

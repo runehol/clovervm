@@ -958,9 +958,14 @@ with a compatible header and only spills below FP.
   and [`RegisterTransferSchedule`](../src/jit/register_transfer_schedule.h)
   from the legacy headers. Move [`verify_transfer_sequence`](../tests/jit_transfer_verifier.cpp) to test support
   and build the legacy driver and its verifier only for tests.
-- [ ] **9g.2.2** Review legacy tests for unique coverage, then remove the
-  legacy scanner, pre-splitting, register allocator, spill carriers, verifier
-  and publication paths. Remove errors that lose their last caller.
+- [x] **9g.2.2a** Port the [integration regressions](../tests/test_jit_allocation_integration.cpp)
+  for pointer loads, rebuilt branch lookups, distinct recovery bindings,
+  forwarding across splits and stack-resident recovery. Switch the trusted
+  handler and F64 boxing constraint tests to the replacement scanner.
+- [ ] **9g.2.2b** Remove the legacy scanner, pre-splitting, register allocator,
+  spill carriers, verifier, publication paths and superseded tests. Remove
+  `RequiresSplittingOrSpilling` and other unused errors from the enum and
+  JIT dump diagnostics.
 - [ ] **9g.2.3** Store one `ParallelTransfer` per populated schedule point.
   Remove fixed operand copy phases and block-entry storage. Keep `entry()`
   returning an empty sequence for the materializer.

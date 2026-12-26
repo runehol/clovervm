@@ -3,7 +3,7 @@
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
-#include "jit/register_allocator.h"
+#include "jit/regalloc/live_range_scanner.h"
 #include "runtime/trusted_handler.h"
 #include "test_helpers.h"
 
@@ -308,7 +308,7 @@ namespace cl::jit
 
         AllocationConstraints constraints =
             make_aarch64_allocation_constraints(*graph);
-        ASSERT_TRUE(prepare_register_allocation(*graph, constraints));
+        ASSERT_TRUE(regalloc::scan_live_ranges(*graph, constraints));
 
         for(size_t call_index = 0; call_index < calls.size(); ++call_index)
         {
@@ -383,7 +383,7 @@ namespace cl::jit
 
         AllocationConstraints constraints =
             make_aarch64_allocation_constraints(*graph);
-        ASSERT_TRUE(prepare_register_allocation(*graph, constraints));
+        ASSERT_TRUE(regalloc::scan_live_ranges(*graph, constraints));
 
         const InstructionAllocationConstraints *call =
             find_override(constraints, box);
