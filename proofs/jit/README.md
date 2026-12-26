@@ -300,7 +300,11 @@ The [scanner test](../../tests/allocation_differential/test_scanner.py)
 runs `JitAllocationScanner.*` and reads each ordered allocation problem
 from the GoogleTest JSON property `allocation_problem`. Each scan must be
 feasible, agree through packing and initial assignment, and reach
-`outcome: "complete"` under `allocator_lean --reference`.
+`outcome: "complete"` under `allocator_lean --reference`. The test then
+replays the reference trace in both runners. Every action must succeed,
+and the final partitions and publications must agree. Replay checks how
+the runners apply the same decisions. The production C++ strategy remains
+free to choose different slices, locations and cuts.
 
 Set `ALLOCATOR_CPP` and `TEST_CLOVERVM` to use the C++ runner and test
 binary outside `build-debug`.

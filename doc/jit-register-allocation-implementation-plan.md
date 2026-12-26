@@ -909,7 +909,8 @@ with a compatible header and only spills below FP.
   - [x] **9d.6b** Serialize C++ publication before graph attachment. Reuse the
     typed location encoding with spill indices following the fixed cells.
   - [x] **9d.6c** Compare typed occurrence locations and parallel transfer sets.
-  - [ ] **9d.6d** Replay Lean reference actions on scanner exports in both runners.
+  - [x] **9d.6d** Replay Lean reference actions on scanner exports in both runners.
+    Require every action to succeed and compare final partitions and publications.
 
 ### 9e. Materialization and emission
 

@@ -42,3 +42,11 @@ class ScannerTests(unittest.TestCase):
                     result = json.loads(proc.stdout, object_pairs_hook=compare.unique_object)
                     self.assertIs(result["feasible"], True)
                     self.assertEqual(result["outcome"], "complete", result.get("blocked"))
+
+                    # Compare the mechanisms under the same choices. Both
+                    # runners rejecting a reference step would still agree.
+                    trace = result["trace"]
+                    replay = dict(problem, actions=trace)
+                    status, accepted = compare.compare_actions(replay)
+                    self.assertEqual(status, "feasible")
+                    self.assertEqual(accepted, [True] * len(trace))
