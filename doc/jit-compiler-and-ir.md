@@ -122,7 +122,7 @@ required virtual object once per semantic identity.
 
 This is the permanent runtime contract. It does not require optimized values to
 occupy canonical homes at all times. Canonical publication and precise compiled
-stack maps are alternative implementations of root discovery; generated
+reference maps are alternative implementations of root discovery; generated
 recovery code and an interpreted deoptimization translation are alternative
 implementations of exact interpreter reconstruction.
 
@@ -130,7 +130,7 @@ The two choices are related but independent:
 
 ```text
 safepoint root discovery:
-    CanonicalPublished | PreciseStackMap
+    CanonicalPublished | PreciseReferenceMap
 
 deoptimization recovery:
     GeneratedRecovery | InterpretedTranslation
@@ -142,7 +142,7 @@ inlined logical frames, and future reification recipes. They should share
 location encodings and frame-state construction without being forced into one
 metadata format.
 
-[Precise stack maps for compiled frames](jit-stack-maps.md) defines the
+[Precise reference maps for compiled frames](jit-reference-maps.md) defines the
 root selection rule for active polls and suspended callers.
 
 ### Initial runtime policy
@@ -158,7 +158,7 @@ pending at entry keeps execution in the interpreter. A later request waits
 for return or recovery. This [visibility invariant](jit-register-allocation.md#frame-visibility-at-safepoints)
 allows raw spills in the space the interpreter scans after recovery.
 Continuing compiled safepoints require a root-discovery policy such as
-[stack maps](jit-register-allocation.md#stack-maps).
+[reference maps](jit-reference-maps.md).
 
 Generated code accesses the managed frame through a fixed register. The
 interpreter, generated code and native helpers retain the native stack.
@@ -246,13 +246,14 @@ be the successful action of an overloaded operator IC. State required for
 a continuing call must be available on the successful path, even when
 no speculative exit is taken.
 
-Core IR uses one Python-call operation. The call records the interpreter return
-pc as an instruction attribute, not as a dataflow operand. That pc is used if
-the callee safepoints, crosses a native boundary, deoptimizes, or otherwise
-returns to interpreter-visible caller state. For ordinary calls and single-step
-protocols, it is the next bytecode pc after the logical call. For a step in a
-multi-step operator protocol, it is the pc of the paired continuation bytecode,
-such as `CheckOperatorNotImplemented`. `PythonCall` has no optional
+The planned Core families `ManagedCall` and `ManagedClosureCall` replace
+`PythonCall` and drop its snapshot operand. Only the latter managed family
+takes a fixed closure input. [Lowering](jit-reference-maps.md#call-instructions-and-lowering)
+adds a reference map ID for GC while preserving the interpreter return PC
+as an instruction attribute. For ordinary calls and single-step protocols,
+it is the next bytecode PC after the logical call. For a step in a
+multi-step operator protocol, it is the PC of the paired continuation bytecode,
+such as `CheckOperatorNotImplemented`. Neither family has an optional
 NotImplemented-specific attribute or variant.
 
 Such a call is followed by an explicit `CheckNotImplemented` Core instruction.
@@ -795,10 +796,10 @@ def. Generic use traversal, rewriting, constant folding, CSE, and dependency
 ordering continue to see it. Snapshot reachability keeps it alive, and a
 verifier rejects any ordinary executable use of a result marked sunk.
 
-The sinking analysis runs after the final graph-rewriting and legalization
-phase and immediately before liveness and register allocation. Graph mutation
-invalidates the attachment, but this late placement means ordinary optimization
-does not operate on a partially sunk graph.
+The planned [`lower_to_machine_ssa` pass](jit-reference-maps.md#core-to-machinessa-lowering)
+selects instructions for sinking after the final Core optimizations.
+It consumes the selection during side-exit planning and the shared
+lowering rewrite. No sinking decision crosses the backend interface.
 
 Allocation is not by itself a barrier to sinking. Clover allocation does not
 immediately enter a safepoint; crossing the allocation limit requests a later
