@@ -56,14 +56,13 @@ guard boxed operands
     -> box result
 ```
 
-Core optimization can eliminate redundant guards, forward through local
-`BoxF64`/`UnboxF64` pairs, carry F64 values through selected block parameters,
-and sink snapshot-only boxes into transition programs. This works well inside
-a block. It becomes progressively more complicated across joins and especially
-loops.
+Core optimization can eliminate redundant guards and forward through local
+`BoxF64`/`UnboxF64` pairs. Side-exit lowering can sink snapshot-only boxes
+into transition programs. Choosing representations across block boundaries
+requires considering all successors, including loop backedges. A box moved
+into one successor can duplicate an allocation still needed on another edge.
 
-The complication is not peculiar to floats. A later optimizer would encounter
-the same problem for tuples, ordinary objects, lists with specialized storage,
+The same problem arises for tuples, ordinary objects, lists with specialized storage,
 inlined frames, and other values that can remain virtual until an observing use.
 Growing one cross-edge rewrite for every object kind would make Core
 optimization responsible for reconstructing high-level intent after lowering
@@ -414,11 +413,9 @@ The current Float work remains useful infrastructure:
 - block-parameter and fixed-point traversal infrastructure used by general Core
   passes.
 
-Type-specific cross-edge boxing rewrites are not the long-term generalized
-representation architecture. They may remain as bounded tier-1 optimizations
-when their complexity is justified, but they should not be extended into a
-virtual tuple/object framework. The optimizing tier should produce the desired
-cross-edge representation directly.
+Semantic IR representation selection and basic block versioning should
+determine how values cross edges. Core F64 simplification leaves the chosen
+block parameter representations intact.
 
 Near-term work may consequently prioritize making real allocation and boxing
 reasonably cheap. Eliminating allocation globally across joins, loops, and

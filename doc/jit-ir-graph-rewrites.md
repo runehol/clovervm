@@ -198,9 +198,8 @@ The join and its lazy incoming range are ephemeral borrowed views. They must not
 be retained across graph mutation.
 
 This shared read view is used by tagged-value fact propagation, constant join
-folding, dead-code elimination, equivalent-parameter elimination, and F64 join
-conversion. It centralizes CFG structure without centralizing pass semantics:
-analyses still own their lattices and transformations still prove legality.
+folding, dead-code elimination, and equivalent-parameter elimination. Each
+analysis owns its lattice and each transformation proves legality.
 
 ### Destination-local replacement
 
@@ -224,17 +223,12 @@ definition visible across the edge.
 ### Atomic representation conversion
 
 Representation conversion changes one complete join relationship atomically.
-For example, F64 box simplification can replace a tagged parameter fed only by
-eligible `BoxF64` results with an F64 parameter, replace every incoming edge
-argument with its available F64 source, insert one `BoxF64` at destination
-entry, and redirect the old tagged uses to that destination box.
-
-The pass proves that discarding the incoming box identities is semantically
-legal. The graph rewriter proves structural completeness: every incoming edge
-is named exactly once, each replacement has the new representation and is
-available in its source block, the destination materialization is well placed,
-and its result can replace all old uses. It rejects the entire request if any
-part fails; it never partially converts a column or inserts source-block work.
+The requesting pass proves that changing the representation preserves all
+observable identities. The graph rewriter checks structural completeness.
+Every incoming edge must be named exactly once, and each replacement must
+have the new representation and be available in its source block. The
+destination materialization must be well placed and its result must be valid
+for all old uses. If any check fails, the rewriter rejects the entire request.
 
 A self-edge must name its replacement explicitly. It may use the new parameter
 for an unchanged recurrence or an available compatible body definition. The
@@ -898,12 +892,11 @@ particular, guards, allocations, snapshots, and potentially failing operations
 cannot move through a join merely because incoming instructions have the same
 shape.
 
-F64 join conversion is an instructive client, not policy embedded in the
-rewriter. Its identity and snapshot restrictions belong to F64 box
-simplification. Snapshot-only box sinking into side exits is a different
-Core-to-MachineSSA transformation: it identifies rematerializable cones, lowers
-them into side-exit regions, and relies on MachineSSA IR dead-code elimination for
-the hot-path originals.
+Core F64 box simplification forwards the source of a local
+`UnboxF64(BoxF64(value))` pair. Reboxing at a successor can duplicate an
+allocation still needed on another outgoing edge, so this pass leaves block
+parameters alone. Core-to-MachineSSA lowering can separately sink snapshot-only
+boxes into side-exit regions.
 
 ## Related Documents
 

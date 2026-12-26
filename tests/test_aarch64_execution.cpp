@@ -3223,33 +3223,8 @@ def replace_equal():
         EXPECT_EQ(operand.raw_value(), positive);
     }
 
-    TEST(AArch64Execution,
-         PreservesFloatIdentityAcrossF64BlockParameterConversion)
+    TEST(AArch64Execution, PreservesFloatIdentityAcrossBranches)
     {
-        class Observer : public JitCompilationObserver
-        {
-        public:
-            void on_core_ir_optimized(const ControlFlowGraph &graph) override
-            {
-                for(const Block *block: graph.blocks())
-                {
-                    if(block == graph.normal_entry_block())
-                    {
-                        continue;
-                    }
-                    for(Instruction parameter: block->parameters())
-                    {
-                        if(parameter.kind() == InstructionKind::ParameterF64)
-                        {
-                            ++converted_parameter_count;
-                        }
-                    }
-                }
-            }
-
-            size_t converted_parameter_count = 0;
-        };
-
         PythonJitExecutionFixture fixture;
         fixture.execute_module(L"def distinct(a, b, flag):\n"
                                L"    if flag is True:\n"
@@ -3288,20 +3263,14 @@ def replace_equal():
         EXPECT_EQ(Value::True(), fixture.call(L"aliased", lhs.raw_value(),
                                               rhs.raw_value(), Value::False()));
 
-        Observer distinct_observer;
-        ASSERT_TRUE(fixture.jit_compile(
-            L"distinct", JitCompilerOptions{&distinct_observer}));
-        EXPECT_EQ(2u, distinct_observer.converted_parameter_count);
+        ASSERT_TRUE(fixture.jit_compile(L"distinct"));
         EXPECT_EQ(Value::False(), fixture.call(L"distinct", lhs.raw_value(),
                                                rhs.raw_value(), Value::True()));
         EXPECT_EQ(Value::False(),
                   fixture.call(L"distinct", lhs.raw_value(), rhs.raw_value(),
                                Value::False()));
 
-        Observer aliased_observer;
-        ASSERT_TRUE(fixture.jit_compile(L"aliased",
-                                        JitCompilerOptions{&aliased_observer}));
-        EXPECT_EQ(0u, aliased_observer.converted_parameter_count);
+        ASSERT_TRUE(fixture.jit_compile(L"aliased"));
         EXPECT_EQ(Value::True(), fixture.call(L"aliased", lhs.raw_value(),
                                               rhs.raw_value(), Value::True()));
         EXPECT_EQ(Value::True(), fixture.call(L"aliased", lhs.raw_value(),
