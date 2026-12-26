@@ -898,7 +898,8 @@ with a compatible header and only spills below FP.
 - [x] **9d.5b** Reuse 9a.1 to attach split transfers to instruction and
   block exit IDs. Move each edge phase under its existing edge ID. The new
   register allocator populates only the regular phase and leaves entry empty.
-- [ ] **9d.5c** Have the driver invoke publication directly and return only
+- [x] **9d.5c** Have the [public driver](../src/jit/regalloc/allocator.h)
+  invoke publication directly and return only
   the occurrence map, parallel transfer schedule and frame extent. Test a
   concrete CFG.
 - [ ] **9d.6** [Compare complete publications](#compare-allocation-mechanisms)

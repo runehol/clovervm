@@ -21,15 +21,15 @@ namespace cl::jit::regalloc
         absl::flat_hash_map<BlockEdgeId, ParallelTransfer> edges;
     };
 
-    struct PublishedRegisterAllocation
+    struct RegisterAllocationPlan
     {
-        OccurrenceAssignments assignments;
-        RegisterTransferPlan transfers;
+        OccurrenceAssignments occurrence_assignments;
+        RegisterTransferPlan transfer_plan;
     };
 
     // Requires a complete assignment. The publication owns its tables.
-    PublishedRegisterAllocation publish(const PackedProblem &problem,
-                                        const AllocationState &state);
+    RegisterAllocationPlan publish(const PackedProblem &problem,
+                                   const AllocationState &state);
 }  // namespace cl::jit::regalloc
 
 #endif  // CL_JIT_REGALLOC_OCCURRENCE_PUBLICATION_H

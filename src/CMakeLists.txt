@@ -196,6 +196,7 @@ add_library(libclovervm_objects OBJECT
     jit/regalloc/allocation_state.cpp
     jit/regalloc/allocation_state.h
     jit/regalloc/allocator.cpp
+    jit/regalloc/allocator.h
     jit/regalloc/allocator_internal.h
     jit/regalloc/assignment.cpp
     jit/regalloc/assignment.h

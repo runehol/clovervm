@@ -1,6 +1,7 @@
-#include "jit/regalloc/allocator_internal.h"
+#include "jit/regalloc/allocator.h"
 
 #include "jit/allocation_constraints.h"
+#include "jit/regalloc/allocator_internal.h"
 #include "jit/regalloc/assignment.h"
 #include "jit/regalloc/live_range_scanner.h"
 #include "jit/register_allocator.h"
@@ -13,7 +14,7 @@ namespace cl::jit::regalloc
     assign_registers(const ControlFlowGraph &graph,
                      const AllocationConstraints &constraints)
     {
-        using AllocationResult =
+        using AssignRegistersResult =
             Result<AssignedProblem, RegisterAllocationError>;
         auto [scan, frequencies] =
             CL_TRY(regalloc::scan_live_ranges(graph, constraints));
@@ -26,15 +27,30 @@ namespace cl::jit::regalloc
         switch(assign(target, problem, frequencies, state))
         {
             case AssignmentStatus::Complete:
-                return AllocationResult::ok(
+                return AssignRegistersResult::ok(
                     {std::move(problem), std::move(state)});
             case AssignmentStatus::Blocked:
-                return AllocationResult::error(
+                return AssignRegistersResult::error(
                     RegisterAllocationError::UnsatisfiableRegisterConstraints);
             case AssignmentStatus::FrameOverflow:
-                return AllocationResult::error(
+                return AssignRegistersResult::error(
                     RegisterAllocationError::FrameOffsetOverflow);
         }
         __builtin_unreachable();
+    }
+
+    Result<RegisterAllocation, RegisterAllocationError>
+    allocate_registers(const ControlFlowGraph &graph,
+                       const AllocationConstraints &constraints)
+    {
+        AssignedProblem assigned_problem =
+            CL_TRY(assign_registers(graph, constraints));
+        auto [occurrence_assignments, transfer_plan] =
+            publish(assigned_problem.problem, assigned_problem.state);
+        return Result<RegisterAllocation, RegisterAllocationError>::ok(
+            {std::move(occurrence_assignments),
+             RegisterTransferSchedule::attach_transfers(
+                 graph, std::move(transfer_plan)),
+             assigned_problem.managed_frame_spill_extent()});
     }
 }  // namespace cl::jit::regalloc

@@ -17,8 +17,8 @@ namespace cl::jit::regalloc::test
                           const PackedProblem &problem,
                           const AllocationState &state);
 
-    PublishedRegisterAllocation publish_and_check(const PackedProblem &problem,
-                                                  const AllocationState &state);
+    RegisterAllocationPlan publish_and_check(const PackedProblem &problem,
+                                             const AllocationState &state);
 
     void check_histories(const AllocationTarget &target,
                          const PackedProblem &problem, int32_t spill_boundary);

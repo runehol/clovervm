@@ -161,16 +161,16 @@ namespace cl::jit::regalloc::test
         }
     }  // namespace
 
-    PublishedRegisterAllocation publish_and_check(const PackedProblem &problem,
-                                                  const AllocationState &state)
+    RegisterAllocationPlan publish_and_check(const PackedProblem &problem,
+                                             const AllocationState &state)
     {
-        PublishedRegisterAllocation result = publish(problem, state);
-        for(const auto &[position, phase]: result.transfers.splits)
+        RegisterAllocationPlan result = publish(problem, state);
+        for(const auto &[position, phase]: result.transfer_plan.splits)
         {
             SCOPED_TRACE(testing::Message() << "split at " << position);
             check_parallel_transfer(phase);
         }
-        for(const auto &[edge, phase]: result.transfers.edges)
+        for(const auto &[edge, phase]: result.transfer_plan.edges)
         {
             SCOPED_TRACE(testing::Message() << "edge " << edge.value());
             check_parallel_transfer(phase);

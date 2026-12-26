@@ -28,16 +28,16 @@ namespace cl::jit::regalloc
         }
     }  // namespace
 
-    PublishedRegisterAllocation publish(const PackedProblem &problem,
-                                        const AllocationState &state)
+    RegisterAllocationPlan publish(const PackedProblem &problem,
+                                   const AllocationState &state)
     {
         assert(state.pending.empty());
         size_t count = 0;
         for(const Bundle &bundle: problem.bundles)
             count += bundle.occurrences.size();
 
-        PublishedRegisterAllocation result;
-        result.assignments.reserve(count);
+        RegisterAllocationPlan result;
+        result.occurrence_assignments.reserve(count);
         for(const BundlePartition &partition: state.bundle_partitions)
         {
             std::optional<SplitSource> source;
@@ -53,7 +53,7 @@ namespace cl::jit::regalloc
                 {
                     const OccurrenceAnchor anchor =
                         bundle.occurrences[i].anchor;
-                    result.assignments.emplace(anchor, *location);
+                    result.occurrence_assignments.emplace(anchor, *location);
                     // Each binding is indexed at both ends. Publish it only
                     // from the argument, even when packing merged the ranges.
                     if(anchor.kind() != OccurrenceAnchor::Kind::EdgeArgument)
@@ -66,8 +66,9 @@ namespace cl::jit::regalloc
                         const auto destination =
                             state.slice_assignment(parameter);
                         assert(destination);
-                        add_transfer(result.transfers.edges, anchor.edge_id(),
-                                     bundle.type, *location, *destination);
+                        add_transfer(result.transfer_plan.edges,
+                                     anchor.edge_id(), bundle.type, *location,
+                                     *destination);
                     }
                 }
 
@@ -76,14 +77,14 @@ namespace cl::jit::regalloc
                 if(bounds.incoming)
                 {
                     assert(source && source->position == *bounds.incoming);
-                    add_transfer(result.transfers.splits, *bounds.incoming,
+                    add_transfer(result.transfer_plan.splits, *bounds.incoming,
                                  bundle.type, source->location, *location);
                 }
                 if(bounds.outgoing)
                     source = SplitSource{*bounds.outgoing, *location};
             }
         }
-        assert(result.assignments.size() == count);
+        assert(result.occurrence_assignments.size() == count);
         return result;
     }
 }  // namespace cl::jit::regalloc

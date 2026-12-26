@@ -5,6 +5,7 @@
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
+#include "jit/regalloc/allocator.h"
 #include "jit/regalloc/allocator_internal.h"
 #include "jit/regalloc/packing.h"
 #include "jit/regalloc/publication.h"
@@ -191,11 +192,12 @@ namespace cl::jit::regalloc
             }
         }
 
-        void check_published_occurrences(const LiveRangeScan &scan,
-                                         const AssignedProblem &assigned,
-                                         const OccurrenceAssignments &locations)
+        void
+        check_published_occurrences(const LiveRangeScan &scan,
+                                    const AssignedProblem &assigned_problem,
+                                    const OccurrenceAssignments &locations)
         {
-            const auto &[problem, state] = assigned;
+            const auto &[problem, state] = assigned_problem;
 
             absl::flat_hash_map<Anchor, AllocationType> types;
             for(const LiveRange &range: scan.live_ranges)
@@ -232,15 +234,42 @@ namespace cl::jit::regalloc
                               const ScanResult &scanned)
         {
             check_round_trip(constraints.target(), scanned);
-            const auto assigned = assign_registers(graph, constraints);
-            ASSERT_TRUE(assigned);
-            const auto &[problem, state] = assigned.value();
+            const auto assigned_problem = assign_registers(graph, constraints);
+            ASSERT_TRUE(assigned_problem);
+            const auto &[problem, state] = assigned_problem.value();
             EXPECT_TRUE(state.pending.empty());
             test::check_assignment(constraints.target(), problem, state);
-            check_published_occurrences(scanned.scan, assigned.value(),
-                                        publish(problem, state).assignments);
+            check_published_occurrences(
+                scanned.scan, assigned_problem.value(),
+                publish(problem, state).occurrence_assignments);
         }
     }  // namespace
+
+    TEST(JitAllocationDriver, PublishesStraightLineCodeWithoutTransfers)
+    {
+        CompilationSession session{cl::test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        const auto value =
+            builder.emplace_parameter<ParameterInstruction>(entry);
+        const auto ret = builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        const auto &graph = *builder.finalize();
+
+        const auto result = regalloc::allocate_registers(
+            graph, AllocationConstraints(test::target, {}));
+        ASSERT_TRUE(result);
+        const auto &[occurrence_assignments, transfer_schedule, spill_extent] =
+            result.value();
+        EXPECT_EQ(2u, occurrence_assignments.size());
+        const auto location =
+            occurrence_assignments.at(Anchor::result(value.id()));
+        EXPECT_TRUE(location.is_register());
+        EXPECT_EQ(location, occurrence_assignments.at(Anchor::operand(
+                                ret.id(), ret.return_value_operand_index)));
+        EXPECT_EQ(0u, transfer_schedule.point_count());
+        EXPECT_EQ(0u, spill_extent);
+    }
 
     TEST(JitAllocationDriver, ReportsUnsatisfiableEntryConstraints)
     {
@@ -258,10 +287,10 @@ namespace cl::jit::regalloc
         // All three parameters require registers at entry. Only two are
         // available.
         const AllocationConstraints constraints(test::target, {});
-        const auto assigned = assign_registers(graph, constraints);
-        ASSERT_TRUE(assigned.has_error());
+        const auto result = regalloc::allocate_registers(graph, constraints);
+        ASSERT_TRUE(result.has_error());
         EXPECT_EQ(RegisterAllocationError::UnsatisfiableRegisterConstraints,
-                  assigned.error());
+                  result.error());
     }
 
     TEST(JitAllocationScanner, DistinguishesBothArmsAtSharedJoin)
@@ -294,6 +323,37 @@ namespace cl::jit::regalloc
         ASSERT_TRUE(check_scan(graph, constraints, scan));
         check_allocation(graph, constraints, scanned.value());
         ASSERT_EQ(4u, scan.connections.size());
+
+        // Both arms have the same target but supply opposite parameter orders.
+        const auto result = regalloc::allocate_registers(graph, constraints);
+        ASSERT_TRUE(result);
+        const auto &locations = result.value().occurrence_assignments;
+        size_t moved = 0;
+        for(const BlockEdge *edge: {yes, no})
+        {
+            ParallelTransfer expected;
+            for(size_t i = 0; i < join->parameter_ids().size(); ++i)
+            {
+                const auto from =
+                    locations.at(Anchor::edge_argument(edge->id(), i));
+                const auto to =
+                    locations.at(Anchor::result(join->parameter_ids()[i]));
+                if(from != to)
+                    expected.push_back({AllocationType::GPR64Tagged, from, to});
+            }
+            const auto phases =
+                result.value().transfer_schedule.edge(edge->id());
+            if(expected.empty())
+                EXPECT_TRUE(phases.empty());
+            else
+            {
+                ASSERT_EQ(1u, phases.size());
+                EXPECT_TRUE(std::ranges::is_permutation(expected,
+                                                        phases.front().get()));
+                moved += expected.size();
+            }
+        }
+        EXPECT_GT(moved, 0u);
 
         // Both corruptions still satisfy the allocator's input contract.
         std::swap(scan.connections[0].destination,
@@ -711,15 +771,15 @@ namespace cl::jit::regalloc
             ASSERT_TRUE(check_scan(graph, constraints, scan));
             check_round_trip(constraints.target(), scanned.value());
 
-            const auto assigned = assign_registers(graph, constraints);
-            ASSERT_TRUE(assigned);
-            const auto &[problem, state] = assigned.value();
+            const auto assigned_problem = assign_registers(graph, constraints);
+            ASSERT_TRUE(assigned_problem);
+            const auto &[problem, state] = assigned_problem.value();
             ASSERT_TRUE(state.pending.empty());
             test::check_assignment(constraints.target(), problem, state);
 
             const auto publication = publish(problem, state);
-            check_published_occurrences(scan, assigned.value(),
-                                        publication.assignments);
+            check_published_occurrences(scan, assigned_problem.value(),
+                                        publication.occurrence_assignments);
 
             // With no connections, the entire bundle belongs to this
             // definition.
@@ -760,9 +820,9 @@ namespace cl::jit::regalloc
                 const auto &bounds = state.slice(slice).bounds;
                 ASSERT_TRUE(bounds.incoming && bounds.outgoing);
                 const auto &stores =
-                    publication.transfers.splits.at(*bounds.incoming);
+                    publication.transfer_plan.splits.at(*bounds.incoming);
                 const auto &loads =
-                    publication.transfers.splits.at(*bounds.outgoing);
+                    publication.transfer_plan.splits.at(*bounds.outgoing);
                 EXPECT_TRUE(std::ranges::any_of(stores, [&](const Transfer &t) {
                     return t.type == type && t.destination == *location &&
                            t.source.is_register();
@@ -774,7 +834,8 @@ namespace cl::jit::regalloc
                 EXPECT_LE(slot.byte_offset(), -8);
                 EXPECT_LE(
                     -int64_t(slot.byte_offset()),
-                    int64_t(assigned.value().managed_frame_spill_extent()) *
+                    int64_t(
+                        assigned_problem.value().managed_frame_spill_extent()) *
                         int64_t(sizeof(Value)));
                 return;
             }
@@ -825,6 +886,29 @@ namespace cl::jit::regalloc
                             x0}})});
             check_spill_across_call(graph, constraints, value.id(),
                                     AllocationType::GPR64Tagged, call.id());
+
+            const auto result =
+                regalloc::allocate_registers(graph, constraints);
+            ASSERT_TRUE(result);
+            const auto &[occurrence_assignments, transfer_schedule,
+                         spill_extent] = result.value();
+            EXPECT_EQ(1u, spill_extent);
+            const auto stores = transfer_schedule.before(call.id());
+            const auto loads = transfer_schedule.before(ret.id());
+            ASSERT_EQ(1u, stores.size());
+            ASSERT_EQ(1u, loads.size());
+            const auto slot =
+                PhysicalLocation::stack({StackLocationKind::SpillSlot, -8});
+            const Transfer store{
+                AllocationType::GPR64Tagged,
+                occurrence_assignments.at(Anchor::result(value.id())), slot};
+            const Transfer load{AllocationType::GPR64Tagged, slot,
+                                occurrence_assignments.at(Anchor::operand(
+                                    ret.id(), ret.return_value_operand_index))};
+            EXPECT_TRUE(std::ranges::find(stores.front().get(), store) !=
+                        stores.front().get().end());
+            EXPECT_TRUE(std::ranges::find(loads.front().get(), load) !=
+                        loads.front().get().end());
         }
     }  // namespace
 
