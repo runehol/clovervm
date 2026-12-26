@@ -236,6 +236,7 @@ namespace cl
 
     // Unlike has_native_layout<String>, this excludes string subclasses.
     bool is_exact_string(ThreadState *thread, Value value);
+    TValue<String> string_repr(ThreadState *thread, TValue<String> string);
 
     TValue<String> exact_string_from_contents(ThreadState *thread,
                                               TValue<String> text);

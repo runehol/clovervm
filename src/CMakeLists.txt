@@ -392,6 +392,8 @@ add_library(libclovervm_objects OBJECT
     api/clover_entry.h
     builtin_types/str.cpp
     builtin_types/str.h
+    builtin_types/str_percent_format.cpp
+    builtin_types/str_percent_format.h
     runtime/thread_state.cpp
     runtime/thread_state.h
     object_model/typed_value.cpp

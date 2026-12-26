@@ -1715,8 +1715,9 @@ TEST(Interpreter, modulo_reports_errors)
                         L"division by zero");
     expect_python_error(L"(0.0).__rmod__(1.0)\n", L"ZeroDivisionError",
                         L"division by zero");
-    expect_python_error(L"\"a\" % 1\n", L"TypeError",
-                        L"unsupported operand type(s) for %");
+    expect_python_error(
+        L"\"a\" % 1\n", L"TypeError",
+        L"not all arguments converted during string formatting");
     expect_python_error(L"1 % \"a\"\n", L"TypeError",
                         L"unsupported operand type(s) for %");
 }
