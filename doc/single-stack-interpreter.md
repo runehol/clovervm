@@ -31,8 +31,37 @@ passing its own frame pointer in `x21` even then. Placing `sp` at the low end
 of the frame in both engines also lets generated code reach deep spills
 with positive offsets, a concrete benefit even if we keep `x21`.
 The performance impact depends on transition costs, argument binding and
-spill frequency.
-We have no measurements of a unified implementation.
+spill frequency. We have no measurements of a unified implementation.
+
+## The callee owns frame allocation
+
+**The caller prepares the arguments and supplies a continuation. The callee
+decides how much stack space to allocate, including zero.** A call site
+needs the argument convention and an entry point. It should never need the
+callee's local count, spill extent or frame shape.
+
+The [current callee-owned convention](callee-owned-frame-convention.md)
+gives each callee its own parameter slots. Today the caller still computes
+the destination frame and writes those slots before choosing compiled entry.
+Here we move the allocation decision across the call boundary. The caller
+can still provide outgoing stack arguments required by the ABI. That space
+is independent of the target's private frame size.
+
+For example, after the same successful argument checks, a call to `add(x, y)`
+could reach either of two entries.
+
+- The **interpreter entry thunk** acts as the callee's prologue. It checks
+  the stack limit, reserves the interpreter frame, places the arguments in
+  their slots and enters bytecode.
+- The **compiled entry** consumes arguments according to the compiled ABI.
+  Its prologue reserves only the storage required by that implementation.
+  An eligible leaf can compute the result and return directly.
+
+The callee releases what it allocated. The caller resumes without having to
+distinguish these cases. The exact argument registers and any adapters
+between engines remain open. A shared register prefix could let compiled
+code consume arguments directly, while an interpreter-specific entry could
+copy from the caller's existing slots.
 
 ## Where C++ gives up the stack
 
@@ -51,9 +80,9 @@ Higher addresses
 Lower addresses
 ```
 
-At dispatch the next handler gets the same entry stack pointer. At a Python
-call the next routine instead reserves a new persistent frame below that
-boundary. While C++ is running, the VM must never write prospective callee
+At dispatch the next handler gets the same entry stack pointer. On entry
+to an interpreted callee, its thunk reserves a new persistent frame below
+that boundary. While C++ is running, the VM must never write prospective callee
 slots into the area Clang can use for spills or ABI red-zone storage.
 
 This depends on three distinct properties.
@@ -103,7 +132,7 @@ Keep the guards in [`op_call_positional`](../src/runtime/interpreter.cpp#L6118-L
 Today [the fixed-arity helper](../src/runtime/interpreter.cpp#L1751-L1771)
 copies arguments directly below the caller's fixed extent. On a shared stack
 that could overwrite the call handler's own saved registers. Stop before the
-first store and tail-call the frame-entry routine.
+first store and tail-call the callee's interpreter entry thunk.
 
 One possible baseline for this exact case is to leave the caller PC and FP
 intact and pass the guarded function in the accumulator. The routine can
@@ -112,7 +141,7 @@ instruction. This trades reloads for a simple handoff. No extra scratch
 register survives a C++ tail call by convention. We still need to choose the
 transport for the general case.
 
-### 2. Reserve the callee in assembly
+### 2. Reserve the frame in the callee's assembly entry thunk
 
 Let `P` be the padded parameter count and `L` the padded slot count below FP,
 including any continuation pair. [CodeObject](../src/bytecode/code_object.h#L606-L642)
@@ -229,9 +258,36 @@ caller resume            C++       poll and dispatch
 This example bounds the assembly needed for one path. It does not establish
 an instruction budget for the complete interpreter.
 
+## Frameless leaf JIT functions
+
+Supporting frameless leaves is an explicit goal of the calling convention.
+Consider the same `add` compiled for a guarded fast path with both operands
+in registers. If the path needs no spills, nested calls or published frame,
+it should be able to return the result through `x0` with `ret` using the
+incoming `x30`. SP and FP stay untouched. Neither the caller nor an entry
+adapter should have reserved a Python frame on its behalf.
+
+This goes beyond omitting an LR save in an already allocated frame. It
+follows the JIT's [demand-driven frame state](aarch64-jit-calling-convention.md#desired-direction-demand-driven-frame-state)
+direction. A leaf with spills may need stack space. A cold path that calls
+a helper may need to save LR even if the successful path does neither.
+
+Suppose the arithmetic guard fails. The side exit cannot assume a header
+at the current FP, which still belongs to the caller. Before reusing any
+live inputs it must secure the values needed for recovery, including the
+caller's continuation and the callee's bytecode state. An exit into the
+interpreter must check space, materialize the callee's frame and establish
+its return path before publishing it. The size and cost of that recovery
+belong to the exit path.
+
+The open question is which values stay live in registers and which can be
+derived from the return site or compiled PC. A safepoint or exception must
+still be able to identify the logical activation and its roots. Until a
+path can meet those requirements, it needs a frame.
+
 ## Addressing JIT spills from SP
 
-Give compiled code the same stack geometry as the interpreter at dispatch.
+For compiled functions with frames, use the interpreter's stack geometry.
 Reserve the full aligned frame before using its slots and keep `sp` at the
 low end during ordinary compiled execution. Use FP for the header and
 parameters and count up from SP for spills. C++ opcode handlers can keep
@@ -275,10 +331,10 @@ decide how to handle an access outside the reach of both bases.
 
 ## Crossing the JIT boundary
 
-The largest simplification may be deciding **which frame stays alive**.
-Calling another Python function creates a frame. Changing how the current
-function executes should keep its frame. Calling a native helper should
-temporarily extend the same stack below it.
+A Python call starts a logical activation. Changing how that function
+executes preserves the activation, even if the transition has to create
+its first physical frame. A native helper temporarily extends the stack
+below the current SP.
 
 Today the [AArch64 entry thunk](../src/jit/aarch64_jit_entry.S#L146-L159)
 saves a native link in a separate 16-byte record, loads arguments from
@@ -291,12 +347,12 @@ The opportunity is to share the physical lifetime and return path too.
 
 | Transfer | What a shared frame could simplify | Work that remains |
 |---|---|---|
-| Interpreter calls compiled Python | Reserve the callee once, choose the entry point and use the same frame base. | Bind arguments, load the compiled ABI registers, honor entry polls and reserve enough space for compiled spills and interpreter recovery. |
-| Compiled Python returns to interpreter | Restore the caller through a common frame exit. | Adapt the result register and reconstruct dispatch state that generated code may clobber. |
-| Compiled code exits to bytecode in the same function | Keep FP and the caller link in place. Avoid a separate native entry record if both paths agree on its replacement. | Capture live values, run the [transition program](jit-transition-program.md), restore the accumulator, PC, code and dispatch, and establish the interpreter's expected SP and return continuation. |
+| Interpreter calls compiled Python | Select compiled entry before allocating an interpreter frame. | Bind arguments, honor entry polls and let the compiled callee reserve any required storage. |
+| Compiled Python returns to interpreter | Resume at the same caller continuation whether the callee needed a frame or not. | Adapt the result register and reconstruct dispatch state that generated code may clobber. |
+| Compiled code exits to bytecode in the same function | Reuse compatible storage where present, materializing missing state on exit. | Capture live values, provide a complete destination frame, run the [transition program](jit-transition-program.md) and restore dispatch and return state. |
 | Compiled code calls a native helper | Use the platform stack directly below the compiled frame for outgoing arguments and native scratch. | Honor ABI clobbers, preserve live values and LR, and publish roots when the helper may collect or re-enter. |
 
-For example, a compiled function could address its spills through `x29`,
+For example, a compiled function could address its spills through `sp`,
 reserve outgoing stack arguments below its fixed extent, issue `bl` to a
 native helper and recover the same frame on return. The helper can build
 ordinary C++ frames. Existing bounded native calls already use the platform
@@ -313,7 +369,7 @@ Two details prevent simply substituting `x29` for `x21`.
    can be two different addresses. Decide where the machine call happens
    and which continuation is live across a helper call before sharing the
    exit sequence. Overwriting either link would break nested returns.
-2. **Where is SP on recovery?** The compiled spill extent can exceed the
+2. **Where is SP on recovery?** For a framed callee the spill extent can exceed the
    interpreter's slot count. Either retain a known common extent or restore
    the interpreter extent after consuming all recovery inputs. The next
    interpreted call must agree with that choice. The current bounded entry
@@ -468,6 +524,11 @@ with the existing cached call. Then address the decisions the example omits.
   prepared values survive the tail call, who roots them and when each
   destination becomes writable. Compare reloads against staging or an
   additional copy. Avoid imposing allocation on the fixed-arity path.
+- **Frameless leaf.** Exercise the same call site with interpreted and
+  compiled targets. Inspect both sides of the call for eager frame setup.
+  Verify that the compiled leaf leaves SP and FP unchanged on success.
+  Force a guard exit, collect after materialization, then return to the
+  caller and verify that execution resumes at the right instruction.
 - **Frame and link ownership.** Trace native → Python → native → Python,
   interpreted → compiled → native, and a side exit followed by another call.
   Include a compiled frame larger than its interpreted form. Verify platform
