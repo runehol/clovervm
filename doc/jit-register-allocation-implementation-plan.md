@@ -934,7 +934,7 @@ with a compatible header and only spills below FP.
 
 ### 9f. Recovery and end-to-end regression testing
 
-- [ ] **9f.1** Test [overlapping recovery](jit-register-allocation-strategies.md#reusing-the-frame-on-a-side-exit)
+- [x] **9f.1** Test [overlapping recovery](jit-register-allocation-strategies.md#reusing-the-frame-on-a-side-exit)
   with swaps, repeated sources, register inputs and boxed F64 spills.
   Check the accumulator, header, locals, temporaries and continuation cleanup.
 - [ ] **9f.2** Check entry capacity for the larger of the interpreter
