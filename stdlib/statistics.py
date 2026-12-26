@@ -2,6 +2,7 @@
 
 Median and quantile ordering delegate to sorted, including its intentional
 divergence from CPython for NaNs and other inconsistently ordered values.
+Grouped median uses the existing bisection and float conversion behavior.
 Counting inherits dictionary key support.
 Decimal, Fraction and the remaining statistics APIs are outside this module's
 current scope. Quantiles preserve exact integer intermediates and existing
@@ -20,10 +21,12 @@ multiplication before accumulation.
 # The derived portions are licensed under the PSF License Agreement.
 
 import math as _math
+from bisect import bisect_left as _bisect_left, bisect_right as _bisect_right
 from math import exp as _exp, fsum as _fsum, log as _log
 
 __all__ = (
-    "StatisticsError", "median", "median_low", "median_high", "mode", "multimode",
+    "StatisticsError", "median", "median_low", "median_high", "median_grouped",
+    "mode", "multimode",
     "quantiles", "fmean", "geometric_mean", "variance", "pvariance", "stdev", "pstdev"
 )
 
@@ -298,6 +301,34 @@ def median_high(data):
     if n == 0:
         raise StatisticsError("no median for empty data")
     return values[n // 2]
+
+
+# Grouped median adapted from CPython's Lib/statistics.py at v3.14.10.
+# Copyright (c) Python Software Foundation.
+# The derived portions are licensed under the PSF License Agreement.
+def median_grouped(data, interval=1.0):
+    """Estimate the median of an iterable of midpoints of equal-width bins.
+
+    The interval gives the bin width. The caller supplies midpoints spaced
+    at multiples of the interval. Empty data raises StatisticsError.
+    """
+    values = sorted(data)
+    n = len(values)
+    if n == 0:
+        raise StatisticsError("no median for empty data")
+
+    midpoint = values[n // 2]
+    start = _bisect_left(values, midpoint)
+    end = _bisect_right(values, midpoint, lo=start)
+
+    try:
+        interval = float(interval)
+        midpoint = float(midpoint)
+    except ValueError:
+        raise TypeError("Value cannot be converted to a float")
+
+    lower = midpoint - interval / 2.0
+    return lower + interval * (n / 2 - start) / (end - start)
 
 
 def _counts(data):
