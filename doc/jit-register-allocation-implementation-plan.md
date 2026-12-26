@@ -794,9 +794,7 @@ so the tests can populate occupancy through real placements and evictions.
 
 ## 9. Integrate and replace the existing allocator
 
-Keep production compilation on the legacy driver through 9f. Move direct
-integration tests to the replacement as each consumer is ready. Avoid
-shared abstractions needed only during migration. The replacement uses
+Production compilation uses the replacement register allocator and
 the [managed JIT frame](jit-register-allocation-strategies.md#managed-jit-frame)
 with a compatible header and only spills below FP.
 
@@ -946,15 +944,16 @@ with a compatible header and only spills below FP.
   [transition tests](../tests/test_aarch64_execution.cpp) cover both paths.
 - [x] **9f.3** Run the Debug suite, Lean checks and differential tests for
   register allocation and materialization, including 100 generated cases
-  with seed 4200. Direct MachineSSA execution tests exercise the replacement
-  driver. Python-to-native tests still exercise the legacy production driver.
+  with seed 4200. Before switchover, direct MachineSSA execution tests
+  exercised the replacement and Python-to-native tests used the legacy driver.
 
 ### 9g. Production switchover and cleanup
 
-- [ ] **9g.1** Switch the production driver and change `published_jit_entry`
-  to use `jit_frame_fits` in the same change. The legacy driver still places
-  spills below ordinary interpreter slots. Rerun the end-to-end tests after
-  switchover. Keep Python calls outside compiled code.
+- [x] **9g.1** Switch [production compilation](../src/jit/aarch64_backend.cpp)
+  to `regalloc::allocate_and_materialize` and use `jit_frame_fits` in
+  `published_jit_entry`. Verify native execution with a spill at FP − 8
+  even when the interpreter has many locals. Keep Python calls outside
+  compiled code.
 - [ ] **9g.2** Remove the legacy scanner, allocator and publication paths,
   pre-splitting, fixed operand copy phases,
   `CallLocalSpillPolicy` and special spill carriers. Retain

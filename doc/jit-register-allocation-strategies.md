@@ -2013,9 +2013,9 @@ For an in-place exit, ensure capacity below FP for the **maximum** of the
 JIT spill extent and the full interpreter recovery extent, both in the
 same units and including their respective padding. This capacity check
 does not reserve interpreter homes during JIT execution. The
-[current entry check](../src/runtime/interpreter.cpp) adds spills below
-ordinary interpreter storage. Switch it to
-[`jit_frame_fits`](../src/jit/aarch64_jit_entry.h) with the production driver.
+[interpreter entry check](../src/runtime/interpreter.cpp) uses
+[`jit_frame_fits`](../src/jit/aarch64_jit_entry.h) with both extents in
+`Value` slots.
 
 #### Frame visibility at safepoints
 

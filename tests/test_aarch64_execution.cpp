@@ -3210,9 +3210,9 @@ def replace_equal():
         EXPECT_NE(std::string::npos, observer.machine.find(" = mov x"));
         EXPECT_NE(std::string::npos,
                   observer.machine.find(" = load local_or_temporary("));
-        EXPECT_EQ(5u, observer.block_count);
+        EXPECT_EQ(4u, observer.block_count);
         EXPECT_EQ(2u, observer.move_count);
-        EXPECT_EQ(2u, observer.machine_unconditional_branch_count);
+        EXPECT_EQ(1u, observer.machine_unconditional_branch_count);
         EXPECT_EQ(0u, observer.emitted_unconditional_branch_count);
         EXPECT_EQ(1u, observer.first_conditional_branch);
 
@@ -3880,11 +3880,29 @@ def replace_equal():
                   execute_published_jit(emission.value(), {a, b}));
     }
 
-    TEST(AArch64Execution, UnencodableFloatSpillStaysInterpreted)
+    TEST(AArch64Execution, RejectsUnencodableFloatSpill)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::Machine);
+        Block *entry = builder.emplace_block();
+        // The first eight-byte slot beyond the signed nine-bit offset.
+        builder.emplace_instruction<RegisterStoreStackInstruction>(
+            entry, StackLocation(StackLocationKind::SpillSlot, -264), v0);
+        builder.emplace_instruction<UnconditionalBranchInstruction>(
+            entry, builder.make_block_edge(entry, entry));
+        CodeCache cache;
+        auto result = emit_aarch64_from_cfg(*builder.finalize(),
+                                            EffectiveAssignments({}, {}), cache,
+                                            no_side_exit_thunk());
+        ASSERT_FALSE(result);
+        EXPECT_EQ(JitCodeError::StackOffsetOutOfRange, result.error());
+    }
+
+    TEST(AArch64Execution, InterpreterLocalsDoNotDisplaceFloatSpills)
     {
         PythonJitExecutionFixture fixture;
-        // Force the spill in the branch-helper regression below beyond the
-        // last encodable negative slot, even with an otherwise small body.
+        // Putting the first spill below these locals would exceed the
+        // encodable offset even though the compiled body needs one slot.
         std::wstring source = L"def calculate(a, b):\n";
         for(int i = 0; i < 34; ++i)
         {
@@ -3896,20 +3914,35 @@ def replace_equal():
         return a
     return difference
 
-for i in range()" +
-                  std::to_wstring(InitialJitTieringBudget + 1) + LR"():
-    assert calculate(5.0, 2.0) == 3.0
+def invoke(a, b): return calculate(a, b)
+calculate(5.0, 2.0)
 )";
         fixture.execute_module(source.c_str());
         ASSERT_FALSE(fixture.thread()->has_pending_exception());
-        ASSERT_FALSE(fixture.is_jit_compiled(L"calculate"));
-        auto compilation = fixture.jit_compile(L"calculate");
-        ASSERT_FALSE(compilation);
-        EXPECT_EQ(JitCodeError::StackOffsetOutOfRange,
-                  std::get<JitCodeError>(compilation.error()));
+        ASSERT_TRUE(fixture.jit_compile(L"calculate"));
+        ASSERT_EQ(1u, fixture.code_object(L"calculate")
+                          ->get_jit_code()
+                          ->managed_frame_spill_extent());
+        ThreadState *thread = fixture.thread();
+        StackRoot<TValue<Float>> lhs(thread,
+                                     thread->make_object_value<Float>(5.0));
+        StackRoot<TValue<Float>> rhs(thread,
+                                     thread->make_object_value<Float>(2.0));
+        thread->get_machine()->clear_safepoint_request();
+        thread->set_trace_interpreter_instructions(true);
+        testing::internal::CaptureStderr();
+        StackRoot<Value> result(
+            thread, fixture.call(L"invoke", lhs.raw_value(), rhs.raw_value()));
+        std::string trace = testing::internal::GetCapturedStderr();
+        thread->set_trace_interpreter_instructions(false);
+        EXPECT_NE(std::string::npos, trace.find(">>> enter invoke\n")) << trace;
+        EXPECT_EQ(std::string::npos, trace.find(">>> enter calculate\n"))
+            << trace;
+        ASSERT_TRUE(has_native_layout<Float>(result.raw_value()));
+        EXPECT_DOUBLE_EQ(3.0, result.raw_value().get_ptr<Float>()->value());
     }
 
-    TEST(AArch64Execution, RebuiltBackendReloadsPublishedSpillInBranchHelper)
+    TEST(AArch64Execution, ReloadsFloatSpillAfterBoxingBeforeBranch)
     {
         class Observer : public JitCompilationObserver
         {
@@ -3918,12 +3951,12 @@ for i in range()" +
                                const EffectiveAssignments &) override
             {
                 const Block *entry = graph.normal_entry_block();
-                // The difference must survive boxing the sum. The first
-                // spill slot is below the aligned locals and temporaries.
-                const BytecodeStateOrder &order = *graph.bytecode_state_order();
-                offset = -static_cast<int32_t>(round_up_to_abi_alignment(
-                             order.n_locals() + order.n_temporaries())) -
-                         1;
+                // The difference must survive boxing the sum.
+                ASSERT_FALSE(entry->instructions().empty());
+                ASSERT_EQ(
+                    InstructionKind::ConditionalBranch,
+                    entry->instruction_at(entry->instructions().size() - 1)
+                        .kind());
                 bool stored = false;
                 for(Instruction instruction: entry->instructions())
                 {
@@ -3937,8 +3970,7 @@ for i in range()" +
                         {
                             EXPECT_EQ(RegisterClass::SIMD,
                                       store.source().register_class());
-                            EXPECT_EQ(offset * 8,
-                                      store.destination().byte_offset());
+                            EXPECT_EQ(-8, store.destination().byte_offset());
                             stored = true;
                         }
                     }
@@ -3947,34 +3979,22 @@ for i in range()" +
                         EXPECT_TRUE(stored);
                         saw_box = true;
                     }
-                }
-                // The new float cannot be identical to the input, so the
-                // compiled path takes the false arm and reloads the difference.
-                ASSERT_FALSE(entry->instructions().empty());
-                Instruction terminal =
-                    entry->instruction_at(entry->instructions().size() - 1);
-                ASSERT_EQ(InstructionKind::ConditionalBranch, terminal.kind());
-                auto branch = terminal.as<ConditionalBranchInstruction>();
-                const Block *helper = branch.false_edge()->target();
-                ASSERT_EQ(1u, helper->block_successor_edges().size());
-                for(Instruction instruction: helper->instructions())
-                {
                     if(instruction.kind() == InstructionKind::RegisterLoadStack)
                     {
                         auto load =
                             instruction.as<RegisterLoadStackInstruction>();
                         if(load.source().kind() == StackLocationKind::SpillSlot)
                         {
-                            EXPECT_EQ(offset * 8, load.source().byte_offset());
+                            EXPECT_EQ(-8, load.source().byte_offset());
                             EXPECT_EQ(RegisterClass::SIMD,
                                       load.destination().register_class());
+                            EXPECT_TRUE(saw_box);
                             saw_reload = true;
                         }
                     }
                 }
             }
 
-            int32_t offset = 0;
             bool saw_box = false;
             bool saw_reload = false;
         };
@@ -4010,7 +4030,6 @@ calculate(5.0, 2.0)
         alignas(16) std::array<Value, 64> frame;
         frame.fill(Value::not_present());
         Value *fp = frame.data() + 32;
-        ASSERT_GE(observer.offset, -32);
         fp[FrameHeaderPreviousFpOffset] =
             encode_frame_payload_ptr(static_cast<Value *>(nullptr));
         fp[code->encode_reg(0)] = lhs.raw_value();
@@ -4019,7 +4038,7 @@ calculate(5.0, 2.0)
                                             *thread, fp, *code, *compiled));
         ASSERT_TRUE(has_native_layout<Float>(result.raw_value()));
         EXPECT_DOUBLE_EQ(2.25, result.raw_value().get_ptr<Float>()->value());
-        EXPECT_EQ(std::bit_cast<int64_t>(2.25), fp[observer.offset].as.integer);
+        EXPECT_EQ(std::bit_cast<int64_t>(2.25), fp[-1].as.integer);
 
         thread->get_machine()->clear_safepoint_request();
         thread->set_trace_interpreter_instructions(true);

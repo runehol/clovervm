@@ -1164,15 +1164,14 @@ namespace cl
     published_jit_entry(ThreadState *thread, Value *fp, void *&dispatch,
                         CodeObject *code_object, jit::JitCodeObject *jit_code)
     {
-        // Spills follow aligned locals and temporaries and may reuse the
-        // callee's continuation slots until recovery clears them. Compilation
-        // can request collection, so test for a pending poll afterwards.
+        // Compilation can request collection, so test for a pending poll
+        // afterwards, before compiled code reuses interpreter slots.
         if(jit_code != nullptr &&
            code_object->function_signature.n_parameters <=
                jit::MaxRegisterEntryParameters &&
-           size_t(code_object->get_padded_n_ordinary_below_frame_slots()) +
-                   jit_code->managed_frame_spill_extent() <=
-               size_t(fp - thread->clover_stack_begin()) &&
+           jit::jit_frame_fits(size_t(fp - thread->clover_stack_begin()),
+                               code_object->get_interpreter_below_fp_slots(),
+                               jit_code->managed_frame_spill_extent()) &&
            !thread->safepoint_requested())
         {
             dispatch = reinterpret_cast<void *>(

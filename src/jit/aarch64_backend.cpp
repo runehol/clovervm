@@ -5,6 +5,7 @@
 #include "jit/aarch64_link_register_preservation.h"
 #include "jit/emission_assignments.h"
 #include "jit/jit_compiler.h"
+#include "jit/regalloc/allocator.h"
 #include "jit/side_exit_lowering.h"
 
 #include <cassert>
@@ -52,7 +53,7 @@ namespace cl::jit
         AllocationConstraints constraints =
             make_aarch64_allocation_constraints(graph);
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            allocate_and_materialize(session, graph, constraints);
+            regalloc::allocate_and_materialize(session, graph, constraints);
         if(!allocation)
         {
             return Result<AArch64CompiledCode, AArch64CompilationError>::error(
