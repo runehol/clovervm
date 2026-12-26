@@ -7,6 +7,7 @@ __all__ = ["ArgumentError", "ArgumentParser", "ArgumentTypeError", "Namespace"]
 _MISSING = object()
 _OPERAND = object()
 _DELIMITER = object()
+_PARSER = object()
 
 # Keep recursion state outside the parsed attributes.
 _namespace_comparisons = []
@@ -205,6 +206,69 @@ class _Action:
         return option if self.required else "[" + option + "]"
 
 
+class _SubParsersAction(_Action):
+    def __init__(self, prog, parser_class, dest, required, metavar, help_text):
+        _Action.__init__(self, [], dest, _PARSER, None, None, None, {},
+                         required, metavar, help_text)
+        self._prog_prefix = prog
+        self._parser_class = parser_class
+        self._help_rows = []
+
+    def add_parser(self, name, **kwargs):
+        """Register a named command and return its parser."""
+        if not isinstance(name, str):
+            raise TypeError("subparser name must be a string")
+        if name in self.choices:
+            raise ValueError("conflicting subparser: " + name)
+        aliases = list(kwargs.pop("aliases", ()))
+        for alias in aliases:
+            if not isinstance(alias, str):
+                raise TypeError("subparser aliases must be strings")
+            if alias in self.choices:
+                raise ValueError("conflicting subparser alias: " + alias)
+        help_text = kwargs.pop("help", _MISSING)
+        if kwargs.get("prog") is None:
+            kwargs["prog"] = self._prog_prefix + " " + name
+        parser = self._parser_class(**kwargs)
+        self.choices[name] = parser
+        for alias in aliases:
+            self.choices[alias] = parser
+        if help_text is not _MISSING:
+            label = name
+            if aliases:
+                label += " (" + ", ".join(aliases) + ")"
+            self._help_rows.append(("  " + label, help_text))
+        return parser
+
+    def _name(self):
+        if self.metavar is not None:
+            return self._usage_metavar()
+        if self.dest is not _MISSING:
+            return self.dest
+        return self._usage_metavar() if self.choices else None
+
+    def _usage(self):
+        return self._usage_metavar() + " ..."
+
+    def _parse_command(self, argv, command_index, namespace, extras):
+        command = argv[command_index]
+        self._check_choice(command)
+        if self.dest is not _MISSING:
+            setattr(namespace, self.dest, command)
+        try:
+            parser = self.choices[command]
+        except KeyError:
+            # A namespace setter can remove the command after choice validation.
+            raise ArgumentError(self, "unknown parser " + repr(command)
+                                + " (choices: " + ", ".join(self.choices) + ")")
+        # Child defaults can overwrite parent values, including explicit ones.
+        result = parser.parse_known_args(argv[command_index + 1:], None)
+        child_attributes = vars(result[0])
+        for name in child_attributes.keys():
+            setattr(namespace, name, child_attributes[name])
+        extras.extend(result[1])
+
+
 def _choice_items(choices):
     if not isinstance(choices, str):
         return choices
@@ -226,7 +290,8 @@ def _parse(parser, args, namespace, *, allow_extras):
     if namespace is None:
         namespace = Namespace()
     for action in parser._actions:
-        if action is not parser._help_action and not hasattr(namespace, action.dest):
+        if (action is not parser._help_action and action.dest is not _MISSING
+                and not hasattr(namespace, action.dest)):
             setattr(namespace, action.dest, action.default)
 
     if parser.exit_on_error:
@@ -269,11 +334,33 @@ class ArgumentParser:
         self._options = {}
         self._has_negative_option = False
         self._help_action = None
+        self._subparsers = None
         if add_help:
             self._help_action = _Action(
                 ["-h", "--help"], None, 0, None, None, None, None, False, None,
                 "show this help message and exit")
             self._register_action(self._help_action)
+
+    def add_subparsers(self, *, dest=_MISSING, required=False, metavar=None,
+                       help=None, prog=None):
+        """Register a final positional argument that selects a command."""
+        if self._subparsers is not None:
+            raise ValueError("cannot have multiple subparser arguments")
+        if dest is not _MISSING and not isinstance(dest, str):
+            raise TypeError("dest must be a string")
+        if metavar is not None and not isinstance(metavar, str):
+            raise ValueError("metavar must be a string")
+        if prog is None:
+            parts = [self.prog]
+            for action in self._positionals:
+                parts.append(action._usage())
+            prog = " ".join(parts).strip()
+        elif not isinstance(prog, str):
+            raise TypeError("prog must be a string")
+        action = _SubParsersAction(prog, self.__class__, dest, required, metavar, help)
+        self._register_action(action)
+        self._subparsers = action
+        return action
 
     def add_argument(self, *names, **kwargs):
         """Register one positional argument or one or more option spellings."""
@@ -442,6 +529,10 @@ class ArgumentParser:
                 rows = positional_rows
             rows.append((label, action.help))
             width = max(width, len(label))
+            if action is self._subparsers:
+                for row in action._help_rows:
+                    rows.append(row)
+                    width = max(width, len(row[0]))
 
         # Keep a long label from widening every help row.
         width = min(width, 24)
@@ -587,14 +678,22 @@ class ArgumentParser:
         setattr(namespace, action.dest, value)
 
     def _consume_positionals(self, positionals, argv, kinds, start, end, positional,
-                             namespace, seen):
+                             namespace, seen, extras):
         # Match the entire span before converters can mutate action metadata.
         pending = []
+        command_index = None
         while positional < len(positionals):
             action = positionals[positional]
             stop = start
             if stop < end and kinds[stop] is _DELIMITER:
                 stop += 1
+            if action.nargs is _PARSER:
+                if stop < end:
+                    # The child classifies the tail afresh, including its own '--'.
+                    command_index = stop
+                    positional += 1
+                    start = len(argv)
+                break
             if stop < end:
                 if action.nargs in ("*", "+"):
                     stop = end
@@ -614,6 +713,9 @@ class ArgumentParser:
             start = stop
         for action_values in pending:
             self._take(action_values[0], action_values[1], namespace, seen)
+        if command_index is not None:
+            seen[self._subparsers._index] = True
+            self._subparsers._parse_command(argv, command_index, namespace, extras)
         return start, positional
 
     def parse_args(self, args=None, namespace=None):
@@ -648,16 +750,17 @@ class ArgumentParser:
                                           or kinds[end] is _DELIMITER):
                     end += 1
                 consumed = self._consume_positionals(
-                    positionals, argv, kinds, index, end, positional, namespace, seen)
+                    positionals, argv, kinds, index, end, positional, namespace, seen, extras)
                 index = consumed[0]
                 positional = consumed[1]
-                extras.extend(argv[index:end])
-                index = end
+                if index < end:
+                    extras.extend(argv[index:end])
+                    index = end
             else:
                 index = self._consume_option(argv, kinds, index, extras,
                                              namespace, seen)
         self._consume_positionals(positionals, argv, kinds, index, index, positional,
-                                  namespace, seen)
+                                  namespace, seen, extras)
 
         required = []
         for action in self._actions:
