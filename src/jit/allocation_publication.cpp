@@ -2,6 +2,8 @@
 
 #include "bytecode/code_object.h"
 #include "jit/compilation_storage.h"
+#include "jit/regalloc/numbering.h"
+#include "jit/regalloc/publication.h"
 #include "jit/register_allocator_internal.h"
 #include "runtime/fatal.h"
 
@@ -103,6 +105,35 @@ namespace cl::jit
             bundle_by_occurrence.push_back(found->second);
         }
         return bundle_by_occurrence;
+    }
+
+    RegisterTransferSchedule RegisterTransferSchedule::attach_transfers(
+        const ControlFlowGraph &graph, regalloc::RegisterTransferPlan &&plan)
+    {
+        RegisterTransferSchedule schedule;
+        auto attach = [&](regalloc::Position position, auto &points, auto id) {
+            auto it = plan.splits.find(position);
+            if(it == plan.splits.end())
+                return;
+            points[id].regular = std::move(it->second);
+            plan.splits.erase(it);
+        };
+
+        regalloc::for_each_numbered_block(
+            graph,
+            [&](const Block &block, const regalloc::BlockPositions &positions) {
+                size_t index = 0;
+                for(InstructionId id: block.instruction_ids())
+                    attach(positions.instruction(index++),
+                           schedule.instructions_, id);
+                if(!block.block_successor_edges().empty())
+                    attach(positions.exit, schedule.exits_, block.id());
+            });
+        assert(plan.splits.empty());
+
+        for(auto &[id, transfers]: plan.edges)
+            schedule.edges_[id].regular = std::move(transfers);
+        return schedule;
     }
 
     RegisterTransferSchedule::Phases &

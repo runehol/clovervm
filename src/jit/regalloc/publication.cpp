@@ -66,7 +66,7 @@ namespace cl::jit::regalloc
                         const auto destination =
                             state.slice_assignment(parameter);
                         assert(destination);
-                        add_transfer(result.edges, anchor.edge_id(),
+                        add_transfer(result.transfers.edges, anchor.edge_id(),
                                      bundle.type, *location, *destination);
                     }
                 }
@@ -76,8 +76,8 @@ namespace cl::jit::regalloc
                 if(bounds.incoming)
                 {
                     assert(source && source->position == *bounds.incoming);
-                    add_transfer(result.splits, *bounds.incoming, bundle.type,
-                                 source->location, *location);
+                    add_transfer(result.transfers.splits, *bounds.incoming,
+                                 bundle.type, source->location, *location);
                 }
                 if(bounds.outgoing)
                     source = SplitSource{*bounds.outgoing, *location};

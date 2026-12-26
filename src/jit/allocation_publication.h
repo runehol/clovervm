@@ -36,6 +36,11 @@ namespace cl::jit
         uint32_t spill_slot_count_;
     };
 
+    namespace regalloc
+    {
+        struct RegisterTransferPlan;
+    }
+
     class PublishedAllocation;
 
     // Keys identify original CFG objects. Sequences borrow immutable
@@ -43,6 +48,11 @@ namespace cl::jit
     class RegisterTransferSchedule
     {
     public:
+        // Requires the unchanged MachineSSA graph used during scanning.
+        static RegisterTransferSchedule
+        attach_transfers(const ControlFlowGraph &graph,
+                         regalloc::RegisterTransferPlan &&plan);
+
         size_t point_count() const
         {
             return entries_.size() + instructions_.size() + exits_.size() +

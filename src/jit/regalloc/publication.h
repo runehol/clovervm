@@ -14,11 +14,16 @@ namespace cl::jit::regalloc
     using OccurrenceAssignments =
         absl::flat_hash_map<OccurrenceAnchor, PhysicalLocation>;
 
+    struct RegisterTransferPlan
+    {
+        absl::flat_hash_map<Position, ParallelTransfer> splits;
+        absl::flat_hash_map<BlockEdgeId, ParallelTransfer> edges;
+    };
+
     struct PublishedRegisterAllocation
     {
         OccurrenceAssignments assignments;
-        absl::flat_hash_map<Position, ParallelTransfer> splits;
-        absl::flat_hash_map<BlockEdgeId, ParallelTransfer> edges;
+        RegisterTransferPlan transfers;
     };
 
     // Requires a complete assignment. The publication owns its tables.

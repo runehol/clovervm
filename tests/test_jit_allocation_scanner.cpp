@@ -759,8 +759,10 @@ namespace cl::jit::regalloc
                 ASSERT_TRUE(state.spill_region.contains(type, slot));
                 const auto &bounds = state.slice(slice).bounds;
                 ASSERT_TRUE(bounds.incoming && bounds.outgoing);
-                const auto &stores = publication.splits.at(*bounds.incoming);
-                const auto &loads = publication.splits.at(*bounds.outgoing);
+                const auto &stores =
+                    publication.transfers.splits.at(*bounds.incoming);
+                const auto &loads =
+                    publication.transfers.splits.at(*bounds.outgoing);
                 EXPECT_TRUE(std::ranges::any_of(stores, [&](const Transfer &t) {
                     return t.type == type && t.destination == *location &&
                            t.source.is_register();

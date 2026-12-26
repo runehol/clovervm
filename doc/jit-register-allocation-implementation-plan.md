@@ -895,7 +895,7 @@ with a compatible header and only spills below FP.
 - [x] **9d.5a.2** Rename the existing schedule to
   [`RegisterTransferSchedule`](../src/jit/allocation_publication.h) for reuse
   by both register allocators.
-- [ ] **9d.5b** Reuse 9a.1 to attach split transfers to instruction and
+- [x] **9d.5b** Reuse 9a.1 to attach split transfers to instruction and
   block exit IDs. Move each edge phase under its existing edge ID. The new
   register allocator populates only the regular phase and leaves entry empty.
 - [ ] **9d.5c** Have the driver invoke publication directly and return only

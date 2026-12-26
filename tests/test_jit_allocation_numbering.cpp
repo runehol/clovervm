@@ -1,14 +1,17 @@
 #include "jit/regalloc/frequency.h"
 #include "jit/regalloc/numbering.h"
 
+#include "jit/allocation_publication.h"
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
+#include "jit/regalloc/publication.h"
 #include "test_helpers.h"
 
 #include <gtest/gtest.h>
 
 #include <array>
 #include <cstddef>
+#include <utility>
 #include <vector>
 
 namespace cl::jit::regalloc
@@ -91,6 +94,47 @@ namespace cl::jit::regalloc
                   blocks);
         EXPECT_EQ((std::vector<Position>{0, 8, 14}), starts);
         EXPECT_EQ((std::vector<Position>{6, 12, 18}), exits);
+    }
+
+    TEST(JitAllocationNumbering, AttachesOnlyPopulatedPointsOnOriginalGraph)
+    {
+        CompilationSession session{cl::test::compiler_thread()};
+        const ControlFlowGraph &graph = *loop_graph(session);
+        const Block &entry = *graph.blocks()[0];
+        const Block &loop = *graph.blocks()[1];
+        const Block &done = *graph.blocks()[2];
+        const auto arms = loop.block_successor_edges();
+
+        const auto x0 = PhysicalLocation::reg({RegisterClass::GPR, 0});
+        const auto x1 = PhysicalLocation::reg({RegisterClass::GPR, 1});
+        const ParallelTransfer forward{{AllocationType::GPR64Raw, x0, x1}};
+        const ParallelTransfer reverse{{AllocationType::GPR64Raw, x1, x0}};
+        RegisterTransferPlan plan;
+        plan.splits[2] = forward;
+        plan.splits[10] = reverse;
+        plan.splits[12] = forward;
+        plan.splits[16] = reverse;
+        plan.edges[arms[0]->id()] = reverse;
+        const auto schedule =
+            RegisterTransferSchedule::attach_transfers(graph, std::move(plan));
+
+        auto expect_phase = [](const TransferSequence &sequence,
+                               const ParallelTransfer &expected) {
+            ASSERT_EQ(1u, sequence.size());
+            EXPECT_EQ(expected, sequence.front().get());
+        };
+        EXPECT_EQ(5u, schedule.point_count());
+        EXPECT_TRUE(schedule.entry(entry.id()).empty());
+        expect_phase(schedule.before(entry.instruction_ids()[0]), forward);
+        EXPECT_TRUE(schedule.before(entry.instruction_ids()[1]).empty());
+        EXPECT_TRUE(schedule.exit(entry.id()).empty());
+        EXPECT_TRUE(schedule.entry(loop.id()).empty());
+        expect_phase(schedule.before(loop.instruction_ids()[0]), reverse);
+        expect_phase(schedule.exit(loop.id()), forward);
+        expect_phase(schedule.edge(arms[0]->id()), reverse);
+        EXPECT_TRUE(schedule.edge(arms[1]->id()).empty());
+        expect_phase(schedule.before(done.instruction_ids()[0]), reverse);
+        EXPECT_TRUE(schedule.exit(done.id()).empty());
     }
 
     TEST(JitAllocationNumbering, FrequenciesChangeAtBlockStarts)

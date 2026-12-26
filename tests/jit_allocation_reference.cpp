@@ -165,12 +165,12 @@ namespace cl::jit::regalloc::test
                                                   const AllocationState &state)
     {
         PublishedRegisterAllocation result = publish(problem, state);
-        for(const auto &[position, phase]: result.splits)
+        for(const auto &[position, phase]: result.transfers.splits)
         {
             SCOPED_TRACE(testing::Message() << "split at " << position);
             check_parallel_transfer(phase);
         }
-        for(const auto &[edge, phase]: result.edges)
+        for(const auto &[edge, phase]: result.transfers.edges)
         {
             SCOPED_TRACE(testing::Message() << "edge " << edge.value());
             check_parallel_transfer(phase);
