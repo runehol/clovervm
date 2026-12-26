@@ -893,8 +893,8 @@ with a compatible header and only spills below FP.
   [`RegisterTransferSchedule`](../src/jit/register_transfer_schedule.h) for reuse
   by both register allocators.
 - [x] **9d.5b** Reuse 9a.1 to attach split transfers to instruction and
-  block exit IDs. Move each edge phase under its existing edge ID. The new
-  register allocator populates only the regular phase and leaves entry empty.
+  block exit IDs. Move the edge map into the schedule with its existing
+  edge IDs.
 - [x] **9d.5c** Have the [public driver](../src/jit/regalloc/allocator.h)
   invoke publication directly and return only
   the occurrence map, parallel transfer schedule and frame extent. Test a
@@ -965,7 +965,7 @@ with a compatible header and only spills below FP.
   spill carriers, verifier, publication paths and superseded tests. Remove
   `RequiresSplittingOrSpilling` and other unused errors from the enum and
   JIT dump diagnostics.
-- [ ] **9g.2.3** Store one `ParallelTransfer` per populated schedule point.
+- [x] **9g.2.3** Store one `ParallelTransfer` per populated schedule point.
   Remove fixed operand copy phases and block-entry storage. Keep `entry()`
   returning an empty sequence for the materializer.
 - [ ] **9g.2.4** Remove `CallLocalSpillPolicy` and remaining backend

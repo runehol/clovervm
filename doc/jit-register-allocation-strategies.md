@@ -2401,12 +2401,13 @@ instruction.
 | Block exit after a branch | `exit(block)` | `exit` |
 | Individual successor edge | `edge(edge)` | `edge.moves` |
 
-The proposed [published schedule](../src/jit/register_transfer_schedule.h)
-stores one `ParallelTransfer` per populated point. Remove the
-separate fixed operand copy phase.
-Each [fixed use](#fixed-locations) already owns its required location
-through its slice. The [C++ schedule interface](../src/jit/transfer_schedule.h)
-returns an empty sequence or a single reference to that vector.
+The [published schedule](../src/jit/register_transfer_schedule.h)
+stores one `ParallelTransfer` per populated point. Each
+[fixed use](#fixed-locations) gets its required location through its
+slice, so it needs no separate copy phase. Schedule queries return an
+empty sequence or a single reference to the stored vector. The
+[`entry()` query](../src/jit/transfer_schedule.h) always returns an empty
+sequence because splits after block parameters attach to the first instruction.
 Keep the vectors stable and the original graph alive throughout
 [materialization](../src/jit/cfg_materializer.h). Exit and edge remain
 distinct queries, so their composition can still contain two phases.

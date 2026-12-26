@@ -6,6 +6,7 @@
 #include <absl/container/flat_hash_map.h>
 
 #include <cstddef>
+#include <functional>
 
 namespace cl::jit
 {
@@ -14,13 +15,6 @@ namespace cl::jit
     {
         struct RegisterTransferPlan;
     }
-
-    // The legacy publisher still builds both phases in tests.
-    class AllocationFrameLayout;
-    class PreparedAllocationProblem;
-    class RegisterAllocationResult;
-    class TransferPoint;
-    class PublishedAllocation;
 
     // Keys identify original CFG objects. Sequences borrow immutable
     // phase vectors owned by the schedule, independent of the allocator.
@@ -34,14 +28,11 @@ namespace cl::jit
 
         size_t point_count() const
         {
-            return entries_.size() + instructions_.size() + exits_.size() +
-                   edges_.size();
+            return instructions_.size() + exits_.size() + edges_.size();
         }
 
-        TransferSequence entry(BlockId block) const
-        {
-            return lookup(entries_, block);
-        }
+        // Splits after block parameters attach before the first instruction.
+        TransferSequence entry(BlockId) const { return {}; }
         TransferSequence before(InstructionId id) const
         {
             return lookup(instructions_, id);
@@ -56,38 +47,19 @@ namespace cl::jit
         }
 
     private:
-        friend PublishedAllocation
-        publish_allocation(const PreparedAllocationProblem &,
-                           const RegisterAllocationResult &,
-                           const AllocationFrameLayout &);
-
-        struct Phases
-        {
-            ParallelTransfer regular;
-            ParallelTransfer fixed_operand_copies;
-        };
-
-        Phases &phases_for(TransferPoint point);
         template <typename Id>
         static TransferSequence
-        lookup(const absl::flat_hash_map<Id, Phases> &points, Id id)
+        lookup(const absl::flat_hash_map<Id, ParallelTransfer> &points, Id id)
         {
-            TransferSequence sequence;
-            if(auto it = points.find(id); it != points.end())
-            {
-                const Phases &phases = it->second;
-                if(!phases.regular.empty())
-                    sequence.emplace_back(phases.regular);
-                if(!phases.fixed_operand_copies.empty())
-                    sequence.emplace_back(phases.fixed_operand_copies);
-            }
-            return sequence;
+            const auto it = points.find(id);
+            if(it == points.end())
+                return {};
+            return {std::cref(it->second)};
         }
 
-        absl::flat_hash_map<BlockId, Phases> entries_;
-        absl::flat_hash_map<InstructionId, Phases> instructions_;
-        absl::flat_hash_map<BlockId, Phases> exits_;
-        absl::flat_hash_map<BlockEdgeId, Phases> edges_;
+        absl::flat_hash_map<InstructionId, ParallelTransfer> instructions_;
+        absl::flat_hash_map<BlockId, ParallelTransfer> exits_;
+        absl::flat_hash_map<BlockEdgeId, ParallelTransfer> edges_;
     };
 
     static_assert(TransferSchedule<RegisterTransferSchedule>);

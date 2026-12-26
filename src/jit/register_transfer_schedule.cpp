@@ -22,23 +22,20 @@ namespace cl::jit
                 {
                     auto &[position, transfers] = *split;
                     if(position == positions.exit)
-                        schedule.exits_[block.id()].regular =
-                            std::move(transfers);
+                        schedule.exits_[block.id()] = std::move(transfers);
                     else
                     {
                         const size_t index =
                             positions.instruction_index(position);
                         const InstructionId id = block.instruction_ids()[index];
-                        schedule.instructions_[id].regular =
-                            std::move(transfers);
+                        schedule.instructions_[id] = std::move(transfers);
                     }
                     ++split;
                 }
             });
         assert(split == plan.splits.end());
 
-        for(auto &[id, transfers]: plan.edges)
-            schedule.edges_[id].regular = std::move(transfers);
+        schedule.edges_ = std::move(plan.edges);
         return schedule;
     }
 }  // namespace cl::jit
