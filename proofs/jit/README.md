@@ -177,7 +177,8 @@ For differential testing, run `allocator_lean --compact FILE`. This uses
 the same action loop and returns `feasible`, `bundles`, an `accepted` array
 of booleans in attempt order and the **final** `assignment`. Missing or
 empty `actions` give an empty array and the initial assignment. Compact
-mode skips intermediate snapshots and publication.
+mode skips intermediate snapshots and includes [automatic publication](#automatic-publication)
+for a complete result.
 
 ### Reference allocation
 
@@ -254,15 +255,15 @@ python3 -m unittest discover -s tests/allocation_differential
 python3 tests/allocation_differential/compare.py proofs/jit/fixtures/allocation-blocked.json
 ```
 
-When invoked directly, `allocator_cpp FILE` accepts optional split actions
-and reports the same fields as `allocator_lean --compact FILE` in C++ bundle
-order. Each action selects a slice by its current partition index. An
-unknown bundle fails the fixture. A missing slice or illegal cut adds
-`false` to `accepted` and leaves the partition unchanged. Placement actions
-are unsupported in the C++ runner until milestone 8h.5.
+When invoked directly, `allocator_cpp FILE` accepts optional split and placement
+actions and reports feasibility, bundles, acceptance bits and the final
+assignment in C++ bundle order. Each action selects a slice by its current
+partition index. An unknown bundle fails the fixture. A missing slice or
+illegal cut adds
+`false` to `accepted` and leaves the partition unchanged.
 
 The [comparison harness](../../tests/allocation_differential/compare.py)
-passes the same problem and split actions to `allocator_lean --compact` and
+passes the same problem and actions to `allocator_lean --compact` and
 `allocator_cpp`. Both runners must agree on fixture rejection. For decoded
 fixtures, the harness compares feasibility, one acceptance bit per attempt
 and the final assignment. With no actions this checks the initial state.
@@ -315,8 +316,9 @@ diagnostic to stderr. Its wording is specific to each implementation.
 
 ### Automatic publication
 
-Inspection and reference modes publish the final assignment when every slice has a location.
-In inspection mode this is the state after the last attempted action.
+Inspection, compact and reference modes publish the final assignment when
+every slice has a location. Inspection and compact modes use the state
+after the last attempted action.
 In reference mode it is the strategy's completed result. Search publishes
 its best completion under `best.publication`. Each publication contains
 three arrays.

@@ -622,8 +622,8 @@ Hold packing and the eviction weight function fixed throughout the search.
   Check consecutive empty slices against a linear scan.
 - [x] **8e.5** [Compare split actions](#compare-allocation-mechanisms).
   - [x] **8e.5a** Add `--compact` to the [Lean runner](../proofs/jit/CloverJIT/AllocationDifferential/Runner.lean).
-    Reuse the action loop and serialize only acceptance bits and the final
-    assignment for differential tests. Preserve the existing inspection mode.
+    Reuse the action loop and serialize acceptance bits and the final
+    assignment without intermediate snapshots. Preserve inspection mode.
   - [x] **8e.5b** Decode split fixtures in the [C++ runner](../tests/allocation_differential/main.cpp).
     Resolve the first anchor to a bundle and the current partition index to
     a slice ID. Call `can_split` before `split`. Report the same compact result.
@@ -902,8 +902,13 @@ with a compatible header and only spills below FP.
   invoke publication directly and return only
   the occurrence map, parallel transfer schedule and frame extent. Test a
   concrete CFG.
-- [ ] **9d.6** [Compare complete publications](#compare-allocation-mechanisms)
+- **9d.6** [Compare complete publications](#compare-allocation-mechanisms)
   against Lean for fixture sequences and problems from the new scanner.
+  - [x] **9d.6a** Route Lean compact mode through `finish` to publish complete
+    results and report fixture layout errors.
+  - [ ] **9d.6b** Serialize C++ publication before graph attachment.
+  - [ ] **9d.6c** Compare typed occurrence locations and parallel transfer sets.
+  - [ ] **9d.6d** Replay Lean reference actions on scanner exports in both runners.
 
 ### 9e. Materialization and emission
 

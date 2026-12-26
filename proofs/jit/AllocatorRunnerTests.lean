@@ -124,7 +124,9 @@ private def checkSlices (result : Json) : IO Unit := do
 -- the successful prefix of a blocked allocation.
 private def checkTrace (j result : Json) : IO (Array Json) := do
   let trace ← IO.ofExcept (result.getObjVal? "trace")
-  let explicit ← IO.ofExcept (run (j.setObjVal! "actions" trace))
+  let replay := j.setObjVal! "actions" trace
+  let explicit ← IO.ofExcept (run replay)
+  let compact ← IO.ofExcept (run replay .compact)
   let initial ← IO.ofExcept (explicit.getObjVal? "assignment")
   let steps ← IO.ofExcept (explicit.getObjVal? "steps")
   let actions ← IO.ofExcept trace.getArr?
@@ -133,6 +135,8 @@ private def checkTrace (j result : Json) : IO (Array Json) := do
   for key in ["publication", "publication_error"] do
     unless (explicit.getObjVal? key).toOption == (result.getObjVal? key).toOption do
       throw (IO.userError s!"trace changed {key}")
+    unless (compact.getObjVal? key).toOption == (result.getObjVal? key).toOption do
+      throw (IO.userError s!"compact replay changed {key}")
   return states
 
 private def withoutRegisters (j : Json) : IO Json := do
@@ -206,6 +210,7 @@ private def checkReference (blockedInput blocked : Json) : IO Unit := do
   let pub ← IO.ofExcept (done.getObjVal? "publication")
   for key in ["occurrences", "splits", "edges"] do expectField pub key (.arr #[])
   expectField (← IO.ofExcept (run empty)) "publication" pub
+  expectField (← IO.ofExcept (run empty .compact)) "publication" pub
 
 private def checkSpillPublication (result : Json) : IO Unit := do
   let rangeAt := fun (t : String) (i : Nat) =>
@@ -228,9 +233,10 @@ private def checkSpillPublication (result : Json) : IO Unit := do
   for (offset, fits) in [(2147483632, true), (2147483640, false)] do
     let cells := Json.arr #[Json.mkObj [("byte_offset", toJson offset), ("size", toJson 8)]]
     let problem := single.setObjVal! "target" (cfg.setObjVal! "fixed_cells" cells)
-    let out ← IO.ofExcept (run (problem.setObjVal! "actions" (.arr #[action 0])))
-    unless (out.getObjVal? "publication").isOk == fits do throw (IO.userError "spill displacement")
-    unless fits do expectField out "publication_error" (.str "frame_offset_overflow")
+    for mode in [Mode.inspect, .compact] do
+      let out ← IO.ofExcept (run (problem.setObjVal! "actions" (.arr #[action 0])) mode)
+      unless (out.getObjVal? "publication").isOk == fits do throw (IO.userError "spill displacement")
+      unless fits do expectField out "publication_error" (.str "frame_offset_overflow")
   for (ty, size) in [("gpr32_raw", 4), ("simd128", 16)] do
     let wide ← withRanges (.arr #[rangeAt ty 1])
     -- A register assignment of the same width still publishes.
@@ -254,9 +260,8 @@ private def compactExpected (report : Json) : IO Json := do
     for step in steps do
       accepted := accepted.push (← IO.ofExcept (step.getObjVal? "accepted"))
       final ← IO.ofExcept (step.getObjVal? "assignment")
-  return Json.mkObj [("feasible", ← IO.ofExcept (report.getObjVal? "feasible")),
-    ("bundles", ← IO.ofExcept (report.getObjVal? "bundles")),
-    ("accepted", .arr accepted), ("assignment", final)]
+  let fields ← IO.ofExcept report.getObj?
+  return .obj (((fields.erase "steps").insert "accepted" (.arr accepted)).insert "assignment" final)
 
 def main : IO Unit := IO.FS.withTempDir fun temp => do
   let .ok p := Lean.Json.parse input >>= decodeProblem | throw (IO.userError "invalid fixture")

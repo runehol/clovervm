@@ -213,8 +213,9 @@ def run (j : Json) (mode : Mode := .inspect) : Except String Json := do
   | .compact =>
     let (final, accepted) := runActions p ⟨Assignment.initial bs, Assignment.initial_valid packed.valid⟩
       (actions.getD #[]) fun ok _ => toJson ok
-    return Json.mkObj (common ++ [("accepted", accepted),
+    let report := Json.mkObj (common ++ [("accepted", accepted),
       ("assignment", inspectAssignment p final.val)])
+    return finish p packed final.val final.property report
   | .reference =>
     let laws := targetLaws p.valid
     let strategy := Strategy.reference laws packed.valid p.weight
