@@ -178,3 +178,57 @@ cluster = "-"
 for i in range(48):
     cluster += "v"
 assert p.parse_args([cluster + "n=25", "file"]).number == 25
+
+
+def test_parse_known_args():
+    known = parser()
+    known.add_argument("-v", action="store_true")
+    known.add_argument("--count", type=int, default="4")
+    argv = ["before", "--unknown=value", "-vZ", "--", "--count", "--"]
+    original = argv[:]
+    supplied = argparse.Namespace(existing=True)
+    result = known.parse_known_args(args=iter(argv), namespace=supplied)
+    assert result[0] is supplied
+    assert supplied == argparse.Namespace(existing=True, v=True, count=4)
+    assert result[1] == ["before", "--unknown=value", "-Z", "--", "--count", "--"]
+    assert argv == original
+    assert error_message(known, argv) == "unrecognized arguments: " + " ".join(result[1])
+
+    supplied.count = 9
+    result = known.parse_known_args((), supplied)
+    assert result[0] is supplied and supplied.count == 9 and result[1] == []
+    result[1].append("changed")
+    assert known.parse_known_args(())[1] == []
+
+    known.add_argument("item", nargs="?")
+    result = known.parse_known_args(["--", "--count", "--", "last"])
+    assert result[0].item == "--count"
+    assert result[1] == ["--", "last"]
+
+    known.add_argument("--mode", required=True, choices=["fast"])
+    for case in (
+        (["--unknown"], "the following arguments are required: --mode"),
+        (["--unknown", "--mode"], "argument --mode: expected one argument"),
+        (["--unknown", "--count", "bad"], "argument --count: invalid int value: 'bad'"),
+        (["--unknown", "--mode", "bad"],
+         "argument --mode: invalid choice: 'bad' (choose from 'fast')"),
+    ):
+        try:
+            known.parse_known_args(case[0])
+        except argparse.ArgumentError as error:
+            assert str(error) == case[1]
+        else:
+            raise AssertionError("expected ArgumentError")
+
+    class ParserWithPrivateHelper(argparse.ArgumentParser):
+        def _parse(self, text):
+            return text.strip()
+
+    subclass = ParserWithPrivateHelper("tool", add_help=False)
+    subclass.add_argument("item")
+    assert subclass.parse_args(["file"]).item == "file"
+    result = subclass.parse_known_args(["file", "--unknown"])
+    assert result[0].item == "file" and result[1] == ["--unknown"]
+
+
+test_parse_known_args()

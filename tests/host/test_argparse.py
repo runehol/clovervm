@@ -25,13 +25,20 @@ def run(positional_count, tail, cases):
     if tail is not None:
         parser.add_argument("tail", nargs=tail)
     for args in cases:
-        namespace = argparse.Namespace(existing=True)
-        message = None
-        try:
-            parser.parse_args(args, namespace)
-        except argparse.ArgumentError as error:
-            message = str(error)
-        print(str(message) + " | " + repr(namespace))
+        for known in (False, True):
+            namespace = argparse.Namespace(existing=True)
+            message = None
+            extras = None
+            try:
+                if known:
+                    result = parser.parse_known_args(args, namespace)
+                    assert result[0] is namespace
+                    extras = result[1]
+                else:
+                    assert parser.parse_args(args, namespace) is namespace
+            except argparse.ArgumentError as error:
+                message = str(error)
+            print(str(message) + " | " + repr(namespace) + " | " + repr(extras))
 """
 
 
@@ -74,16 +81,17 @@ def main():
                 path.write_text(DRIVER + f"\nrun({count}, {tail!r}, {batch!r})\n")
                 expected = run(sys.executable, path)
                 actual = run(vm, path)
-                if len(expected) != len(batch) or len(actual) != len(batch):
+                parsed_cases = list(itertools.product(batch, ("parse_args", "parse_known_args")))
+                if len(expected) != len(parsed_cases) or len(actual) != len(parsed_cases):
                     raise AssertionError((count, tail, len(expected), len(actual)))
-                for argv, reference, result in zip(batch, expected, actual):
+                for (argv, method), reference, result in zip(parsed_cases, expected, actual):
                     if reference != result:
                         raise AssertionError(
-                            f"positionals={count}, tail={tail!r}, argv={argv!r}\n"
+                            f"{method}: positionals={count}, tail={tail!r}, argv={argv!r}\n"
                             f"CPython {reference}\nCloverVM {result}"
                         )
-                checked += len(batch)
-    print(f"CPython and CloverVM matched on {checked} argument lists")
+                checked += len(parsed_cases)
+    print(f"CPython and CloverVM matched on {checked} parser calls")
 
 
 if __name__ == "__main__":
