@@ -749,9 +749,26 @@ the emission path rejects unsupported mapped instructions.
   stop kinds. Check that both appear in the map and that a dead parameter
   home disappears from the next map. Vary the outgoing reservation and
   confirm that the spill displacement stays fixed.
-- With at least five stacked arguments, require a real transfer from
-  `IncomingParameter(32)` to `OutgoingCallArgument(32)`. The Late clobber
-  must leave the incoming cell intact.
+
+#### Differential tests for stack areas
+
+Carry the area through both C++ and Lean fixture formats, from parsing
+to comparison of physical storage. Update the [allocator fixtures](../tests/allocation_differential/format.cpp)
+and [Lean allocator model](../proofs/jit/CloverJIT/AllocationDifferential/Target.lean)
+to include the area in fixed-cell identity and interference checks.
+The [materializer fixtures](../tests/materializer_differential/format.cpp)
+already encode a stack kind. Preserve it in the
+[Lean materializer model](../proofs/jit/CloverJIT/MaterializerDifferential/Target.lean)
+when projecting accesses to storage. Use the four area names consistently
+in both suites.
+
+Exercise both sides of the alias rule in each suite. With five stacked
+arguments, require a real copy from `IncomingParameter(32)` to
+`OutgoingCallArgument(32)` while `SpillSlot(-8)` stays live. In the allocator,
+the Late clobber must leave the incoming cell and spill intact. For a copy between
+identical cells in the same area, expect no move. Update the
+[publication alias test](../tests/test_jit_allocation_publication.cpp)
+to distinguish these cases.
 
 #### Publication and materialization
 
