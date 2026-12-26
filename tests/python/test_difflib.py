@@ -29,6 +29,7 @@ def test_matching():
     empty = SequenceMatcher()
     assert empty.get_matching_blocks() == [Match(0, 0, 0)]
     assert empty.ratio() == empty.quick_ratio() == empty.real_quick_ratio() == 1.0
+    assert list(empty.get_grouped_opcodes()) == []
 
 
 def test_popular():
@@ -82,6 +83,22 @@ def test_popular_callbacks():
         raise AssertionError('missing popular key hash error')
 
 
+def test_groups():
+    matcher = SequenceMatcher(a='aQbRcSd', b='aXbYcZd')
+    codes = matcher.get_opcodes()
+    groups = matcher.get_grouped_opcodes(0)
+    assert iter(groups) is groups
+    assert codes[0] == ('equal', 0, 1, 0, 1)
+    assert next(groups) == [('equal', 1, 1, 1, 1), ('replace', 1, 2, 1, 2),
+                            ('equal', 2, 2, 2, 2)]
+    assert matcher.get_opcodes() is codes
+    assert codes[0] == ('equal', 1, 1, 1, 1)
+    assert codes[-1] == ('equal', 6, 6, 6, 6)
+    assert len(list(groups)) == 2
+    marker = object()
+    assert next(groups, marker) is marker
+
+
 def test_close_matches():
     choices = iter(['aa', 'bb', 'ac', 'ba'])
     assert get_close_matches('ab', choices, n=2, cutoff=0.5) == ['bb', 'ba']
@@ -108,4 +125,5 @@ def test_close_matches():
 test_matching()
 test_popular()
 test_popular_callbacks()
+test_groups()
 test_close_matches()

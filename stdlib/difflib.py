@@ -216,6 +216,10 @@ class SequenceMatcher:
                 answer.append(('equal', ai, i, bj, j))
         return answer
 
+    def get_grouped_opcodes(self, n=3):
+        """Iterate over clusters of changes with up to n lines of context."""
+        return _GroupedOpcodes(self, n)
+
     def ratio(self):
         """Return the similarity computed from matching blocks."""
         matches = 0
@@ -269,3 +273,106 @@ def get_close_matches(word, possibilities, n=3, cutoff=0.6):
     for entry in _nlargest(n, scored):
         matches.append(entry[1])
     return matches
+
+
+_END = object()
+
+
+class _DiffIterator:
+    """Handle advancement and failure for grouped opcodes."""
+
+    def __init__(self):
+        self._running = False
+        self._done = False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self._done:
+            raise StopIteration
+        if self._running:
+            raise ValueError('generator already executing')
+
+        self._running = True
+        try:
+            result = self._advance()
+        except StopIteration:
+            self._done = True
+            raise RuntimeError('generator raised StopIteration')
+        except BaseException:
+            self._done = True
+            raise
+        else:
+            self._done = result is _END
+        finally:
+            if self._done:
+                self._release()
+            self._running = False
+
+        if self._done:
+            raise StopIteration
+        return result
+
+
+class _GroupedOpcodes(_DiffIterator):
+    def __init__(self, matcher, n):
+        _DiffIterator.__init__(self)
+        self._matcher = matcher
+        self._n = n
+        self._codes = None
+        self._split = None
+
+    def _start(self):
+        n = self._n
+        codes = self._matcher.get_opcodes()
+        if not codes:
+            codes = [('equal', 0, 1, 0, 1)]
+        # The reference trims the cached first and last opcodes in place.
+        first = codes[0]
+        if first[0] == 'equal':
+            codes[0] = ('equal', max(first[1], first[2] - n), first[2],
+                        max(first[3], first[4] - n), first[4])
+        last = codes[-1]
+        if last[0] == 'equal':
+            codes[-1] = ('equal', last[1], min(last[2], last[1] + n),
+                         last[3], min(last[4], last[3] + n))
+        self._max_gap = n + n
+        self._codes = iter(codes)
+
+    def _advance(self):
+        if self._codes is None:
+            self._start()
+        if self._codes is _END:
+            return _END
+
+        n = self._n
+        group = []
+        split = self._split
+        if split is not None:
+            group.append(('equal', max(split[1], split[2] - n), split[2],
+                          max(split[3], split[4] - n), split[4]))
+            self._split = None
+
+        while True:
+            code = next(self._codes, _END)
+            if code is _END:
+                self._codes = _END
+                break
+            if code[0] == 'equal' and code[2] - code[1] > self._max_gap:
+                group.append(('equal', code[1], min(code[2], code[1] + n),
+                              code[3], min(code[4], code[3] + n)))
+                self._split = code
+                return group
+            group.append(code)
+
+        if group and (len(group) != 1 or group[0][0] != 'equal'):
+            return group
+        return _END
+
+    def _release(self):
+        self._matcher = None
+        self._n = None
+        self._max_gap = None
+        self._codes = None
+        self._split = None
