@@ -14,7 +14,7 @@ NOTSET = 0
 
 BASIC_FORMAT = "%(levelname)s:%(name)s:%(message)s"
 
-__all__ = ["CRITICAL", "DEBUG", "ERROR", "FATAL", "INFO", "NOTSET", "WARN", "WARNING", "Logger", "getLogger", "root"]
+__all__ = ["BASIC_FORMAT", "CRITICAL", "DEBUG", "ERROR", "FATAL", "INFO", "NOTSET", "WARN", "WARNING", "Formatter", "Handler", "Logger", "StreamHandler", "getLogger", "root"]
 
 _name_to_level = {
     "CRITICAL": CRITICAL, "FATAL": FATAL, "ERROR": ERROR,
@@ -35,6 +35,159 @@ def _check_level(level):
     if isinstance(level, str):
         raise ValueError("Unknown level: " + repr(level))
     raise TypeError("Level not an integer or a valid string: " + repr(level))
+
+
+def _has_percent_field(fmt):
+    length = str.__len__(fmt)
+    search = 0
+    while True:
+        start = str.find(fmt, "%(", search)
+        if start < 0:
+            return False
+        position = start + 2
+        while position < length:
+            character = str.__getitem__(fmt, position)
+            if character != "_" and not character.isalnum():
+                break
+            position += 1
+        if position == start + 2 or position == length or character != ")":
+            search = position
+            continue
+        position += 1
+        while position < length and str.__getitem__(fmt, position) in "#0+ -":
+            position += 1
+        if position < length and str.__getitem__(fmt, position) == "*":
+            position += 1
+        else:
+            while position < length and str.__getitem__(fmt, position).isdigit():
+                position += 1
+        if position < length and str.__getitem__(fmt, position) == ".":
+            position += 1
+            precision_start = position
+            if position < length and str.__getitem__(fmt, position) == "*":
+                position += 1
+            else:
+                while position < length and str.__getitem__(fmt, position).isdigit():
+                    position += 1
+            if position == precision_start:
+                search = position
+                continue
+        if position < length and str.__getitem__(fmt, position).lower() in "diouxefgcrsa%":
+            return True
+        search = position
+
+
+class _LogRecord:
+    def __init__(self, name, level, msg, args):
+        self.name = name
+        self.levelno = level
+        self.levelname = _level_to_name.get(level)
+        if self.levelname is None:
+            self.levelname = "Level " + str(level)
+        self.msg = msg
+        if len(args) == 1 and isinstance(args[0], dict) and args[0]:
+            args = args[0]
+        self.args = args
+
+    def getMessage(self):
+        message = str(self.msg)
+        if self.args:
+            message = message % self.args
+        return message
+
+
+class Formatter:
+    def __init__(self, fmt=None):
+        self._fmt = fmt or "%(message)s"
+        if not _has_percent_field(self._fmt):
+            raise ValueError("Invalid format '" + str(self._fmt) + "' for '%' style")
+
+    def format(self, record):
+        record.message = record.getMessage()
+        fields = {
+            "message": record.message, "name": record.name,
+            "levelname": record.levelname, "levelno": record.levelno,
+        }
+        try:
+            return self._fmt % fields
+        except KeyError as error:
+            if error.__class__.__str__ is KeyError.__str__:
+                arguments = error.args
+                if len(arguments) == 0:
+                    key = ""
+                elif len(arguments) == 1:
+                    key = repr(arguments[0])
+                else:
+                    key = repr(arguments)
+            else:
+                key = str(error)
+            raise ValueError("Formatting field not found in record: "
+                             + key)
+
+
+_default_formatter = Formatter()
+
+
+class Handler:
+    def __init__(self, level=NOTSET):
+        self.level = _check_level(level)
+        self.formatter = None
+        self._closed = False
+
+    def setLevel(self, level):
+        self.level = _check_level(level)
+
+    def setFormatter(self, formatter):
+        self.formatter = formatter
+
+    def format(self, record):
+        formatter = self.formatter
+        if formatter is None:
+            formatter = _default_formatter
+        return formatter.format(record)
+
+    def handle(self, record):
+        self.emit(record)
+        return True
+
+    def emit(self, record):
+        raise NotImplementedError("emit must be implemented by Handler subclasses")
+
+    def flush(self):
+        pass
+
+    def close(self):
+        self._closed = True
+
+
+class StreamHandler(Handler):
+    terminator = "\n"
+
+    def __init__(self, stream=None):
+        Handler.__init__(self)
+        self.stream = _sys.stderr if stream is None else stream
+
+    def flush(self):
+        stream = self.stream
+        if stream and hasattr(stream, "flush"):
+            stream.flush()
+
+    def emit(self, record):
+        message = self.format(record)
+        self.stream.write(message + self.terminator)
+        self.flush()
+
+
+class _StderrHandler(StreamHandler):
+    def __init__(self):
+        Handler.__init__(self, WARNING)
+
+    @property
+    def stream(self):
+        return _sys.stderr
+
+
+lastResort = _StderrHandler()
 
 
 class Logger:
