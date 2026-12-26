@@ -1,6 +1,6 @@
-"""Lexical POSIX paths."""
+"""Lexical POSIX paths and read-only filesystem operations."""
 
-__all__ = ["PurePosixPath"]
+__all__ = ["PurePosixPath", "Path"]
 
 
 def _suffix_start(name):
@@ -268,3 +268,49 @@ class PurePosixPath:
                 parts.append("..")
         parts.extend(tail[common:])
         return self.__class__("/".join(parts))
+
+
+class Path(PurePosixPath):
+    """A POSIX path with filesystem resolution and text reading."""
+
+    def resolve(self, strict=False):
+        import os
+
+        return self.__class__(os.path._realpath(str(self), strict))
+
+    def is_file(self, *, follow_symlinks=True):
+        import os
+        import stat
+
+        path = str(self)
+        if "\x00" in path:
+            return False
+        if follow_symlinks:
+            return os.path.isfile(path)
+        st = os.path._stat_or_none(os.lstat, path)
+        return st is not None and stat.S_ISREG(st[stat.ST_MODE])
+
+    def read_text(self, encoding=None, errors=None, newline=None):
+        import io
+
+        # Validate option strings before opening, which can block on a FIFO.
+        options = (("encoding", encoding), ("errors", errors), ("newline", newline))
+        for entry in options:
+            name = entry[0]
+            option = entry[1]
+            if option is None:
+                continue
+            if not isinstance(option, str):
+                raise TypeError(name + " must be str or None")
+            if str.__contains__(option, "\x00"):
+                raise ValueError("embedded null character")
+        raw = io.FileIO(str(self), "r")
+        try:
+            text = io.TextIOWrapper(io.BufferedReader(raw), encoding, errors, newline)
+        except BaseException:
+            raw.close()
+            raise
+        try:
+            return text.read()
+        finally:
+            text.close()

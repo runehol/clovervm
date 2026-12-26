@@ -244,7 +244,7 @@ set(clovervm_cli_check_command
     -P "${CMAKE_CURRENT_SOURCE_DIR}/check_clovervm_cli.cmake")
 add_custom_target(check_clovervm_cli
     COMMAND ${clovervm_cli_check_command}
-    DEPENDS clovervm
+    DEPENDS clovervm clovervm_native_module__os clovervm_native_module__errno
     VERBATIM)
 add_test(NAME CloverVMCLI COMMAND ${clovervm_cli_check_command})
 set_tests_properties(CloverVMCLI PROPERTIES LABELS "regular;full")
