@@ -366,6 +366,30 @@ would also be safe before the copy if the closure tuple were mapped and
 compiled execution resumed at the copy. Polling after the copy gives
 both modes the same first completed bytecode boundary.
 
+### Stack areas
+
+Use the existing [StackLocationKind](../src/jit/physical_location.h) as
+the storage area. Rename `LocalOrTemporary` to `FrameHeader`. Locals and
+temporaries that need stack storage use spill slots.
+
+| Area | Offset zero |
+| --- | --- |
+| `FrameHeader` | First header word |
+| `IncomingParameter` | First stack-passed parameter |
+| `SpillSlot` | Start of the spill area |
+| `OutgoingCallArgument` | First stack-passed argument |
+
+Within one frame, a cell is identified by its area and zero-based byte
+offset. Different areas never alias. Within an area, compare offsets
+for cell identity and byte ranges for overlap. Use the same rule in
+allocation, occupancy, transfer resolution and the Lean model. Frame
+layout must establish that the four physical regions are disjoint and
+preserve offsets within each area.
+
+Across a managed call, the caller's `OutgoingCallArgument(0)` and the
+callee's `IncomingParameter(0)` deliberately name the same address.
+On AArch64 this is the caller's call-time SP and the callee's FP + 32.
+
 ### Outgoing argument locations
 
 Core keeps argument transport opaque. Call operands give adapted values
@@ -395,9 +419,8 @@ this calculation.
 ### Incoming parameters
 
 Both polls and suspended calls must support live tagged
-`IncomingParameter` cells at **positive byte offsets from the current
-frame's FP**, alongside `SpillSlot` cells at negative offsets. Preserve
-the [stack location kind and signed displacement](../src/jit/physical_location.h).
+`IncomingParameter` and `SpillSlot` cells. On AArch64, frame layout resolves
+incoming cells to positive FP offsets and spills to negative FP offsets.
 Only actual live parameter cells qualify. Exclude padding, frame-header
 cells and stale argument homes left by an entry thunk.
 
@@ -674,11 +697,12 @@ executable poll, PC binding or `JitCodeObject` layout is required.
   resume inside entry. In later execution tests force an entry collection
   in both modes and check the relocated cells.
 - Check outgoing area reuse across calls of different arities, odd
-  stack argument counts, distinct storage bases with equal offsets and
+  stack argument counts, equal offsets in all four areas and
   a poll before a call. Verify caller and callee addresses agree.
-- Use fixed incoming locations in allocator fixtures to cover a positive-offset
-  parameter and a negative-offset spill at both stop kinds. Check that a
-  dead parameter home disappears from the next map.
+- Keep `IncomingParameter(0)` and `SpillSlot(0)` live together at both stop
+  kinds. Check that both appear in the map, that an outgoing clobber at
+  offset zero affects neither and that a dead parameter home disappears
+  from the next map.
 - [Scanner tests](../tests/test_jit_allocation_scanner.cpp) should check
   an operand-free poll, reordered IDs, removed stops and unmapped helpers.
 - [Publication tests](../tests/test_jit_allocation_publication.cpp) should
