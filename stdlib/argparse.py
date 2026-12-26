@@ -221,6 +221,36 @@ def _looks_negative(token):
     return index < len(token) and token[index] in "0123456789"
 
 
+def _parse(parser, args, namespace, *, allow_extras):
+    argv = _sys.argv[1:] if args is None else list(args)
+    if namespace is None:
+        namespace = Namespace()
+    for action in parser._actions:
+        if action is not parser._help_action and not hasattr(namespace, action.dest):
+            setattr(namespace, action.dest, action.default)
+
+    if parser.exit_on_error:
+        try:
+            extras = parser._parse_args(argv, namespace)
+        except ArgumentError as error:
+            parser.error(str(error))
+            if allow_extras:
+                return namespace, argv
+            return namespace
+    else:
+        extras = parser._parse_args(argv, namespace)
+
+    if allow_extras:
+        return namespace, extras
+    if extras:
+        message = "unrecognized arguments: " + " ".join(extras)
+        if parser.exit_on_error:
+            parser.error(message)
+        else:
+            raise ArgumentError(None, message)
+    return namespace
+
+
 class ArgumentParser:
     """Parse command-line arguments into a namespace."""
 
@@ -588,29 +618,11 @@ class ArgumentParser:
 
     def parse_args(self, args=None, namespace=None):
         """Parse args, or the current script arguments when args is None."""
-        argv = _sys.argv[1:] if args is None else list(args)
-        if namespace is None:
-            namespace = Namespace()
-        for action in self._actions:
-            if action is not self._help_action and not hasattr(namespace, action.dest):
-                setattr(namespace, action.dest, action.default)
+        return _parse(self, args, namespace, allow_extras=False)
 
-        if self.exit_on_error:
-            try:
-                extras = self._parse_args(argv, namespace)
-            except ArgumentError as error:
-                self.error(str(error))
-                return namespace
-        else:
-            extras = self._parse_args(argv, namespace)
-
-        if extras:
-            message = "unrecognized arguments: " + " ".join(extras)
-            if self.exit_on_error:
-                self.error(message)
-            else:
-                raise ArgumentError(None, message)
-        return namespace
+    def parse_known_args(self, args=None, namespace=None):
+        """Return the populated namespace and the list of unrecognized arguments."""
+        return _parse(self, args, namespace, allow_extras=True)
 
     def _parse_args(self, argv, namespace):
         kinds = []

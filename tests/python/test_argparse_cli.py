@@ -3,7 +3,7 @@ import sys
 from io import StringIO
 
 
-def expect_exit(parser, args, code, stdout="", stderr=""):
+def expect_exit(parser, args, code, stdout="", stderr="", *, known=False):
     saved_stdout = sys.stdout
     saved_stderr = sys.stderr
     out = StringIO()
@@ -12,7 +12,10 @@ def expect_exit(parser, args, code, stdout="", stderr=""):
     sys.stderr = err
     try:
         try:
-            parser.parse_args(args)
+            if known:
+                parser.parse_known_args(args)
+            else:
+                parser.parse_args(args)
         except SystemExit as error:
             assert error.code == code
         else:
@@ -58,6 +61,7 @@ assert "-h, --help" in help_text
 for args in (["-h"], ["--help"], ["--he"], ["-vh"], ["--unknown", "--help"]):
     expect_exit(parser, args, 0, stdout=help_text)
 assert parser.parse_args(["--", "--help"]).item == "--help"
+expect_exit(parser, ["--unknown", "--help"], 0, stdout=help_text, known=True)
 
 saved_stdout = sys.stdout
 saved_stderr = sys.stderr
@@ -92,8 +96,40 @@ finally:
 parser = argparse.ArgumentParser("tool", add_help=False)
 expect_exit(parser, ["-h"], 2,
             stderr="usage: tool\ntool: error: unrecognized arguments: -h\n")
+assert parser.parse_known_args(["-h"]) == (argparse.Namespace(), ["-h"])
+parser.add_argument("--count", type=int)
+expect_exit(parser, ["--extra", "--count", "bad"], 2, known=True,
+            stderr="usage: tool [--count COUNT]\ntool: error: argument --count: invalid int value: 'bad'\n")
 parser.add_argument("-h", "--help", action="store_true")
 assert parser.parse_args(["--help"]).help
+
+
+def test_parse_known_cli():
+    parser = argparse.ArgumentParser("tool", add_help=False)
+    saved_argv = sys.argv
+    try:
+        sys.argv = ["tool", "--unknown"]
+        assert parser.parse_known_args() == (argparse.Namespace(), ["--unknown"])
+        assert sys.argv == ["tool", "--unknown"]
+    finally:
+        sys.argv = saved_argv
+
+    class ReturningErrorParser(argparse.ArgumentParser):
+        def error(self, message):
+            self.errors.append(message)
+
+    parser = ReturningErrorParser("tool", add_help=False)
+    parser.errors = []
+    parser.add_argument("-v", action="store_true")
+    parser.add_argument("--count")
+    args = ["-v", "--extra", "--count"]
+    result = parser.parse_known_args(args)
+    assert result[0].v and result[0].count is None
+    assert result[1] == args and result[1] is not args
+    assert parser.errors == ["argument --count: expected one argument"]
+
+
+test_parse_known_cli()
 
 
 parser = argparse.ArgumentParser("tool", add_help=False, exit_on_error=False)
