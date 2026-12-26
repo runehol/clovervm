@@ -51,7 +51,9 @@
 #include "import_system/import_system.h"
 #include "import_system/module_global.h"
 #include "import_system/native_extension_loader_internal.h"
+#include "jit/aarch64_stubs.h"
 #include "jit/code_cache.h"
+#include "jit/jit_config.h"
 #include "memory/bump_heap.h"
 #include "memory/managed_frame_roots.h"
 #include "object_model/bound_method.h"
@@ -548,6 +550,12 @@ namespace cl
         ThreadState *default_thread = make_new_thread();
         ThreadState::ActivationScope activation_scope(default_thread);
         initialize_builtins(argv);
+        if constexpr(jit::JitTieringEnabled)
+        {
+            // Record failures for the compiler. Interpreter startup can
+            // continue.
+            (void)aarch64_stubs(*default_thread);
+        }
         bootstrap_cleanup.armed = false;
     }
 
@@ -635,6 +643,27 @@ namespace cl
     NativeLibraryHandleCache &VirtualMachine::native_library_handle_cache()
     {
         return *native_library_handles_;
+    }
+
+    Result<const jit::AArch64Stubs *, jit::JitCodeError>
+    VirtualMachine::aarch64_stubs(ThreadState &thread)
+    {
+        assert(thread.get_machine() == this);
+        // Explicit compilation is also available with ordinary tiering off.
+        std::call_once(stubs_once_, [&] {
+            auto stubs = std::make_unique<jit::AArch64Stubs>();
+            auto result = stubs->initialize(thread);
+            if(!result)
+            {
+                stub_error_ = result.error();
+                return;
+            }
+            stubs_ = std::move(stubs);
+        });
+        using StubResult = Result<const jit::AArch64Stubs *, jit::JitCodeError>;
+        if(stub_error_)
+            return StubResult::error(*stub_error_);
+        return StubResult::ok(stubs_.get());
     }
 
     jit::CodeCache *VirtualMachine::make_code_cache()

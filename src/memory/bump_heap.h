@@ -110,6 +110,10 @@ namespace cl
     class YoungBumpAllocator
     {
     public:
+        static constexpr size_t cursor_offset()
+        {
+            return offsetof(YoungBumpAllocator, cursor_);
+        }
         explicit YoungBumpAllocator(BumpSpace &space)
             : cursor_(space.initialize()), space_(&space)
         {

@@ -198,8 +198,7 @@ namespace cl::jit
                   LocationRequirement::fixed(PhysicalLocation::reg(simd(0)))}},
                 ResultConstraint{
                     AccessTiming::Late,
-                    LocationRequirement::fixed(PhysicalLocation::reg(gpr(0)))},
-                {}, aarch64_aapcs_call_clobbers());
+                    LocationRequirement::fixed(PhysicalLocation::reg(gpr(0)))});
         }
 
         InstructionAllocationConstraints gpr_temporary_constraints(

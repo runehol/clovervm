@@ -22,6 +22,7 @@
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
 #include "gc/collection_policy.h"
+#include "jit/code_cache_types.h"
 #include "memory/bump_heap.h"
 #include "memory/heap_construction.h"
 #include "memory/heap_reference_slot.h"
@@ -39,13 +40,15 @@
 #include "runtime/ordering_op.h"
 #include "runtime/thread_state.h"
 #include "runtime/trusted_handler.h"
+#include "util/result.h"
 
 namespace cl
 {
     namespace jit
     {
         class CodeCache;
-    }
+        class AArch64Stubs;
+    }  // namespace jit
     namespace gc
     {
         class CloverHeapAdapter;
@@ -96,6 +99,8 @@ namespace cl
         ThreadState *get_default_thread() { return threads[0].get(); }
 
         ThreadState *make_new_thread();
+        [[nodiscard]] Result<const jit::AArch64Stubs *, jit::JitCodeError>
+        aarch64_stubs(ThreadState &thread);
         // Retire the most recent child after its roots and activation unwind.
         // Its stable heap remains part of the VM's sweep inventory.
         void pop_thread_for_testing();
@@ -568,6 +573,9 @@ namespace cl
 
         // Declared before the slab pool so immortal JIT mappings are destroyed
         // after every heap object and thread that may still refer to them.
+        std::once_flag stubs_once_;
+        std::unique_ptr<jit::AArch64Stubs> stubs_;
+        std::optional<jit::JitCodeError> stub_error_;
         std::vector<std::unique_ptr<jit::CodeCache>> jit_code_caches;
         // The slab pool outlives the allocators that use it.
         SlabPool slab_pool;

@@ -1009,19 +1009,21 @@ namespace cl::jit::regalloc
         check_trusted_call_spill(LiveThrough::Argument);
     }
 
-    TEST(JitAllocationScanner, SpillsUnboxedValueAcrossBoxF64)
+    TEST(JitAllocationScanner, SpillsUnboxedValueAcrossTrustedCall)
     {
         CompilationSession session{cl::test::compiler_thread()};
         GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         const auto p = builder.emplace_parameter<ParameterInstruction>(entry);
         const auto q = builder.emplace_parameter<ParameterInstruction>(entry);
-        const auto a = builder.emplace_instruction<UnboxF64Instruction>(
-            entry, TaggedValueRef(p));
         const auto b = builder.emplace_instruction<UnboxF64Instruction>(
             entry, TaggedValueRef(q));
+        std::array args{TaggedValueRef(p)};
+        const auto handler =
+            +[](ThreadState *, Value argument) { return argument; };
         const auto call =
-            builder.emplace_instruction<BoxF64Instruction>(entry, F64Ref(a));
+            builder.emplace_instruction<TrustedHandlerCallInstruction>(
+                entry, args, erase_trusted_handler_target(handler));
         const auto sum = builder.emplace_instruction<AddF64Instruction>(
             entry, F64Ref(b), F64Ref(b));
         const auto result =

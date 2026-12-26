@@ -363,7 +363,7 @@ namespace cl::jit
         }
     }
 
-    TEST(AArch64AllocationConstraints, ConstrainsBoxF64NativeCallBoundary)
+    TEST(AArch64AllocationConstraints, ConstrainsBoxF64StubBoundary)
     {
         CompilationSession session{test::compiler_thread()};
         GraphBuilder builder(session, IRLevel::MachineSSA);
@@ -400,24 +400,7 @@ namespace cl::jit
         EXPECT_EQ(x(0),
                   call->result_override()->requirement.fixed_location().reg());
 
-        const RegisterSet &clobbers = call->clobbers();
-        EXPECT_EQ(37u, clobbers.size());
-        EXPECT_FALSE(clobbers.contains(x(0)));
-        for(uint8_t number = 1; number <= 15; ++number)
-        {
-            EXPECT_TRUE(clobbers.contains(x(number)));
-        }
-        for(uint8_t number = 0; number <= 7; ++number)
-        {
-            EXPECT_TRUE(clobbers.contains(v(number)));
-        }
-        for(uint8_t number = 16; number <= 29; ++number)
-        {
-            EXPECT_TRUE(clobbers.contains(v(number)));
-        }
-        EXPECT_FALSE(clobbers.contains(v(8)));
-        EXPECT_FALSE(clobbers.contains(v(30)));
-        EXPECT_FALSE(clobbers.contains(v(31)));
+        EXPECT_EQ(0u, call->clobbers().size());
     }
 
     TEST(AArch64AllocationConstraints, OmitsOrdinaryInstructionsAndBranches)

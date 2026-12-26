@@ -9,6 +9,7 @@
 #include <cstring>
 #include <optional>
 #include <span>
+#include <type_traits>
 
 namespace cl::jit
 {
@@ -1080,6 +1081,25 @@ namespace cl::jit
                               aarch64_detail::simd_scalar_size_bits<Width>() |
                               aarch64_detail::encoding_bits(operation) |
                               address.bits | value.encoding());
+        }
+
+        template <typename Register>
+        requires(std::is_same_v<Register, XRegister> ||
+                 std::is_same_v<Register, DRegister>)
+        void emit_load_store_pair(LoadStoreOp operation, Register first,
+                                  Register second, XRegisterOrSP base,
+                                  int32_t byte_offset)
+        {
+            constexpr uint32_t opcode =
+                std::is_same_v<Register, XRegister> ? 0xa9000000u : 0x6d000000u;
+            assert(operation != LoadStoreOp::Load ||
+                   first.encoding() != second.encoding());
+            write_instruction(
+                opcode | aarch64_detail::encoding_bits(operation) |
+                (aarch64_detail::signed_immediate(byte_offset, 7, 3) << 15) |
+                aarch64_detail::register_field(second.encoding(), 10) |
+                aarch64_detail::register_field(base.encoding(), 5) |
+                first.encoding());
         }
 
         void emit_b_conditional_immediate(AArch64Condition condition,

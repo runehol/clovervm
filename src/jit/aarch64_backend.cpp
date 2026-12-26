@@ -3,10 +3,14 @@
 #include "jit/aarch64_allocation_constraints.h"
 #include "jit/aarch64_cfg_emitter.h"
 #include "jit/aarch64_link_register_preservation.h"
+#include "jit/aarch64_stubs.h"
+#include "jit/compilation_session.h"
 #include "jit/emission_assignments.h"
 #include "jit/jit_compiler.h"
 #include "jit/regalloc/allocator.h"
 #include "jit/side_exit_lowering.h"
+#include "runtime/thread_state.h"
+#include "runtime/virtual_machine.h"
 
 #include <cassert>
 #include <utility>
@@ -19,6 +23,11 @@ namespace cl::jit
                        const JitCompilerOptions &options)
     {
         assert(graph.ir_level() == IRLevel::Core);
+        ThreadState &thread = session.thread_state();
+        auto stubs = thread.get_machine()->aarch64_stubs(thread);
+        if(!stubs)
+            return Result<AArch64CompiledCode, AArch64CompilationError>::error(
+                stubs.error());
         SunkInstructionIds sunk_instructions =
             select_side_exit_sunk_instructions(graph);
         auto lowering = lower_side_exits(session, graph, sunk_instructions);
@@ -49,8 +58,9 @@ namespace cl::jit
         {
             options.observer->on_machine_ir(*machine_graph, assignments);
         }
-        Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
-            *machine_graph, assignments, cache, side_exit_thunk);
+        Result<PublishedCode, JitCodeError> emission =
+            emit_aarch64_from_cfg(*machine_graph, assignments, cache,
+                                  {side_exit_thunk, (*stubs)->box_f64()});
         if(!emission)
         {
             return Result<AArch64CompiledCode, AArch64CompilationError>::error(

@@ -295,7 +295,9 @@ namespace cl::jit
             MachineAddress thunk = detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&unused_side_exit_thunk));
             Result<PublishedCode, JitCodeError> emission =
-                emit_aarch64_from_cfg(*graph, locations, *fixture.cache, thunk);
+                emit_aarch64_from_cfg(
+                    *graph, locations, *fixture.cache,
+                    {thunk, detail::MachineAddressAccess::from_bits(0)});
             ASSERT_TRUE(emission);
             const PublishedCode &code = emission.value();
 
@@ -408,7 +410,8 @@ namespace cl::jit
         MachineAddress thunk = detail::MachineAddressAccess::from_pointer(
             reinterpret_cast<const void *>(&unused_side_exit_thunk));
         Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
-            *output.graph, assignments, *fixture.cache, thunk);
+            *output.graph, assignments, *fixture.cache,
+            {thunk, detail::MachineAddressAccess::from_bits(0)});
         ASSERT_TRUE(emission);
         std::span<const std::byte> bytes = emission.value().constant_pool();
         ASSERT_GE(bytes.size(), sizeof(TransitionInstruction));
@@ -575,8 +578,9 @@ namespace cl::jit
         MachineAddress side_exit_thunk =
             detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&unused_side_exit_thunk));
-        auto emission = emit_aarch64_from_cfg(*output.graph, assignments,
-                                              *fixture.cache, side_exit_thunk);
+        auto emission = emit_aarch64_from_cfg(
+            *output.graph, assignments, *fixture.cache,
+            {side_exit_thunk, detail::MachineAddressAccess::from_bits(0)});
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
         std::span<const std::byte> program_bytes = code.constant_pool();
