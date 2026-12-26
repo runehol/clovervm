@@ -52,6 +52,32 @@ class SplitTests(unittest.TestCase):
         data["actions"] = data["actions"][:3]
         self.assertEqual(compare.compare_actions(data), ("feasible", [False, True, True]))
 
+    def test_fanout_is_independent_of_cut_order(self):
+        data = fixture("allocation-fanout")
+        cells = data["target"]["fixed_cells"]
+        placements = data["actions"][-3:]
+        expected = fixture("allocation-fanout.expected")
+        bundles = compare.canonical_bundles(
+            expected["bundles"], expected["steps"][-1]["assignment"], cells)
+        publication = compare.canonical_publication(expected, bundles, cells)
+        self.assertIsNotNone(publication)
+        # The second cut targets the right child in one order and the left
+        # child in the other. Both receivers must read the same spill slot.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "problem.json"
+            for cuts in ([cut(0, 0, 1, 4), cut(0, 1, 2, 4)],
+                         [cut(0, 0, 2, 4), cut(0, 0, 1, 4)]):
+                data["actions"] = cuts + placements
+                path.write_text(json.dumps(data))
+                for runner in (compare.LEAN, compare.CPP):
+                    with self.subTest(cuts=cuts, runner=runner):
+                        status, bits, actual, report = compare.run(
+                            runner, path, cells, data["actions"])
+                        self.assertEqual((status, bits), ("feasible", [True] * 5))
+                        self.assertEqual(actual, bundles)
+                        self.assertEqual(compare.canonical_publication(report, actual, cells),
+                                         publication)
+
     def test_empty_slices_and_shifting_indices(self):
         data = fixture("allocation-reload")
         data["live_ranges"][0]["occurrences"][1]["position"] = 10

@@ -1014,6 +1014,68 @@ def delete_equality():
                       code, {static_cast<uint64_t>(Value::True().as.integer)}));
     }
 
+    TEST(AArch64Execution, ExitSplitOverwritesConditionOnlyAfterBranch)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        Block *target = builder.emplace_block();
+        auto condition = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto a = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto b = builder.emplace_parameter<ParameterInstruction>(entry);
+        std::array yes{ProgramValueRef(a), ProgramValueRef(a)};
+        std::array no{ProgramValueRef(a), ProgramValueRef(b)};
+        BlockEdge *taken = builder.make_block_edge(entry, target, yes);
+        BlockEdge *other = builder.make_block_edge(entry, target, no);
+        auto branch = builder.emplace_instruction<ConditionalBranchInstruction>(
+            entry, TaggedValueRef(condition), taken, other);
+        auto left = builder.emplace_parameter<ParameterInstruction>(target);
+        auto right = builder.emplace_parameter<ParameterInstruction>(target);
+        auto both = builder.emplace_instruction<AndSMIInstruction>(
+            target, TaggedValueRef(left), TaggedValueRef(right));
+        auto ret = builder.emplace_instruction<BareReturnInstruction>(
+            target, TaggedValueRef(both));
+        ControlFlowGraph *graph = builder.finalize();
+
+        // x0 holds the condition until the branch. Both arms then need a
+        // in x0. Only the false arm replaces a in x1 with b from x2.
+        const auto r0 = PhysicalLocation::reg(x0);
+        const auto r1 = PhysicalLocation::reg(x1);
+        regalloc::RegisterTransferPlan plan;
+        plan.splits[4] = {{AllocationType::GPR64Tagged, r1, r0}};
+        plan.edges[other->id()] = {
+            {AllocationType::GPR64Tagged, PhysicalLocation::reg(x2), r1}};
+        const auto schedule =
+            RegisterTransferSchedule::attach_transfers(*graph, std::move(plan));
+        ASSERT_FALSE(schedule.exit(entry->id()).empty());
+        const auto platform = make_aarch64_allocation_constraints(*graph);
+        auto [machine, overlay] =
+            materialize_cfg(session, *graph, schedule,
+                            platform.target().materialization_scratch());
+        using A = regalloc::OccurrenceAnchor;
+        EffectiveAssignments locations({{A::operand(branch.id(), 0), r0},
+                                        {A::operand(both.id(), 0), r0},
+                                        {A::operand(both.id(), 1), r1},
+                                        {A::result(both.id()), r0},
+                                        {A::operand(ret.id(), 0), r0}},
+                                       std::move(overlay));
+        CodeCache cache;
+        auto emission = emit_aarch64_from_cfg(*machine, locations, cache,
+                                              no_side_exit_thunk());
+        ASSERT_TRUE(emission);
+        auto run = [&](Value flag) {
+            return execute_published_jit(
+                emission.value(),
+                {static_cast<uint64_t>(flag.as.integer),
+                 static_cast<uint64_t>(Value::from_smi(7).as.integer),
+                 static_cast<uint64_t>(Value::from_smi(10).as.integer)});
+        };
+        EXPECT_EQ(static_cast<uint64_t>(Value::from_smi(7).as.integer),
+                  run(Value::True()));
+        EXPECT_EQ(static_cast<uint64_t>(Value::from_smi(2).as.integer),
+                  run(Value::False()));
+    }
+
     TEST(AArch64Execution, DuplicatesDifferentInputsOnArmsWithSharedTarget)
     {
         CompilationSession session{test::compiler_thread()};

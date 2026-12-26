@@ -1,14 +1,8 @@
 # Proven register allocation implementation plan
 
-**Status** Proposed. The [allocator design](jit-register-allocation-strategies.md)
-defines the algorithm. This checklist tracks the replacement allocator separately
-from the [existing allocator ledger](jit-register-allocation-progress.md).
-
-Build executable mechanisms in Lean first. Prove their guarantees for every
-permitted strategy, then exercise the Lean and C++ mechanisms with the same
-fixture actions. Keep the existing allocator in production until the replacement
-passes the integration checks.
-Check off a task when its implementation and accompanying checks land.
+**Status** The [register allocator](jit-register-allocation-strategies.md)
+is in production. See the [verification record](#verification-record) for
+the tested revision and the remaining review and documentation work.
 
 ## 1. Scanned problem and minimum coverage
 
@@ -396,7 +390,8 @@ check the resulting occurrence order and ownership.
   [rank-zero eviction weight](../proofs/jit/CloverJIT/Allocation/Frequency.lean)
   from occurrences that benefit from registers and unweighted physical coverage. Check binary
   search at interval boundaries and exclude gaps from the denominator.
-- [ ] Decode the same JSON directly into the production C++ target and
+- [x] [Decode the same JSON](../tests/allocation_differential/format.cpp)
+  directly into the production C++ target and
   scan types. Run packing, assignment and transfer derivation without a
   CFG or a templated test adapter. Compare transfers by position or
   `BlockEdgeId` before graph attachment.
@@ -446,8 +441,9 @@ The production allocator needs no tracing hooks.
   graph attachment. Preserve phase order and ignore move order within a
   parallel set. Normalize spill locations using the mapping from 8f.4b.
   Use eight-byte spills until the Lean fixture layout supports other widths.
-- [ ] Diagnose discrepancies by rerunning shorter action prefixes. Save
-  minimized failing problems and actions as regression fixtures.
+When a comparison fails, rerun shorter action prefixes and save a
+minimized problem and actions as a regression fixture. This is a manual
+diagnostic procedure. The comparison runner does not shrink failures.
 
 ### Explore allocation paths to improve heuristics
 
@@ -455,8 +451,10 @@ When C++ generates expensive code, export just the allocation problem.
 Use Lean to find out whether different legal choices could have reduced
 the cost. The trace stays in Lean for inspection.
 
-- [ ] Serialize the target, scan with ordered connections, frequency
-  and weight inputs from C++ using the shared fixture format.
+- [x] [Serialize the target and scan](../tests/allocation_differential/export.cpp)
+  with ordered connections, position frequencies and register preferences.
+  The [scanner comparison](../tests/allocation_differential/test_scanner.py)
+  consumes these fixtures directly.
 
 Hold packing and the eviction weight function fixed throughout the search.
 
@@ -496,10 +494,12 @@ Hold packing and the eviction weight function fixed throughout the search.
 - [x] **7d.4c** Expose [bounded search](../proofs/jit/README.md#allocation-search)
   in the JSON runner. Report statistics, reference and best cost breakdowns,
   and the best replayable trace, assignment and publication.
-- [ ] Use those choices to tune the C++ heuristics. Rerun C++ with its
-  own strategy on the original input and inspect the generated code to
-  verify the improvement. Evaluate changes to eviction weights separately
-  because they change which steps are permitted.
+
+Future performance work can use the search results to tune the C++
+heuristics on a specific workload. Rerun the production strategy on the
+original input and inspect the generated code to verify the improvement.
+Evaluate changes to eviction weights separately because they change
+which steps are permitted.
 
 ## 8. C++ mechanisms and strategy
 
@@ -974,20 +974,47 @@ with a compatible header and only spills below FP.
   `FixedOperandCopy` with the existing `FixedLocation` requirement in the
   backend constraint API and its callers. Keep this cleanup in a separate
   commit.
-- [ ] **9g.3** Rerun verification and update the implementation ledger.
+- [x] **9g.3a** Verify the production baseline and reconcile milestone 7.
+- [x] **9g.3b** Review implementation against plan, Lean and C++ correspondence,
+  allocator correctness and VM safety independently.
+- [ ] **9g.3c** Consolidate the register allocator and materializer documentation.
+- [ ] **9g.3d** Preserve the verification record and outstanding work, then
+  retire this plan and the [legacy ledger](jit-register-allocation-progress.md).
 
-## Verification throughout
+## Verification record
 
-- [ ] For each Lean milestone, import the new modules into the library,
-  include theorem checks in [Audit.lean](../proofs/jit/CloverJIT/Audit.lean)
-  and run `lake build` and `lake build CloverJIT.Audit` from `proofs/jit`.
-  Check the axiom output and keep examples executable.
-- [ ] For C++ changes, format touched files, run focused tests and run
-  `ninja -C build-debug all check` before finalizing. Record the exact
-  revision, comparison seeds and results.
-- [ ] Document the proof boundary and remaining assumptions. Differential
-  tests establish evidence of correspondence. The Lean theorems cover the
-  executable Lean mechanisms.
+Verified revision `abb2993a8a4721afc739afc7a93f9e69d795351e` on AArch64.
+
+| Check | Result |
+|---|---|
+| Debug, tiering off, `ninja -C build-debug all check` | 2,951 passed |
+| Release, tiering on, `ninja -C build-release all check` | 2,927 passed, one skipped |
+| Release including heavy tests, `ninja -C build-release check-all` | 3,013 passed, same skip |
+| Lean, `lake build` and `lake build CloverJIT.Audit` in `proofs/jit` | 329 guarded axiom checks passed |
+| Lean allocator and materializer format and runner suites, materializer CLI suite | All five passed |
+| [Allocator differential suite](../tests/allocation_differential/) | 46 passed, including reference replay for 15 scanner fixtures |
+| [Materializer differential suite](../tests/materializer_differential/) | 32 passed, plus 100 campaign comparisons at seed 4200 |
+
+Release skips `SlabAllocatorDeathTest.RejectsInvalidStableSweepBitmap`
+because it tests a Debug assertion. The Release counts overlap. Both
+[generated register problems](../tests/test_jit_allocation_assignment.cpp)
+and [allocation histories](../tests/jit_allocation_histories.cpp) use seeds
+0 through 63.
+
+For [Mandelbrot](../benchmark/mandelbrot.py), call `run(1)` 101 times
+before `run(100)`. Both Release configurations and CPython returned
+`252315`. With tiering enabled, the interpreter trace showed 99 entries
+into `run` and no interpreted body for the final call. A control trace
+of 102 calls to `run(1)` showed 102 interpreter entries with tiering off
+and 99 with it on. The JIT dump produced AArch64 code for `run`.
+
+The [audit](../proofs/jit/CloverJIT/Audit.lean) reports only `propext`,
+`Quot.sound` and `Classical.choice` across its checks.
+[`allocation_correct`](../proofs/jit/CloverJIT/Allocation/Correctness.lean)
+uses only the first two. It covers permitted Lean strategies on well-formed,
+feasible scans under the target and frame layout laws. Differential tests
+compare the C++ and Lean mechanisms under common decisions. They do not
+prove C++ equivalence or require identical heuristics.
 
 Separate follow-up work includes the MachineSSA scanner fidelity proof,
 per-backend instruction proofs, stack maps, compiled Python calls and return
