@@ -5,9 +5,10 @@
 """Explicitly runnable unittest subset for CloverVM.
 
 Use Case("test_name").run() or TestSuite([...]).run(result). Discovery,
-callable case/suite instances, runners, skips, cleanups, and context-manager
-assertRaises are not supported. Failure/error entries are (test, exception)
-pairs, without traceback formatting. successes is a CloverVM extension.
+callable case/suite instances, runners, skips, class/module cleanups, and
+context-manager assertRaises are not supported. Failure/error entries are
+(test, exception) pairs, without traceback formatting. successes is a
+CloverVM extension.
 
 Assertions use minimal messages: failures pass msg unchanged to fail(), even
 for invalid container arguments. There are no generated diffs, longMessage or
@@ -77,6 +78,27 @@ class TestResult:
         return not self.failures and not self.errors
 
 
+class _Outcome:
+    def __init__(self, result=None):
+        self.result = result
+        self.success = True
+
+    def runPart(self, case, function, /, *args, **kwargs):
+        # An explicit drain inside this phase observes its local success.
+        previous_success = self.success
+        self.success = True
+        try:
+            function(*args, **kwargs)
+        except KeyboardInterrupt:
+            raise
+        except BaseException as error:
+            self.success = False
+            if self.result is not None:
+                case._recordException(self.result, error)
+        finally:
+            self.success = self.success and previous_success
+
+
 class TestCase:
     failureException = AssertionError
 
@@ -87,6 +109,8 @@ class TestCase:
         except AttributeError:
             raise ValueError("no such test method: " + methodName)
         self._testMethodName = methodName
+        self._cleanups = []
+        self._outcome = None
 
     def setUp(self):
         pass
@@ -100,33 +124,35 @@ class TestCase:
         result.startTest(self)
         try:
             method = getattr(self, self._testMethodName)
+            outcome = _Outcome(result)
+            self._outcome = outcome
             try:
-                self.setUp()
-            except KeyboardInterrupt:
-                raise
-            except BaseException as error:
-                self._recordException(result, error)
+                outcome.runPart(self, lambda: self.setUp())
+                if outcome.success:
+                    outcome.runPart(self, method)
+                    outcome.runPart(self, lambda: self.tearDown())
+                self.doCleanups()
+                if outcome.success:
+                    result.addSuccess(self)
                 return result
-            successful = True
-            try:
-                method()
-            except KeyboardInterrupt:
-                raise
-            except BaseException as error:
-                successful = False
-                self._recordException(result, error)
-            try:
-                self.tearDown()
-            except KeyboardInterrupt:
-                raise
-            except BaseException as error:
-                successful = False
-                self._recordException(result, error)
-            if successful:
-                result.addSuccess(self)
-            return result
+            finally:
+                self._outcome = None
         finally:
             result.stopTest(self)
+
+    def addCleanup(self, function, /, *args, **kwargs):
+        """Register a callback to run after tearDown or a failed setUp."""
+        self._cleanups.append((function, args, kwargs))
+
+    def doCleanups(self):
+        """Run pending cleanup callbacks in last-in, first-out order."""
+        outcome = self._outcome
+        if outcome is None:
+            outcome = _Outcome()
+        while self._cleanups:
+            entry = self._cleanups.pop()
+            outcome.runPart(self, entry[0], *entry[1], **entry[2])
+        return outcome.success
 
     def _recordException(self, result, error):
         if isinstance(error, self.failureException):
