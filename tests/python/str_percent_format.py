@@ -1,4 +1,7 @@
 assert "%s %r %d %i %.2f %%" % ("x", "y", 4, -5, 1.125) == "x 'y' 4 -5 1.12 %"
+assert "%(levelname)-8s %(name)s %(message)s" % {
+    "levelname": "INFO", "name": "app.worker", "message": "finished"
+} == "INFO     app.worker finished"
 assert "%s" % 42 == "42"
 assert "%s" % ((1, 2),) == "(1, 2)"
 assert "%s" % ("a\x00b",) == "a\x00b"
@@ -28,6 +31,9 @@ assert "%+08.2f" % float("inf") == "+0000inf"
 assert "%+08.2f" % float("-nan") == "+0000nan"
 assert "% 08.3f" % 3.5 == " 003.500"
 assert "%-08.3f" % 3.5 == "3.500   "
+assert "%((x))s %()s" % {"(x)": "nested", "": "empty"} == "nested empty"
+assert "%s %(x)s" % {"x": "A"} == "{'x': 'A'} A"
+assert "plain %%" % {} == "plain %"
 assert "%%" % () == "%"
 assert str.__mod__("%d", 3) == "3"
 assert str.__rmod__("value", "%s") == "value"
@@ -114,14 +120,18 @@ expect_error(TypeError, "%s %s", ("one",))
 expect_error(TypeError, "%s", (1, 2))
 expect_error(TypeError, "%%", 42)
 expect_error(TypeError, "plain", "unused")
+expect_error(TypeError, "%(x)s", ())
+expect_error(TypeError, "%(x)s %s", {"x": 1})
 expect_error(TypeError, "%d", "1")
 expect_error(TypeError, "%f", "1")
 expect_error(TypeError, "%q", ())
 expect_error(ValueError, "%q", 1)
 expect_error(ValueError, "%", ())
+expect_error(ValueError, "%(broken", {})
 expect_error(ValueError, "%5%", (1,))
 expect_error(ValueError, "%999999999999999999999999s", "x")
 expect_error(ValueError, "%.999999999999999999999999f", 1)
+expect_error(KeyError, "%(missing)q", {})
 
 try:
     str.__mod__(42, "value")

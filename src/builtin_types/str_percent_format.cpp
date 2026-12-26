@@ -1,5 +1,6 @@
 #include "builtin_types/str_percent_format.h"
 
+#include "builtin_types/dict.h"
 #include "builtin_types/float.h"
 #include "builtin_types/int.h"
 #include "builtin_types/str.h"
@@ -130,7 +131,8 @@ namespace cl
                              Value arguments)
                 : thread(thread), format(thread, format),
                   arguments(thread, arguments),
-                  tuple_arguments(has_native_layout<Tuple>(arguments))
+                  tuple_arguments(has_native_layout<Tuple>(arguments)),
+                  mapping_arguments(has_native_layout<Dict>(arguments))
             {
             }
 
@@ -138,6 +140,7 @@ namespace cl
 
         private:
             [[nodiscard]] Value format_field();
+            [[nodiscard]] Value lookup_key();
             [[nodiscard]] Value next_argument();
             [[nodiscard]] Value format_text(const FormatSpec &spec,
                                             Value value);
@@ -172,6 +175,7 @@ namespace cl
             size_t tuple_index = 0;
             bool scalar_consumed = false;
             const bool tuple_arguments;
+            const bool mapping_arguments;
         };
 
         Value PercentFormatter::output_overflow()
@@ -213,7 +217,7 @@ namespace cl
                 if(tuple_index != arguments.value().get_ptr<Tuple>()->size())
                     return unused_arguments();
             }
-            else if(!scalar_consumed)
+            else if(!mapping_arguments && !scalar_consumed)
             {
                 return unused_arguments();
             }
@@ -237,6 +241,40 @@ namespace cl
                 L"TypeError", L"not enough arguments for format string");
         }
 
+        Value PercentFormatter::lookup_key()
+        {
+            if(!mapping_arguments)
+                return thread->set_pending_builtin_exception_string(
+                    L"TypeError", L"format requires a mapping");
+
+            std::wstring key;
+            {
+                std::wstring_view input = string_view(format.value());
+                size_t start = ++position;
+                size_t depth = 1;
+                while(position < input.size() && depth != 0)
+                {
+                    wchar_t ch = input[position++];
+                    if(ch == L'(')
+                        ++depth;
+                    else if(ch == L')')
+                        --depth;
+                }
+                if(depth != 0)
+                    return thread->set_pending_builtin_exception_string(
+                        L"ValueError", L"incomplete format key");
+                key.assign(input.substr(start, position - start - 1));
+            }
+            scalar_consumed = true;
+            StackRoot<TValue<String>> method(
+                thread,
+                thread->get_machine()->get_or_create_interned_string_value(
+                    L"__getitem__"));
+            TValue<String> key_value = thread->make_object_value<String>(key);
+            return call_special_method(*thread, arguments.value(),
+                                       method.value(), key_value.raw_value());
+        }
+
         Value PercentFormatter::format_field()
         {
             const size_t length = string_view(format.value()).size();
@@ -253,11 +291,21 @@ namespace cl
                 return Value::None();
             }
 
+            StackRoot<> argument(thread, Value::None());
+            if(first == L'(')
+            {
+                Value value = lookup_key();
+                CL_PROPAGATE_EXCEPTION(value);
+                argument = value;
+            }
             FormatSpec spec = CL_TRY(
                 read_spec(thread, string_view(format.value()), position));
-            Value value = next_argument();
-            CL_PROPAGATE_EXCEPTION(value);
-            StackRoot<> argument(thread, value);
+            if(first != L'(')
+            {
+                Value value = next_argument();
+                CL_PROPAGATE_EXCEPTION(value);
+                argument = value;
+            }
 
             switch(spec.conversion)
             {
