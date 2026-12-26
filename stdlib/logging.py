@@ -14,7 +14,12 @@ NOTSET = 0
 
 BASIC_FORMAT = "%(levelname)s:%(name)s:%(message)s"
 
-__all__ = ["BASIC_FORMAT", "CRITICAL", "DEBUG", "ERROR", "FATAL", "INFO", "NOTSET", "WARN", "WARNING", "Formatter", "Handler", "Logger", "StreamHandler", "getLogger", "root"]
+__all__ = [
+    "BASIC_FORMAT", "CRITICAL", "DEBUG", "ERROR", "FATAL", "INFO",
+    "NOTSET", "WARN", "WARNING", "Formatter", "Handler", "Logger",
+    "StreamHandler", "basicConfig", "critical", "debug", "error",
+    "getLogger", "info", "log", "root", "warn", "warning",
+]
 
 _name_to_level = {
     "CRITICAL": CRITICAL, "FATAL": FATAL, "ERROR": ERROR,
@@ -221,6 +226,51 @@ class Logger:
         if handler in self.handlers:
             self.handlers.remove(handler)
 
+    def callHandlers(self, record):
+        current = self
+        found = 0
+        while current is not None:
+            for handler in current.handlers:
+                found += 1
+                if record.levelno >= handler.level:
+                    handler.handle(record)
+            current = current.parent if current.propagate else None
+        if not found and lastResort is not None and record.levelno >= lastResort.level:
+            lastResort.handle(record)
+
+    def _log(self, level, msg, args):
+        self.callHandlers(_LogRecord(self.name, level, msg, args))
+
+    def log(self, level, msg, *args):
+        if not isinstance(level, int):
+            raise TypeError("level must be an integer")
+        if self.isEnabledFor(level):
+            self._log(level, msg, args)
+
+    def debug(self, msg, *args):
+        if self.isEnabledFor(DEBUG):
+            self._log(DEBUG, msg, args)
+
+    def info(self, msg, *args):
+        if self.isEnabledFor(INFO):
+            self._log(INFO, msg, args)
+
+    def warning(self, msg, *args):
+        if self.isEnabledFor(WARNING):
+            self._log(WARNING, msg, args)
+
+    warn = warning
+
+    def error(self, msg, *args):
+        if self.isEnabledFor(ERROR):
+            self._log(ERROR, msg, args)
+
+    def critical(self, msg, *args):
+        if self.isEnabledFor(CRITICAL):
+            self._log(CRITICAL, msg, args)
+
+    fatal = critical
+
 
 root = Logger("root", WARNING)
 _loggers = {}
@@ -261,3 +311,64 @@ def getLogger(name=None):
     for child in _missing_parents.pop(name, ()):
         child.parent = _parent_for(child.name)
     return logger
+
+
+def basicConfig(**kwargs):
+    force = kwargs.pop("force", False)
+    if force:
+        for handler in root.handlers[:]:
+            root.removeHandler(handler)
+            handler.close()
+    if root.handlers:
+        return
+    stream = kwargs.pop("stream", None)
+    fmt = kwargs.pop("format", BASIC_FORMAT)
+    level = kwargs.pop("level", None)
+    if kwargs:
+        raise ValueError("Unrecognised argument(s): " + ", ".join(kwargs))
+    handler = StreamHandler(stream)
+    handler.setFormatter(Formatter(fmt))
+    root.addHandler(handler)
+    if level is not None:
+        root.setLevel(level)
+
+
+def _ensure_basic_config():
+    if not root.handlers:
+        basicConfig()
+
+
+def log(level, msg, *args):
+    _ensure_basic_config()
+    root.log(level, msg, *args)
+
+
+def debug(msg, *args):
+    _ensure_basic_config()
+    root.debug(msg, *args)
+
+
+def info(msg, *args):
+    _ensure_basic_config()
+    root.info(msg, *args)
+
+
+def warning(msg, *args):
+    _ensure_basic_config()
+    root.warning(msg, *args)
+
+
+warn = warning
+
+
+def error(msg, *args):
+    _ensure_basic_config()
+    root.error(msg, *args)
+
+
+def critical(msg, *args):
+    _ensure_basic_config()
+    root.critical(msg, *args)
+
+
+fatal = critical
