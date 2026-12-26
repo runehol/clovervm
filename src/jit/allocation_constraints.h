@@ -114,6 +114,18 @@ namespace cl::jit
         LocationRequirement requirement;
     };
 
+    // A destructive operation may copy the reused input to its result
+    // register before reading the other operands. Keep those live through Late.
+    inline AccessTiming
+    effective_input_timing(uint32_t index, AccessTiming timing,
+                           std::optional<uint32_t> reused_operand)
+    {
+        if(!reused_operand)
+            return timing;
+        return index == *reused_operand ? AccessTiming::Early
+                                        : AccessTiming::Late;
+    }
+
     struct ResultConstraint
     {
         AccessTiming timing;

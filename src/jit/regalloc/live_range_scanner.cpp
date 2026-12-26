@@ -283,13 +283,9 @@ namespace cl::jit::regalloc
                     }
                     const auto *input =
                         inputs.empty() ? nullptr : inputs[index];
-                    AccessTiming timing =
-                        input ? input->timing : AccessTiming::Early;
-                    // The emitter may overwrite the result register before
-                    // reading the other operands. Keep them live through Late.
-                    if(reused_operand)
-                        timing = index == *reused_operand ? AccessTiming::Early
-                                                          : AccessTiming::Late;
+                    const AccessTiming timing = effective_input_timing(
+                        index, input ? input->timing : AccessTiming::Early,
+                        reused_operand);
                     if(timing != phase)
                         return;
                     const auto representation = graph_.storage()

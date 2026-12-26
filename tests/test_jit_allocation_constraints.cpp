@@ -497,16 +497,34 @@ namespace cl::jit
             },
             "clobber collides with a fixed temporary");
 
+        // SameAsInput leaves the result free to use a different register.
+        for(AccessTiming timing: {AccessTiming::Early, AccessTiming::Late})
+        {
+            InstructionAllocationConstraints reuse(
+                move, {{0, timing, fixed(x0)}},
+                ResultConstraint{AccessTiming::Late,
+                                 LocationRequirement::same_as_input(0)},
+                {}, x0_clobber);
+            reuse.validate(*session.storage());
+        }
+
+        // The other input is effectively Late even with an Early override.
+        F64Ref lhs(builder.make_instruction<ParameterF64Instruction>());
+        F64Ref rhs(builder.make_instruction<ParameterF64Instruction>());
+        AddF64Instruction add =
+            builder.make_instruction<AddF64Instruction>(lhs, rhs);
+        RegisterSet d0_clobber;
+        d0_clobber.insert(d0);
         EXPECT_DEATH(
             {
                 InstructionAllocationConstraints invalid(
-                    move, {{0, AccessTiming::Early, fixed(x0)}},
+                    add, {{1, AccessTiming::Early, fixed(d0)}},
                     ResultConstraint{AccessTiming::Late,
                                      LocationRequirement::same_as_input(0)},
-                    {}, x0_clobber);
+                    {}, d0_clobber);
                 invalid.validate(*session.storage());
             },
-            "clobber collides with a fixed result");
+            "clobber collides with a fixed late input");
     }
 
 }  // namespace cl::jit

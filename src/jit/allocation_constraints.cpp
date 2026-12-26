@@ -203,6 +203,7 @@ namespace cl::jit
                 "JIT input requirement has the wrong register class");
         }
 
+        std::optional<uint32_t> reused_operand;
         if(result_override_.has_value())
         {
             require_constraint(
@@ -222,6 +223,7 @@ namespace cl::jit
             if(requirement.kind() == LocationRequirement::Kind::SameAsInput)
             {
                 uint32_t input_index = requirement.input_index();
+                reused_operand = input_index;
                 require_constraint(
                     input_index < operands.size() &&
                         operands[input_index].operand_class ==
@@ -250,7 +252,9 @@ namespace cl::jit
         {
             std::optional<PhysicalRegister> fixed =
                 fixed_register_for(input.requirement);
-            if(input.timing == AccessTiming::Late && fixed.has_value())
+            if(fixed &&
+               effective_input_timing(input.operand_index, input.timing,
+                                      reused_operand) == AccessTiming::Late)
             {
                 require_constraint(
                     !clobbers_.contains(*fixed),
@@ -262,20 +266,6 @@ namespace cl::jit
         {
             std::optional<PhysicalRegister> fixed =
                 fixed_register_for(result_override_->requirement);
-            if(result_override_->requirement.kind() ==
-               LocationRequirement::Kind::SameAsInput)
-            {
-                uint32_t input_index =
-                    result_override_->requirement.input_index();
-                for(const ProgramValueUseConstraint &input: input_overrides_)
-                {
-                    if(input.operand_index == input_index)
-                    {
-                        fixed = fixed_register_for(input.requirement);
-                        break;
-                    }
-                }
-            }
             require_constraint(!fixed.has_value() ||
                                    !clobbers_.contains(*fixed),
                                "JIT clobber collides with a fixed result");
