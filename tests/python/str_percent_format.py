@@ -1,3 +1,8 @@
+assert "%.2s" % "\U0001f331\u6f22x" == "\U0001f331\u6f22"
+assert "%05s" % "x" == "    x"
+assert "%-5.2r" % "abcd" == "'a   "
+assert "%.s" % "x" == ""
+
 assert "%s" % 42 == "42"
 assert "%s" % ((1, 2),) == "(1, 2)"
 assert "%s" % ("a\x00b",) == "a\x00b"
@@ -60,6 +65,8 @@ expect_error(TypeError, "plain", "unused")
 expect_error(TypeError, "%q", ())
 expect_error(ValueError, "%q", 1)
 expect_error(ValueError, "%", ())
+expect_error(ValueError, "%5%", (1,))
+expect_error(ValueError, "%999999999999999999999999s", "x")
 
 try:
     str.__mod__(42, "value")

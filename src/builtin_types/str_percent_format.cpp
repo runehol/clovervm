@@ -12,6 +12,7 @@
 #include <fmt/format.h>
 #include <fmt/xchar.h>
 #include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -19,10 +20,85 @@ namespace cl
 {
     namespace
     {
+        struct FormatSpec
+        {
+            wchar_t conversion = 0;
+            size_t width = 0;
+            int precision = -1;
+            bool left = false;
+        };
+
         constexpr size_t string_limit =
             std::min(size_t(value_smi_max),
                      (std::numeric_limits<size_t>::max() - sizeof(String)) /
                          sizeof(cl_wchar));
+
+        std::optional<size_t> read_decimal(std::wstring_view format,
+                                           size_t &position, size_t limit)
+        {
+            size_t result = 0;
+            while(position < format.size() && format[position] >= L'0' &&
+                  format[position] <= L'9')
+            {
+                size_t digit = size_t(format[position] - L'0');
+                if(result > (limit - digit) / 10)
+                    return std::nullopt;
+                result = 10 * result + digit;
+                ++position;
+            }
+            return result;
+        }
+
+        [[nodiscard]] Expected<FormatSpec> read_spec(ThreadState *thread,
+                                                     std::wstring_view format,
+                                                     size_t &position)
+        {
+            FormatSpec spec;
+            while(position < format.size())
+            {
+                switch(format[position])
+                {
+                    case L'-':
+                        spec.left = true;
+                        break;
+                    case L'+':
+                    case L' ':
+                    case L'#':
+                    case L'0':
+                        break;
+                    default:
+                        goto end_flags;
+                }
+                ++position;
+            }
+        end_flags:
+            const auto width =
+                read_decimal(format, position,
+                             size_t(std::numeric_limits<ptrdiff_t>::max()));
+            if(!width)
+                return Expected<FormatSpec>::raise_exception(
+                    thread, L"ValueError", L"width too big");
+            spec.width = *width;
+            if(position < format.size() && format[position] == L'.')
+            {
+                ++position;
+                const auto precision = read_decimal(
+                    format, position, size_t(std::numeric_limits<int>::max()));
+                if(!precision)
+                    return Expected<FormatSpec>::raise_exception(
+                        thread, L"ValueError", L"precision too big");
+                spec.precision = static_cast<int>(*precision);
+            }
+            if(position == format.size())
+                return Expected<FormatSpec>::raise_exception(
+                    thread, L"ValueError", L"incomplete format");
+            spec.conversion = format[position++];
+            if(spec.conversion == L'*')
+                return Expected<FormatSpec>::raise_exception(
+                    thread, L"ValueError",
+                    L"dynamic format width and precision are unsupported");
+            return Expected<FormatSpec>::ok(spec);
+        }
 
         class PercentFormatter
         {
@@ -40,8 +116,10 @@ namespace cl
         private:
             [[nodiscard]] Value format_field();
             [[nodiscard]] Value next_argument();
-            [[nodiscard]] Value format_text(wchar_t conversion, Value value);
-            [[nodiscard]] Value write_text(std::wstring_view text);
+            [[nodiscard]] Value format_text(const FormatSpec &spec,
+                                            Value value);
+            [[nodiscard]] Value write_text(const FormatSpec &spec,
+                                           std::wstring_view text);
             [[nodiscard]] Value output_overflow();
             [[nodiscard]] Value unused_arguments();
             bool fits(size_t count) const
@@ -139,19 +217,20 @@ namespace cl
                 return Value::None();
             }
 
-            wchar_t conversion = string_view(format.value())[position++];
+            FormatSpec spec = CL_TRY(
+                read_spec(thread, string_view(format.value()), position));
             Value value = next_argument();
             CL_PROPAGATE_EXCEPTION(value);
             StackRoot<> argument(thread, value);
 
-            switch(conversion)
+            switch(spec.conversion)
             {
                 case L's':
                 case L'r':
-                    return format_text(conversion, argument.value());
+                    return format_text(spec, argument.value());
                 default:
                     {
-                        wchar_t ch = conversion;
+                        wchar_t ch = spec.conversion;
                         std::wstring message =
                             fmt::format(L"unsupported format character '{}' "
                                         L"(0x{:x}) at index {}",
@@ -163,29 +242,39 @@ namespace cl
             }
         }
 
-        Value PercentFormatter::format_text(wchar_t conversion, Value value)
+        Value PercentFormatter::format_text(const FormatSpec &spec, Value value)
         {
             if(is_exact_string(thread, value))
             {
                 TValue<String> string =
                     TValue<String>::from_value_assumed(value);
-                if(conversion == L'r')
+                if(spec.conversion == L'r')
                     string = string_repr(thread, string);
-                return write_text(string_view(string));
+                return write_text(spec, string_view(string));
             }
-            Value converted = conversion == L's'
+            Value converted = spec.conversion == L's'
                                   ? value_to_str_string(thread, value)
                                   : value_to_repr_string(thread, value);
             CL_PROPAGATE_EXCEPTION(converted);
             return write_text(
+                spec,
                 string_view(TValue<String>::from_value_assumed(converted)));
         }
 
-        Value PercentFormatter::write_text(std::wstring_view text)
+        Value PercentFormatter::write_text(const FormatSpec &spec,
+                                           std::wstring_view text)
         {
-            if(!fits(text.size()))
+            if(spec.precision >= 0)
+                text = text.substr(0, size_t(spec.precision));
+            size_t width = std::max(spec.width, text.size());
+            if(!fits(width))
                 return output_overflow();
+            size_t padding = width - text.size();
+            if(!spec.left)
+                output.append(padding, L' ');
             output.append(text);
+            if(spec.left)
+                output.append(padding, L' ');
             return Value::None();
         }
     }  // namespace
