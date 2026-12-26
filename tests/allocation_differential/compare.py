@@ -1,4 +1,4 @@
-"""Compare scan validation, action acceptance and final allocation partitions."""
+"""Compare scan validation, action acceptance, final partitions and publications."""
 
 import argparse
 import json
@@ -29,7 +29,10 @@ SLICE_FIELDS = {"begin", "end", "incoming", "outgoing", "coverage", "requirement
                 "first_incompatible", "splittable", "rank", "weight", "location"}
 
 
-def canonical_physical(location, ty, cells):
+TYPE_BY_PREFIX = {prefix: ty for ty, (prefix, _) in TYPES.items()}
+
+
+def canonical_physical(location, ty, cells, spills=()):
     prefix, width = TYPES[ty]
     match = re.fullmatch(prefix + r"(stack)?(0|[1-9][0-9]*)", location) if isinstance(location, str) else None
     if not match:
@@ -38,8 +41,14 @@ def canonical_physical(location, ty, cells):
     if not match[1]:
         if index >= 64:
             raise ValueError(f"register out of range: {location}")
-        return location
-    if index >= len(cells) or cells[index]["size"] != width:
+        # Register storage ignores taggedness and access width.
+        return ("gpr" if prefix in "wxt" else "simd", index)
+    if index >= len(cells):
+        slot = ("spill", width, index - len(cells))
+        if slot not in spills:
+            raise ValueError(f"unknown stack location: {location}")
+        return slot
+    if cells[index]["size"] != width:
         raise ValueError(f"invalid fixed cell for {ty}: {location}")
     return ("stack", cells[index]["byte_offset"], width)
 
@@ -89,6 +98,15 @@ def canonical_slice(record, ty, cells):
     return dict(record, requirement=requirement, location=location)
 
 
+def anchor_key(anchor):
+    if (not isinstance(anchor, list) or not anchor or
+            anchor[0] not in ("result", "operand", "temporary", "clobber", "edge_argument") or
+            len(anchor) != (2 if anchor[0] == "result" else 3) or
+            any(type(i) is not int or i < 0 for i in anchor[1:])):
+        raise ValueError(f"invalid anchor: {anchor}")
+    return tuple(anchor)
+
+
 def canonical_bundles(bundles, assignment, cells):
     if not isinstance(bundles, list):
         raise ValueError("expected a bundle list")
@@ -105,12 +123,7 @@ def canonical_bundles(bundles, assignment, cells):
         if not isinstance(anchors, list) or not anchors:
             raise ValueError(f"missing bundle anchors: {bundle}")
         for anchor in anchors:
-            if (not isinstance(anchor, list) or not anchor or
-                    anchor[0] not in ("result", "operand", "temporary", "clobber", "edge_argument") or
-                    len(anchor) != (2 if anchor[0] == "result" else 3) or
-                    any(type(i) is not int or i < 0 for i in anchor[1:])):
-                raise ValueError(f"invalid anchor: {anchor}")
-            key = tuple(anchor)
+            key = anchor_key(anchor)
             if key in seen:
                 raise ValueError(f"duplicate anchor: {anchor}")
             seen.add(key)
@@ -122,6 +135,79 @@ def canonical_bundles(bundles, assignment, cells):
     return sorted(result, key=lambda bundle: bundle["anchors"][0])
 
 
+def canonical_phases(groups, key, cells, spills):
+    phases = {}
+    for group in groups:
+        if not isinstance(group, dict) or set(group) != {key, "moves"}:
+            raise ValueError(f"invalid {key} transfer group: {group}")
+        point = group[key]
+        if (type(point) is not int or point < 0 or point in phases or
+                (key == "position" and point % 2)):
+            raise ValueError(f"invalid or duplicate {key}: {point}")
+        moves = group["moves"]
+        if not isinstance(moves, list) or not moves:
+            raise ValueError(f"expected transfers at {key} {point}")
+        destinations = {}
+        for move in moves:
+            if (not isinstance(move, list) or len(move) != 2 or
+                    not all(isinstance(loc, str) and loc for loc in move)):
+                raise ValueError(f"invalid transfer: {move}")
+            ty = TYPE_BY_PREFIX.get(move[0][0])
+            if ty is None:
+                raise ValueError(f"unknown transfer type: {move}")
+            dst, src = (canonical_physical(loc, ty, cells, spills) for loc in move)
+            if dst == src or dst in destinations:
+                raise ValueError(f"identity or duplicate destination at {key} {point}: {move}")
+            # Uniqueness is by storage. Equality also requires the transfer type.
+            destinations[dst] = (ty, src)
+        phases[point] = destinations
+    return phases
+
+
+def canonical_publication(report, bundles, cells):
+    fields = report.keys() & {"publication", "publication_error"}
+    locations = [s["location"] for b in bundles for s in b["slices"]]
+    if None in locations:
+        if fields:
+            raise ValueError("unexpected publication for incomplete partition")
+        return None
+
+    spills = {loc for loc in locations if loc[0] == "spill"}
+    error = None
+    if any(size != 8 for _, size, _ in spills):
+        error = "unsupported_spill_width"
+    elif spills:
+        end = max((c["byte_offset"] + c["size"] for c in cells), default=0)
+        base = (max(0, end) + 7) // 8 * 8
+        if any(base + 8 * index >= 2**31 for _, _, index in spills):
+            error = "frame_offset_overflow"
+    if error:
+        if fields != {"publication_error"} or report["publication_error"] != error:
+            raise ValueError(f"expected publication error {error}")
+        return None
+
+    pub = report.get("publication")
+    if (fields != {"publication"} or not isinstance(pub, dict) or
+            set(pub) != {"occurrences", "splits", "edges"} or
+            not all(isinstance(items, list) for items in pub.values())):
+        raise ValueError(f"expected complete publication: {pub}")
+    types = {tuple(a): b["type"] for b in bundles for a in b["anchors"]}
+    occurrences = {}
+    for entry in pub["occurrences"]:
+        if not isinstance(entry, list) or len(entry) != 2:
+            raise ValueError(f"invalid published occurrence: {entry}")
+        anchor = anchor_key(entry[0])
+        if anchor not in types or anchor in occurrences:
+            raise ValueError(f"unexpected or duplicate published anchor: {anchor}")
+        ty = types[anchor]
+        occurrences[anchor] = (ty, canonical_physical(entry[1], ty, cells, spills))
+    if types.keys() != occurrences.keys():
+        raise ValueError(f"missing published anchors: {types.keys() - occurrences.keys()}")
+    return {"occurrences": occurrences,
+            "splits": canonical_phases(pub["splits"], "position", cells, spills),
+            "edges": canonical_phases(pub["edges"], "edge", cells, spills)}
+
+
 def run(executable, path, cells=(), actions=()):
     args = [executable, "--compact", path] if executable == LEAN else [executable, path]
     proc = subprocess.run(args, capture_output=True, text=True, timeout=15)
@@ -129,7 +215,7 @@ def run(executable, path, cells=(), actions=()):
         message = proc.stderr.strip()
         prefix = executable.name + ": "
         if message.startswith(prefix) and message[len(prefix):].strip() and "\n" not in message:
-            return "rejected", [], []
+            return "rejected", [], [], {}
     if proc.returncode != 0 or proc.stderr:
         raise RuntimeError(f"{executable} exited {proc.returncode}: {proc.stderr} {proc.stdout}")
     result = json.loads(proc.stdout, object_pairs_hook=unique_object)
@@ -151,7 +237,7 @@ def run(executable, path, cells=(), actions=()):
             slices = bundle["slices"]
             if len(slices) != 1 or slices[0]["incoming"] is not None or slices[0]["outgoing"] is not None:
                 raise ValueError("expected an unsplit initial partition")
-    return status, accepted, bundles
+    return status, accepted, bundles, result
 
 
 def compare_actions(problem):
@@ -164,8 +250,8 @@ def compare_actions(problem):
         # Let the two decoders decide whether a malformed target is rejected.
         target = problem.get("target")
         cells = target.get("fixed_cells", []) if isinstance(target, dict) else []
-        lean_status, lean_bits, lean = run(LEAN, path, cells, actions)
-        cpp_status, cpp_bits, cpp = run(CPP, path, cells, actions)
+        lean_status, lean_bits, lean, lean_report = run(LEAN, path, cells, actions)
+        cpp_status, cpp_bits, cpp, cpp_report = run(CPP, path, cells, actions)
     if cpp_status != lean_status:
         raise AssertionError(f"C++ {cpp_status}, Lean {lean_status}: {problem}")
     for i, (actual, expected) in enumerate(zip(cpp_bits, lean_bits)):
@@ -176,6 +262,15 @@ def compare_actions(problem):
     for i, (actual, expected) in enumerate(zip(cpp, lean)):
         if actual != expected:
             raise AssertionError(f"bundle {i}: C++ {actual}, Lean {expected}")
+    if cpp_status != "rejected":
+        expected = canonical_publication(lean_report, lean, cells)
+        actual = canonical_publication(cpp_report, cpp, cells)
+        if expected is not None:
+            for section, entries in expected.items():
+                for key in entries.keys() | actual[section].keys():
+                    left, right = actual[section].get(key), entries.get(key)
+                    if left != right:
+                        raise AssertionError(f"{section} {key}: C++ {left}, Lean {right}")
     return cpp_status, cpp_bits
 
 

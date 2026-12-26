@@ -192,11 +192,15 @@ class SplitComparisonTests(unittest.TestCase):
             with self.subTest(bits=bits), self.assertRaises(error):
                 self.compare_report(dict(self.report, accepted=bits))
 
-    def test_detects_changed_and_malformed_locations(self):
+    def complete_fanout(self):
         self.problem = fixture("allocation-fanout")
-        steps = fixture("allocation-fanout.expected")["steps"]
+        expected = fixture("allocation-fanout.expected")
+        steps = expected["steps"]
         self.report.update(accepted=[s["accepted"] for s in steps],
-                           assignment=steps[-1]["assignment"])
+                           assignment=steps[-1]["assignment"], publication=expected["publication"])
+
+    def test_detects_changed_and_malformed_locations(self):
+        self.complete_fanout()
         self.compare_report(self.report)
         for location, error in (({"spill": 1, "size": 8}, AssertionError),
                                 ("x0", AssertionError), (None, AssertionError),
@@ -208,6 +212,70 @@ class SplitComparisonTests(unittest.TestCase):
                 modified = deepcopy(self.report)
                 modified["assignment"][0][0]["location"] = location
                 self.compare_report(modified)
+
+    def test_publication_order_is_incidental(self):
+        self.complete_fanout()
+        modified = deepcopy(self.report)
+        modified["publication"]["occurrences"].reverse()
+        modified["publication"]["splits"][0]["moves"].reverse()
+        self.compare_report(modified)
+
+    def test_published_occurrences(self):
+        self.complete_fanout()
+        first, second, third = self.report["publication"]["occurrences"]
+        for entries, error in (
+                ([first, second], ValueError),
+                ([first, second, third, first], ValueError),
+                ([first, second, [["result", 99], "x0"]], ValueError),
+                ([[first[0], "tstack1"], second, third], ValueError),
+                ([first, [second[0], "x1"], third], AssertionError)):
+            modified = deepcopy(self.report)
+            modified["publication"]["occurrences"] = entries
+            with self.subTest(entries=entries), self.assertRaises(error):
+                self.compare_report(modified)
+
+    def test_published_transfers(self):
+        self.complete_fanout()
+        for moves, error in (
+                ([["x1", "xstack1"]], AssertionError),
+                ([["xstack1", "x0"], ["x1", "xstack1"]], AssertionError),
+                ([["t0", "tstack1"], ["x1", "xstack1"]], AssertionError),
+                ([["x0", "tstack1"]], ValueError),
+                ([["x0", "x0"]], ValueError),
+                ([["x0", "xstack1"], ["t0", "tstack1"]], ValueError),
+                ([["xstack1", "x0"], ["dstack1", "d0"]], ValueError),
+                ([["x0", "xstack2"]], ValueError)):
+            modified = deepcopy(self.report)
+            modified["publication"]["splits"][0]["moves"] = moves
+            with self.subTest(moves=moves), self.assertRaises(error):
+                self.compare_report(modified)
+
+    def test_transfer_points(self):
+        self.complete_fanout()
+        modified = deepcopy(self.report)
+        splits = modified["publication"]["splits"]
+        splits.append(splits[0])
+        with self.assertRaises(ValueError):
+            self.compare_report(modified)
+        splits.pop()
+        splits[0]["position"] = 6
+        with self.assertRaisesRegex(AssertionError, "splits"):
+            self.compare_report(modified)
+        modified["publication"]["edges"] = [{"edge": 4, "moves": splits.pop()["moves"]}]
+        with self.assertRaises(AssertionError):
+            self.compare_report(modified)
+
+    def test_publication_presence(self):
+        with self.assertRaises(ValueError):
+            self.compare_report(dict(self.report, publication_error="frame_offset_overflow"))
+        self.complete_fanout()
+        modified = deepcopy(self.report)
+        del modified["publication"]
+        with self.assertRaises(ValueError):
+            self.compare_report(modified)
+        modified["publication_error"] = "unsupported_spill_width"
+        with self.assertRaises(ValueError):
+            self.compare_report(modified)
 
     def test_partition_order_and_child_fields(self):
         for change in ("missing", "extra", "order", "incoming", "outgoing", "weight"):
@@ -249,6 +317,7 @@ class PublicationTests(unittest.TestCase):
     def test_split_and_edge_direction(self):
         data = fixture("allocation")
         data["actions"] = fixture("allocation.reference.expected")["trace"]
+        self.assertEqual(compare.compare(data), "feasible")
         pub = self.report(data)["publication"]
         self.assertEqual(pub["splits"], [{"position": 4, "moves": [["x0", "xstack0"]]}])
         self.assertEqual(pub["edges"], [{"edge": 8, "moves": [["x0", "x1"]]}])
@@ -264,10 +333,12 @@ class PublicationTests(unittest.TestCase):
         data["actions"] = [cut(0, 0, 1, 2), cut(0, 1, 1, 4),
                            place(0, "xstack0"), place(0, {"spill": 0, "size": 8}, 1),
                            place(0, "x0", 2)]
+        self.assertEqual(compare.compare(data), "feasible")
         self.assertEqual(self.report(data)["publication"]["splits"], [
             {"position": 2, "moves": [["xstack1", "xstack0"]]},
             {"position": 4, "moves": [["x0", "xstack1"]]}])
         data["target"]["fixed_cells"][0]["byte_offset"] = 2**31 - 8
+        self.assertEqual(compare.compare(data), "feasible")
         self.assertEqual(self.report(data)["publication_error"], "frame_offset_overflow")
 
     def test_width_restriction_only_applies_to_spills(self):
@@ -275,6 +346,7 @@ class PublicationTests(unittest.TestCase):
         data["live_ranges"] = data["live_ranges"][:1]
         data["live_ranges"][0]["type"] = "gpr32_raw"
         data["actions"] = [place(1, {"spill": 0, "size": 4})]
+        self.assertEqual(compare.compare(data), "feasible")
         self.assertEqual(self.report(data)["publication_error"], "unsupported_spill_width")
         data["actions"] = [place(1, "w0")]
         self.assertEqual(self.report(data)["publication"]["occurrences"],

@@ -440,8 +440,8 @@ The production allocator needs no tracing hooks.
   Compare active slices in partition order within each bundle, matching
   bundles by first anchor. Omit retired IDs and intermediate snapshots.
   With no actions, the final state is the initial assignment.
-- [ ] For complete assignments, include the published allocation in the
-  final comparison once C++ publication is available. Compare locations by
+- [x] For complete assignments, include the published register allocation in
+  the final comparison. Compare locations by
   anchor and typed parallel transfers by position or `BlockEdgeId` before
   graph attachment. Preserve phase order and ignore move order within a
   parallel set. Normalize spill locations using the mapping from 8f.4b.
@@ -908,7 +908,7 @@ with a compatible header and only spills below FP.
     results and report fixture layout errors.
   - [x] **9d.6b** Serialize C++ publication before graph attachment. Reuse the
     typed location encoding with spill indices following the fixed cells.
-  - [ ] **9d.6c** Compare typed occurrence locations and parallel transfer sets.
+  - [x] **9d.6c** Compare typed occurrence locations and parallel transfer sets.
   - [ ] **9d.6d** Replay Lean reference actions on scanner exports in both runners.
 
 ### 9e. Materialization and emission

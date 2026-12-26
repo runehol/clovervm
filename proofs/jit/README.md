@@ -279,6 +279,14 @@ The [split tests](../../tests/allocation_differential/test_splits.py) batch
 independent candidate cuts in one fixture and use separate sequences to
 exercise changing partition indices.
 
+For complete partitions the harness compares published locations by occurrence
+anchor and parallel transfers by split position or edge ID. Move order inside
+a parallel transfer is immaterial. Each destination must be unique by storage
+identity, even across different typed views of a register or stack cell.
+Comparison retains the access type and move direction. Fixed cell aliases
+compare by extent and spills by logical slot index. Both runners must report
+the expected fixture layout error when a used spill cannot be published.
+
 The harness compares bounds, split points, coverage, requirement, first
 incompatible occurrence, splittability, eviction rank, weight and location.
 Touching intervals remain distinct. Fixed stack requirements compare by
