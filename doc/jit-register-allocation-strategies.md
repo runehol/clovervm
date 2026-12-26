@@ -1977,8 +1977,7 @@ and does not determine spill offsets.
 
 Tagged values, raw words and unboxed floats can all spill. Ordinary
 clobbers, occurrence requirements and splits handle live-through values
-at supported calls. The replacement drops `CallLocalSpillPolicy` and the
-special call-local spill carrier. A feasible scan must complete allocation
+at supported calls. A feasible scan must complete allocation
 given sufficient frame space. Frame overflow remains a separate error.
 
 #### Reusing the frame on a side exit

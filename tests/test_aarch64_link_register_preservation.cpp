@@ -1,7 +1,6 @@
 #include "jit/aarch64_link_register_preservation.h"
 #include "test_helpers.h"
 
-#include "jit/aarch64_call.h"
 #include "jit/compilation_session.h"
 #include "jit/control_flow_graph.h"
 #include "jit/graph_builder.h"
@@ -21,22 +20,6 @@ namespace cl::jit
     {
         Value test_handler(ThreadState *, Value value) { return value; }
     }  // namespace
-
-    TEST(AArch64CallProperties, ClassifiesBackendCallLowerings)
-    {
-        EXPECT_FALSE(
-            aarch64_call_properties(InstructionKind::AddF64).has_value());
-
-        std::optional<AArch64CallProperties> trusted =
-            aarch64_call_properties(InstructionKind::TrustedHandlerCall);
-        ASSERT_TRUE(trusted.has_value());
-        EXPECT_TRUE(trusted->permits_call_local_spills);
-
-        std::optional<AArch64CallProperties> box =
-            aarch64_call_properties(InstructionKind::BoxF64);
-        ASSERT_TRUE(box.has_value());
-        EXPECT_TRUE(box->permits_call_local_spills);
-    }
 
     TEST(AArch64LinkRegisterPreservation, LeavesLeafGraphUnchanged)
     {

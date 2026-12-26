@@ -339,8 +339,6 @@ namespace cl::jit
                 call->result_override()->requirement.fixed_location().reg());
 
             const RegisterSet &clobbers = call->clobbers();
-            EXPECT_EQ(CallLocalSpillPolicy::Allow,
-                      call->call_local_spill_policy());
             EXPECT_EQ(37u, clobbers.size());
             EXPECT_FALSE(clobbers.contains(x(0)));
             for(uint8_t number = 1; number <= 15; ++number)
@@ -403,7 +401,6 @@ namespace cl::jit
                   call->result_override()->requirement.fixed_location().reg());
 
         const RegisterSet &clobbers = call->clobbers();
-        EXPECT_EQ(CallLocalSpillPolicy::Allow, call->call_local_spill_policy());
         EXPECT_EQ(37u, clobbers.size());
         EXPECT_FALSE(clobbers.contains(x(0)));
         for(uint8_t number = 1; number <= 15; ++number)

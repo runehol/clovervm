@@ -968,8 +968,8 @@ with a compatible header and only spills below FP.
 - [x] **9g.2.3** Store one `ParallelTransfer` per populated schedule point.
   Remove fixed operand copy phases and block-entry storage. Keep `entry()`
   returning an empty sequence for the materializer.
-- [ ] **9g.2.4** Remove `CallLocalSpillPolicy` and remaining backend
-  restrictions specific to the legacy driver.
+- [x] **9g.2.4** Remove `CallLocalSpillPolicy` and keep native call detection
+  local to [AArch64 link-register preservation](../src/jit/aarch64_link_register_preservation.cpp).
 - [ ] **9g.2a** After retiring the legacy scanner, replace
   `FixedOperandCopy` with the existing `FixedLocation` requirement in the
   backend constraint API and its callers. Keep this cleanup in a separate

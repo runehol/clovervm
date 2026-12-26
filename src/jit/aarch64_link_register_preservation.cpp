@@ -1,6 +1,5 @@
 #include "jit/aarch64_link_register_preservation.h"
 
-#include "jit/aarch64_call.h"
 #include "jit/control_flow_graph.h"
 #include "jit/graph_rewriter.h"
 
@@ -8,6 +7,15 @@
 
 namespace cl::jit
 {
+    namespace
+    {
+        constexpr bool emits_native_call(InstructionKind kind)
+        {
+            return kind == InstructionKind::TrustedHandlerCall ||
+                   kind == InstructionKind::BoxF64;
+        }
+    }  // namespace
+
     RewriteSummary
     insert_aarch64_link_register_preservation(CompilationSession &session,
                                               ControlFlowGraph &graph)
@@ -20,8 +28,7 @@ namespace cl::jit
         {
             for(Instruction instruction: block->instructions())
             {
-                has_call |=
-                    aarch64_call_properties(instruction.kind()).has_value();
+                has_call |= emits_native_call(instruction.kind());
             }
         }
         if(!has_call)

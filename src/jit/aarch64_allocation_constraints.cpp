@@ -1,6 +1,5 @@
 #include "jit/aarch64_allocation_constraints.h"
 
-#include "jit/aarch64_call.h"
 #include "jit/compilation_storage.h"
 #include "jit/control_flow_graph.h"
 #include "runtime/fatal.h"
@@ -168,16 +167,6 @@ namespace cl::jit
             return result;
         }
 
-        CallLocalSpillPolicy call_local_spill_policy(Instruction instruction)
-        {
-            std::optional<AArch64CallProperties> properties =
-                aarch64_call_properties(instruction.kind());
-            assert(properties.has_value());
-            return properties->permits_call_local_spills
-                       ? CallLocalSpillPolicy::Allow
-                       : CallLocalSpillPolicy::Disallow;
-        }
-
         InstructionAllocationConstraints trusted_handler_call_constraints(
             TrustedHandlerCallInstruction instruction,
             std::vector<ProgramValueUseConstraint> input_overrides)
@@ -197,8 +186,7 @@ namespace cl::jit
                 ResultConstraint{
                     AccessTiming::Late,
                     LocationRequirement::fixed(PhysicalLocation::reg(gpr(0)))},
-                {}, aarch64_aapcs_call_clobbers(),
-                call_local_spill_policy(instruction));
+                {}, aarch64_aapcs_call_clobbers());
         }
 
         InstructionAllocationConstraints
@@ -211,8 +199,7 @@ namespace cl::jit
                 ResultConstraint{
                     AccessTiming::Late,
                     LocationRequirement::fixed(PhysicalLocation::reg(gpr(0)))},
-                {}, aarch64_aapcs_call_clobbers(),
-                call_local_spill_policy(instruction));
+                {}, aarch64_aapcs_call_clobbers());
         }
 
         InstructionAllocationConstraints gpr_temporary_constraints(
