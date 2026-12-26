@@ -2,16 +2,19 @@
 
 | Field | Value |
 |---|---|
-| Document type | Design |
-| Status | Accepted |
-| Implementation | Prepared allocation, forwarding definitions, block-edge and same-as-input affinities, bundle coalescing, deterministic constraint splitting, transfer scheduling including block-exit distribution, conflict-free register/canonical-stack assignment, call-local spill carriers with concrete managed-frame materialization, fixed operand copies, parallel-transfer and edge-transfer-block materialization, managed spill extent publication, and the AArch64 fixed-`x21`/`x25` context convention are implemented; general safepoint-visible spills and remaining destructive-input fixups remain open |
+| Document type | Historical note |
+| Status | Superseded |
+| Implementation | N/A |
 | Scope | Allocation constraints, allocator-local numbering, liveness, bundles, backtracking allocation, live-range splitting, block-edge transfers, clobbers, spills, and post-allocation materialization |
 | Owning layers | Target preparation supplies constraints. Allocation publishes locations and transfers. Materialization rebuilds the Machine CFG. The backend owns emission and recovery. |
-| Validated against | [Allocator tests](../tests/test_jit_register_allocator.cpp) and [materialization verification](jit-register-allocation-materialization.md#verification-record) |
+| Validated against | Legacy implementation at `085f643c` |
 | Supersedes | The open register-allocation direction in [JIT Compiler and IR](jit-compiler-and-ir.md) |
 
-This document defines the register-allocation contract for the clovervm JIT. It
-fits the Core IR and CFG contracts in [JIT Compiler and IR](jit-compiler-and-ir.md)
+The legacy allocator described here has been retired. See
+[JIT Register Allocation Strategies and Proofs](jit-register-allocation-strategies.md)
+for the production design.
+
+The original register allocation contract fits the Core IR and CFG contracts in [JIT Compiler and IR](jit-compiler-and-ir.md)
 and [JIT Control-Flow Graph](jit-control-flow-graph.md). Core IR remains a
 target-independent SSA CFG with block parameters and edge arguments.
 The backend supplies `AllocationConstraints` on the lowered `MachineSSA` graph.
@@ -64,7 +67,7 @@ occurrences, and their provenance.
 the final partition to the register, abstract allocator spill slot, canonical
 frame slot, or other explicitly supported location selected for all of its
 fragments. An abstract `SpillSlotId` is not a frame offset.
-[Publication](../src/jit/allocation_publication.cpp)
+Publication
 resolves abstract slots and reports the extra managed-frame extent.
 
 `BundleTransferSchedule` records value flow introduced by allocation:
@@ -86,7 +89,7 @@ parallel phase and records the register for the selected occurrence.
 The [materialization design](jit-register-allocation-materialization.md#allocator-output)
 defines the published interfaces.
 
-[`allocate_registers`](../src/jit/register_allocator.cpp) owns preparation,
+`allocate_registers` owns preparation,
 assignment, frame layout, publication and verification. After verification
 the native bundle identities can be discarded. The backend keeps the
 published transfer schedule, occurrence assignments and managed-frame
@@ -1468,8 +1471,8 @@ operand copies, omitting empty phases. All copies within a phase have parallel
 semantics. This lets a fixed copy read a newly spilled value while preserving
 argument-register permutations.
 
-A [`BundleTransfer`](../src/jit/allocation_problem.h) connects two bundle
-IDs. [Publication](../src/jit/allocation_publication.cpp) resolves them
+A `BundleTransfer` connects two bundle
+IDs. Publication resolves them
 to physical locations and adds the allocation type, including for
 stack-to-stack copies. The [resolver](../src/jit/materializer_resolver.cpp)
 composes the ordered phases, removes identities and emits one sequence of

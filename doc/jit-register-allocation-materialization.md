@@ -1871,8 +1871,8 @@ parameters and its outgoing edge carries no arguments. Its one move
 leaves the incoming value in `x6` and makes it available in `x13`.
 Both successor parameters retain their original definitions.
 
-[`DuplicateEdgeArgumentMovesOnceAndPreservesSource`](../tests/test_jit_register_allocator.cpp)
-checks this graph and the two operand locations.
+[`RepeatedArgumentsOmitOnlyTheCoalescedBinding`](../tests/test_jit_allocation_publication.cpp)
+checks that publication retains each nonidentity transfer for a repeated argument.
 [`CompilesDuplicateEdgeArgumentsInBisectLoop`](../tests/test_aarch64_execution.cpp)
 explicitly compiles `f` before checking both paths. That compilation
 check catches the original failure even when automatic tiering is off.
@@ -2234,9 +2234,9 @@ starting at that offset, with length given by the allocation type.
 Projection preserves the kind and byte offset for emission. Distinct
 spellings of the same extent therefore share dependencies.
 
-The current [allocator](../src/jit/allocation_publication.cpp) maps spill
-slot `i` to byte offset `-8 * (ordinary_extent + i + 1)`, counting locals
-and temporaries in eight-byte slots. The [interpreter transition](../src/jit/aarch64_transition.cpp)
+The [spill region](../src/jit/regalloc/spill_region.h) grows down from
+offset zero. With eight-byte slots, slot `i` starts at byte offset
+`-8 * (i + 1)`. The [interpreter transition](../src/jit/aarch64_transition.cpp)
 converts aligned byte offsets back to frame slots.
 
 A parallel reload and store can reuse a whole slot even across register
@@ -2659,7 +2659,7 @@ independently of how often those cases occur in production.
 
 | Boundary | Evidence |
 |---|---|
-| Allocation | [Constraint tests](../tests/test_jit_allocation_constraints.cpp) check scratch pairs. [Allocator tests](../tests/test_jit_register_allocator.cpp) cover touching spill intervals, stack kinds, fixed operands, forwarding across splits and duplicate arguments. |
+| Allocation | [Constraint tests](../tests/test_jit_allocation_constraints.cpp) check scratch pairs. [Integration tests](../tests/test_jit_allocation_integration.cpp) cover forwarding across splits and stack recovery. [Publication tests](../tests/test_jit_allocation_publication.cpp) cover duplicate arguments. |
 | Projection | [CFG materializer tests](../tests/test_jit_cfg_materializer.cpp) exercise entry and terminal composition, arm order, cancellation on one arm, backedges, scratch bindings, exception entries and copied metadata. [CFG tests](../tests/test_jit_cfg.cpp) check IR legality. |
 | Emission | [AArch64 execution tests](../tests/test_aarch64_execution.cpp) cover the bisect regression, branch fusion, fallthrough and spill reuse. An encoding-only graph checks eight exact move, load and store words with empty assignments. |
 | Recovery | The [transition tests](../tests/test_aarch64_transition.cpp) place `3.25` in spill slot `-7` and `99.0` in the saved SIMD register. The emitted transition delivers a boxed `3.25` to the interpreter accumulator. |

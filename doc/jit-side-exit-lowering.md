@@ -7,7 +7,7 @@
 | Implementation | Partial; Core-to-MachineSSA owner lowering, side-exit regions and bindings, allocation-visible owner arguments, allocation materialization, IR printing, CFG verification, `ExitToInterpreter` publication emission, deterministic AArch64 binding deduplication, target register-save thunks, transition execution, interpreter handoff, and snapshot-only `BoxF64` sinking are implemented; broader transition computation support remains |
 | Scope | Moving non-returning recovery state out of executable block order while preserving a normal operand surface for allocation and emission |
 | Owning layers | Core optimization owns sinking analysis while instructions remain in the main CFG; side-exit lowering owns region construction and executable owner bindings; ordinary instruction rewriting, use lists, and register allocation own the owner argument operands; transition emission owns deferred computation and interpreter-state publication |
-| Validated against | `tests/test_jit_side_exit_lowering.cpp`, `tests/test_jit_cfg.cpp`, `tests/test_jit_register_allocator.cpp`, `tests/test_transition_program_emitter.cpp`, and `tests/test_aarch64_cfg_emitter.cpp` |
+| Validated against | `tests/test_jit_side_exit_lowering.cpp`, `tests/test_jit_cfg.cpp`, `tests/test_jit_allocation_integration.cpp`, `tests/test_transition_program_emitter.cpp`, and `tests/test_aarch64_cfg_emitter.cpp` |
 | Supersedes | The direct-Snapshot backend model previously described by [JIT Compiler and IR](jit-compiler-and-ir.md) |
 
 This design introduces a side-exit lowering boundary between Core optimization

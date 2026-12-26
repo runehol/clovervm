@@ -818,8 +818,7 @@ with a compatible header and only spills below FP.
 
 ### 9b. Replacement live-range scanner
 
-- [x] **9b.1** Adapt the [existing scanner](../src/jit/live_range_scanner.cpp)
-  in the [replacement namespace](../src/jit/regalloc/live_range_scanner.cpp).
+- [x] **9b.1** Adapt the [live-range scanner](../src/jit/regalloc/live_range_scanner.cpp).
   Build ranges directly with block-local value lookup and range-owned
   occurrences. Record parameter and edge argument endpoints as
   `LiveRangeOccurrence` when appending each occurrence. Keep the target
@@ -962,7 +961,7 @@ with a compatible header and only spills below FP.
   for pointer loads, rebuilt branch lookups, distinct recovery bindings,
   forwarding across splits and stack-resident recovery. Switch the trusted
   handler and F64 boxing constraint tests to the replacement scanner.
-- [ ] **9g.2.2b** Remove the legacy scanner, pre-splitting, register allocator,
+- [x] **9g.2.2b** Remove the legacy scanner, pre-splitting, register allocator,
   spill carriers, verifier, publication paths and superseded tests. Remove
   `RequiresSplittingOrSpilling` and other unused errors from the enum and
   JIT dump diagnostics.

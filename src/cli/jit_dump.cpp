@@ -75,18 +75,6 @@ namespace
                             UnsupportedSnapshotConsumer:
                             return "UnsupportedSnapshotConsumer";
                         case cl::jit::RegisterAllocationError::
-                            UnsupportedSameAsInput:
-                            return "UnsupportedSameAsInput";
-                        case cl::jit::RegisterAllocationError::
-                            RequiresConstraintFixup:
-                            return "RequiresConstraintFixup";
-                        case cl::jit::RegisterAllocationError::
-                            RequiresSplittingOrSpilling:
-                            return "RequiresSplittingOrSpilling";
-                        case cl::jit::RegisterAllocationError::
-                            MissingBytecodeStateOrder:
-                            return "MissingBytecodeStateOrder";
-                        case cl::jit::RegisterAllocationError::
                             FrameOffsetOverflow:
                             return "FrameOffsetOverflow";
                         case cl::jit::RegisterAllocationError::

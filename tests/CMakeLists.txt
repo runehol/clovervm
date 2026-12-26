@@ -4,22 +4,6 @@ include(GoogleTest)
 
 add_executable(test_clovervm)
 
-# The legacy driver and verifier are only used by regression tests.
-set_source_files_properties(../src/jit/allocation_verifier.cpp PROPERTIES
-	INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}")
-target_sources(test_clovervm PRIVATE
-	../src/jit/allocation_bundles.cpp
-	../src/jit/allocation_print.cpp
-	../src/jit/allocation_problem.cpp
-	../src/jit/allocation_publication.cpp
-	../src/jit/allocation_verifier.cpp
-	../src/jit/bundle_splitter.cpp
-	../src/jit/live_range_scanner.cpp
-	../src/jit/location_constraint_splitter.cpp
-	../src/jit/register_allocator.cpp
-	../src/jit/register_assigner.cpp
-	)
-
 set_target_properties(test_clovervm PROPERTIES
   CXX_STANDARD 20
   CXX_STANDARD_REQUIRED YES
@@ -125,7 +109,6 @@ target_sources(test_clovervm PRIVATE
 	test_jit_graph_rewrites.cpp
 	test_jit_code_object.cpp
 	test_jit_ir_print.cpp
-	test_jit_register_allocator.cpp
 	test_jit_side_exit_lowering.cpp
 	test_jit_materializer_composition.cpp
 	test_jit_materializer_resolver.cpp

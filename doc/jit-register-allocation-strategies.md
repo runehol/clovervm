@@ -8,7 +8,7 @@
 | Scope | Bundle packing, assignment strategies, termination, successful allocation and transfer derivation |
 | Owning layers | The scanner produces ranges and connections. The backend establishes feasibility. Allocation assigns slices and publishes locations and transfers. Materialization lowers transfers. |
 | Validated against | `60c06bfca26851469e619b97558d0e1038b310cd` on 2026-12-25 |
-| Supersedes | N/A |
+| Supersedes | [JIT Register Allocation](jit-register-allocation.md) |
 
 **The allocator takes a target and a `LiveRangeScan`. It returns an
 occurrence map and a parallel transfer schedule, or reports failure.**
@@ -16,12 +16,11 @@ The [Lean correctness theorem](../proofs/jit/CloverJIT/Allocation/Correctness.le
 covers every [permitted strategy](#strategy-interface) under the target
 and frame layout laws.
 
-The replacement C++ allocator implements [packing](../src/jit/regalloc/packing.cpp)
-and [assignment](../src/jit/regalloc/assignment.cpp), including the
-[allocation strategy](#allocation-strategy) and its [cached queries](#c-representation-and-queries).
+The [production driver](../src/jit/regalloc/allocator.cpp) runs scanning,
+[packing](../src/jit/regalloc/packing.cpp), [assignment](../src/jit/regalloc/assignment.cpp)
+and [publication](../src/jit/regalloc/publication.cpp) before materialization.
 The [implementation plan](jit-register-allocation-implementation-plan.md)
-tracks the remaining scanner, publication and backend integration work.
-The existing allocator still serves production compilations.
+tracks the remaining cleanup and verification.
 
 | Guarantee | Assumptions | Argument |
 |---|---|---|
@@ -112,10 +111,9 @@ crosses an edge.
 
 ### Immutable allocation input
 
-The [scanner](../src/jit/live_range_scanner.cpp) returns live ranges and
-connections. Occurrences belong to their live ranges. The proposed model
-removes the separate occurrence table in today's
-[`LiveRangeScan`](../src/jit/register_allocator_internal.h).
+The [scanner](../src/jit/regalloc/live_range_scanner.cpp) returns a
+[`LiveRangeScan`](../src/jit/regalloc/problem.h) containing live ranges
+and connections. Each live range owns its occurrences.
 
 ```lean
 structure LiveRangeScan where
@@ -146,9 +144,8 @@ The target derives the register class and copy width from
 Different widths of the same physical register still interfere. A type
 conversion requires an instruction.
 
-The [current publisher](../src/jit/allocation_publication.cpp) derives
-`GPR64Raw` or `SIMD64` from the register class. The replacement scanner derives
-the allocation type from the value representation before packing.
+The scanner derives the allocation type from the value representation
+before packing.
 `GPR64Tagged` and `GPR64Raw` share register eligibility, scratch registers
 and eight-byte spill storage. They are distinct allocation types, so
 packing cannot merge their ranges and a transfer cannot convert one
@@ -205,7 +202,7 @@ Early boundary.
 
 ### Minimum coverage
 
-The [coverage rules](../src/jit/allocation_problem.cpp) give each occurrence
+The [coverage rules](../src/jit/regalloc/problem.h) give each occurrence
 a minimum interval. `E` is Early, `L` is Late and `N` is Next. Each interval
 includes its start and excludes its end.
 
@@ -441,9 +438,7 @@ ordinary parallel set without a separate copy phase.
 
 The scanner represents each clobber of register `r` as a **Late definition
 with `FixedLocation(r)` and no subsequent uses**. Its live range covers
-`[L, N)`. This replaces the separate
-[`ClobberReservation` list](../src/jit/register_allocator_internal.h) in the
-current scanner output.
+`[L, N)`.
 
 For example, a call may read `x1` Early and clobber it Late. The two
 intervals touch, so the input can use `x1`. A Late input or a value live
@@ -467,10 +462,8 @@ the same definition. For example, `c = add a, b` after the guard contributes
 two distinct uses to that range. This alias is resolved before packing and
 requires no merge request or disjointness check.
 
-The [current scanner](../src/jit/live_range_scanner.cpp) already shares the
-range but adds a Late `ForwardingDef` occurrence. **Remove `ForwardingDef`
-from the allocation occurrences.** Keep forwarding as instruction metadata
-for the scanner. The normalized guard has these requirements.
+The scanner uses forwarding metadata to resolve the alias. The guard
+result contributes no occurrence. The normalized guard has these requirements.
 
 | Role | Timing | Location requirement |
 |---|---|---|
@@ -637,21 +630,15 @@ value can instead stay on the stack throughout, it contributes nothing to
 
 ### Register demand and live-through values
 
-The [allocator tests](../tests/test_jit_register_allocator.cpp) distinguish
-two cases that currently produce the same error.
+Two distinct simultaneous register inputs cannot fit in one register.
+Splitting cannot remedy that local capacity failure.
 
-- `RejectsRegisterPressureWithoutSplitting` supplies one register for two
-  distinct simultaneous register inputs. This violates local feasibility.
-- `RejectsSpillCarrierWithObservableCallOperand` needs the argument in a
-  register Early and after the call. The call defines `x0` and clobbers
-  `x1`. Preserving a stack copy while supplying a register operand would
-  require support beyond the current carrier policy.
-
-In the proposed model, keep the Early use in a register and split off the
-continuation at the same boundary. It can occupy a fresh spill location
-across the call. Only a mandatory full-instruction register requirement
-contributes to `f`. Publication must still deliver the preserved value to
-every later use, including recovery.
+An argument needed in a register Early and again after a call can survive
+even if the call overwrites every available register. Keep the Early use
+in a register and split off the continuation at the same boundary. It
+can occupy a fresh spill location across the call. Only a mandatory
+full-instruction register requirement contributes to `f`. Publication must
+still deliver the preserved value to every later use, including recovery.
 
 ## Packing live ranges into bundles
 
@@ -1054,10 +1041,10 @@ target implicit in location and interference checks.
 5. Each bundle satisfies [adjacency and ordering](#adjacency-and-ordering).
 
 Two uses in one unassigned slice can require different fixed registers. The
-slice is valid but cannot be placed as a unit. The current
-[constraint splitter](../src/jit/location_constraint_splitter.cpp) handles
-this before assignment. The proposed loop handles it with the same `Split`
-operation used to relieve register pressure.
+slice is valid but cannot be placed as a unit.
+The [strategy](../src/jit/regalloc/split_strategy.cpp)
+uses the same `Split` operation for incompatible constraints and register
+pressure.
 
 ### Initial state after packing
 
@@ -1114,8 +1101,7 @@ valid partition. Distinct slices can still overlap after a split.
 
 ## Assignment steps
 
-The [C++ assigner](../src/jit/register_assigner.cpp) probes locations,
-identifies conflicts and requeues work. The proposed model permits two
+The [assignment loop](../src/jit/regalloc/assignment.cpp) permits two
 operations on an unassigned slice.
 
 | Step | Required evidence | Effect |
@@ -1845,7 +1831,7 @@ same. Unchanged instructions retain their IDs.
 ### A forwarded definition across two splits
 
 The `ForwardedDefinitionAcrossTwoSplits`
-[regression test](../tests/test_jit_register_allocator.cpp) illustrates why
+[regression test](../tests/test_jit_allocation_integration.cpp) illustrates why
 the schedule and the occurrence lookup need a joint theorem.
 
 ```text
@@ -2098,9 +2084,7 @@ slot without extending its coverage.
 
 Slices with disjoint coverage can reuse a whole slot. For example, at a
 shared boundary a reload can read a `SIMD64` value before a store replaces
-it with a `GPR64Raw` value in the same parallel phase. The
-[current C++ allocator](../src/jit/register_assigner.cpp) still gives
-touching intervals separate slots.
+it with a `GPR64Raw` value in the same parallel phase.
 
 ### Projecting stack locations
 
@@ -2139,9 +2123,8 @@ the accesses occur in separate sequences.
 
 This strengthens the
 [current frame layout contract](jit-register-allocation-materialization.md#shared-frame-layout).
-The [allocator tests](../tests/test_jit_register_allocator.cpp) deliberately
-alias an incoming parameter and an outgoing argument at byte offset `32`. That
-synthetic layout falls outside the proposed contract.
+For example, an incoming parameter and an outgoing argument at the same
+byte offset would violate the disjointness requirement for distinct regions.
 
 ### Storage compatibility
 
@@ -2435,7 +2418,7 @@ gives their execution order, including exit before the selected edge.
 
 ### Splitting after the terminator
 
-The [scanner](../src/jit/live_range_scanner.cpp) places edge argument uses
+The [scanner](../src/jit/regalloc/live_range_scanner.cpp) places edge argument uses
 at block exit, after the terminator. A split there reads the source slice's
 location **after the branch has selected an arm**. The split destinations
 supply the edge arguments. The selected edge then reads those exit locations
