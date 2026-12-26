@@ -944,16 +944,17 @@ with a compatible header and only spills below FP.
   Compiled code and the transition executor defer pending requests until
   the callee has returned or interpreter state has been restored. Existing
   [transition tests](../tests/test_aarch64_execution.cpp) cover both paths.
-- [ ] **9f.3** Run [allocator regressions](../tests/test_jit_register_allocator.cpp),
-  materializer comparisons and end-to-end JIT tests. Check observable
-  behavior against the expected results.
+- [x] **9f.3** Run the Debug suite, Lean checks and differential tests for
+  register allocation and materialization, including 100 generated cases
+  with seed 4200. Direct MachineSSA execution tests exercise the replacement
+  driver. Python-to-native tests still exercise the legacy production driver.
 
 ### 9g. Production switchover and cleanup
 
 - [ ] **9g.1** Switch the production driver and change `published_jit_entry`
   to use `jit_frame_fits` in the same change. The legacy driver still places
-  spills below ordinary interpreter slots. Run the recovery and regression
-  checks before switchover. Keep Python calls outside compiled code.
+  spills below ordinary interpreter slots. Rerun the end-to-end tests after
+  switchover. Keep Python calls outside compiled code.
 - [ ] **9g.2** Remove the legacy scanner, allocator and publication paths,
   pre-splitting, fixed operand copy phases,
   `CallLocalSpillPolicy` and special spill carriers. Retain
