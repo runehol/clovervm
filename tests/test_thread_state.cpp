@@ -96,25 +96,41 @@ namespace cl
         EXPECT_EQ(PendingExceptionKind::None, thread->pending_exception_kind());
     }
 
-    TEST(ThreadState, YoungHeapsOutliveTheirThreads)
+    TEST(ThreadState, RetiredYoungSpaceKeepsAllocationsAndFinalizesAccounting)
     {
         VirtualMachine vm;
-        auto &parent = vm.get_default_thread()->young_heap_for_testing();
+        auto &parent = vm.get_default_thread()->young_allocator_for_testing();
         vm.clear_safepoint_request();
         vm.set_allocation_budget_for_testing(DefaultSlabSize);
-        auto &child = vm.make_new_thread()->young_heap_for_testing();
+        auto &child = vm.make_new_thread()->young_allocator_for_testing();
         EXPECT_TRUE(vm.safepoint_requests().requested(
             SafepointAction::AllocationPressure));
         EXPECT_NE(&parent, &child);
-        EXPECT_NE(&parent, &vm.old_heap_for_testing());
-        EXPECT_NE(&child, &vm.old_heap_for_testing());
+        BumpSpace &space = child.space();
         char *slot = child.allocate(1);
         EXPECT_EQ(value_collectible_ptr_tag,
                   reinterpret_cast<uintptr_t>(slot) % value_ptr_granularity);
+        // Force an ordinary refill with an unused tail, then a dedicated
+        // extent. Only the active slab remains to be charged on retirement.
+        constexpr size_t chunk = LargeAllocationSize - value_ptr_granularity;
+        child.allocate(chunk);
+        child.allocate(1);
+        char *next = child.allocate(chunk);
+        child.allocate(LargeAllocationSize + 1);
+        EXPECT_EQ(next + chunk, child.allocate(1));
+        constexpr size_t completed =
+            LargeAllocationSize + value_ptr_granularity;
+        constexpr size_t dedicated =
+            LargeAllocationSize + value_ptr_granularity;
+        constexpr size_t total = completed + dedicated + LargeAllocationSize;
+        EXPECT_EQ(completed + dedicated, space.accounted_bytes());
+        EXPECT_EQ(LargeAllocationSize, child.active_bytes());
+        EXPECT_EQ(total, child.bytes_used());
         vm.pop_thread_for_testing();
         ASSERT_TRUE(
             vm.get_slab_pool().contains_active_address_for_testing(slot));
-        EXPECT_EQ(slot + value_ptr_granularity, child.allocate(1));
+        EXPECT_TRUE(space.is_retired());
+        EXPECT_EQ(total, space.accounted_bytes());
         EXPECT_NE(slot, parent.allocate(1));
     }
 
@@ -535,7 +551,7 @@ assert ref() is None
                   reinterpret_cast<uintptr_t>(old) % value_ptr_granularity);
         vm.make_immortal_internal_raw<RawArrayBacking>(DefaultSlabSize);
         EXPECT_FALSE(vm.safepoint_requests().pending());
-        vm.get_default_thread()->young_heap_for_testing().allocate(
+        vm.get_default_thread()->young_allocator_for_testing().allocate(
             DefaultSlabSize);
         EXPECT_TRUE(vm.safepoint_requests().requested(
             SafepointAction::AllocationPressure));
@@ -769,7 +785,7 @@ assert ref() is None
         StackHeapRoot<Float> survivor(thread,
                                       departing->make_object_raw<Float>(1.5));
         StackHeapRoot<Float> alias(thread, survivor.get());
-        auto extent = departing->young_heap_for_testing().bytes_used();
+        auto extent = departing->young_allocator_for_testing().bytes_used();
         ASSERT_GT(extent, 0u);
         (void)departing->make_object_raw<Float>(2.5);
         vm.pop_thread_for_testing();

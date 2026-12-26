@@ -13,7 +13,8 @@ namespace cl
     class AllocationPressure;
     class SlabPool;
 
-    // The pool owns the mappings. The space retains slabs until bulk release.
+    // The pool owns the mappings. The space retains its slabs even when
+    // its allocating thread exits. Only the allocator holds the cursor.
     class BumpSpace
     {
     public:
@@ -28,10 +29,12 @@ namespace cl
         size_t ordinary_slab_count() const { return ordinary_slab_count_; }
         // Includes dedicated extents and completed ordinary slabs.
         size_t accounted_bytes() const { return accounted_bytes_; }
-        bool empty() const { return current_slab == nullptr; }
+        bool is_retired() const { return current_slab == nullptr; }
+        void release_retired_slabs() noexcept;
 
     private:
         friend class BumpHeap;
+        friend class YoungAllocator;
         BumpSpace(BumpSpace &&other) noexcept;
         BumpSpace &operator=(BumpSpace &&other) noexcept;
         BumpCursor initialize();
@@ -40,6 +43,7 @@ namespace cl
         {
             return cursor.bytes_from(current_slab->bump_start());
         }
+        void retire(BumpCursor &cursor) noexcept;
         void reset_after_collection(BumpCursor &cursor);
         BumpCursor initialize_slab(SlabAllocator *slab,
                                    AllocationPressure *charge);
@@ -55,7 +59,7 @@ namespace cl
         size_t accounted_bytes_ = 0;
     };
 
-    // The heap owns both the cursor and its storage.
+    // The old and immortal heaps own both the cursor and its storage.
     class BumpHeap
     {
     public:
@@ -83,9 +87,9 @@ namespace cl
         }
         size_t bytes_used() const
         {
-            return space_.empty() ? 0
-                                  : space_.accounted_bytes() +
-                                        space_.active_bytes(cursor_);
+            return space_.is_retired() ? 0
+                                       : space_.accounted_bytes() +
+                                             space_.active_bytes(cursor_);
         }
         void release_slabs() noexcept
         {
@@ -102,5 +106,37 @@ namespace cl
         BumpCursor cursor_;
     };
 
+    // Embedded in a nonmovable ThreadState. The VM outlives this borrow.
+    class YoungAllocator
+    {
+    public:
+        explicit YoungAllocator(BumpSpace &space)
+            : cursor_(space.initialize()), space_(&space)
+        {
+        }
+        ~YoungAllocator() { space_->retire(cursor_); }
+
+        char *allocate(size_t bytes)
+        {
+            if(char *result = cursor_.try_allocate_object(bytes))
+                return result;
+            return space_->allocate_slow(cursor_, bytes);
+        }
+
+        size_t active_bytes() const { return space_->active_bytes(cursor_); }
+        size_t bytes_used() const
+        {
+            return space_->accounted_bytes() + active_bytes();
+        }
+        BumpSpace &space() { return *space_; }
+        void reset_after_collection()
+        {
+            space_->reset_after_collection(cursor_);
+        }
+
+    private:
+        BumpCursor cursor_;
+        BumpSpace *space_;
+    };
 }  // namespace cl
 #endif

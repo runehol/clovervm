@@ -132,7 +132,7 @@ record for the same owner. A bare poll does not run the verifier.
 ## Minor and full collections
 
 The [VM](../src/runtime/virtual_machine.cpp) shares `visit_collection_roots`
-and `reset_young_heaps` across both paths. The [tracing collector](../src/gc/tracing_collector.h)
+and `reset_young_spaces` across both paths. The [tracing collector](../src/gc/tracing_collector.h)
 is independent of scheduling. The [adapter](../src/gc/clover_heap_adapter.h)
 defines which targets participate.
 

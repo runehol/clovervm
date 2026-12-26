@@ -50,6 +50,19 @@ namespace cl
         return initialize_slab(current_slab, pressure);
     }
 
+    void BumpSpace::retire(BumpCursor &cursor) noexcept
+    {
+        accounted_bytes_ += active_bytes(cursor);
+        cursor = {};
+        current_slab = nullptr;
+    }
+
+    void BumpSpace::release_retired_slabs() noexcept
+    {
+        assert(is_retired());
+        clear_slabs(nullptr);
+    }
+
     void BumpSpace::clear_slabs(SlabAllocator *retain) noexcept
     {
         for(SlabAllocator *slab: slabs)

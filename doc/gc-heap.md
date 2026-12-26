@@ -72,15 +72,19 @@ adding a dispatch to the allocation path.
 
 ## Moving heap
 
-Each [BumpHeap](../src/memory/bump_heap.h) owns a move-only
-[cursor](../src/memory/bump_cursor.h) and a `BumpSpace`. It acquires an ordinary slab on
-construction. The slab supplies the initial range. Only the cursor holds
-its allocation position and limit.
+Each allocator acquires an ordinary slab on construction. A thread embeds
+its young [cursor](../src/memory/bump_cursor.h) and borrows a VM-owned
+`BumpSpace`. Old and immortal [heaps](../src/memory/bump_heap.h) embed
+both. The space holds the slab inventory and the identity of the current
+ordinary slab. Only the cursor holds its allocation position and limit.
 
 Small reservations advance the cursor inline. On refill, the space accounts
 for the used extent of the current slab, including alignment padding, then
 installs a fresh range. Requests of at least 32 KiB use a dedicated mapping
 and charge the rounded extent immediately without changing the active cursor.
+Thread exit adds the final extent to the space's total and discards the
+cursor. Collection sums the accounted bytes of every young space and the
+active extents of live threads.
 
 Young and old heaps both use the collectible offset. Young and stable
 slab acquisitions charge separate VM-wide 4 MiB budgets. Old and immortal
