@@ -788,6 +788,15 @@ TEST(HeavyPythonSourceFiles, FileIOSurvivesEverySafepointReclamation)
     }
 }
 
+TEST(HeavyPythonSourceFiles, TempfileSurvivesEverySafepointReclamation)
+{
+    std::wstring source = read_source_file("tests/python/test_tempfile.py");
+    cl::test::VmTestContext context;
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
 TEST(HeavyPythonSourceFiles, IOBaseSurvivesEverySafepointReclamation)
 {
     for(const char *path:

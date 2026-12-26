@@ -545,9 +545,12 @@ target_link_libraries(clovervm PRIVATE cxxopts::cxxopts)
 target_link_libraries(clovervm PRIVATE libclovervm)
 target_include_directories(clovervm PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(clovervm PRIVATE "${CMAKE_SOURCE_DIR}/include")
-add_dependencies(clovervm clovervm_native_module__json
+add_dependencies(clovervm clovervm_native_module__errno
+                          clovervm_native_module__json
                           clovervm_native_module__math
+                          clovervm_native_module__os
                           clovervm_native_module__struct_ieee
+                          clovervm_native_module__tempfile
                           clovervm_native_module__time)
 
 target_link_libraries(clovervm-jit-dump PRIVATE ${CMAKE_THREAD_LIBS_INIT})
