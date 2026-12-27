@@ -73,7 +73,7 @@ namespace cl::jit::differential
         EXPECT_EQ(AllocationType::SIMD64, phase[1].type);
         EXPECT_EQ(StackLocationKind::FrameHeader,
                   phase[1].source.stack().kind());
-        EXPECT_EQ(-16, phase[1].source.stack().byte_offset());
+        EXPECT_EQ(16, phase[1].source.stack().byte_offset());
         EXPECT_EQ(PhysicalRegister(RegisterClass::SIMD, 0),
                   phase[1].destination.reg());
         ASSERT_EQ(2u, first.body.size());

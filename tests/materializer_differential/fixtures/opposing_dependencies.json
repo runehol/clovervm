@@ -5,7 +5,7 @@
     "simd": { "saved": 30, "temporary": 31 }
   },
   "stack_slots": [
-    { "kind": "frame_header", "byte_offset": -56 },
+    { "kind": "frame_header", "byte_offset": 16 },
     { "kind": "spill_slot", "byte_offset": -56 },
     { "kind": "spill_slot", "byte_offset": -64 }
   ],

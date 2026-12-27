@@ -114,8 +114,12 @@ done
 The [generator](../../tests/materializer_differential/strategies.py) chooses
 all block IDs before drawing targets, allowing loops, equal targets and
 unreachable blocks. Each class gets four program registers and two distinct
-scratch registers. The slot table has at most six entries. The generator
-can deliberately give two different kinds the same offset. It chooses
+scratch registers. The slot table has at most six eight-byte cells.
+Header offsets run from 0 to 24, incoming parameters start at 32,
+spills grow down from FP and outgoing arguments start at 0 relative to
+the call-time SP. The generator bounds spills and outgoing arguments
+to half the negative FP range each so their aligned areas fit together.
+It can give both argument areas the same offset. It chooses
 destinations by physical storage and operands by slot index. Incoming
 reads constrain the type of that cell until the phase commits its writes.
 Each arm inherits a private copy of the state after the common exit.
@@ -211,7 +215,7 @@ The two phases before instruction 1 execute in order.
   },
   "stack_slots": [
     { "kind": "spill_slot", "byte_offset": -56 },
-    { "kind": "frame_header", "byte_offset": -16 }
+    { "kind": "frame_header", "byte_offset": 16 }
   ],
   "blocks": [
     {
@@ -334,7 +338,7 @@ to each arm’s `transfers` independently, even when targets coincide.
    occupant’s type. A transfer cannot convert a value between types.
 
 In [mixed_cycle.json](../../tests/materializer_differential/fixtures/mixed_cycle.json),
-slots 0 and 1 have equal offsets in distinct areas. The entry load and
+slots 0 and 1 both use offset 16, one in the header and one in the outgoing area. The entry load and
 store are independent. The edge swaps slots 1 and 2 across register
 classes, so it still needs a cycle save.
 

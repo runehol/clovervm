@@ -410,8 +410,8 @@ and stack extents for each complete scheduled sequence. The
 assembles each input block once. It uses the same `projectOriginal` and
 `projectHelper` functions as the CFG lookups, emitting originals before
 helpers and preserving resolver copy order.
-The [mixed cycle](fixtures/mixed-cycle.json) uses two slot indices for
-the same bytes. Its [expected copies](fixtures/mixed-cycle.expected.json)
+The [mixed cycle](fixtures/mixed-cycle.json) uses the same byte offset in
+the header and outgoing argument area. Its [expected copies](fixtures/mixed-cycle.expected.json)
 retain the exact indices. The [widths fixture](fixtures/widths.json)
 checks that scratch saves use the incoming value's width in the
 [expected output](fixtures/widths.expected.json).
