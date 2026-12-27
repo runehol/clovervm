@@ -475,8 +475,9 @@ code-write mode. The emitter uses the executable code address for all PC
 calculations and writes through the allocation's writable pointer. The
 code cache guarantees that neither slice moves and that the pool has the
 requested alignment, remains separately identifiable, and remains writable.
-The backend constructs `PublishedCode` after cache publication and supplies the
-emitter-owned tagged-prefix count. Detailed placement and publication policy is
+The backend constructs `PublishedCode` after cache publication, supplying
+the tagged-prefix count, frame layout and finalized reference map table.
+Detailed placement and publication policy is
 defined by
 [JIT Code Cache and Publication](jit-code-cache.md).
 

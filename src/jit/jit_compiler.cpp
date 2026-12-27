@@ -58,18 +58,19 @@ namespace cl::jit
             return Result<JitCodeObject *, JitCompilationError>::error(
                 std::move(code_result).error());
         }
-        AArch64CompiledCode compiled = std::move(code_result).value();
+        PublishedCode compiled = std::move(code_result).value();
         if(options.observer != nullptr)
         {
-            options.observer->on_machine_code(compiled.code);
+            options.observer->on_machine_code(compiled);
         }
 
         JitCodeObject *result = thread.make_internal_raw<JitCodeObject>(
-            compiled.code.code(),
+            compiled.code(),
             select_aarch64_interpreter_tail_jit_entry_thunk(
                 code_object.function_signature.n_parameters),
-            compiled.code.constant_pool(), compiled.code.tagged_value_count(),
-            compiled.code.encoded_code_size(), compiled.frame_layout);
+            compiled.constant_pool(), compiled.tagged_value_count(),
+            compiled.encoded_code_size(), compiled.frame_layout(),
+            compiled.take_reference_maps());
         return Result<JitCodeObject *, JitCompilationError>::ok(result);
     }
 

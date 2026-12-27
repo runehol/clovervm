@@ -2,13 +2,16 @@
 #define CL_JIT_CODE_CACHE_H
 
 #include "jit/code_cache_types.h"
+#include "jit/frame_layout.h"
 #include "jit/platform_code_memory.h"
+#include "jit/reference_map_table.h"
 #include "object_model/value.h"
 #include "util/result.h"
 
 #include <cstddef>
 #include <memory>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace cl::jit
@@ -22,11 +25,15 @@ namespace cl::jit
     public:
         PublishedCode(CodeSlice code, std::span<std::byte> constant_pool,
                       MachineAddress constant_pool_address,
-                      size_t tagged_value_count, size_t encoded_code_size)
+                      size_t tagged_value_count, size_t encoded_code_size,
+                      FrameLayout frame_layout,
+                      ReferenceMapTable reference_maps)
             : code_(code), constant_pool_(constant_pool),
               constant_pool_address_(constant_pool_address),
               tagged_value_count_(tagged_value_count),
-              encoded_code_size_(encoded_code_size)
+              encoded_code_size_(encoded_code_size),
+              frame_layout_(frame_layout),
+              reference_maps_(std::move(reference_maps))
         {
             assert(encoded_code_size != 0);
             assert(encoded_code_size <= code.capacity());
@@ -60,12 +67,24 @@ namespace cl::jit
         }
         size_t encoded_code_size() const { return encoded_code_size_; }
 
+        const FrameLayout &frame_layout() const { return frame_layout_; }
+        const ReferenceMapTable &reference_maps() const
+        {
+            return reference_maps_;
+        }
+        ReferenceMapTable take_reference_maps()
+        {
+            return std::move(reference_maps_);
+        }
+
     private:
         CodeSlice code_;
         std::span<std::byte> constant_pool_;
         MachineAddress constant_pool_address_;
         size_t tagged_value_count_;
         size_t encoded_code_size_;
+        FrameLayout frame_layout_;
+        ReferenceMapTable reference_maps_;
     };
 
     class [[nodiscard]] CodeAllocationProposal

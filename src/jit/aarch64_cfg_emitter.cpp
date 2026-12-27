@@ -469,12 +469,12 @@ namespace cl::jit
         }
     }  // namespace
 
-    static void generate_assembly(const ControlFlowGraph &graph,
-                                  const EffectiveAssignments &assignments,
-                                  const SideExitBindings &bindings,
-                                  AArch64MacroAssembler &assembler,
-                                  AArch64RuntimeTargets targets)
+    static ReferenceMapBindings generate_assembly(
+        const ControlFlowGraph &graph, const EffectiveAssignments &assignments,
+        const SideExitBindings &bindings, AArch64MacroAssembler &assembler,
+        AArch64RuntimeTargets targets)
     {
+        ReferenceMapBindings reference_maps;
         const std::vector<const Block *> layout =
             ordered_blocks(graph, BlockOrder::Forward);
         const Block *entry = graph.normal_entry_block();
@@ -1127,18 +1127,19 @@ namespace cl::jit
             assembler.adr(XRegister(16), entry);
             assembler.b(targets.side_exit_thunk, XRegister(17));
         }
+        return reference_maps;
     }
 
-    void generate_aarch64_assembly(const ControlFlowGraph &graph,
-                                   const EffectiveAssignments &assignments,
-                                   AArch64MacroAssembler &assembler,
-                                   AArch64RuntimeTargets targets)
+    ReferenceMapBindings generate_aarch64_assembly(
+        const ControlFlowGraph &graph, const EffectiveAssignments &assignments,
+        AArch64MacroAssembler &assembler, AArch64RuntimeTargets targets)
     {
         assert(graph.is_published());
         assert(graph.ir_level() == IRLevel::Machine);
         const SideExitBindings bindings =
             build_aarch64_side_exit_bindings(graph, assignments);
-        generate_assembly(graph, assignments, bindings, assembler, targets);
+        return generate_assembly(graph, assignments, bindings, assembler,
+                                 targets);
     }
 
     namespace
@@ -1151,16 +1152,20 @@ namespace cl::jit
                       AArch64RuntimeTargets targets)
         {
             AArch64MacroAssembler assembler(pool_mode);
-            generate_assembly(graph, assignments, bindings, assembler, targets);
+            const ReferenceMapBindings reference_maps = generate_assembly(
+                graph, assignments, bindings, assembler, targets);
             CodeAllocation allocation =
                 CL_TRY(assembler.emitter().finalize(cache));
+            ReferenceMapTable table = CL_TRY(reference_maps.finalize(
+                graph, assembler, allocation.code.execute_address()));
             size_t tagged_value_count =
                 assembler.emitter().tagged_value_count();
             CL_TRY(cache.publish(allocation));
             return Result<PublishedCode, JitCodeError>::ok(PublishedCode(
                 allocation.code, allocation.constant_pool(),
                 allocation.constant_pool_address(), tagged_value_count,
-                allocation.encoded_code_size()));
+                allocation.encoded_code_size(), assignments.frame_layout(),
+                std::move(table)));
         }
     }  // namespace
 

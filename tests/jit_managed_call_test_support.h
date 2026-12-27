@@ -25,7 +25,7 @@ namespace cl::jit::test_support
             &thread, thread.make_internal_raw<JitCodeObject>(
                          CodeSlice(address, sizeof(placeholder)), address,
                          std::span<std::byte>{}, 0, sizeof(placeholder),
-                         FrameLayout(0, 0, 0)));
+                         FrameLayout(0, 0, 0), ReferenceMapTable{}));
     }
 
     inline Block *build_mapped_call_block(GraphBuilder &builder,

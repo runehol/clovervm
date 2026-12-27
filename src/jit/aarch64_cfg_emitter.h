@@ -47,10 +47,9 @@ namespace cl::jit
         MachineAddress box_f64;
     };
 
-    void generate_aarch64_assembly(const ControlFlowGraph &graph,
-                                   const EffectiveAssignments &assignments,
-                                   AArch64MacroAssembler &assembler,
-                                   AArch64RuntimeTargets targets);
+    ReferenceMapBindings generate_aarch64_assembly(
+        const ControlFlowGraph &graph, const EffectiveAssignments &assignments,
+        AArch64MacroAssembler &assembler, AArch64RuntimeTargets targets);
 
     [[nodiscard]] Result<PublishedCode, JitCodeError>
     emit_aarch64_from_cfg(const ControlFlowGraph &graph,

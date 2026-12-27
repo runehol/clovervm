@@ -10,9 +10,9 @@
 | Validated against | `d47e29da` (2026-12-27) |
 | Supersedes | N/A |
 
-Machine IR carries resolved reference maps. The AArch64 encoder can
-build a table given continuation PCs. The emitter still rejects
-executable polls and collecting calls.
+Machine IR carries resolved reference maps. The AArch64 backend builds
+a table for each compiled code object. Production tables are empty
+while the emitter rejects executable polls and collecting calls.
 
 A reference map lists the **writable cells the collector must repair**
 at one compiled stop. If a value moves, the next instruction that uses
@@ -665,9 +665,11 @@ owns the graphs. This path needs no code cache or runtime targets.
 The production wrapper `compile_to_aarch64` obtains the VM stubs, calls
 the shared lowering entry point and supplies the side-exit thunk and
 `BoxF64` stub to [emission](../src/jit/aarch64_cfg_emitter.cpp).
-The backend returns the full `FrameLayout` alongside the emitted code.
-The [compiler](../src/jit/jit_compiler.cpp) stores both in the
-[`JitCodeObject`](../src/jit/jit_code_object.h).
+The backend returns [`PublishedCode`](../src/jit/code_cache.h) with the
+frame layout and reference map table. After notifying the machine code
+observer, the [compiler](../src/jit/jit_compiler.cpp) calls
+`take_reference_maps()` to move the table into the
+[`JitCodeObject`](../src/jit/jit_code_object.h) alongside the code and layout.
 
 ### Failure handling
 
@@ -749,13 +751,12 @@ words are never interpreted as managed headers.
 
 ### Registering continuations
 
-For each emitted stop, record its `ReferenceMapId` and a continuation
-label. These bindings belong to one
-[emission attempt](../src/jit/aarch64_cfg_emitter.cpp). If near literal
-addressing fails, discard the bindings and generate fresh labels for the
-far addressing attempt. Both attempts read the same immutable logical maps.
-Resolve the labels and encode the table only after emitting the main code
-and out-of-line paths and completing layout and executable placement.
+Each [emission attempt](../src/jit/aarch64_cfg_emitter.cpp) owns a fresh
+`ReferenceMapBindings` collection of continuation labels and map IDs.
+A retry with far addressing discards the first attempt's bindings.
+Both attempts read the same immutable Machine maps. After relaxation,
+the emitter adds each final label offset to the executable base address
+and builds the table before publishing the code.
 The opcode determines which locations are legal at construction.
 Lookup needs only the absolute machine PC. The compile-time ID and
 stop kind are absent from the entry.
@@ -1035,8 +1036,9 @@ code and establish the interpreter's full frame on recovery.
 
 ## AArch64 reference map table
 
-The planned runtime integration gives each [`JitCodeObject`](../src/jit/jit_code_object.h)
-one immutable `ReferenceMapTable`. It combines a sorted array of fixed-size entries
+Each [`JitCodeObject`](../src/jit/jit_code_object.h) owns one
+`ReferenceMapTable` and exposes it through `reference_maps()` as a const
+reference. The table combines a sorted array of fixed-size entries
 with a common pool of 32-bit words. The table is specific to the final
 executable placement. Moving code requires rebinding its absolute PCs.
 
@@ -1115,7 +1117,7 @@ appends the optional mask and stack bitmap to the pool. It returns
 or pool size exceeds the format limits. Finalization sorts the entries
 by PC and rejects duplicate keys.
 
-At publication the compiler will move the table into the stable code object.
+At publication the compiler moves the table into the stable code object.
 The [existing destruction hook](../src/jit/jit_code_object.cpp) runs
 its C++ destructor, releasing both vectors. Neither buffer contains
 managed references. The lookup view borrows the table while its owner

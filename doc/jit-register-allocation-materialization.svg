@@ -5,7 +5,7 @@
     RegisterAllocation supplies a transfer schedule to the builder and occurrence assignments
     to emission through RegisterAllocatedCFG. The builder produces the Machine graph and a branch ID overlay. EffectiveAssignments
     combines that overlay with the occurrence assignments. Two copies of the same call argument
-    reach x1 and x2. The backend returns published code and the frame layout.</desc>
+    reach x1 and x2. The backend returns published code, frame layout and reference map table.</desc>
   <style>
     .main { font-family: Menlo, Consolas, monospace; font-size: 16px; text-anchor: middle; fill: #212121 }
     .code { font-family: Menlo, Consolas, monospace; font-size: 14px; text-anchor: middle; fill: #212121 }
@@ -130,7 +130,7 @@
     <path class="line rule" d="M58 976H762"/>
     <text class="hint" x="410" y="998">SideExitBindings · Reverse postorder · AArch64MacroAssembler</text>
     <path class="line" d="M410 1016V1035m-5 -6 5 6 5 -6M42 1041H778"/>
-    <text class="main" x="410" y="1061">AArch64CompiledCode</text>
-    <text class="hint" x="410" y="1081">PublishedCode from CodeCache + FrameLayout from RegisterAllocatedCFG</text>
+    <text class="main" x="410" y="1061">PublishedCode</text>
+    <text class="hint" x="410" y="1081">Code and constant pool + FrameLayout + ReferenceMapTable</text>
   </g>
 </svg>

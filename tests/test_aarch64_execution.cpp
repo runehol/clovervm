@@ -188,7 +188,8 @@ namespace cl::jit
             return PublishedCode(allocation.code, allocation.constant_pool(),
                                  allocation.constant_pool_address(),
                                  tagged_value_count,
-                                 allocation.encoded_code_size());
+                                 allocation.encoded_code_size(),
+                                 FrameLayout(0, 0, 0), ReferenceMapTable{});
         }
 
         void publish_with_safepoint_on_compiled_entry(ThreadState &thread,
@@ -231,7 +232,8 @@ namespace cl::jit
             code.publish_jit_code(thread.make_internal_raw<JitCodeObject>(
                 entry.code, compiled.interpreter_tail_entry_thunk(),
                 entry.constant_pool(), assembler.emitter().tagged_value_count(),
-                entry.encoded_code_size(), compiled.frame_layout()));
+                entry.encoded_code_size(), compiled.frame_layout(),
+                ReferenceMapTable{}));
         }
 
         HandAssignedLocations
@@ -4638,8 +4640,8 @@ def replace_equal():
             }
             ASSERT_TRUE(compiled);
             expected_trusted_handler_thread = context.thread();
-            const uint64_t result = execute_published_jit(compiled.value().code,
-                                                          {}, context.thread());
+            const uint64_t result =
+                execute_published_jit(compiled.value(), {}, context.thread());
             expected_trusted_handler_thread = nullptr;
             EXPECT_EQ(static_cast<uint64_t>(Value::True().as.integer), result);
         };
@@ -4815,15 +4817,16 @@ def replace_equal():
         ASSERT_TRUE(compiled);
         EXPECT_EQ(expected, execution_observer.levels);
         const FrameLayout &expected_layout = machine.assignments.frame_layout();
-        const FrameLayout &layout = compiled.value().frame_layout;
+        EXPECT_TRUE(compiled.value().reference_maps().empty());
+        const FrameLayout &layout = compiled.value().frame_layout();
         EXPECT_EQ(expected_layout.incoming_slots(), layout.incoming_slots());
         EXPECT_EQ(expected_layout.spill_slots(), layout.spill_slots());
         EXPECT_EQ(expected_layout.outgoing_slots(), layout.outgoing_slots());
         uint64_t input = static_cast<uint64_t>(Value::from_smi(42).as.integer);
-        EXPECT_EQ(input, execute_published_jit(compiled.value().code, {input}));
+        EXPECT_EQ(input, execute_published_jit(compiled.value(), {input}));
         EXPECT_EQ(static_cast<uint64_t>(Value::Ellipsis().as.integer),
                   execute_published_jit(
-                      compiled.value().code,
+                      compiled.value(),
                       {static_cast<uint64_t>(Value::None().as.integer)}));
     }
 
@@ -5330,6 +5333,7 @@ calculate(5.0, 2.0)
                                      thread->make_object_value<Float>(1.0));
         CodeObject *code = fixture.code_object(L"calculate");
         JitCodeObject *compiled = code->get_jit_code();
+        EXPECT_TRUE(compiled->reference_maps().empty());
         ASSERT_EQ(0u, compiled->frame_layout().frame_size_in_slots());
         alignas(16) std::array<Value, 64> frame;
         frame.fill(Value::not_present());
