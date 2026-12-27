@@ -9,6 +9,7 @@
 #include "jit/aarch64_jit_entry.h"
 #include "jit/aarch64_link_register_preservation.h"
 #include "jit/aarch64_stubs.h"
+#include "jit/aarch64_transition.h"
 #include "jit/block_order.h"
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
@@ -187,14 +188,15 @@ namespace cl::jit
             return PublishedCode(allocation.code, allocation.constant_pool(),
                                  allocation.constant_pool_address(),
                                  tagged_value_count,
-                                 allocation.encoded_code_size());
+                                 allocation.encoded_code_size(),
+                                 FrameLayout(0, 0, 0), ReferenceMapTable{});
         }
 
         void publish_with_safepoint_on_compiled_entry(ThreadState &thread,
                                                       CodeObject &code,
                                                       JitCodeObject &compiled)
         {
-            ASSERT_EQ(compiled.managed_frame_spill_extent(), 0u);
+            ASSERT_EQ(compiled.frame_layout().frame_size_in_slots(), 0u);
             AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
             // This single-threaded stub raises a bare poll with one byte store.
             static_assert(sizeof(std::atomic<bool>) == 1);
@@ -230,7 +232,8 @@ namespace cl::jit
             code.publish_jit_code(thread.make_internal_raw<JitCodeObject>(
                 entry.code, compiled.interpreter_tail_entry_thunk(),
                 entry.constant_pool(), assembler.emitter().tagged_value_count(),
-                entry.encoded_code_size(), 0));
+                entry.encoded_code_size(), compiled.frame_layout(),
+                ReferenceMapTable{}));
         }
 
         HandAssignedLocations
@@ -356,17 +359,6 @@ namespace cl::jit
         };
 
     }  // namespace
-
-    TEST(AArch64Execution, EntrySharesCapacityBetweenSpillsAndRecovery)
-    {
-        EXPECT_TRUE(jit_frame_fits(0, 0, 0));
-        EXPECT_TRUE(jit_frame_fits(8, 8, 2));
-        EXPECT_FALSE(jit_frame_fits(7, 8, 2));
-        EXPECT_TRUE(jit_frame_fits(10, 4, 10));
-        EXPECT_FALSE(jit_frame_fits(9, 4, 10));
-        EXPECT_TRUE(jit_frame_fits(6, 6, 6));
-        EXPECT_FALSE(jit_frame_fits(5, 6, 6));
-    }
 
     TEST(AArch64Execution, SliceEqualityCallbacksAndInvalidation)
     {
@@ -793,7 +785,7 @@ def delete_equality():
                                       StackLocationKind::SpillSlot, -8)));
         occurrences.assign_result(boxed.id(), PhysicalLocation::reg(x0));
         const EffectiveAssignments locations =
-            std::move(occurrences).finish(*graph);
+            std::move(occurrences).finish(*graph, FrameLayout(0, 1, 0));
 
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
@@ -837,7 +829,7 @@ def delete_equality():
         EXPECT_EQ(InstructionKind::BareReturn, block->instruction_at(3).kind());
         const auto roots = output.graph->reference_map(id);
         ASSERT_EQ(1u, roots.size());
-        EXPECT_EQ(PhysicalLocation::reg(x0), roots.front());
+        EXPECT_EQ(ResolvedLocation::reg(x0), roots.front());
 
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(*output.graph, output.assignments,
@@ -1229,14 +1221,16 @@ def delete_equality():
         const AllocationConstraints &platform = constraints_result.value();
         auto [machine, overlay] =
             materialize_cfg(session, *graph, schedule,
-                            platform.target().materialization_scratch(), {});
+                            platform.target().materialization_scratch(),
+                            FrameLayout(0, 0, 0), {});
         using A = regalloc::OccurrenceAnchor;
         EffectiveAssignments locations({{A::operand(branch.id(), 0), r0},
                                         {A::operand(both.id(), 0), r0},
                                         {A::operand(both.id(), 1), r1},
                                         {A::result(both.id()), r0},
                                         {A::operand(ret.id(), 0), r0}},
-                                       std::move(overlay));
+                                       std::move(overlay),
+                                       FrameLayout(0, 0, 0));
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(*machine, locations, cache,
                                               no_runtime_targets());
@@ -1299,8 +1293,8 @@ def delete_equality():
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;
-        EXPECT_EQ(PhysicalLocation::reg(x1), assignments.input(both, 0));
-        EXPECT_EQ(PhysicalLocation::reg(x2), assignments.input(both, 1));
+        EXPECT_EQ(ResolvedLocation::reg(x1), assignments.input(both, 0));
+        EXPECT_EQ(ResolvedLocation::reg(x2), assignments.input(both, 1));
         CodeCache cache;
         Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
             *output.graph, assignments, cache, no_runtime_targets());
@@ -2065,7 +2059,7 @@ def augmented_xor_immediate(a):
         }
     }
 
-    TEST(AArch64Execution, PendingSafepointUsesEnterForPublishedCode)
+    TEST(AArch64Execution, PendingSafepointAllowsPublishedEntry)
     {
         PythonJitExecutionFixture fixture;
         fixture.execute_module(L"def target(value): return value\n"
@@ -2084,17 +2078,16 @@ def augmented_xor_immediate(a):
         fixture.thread()->get_machine()->clear_safepoint_request();
 
         EXPECT_EQ(Value::from_smi(42), result);
-        EXPECT_NE(std::string::npos,
+        EXPECT_EQ(std::string::npos,
                   trace.find(">>> enter target\n    0 Enter"));
     }
 
-    TEST(AArch64Execution, IneligiblePublishedEntryStaysInterpreted)
+    TEST(AArch64Execution, UnsupportedEntryArityStaysInterpreted)
     {
         PythonJitExecutionFixture fixture;
         fixture.execute_module(LR"(
-def target(value): return value
 def wide(a, b, c, d, e, f, g, h, i): return i
-def caller(): return target(42) + wide(1, 2, 3, 4, 5, 6, 7, 8, 9)
+def caller(): return wide(1, 2, 3, 4, 5, 6, 7, 8, 9)
 )");
         auto wide = fixture.jit_compile(L"wide");
         ASSERT_FALSE(wide);
@@ -2102,23 +2095,12 @@ def caller(): return target(42) + wide(1, 2, 3, 4, 5, 6, 7, 8, 9)
                   std::get<RegisterAllocationError>(wide.error()));
 
         ThreadState *thread = fixture.thread();
-        CodeObject *target = fixture.code_object(L"target");
-        auto code = compile_jit_code(*thread, *target);
-        ASSERT_TRUE(code);
-        StackHeapRoot<JitCodeObject> entry(fixture.thread(), code.value());
-        // Exercise the entry guard independently of allocator heuristics.
-        target->publish_jit_code(thread->make_internal_raw<JitCodeObject>(
-            entry->code(), entry->interpreter_tail_entry_thunk(),
-            std::span<std::byte>{}, 0, entry->encoded_code_size(),
-            std::numeric_limits<uint32_t>::max()));
         thread->set_trace_interpreter_instructions(true);
         testing::internal::CaptureStderr();
         Value result = fixture.call(L"caller");
         std::string trace = testing::internal::GetCapturedStderr();
         thread->set_trace_interpreter_instructions(false);
-        EXPECT_EQ(Value::from_smi(51), result);
-        EXPECT_NE(std::string::npos,
-                  trace.find(">>> enter target\n    0 Enter"));
+        EXPECT_EQ(Value::from_smi(9), result);
         EXPECT_NE(std::string::npos, trace.find(">>> enter wide\n    0 Enter"));
     }
 
@@ -3424,7 +3406,7 @@ def replace_equal():
         EXPECT_NE(std::string::npos, observer.machine_ssa.find("cond_br %"));
         EXPECT_NE(std::string::npos, observer.machine.find(" = mov x"));
         EXPECT_NE(std::string::npos,
-                  observer.machine.find(" = load frame_header("));
+                  observer.machine.find(" = load [fp + 16]"));
         EXPECT_EQ(4u, observer.block_count);
         EXPECT_EQ(2u, observer.move_count);
         EXPECT_EQ(1u, observer.machine_unconditional_branch_count);
@@ -3566,9 +3548,8 @@ def replace_equal():
         auto builder = GraphBuilder::machine(session, {});
         Block *entry = builder.emplace_block();
         Block *loop = builder.emplace_block();
-        constexpr StackLocation incoming(StackLocationKind::IncomingParameter,
-                                         32);
-        constexpr StackLocation spill(StackLocationKind::SpillSlot, -256);
+        constexpr StackOffset incoming(32);
+        constexpr StackOffset spill(-256);
         auto append = [&](PhysicalRegister saved, PhysicalRegister temporary) {
             builder.emplace_instruction<RegisterLoadStackInstruction>(
                 entry, incoming, saved);
@@ -3589,7 +3570,7 @@ def replace_equal():
         builder.emplace_instruction<UnconditionalBranchInstruction>(
             loop, builder.make_block_edge(loop, loop));
         ControlFlowGraph *graph = builder.finalize();
-        const EffectiveAssignments locations({}, {});
+        const EffectiveAssignments locations({}, {}, FrameLayout(0, 0, 0));
         AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
         generate_aarch64_assembly(*graph, locations, assembler,
                                   no_runtime_targets());
@@ -3617,9 +3598,8 @@ def replace_equal():
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
-        constexpr StackLocation incoming(StackLocationKind::IncomingParameter,
-                                         32);
-        constexpr StackLocation local(StackLocationKind::FrameHeader, -8);
+        constexpr StackOffset incoming(32);
+        constexpr StackOffset local(-8);
         builder.emplace_instruction<RegisterLoadStackInstruction>(entry,
                                                                   incoming, x1);
         builder.emplace_instruction<RegisterStoreStackInstruction>(entry, local,
@@ -3659,9 +3639,8 @@ def replace_equal():
             builder.emplace_parameter<ParameterInstruction>(entry);
         ParameterF64Instruction parameter =
             builder.emplace_parameter<ParameterF64Instruction>(entry);
-        constexpr StackLocation incoming(StackLocationKind::IncomingParameter,
-                                         32);
-        constexpr StackLocation local(StackLocationKind::FrameHeader, -8);
+        constexpr StackOffset incoming(32);
+        constexpr StackOffset local(-8);
         builder.emplace_instruction<RegisterLoadStackInstruction>(entry,
                                                                   incoming, v1);
         AddF64Instruction add = builder.emplace_instruction<AddF64Instruction>(
@@ -3768,7 +3747,7 @@ def replace_equal():
         const auto roots = machine.reference_map(ReferenceMapId(0));
         ASSERT_EQ(1u, roots.size());
         ASSERT_FALSE(roots.front().is_register());
-        EXPECT_EQ(StackLocationKind::SpillSlot, roots.front().stack().kind());
+        EXPECT_EQ(StackOffset(-8), roots.front().stack());
         EXPECT_EQ(InstructionKind::SaveLinkRegisterToFrame,
                   entry->instruction_at(0).kind());
         EXPECT_EQ(InstructionKind::NativeCallWithRefMap,
@@ -3823,7 +3802,8 @@ def replace_equal():
                     lower_to_aarch64_machine_ir(session, *graph, {});
                 ASSERT_TRUE(allocation);
                 const auto &output = allocation.value();
-                EXPECT_EQ(0u, output.outgoing_argument_slots);
+                EXPECT_EQ(0u,
+                          output.assignments.frame_layout().outgoing_slots());
                 const auto &machine = *output.graph;
                 const auto instructions =
                     machine.normal_entry_block()->instructions();
@@ -3834,13 +3814,13 @@ def replace_equal():
                 const uint32_t first = has_closure ? 1 : 0;
                 ASSERT_EQ(first + arity, mapped.operand_count());
                 if(has_closure)
-                    EXPECT_EQ(PhysicalLocation::reg({RegisterClass::GPR, 20}),
+                    EXPECT_EQ(ResolvedLocation::reg({RegisterClass::GPR, 20}),
                               output.assignments.input(mapped, 0));
                 for(uint32_t i = 0; i < arity; ++i)
-                    EXPECT_EQ(PhysicalLocation::reg({RegisterClass::GPR,
+                    EXPECT_EQ(ResolvedLocation::reg({RegisterClass::GPR,
                                                      static_cast<uint8_t>(i)}),
                               output.assignments.input(mapped, first + i));
-                EXPECT_EQ(PhysicalLocation::reg(x0),
+                EXPECT_EQ(ResolvedLocation::reg(x0),
                           output.assignments.result(mapped.id()));
                 // The argument copies die Early and the result begins Late.
                 EXPECT_TRUE(
@@ -3893,7 +3873,7 @@ def replace_equal():
         {
             EXPECT_EQ(target.get(), call.compiled_target());
             EXPECT_EQ(
-                PhysicalLocation::reg({RegisterClass::GPR, 20}),
+                ResolvedLocation::reg({RegisterClass::GPR, 20}),
                 output.assignments.input(call, call.closure_operand_index));
         }
         EXPECT_EQ(a.id(), calls[0].closure().instruction_id());
@@ -3903,7 +3883,7 @@ def replace_equal():
         const auto roots = machine.reference_map(calls[0].reference_map_id());
         ASSERT_EQ(1u, roots.size());
         ASSERT_TRUE(roots.front().is_stack());
-        EXPECT_EQ(StackLocationKind::SpillSlot, roots.front().stack().kind());
+        EXPECT_EQ(StackOffset(-8), roots.front().stack());
         EXPECT_TRUE(machine.reference_map(calls[1].reference_map_id()).empty());
     }
 
@@ -3930,7 +3910,7 @@ def replace_equal():
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &machine = *output.graph;
-        const StackLocation incoming(StackLocationKind::IncomingParameter, 40);
+        const StackOffset incoming(40);
         ASSERT_EQ(2u, machine.reference_map_count());
         const auto instructions = machine.normal_entry_block()->instructions();
         for(auto kind: {InstructionKind::PollWithRefMap,
@@ -3942,7 +3922,7 @@ def replace_equal():
             const auto roots =
                 machine.reference_map((*stop).reference_map_id());
             ASSERT_EQ(1u, roots.size());
-            EXPECT_EQ(PhysicalLocation::stack(incoming), roots.front());
+            EXPECT_EQ(ResolvedLocation::stack(incoming), roots.front());
         }
         auto call = std::ranges::find(instructions,
                                       InstructionKind::ManagedCallWithRefMap,
@@ -3952,7 +3932,7 @@ def replace_equal():
                                       &Instruction::kind);
         ASSERT_NE(instructions.end(), load);
         auto reload = (*load).as<RegisterLoadStackInstruction>();
-        EXPECT_EQ(incoming, reload.source());
+        EXPECT_EQ(StackOffset(40), reload.source());
         EXPECT_EQ(x0, reload.destination());
     }
 
@@ -3982,8 +3962,8 @@ def replace_equal():
         const auto roots = machine.reference_map((*call).reference_map_id());
         ASSERT_EQ(1u, roots.size());
         ASSERT_TRUE(roots.front().is_stack());
-        const StackLocation spill = roots.front().stack();
-        EXPECT_EQ(StackLocationKind::SpillSlot, spill.kind());
+        const StackOffset spill = roots.front().stack();
+        EXPECT_EQ(StackOffset(-8), spill);
         auto store = std::ranges::find(instructions.begin(), call,
                                        InstructionKind::RegisterStoreStack,
                                        &Instruction::kind);
@@ -4074,7 +4054,7 @@ def replace_equal():
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         // Neither the closure nor the alignment padding is an outgoing slot.
-        EXPECT_EQ(3u, output.outgoing_argument_slots);
+        EXPECT_EQ(3u, output.assignments.frame_layout().outgoing_slots());
         const auto &machine = *output.graph;
         constexpr std::array<uint32_t, 3> overflow = {1, 3, 2};
         size_t index = 0;
@@ -4092,9 +4072,8 @@ def replace_equal():
                       call.operand_count());
             for(uint32_t slot = 0; slot < overflow[index]; ++slot)
                 EXPECT_EQ(
-                    PhysicalLocation::stack(
-                        {StackLocationKind::OutgoingCallArgument,
-                         static_cast<int32_t>(8 * slot)}),
+                    ResolvedLocation::stack(
+                        StackOffset(-32 + static_cast<int32_t>(8 * slot))),
                     output.assignments.input(call, first_stack_operand + slot));
             EXPECT_TRUE(machine.reference_map(call.reference_map_id()).empty());
             ++index;
@@ -4141,7 +4120,8 @@ def replace_equal():
             // A store here could overwrite the value repaired by the collector.
             for(auto it = poll; it != mapped; ++it)
                 if((*it).kind() == InstructionKind::RegisterStoreStack)
-                    EXPECT_NE(first_outgoing,
+                    EXPECT_NE(output.assignments.frame_layout().project(
+                                  first_outgoing),
                               (*it)
                                   .as<RegisterStoreStackInstruction>()
                                   .destination());
@@ -4149,7 +4129,10 @@ def replace_equal():
             const auto roots =
                 output.graph->reference_map((*poll).reference_map_id());
             ASSERT_EQ(1u, roots.size());
-            EXPECT_EQ(PhysicalLocation::stack(first_outgoing), roots.front());
+            EXPECT_EQ(
+                ResolvedLocation::stack(
+                    output.assignments.frame_layout().project(first_outgoing)),
+                roots.front());
             EXPECT_EQ(roots.front(), output.assignments.input(call, 8));
             EXPECT_TRUE(
                 output.graph->reference_map(call.reference_map_id()).empty());
@@ -4199,21 +4182,24 @@ def replace_equal():
         const std::string dump = format_ir(machine, output.assignments);
         SCOPED_TRACE(dump);
         ASSERT_EQ(5u, machine.reference_map_count());
-        EXPECT_EQ(1u, output.outgoing_argument_slots);
+        EXPECT_EQ(1u, output.assignments.frame_layout().incoming_slots());
+        EXPECT_EQ(1u, output.assignments.frame_layout().spill_slots());
+        EXPECT_EQ(1u, output.assignments.frame_layout().outgoing_slots());
+        EXPECT_EQ(4u, output.assignments.frame_layout().frame_size_in_slots());
         // Check each stop in program order, leaving intervening copies free
         // to use any legal register.
         size_t next = 0;
         for(const char *fragment:
             {"poll_with_ref_map {reference_map_id = rm0 [x0, x1, x2, x3, "
-             "x4, x5, x6, x7, incoming_parameter(32)]}",
+             "x4, x5, x6, x7, [fp + 32]]}",
              "managed_call_with_ref_map [",
-             "%0@outgoing_call_argument(0)] {compiled_target = jit0, "
+             "%0@[fp - 32]] {compiled_target = jit0, "
              "interpreter_return_pc_offset = 7, reference_map_id = rm1 "
-             "[spill_slot(-8), incoming_parameter(32)]}",
-             "poll_with_ref_map {reference_map_id = rm2 [spill_slot(-8), "
-             "incoming_parameter(32), x0]}",
+             "[[fp - 8], [fp + 32]]}",
+             "poll_with_ref_map {reference_map_id = rm2 [[fp - 8], "
+             "[fp + 32], x0]}",
              "native_call_with_ref_map [%9@x1] {target = <trusted_handler>, "
-             "reference_map_id = rm3 [spill_slot(-8), incoming_parameter(32)]}",
+             "reference_map_id = rm3 [[fp - 8], [fp + 32]]}",
              "no_safepoint_call [%10@x1, %8@x2] {target = <trusted_handler>}",
              "managed_closure_call_with_ref_map %1@x20, [%11@x0, %8@x1] "
              "{compiled_target = jit1, interpreter_return_pc_offset = 23, "
@@ -4263,18 +4249,25 @@ def replace_equal():
                   PhysicalLocation::stack(first_outgoing))}});
         AllocationConstraints constraints(
             platform.value().target(), std::move(overrides),
+            platform.value().incoming_parameter_slots(),
             platform.value().outgoing_argument_slots());
         auto allocation =
             regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
+        EXPECT_EQ(1u, output.assignments.frame_layout().outgoing_slots());
         expect_staged_argument(output, *output.graph->normal_entry_block());
-        EXPECT_EQ(PhysicalLocation::stack(first_outgoing),
-                  output.assignments.input(
-                      guard, guard.side_exit_arguments_operand_index));
+        const ResolvedLocation recovery = output.assignments.input(
+            guard, guard.side_exit_arguments_operand_index);
+        ASSERT_EQ(ResolvedLocation::stack(StackOffset(-16)), recovery);
+        const SideExitBindings bindings =
+            build_aarch64_side_exit_bindings(*output.graph, output.assignments);
+        EXPECT_EQ(
+            (SideExitBinding{region->id(), {TransitionLocation::stack(-2)}}),
+            bindings[bindings.binding_for(guard.id())]);
         const std::string dump = format_ir(*output.graph, output.assignments);
         EXPECT_NE(std::string::npos,
-                  dump.find("[%0@outgoing_call_argument(0)] {expected_class = "
+                  dump.find("[%0@[fp - 16]] {expected_class = "
                             "smi, side_exit_region = sr0}"))
             << dump;
         const auto instructions =
@@ -4288,7 +4281,7 @@ def replace_equal():
         ASSERT_NE(poll, store);
         auto save = (*store).as<RegisterStoreStackInstruction>();
         EXPECT_EQ(x0, save.source());
-        EXPECT_EQ(first_outgoing, save.destination());
+        EXPECT_EQ(recovery.stack(), save.destination());
     }
 
     TEST(AArch64Execution, ManagedCallReuseExcludesStaleOutgoingRoots)
@@ -4316,7 +4309,7 @@ def replace_equal():
         auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
-        EXPECT_EQ(3u, output.outgoing_argument_slots);
+        EXPECT_EQ(3u, output.assignments.frame_layout().outgoing_slots());
         const auto &machine = *output.graph;
         ASSERT_EQ(3u, machine.reference_map_count());
         size_t stores = 0;
@@ -4328,7 +4321,8 @@ def replace_equal():
             {
                 auto slot = instruction.as<RegisterStoreStackInstruction>()
                                 .destination();
-                if(slot.kind() == StackLocationKind::OutgoingCallArgument)
+                if(output.assignments.frame_layout().unproject(slot).kind() ==
+                   StackLocationKind::OutgoingCallArgument)
                     ++stores;
             }
             if(instruction.kind() == InstructionKind::PollWithRefMap)
@@ -4341,7 +4335,9 @@ def replace_equal():
                     machine.reference_map(instruction.reference_map_id())
                         .empty());
             if(instruction.kind() == InstructionKind::ManagedCallWithRefMap)
-                EXPECT_EQ(PhysicalLocation::stack(first_outgoing),
+                EXPECT_EQ(ResolvedLocation::stack(
+                              output.assignments.frame_layout().project(
+                                  first_outgoing)),
                           output.assignments.input(instruction, 8));
         }
         EXPECT_TRUE(saw_poll);
@@ -4375,6 +4371,7 @@ def replace_equal():
                                  PhysicalLocation::stack(first_outgoing))});
         AllocationConstraints constraints(
             platform.value().target(), std::move(overrides),
+            platform.value().incoming_parameter_slots(),
             platform.value().outgoing_argument_slots());
         auto allocation =
             regalloc::allocate_and_materialize(session, *graph, constraints);
@@ -4389,7 +4386,8 @@ def replace_equal():
         auto store =
             transfer->instruction_at(0).as<RegisterStoreStackInstruction>();
         EXPECT_EQ(x0, store.source());
-        EXPECT_EQ(first_outgoing, store.destination());
+        EXPECT_EQ(output.assignments.frame_layout().project(first_outgoing),
+                  store.destination());
         ASSERT_EQ(1u, transfer->block_successor_edges().size());
         const Block *successor =
             transfer->block_successor_edges().front()->target();
@@ -4430,15 +4428,16 @@ def replace_equal():
                                        InstructionKind::ManagedCallWithRefMap,
                                        &Instruction::kind);
         ASSERT_NE(instructions.end(), first);
-        EXPECT_EQ(PhysicalLocation::stack(first_outgoing),
-                  output.assignments.input(*first, 8));
+        EXPECT_EQ(
+            ResolvedLocation::stack(
+                output.assignments.frame_layout().project(first_outgoing)),
+            output.assignments.input(*first, 8));
         const auto roots = machine.reference_map((*first).reference_map_id());
         ASSERT_EQ(2u, roots.size());
-        const auto parameter =
-            PhysicalLocation::stack({StackLocationKind::IncomingParameter, 32});
+        const auto parameter = ResolvedLocation::stack(StackOffset(32));
         EXPECT_NE(roots.end(), std::ranges::find(roots, parameter));
-        std::optional<StackLocation> spill_load;
-        std::optional<StackLocation> incoming_load;
+        std::optional<StackOffset> spill_load;
+        std::optional<StackOffset> incoming_load;
         auto second = first;
         ++second;
         for(; second != instructions.end(); ++second)
@@ -4456,10 +4455,12 @@ def replace_equal():
         ASSERT_NE(instructions.end(), second);
         ASSERT_TRUE(spill_load);
         ASSERT_TRUE(incoming_load);
-        EXPECT_EQ(StackLocationKind::SpillSlot, spill_load->kind());
-        EXPECT_NE(roots.end(), std::ranges::find(roots, PhysicalLocation::stack(
+        EXPECT_EQ(
+            StackLocationKind::SpillSlot,
+            output.assignments.frame_layout().unproject(*spill_load).kind());
+        EXPECT_NE(roots.end(), std::ranges::find(roots, ResolvedLocation::stack(
                                                             *spill_load)));
-        EXPECT_EQ(parameter, PhysicalLocation::stack(*incoming_load));
+        EXPECT_EQ(parameter, ResolvedLocation::stack(*incoming_load));
         EXPECT_TRUE(
             machine.reference_map((*second).reference_map_id()).empty());
     }
@@ -4506,11 +4507,11 @@ def replace_equal():
             for(size_t i = 0; i < arity; ++i)
             {
                 EXPECT_EQ(input.id(), mapped.arguments()[i].instruction_id());
-                EXPECT_EQ(PhysicalLocation::reg(PhysicalRegister(
+                EXPECT_EQ(ResolvedLocation::reg(PhysicalRegister(
                               RegisterClass::GPR, static_cast<uint8_t>(i + 1))),
                           output.assignments.input(mapped, i));
             }
-            EXPECT_EQ(PhysicalLocation::reg(x0),
+            EXPECT_EQ(ResolvedLocation::reg(x0),
                       output.assignments.result(mapped.id()));
             // All argument copies die Early and the result starts Late.
             EXPECT_TRUE(
@@ -4553,8 +4554,8 @@ def replace_equal():
         ASSERT_EQ(1u, machine.reference_map_count());
         const auto roots = machine.reference_map(ReferenceMapId(0));
         ASSERT_EQ(1u, roots.size());
-        std::optional<StackLocation> tagged_slot;
-        std::optional<StackLocation> double_slot;
+        std::optional<StackOffset> tagged_slot;
+        std::optional<StackOffset> double_slot;
         bool saw_call = false;
         for(Instruction instruction:
             machine.normal_entry_block()->instructions())
@@ -4563,21 +4564,24 @@ def replace_equal():
             {
                 ASSERT_FALSE(saw_call);
                 auto store = instruction.as<RegisterStoreStackInstruction>();
+                const StackOffset destination = store.destination();
                 EXPECT_EQ(StackLocationKind::SpillSlot,
-                          store.destination().kind());
+                          output.assignments.frame_layout()
+                              .unproject(destination)
+                              .kind());
                 auto &slot =
                     store.source().register_class() == RegisterClass::GPR
                         ? tagged_slot
                         : double_slot;
                 ASSERT_FALSE(slot.has_value());
-                slot = store.destination();
+                slot = destination;
             }
             else if(instruction.kind() == InstructionKind::NativeCallWithRefMap)
             {
                 ASSERT_TRUE(tagged_slot);
                 ASSERT_TRUE(double_slot);
                 EXPECT_NE(*tagged_slot, *double_slot);
-                EXPECT_EQ(PhysicalLocation::stack(*tagged_slot), roots.front());
+                EXPECT_EQ(ResolvedLocation::stack(*tagged_slot), roots.front());
                 saw_call = true;
             }
             else if(instruction.kind() == InstructionKind::RegisterLoadStack)
@@ -4589,7 +4593,7 @@ def replace_equal():
                 auto &slot = tagged_load ? tagged_slot : double_slot;
                 ASSERT_TRUE(slot);
                 EXPECT_EQ(*slot, load.source());
-                EXPECT_EQ(PhysicalLocation::reg(load.destination()),
+                EXPECT_EQ(ResolvedLocation::reg(load.destination()),
                           tagged_load ? output.assignments.input(unboxed, 0)
                                       : output.assignments.input(sum, 0));
                 slot.reset();
@@ -4636,8 +4640,8 @@ def replace_equal():
             }
             ASSERT_TRUE(compiled);
             expected_trusted_handler_thread = context.thread();
-            const uint64_t result = execute_published_jit(compiled.value().code,
-                                                          {}, context.thread());
+            const uint64_t result =
+                execute_published_jit(compiled.value(), {}, context.thread());
             expected_trusted_handler_thread = nullptr;
             EXPECT_EQ(static_cast<uint64_t>(Value::True().as.integer), result);
         };
@@ -4795,7 +4799,7 @@ def replace_equal():
                           .kind());
             EXPECT_EQ(guard.value().instruction_id(),
                       guard.side_exit_arguments()[1].instruction_id());
-            PhysicalLocation number = machine.assignments.input(
+            ResolvedLocation number = machine.assignments.input(
                 guard, guard.side_exit_arguments_operand_index);
             ASSERT_TRUE(number.is_register());
             EXPECT_EQ(RegisterClass::SIMD, number.reg().register_class());
@@ -4812,13 +4816,17 @@ def replace_equal():
             JitCompilerOptions{&execution_observer});
         ASSERT_TRUE(compiled);
         EXPECT_EQ(expected, execution_observer.levels);
-        EXPECT_EQ(machine.managed_frame_spill_extent,
-                  compiled.value().managed_frame_spill_extent);
+        const FrameLayout &expected_layout = machine.assignments.frame_layout();
+        EXPECT_TRUE(compiled.value().reference_maps().empty());
+        const FrameLayout &layout = compiled.value().frame_layout();
+        EXPECT_EQ(expected_layout.incoming_slots(), layout.incoming_slots());
+        EXPECT_EQ(expected_layout.spill_slots(), layout.spill_slots());
+        EXPECT_EQ(expected_layout.outgoing_slots(), layout.outgoing_slots());
         uint64_t input = static_cast<uint64_t>(Value::from_smi(42).as.integer);
-        EXPECT_EQ(input, execute_published_jit(compiled.value().code, {input}));
+        EXPECT_EQ(input, execute_published_jit(compiled.value(), {input}));
         EXPECT_EQ(static_cast<uint64_t>(Value::Ellipsis().as.integer),
                   execute_published_jit(
-                      compiled.value().code,
+                      compiled.value(),
                       {static_cast<uint64_t>(Value::None().as.integer)}));
     }
 
@@ -4929,7 +4937,7 @@ def replace_equal():
                 ASSERT_EQ(1u, entry->instructions().size());
                 Instruction ret = entry->instruction_at(0);
                 ASSERT_EQ(InstructionKind::BareReturn, ret.kind());
-                EXPECT_EQ(PhysicalLocation::reg(x0), assignments.input(ret, 0));
+                EXPECT_EQ(ResolvedLocation::reg(x0), assignments.input(ret, 0));
                 saw_machine = true;
             }
 
@@ -4972,9 +4980,9 @@ def replace_equal():
                     EXPECT_EQ(call.arguments()[0].instruction_id(),
                               call.arguments()[1].instruction_id());
                     const size_t first = call.arguments_operand_index;
-                    EXPECT_EQ(PhysicalLocation::reg(x1),
+                    EXPECT_EQ(ResolvedLocation::reg(x1),
                               assignments.input(call, first));
-                    EXPECT_EQ(PhysicalLocation::reg(x2),
+                    EXPECT_EQ(ResolvedLocation::reg(x2),
                               assignments.input(call, first + 1));
                     saw_call = true;
                 }
@@ -5099,7 +5107,7 @@ def replace_equal():
             if(coalesced)
             {
                 ASSERT_EQ(3u, output.graph->blocks().size());
-                ASSERT_EQ(PhysicalLocation::reg(x0),
+                ASSERT_EQ(ResolvedLocation::reg(x0),
                           assignments.result(comparison.id()));
                 ASSERT_EQ(yes->arguments(), terminal.true_edge()->arguments());
             }
@@ -5124,7 +5132,7 @@ def replace_equal():
             {
                 ASSERT_EQ(InstructionKind::RegisterMove,
                           rebuilt->instruction_at(1).kind());
-                ASSERT_EQ(PhysicalLocation::reg(x3),
+                ASSERT_EQ(ResolvedLocation::reg(x3),
                           assignments.input(terminal,
                                             terminal.condition_operand_index));
                 // CMP, boolean materialization, MOV, TST, branch. The old
@@ -5195,10 +5203,10 @@ def replace_equal():
         const auto &assignments = output.assignments;
         ASSERT_EQ(InstructionKind::RegisterMove,
                   output.graph->normal_entry_block()->instruction_at(0).kind());
-        ASSERT_EQ(PhysicalLocation::reg(x0), assignments.result(lhs.id()));
-        ASSERT_EQ(PhysicalLocation::reg(x2),
+        ASSERT_EQ(ResolvedLocation::reg(x0), assignments.result(lhs.id()));
+        ASSERT_EQ(ResolvedLocation::reg(x2),
                   assignments.input(comparison, comparison.lhs_operand_index));
-        ASSERT_EQ(PhysicalLocation::reg(x0),
+        ASSERT_EQ(ResolvedLocation::reg(x0),
                   assignments.input(comparison, comparison.rhs_operand_index));
         ASSERT_NE(assignments.result(comparison.id()),
                   assignments.temporary(comparison.id(), 0));
@@ -5222,13 +5230,14 @@ def replace_equal():
         Block *entry = builder.emplace_block();
         // The first eight-byte slot beyond the signed nine-bit offset.
         builder.emplace_instruction<RegisterStoreStackInstruction>(
-            entry, StackLocation(StackLocationKind::SpillSlot, -264), v0);
+            entry, StackOffset(-264), v0);
         builder.emplace_instruction<UnconditionalBranchInstruction>(
             entry, builder.make_block_edge(entry, entry));
         CodeCache cache;
-        auto result = emit_aarch64_from_cfg(*builder.finalize(),
-                                            EffectiveAssignments({}, {}), cache,
-                                            no_runtime_targets());
+        auto result = emit_aarch64_from_cfg(
+            *builder.finalize(),
+            EffectiveAssignments({}, {}, FrameLayout(0, 0, 0)), cache,
+            no_runtime_targets());
         ASSERT_FALSE(result);
         EXPECT_EQ(JitCodeError::StackOffsetOutOfRange, result.error());
     }
@@ -5255,7 +5264,8 @@ calculate(5.0, 2.0)
         ASSERT_TRUE(fixture.jit_compile(L"calculate"));
         ASSERT_EQ(0u, fixture.code_object(L"calculate")
                           ->get_jit_code()
-                          ->managed_frame_spill_extent());
+                          ->frame_layout()
+                          .frame_size_in_slots());
         ThreadState *thread = fixture.thread();
         StackRoot<TValue<Float>> lhs(thread,
                                      thread->make_object_value<Float>(5.0));
@@ -5323,7 +5333,8 @@ calculate(5.0, 2.0)
                                      thread->make_object_value<Float>(1.0));
         CodeObject *code = fixture.code_object(L"calculate");
         JitCodeObject *compiled = code->get_jit_code();
-        ASSERT_EQ(0u, compiled->managed_frame_spill_extent());
+        EXPECT_TRUE(compiled->reference_maps().empty());
+        ASSERT_EQ(0u, compiled->frame_layout().frame_size_in_slots());
         alignas(16) std::array<Value, 64> frame;
         frame.fill(Value::not_present());
         Value *fp = frame.data() + 32;
@@ -5369,7 +5380,8 @@ subtract(5.0, 2.0)
         ASSERT_TRUE(fixture.is_jit_compiled(L"subtract"));
         ASSERT_EQ(0u, fixture.code_object(L"subtract")
                           ->get_jit_code()
-                          ->managed_frame_spill_extent());
+                          ->frame_layout()
+                          .frame_size_in_slots());
         ThreadState *thread = fixture.thread();
         std::string trace;
         auto invoke = [&](Value a, Value b) {
@@ -5442,7 +5454,7 @@ subtract(5.0, 2.0)
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;
-        EXPECT_EQ(0u, output.managed_frame_spill_extent);
+        EXPECT_EQ(0u, output.assignments.frame_layout().spill_slots());
         CodeCache cache;
         Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
             *output.graph, assignments, cache, boxing_targets(context));

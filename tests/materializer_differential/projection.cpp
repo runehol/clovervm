@@ -93,8 +93,8 @@ namespace cl::jit::differential
             throw std::runtime_error("unmapped stack location");
         }
 
-        Json copy(const Fixture &fixture, Instruction instruction,
-                  JointVerifier &verifier)
+        Json copy(const Fixture &fixture, const FrameLayout &layout,
+                  Instruction instruction, JointVerifier &verifier)
         {
             switch(instruction.kind())
             {
@@ -110,21 +110,23 @@ namespace cl::jit::differential
                     {
                         auto load =
                             instruction.as<RegisterLoadStackInstruction>();
-                        verifier.load(load.destination(), load.source());
+                        const StackLocation source =
+                            layout.unproject(load.source());
+                        verifier.load(load.destination(), source);
                         return Json::array(
                             {"load", register_name(fixture, load.destination()),
-                             stack_name(fixture, load.source(),
-                                        load.destination())});
+                             stack_name(fixture, source, load.destination())});
                     }
                 case InstructionKind::RegisterStoreStack:
                     {
                         auto store =
                             instruction.as<RegisterStoreStackInstruction>();
-                        verifier.store(store.destination(), store.source());
+                        const StackLocation destination =
+                            layout.unproject(store.destination());
+                        verifier.store(destination, store.source());
                         return Json::array(
                             {"store",
-                             stack_name(fixture, store.destination(),
-                                        store.source()),
+                             stack_name(fixture, destination, store.source()),
                              register_name(fixture, store.source())});
                     }
                 default:
@@ -241,7 +243,8 @@ namespace cl::jit::differential
                     if(input_.instruction_ids.contains(inst.id()))
                         break;
                     fresh(inst.id());
-                    body.push_back(copy(fixture_, inst, verifier));
+                    body.push_back(
+                        copy(fixture_, input_.frame_layout, inst, verifier));
                     ++cursor;
                 }
                 // Even an empty run must account for all changed destinations.

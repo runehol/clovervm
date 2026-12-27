@@ -274,8 +274,7 @@ actions and reports feasibility, bundles, acceptance bits and the final
 assignment in C++ bundle order. Complete partitions also report `publication`
 before graph attachment, using the same typed locations and destination-first
 moves as Lean. Spill indices follow the fixed cells. The runner reports
-`publication_error` if a used spill has an unsupported width or exceeds the
-signed offset limit in the Lean fixture layout.
+`publication_error` if a used spill has an unsupported width.
 
 Each action selects a slice by its current
 partition index. An unknown bundle fails the fixture. A missing slice or
@@ -383,9 +382,8 @@ the assignment. Fixed cells and register assignments retain their existing
 widths. GPR64Raw, GPR64Tagged and SIMD64 share the same slot numbering.
 `frameLayoutLaws` proves alignment, stable offsets and disjoint storage for
 distinct spill slots and fixed cells. Inspection and reference allocation
-still report logical spill IDs. If any used spill starts outside the signed
-32-bit byte range, the runner retains the assignment and reports
-`"publication_error": "frame_offset_overflow"` instead of a publication.
+still report logical spill IDs. Action decoding reserves enough signed
+offset space for one aligned spill per action.
 
 ## Materializer differential runner
 
@@ -412,8 +410,8 @@ and stack extents for each complete scheduled sequence. The
 assembles each input block once. It uses the same `projectOriginal` and
 `projectHelper` functions as the CFG lookups, emitting originals before
 helpers and preserving resolver copy order.
-The [mixed cycle](fixtures/mixed-cycle.json) uses two slot indices for
-the same bytes. Its [expected copies](fixtures/mixed-cycle.expected.json)
+The [mixed cycle](fixtures/mixed-cycle.json) uses the same byte offset in
+the header and outgoing argument area. Its [expected copies](fixtures/mixed-cycle.expected.json)
 retain the exact indices. The [widths fixture](fixtures/widths.json)
 checks that scratch saves use the incoming value's width in the
 [expected output](fixtures/widths.expected.json).

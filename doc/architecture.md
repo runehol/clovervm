@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Architecture contract |
 | Status | Accepted |
-| Implementation | Partial; this map distinguishes implemented runtime and JIT infrastructure from remaining work |
+| Implementation | Partial |
 | Scope | Repository-wide runtime, interpreter, object-model, memory, and JIT architecture |
 | Owning layers | All runtime and compiler layers; focused documents own their detailed contracts |
-| Validated against | `57c093f2` (2026-08-07); call adaptation checked against `fc13f0ee` (2026-10-24), generational collection at `b47c67f1` |
+| Validated against | `57c093f2` (2026-08-07). Call adaptation checked against `fc13f0ee` (2026-10-24), generational collection at `b47c67f1`. JIT reference map publication at `308bad6e` (2026-12-27) |
 | Supersedes | N/A |
 
 This document is the introductory map for clovervm's architecture. It explains
@@ -252,6 +252,7 @@ Detailed docs:
 - [JIT Compiler and IR](jit-compiler-and-ir.md)
 - [JIT Register Allocation](jit-register-allocation.md)
 - [JIT Register Allocation Materialization](jit-register-allocation-materialization.md)
+- [Precise Reference Maps for Compiled Frames](jit-reference-maps.md)
 - [JIT Transition Programs](jit-transition-program.md)
 - [Trusted Handler Declarations](trusted-handler-declarations.md)
 - [Semantic IR and Specialization](jit-semantic-ir-and-specialization.md)

@@ -37,29 +37,8 @@ namespace cl::jit
 
     namespace
     {
-        const char *stack_location_kind_name(StackLocationKind kind)
+        std::string format_register(PhysicalRegister reg)
         {
-            switch(kind)
-            {
-                case StackLocationKind::IncomingParameter:
-                    return "incoming_parameter";
-                case StackLocationKind::FrameHeader:
-                    return "frame_header";
-                case StackLocationKind::SpillSlot:
-                    return "spill_slot";
-                case StackLocationKind::OutgoingCallArgument:
-                    return "outgoing_call_argument";
-            }
-            fatal("invalid stack location kind in JIT dump");
-        }
-
-    }  // namespace
-
-    std::string format_physical_location(PhysicalLocation location)
-    {
-        if(location.is_register())
-        {
-            PhysicalRegister reg = location.reg();
             switch(reg.register_class())
             {
                 case RegisterClass::GPR:
@@ -71,13 +50,23 @@ namespace cl::jit
             }
             fatal("invalid register class in JIT dump");
         }
-        StackLocation stack = location.stack();
-        return fmt::format("{}({})", stack_location_kind_name(stack.kind()),
-                           stack.byte_offset());
-    }
 
-    namespace
-    {
+        std::string format_stack_offset(StackOffset offset)
+        {
+            const int64_t bytes = offset.byte_offset();
+            if(bytes == 0)
+                return "[fp]";
+            return bytes < 0 ? fmt::format("[fp - {}]", -bytes)
+                             : fmt::format("[fp + {}]", bytes);
+        }
+
+        std::string format_resolved_location(ResolvedLocation location)
+        {
+            return location.is_register()
+                       ? format_register(location.reg())
+                       : format_stack_offset(location.stack());
+        }
+
         class IRPrintState
         {
         public:
@@ -132,7 +121,7 @@ namespace cl::jit
                 {
                     fmt::format_to(
                         std::back_inserter(out), "@{}",
-                        format_physical_location(assignments_->result(id)));
+                        format_resolved_location(assignments_->result(id)));
                 }
             }
 
@@ -345,15 +334,14 @@ namespace cl::jit
                                             PhysicalRegister reg)
             {
                 attribute_separator(name);
-                write(format_physical_location(PhysicalLocation::reg(reg)));
+                write(format_register(reg));
             }
 
-            void attribute_StackLocation(std::string_view name,
-                                         StackLocation location)
+            void attribute_StackOffset(std::string_view name,
+                                       StackOffset offset)
             {
                 attribute_separator(name);
-                write(format_physical_location(
-                    PhysicalLocation::stack(location)));
+                write(format_stack_offset(offset));
             }
 
             void attribute_BytecodePCOffset(std::string_view name,
@@ -377,7 +365,7 @@ namespace cl::jit
                 {
                     if(i != 0)
                         write(", ");
-                    write(format_physical_location(roots[i]));
+                    write(format_resolved_location(roots[i]));
                 }
                 write("]");
             }
@@ -455,7 +443,7 @@ namespace cl::jit
                        state_.assignments())
                 {
                     write("@");
-                    write(format_physical_location(
+                    write(format_resolved_location(
                         assignments->input(instruction_, index)));
                 }
             }
@@ -528,36 +516,32 @@ namespace cl::jit
                                const Instruction &instruction)
         {
             // Explicit copies have locations in attributes and no SSA result.
-            auto copy = [&](PhysicalLocation destination, std::string_view name,
-                            PhysicalLocation source) {
+            auto copy = [&](std::string_view destination, std::string_view name,
+                            std::string_view source) {
                 fmt::format_to(std::back_inserter(out), "{} = {} {}",
-                               format_physical_location(destination), name,
-                               format_physical_location(source));
+                               destination, name, source);
             };
             switch(instruction.kind())
             {
                 case InstructionKind::RegisterMove:
                     {
                         auto move = instruction.as<RegisterMoveInstruction>();
-                        return copy(PhysicalLocation::reg(move.destination()),
-                                    "mov",
-                                    PhysicalLocation::reg(move.source()));
+                        return copy(format_register(move.destination()), "mov",
+                                    format_register(move.source()));
                     }
                 case InstructionKind::RegisterLoadStack:
                     {
                         auto load =
                             instruction.as<RegisterLoadStackInstruction>();
-                        return copy(PhysicalLocation::reg(load.destination()),
-                                    "load",
-                                    PhysicalLocation::stack(load.source()));
+                        return copy(format_register(load.destination()), "load",
+                                    format_stack_offset(load.source()));
                     }
                 case InstructionKind::RegisterStoreStack:
                     {
                         auto store =
                             instruction.as<RegisterStoreStackInstruction>();
-                        return copy(
-                            PhysicalLocation::stack(store.destination()),
-                            "store", PhysicalLocation::reg(store.source()));
+                        return copy(format_stack_offset(store.destination()),
+                                    "store", format_register(store.source()));
                     }
                 default:
                     break;

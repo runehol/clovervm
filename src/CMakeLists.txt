@@ -190,8 +190,13 @@ add_library(libclovervm_objects OBJECT
     jit/aarch64_transition.h
     jit/allocation_constraints.cpp
     jit/allocation_constraints.h
+    jit/frame_layout.cpp
+    jit/frame_layout.h
     jit/physical_location.h
+    jit/resolved_location.h
     jit/reference_map.h
+    jit/reference_map_table.cpp
+    jit/reference_map_table.h
     jit/allocation_target.h
     jit/regalloc/allocation_state.cpp
     jit/regalloc/allocation_state.h

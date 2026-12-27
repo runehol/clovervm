@@ -51,6 +51,32 @@ class CampaignTests(unittest.TestCase):
                     writes[key] = dst[0]
                 types.update(writes)
 
+    def check_frame(self, slots):
+        self.assertEqual(len(slots), len({(slot["kind"], slot["byte_offset"]) for slot in slots}))
+        spills = outgoing = 0
+        for slot in slots:
+            self.assertEqual(slot["byte_offset"] % 8, 0)
+            index = slot["byte_offset"] // 8
+            if slot["kind"] == "frame_header":
+                self.assertIn(index, range(4))
+            elif slot["kind"] == "incoming_parameter":
+                self.assertIn(index, range(4, 2**28))
+            elif slot["kind"] == "spill_slot":
+                self.assertLess(index, 0)
+                spills = max(spills, -index)
+            else:
+                self.assertEqual(slot["kind"], "outgoing_call_argument")
+                self.assertGreaterEqual(index, 0)
+                outgoing = max(outgoing, index + 1)
+        # Both reservations round up independently to 16 bytes.
+        self.assertLessEqual((spills + 1) // 2 + (outgoing + 1) // 2, 2**27)
+
+    def test_directed_fixture_frames(self):
+        for path in FIXTURES.glob("*.json"):
+            if not path.name.endswith(".expected.json"):
+                with self.subTest(path=path.name):
+                    self.check_frame(json.loads(path.read_bytes())["stack_slots"])
+
     @settings(max_examples=100, deadline=None)
     @given(fixture=valid_fixtures())
     def test_generation_invariants(self, fixture):
@@ -59,9 +85,8 @@ class CampaignTests(unittest.TestCase):
             self.assertEqual(len(set(pair.values())), 2)
             for register in pair.values():
                 self.assertIn(register, range(64))
-        slots = fixture["stack_slots"]
-        self.assertLessEqual(len(slots), 6)
-        self.assertEqual(len(slots), len({(slot["kind"], slot["byte_offset"]) for slot in slots}))
+        self.assertLessEqual(len(fixture["stack_slots"]), 6)
+        self.check_frame(fixture["stack_slots"])
         blocks = fixture["blocks"]
         ids = {block["id"] for block in blocks}
         self.assertEqual(len(ids), len(blocks))

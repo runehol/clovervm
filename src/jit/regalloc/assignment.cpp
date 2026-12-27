@@ -202,11 +202,9 @@ namespace cl::jit::regalloc
                     {
                         const AllocationType type =
                             problem.bundle(state.slice(id).bundle).type;
-                        const auto fresh = state.spill_region.allocate(type);
-                        if(!fresh)
-                            return ReturnType::error(
-                                RegisterAllocationError::FrameOffsetOverflow);
-                        place(state, problem, id, FreePlacement{*fresh, 0});
+                        const PhysicalLocation fresh =
+                            state.spill_region.allocate(type);
+                        place(state, problem, id, FreePlacement{fresh, 0});
                         break;
                     }
                 case Blocked:

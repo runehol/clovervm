@@ -35,15 +35,15 @@ namespace cl::jit::regalloc
 
         // Start at each site and reconstruct each definition from its
         // occurrences and split points, independently of SliceCoverage.
-        std::vector<ReferenceMap>
+        std::vector<UnresolvedReferenceMap>
         check_maps(const PackedProblem &problem,
                    const RegisterAllocationResult &assigned,
                    std::span<const ReferenceMapSite> sites, size_t count)
         {
             OccurrenceAssignments locations;
-            std::vector<ReferenceMap> maps(count);
+            std::vector<UnresolvedReferenceMap> maps(count);
             publish_slices(problem, assigned, locations, sites, maps);
-            std::vector<ReferenceMap> expected(count);
+            std::vector<UnresolvedReferenceMap> expected(count);
             for(const ReferenceMapSite &site: sites)
                 for(size_t i = 0; i < problem.bundles.size(); ++i)
                 {

@@ -7,17 +7,16 @@
 | Implementation | Partial |
 | Scope | AArch64 compiled managed argument transport, call adaptation, cross-engine entry, return, and safepoint placement |
 | Owning layers | Call-site lowering owns guarded Python adaptation; the AArch64 backend owns argument and result locations; transition adapters own cross-engine reshuffling; the generic allocator and materializer implement the resulting fixed-location constraints and transfers |
-| Validated against | Bounded entry and recovery checked against `f97258db` (2026-12-04) |
+| Validated against | Bounded entry and recovery checked against `f97258db` (2026-12-04). Compiled entry and reference maps at `308bad6e` (2026-12-27) |
 | Supersedes | N/A |
 | Builds on | [CloverVM Function Calling Convention](function-calling-convention.md) |
 
 The implemented boundary enters published AArch64 code from the interpreter
 and supports normal return and side-exit recovery. Entry accepts up to eight
-logical parameters. The [entry check](../src/jit/aarch64_jit_entry.h)
-requires enough Value slots below FP for the larger of the interpreter
-frame extent and the published JIT spill extent. The two layouts
+logical parameters. The interpreter and compiled layouts
 [reuse the same storage](jit-register-allocation.md#managed-jit-frame).
-A pending safepoint uses interpreted `Enter`.
+[Compiled entry](../src/runtime/interpreter.cpp) bypasses interpreted
+`Enter`. A pending safepoint request waits for the next poll.
 Automatic tiering is opt-in. Stack-passed parameters and direct calls
 between compiled Python functions are future work. The compiled-call
 transport sections below describe that future design.
@@ -433,15 +432,16 @@ contracts rather than the ordinary result path.
 
 ## Safepoints and Side Exits
 
-Interpreted `Enter` handles a pending entry poll. On a compiled side exit,
-the transition executor restores the logical frame state and clears
-below-FP padding and continuation slots omitted from the snapshot. Interpreter
-re-entry can then publish the recovered frame and poll.
+Interpreted `Enter` polls after initializing the frame. Compiled entry
+bypasses that instruction. Today a request waits for a poll after return
+or recovery. On a side exit, the transition executor restores the logical
+frame state and clears below-FP padding and continuation slots omitted
+from the snapshot before the interpreter can poll.
 
-For future direct compiled calls, one option is to poll before guarded adaptation. A
-tripped poll can then reuse the pre-call Snapshot and the same recovery
-reshuffler used by an IC mismatch. If a later lowering places the poll after
-adaptation, it must publish the corresponding committed state precisely.
+The [proposed compiled poll](jit-reference-maps.md#first-executable-poll)
+uses the reference map for its machine continuation and resumes in the
+same activation. A failed call guard uses its own snapshot to reconstruct
+the interpreter state. The two operations have independent metadata.
 
 ## Desired Direction: Demand-Driven Frame State
 

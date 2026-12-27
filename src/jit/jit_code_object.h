@@ -2,12 +2,13 @@
 #define CL_JIT_CODE_OBJECT_H
 
 #include "jit/code_cache_types.h"
+#include "jit/frame_layout.h"
+#include "jit/reference_map_table.h"
 #include "memory/native_layout_declarations.h"
 #include "object_model/heap_object.h"
 #include "object_model/value.h"
 
 #include <cstddef>
-#include <cstdint>
 #include <span>
 
 namespace cl::jit
@@ -23,7 +24,8 @@ namespace cl::jit
                       MachineAddress interpreter_tail_entry_thunk,
                       std::span<std::byte> constant_pool,
                       size_t tagged_value_count, size_t encoded_code_size,
-                      uint32_t managed_frame_spill_extent);
+                      FrameLayout frame_layout,
+                      ReferenceMapTable reference_maps);
 
         const CodeSlice &code() const { return code_; }
         MachineAddress entry() const { return code_.execute_address(); }
@@ -32,9 +34,10 @@ namespace cl::jit
             return interpreter_tail_entry_thunk_;
         }
         size_t encoded_code_size() const { return encoded_code_size_; }
-        uint32_t managed_frame_spill_extent() const
+        const FrameLayout &frame_layout() const { return frame_layout_; }
+        const ReferenceMapTable &reference_maps() const
         {
-            return managed_frame_spill_extent_;
+            return reference_maps_;
         }
 
         std::span<std::byte> constant_pool() { return constant_pool_; }
@@ -73,7 +76,8 @@ namespace cl::jit
         std::span<std::byte> constant_pool_;
         size_t tagged_value_count_;
         size_t encoded_code_size_;
-        uint32_t managed_frame_spill_extent_;
+        FrameLayout frame_layout_;
+        ReferenceMapTable reference_maps_;
     };
 
 }  // namespace cl::jit

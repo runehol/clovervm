@@ -75,9 +75,6 @@ namespace
                             UnsupportedSnapshotConsumer:
                             return "UnsupportedSnapshotConsumer";
                         case cl::jit::RegisterAllocationError::
-                            FrameOffsetOverflow:
-                            return "FrameOffsetOverflow";
-                        case cl::jit::RegisterAllocationError::
                             UnsupportedEntryArity:
                             return "UnsupportedEntryArity";
                         case cl::jit::RegisterAllocationError::
@@ -97,6 +94,8 @@ namespace
                             return "PoolOutOfRange";
                         case cl::jit::JitCodeError::StackOffsetOutOfRange:
                             return "StackOffsetOutOfRange";
+                        case cl::jit::JitCodeError::ReferenceMapTooLarge:
+                            return "ReferenceMapTooLarge";
                         case cl::jit::JitCodeError::UnsupportedInstruction:
                             return "UnsupportedInstruction";
                         case cl::jit::JitCodeError::AllocationFailure:

@@ -5,7 +5,13 @@ from dataclasses import dataclass, field
 from hypothesis import strategies as st
 
 
-KINDS = ("incoming_parameter", "frame_header", "spill_slot", "outgoing_call_argument")
+# Split the negative FP range evenly so both areas fit after alignment.
+STACK_CELLS = st.one_of(
+    st.tuples(st.just("incoming_parameter"), st.integers(4, 2**28 - 1)),
+    st.tuples(st.just("frame_header"), st.integers(0, 3)),
+    st.tuples(st.just("spill_slot"), st.integers(-(2**27), -1)),
+    st.tuples(st.just("outgoing_call_argument"), st.integers(0, 2**27 - 1)),
+)
 
 
 @dataclass
@@ -109,18 +115,16 @@ def valid_fixtures(draw, *, max_blocks=5, max_body=4, max_phases=3, max_assignme
         numbers = draw(st.lists(st.integers(0, 63), min_size=6, max_size=6, unique=True))
         scratch[name] = {"saved": numbers[0], "temporary": numbers[1]}
         registers[cls] = [f"{cls}{n}" for n in numbers[2:]]
-    offsets = draw(st.lists(st.integers(-(2**28), 2**28 - 1).map(lambda n: n * 8), max_size=6, unique=True))
-    slots = [{"kind": draw(st.sampled_from(KINDS)), "byte_offset": offset} for offset in offsets]
+    cells = draw(st.lists(STACK_CELLS, max_size=6, unique=True))
 
-    # Exercise equal offsets in distinct areas.
+    # Both argument areas can have writable cells at the same displacement.
     pair = None
-    if slots and len(slots) < 6 and draw(st.booleans()):
-        i = draw(st.integers(0, len(slots) - 1))
-        base = slots[i]
-        kinds = [kind for kind in KINDS if kind != base["kind"]]
-        slots.append({"kind": draw(st.sampled_from(kinds)), "byte_offset": base["byte_offset"]})
-        if base["kind"] != "frame_header" and slots[-1]["kind"] != "frame_header":
-            pair = i, len(slots) - 1
+    if len(cells) <= 4 and draw(st.booleans()):
+        used = {index for _, index in cells}
+        index = draw(st.integers(4, 2**27 - 1).filter(lambda i: i not in used))
+        pair = len(cells), len(cells) + 1
+        cells.extend([("incoming_parameter", index), ("outgoing_call_argument", index)])
+    slots = [{"kind": kind, "byte_offset": index * 8} for kind, index in cells]
     writable = [i for i, slot in enumerate(slots) if slot["kind"] != "frame_header"]
     ids = draw(st.lists(st.integers(0, 65535), min_size=1, max_size=max_blocks, unique=True))
     topology = []

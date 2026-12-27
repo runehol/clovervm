@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Implemented for GPR64Raw, GPR64Tagged and SIMD64 |
+| Implementation | Implemented |
 | Scope | Lowering scheduled transfers to Machine CFGs for JIT emission |
 | Owning layers | The allocator supplies assignments and transfers. The materializer lowers transfers and projects the CFG. The emitter consumes the result. |
-| Validated against | `61332164`, 2026-12-26. See the [verification record](#verification-record). |
+| Validated against | `61332164`, 2026-12-26. See the [verification record](#verification-record). Reference map projection at `308bad6e` (2026-12-27) |
 | Supersedes | The [original post-allocation rewrite](https://github.com/runehol/clovervm/blob/46934f7f8793e19bb43253987b728055d0230489/doc/jit-register-allocation.md#L104-L111) |
 | Producer | [JIT register allocation](jit-register-allocation.md#driver-interface) |
 
@@ -2181,19 +2181,21 @@ Machine projection currently accepts only eight-byte accesses.
 ### Allocator output
 
 The [driver](../src/jit/regalloc/allocator.cpp) calls `allocate_registers`
-and passes the resulting `RegisterAllocation` schedule to the materializer.
+and passes the schedule, frame layout and reference maps to the materializer.
 
 ```cpp
 auto [materialized, overlay] =
     materialize_cfg(session, graph, published.transfer_schedule,
-                    constraints.target().materialization_scratch());
+                    constraints.target().materialization_scratch(),
+                    published.frame_layout, std::move(published.reference_maps));
 ```
 
-The [schedule](../src/jit/transfer_schedule.h) is the materializer's only
-input from publication. The compilation session owns the original and
-rebuilt graphs. The driver moves the occurrence map and returned overlay
-into [`EffectiveAssignments`](#emitter-responsibilities). It returns the
-rebuilt graph pointer, effective assignments and spill extent together in
+The [Machine builder](../src/jit/cfg_materializer.cpp) projects each
+[reference map](jit-reference-maps.md#machine-graph-ownership) through the
+same layout as explicit loads and stores. The session owns the original
+and rebuilt graphs. The driver moves the occurrence map and returned overlay into
+[`EffectiveAssignments`](#emitter-responsibilities) alongside the frame layout.
+It returns the rebuilt graph pointer and effective assignments together in
 [`RegisterAllocatedCFG`](../src/jit/emission_assignments.h). The schedule
 can be discarded before observation and emission.
 
@@ -2259,10 +2261,12 @@ Inserted copies have explicit locations and need no assignment lookup.
 
 ### Shared frame layout
 
-Every stack operand carries an area and a signed 32-bit byte offset from
+Each stack operand in the transfer schedule carries an area and a signed 32-bit byte offset from
 that area's base. [Storage identity](../src/jit/transfer_storage.h) includes
 the area and the byte range determined by the offset and access width.
-Projection retains both area and offset for emission.
+Composition and move resolution preserve both fields. When constructing an
+explicit Machine copy, the builder uses [`FrameLayout::project`](../src/jit/frame_layout.cpp)
+to obtain the signed byte displacement from FP.
 
 Allocator-generated copies may read frame-header cells. After composition
 and move resolution, [`emit_copies`](../src/jit/cfg_materializer.cpp) calls
@@ -2275,7 +2279,7 @@ The [frame layout](jit-register-allocation.md#spill-slot-frame-layout)
 guarantees identical or disjoint cells. Half-open lifetimes allow a
 parallel reload and store to reuse an entire cell across register classes.
 All reads observe the incoming value. The next phase sees the new occupant.
-The materializer receives the final byte offsets and has no role in slot
+The materializer receives area-relative byte offsets and has no role in slot
 selection. The [transition adapter](../src/jit/aarch64_transition.cpp)
 converts aligned byte offsets back to frame slots.
 
@@ -2383,8 +2387,8 @@ vector of copies. A pending source holds a program location or a saved
 marker. Each emitted copy carries its allocation type once. Its register
 operands use the same alternatives as `RegisterAccess`. Projection maps
 `.saved` and `.temporary` to the [target bindings](#target-configuration)
-at that type. It preserves program register numbers, stack
-kinds and offsets. Frame layout has already resolved spill slots.
+at that type. It preserves program register numbers. Explicit loads and
+stores use FP-relative offsets, including for outgoing arguments.
 
 ### Machine instructions and verification
 
@@ -2395,14 +2399,13 @@ correspond to the alternatives of [`CopyOperation`](../src/jit/materializer_reso
 | Instruction | Destination attribute | Source attribute |
 |---|---|---|
 | `RegisterMove` | `PhysicalRegister` | `PhysicalRegister` of the same class |
-| `RegisterLoadStack` | `PhysicalRegister` | `StackLocation` |
-| `RegisterStoreStack` | `StackLocation` | `PhysicalRegister` |
+| `RegisterLoadStack` | `PhysicalRegister` | `StackOffset` |
+| `RegisterStoreStack` | `StackOffset` | `PhysicalRegister` |
 
 Both endpoints use [typed instruction attributes](../src/jit/instruction.h).
-Register class and number occupy one 32-bit word. Stack kind and signed
-frame offset occupy two words. Loads and stores place the stack attribute
-**first** for eight-byte alignment. Both fit in three inline slots. The table
-shows dataflow direction independently of storage order.
+Each endpoint occupies one 32-bit word. Loads and stores encode the signed
+FP-relative byte offset in slot 0 and the physical register in slot 1.
+The table shows dataflow direction independently of storage order.
 
 The [AArch64 instruction switch](../src/jit/aarch64_cfg_emitter.cpp)
 currently encodes the eight-byte operation for each register class.
@@ -2439,7 +2442,10 @@ bound at the exit and performs conversions such as `BoxF64` in the
 ## Emitter responsibilities
 
 [`EffectiveAssignments`](../src/jit/emission_assignments.h) owns
-the occurrence map and [branch ID overlay](#instruction-id-overlay).
+the occurrence map, frame layout and [branch ID overlay](#instruction-id-overlay).
+Each query projects a single `PhysicalLocation` to a `ResolvedLocation`.
+Register assignments pass through unchanged. Stack assignments use the
+same FP-relative byte offsets as explicit copies.
 Only a rebuilt conditional branch has both a new ID and a program input.
 Its operand key uses the original ID and unchanged index. Other inputs and all
 results use their own IDs. Temporary lookup translates the ID through
@@ -2612,7 +2618,8 @@ requires unique `(kind, byte_offset)` pairs. For example,
 A transfer from `xstack0` to `xstack1` must copy the value between areas.
 A transfer from `xstack0` to itself disappears. Lean retains the fixture index
 on the access. The [C++ projection](../tests/materializer_differential/projection.cpp)
-recovers it by kind and offset.
+uses the original fixture layout to unproject the FP-relative offset, then
+looks up the resulting area and byte offset.
 
 ### Differential cases
 

@@ -193,9 +193,11 @@ namespace cl::jit
         AllocationConstraints(
             AllocationTarget target,
             std::vector<InstructionAllocationConstraints> instruction_overrides,
+            uint32_t incoming_parameter_slots = 0,
             uint32_t outgoing_argument_slots = 0)
             : target_(std::move(target)),
               instruction_overrides_(std::move(instruction_overrides)),
+              incoming_parameter_slots_(incoming_parameter_slots),
               outgoing_argument_slots_(outgoing_argument_slots)
         {
         }
@@ -209,6 +211,10 @@ namespace cl::jit
         }
 
         // Number of Value slots, excluding alignment padding.
+        uint32_t incoming_parameter_slots() const
+        {
+            return incoming_parameter_slots_;
+        }
         uint32_t outgoing_argument_slots() const
         {
             return outgoing_argument_slots_;
@@ -217,6 +223,7 @@ namespace cl::jit
     private:
         AllocationTarget target_;
         std::vector<InstructionAllocationConstraints> instruction_overrides_;
+        uint32_t incoming_parameter_slots_;
         uint32_t outgoing_argument_slots_;
     };
 

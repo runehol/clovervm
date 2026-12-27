@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <optional>
 #include <utility>
+#include <vector>
 
 namespace cl::jit::regalloc
 {
@@ -22,8 +23,8 @@ namespace cl::jit::regalloc
         };
 
         void publish_roots(std::span<const ReferenceMapSite> sites,
-                           std::span<ReferenceMap> maps, const Bundle &bundle,
-                           const SliceCoverage &coverage,
+                           std::span<UnresolvedReferenceMap> maps,
+                           const Bundle &bundle, const SliceCoverage &coverage,
                            PhysicalLocation location)
         {
             if(location.is_stack() &&
@@ -57,10 +58,12 @@ namespace cl::jit::regalloc
         }
     }  // namespace
 
-    RegisterTransferPlan publish_slices(
-        const PackedProblem &problem, const RegisterAllocationResult &assigned,
-        OccurrenceAssignments &locations,
-        std::span<const ReferenceMapSite> sites, std::span<ReferenceMap> maps)
+    RegisterTransferPlan
+    publish_slices(const PackedProblem &problem,
+                   const RegisterAllocationResult &assigned,
+                   OccurrenceAssignments &locations,
+                   std::span<const ReferenceMapSite> sites,
+                   std::span<UnresolvedReferenceMap> maps)
     {
         assert(std::ranges::is_sorted(sites, {}, &ReferenceMapSite::position));
         size_t count = 0;
@@ -126,17 +129,16 @@ namespace cl::jit::regalloc
     RegisterAllocation publish(const ControlFlowGraph &graph,
                                const PackedProblem &problem,
                                const RegisterAllocationResult &assigned,
-                               std::span<const ReferenceMapSite> sites)
+                               std::span<const ReferenceMapSite> sites,
+                               FrameLayout frame_layout)
     {
-        RegisterAllocation result;
-        result.reference_maps.resize(graph.reference_map_count());
+        OccurrenceAssignments occurrences;
+        std::vector<UnresolvedReferenceMap> maps(graph.reference_map_count());
         RegisterTransferPlan transfers =
-            publish_slices(problem, assigned, result.occurrence_assignments,
-                           sites, result.reference_maps);
-        result.transfer_schedule = RegisterTransferSchedule::attach_transfers(
-            graph, std::move(transfers));
-        result.managed_frame_spill_extent =
-            assigned.managed_frame_spill_extent();
-        return result;
+            publish_slices(problem, assigned, occurrences, sites, maps);
+        return {std::move(occurrences),
+                RegisterTransferSchedule::attach_transfers(
+                    graph, std::move(transfers)),
+                std::move(maps), frame_layout};
     }
 }  // namespace cl::jit::regalloc

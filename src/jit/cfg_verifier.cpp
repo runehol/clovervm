@@ -91,27 +91,6 @@ namespace cl::jit
             return 0;
         }
 
-        bool valid_root_location(PhysicalLocation location,
-                                 InstructionKind owner)
-        {
-            const bool poll = owner == InstructionKind::PollWithRefMap;
-            if(location.is_register())
-                return poll &&
-                       location.reg().register_class() == RegisterClass::GPR;
-
-            switch(location.stack().kind())
-            {
-                case StackLocationKind::IncomingParameter:
-                case StackLocationKind::SpillSlot:
-                    return true;
-                case StackLocationKind::OutgoingCallArgument:
-                    return poll;
-                case StackLocationKind::FrameHeader:
-                    return false;
-            }
-            return false;
-        }
-
         CfgVerificationResult
         verify_reference_map(const ControlFlowGraph &graph,
                              Instruction instruction, std::vector<bool> &owned)
@@ -135,10 +114,12 @@ namespace cl::jit
 
             if(graph.ir_level() == IRLevel::Machine)
             {
-                absl::flat_hash_set<PhysicalLocation> seen;
-                for(PhysicalLocation location: graph.reference_map(id))
+                absl::flat_hash_set<ResolvedLocation> seen;
+                for(ResolvedLocation location: graph.reference_map(id))
                 {
-                    if(!valid_root_location(location, instruction.kind()))
+                    if(location.is_register() &&
+                       (instruction.kind() != InstructionKind::PollWithRefMap ||
+                        location.reg().register_class() != RegisterClass::GPR))
                         return invalid(
                             instruction_name(instruction) +
                             " has an illegal reference map location");
@@ -354,6 +335,38 @@ namespace cl::jit
         }
     }  // namespace
 
+    CfgVerificationResult
+    verify_reference_map_areas(const ControlFlowGraph &graph,
+                               std::span<const UnresolvedReferenceMap> maps)
+    {
+        assert(maps.size() == graph.reference_map_count());
+        if(maps.empty())
+            return {true, {}};
+
+        for(const Block *block: graph.blocks())
+        {
+            for(Instruction instruction: block->instructions())
+            {
+                if(!instruction.has_reference_map())
+                    continue;
+                const auto id = instruction.reference_map_id();
+                for(PhysicalLocation location: maps[id.value()].locations)
+                {
+                    if(!location.is_stack())
+                        continue;
+                    const auto area = location.stack().kind();
+                    if(area == StackLocationKind::FrameHeader ||
+                       (area == StackLocationKind::OutgoingCallArgument &&
+                        instruction.kind() != InstructionKind::PollWithRefMap))
+                        return invalid(
+                            instruction_name(instruction) +
+                            " has an illegal reference map stack area");
+                }
+            }
+        }
+        return {true, {}};
+    }
+
     CfgVerificationResult verify_cfg(const ControlFlowGraph &graph)
     {
         const std::vector<Block *> &blocks = graph.blocks();
@@ -511,16 +524,8 @@ namespace cl::jit
                     CL_JIT_INSTRUCTION_KIND_CASE(RegisterLoadStack)
                     CL_JIT_INSTRUCTION_KIND_CASE(RegisterStoreStack)
                     {
-                        // Both layouts put the two-word stack attribute first.
-                        if(!valid_stack_location_kind_attribute(
-                               instruction.slot(0)))
-                        {
-                            return invalid(
-                                instruction_name(instruction) +
-                                " has an invalid stack location kind");
-                        }
                         if(!valid_physical_register_attribute(
-                               instruction.slot(2)))
+                               instruction.slot(1)))
                         {
                             return invalid(
                                 instruction_name(instruction) +

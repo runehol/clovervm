@@ -142,6 +142,7 @@ namespace cl::jit
         EXPECT_EQ(0x20, code[2]);
         EXPECT_EQ(0x21, code[3]);
         EXPECT_EQ(0x30, code[4]);
+        EXPECT_EQ(4u, emitter.label_offset(target));
     }
 
     TEST(MachineCodeEmitter, KeepsConservativelyLongForwardRelaxation)
@@ -161,6 +162,7 @@ namespace cl::jit
             reinterpret_cast<uint8_t *>(allocation.writable_code().data());
         EXPECT_EQ(0x54, code[0]);
         EXPECT_EQ(0x51, code[4]);
+        EXPECT_EQ(5u, emitter.label_offset(target));
     }
 
     TEST(MachineCodeEmitter, AcceptsLabelResolvedBeforeUse)
@@ -175,6 +177,7 @@ namespace cl::jit
             take_allocation(emitter.finalize(*fixture.cache));
         EXPECT_EQ(0x51, *reinterpret_cast<uint8_t *>(
                             allocation.writable_code().data()));
+        EXPECT_EQ(0u, emitter.label_offset(target));
     }
 
     TEST(MachineCodeEmitter, RelocatesValuePoolLoadsUsingExecutableAddresses)

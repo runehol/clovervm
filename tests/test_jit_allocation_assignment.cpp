@@ -161,27 +161,6 @@ namespace cl::jit::regalloc
         test::check_assignment(test::target, problem, state);
     }
 
-    TEST(JitAssignment, FrameOverflowLeavesFailedSliceUnassigned)
-    {
-        const LiveRangeScan scan{
-            {definition(0, 1, LocationRequirement::fixed(x0)),
-             definition(1, 1, LocationRequirement::fixed(x1)),
-             definition(2, 1, LocationRequirement::any_location())},
-            {}};
-        ASSERT_TRUE(feasible(test::target, scan));
-        const auto problem = finalize(test::target, scan, pack(scan), uniform);
-        auto state = initial_allocation_state(test::target, problem, INT32_MIN);
-        const auto result =
-            assign(test::target, problem, uniform, std::move(state));
-        ASSERT_FALSE(result);
-        EXPECT_EQ(RegisterAllocationError::FrameOffsetOverflow, result.error());
-        EXPECT_EQ(x0, state.slice_assignment(SliceId(0)));
-        EXPECT_EQ(x1, state.slice_assignment(SliceId(1)));
-        EXPECT_FALSE(state.slice_assignment(SliceId(2)));
-        EXPECT_EQ(INT32_MIN, state.spill_region.boundary());
-        EXPECT_EQ(0u, state.spill_region.count(GPR64Raw));
-        test::check_assignment(test::target, problem, state);
-    }
     namespace
     {
         // Give each register one full demand or two disjoint half demands,

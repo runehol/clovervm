@@ -206,7 +206,7 @@ namespace cl::jit
         }
 
         size_t reference_map_count() const { return reference_maps_.size(); }
-        std::span<const PhysicalLocation> reference_map(ReferenceMapId id) const
+        std::span<const ResolvedLocation> reference_map(ReferenceMapId id) const
         {
             assert(id.value() < reference_maps_.size());
             return reference_maps_[id.value()].locations;

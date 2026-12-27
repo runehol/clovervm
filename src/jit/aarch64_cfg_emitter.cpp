@@ -10,6 +10,7 @@
 #include "jit/emission_assignments.h"
 #include "jit/instruction.h"
 #include "jit/machine_address_internal.h"
+#include "jit/reference_map_table.h"
 #include "jit/transition_program_emitter.h"
 #include "object_model/object.h"
 #include "object_model/shape.h"
@@ -28,6 +29,60 @@
 
 namespace cl::jit
 {
+    Result<void, JitCodeError>
+    add_aarch64_reference_map(ReferenceMapTableBuilder &builder,
+                              MachineAddress pc,
+                              std::span<const ResolvedLocation> locations)
+    {
+        constexpr int32_t slot_bytes = sizeof(Value);
+        uint32_t mask = 0;
+        std::vector<int32_t> slots;
+        for(ResolvedLocation location: locations)
+        {
+            if(location.is_register())
+            {
+                const PhysicalRegister reg = location.reg();
+                if(reg.register_class() != RegisterClass::GPR ||
+                   reg.number() >= 32)
+                    fatal("invalid AArch64 reference map register");
+                mask |= uint32_t{1} << reg.number();
+            }
+            else
+            {
+                const int32_t offset = location.stack().byte_offset();
+                if(offset % slot_bytes != 0)
+                    fatal("unaligned AArch64 reference map slot");
+                slots.push_back(offset / slot_bytes);
+            }
+        }
+        return builder.add(pc, slots, mask);
+    }
+
+    void ReferenceMapBindings::bind(AArch64MacroAssembler &assembler,
+                                    ReferenceMapId id)
+    {
+        auto &emitter = assembler.emitter();
+        const Label continuation = emitter.make_label();
+        emitter.resolve(continuation);
+        pending_.push_back({continuation, id});
+    }
+
+    Result<ReferenceMapTable, JitCodeError>
+    ReferenceMapBindings::finalize(const ControlFlowGraph &graph,
+                                   AArch64MacroAssembler &assembler,
+                                   MachineAddress code_address) const
+    {
+        ReferenceMapTableBuilder builder;
+        for(const auto &[continuation, id]: pending_)
+        {
+            const MachineAddress pc = code_address.offset_by(
+                assembler.emitter().label_offset(continuation));
+            CL_TRY(add_aarch64_reference_map(builder, pc,
+                                             graph.reference_map(id)));
+        }
+        return Result<ReferenceMapTable, JitCodeError>::ok(builder.finalize());
+    }
+
     namespace
     {
         constexpr XRegister Scratch0(16);
@@ -46,7 +101,7 @@ namespace cl::jit
             return labels.at(block);
         }
 
-        XRegister gpr(PhysicalLocation location)
+        XRegister gpr(ResolvedLocation location)
         {
             if(!location.is_register())
             {
@@ -60,7 +115,7 @@ namespace cl::jit
             return XRegister(reg.number());
         }
 
-        DRegister f64(PhysicalLocation location)
+        DRegister f64(ResolvedLocation location)
         {
             if(!location.is_register())
             {
@@ -79,14 +134,14 @@ namespace cl::jit
         bool stack_access_fits(Instruction instruction,
                                const EffectiveAssignments &assignments)
         {
-            auto fits = [](StackLocation slot) {
+            auto fits = [](StackOffset offset) {
                 return aarch64_detail::try_encode_load_store_address(
                            AArch64ManagedFramePointerRegister,
-                           slot.byte_offset(), sizeof(Value))
+                           offset.byte_offset(), sizeof(Value))
                     .has_value();
             };
             auto input_fits = [&](size_t index) {
-                PhysicalLocation source = assignments.input(instruction, index);
+                ResolvedLocation source = assignments.input(instruction, index);
                 return source.is_register() || fits(source.stack());
             };
             switch(instruction.kind())
@@ -414,12 +469,12 @@ namespace cl::jit
         }
     }  // namespace
 
-    static void generate_assembly(const ControlFlowGraph &graph,
-                                  const EffectiveAssignments &assignments,
-                                  const SideExitBindings &bindings,
-                                  AArch64MacroAssembler &assembler,
-                                  AArch64RuntimeTargets targets)
+    static ReferenceMapBindings generate_assembly(
+        const ControlFlowGraph &graph, const EffectiveAssignments &assignments,
+        const SideExitBindings &bindings, AArch64MacroAssembler &assembler,
+        AArch64RuntimeTargets targets)
     {
+        ReferenceMapBindings reference_maps;
         const std::vector<const Block *> layout =
             ordered_blocks(graph, BlockOrder::Forward);
         const Block *entry = graph.normal_entry_block();
@@ -709,7 +764,7 @@ namespace cl::jit
 
                 CL_JIT_MACHINE_INSTRUCTION_CASE(BoxF64, box_instruction)
                 {
-                    PhysicalLocation source = assignments.input(
+                    ResolvedLocation source = assignments.input(
                         box_instruction, box_instruction.source_operand_index);
                     if(source.is_register())
                     {
@@ -902,7 +957,7 @@ namespace cl::jit
                                .encoding() ==
                            AArch64InterpreterPcRegister.encoding());
 
-                    PhysicalLocation previous_frame_pointer = assignments.input(
+                    ResolvedLocation previous_frame_pointer = assignments.input(
                         return_instruction,
                         return_instruction
                             .previous_frame_pointer_operand_index);
@@ -1072,18 +1127,19 @@ namespace cl::jit
             assembler.adr(XRegister(16), entry);
             assembler.b(targets.side_exit_thunk, XRegister(17));
         }
+        return reference_maps;
     }
 
-    void generate_aarch64_assembly(const ControlFlowGraph &graph,
-                                   const EffectiveAssignments &assignments,
-                                   AArch64MacroAssembler &assembler,
-                                   AArch64RuntimeTargets targets)
+    ReferenceMapBindings generate_aarch64_assembly(
+        const ControlFlowGraph &graph, const EffectiveAssignments &assignments,
+        AArch64MacroAssembler &assembler, AArch64RuntimeTargets targets)
     {
         assert(graph.is_published());
         assert(graph.ir_level() == IRLevel::Machine);
         const SideExitBindings bindings =
             build_aarch64_side_exit_bindings(graph, assignments);
-        generate_assembly(graph, assignments, bindings, assembler, targets);
+        return generate_assembly(graph, assignments, bindings, assembler,
+                                 targets);
     }
 
     namespace
@@ -1096,16 +1152,20 @@ namespace cl::jit
                       AArch64RuntimeTargets targets)
         {
             AArch64MacroAssembler assembler(pool_mode);
-            generate_assembly(graph, assignments, bindings, assembler, targets);
+            const ReferenceMapBindings reference_maps = generate_assembly(
+                graph, assignments, bindings, assembler, targets);
             CodeAllocation allocation =
                 CL_TRY(assembler.emitter().finalize(cache));
+            ReferenceMapTable table = CL_TRY(reference_maps.finalize(
+                graph, assembler, allocation.code.execute_address()));
             size_t tagged_value_count =
                 assembler.emitter().tagged_value_count();
             CL_TRY(cache.publish(allocation));
             return Result<PublishedCode, JitCodeError>::ok(PublishedCode(
                 allocation.code, allocation.constant_pool(),
                 allocation.constant_pool_address(), tagged_value_count,
-                allocation.encoded_code_size()));
+                allocation.encoded_code_size(), assignments.frame_layout(),
+                std::move(table)));
         }
     }  // namespace
 

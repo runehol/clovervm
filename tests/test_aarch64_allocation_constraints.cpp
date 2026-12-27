@@ -295,6 +295,7 @@ namespace cl::jit
         ASSERT_TRUE(constraints_result);
         const AllocationConstraints &constraints = constraints_result.value();
 
+        EXPECT_EQ(2u, constraints.incoming_parameter_slots());
         for(size_t i = 0; i < arguments.size(); ++i)
         {
             const auto *argument = find_override(constraints, arguments[i]);
@@ -491,6 +492,7 @@ namespace cl::jit
         auto result = make_aarch64_allocation_constraints(graph);
         ASSERT_TRUE(result);
         const auto &constraints = result.value();
+        EXPECT_EQ(0u, constraints.incoming_parameter_slots());
         EXPECT_EQ(3u, constraints.outgoing_argument_slots());
         const auto *mapped = find_override(constraints, native);
         ASSERT_NE(nullptr, mapped);

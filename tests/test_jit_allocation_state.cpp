@@ -189,11 +189,10 @@ namespace cl::jit::regalloc
         SpillRegion &region = state.spill_region;
         EXPECT_EQ(0, region.boundary());
 
-        const auto tagged = region.allocate(GPR64Tagged);
-        const auto unboxed = region.allocate(SIMD64);
-        ASSERT_TRUE(tagged && unboxed);
-        const Storage first = storage(GPR64Tagged, *tagged);
-        const Storage second = storage(SIMD64, *unboxed);
+        const PhysicalLocation tagged = region.allocate(GPR64Tagged);
+        const PhysicalLocation unboxed = region.allocate(SIMD64);
+        const Storage first = storage(GPR64Tagged, tagged);
+        const Storage second = storage(SIMD64, unboxed);
         EXPECT_EQ(Storage(StackExtent{{StackLocationKind::SpillSlot, -8}, 8}),
                   first);
         EXPECT_EQ(Storage(StackExtent{{StackLocationKind::SpillSlot, -16}, 8}),
@@ -228,16 +227,15 @@ namespace cl::jit::regalloc
         };
         EXPECT_EQ(0u, extent());
 
-        const auto first = region.allocate(GPR64Tagged);
-        ASSERT_TRUE(first);
+        const PhysicalLocation first = region.allocate(GPR64Tagged);
         EXPECT_EQ(1u, extent());
-        EXPECT_EQ(*first, region.slot(SIMD64, 0));
+        EXPECT_EQ(first, region.slot(SIMD64, 0));
         EXPECT_EQ(1u, extent());
 
         // Alignment leaves eight bytes between the two spills.
-        ASSERT_TRUE(region.allocate(SIMD128));
+        (void)region.allocate(SIMD128);
         EXPECT_EQ(4u, extent());
-        ASSERT_TRUE(region.allocate(SIMD64));
+        (void)region.allocate(SIMD64);
         EXPECT_EQ(5u, extent());
     }
 
@@ -259,11 +257,10 @@ namespace cl::jit::regalloc
             initial_allocation_state(test::target, {}, initial);
         SpillRegion &region = state.spill_region;
         const auto check = [&](AllocationType type, int32_t expected) {
-            const auto location = region.allocate(type);
-            ASSERT_TRUE(location);
-            ASSERT_TRUE(location->is_stack());
-            EXPECT_EQ(StackLocationKind::SpillSlot, location->stack().kind());
-            EXPECT_EQ(expected, location->stack().byte_offset());
+            const PhysicalLocation location = region.allocate(type);
+            ASSERT_TRUE(location.is_stack());
+            EXPECT_EQ(StackLocationKind::SpillSlot, location.stack().kind());
+            EXPECT_EQ(expected, location.stack().byte_offset());
             EXPECT_EQ(expected, region.boundary());
         };
         check(GPR64Raw, -56);
@@ -279,26 +276,25 @@ namespace cl::jit::regalloc
     {
         using enum AllocationType;
         SpillRegion region(0);
-        const auto first = region.allocate(GPR64Raw);
-        const auto narrow = region.allocate(GPR32Raw);
-        const auto second = region.allocate(SIMD64);
-        const auto wide = region.allocate(SIMD128);
-        const auto third = region.allocate(GPR64Tagged);
-        ASSERT_TRUE(first && narrow && second && wide && third);
+        const PhysicalLocation first = region.allocate(GPR64Raw);
+        const PhysicalLocation narrow = region.allocate(GPR32Raw);
+        const PhysicalLocation second = region.allocate(SIMD64);
+        const PhysicalLocation wide = region.allocate(SIMD128);
+        const PhysicalLocation third = region.allocate(GPR64Tagged);
         const int32_t boundary = region.boundary();
 
         for(AllocationType type: {GPR64Raw, GPR64Tagged, SIMD64})
         {
             ASSERT_EQ(3u, region.count(type));
-            EXPECT_EQ(*first, region.slot(type, 0));
-            EXPECT_EQ(*second, region.slot(type, 1));
-            EXPECT_EQ(*third, region.slot(type, 2));
+            EXPECT_EQ(first, region.slot(type, 0));
+            EXPECT_EQ(second, region.slot(type, 1));
+            EXPECT_EQ(third, region.slot(type, 2));
         }
         // GPR32Raw reserves eight bytes but cannot reuse an eight-byte slot.
         ASSERT_EQ(1u, region.count(GPR32Raw));
-        EXPECT_EQ(*narrow, region.slot(GPR32Raw, 0));
+        EXPECT_EQ(narrow, region.slot(GPR32Raw, 0));
         ASSERT_EQ(1u, region.count(SIMD128));
-        EXPECT_EQ(*wide, region.slot(SIMD128, 0));
+        EXPECT_EQ(wide, region.slot(SIMD128, 0));
         EXPECT_EQ(boundary, region.boundary());
     }
 
@@ -327,11 +323,10 @@ namespace cl::jit::regalloc
             {
                 const uint8_t width = byte_width(type);
                 const size_t index = region.count(type);
-                const auto location = region.allocate(type);
-                ASSERT_TRUE(location);
-                ASSERT_TRUE(location->is_stack());
+                const PhysicalLocation location = region.allocate(type);
+                ASSERT_TRUE(location.is_stack());
                 const StackExtent extent =
-                    std::get<StackExtent>(storage(type, *location));
+                    std::get<StackExtent>(storage(type, location));
                 EXPECT_EQ(0, extent.location.byte_offset() % width);
                 EXPECT_LE(extent.location.byte_offset() + width, initial);
                 EXPECT_FALSE(interferes(extent, fixed));
@@ -370,20 +365,15 @@ namespace cl::jit::regalloc
                         check(initial, first, second, third);
     }
 
-    TEST(JitAllocationState, SpillOverflowPreservesBoundaryAndSlots)
+    TEST(JitAllocationState, SpillCanStartAtMinimumOffset)
     {
         constexpr int32_t lowest = std::numeric_limits<int32_t>::min();
         SpillRegion region(lowest + 15);
-        EXPECT_FALSE(region.allocate(AllocationType::SIMD128));
-        EXPECT_EQ(0u, region.count(AllocationType::SIMD128));
-        EXPECT_EQ(lowest + 15, region.boundary());
-        const auto last = region.allocate(AllocationType::GPR64Raw);
-        ASSERT_TRUE(last);
-        EXPECT_EQ(lowest, last->stack().byte_offset());
-        EXPECT_FALSE(region.allocate(AllocationType::GPR64Raw));
+        const PhysicalLocation last = region.allocate(AllocationType::GPR64Raw);
+        EXPECT_EQ(lowest, last.stack().byte_offset());
         EXPECT_EQ(lowest, region.boundary());
         ASSERT_EQ(1u, region.count(AllocationType::GPR64Raw));
-        EXPECT_EQ(*last, region.slot(AllocationType::GPR64Raw, 0));
+        EXPECT_EQ(last, region.slot(AllocationType::GPR64Raw, 0));
     }
 
     TEST(JitAllocationState, OneUnassignedWholeSlicePerBundle)

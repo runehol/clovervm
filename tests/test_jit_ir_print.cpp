@@ -52,13 +52,11 @@ namespace cl::jit
     {
         CompilationSession session{test::compiler_thread()};
         std::vector<ReferenceMap> maps(3);
-        maps[0].locations = {PhysicalLocation::reg({RegisterClass::GPR, 9})};
-        maps[2].locations = {
-            PhysicalLocation::reg({RegisterClass::GPR, 3}),
-            PhysicalLocation::stack({StackLocationKind::SpillSlot, -8}),
-            PhysicalLocation::stack({StackLocationKind::IncomingParameter, 32}),
-            PhysicalLocation::stack(
-                {StackLocationKind::OutgoingCallArgument, 32})};
+        maps[0].locations = {ResolvedLocation::reg({RegisterClass::GPR, 9})};
+        maps[2].locations = {ResolvedLocation::reg({RegisterClass::GPR, 3}),
+                             ResolvedLocation::stack(StackOffset(-8)),
+                             ResolvedLocation::stack(StackOffset(32)),
+                             ResolvedLocation::stack(StackOffset(-32))};
         auto builder = GraphBuilder::machine(session, std::move(maps));
         Block *entry = builder.emplace_block();
         auto value = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -69,19 +67,17 @@ namespace cl::jit
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(value));
         const ControlFlowGraph *graph = builder.finalize();
-        EXPECT_EQ(
-            "poll_with_ref_map {reference_map_id = rm2 [x3, spill_slot(-8), "
-            "incoming_parameter(32), outgoing_call_argument(32)]}",
-            format_instruction(*graph, poll));
-        EXPECT_EQ(
-            "graph {\n"
-            "bb0(%0):\n"
-            "  poll_with_ref_map {reference_map_id = rm2 [x3, spill_slot(-8), "
-            "incoming_parameter(32), outgoing_call_argument(32)]}\n"
-            "  poll_with_ref_map {reference_map_id = rm1 []}\n"
-            "  bare_return %0\n"
-            "}\n",
-            format_ir(*graph));
+        EXPECT_EQ("poll_with_ref_map {reference_map_id = rm2 [x3, [fp - 8], "
+                  "[fp + 32], [fp - 32]]}",
+                  format_instruction(*graph, poll));
+        EXPECT_EQ("graph {\n"
+                  "bb0(%0):\n"
+                  "  poll_with_ref_map {reference_map_id = rm2 [x3, [fp - 8], "
+                  "[fp + 32], [fp - 32]]}\n"
+                  "  poll_with_ref_map {reference_map_id = rm1 []}\n"
+                  "  bare_return %0\n"
+                  "}\n",
+                  format_ir(*graph));
     }
 
     TEST(JitIRPrint, PrintsDenseValuesAndPositionalOperands)
@@ -120,8 +116,12 @@ namespace cl::jit
         PhysicalRegister src(RegisterClass::GPR, 1);
         PhysicalRegister dst(RegisterClass::GPR, 2);
         PhysicalRegister fp(RegisterClass::SIMD, 3);
-        StackLocation spill(StackLocationKind::SpillSlot, -17);
+        StackOffset spill(-17);
         builder.emplace_instruction<RegisterMoveInstruction>(entry, dst, src);
+        builder.emplace_instruction<RegisterLoadStackInstruction>(
+            entry, StackOffset(32), dst);
+        builder.emplace_instruction<RegisterLoadStackInstruction>(
+            entry, StackOffset(0), src);
         builder.emplace_instruction<RegisterLoadStackInstruction>(entry, spill,
                                                                   fp);
         builder.emplace_instruction<RegisterStoreStackInstruction>(entry, spill,
@@ -132,8 +132,10 @@ namespace cl::jit
         EXPECT_EQ("graph {\n"
                   "bb0(%0):\n"
                   "  x2 = mov x1\n"
-                  "  v3 = load spill_slot(-17)\n"
-                  "  spill_slot(-17) = store v3\n"
+                  "  x2 = load [fp + 32]\n"
+                  "  x1 = load [fp]\n"
+                  "  v3 = load [fp - 17]\n"
+                  "  [fp - 17] = store v3\n"
                   "  bare_return %0\n"
                   "}\n",
                   format_ir(*builder.finalize()));
@@ -284,11 +286,11 @@ namespace cl::jit
         const auto &assignments = output.assignments;
         EXPECT_EQ("graph {\n"
                   "bb0(%0@x0, %1@x1):\n"
-                  "  spill_slot(-8) = store x1\n"
+                  "  [fp - 8] = store x1\n"
                   "  %2 = inline_tag_guard_with_side_exit %0@x0, "
-                  "[%1@spill_slot(-8)] "
+                  "[%1@[fp - 8]] "
                   "{expected_class = smi, side_exit_region = sr0}\n"
-                  "  x0 = load spill_slot(-8)\n"
+                  "  x0 = load [fp - 8]\n"
                   "  bare_return %1@x0\n"
                   "}\n",
                   format_ir(*output.graph, assignments));

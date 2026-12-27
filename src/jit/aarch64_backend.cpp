@@ -50,8 +50,6 @@ namespace cl::jit
             return Result<RegisterAllocatedCFG, AArch64CompilationError>::error(
                 std::move(allocation).error());
         }
-        allocation.value().outgoing_argument_slots =
-            constraints.value().outgoing_argument_slots();
         if(options.observer != nullptr)
         {
             const RegisterAllocatedCFG &machine = allocation.value();
@@ -62,7 +60,7 @@ namespace cl::jit
             std::move(allocation).value());
     }
 
-    Result<AArch64CompiledCode, AArch64CompilationError>
+    Result<PublishedCode, AArch64CompilationError>
     compile_to_aarch64(CompilationSession &session, ControlFlowGraph &graph,
                        CodeCache &cache, MachineAddress side_exit_thunk,
                        const JitCompilerOptions &options)
@@ -70,12 +68,12 @@ namespace cl::jit
         ThreadState &thread = session.thread_state();
         auto stubs = thread.get_machine()->aarch64_stubs(thread);
         if(!stubs)
-            return Result<AArch64CompiledCode, AArch64CompilationError>::error(
+            return Result<PublishedCode, AArch64CompilationError>::error(
                 stubs.error());
         auto allocation = lower_to_aarch64_machine_ir(session, graph, options);
         if(!allocation)
         {
-            return Result<AArch64CompiledCode, AArch64CompilationError>::error(
+            return Result<PublishedCode, AArch64CompilationError>::error(
                 std::move(allocation).error());
         }
         const RegisterAllocatedCFG &machine = allocation.value();
@@ -84,11 +82,11 @@ namespace cl::jit
                                   {side_exit_thunk, (*stubs)->box_f64()});
         if(!emission)
         {
-            return Result<AArch64CompiledCode, AArch64CompilationError>::error(
+            return Result<PublishedCode, AArch64CompilationError>::error(
                 std::move(emission).error());
         }
-        return Result<AArch64CompiledCode, AArch64CompilationError>::ok(
-            {std::move(emission).value(), machine.managed_frame_spill_extent});
+        return Result<PublishedCode, AArch64CompilationError>::ok(
+            std::move(emission).value());
     }
 
 }  // namespace cl::jit

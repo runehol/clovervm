@@ -161,9 +161,9 @@ unpublished allocation leaves its storage consumed but restores platform
 code-write protection. After final emission,
 `CodeCache::publish(allocation)` restores code-write protection before
 performing instruction-cache synchronization and making the executable view
-callable. The backend then combines that published allocation with the
-emitter-owned tagged-prefix count to construct `PublishedCode`; the cache does
-not interpret the pool.
+callable. The backend constructs `PublishedCode` from the allocation,
+tagged-prefix count, frame layout and reference map table. The compiler
+moves the table into the managed `JitCodeObject` after observer notification.
 
 Failure to allocate a slab while proposing placement abandons this JIT
 compilation and continues execution in the interpreter; it does not set Python

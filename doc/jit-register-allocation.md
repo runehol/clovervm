@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Implemented for the AArch64 JIT |
+| Implementation | Implemented |
 | Scope | MachineSSA scanning, register allocation, publication and the interface to materialization |
 | Owning layers | Target preparation, register allocator, materializer and backend |
-| Validated against | `317cb402` on 2026-12-26 |
+| Validated against | `317cb402` on 2026-12-26. Reference map publication at `308bad6e` (2026-12-27) |
 | Supersedes | The original register allocator design and its separate strategies and proofs document |
 
 The [production driver](../src/jit/regalloc/allocator.cpp) turns a published
@@ -63,26 +63,26 @@ The backend ensures that distinct areas occupy disjoint memory in each frame.
 
 - `allocate_registers` returns `RegisterAllocation`. It owns the occurrence
   map, transfer schedule and [reference maps](jit-reference-maps.md#representation-and-ownership)
-  indexed by original graph IDs. It reports the spill extent in `Value`
-  slots. The internal bundles and slices die here.
-- `allocate_and_materialize` moves the reference maps into the Machine
+  indexed by original graph IDs. After assignment the driver constructs a
+  [`FrameLayout`](../src/jit/frame_layout.h) from the incoming parameter count
+  on the stack, the spill extent and the maximum outgoing stack argument
+  count. The internal bundles and slices die here.
+- `allocate_and_materialize` projects reference maps into the Machine
   graph, preserving unused indices and leaving MachineSSA unchanged.
   It consumes the schedule and returns
   [`RegisterAllocatedCFG`](../src/jit/emission_assignments.h). The compilation
-  session owns the rebuilt graph. The result keeps the spill extent and
-  `EffectiveAssignments`, which owns the occurrence map and the ID overlay
-  for rebuilt branches. The schedule can be discarded.
+  session owns the rebuilt graph. The result keeps `EffectiveAssignments`,
+  which owns the frame layout, occurrence map and ID overlay for rebuilt
+  branches. The schedule can be discarded.
 - The [AArch64 constraint builder](../src/jit/aarch64_allocation_constraints.cpp)
-  records the maximum number of outgoing stack arguments in
-  `AllocationConstraints`. After materialization the [backend](../src/jit/aarch64_backend.cpp)
-  copies this count to `RegisterAllocatedCFG::outgoing_argument_slots`.
-  The count excludes alignment padding and is separate from the spill extent.
+  records both argument counts in `AllocationConstraints`. They exclude
+  register arguments and alignment padding. The layout rounds the spill and
+  outgoing areas independently when computing the reservation below FP.
 
 The [driver errors](../src/jit/register_allocation_error.h) distinguish
 unsupported arities (`UnsupportedEntryArity` and `UnsupportedNativeCallArity`),
-an unsupported scan (`UnsupportedSnapshotConsumer`),
-a blocked assignment (`UnsatisfiableRegisterConstraints`) and exhaustion
-of the signed byte-offset representation (`FrameOffsetOverflow`).
+an unsupported scan (`UnsupportedSnapshotConsumer`) and
+a blocked assignment (`UnsatisfiableRegisterConstraints`).
 
 ### Proof boundary
 
@@ -1962,9 +1962,8 @@ The [C++ assignment loop](../src/jit/regalloc/assignment.cpp) chooses a
 step for the selected slice. Selection updates only search
 scratch and conflict marks. The decision holds no references to slices or
 occupancy. Discard the saved probes before applying any decision. A
-`FreshSpill` decision grows the frame only during application. If its
-offset cannot be represented, report `FrameOffsetOverflow` and leave the slice
-unassigned. A blocked slice also remains unassigned.
+`FreshSpill` decision grows the frame only during application.
+A blocked slice remains unassigned.
 
 Check the [requirement summary](#slice-location-requirements) first.
 `Incompatible` admits no placement. Go directly to a
@@ -2815,7 +2814,7 @@ position and edge transfers by edge ID. The differential runner compares
 these groups with Lean without constructing a graph.
 
 In the JIT, `publish` [attaches](#transfer-placement) these transfers to
-the original graph by ID and records the spill extent. The materializer
+the original graph by ID and stores the frame layout. The materializer
 consumes the resulting schedule.
 
 For each `EdgeArgument`, visit its [incident entries](#finalizing-bundles).
@@ -2849,10 +2848,10 @@ entry per scanned occurrence, including operands, results, temporaries,
 clobbers, recovery uses, edge arguments and parameters.
 
 After materialization, [`RegisterAllocatedCFG`](../src/jit/emission_assignments.h)
-holds the session-owned graph pointer, `EffectiveAssignments` and spill extent.
-`EffectiveAssignments` owns the occurrence map and instruction ID overlay and
-provides `input`, `result` and `temporary` queries. Each operand has its own
-entry, eliminating the need for input overrides.
+holds the session-owned graph pointer and `EffectiveAssignments`. The latter
+owns the occurrence map, frame layout and instruction ID overlay. Its
+`input`, `result` and `temporary` queries project the requested occurrence to
+a register or an FP-relative byte offset. Each operand has its own entry.
 The emitter can compare the entries for a
 [destructive input and result](#destructive-inputs) directly.
 
@@ -2964,18 +2963,20 @@ across the call. Both destinations read the same incoming location.
 before call    { stack[0] ← x2, x1 ← x2 }
 ```
 
-### Stack maps
+### Reference maps
 
-Future stack-map construction belongs to publication. Every slice inherits
-its bundle's allocation type, including an empty slice carrying a value
-between split points. Before discarding the assignment, publication can
-identify live roots at a safepoint by looking for `GPR64Tagged` bundles.
-The allocator needs no GC-specific logic or separate taggedness metadata.
+[Publication](../src/jit/regalloc/publication.cpp) records a writable
+root when one interval of a `GPR64Tagged` slice covers both Early and
+Late at a [recorded stop](jit-reference-maps.md#site-recording-during-live-range-scanning).
+A slice with no occurrences can still carry a live value between a store
+and a reload. Two adjacent intervals for different values in one
+register cannot satisfy the test together. The caller code cell in the
+frame header is a separate structural root.
 
-Every incoming edge establishes the same parameter locations, and
-well-formed connections require identical allocation types at both ends.
-Consequently a single static map describes the live roots at a call site
-regardless of which edge was taken.
+Each incoming edge establishes the same parameter locations and allocation
+types. One map therefore describes the stop regardless of the incoming
+edge. [Materialization](jit-reference-maps.md#machine-graph-ownership)
+projects the selected locations to registers and FP-relative offsets.
 
 ## From assigned locations to physical storage
 
@@ -2987,8 +2988,10 @@ This makes the set a valid input to the parallel transfer semantics.
 
 **The AArch64 pipeline keeps the compatible frame header and
 starts spill allocation at byte offset zero.** The boundary is exclusive.
-The first eight-byte spill occupies `[FP - 8, FP)`. A function with no
-spills needs no JIT storage below FP.
+The first eight-byte spill occupies `[FP - 8, FP)`. The
+[frame layout](jit-reference-maps.md#resolving-stack-locations) reserves
+the outgoing argument area below the spills and rounds each area to
+16 bytes. Both areas can be empty.
 
 | Byte offset from FP | Contents |
 |---|---|
@@ -2997,6 +3000,7 @@ spills needs no JIT storage below FP.
 | +8 | Compiled return PC, used to save the link register |
 | 0 | Previous FP |
 | −8, −16, … | Allocator-created eight-byte spills, as needed |
+| Below the aligned spill area | Reserved outgoing arguments, starting at the call-time SP |
 
 The [entry constraints](../src/jit/aarch64_allocation_constraints.cpp)
 fix the [header fields](../src/bytecode/code_object.h) in memory and the
@@ -3009,8 +3013,7 @@ and does not determine spill offsets.
 
 Tagged values, raw words and unboxed floats can all spill. Ordinary
 clobbers, occurrence requirements and splits handle live-through values
-at supported calls. A feasible scan must complete allocation
-given sufficient frame space. Frame overflow remains a separate error.
+at supported calls. A feasible scan must complete allocation.
 
 #### Reusing the frame on a side exit
 
@@ -3024,21 +3027,17 @@ transition scratch before overwriting either source. The
 and continuation slots after the transfers. No dedicated move scratch
 slot is needed in the managed frame.
 
-For an in-place exit, ensure capacity below FP for the **maximum** of the
-JIT spill extent and the full interpreter recovery extent, both in the
-same units and including their respective padding. This capacity check
-does not reserve interpreter homes during JIT execution. The
-[interpreter entry check](../src/runtime/interpreter.cpp) uses
-[`jit_frame_fits`](../src/jit/aarch64_jit_entry.h) with both extents in
-`Value` slots.
+In-place recovery needs enough space below FP for the larger of the
+compiled frame and the interpreter recovery frame, including padding.
+The [JIT code object](../src/jit/jit_code_object.h) retains the compiled
+`FrameLayout`. Entry assumes sufficient managed stack space.
 
 #### Frame visibility at safepoints
 
 Whenever the [root visitor](../src/memory/managed_frame_roots.h) can inspect
 a frame, its interpreter root slots must contain valid tagged values.
-A pending safepoint request prevents compiled entry. A request that arrives
-after the entry check stays pending because neither compiled code nor the
-transition executor services safepoints.
+Compiled entry skips the interpreter's `Enter` poll. Requests remain
+pending through compiled execution and the transition executor.
 
 On normal return, the compiled callee has left the frame chain before the
 interpreter can service the request. On a side exit, the executor restores
@@ -3046,9 +3045,10 @@ the captured values and clears padding and continuation slots before
 resuming the interpreter. In both cases raw spills are invisible to the
 interpreter root visitor.
 
-Introducing a safepoint while a compiled frame is live requires revisiting
-this invariant and providing [stack maps](#stack-maps). Python calls from
-compiled code and return adapters remain separate work.
+A [continuing compiled poll](jit-reference-maps.md#first-executable-poll)
+requires a walker that uses the compiled frame's reference map to select
+writable cells. Python calls from compiled code and return adapters remain
+separate work.
 
 ### Spill-slot frame layout
 
@@ -3069,9 +3069,9 @@ With the JIT's zero initial boundary, `RegisterAllocationResult::managed_frame_s
 divides `-int64_t(final_boundary)` by `sizeof(Value)` to report runtime slots.
 Even at `INT32_MIN`, the extent fits in a `uint32_t` (2²⁸ eight-byte slots).
 
-Check representability before narrowing to a signed 32-bit displacement.
-Overflow leaves the boundary and vectors unchanged and indicates a layout error,
-separate from allocation feasibility.
+The compiler checks incoming parameter and spill offsets before narrowing
+them to signed 32-bit displacements. An unrepresentable offset is a fatal
+compiler invariant violation.
 
 To compare C++ with Lean, associate each logical slot with its concrete
 extent at creation. Each new mapping must preserve all previous mappings
@@ -3707,7 +3707,8 @@ reported only `propext`, `Quot.sound` and `Classical.choice`.
   constraints, including preservation of recovery inputs when an instruction
   overwrites a reused operand.
 - **Runtime integration.** Continuing compiled safepoints need
-  [stack maps](#stack-maps). Compiled Python calls and return adapters
+  [publication and scanning](jit-reference-maps.md#executable-integration)
+  of compiled frames. Compiled Python calls and return adapters
   remain part of the [calling convention work](aarch64-jit-calling-convention.md#cross-engine-calls).
 - **Coverage and performance.** Extend generated testing from scanned
   problems to whole MachineSSA graphs. Measure compilation time and emitted

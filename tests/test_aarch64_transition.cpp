@@ -78,29 +78,27 @@ namespace cl::jit
         void unused_side_exit_thunk() {}
     }  // namespace
 
-    TEST(AArch64Transition, MapsPhysicalLocationsIntoSavedState)
+    TEST(AArch64Transition, MapsResolvedLocationsIntoSavedState)
     {
         EXPECT_EQ(TransitionLocation::register_file(0),
-                  aarch64_transition_location(PhysicalLocation::reg(x(0))));
+                  aarch64_transition_location(ResolvedLocation::reg(x(0))));
         EXPECT_EQ(TransitionLocation::register_file(30),
-                  aarch64_transition_location(PhysicalLocation::reg(x(30))));
+                  aarch64_transition_location(ResolvedLocation::reg(x(30))));
         EXPECT_EQ(TransitionLocation::register_file(32),
-                  aarch64_transition_location(PhysicalLocation::reg(d(0))));
+                  aarch64_transition_location(ResolvedLocation::reg(d(0))));
         EXPECT_EQ(TransitionLocation::register_file(63),
-                  aarch64_transition_location(PhysicalLocation::reg(d(31))));
+                  aarch64_transition_location(ResolvedLocation::reg(d(31))));
         EXPECT_EQ(TransitionLocation::stack(-17),
-                  aarch64_transition_location(PhysicalLocation::stack(
-                      StackLocation(StackLocationKind::SpillSlot, -136))));
-        EXPECT_EQ(
-            TransitionLocation::stack(23),
-            aarch64_transition_location(PhysicalLocation::stack(
-                StackLocation(StackLocationKind::IncomingParameter, 184))));
+                  aarch64_transition_location(
+                      ResolvedLocation::stack(StackOffset(-136))));
+        EXPECT_EQ(TransitionLocation::stack(23),
+                  aarch64_transition_location(
+                      ResolvedLocation::stack(StackOffset(184))));
         for(int32_t bytes: {4, 8 * 32768, -8 * 32769})
         {
-            EXPECT_DEATH(
-                (void)aarch64_transition_location(PhysicalLocation::stack(
-                    {StackLocationKind::SpillSlot, bytes})),
-                "invalid JIT transition stack displacement");
+            EXPECT_DEATH((void)aarch64_transition_location(
+                             ResolvedLocation::stack(StackOffset(bytes))),
+                         "invalid JIT transition stack displacement");
         }
         EXPECT_EQ(64u, AArch64TransitionRegisterSlotCount);
     }
@@ -108,7 +106,7 @@ namespace cl::jit
     TEST(AArch64Transition, DistinguishesNoExitsFromAnExitWithoutArguments)
     {
         CompilationSession session{test::compiler_thread()};
-        const EffectiveAssignments assignments({}, {});
+        const EffectiveAssignments assignments({}, {}, FrameLayout(0, 0, 0));
         auto plain = GraphBuilder::machine(session, {});
         auto *entry = plain.emplace_block();
         auto value = plain.emplace_parameter<ParameterInstruction>(entry);
@@ -198,7 +196,7 @@ namespace cl::jit
             b.id(),
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -56}));
         const EffectiveAssignments assigned =
-            std::move(locations).finish(*graph);
+            std::move(locations).finish(*graph, FrameLayout(0, 7, 0));
         const SideExitBindings table =
             build_aarch64_side_exit_bindings(*graph, assigned);
         const auto reg = TransitionLocation::register_file(3);
@@ -403,10 +401,10 @@ namespace cl::jit
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;
-        ASSERT_EQ(PhysicalLocation::reg(x(0)),
+        ASSERT_EQ(ResolvedLocation::reg(x(0)),
                   assignments.result(argument.id()));
         ASSERT_EQ(
-            PhysicalLocation::reg(x(1)),
+            ResolvedLocation::reg(x(1)),
             assignments.input(owner, owner.side_exit_arguments_operand_index));
 
         CacheAndPlatform fixture(16);
@@ -482,15 +480,14 @@ namespace cl::jit
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;
-        PhysicalLocation definition = assignments.result(value.id());
-        PhysicalLocation source =
+        ResolvedLocation definition = assignments.result(value.id());
+        ResolvedLocation source =
             assignments.input(owner, owner.side_exit_arguments_operand_index);
         ASSERT_TRUE(definition.is_register());
         ASSERT_EQ(RegisterClass::SIMD, definition.reg().register_class());
-        ASSERT_EQ(1u, output.managed_frame_spill_extent);
+        ASSERT_EQ(1u, assignments.frame_layout().spill_slots());
         constexpr int16_t spill_offset = -1;
         ASSERT_TRUE(source.is_stack());
-        EXPECT_EQ(StackLocationKind::SpillSlot, source.stack().kind());
         EXPECT_EQ(spill_offset * 8, source.stack().byte_offset());
         const Block *rebuilt = output.graph->normal_entry_block();
         ASSERT_EQ(3u, rebuilt->instructions().size());

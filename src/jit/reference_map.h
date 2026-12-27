@@ -2,6 +2,7 @@
 #define CL_JIT_REFERENCE_MAP_H
 
 #include "jit/physical_location.h"
+#include "jit/resolved_location.h"
 #include "runtime/fatal.h"
 #include "util/dense_id.h"
 
@@ -12,9 +13,14 @@
 
 namespace cl::jit
 {
-    struct ReferenceMap
+    struct UnresolvedReferenceMap
     {
         std::vector<PhysicalLocation> locations;
+    };
+
+    struct ReferenceMap
+    {
+        std::vector<ResolvedLocation> locations;
     };
 
     using ReferenceMapId = DenseId<ReferenceMap>;

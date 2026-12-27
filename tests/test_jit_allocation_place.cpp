@@ -8,7 +8,6 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
-#include <limits>
 #include <optional>
 #include <variant>
 
@@ -186,8 +185,8 @@ namespace cl::jit::regalloc
         AllocationState state =
             initial_allocation_state(test::target, problem, 0);
         test::check_assignment(test::target, problem, state);
-        const auto slot = state.spill_region.allocate(AllocationType::GPR64Raw);
-        ASSERT_TRUE(slot);
+        const PhysicalLocation slot =
+            state.spill_region.allocate(AllocationType::GPR64Raw);
         const SliceId parent = state.owning_slice({BundleId(0), 0});
         const Cut cut{1, 2};
         ASSERT_TRUE(can_split(problem, state, parent, cut));
@@ -196,16 +195,16 @@ namespace cl::jit::regalloc
         test::check_assignment(test::target, problem, state);
         const SliceId gap = state.owning_slice({BundleId(1), 0});
         const SliceId tail = state.owning_slice({BundleId(2), 0});
-        install_free(state, problem, left, *slot, 0);
-        install_free(state, problem, gap, *slot, 1);
-        install_free(state, problem, tail, *slot, 2);
-        install_free(state, problem, right, *slot, 1);
+        install_free(state, problem, left, slot, 0);
+        install_free(state, problem, gap, slot, 1);
+        install_free(state, problem, tail, slot, 2);
+        install_free(state, problem, right, slot, 1);
         const Occupancy expected{{{1, 2}, left},
                                  {{2, 5}, right},
                                  {{5, 6}, gap},
                                  {{9, 10}, right},
                                  {{11, 12}, tail}};
-        EXPECT_EQ(expected, state.occupancy.lookup(*slot));
+        EXPECT_EQ(expected, state.occupancy.lookup(slot));
         EXPECT_TRUE(state.occupancy_scratch.empty());
         EXPECT_FALSE(state.slice_assignment(parent));
         EXPECT_FALSE(
@@ -379,10 +378,6 @@ namespace cl::jit::regalloc
                               SpillRequest{8, 1}));
         EXPECT_EQ(-32, state.spill_region.boundary());
         test::check_assignment(test::target, problem, state);
-
-        AllocationState full = initial_allocation_state(
-            test::target, problem, std::numeric_limits<int32_t>::min());
-        expect_rejected(problem, full, first, 0, slot);
     }
 
     TEST(JitAllocationPlace, CheckedPlacementUsesCurrentPartitionIndices)

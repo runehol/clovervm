@@ -1,6 +1,7 @@
 #ifndef CL_JIT_CFG_MATERIALIZER_H
 #define CL_JIT_CFG_MATERIALIZER_H
 
+#include "jit/frame_layout.h"
 #include "jit/graph_builder.h"
 #include "jit/materializer_resolver.h"
 #include "jit/physical_register.h"
@@ -45,10 +46,10 @@ namespace cl::jit
         class MaterializedBlockBuilder
         {
         public:
-            MaterializedBlockBuilder(CompilationSession &session,
-                                     const ControlFlowGraph &source,
-                                     MaterializationScratch scratch,
-                                     std::vector<ReferenceMap> reference_maps);
+            MaterializedBlockBuilder(
+                CompilationSession &session, const ControlFlowGraph &source,
+                MaterializationScratch scratch, FrameLayout frame_layout,
+                std::vector<UnresolvedReferenceMap> reference_maps);
 
             template <TransferSchedule Schedule>
             void materialize_block(const Block &original,
@@ -162,6 +163,7 @@ namespace cl::jit
 
             GraphBuilder builder_;
             MaterializationScratch scratch_;
+            FrameLayout frame_layout_;
             absl::flat_hash_map<const Block *, Block *> rebuilt_;
             InstructionIdOverlay overlay_;
         };
@@ -174,11 +176,12 @@ namespace cl::jit
     MaterializedCFG
     materialize_cfg(CompilationSession &session, const ControlFlowGraph &source,
                     const Schedule &schedule, MaterializationScratch scratch,
-                    std::vector<ReferenceMap> reference_maps)
+                    FrameLayout frame_layout,
+                    std::vector<UnresolvedReferenceMap> reference_maps)
     {
         assert(reference_maps.size() == source.reference_map_count());
         materializer_detail::MaterializedBlockBuilder output(
-            session, source, scratch, std::move(reference_maps));
+            session, source, scratch, frame_layout, std::move(reference_maps));
         for(const Block *block: source.blocks())
         {
             output.materialize_block(*block, schedule);

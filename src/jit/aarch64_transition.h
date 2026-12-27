@@ -1,7 +1,7 @@
 #ifndef CL_JIT_AARCH64_TRANSITION_H
 #define CL_JIT_AARCH64_TRANSITION_H
 
-#include "jit/physical_location.h"
+#include "jit/resolved_location.h"
 #include "jit/side_exit_binding.h"
 #include "jit/transition_program.h"
 
@@ -17,7 +17,7 @@ namespace cl::jit
     constexpr int16_t AArch64TransitionSIMDBase = 32;
     constexpr size_t AArch64TransitionRegisterSlotCount = 64;
 
-    TransitionLocation aarch64_transition_location(PhysicalLocation location);
+    TransitionLocation aarch64_transition_location(ResolvedLocation location);
 
     SideExitBindings
     build_aarch64_side_exit_bindings(const ControlFlowGraph &graph,
