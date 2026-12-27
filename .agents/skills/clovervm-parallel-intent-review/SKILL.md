@@ -90,6 +90,25 @@ Agreement to the implementation boundary by itself authorizes reviewed local
 changes. Opening a PR requires user authorization. Open it ready for review
 by default. Create a draft only when the user asks for one.
 
+## Record decisions made during implementation
+
+Keep brief notes on choices the prompt and approved sketch left open
+where a reasonable alternative would materially change the code, tests,
+or supported behavior. If you encounter a choice that changes observable
+behavior beyond what was agreed or crosses the approved scope, raise it
+with the human before proceeding.
+
+Include the consequential decisions in your implementation handoff.
+
+| Choice made | Strongest alternative considered | What tipped the decision |
+| --- | --- | --- |
+| … | … | … |
+
+Use “None considered” if you did not weigh an alternative. If there were
+no consequential choices, say so in one sentence. Omit routine choices.
+Call out any choice that repeats policy or machinery already owned
+elsewhere. Keep the notes in the thread or scratch files.
+
 ## When a dependency ends this attempt
 
 For wave-based work, a blocked chat can finish discovery successfully while its
