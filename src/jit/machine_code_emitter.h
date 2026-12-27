@@ -173,6 +173,13 @@ namespace cl::jit
 
         size_t tagged_value_count() const { return values_.size(); }
 
+        // Byte offset from the start of the code after successful finalization.
+        size_t label_offset(Label label) const
+        {
+            assert(finalized_);
+            return label_fragment(label).final_start;
+        }
+
         [[nodiscard]] Result<CodeAllocation, JitCodeError>
         finalize(CodeCache &cache)
         {
@@ -200,6 +207,7 @@ namespace cl::jit
             size_t final_size = select_relaxations(proposal.code_address());
             CodeAllocation allocation = CL_TRY(proposal.commit(final_size));
             encode(allocation);
+            finalized_ = true;
             return Result<CodeAllocation, JitCodeError>::ok(
                 std::move(allocation));
         }
@@ -417,6 +425,7 @@ namespace cl::jit
         std::vector<std::byte> untagged_data_;
         size_t maximum_pool_span_;
         bool finalization_attempted_ = false;
+        bool finalized_ = false;
     };
 
 }  // namespace cl::jit
