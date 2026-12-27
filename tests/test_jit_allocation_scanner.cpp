@@ -318,7 +318,8 @@ namespace cl::jit::regalloc
         ASSERT_EQ(3u, output.graph->reference_map_count());
         const auto roots = output.graph->reference_map(live);
         ASSERT_EQ(1u, roots.size());
-        EXPECT_EQ(output.assignments.result(value.id()), roots.front());
+        EXPECT_EQ(output.assignments.result(value.id()),
+                  output.assignments.frame_layout().project(roots.front()));
         EXPECT_TRUE(output.graph->reference_map(empty).empty());
         EXPECT_TRUE(output.graph->reference_map(unused).empty());
         EXPECT_TRUE(graph.reference_map(live).empty());
@@ -512,11 +513,11 @@ namespace cl::jit::regalloc
                 ->instruction_at(blocks[0]->instruction_ids().size() - 1)
                 .as<ConditionalBranchInstruction>();
         EXPECT_NE(entry->instruction_ids().back(), rebuilt.id());
-        EXPECT_EQ(
-            locations.at(Anchor::operand(entry->instruction_ids().back(),
-                                         rebuilt.condition_operand_index)),
-            compiled.assignments.input(rebuilt,
-                                       rebuilt.condition_operand_index));
+        EXPECT_EQ(compiled.assignments.frame_layout().project(locations.at(
+                      Anchor::operand(entry->instruction_ids().back(),
+                                      rebuilt.condition_operand_index))),
+                  compiled.assignments.input(rebuilt,
+                                             rebuilt.condition_operand_index));
         EXPECT_EQ(condition.id(), rebuilt.condition().instruction_id());
         const auto check_arm = [&](const BlockEdge *original,
                                    const BlockEdge *arm) {
@@ -1183,9 +1184,10 @@ namespace cl::jit::regalloc
             ASSERT_TRUE(materialized);
             const RegisterAllocatedCFG &compiled = materialized.value();
             EXPECT_EQ(layout.spill_slots(),
-                      compiled.frame_layout.spill_slots());
-            EXPECT_EQ(store.source, compiled.assignments.result(value.id()));
-            EXPECT_EQ(load.destination,
+                      compiled.assignments.frame_layout().spill_slots());
+            EXPECT_EQ(layout.project(store.source),
+                      compiled.assignments.result(value.id()));
+            EXPECT_EQ(layout.project(load.destination),
                       compiled.assignments.input(
                           ret, ret.return_value_operand_index));
             const Block *block = compiled.graph->normal_entry_block();
@@ -1267,7 +1269,7 @@ namespace cl::jit::regalloc
         const auto materialized =
             regalloc::allocate_and_materialize(session, graph, constraints);
         ASSERT_TRUE(materialized);
-        EXPECT_EQ(fixed,
+        EXPECT_EQ(ResolvedLocation::reg(fixed.reg()),
                   materialized.value().assignments.temporary(ret.id(), 1));
 
         const auto &ranges = scan.live_ranges;

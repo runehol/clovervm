@@ -435,7 +435,8 @@ FP-relative offsets. Header fields and incoming parameters also use FP.
 Suspended call maps contain only FP-relative stack cells. Poll maps can
 also name staged outgoing arguments relative to the managed call-time SP.
 The Machine builder projects explicit loads and stores to FP-relative
-byte offsets. Effective assignments and reference maps retain the area.
+byte offsets. [`EffectiveAssignments`](../src/jit/emission_assignments.h)
+projects each occurrence when queried. Reference maps retain the area.
 
 Only `OutgoingCallArgument` needs late resolution.
 [`FrameLayout::project`](../src/jit/frame_layout.cpp) implements the
@@ -452,9 +453,10 @@ extent separate from that reservation.
 An outgoing cell can also be a source for interpreter recovery. A
 [guard's recovery operands](../src/jit/aarch64_allocation_constraints.cpp)
 accept `AnyLocation`, so a value staged for a later call can already
-occupy an outgoing cell when the guard fails. Resolve that cell against
-the final layout before constructing the side-exit binding. Passing its
-raw offset to the transition program would read from the wrong base.
+occupy an outgoing cell when the guard fails. The [side-exit binding
+builder](../src/jit/aarch64_transition.cpp) queries the resolved input and
+converts its FP-relative byte displacement to a signed slot index. With
+a 16-byte reservation, outgoing offset zero binds to slot −2.
 
 The [Lean storage law](../proofs/jit/CloverJIT/Allocation/Feasibility.lean)
 requires equal-width accesses to the same stack location (area and byte
@@ -645,7 +647,7 @@ graph in place, inserts link-register preservation and notifies
 `regalloc::allocate_and_materialize`. The [allocation driver](../src/jit/regalloc/allocator.cpp)
 combines the incoming and outgoing stack counts from the constraints with
 the assigned spill extent. It publishes the resulting `FrameLayout` and
-carries it through to `RegisterAllocatedCFG`.
+passes it to `EffectiveAssignments` in the allocated CFG.
 
 The backend notifies `on_machine_ir` with the Machine graph and effective
 assignments before returning the allocated CFG. The compilation session

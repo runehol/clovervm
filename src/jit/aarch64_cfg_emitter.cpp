@@ -46,7 +46,7 @@ namespace cl::jit
             return labels.at(block);
         }
 
-        XRegister gpr(PhysicalLocation location)
+        XRegister gpr(ResolvedLocation location)
         {
             if(!location.is_register())
             {
@@ -60,7 +60,7 @@ namespace cl::jit
             return XRegister(reg.number());
         }
 
-        DRegister f64(PhysicalLocation location)
+        DRegister f64(ResolvedLocation location)
         {
             if(!location.is_register())
             {
@@ -79,27 +79,24 @@ namespace cl::jit
         bool stack_access_fits(Instruction instruction,
                                const EffectiveAssignments &assignments)
         {
-            auto fits = [](int32_t byte_offset) {
+            auto fits = [](StackOffset offset) {
                 return aarch64_detail::try_encode_load_store_address(
-                           AArch64ManagedFramePointerRegister, byte_offset,
-                           sizeof(Value))
+                           AArch64ManagedFramePointerRegister,
+                           offset.byte_offset(), sizeof(Value))
                     .has_value();
             };
             auto input_fits = [&](size_t index) {
-                PhysicalLocation source = assignments.input(instruction, index);
-                return source.is_register() ||
-                       fits(source.stack().byte_offset());
+                ResolvedLocation source = assignments.input(instruction, index);
+                return source.is_register() || fits(source.stack());
             };
             switch(instruction.kind())
             {
                 case InstructionKind::RegisterLoadStack:
                     return fits(instruction.as<RegisterLoadStackInstruction>()
-                                    .source()
-                                    .byte_offset());
+                                    .source());
                 case InstructionKind::RegisterStoreStack:
                     return fits(instruction.as<RegisterStoreStackInstruction>()
-                                    .destination()
-                                    .byte_offset());
+                                    .destination());
                 case InstructionKind::BoxF64:
                     return input_fits(BoxF64Instruction::source_operand_index);
                 case InstructionKind::Return:
@@ -712,7 +709,7 @@ namespace cl::jit
 
                 CL_JIT_MACHINE_INSTRUCTION_CASE(BoxF64, box_instruction)
                 {
-                    PhysicalLocation source = assignments.input(
+                    ResolvedLocation source = assignments.input(
                         box_instruction, box_instruction.source_operand_index);
                     if(source.is_register())
                     {
@@ -905,7 +902,7 @@ namespace cl::jit
                                .encoding() ==
                            AArch64InterpreterPcRegister.encoding());
 
-                    PhysicalLocation previous_frame_pointer = assignments.input(
+                    ResolvedLocation previous_frame_pointer = assignments.input(
                         return_instruction,
                         return_instruction
                             .previous_frame_pointer_operand_index);

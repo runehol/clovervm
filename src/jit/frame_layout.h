@@ -24,7 +24,12 @@ namespace cl::jit
         uint32_t frame_size_in_slots() const;
 
         StackOffset project(StackLocation location) const;
-        ResolvedLocation project(PhysicalLocation location) const;
+        ResolvedLocation project(PhysicalLocation location) const
+        {
+            if(location.is_register())
+                return ResolvedLocation::reg(location.reg());
+            return ResolvedLocation::stack(project(location.stack()));
+        }
 
         StackLocation unproject(StackOffset offset) const;
         PhysicalLocation unproject(ResolvedLocation location) const;

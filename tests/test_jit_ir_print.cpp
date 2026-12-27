@@ -292,7 +292,7 @@ namespace cl::jit
                   "bb0(%0@x0, %1@x1):\n"
                   "  [fp - 8] = store x1\n"
                   "  %2 = inline_tag_guard_with_side_exit %0@x0, "
-                  "[%1@spill_slot(-8)] "
+                  "[%1@[fp - 8]] "
                   "{expected_class = smi, side_exit_region = sr0}\n"
                   "  x0 = load [fp - 8]\n"
                   "  bare_return %1@x0\n"

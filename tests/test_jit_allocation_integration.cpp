@@ -146,7 +146,7 @@ namespace cl::jit
         const auto roots = output.graph->reference_map(id);
         ASSERT_EQ(1u, roots.size());
         EXPECT_EQ(PhysicalLocation::reg(x0), roots.front());
-        EXPECT_EQ(roots.front(), output.assignments.input(ret, 0));
+        EXPECT_EQ(ResolvedLocation::reg(x0), output.assignments.input(ret, 0));
     }
 
     TEST(JitAllocationDriver, BackedgeSwapsRegistersBeforeHeaderPoll)
@@ -244,8 +244,8 @@ namespace cl::jit
         EXPECT_EQ(poll.id(), block->instruction_at(2).id());
         const std::array expected{
             PhysicalLocation::reg(x0), PhysicalLocation::reg(x1),
-            PhysicalLocation::stack(
-                output.frame_layout.unproject(store.destination()))};
+            PhysicalLocation::stack(output.assignments.frame_layout().unproject(
+                store.destination()))};
         EXPECT_TRUE(std::ranges::is_permutation(output.graph->reference_map(id),
                                                 expected));
         EXPECT_EQ(use.id(), block->instruction_at(3).id());
@@ -253,7 +253,7 @@ namespace cl::jit
                   block->instruction_at(4).kind());
         auto load = block->instruction_at(4).as<RegisterLoadStackInstruction>();
         EXPECT_EQ(store.destination(), load.source());
-        EXPECT_EQ(PhysicalLocation::reg(load.destination()),
+        EXPECT_EQ(ResolvedLocation::reg(load.destination()),
                   output.assignments.input(ret, 0));
     }
 
@@ -306,12 +306,16 @@ namespace cl::jit
         EXPECT_EQ(ret.id(), rebuilt->instruction_at(2).id());
         const auto &assignments = output.assignments;
         EXPECT_EQ(
-            PhysicalLocation::reg(x1),
+            ResolvedLocation::reg(x1),
             assignments.input(
                 ret, ReturnInstruction::previous_frame_pointer_operand_index));
         EXPECT_EQ(
-            PhysicalLocation::reg(x2),
+            ResolvedLocation::reg(x2),
             assignments.input(ret, ReturnInstruction::return_pc_operand_index));
+        EXPECT_EQ(ResolvedLocation::stack(StackOffset(32)),
+                  assignments.result(fp.id()));
+        EXPECT_EQ(ResolvedLocation::stack(StackOffset(40)),
+                  assignments.result(pc.id()));
         bool loaded_fp = false;
         bool loaded_pc = false;
         for(size_t i = 0; i < 2; ++i)
@@ -363,10 +367,10 @@ namespace cl::jit
         ASSERT_EQ(InstructionKind::ConditionalBranch, rebuilt.kind());
         ASSERT_NE(branch.id(), rebuilt.id());
         const auto &assignments = output.assignments;
-        EXPECT_EQ(PhysicalLocation::reg(x0),
+        EXPECT_EQ(ResolvedLocation::reg(x0),
                   assignments.result(condition.id()));
-        EXPECT_EQ(PhysicalLocation::reg(x1), assignments.input(rebuilt, index));
-        EXPECT_EQ(PhysicalLocation::reg(x2),
+        EXPECT_EQ(ResolvedLocation::reg(x1), assignments.input(rebuilt, index));
+        EXPECT_EQ(ResolvedLocation::reg(x2),
                   assignments.temporary(rebuilt.id(), 0));
     }
 
@@ -436,10 +440,10 @@ namespace cl::jit
         ASSERT_TRUE(result);
         const auto &output = result.value();
         const auto &assignments = output.assignments;
-        ASSERT_EQ(PhysicalLocation::reg(x0),
+        ASSERT_EQ(ResolvedLocation::reg(x0),
                   assignments.result(parameter.id()));
-        ASSERT_EQ(PhysicalLocation::reg(x1), assignments.input(guard, 0));
-        EXPECT_EQ(PhysicalLocation::reg(x0), assignments.input(ret, 0));
+        ASSERT_EQ(ResolvedLocation::reg(x1), assignments.input(guard, 0));
+        EXPECT_EQ(ResolvedLocation::reg(x0), assignments.input(ret, 0));
 
         auto *rebuilt = output.graph->normal_entry_block();
         ASSERT_EQ(4u, rebuilt->instruction_ids().size());

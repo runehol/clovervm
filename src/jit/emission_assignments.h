@@ -14,28 +14,31 @@ namespace cl::jit
     {
     public:
         EffectiveAssignments(regalloc::OccurrenceAssignments occurrences,
-                             InstructionIdOverlay overlay)
-            : occurrences_(std::move(occurrences)), overlay_(std::move(overlay))
+                             InstructionIdOverlay overlay,
+                             FrameLayout frame_layout)
+            : occurrences_(std::move(occurrences)),
+              overlay_(std::move(overlay)), frame_layout_(frame_layout)
         {
         }
 
-        PhysicalLocation input(Instruction instruction, size_t index) const
+        const FrameLayout &frame_layout() const { return frame_layout_; }
+
+        ResolvedLocation input(Instruction instruction, size_t index) const
         {
             InstructionId id = instruction.id();
             if(instruction.kind() == InstructionKind::ConditionalBranch)
                 id = original_id(id);
-            return occurrences_.at(
-                regalloc::OccurrenceAnchor::operand(id, index));
+            return lookup(regalloc::OccurrenceAnchor::operand(id, index));
         }
 
-        PhysicalLocation result(InstructionId id) const
+        ResolvedLocation result(InstructionId id) const
         {
-            return occurrences_.at(regalloc::OccurrenceAnchor::result(id));
+            return lookup(regalloc::OccurrenceAnchor::result(id));
         }
 
-        PhysicalLocation temporary(InstructionId id, size_t index) const
+        ResolvedLocation temporary(InstructionId id, size_t index) const
         {
-            return occurrences_.at(
+            return lookup(
                 regalloc::OccurrenceAnchor::temporary(original_id(id), index));
         }
 
@@ -45,8 +48,14 @@ namespace cl::jit
         }
 
     private:
+        ResolvedLocation lookup(regalloc::OccurrenceAnchor anchor) const
+        {
+            return frame_layout_.project(occurrences_.at(anchor));
+        }
+
         regalloc::OccurrenceAssignments occurrences_;
         InstructionIdOverlay overlay_;
+        FrameLayout frame_layout_;
     };
 
     // The session owns both graphs. The lookup tables outlive the schedule.
@@ -54,7 +63,6 @@ namespace cl::jit
     {
         ControlFlowGraph *graph;
         EffectiveAssignments assignments;
-        FrameLayout frame_layout;
     };
 }  // namespace cl::jit
 

@@ -75,6 +75,13 @@ namespace cl::jit
             return bytes < 0 ? fmt::format("[fp - {}]", -bytes)
                              : fmt::format("[fp + {}]", bytes);
         }
+
+        std::string format_resolved_location(ResolvedLocation location)
+        {
+            return location.is_register()
+                       ? format_register(location.reg())
+                       : format_stack_offset(location.stack());
+        }
     }  // namespace
 
     std::string format_physical_location(PhysicalLocation location)
@@ -142,7 +149,7 @@ namespace cl::jit
                 {
                     fmt::format_to(
                         std::back_inserter(out), "@{}",
-                        format_physical_location(assignments_->result(id)));
+                        format_resolved_location(assignments_->result(id)));
                 }
             }
 
@@ -464,7 +471,7 @@ namespace cl::jit
                        state_.assignments())
                 {
                     write("@");
-                    write(format_physical_location(
+                    write(format_resolved_location(
                         assignments->input(instruction_, index)));
                 }
             }

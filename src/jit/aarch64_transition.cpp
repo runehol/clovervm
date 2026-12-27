@@ -15,7 +15,7 @@ namespace cl::jit
     static_assert(AArch64TransitionRegisterSlotCount ==
                   TransitionExecutionContext::RegisterFileSlotCount);
 
-    TransitionLocation aarch64_transition_location(PhysicalLocation location)
+    TransitionLocation aarch64_transition_location(ResolvedLocation location)
     {
         if(location.is_stack())
         {

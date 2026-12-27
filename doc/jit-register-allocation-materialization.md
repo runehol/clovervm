@@ -2181,19 +2181,19 @@ Machine projection currently accepts only eight-byte accesses.
 ### Allocator output
 
 The [driver](../src/jit/regalloc/allocator.cpp) calls `allocate_registers`
-and passes the resulting `RegisterAllocation` schedule to the materializer.
+and passes the schedule, frame layout and reference maps to the materializer.
 
 ```cpp
 auto [materialized, overlay] =
     materialize_cfg(session, graph, published.transfer_schedule,
-                    constraints.target().materialization_scratch());
+                    constraints.target().materialization_scratch(),
+                    published.frame_layout, std::move(published.reference_maps));
 ```
 
-The [schedule](../src/jit/transfer_schedule.h) is the materializer's only
-input from publication. The compilation session owns the original and
-rebuilt graphs. The driver moves the occurrence map and returned overlay
-into [`EffectiveAssignments`](#emitter-responsibilities). It returns the
-rebuilt graph pointer, effective assignments and frame layout together in
+The compilation session owns the original and rebuilt graphs. The driver
+moves the occurrence map and returned overlay into
+[`EffectiveAssignments`](#emitter-responsibilities) alongside the frame layout.
+It returns the rebuilt graph pointer and effective assignments together in
 [`RegisterAllocatedCFG`](../src/jit/emission_assignments.h). The schedule
 can be discarded before observation and emission.
 
@@ -2440,7 +2440,10 @@ bound at the exit and performs conversions such as `BoxF64` in the
 ## Emitter responsibilities
 
 [`EffectiveAssignments`](../src/jit/emission_assignments.h) owns
-the occurrence map and [branch ID overlay](#instruction-id-overlay).
+the occurrence map, frame layout and [branch ID overlay](#instruction-id-overlay).
+Each query projects a single `PhysicalLocation` to a `ResolvedLocation`.
+Register assignments pass through unchanged. Stack assignments use the
+same FP-relative byte offsets as explicit copies.
 Only a rebuilt conditional branch has both a new ID and a program input.
 Its operand key uses the original ID and unchanged index. Other inputs and all
 results use their own IDs. Temporary lookup translates the ID through

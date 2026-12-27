@@ -71,9 +71,9 @@ The backend ensures that distinct areas occupy disjoint memory in each frame.
   graph, preserving unused indices and leaving MachineSSA unchanged.
   It consumes the schedule and returns
   [`RegisterAllocatedCFG`](../src/jit/emission_assignments.h). The compilation
-  session owns the rebuilt graph. The result keeps the frame layout and
-  `EffectiveAssignments`, which owns the occurrence map and the ID overlay
-  for rebuilt branches. The schedule can be discarded.
+  session owns the rebuilt graph. The result keeps `EffectiveAssignments`,
+  which owns the frame layout, occurrence map and ID overlay for rebuilt
+  branches. The schedule can be discarded.
 - The [AArch64 constraint builder](../src/jit/aarch64_allocation_constraints.cpp)
   records both argument counts in `AllocationConstraints`. They exclude
   register arguments and alignment padding. The layout rounds the spill and
@@ -2848,10 +2848,10 @@ entry per scanned occurrence, including operands, results, temporaries,
 clobbers, recovery uses, edge arguments and parameters.
 
 After materialization, [`RegisterAllocatedCFG`](../src/jit/emission_assignments.h)
-holds the session-owned graph pointer, `EffectiveAssignments` and frame layout.
-`EffectiveAssignments` owns the occurrence map and instruction ID overlay and
-provides `input`, `result` and `temporary` queries. Each operand has its own
-entry, eliminating the need for input overrides.
+holds the session-owned graph pointer and `EffectiveAssignments`. The latter
+owns the occurrence map, frame layout and instruction ID overlay. Its
+`input`, `result` and `temporary` queries project the requested occurrence to
+a register or an FP-relative byte offset. Each operand has its own entry.
 The emitter can compare the entries for a
 [destructive input and result](#destructive-inputs) directly.
 

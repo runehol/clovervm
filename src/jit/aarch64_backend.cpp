@@ -86,7 +86,8 @@ namespace cl::jit
                 std::move(emission).error());
         }
         return Result<AArch64CompiledCode, AArch64CompilationError>::ok(
-            {std::move(emission).value(), machine.frame_layout.spill_slots()});
+            {std::move(emission).value(),
+             machine.assignments.frame_layout().spill_slots()});
     }
 
 }  // namespace cl::jit

@@ -113,7 +113,7 @@
     <path class="a" d="M396 825H424m-6 -5 6 5 -6 5"/>
     <rect class="uses" x="430" y="690" width="348" height="167" rx="8"/>
     <text class="main" x="604" y="733">EffectiveAssignments</text>
-    <text class="hint" x="604" y="757">Owns the occurrence map and ID overlay</text>
+    <text class="hint" x="604" y="757">Occurrence map · ID overlay · frame layout</text>
     <path class="b rule" d="M430 775H778"/>
     <text class="code" x="604" y="802">input(call, 0) → x1</text>
     <text class="code" x="604" y="825">input(call, 1) → x2</text>
@@ -124,7 +124,7 @@
 
   <g id="emission">
     <rect class="neutral" x="42" y="893" width="736" height="117" rx="8"/>
-    <text class="hint" x="410" y="915">RegisterAllocatedCFG · Machine graph + effective assignments + frame layout</text>
+    <text class="hint" x="410" y="915">RegisterAllocatedCFG · Machine graph + effective assignments</text>
     <text class="main" x="410" y="940">emit_aarch64_from_cfg</text>
     <text class="main" x="410" y="964">%1@x0 = no_safepoint_call [%0@x1, %0@x2]</text>
     <path class="line rule" d="M58 976H762"/>

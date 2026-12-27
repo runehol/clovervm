@@ -42,7 +42,7 @@ namespace cl::jit::regalloc
             published.frame_layout, std::move(published.reference_maps));
         return Result<RegisterAllocatedCFG, RegisterAllocationError>::ok(
             {materialized,
-             {std::move(published.occurrence_assignments), std::move(overlay)},
-             published.frame_layout});
+             {std::move(published.occurrence_assignments), std::move(overlay),
+              published.frame_layout}});
     }
 }  // namespace cl::jit::regalloc

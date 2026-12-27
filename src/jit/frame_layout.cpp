@@ -55,13 +55,6 @@ namespace cl::jit
         return offset;
     }
 
-    ResolvedLocation FrameLayout::project(PhysicalLocation location) const
-    {
-        if(location.is_register())
-            return ResolvedLocation::reg(location.reg());
-        return ResolvedLocation::stack(project(location.stack()));
-    }
-
     StackLocation FrameLayout::unproject(StackOffset offset) const
     {
         const int32_t bytes = offset.byte_offset();
