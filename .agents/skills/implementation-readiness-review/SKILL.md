@@ -25,6 +25,45 @@ design report.
    remain, state the first implementation boundary and its verification
    concisely.
 
+## Investigate the existing design
+
+Before proposing a change, trace the relevant data through its producers,
+transformations and consumers. Identify existing representations,
+responsibilities and invariants that the change affects.
+
+Consider whether the proposed change exposes redundant abstractions,
+incomplete implementations or inconsistencies in the existing design.
+Surface consequential findings even when they fall outside the immediate
+implementation boundary.
+
+Keep the investigation proportional to the change. The readiness sketch
+should remain compact.
+
+## Prefer architectural simplicity
+
+Prefer the smallest design that satisfies the agreed requirements. Consider
+extending or eliminating existing abstractions before introducing new ones.
+
+Establish which layer owns each invariant. Avoid repeating validation,
+policy or representation across layers without a concrete reason.
+
+Distinguish realistic recoverable failures from broken compiler invariants
+and accepted limitations. Do not introduce machinery solely to accommodate
+hypothetical failure modes or future requirements.
+
+Test observable behavior and meaningful contracts. Avoid tests that
+constrain incidental implementation details.
+
+## Preserve settled decisions
+
+Treat accepted and explicitly rejected design choices as constraints on
+subsequent implementation slices. Do not reintroduce rejected mechanisms
+indirectly through validation, error handling, tests or supporting
+abstractions.
+
+Reopen a settled decision only when new evidence materially changes its
+premises. Explain that evidence before proposing a change.
+
 ## Code Sketch
 
 Include only what is needed to confirm direction:
