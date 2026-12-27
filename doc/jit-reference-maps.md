@@ -434,12 +434,12 @@ The [allocator](../src/jit/regalloc/spill_region.h) assigns spills signed
 FP-relative offsets. Header fields and incoming parameters also use FP.
 Suspended call maps contain only FP-relative stack cells. Poll maps can
 also name staged outgoing arguments relative to the managed call-time SP.
-Machine IR retains this base on every outgoing load and store.
+The Machine builder projects explicit loads and stores to FP-relative
+byte offsets. Effective assignments and reference maps retain the area.
 
 Only `OutgoingCallArgument` needs late resolution.
 [`FrameLayout::project`](../src/jit/frame_layout.cpp) implements the
 [reserved call frame convention](aarch64-jit-calling-convention.md#planned-compiled-argument-window).
-Machine IR does not yet apply this projection.
 For spill bytes S and aligned outgoing bytes A, the FP-relative
 displacement of `OutgoingCallArgument(d)` is `-align_up(S, 16) - A + d`.
 
@@ -560,9 +560,9 @@ The inserted copies have no positions in the original site list.
 
 ```text
 PollWithRefMap         #2  { x3 }
-RegisterStoreStack     SpillSlot(-8) <- x3
+RegisterStoreStack     [fp - 8] <- x3
 ManagedCallWithRefMap  #0  { SpillSlot(-8) }
-RegisterLoadStack      x5 <- SpillSlot(-8)
+RegisterLoadStack      x5 <- [fp - 8]
 ... last use of x5 ...
 PollWithRefMap         #3  {}
 ```

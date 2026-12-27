@@ -236,31 +236,18 @@ namespace cl::jit
         }
     }
 
-    TEST(JitInstructionSchema,
-         StackLocationAttributePreservesKindAndSignedOffset)
+    TEST(JitInstructionSchema, StackOffsetPreservesSignedDisplacement)
     {
-        static_assert(sizeof(InstructionAttributeStorage_StackLocation) ==
-                      2 * sizeof(uint32_t));
-        constexpr std::array<int32_t, 5> offsets{INT32_MIN, -17, 0, 23,
-                                                 INT32_MAX};
-        for(auto kind:
-            {StackLocationKind::IncomingParameter,
-             StackLocationKind::FrameHeader, StackLocationKind::SpillSlot,
-             StackLocationKind::OutgoingCallArgument})
+        static_assert(sizeof(InstructionAttributeStorage_StackOffset) ==
+                      sizeof(uint32_t));
+        for(int32_t offset: {INT32_MIN, -17, 0, 23, INT32_MAX})
         {
-            for(int32_t offset: offsets)
-            {
-                std::array<uint32_t, 2> words{};
-                encode_instruction_attribute_StackLocation(
-                    nullptr, words.data(), StackLocation(kind, offset));
-                EXPECT_TRUE(valid_stack_location_kind_attribute(words[0]));
-                EXPECT_EQ(static_cast<uint32_t>(kind), words[0]);
-                EXPECT_EQ(static_cast<uint32_t>(offset), words[1]);
-                auto decoded = decode_instruction_attribute_StackLocation(
-                    nullptr, words.data());
-                EXPECT_EQ(kind, decoded.kind());
-                EXPECT_EQ(offset, decoded.byte_offset());
-            }
+            uint32_t word;
+            encode_instruction_attribute_StackOffset(nullptr, &word,
+                                                     StackOffset(offset));
+            EXPECT_EQ(static_cast<uint32_t>(offset), word);
+            EXPECT_EQ(StackOffset(offset),
+                      decode_instruction_attribute_StackOffset(nullptr, &word));
         }
     }
 
@@ -270,7 +257,7 @@ namespace cl::jit
         auto builder = GraphBuilder::machine(session, {});
         PhysicalRegister dst(RegisterClass::SIMD, 2);
         PhysicalRegister src(RegisterClass::SIMD, 1);
-        StackLocation spill(StackLocationKind::SpillSlot, -17);
+        StackOffset spill(-17);
         auto move = builder.make_instruction<RegisterMoveInstruction>(dst, src);
         auto load =
             builder.make_instruction<RegisterLoadStackInstruction>(spill, dst);
@@ -293,25 +280,19 @@ namespace cl::jit
             EXPECT_FALSE(copy.operands_are_indirect());
             EXPECT_FALSE(metadata.attributes_are_indirect);
             EXPECT_EQ(2u, metadata.attribute_count);
-            EXPECT_EQ(kind == InstructionKind::RegisterMove ? 2u : 3u,
-                      metadata.inline_slot_count);
+            EXPECT_EQ(2u, metadata.inline_slot_count);
         }
 
         EXPECT_EQ(dst, move.destination());
         EXPECT_EQ(src, move.source());
         EXPECT_EQ(dst, load.destination());
         EXPECT_EQ(src, store.source());
-        for(auto stack: {load.source(), store.destination()})
-        {
-            EXPECT_EQ(spill.kind(), stack.kind());
-            EXPECT_EQ(spill.byte_offset(), stack.byte_offset());
-        }
-        EXPECT_EQ(move.slot(0), load.slot(2));
-        EXPECT_EQ(move.slot(1), store.slot(2));
-        EXPECT_EQ(static_cast<uint32_t>(spill.kind()), load.slot(0));
-        EXPECT_EQ(static_cast<uint32_t>(spill.byte_offset()), load.slot(1));
+        EXPECT_EQ(spill, load.source());
+        EXPECT_EQ(spill, store.destination());
+        EXPECT_EQ(move.slot(0), load.slot(1));
+        EXPECT_EQ(move.slot(1), store.slot(1));
+        EXPECT_EQ(static_cast<uint32_t>(spill.byte_offset()), load.slot(0));
         EXPECT_EQ(load.slot(0), store.slot(0));
-        EXPECT_EQ(load.slot(1), store.slot(1));
     }
 
     TEST(JitInstructionSchema, RejectsInvalidLocationWordsBeforeNarrowing)
@@ -321,7 +302,6 @@ namespace cl::jit
         EXPECT_FALSE(valid_physical_register_attribute(
             static_cast<uint32_t>(RegisterClass::Count) << 8));
         EXPECT_FALSE(valid_physical_register_attribute(0x10000u));
-        EXPECT_FALSE(valid_stack_location_kind_attribute(0x100u));
     }
 
     TEST(JitInstructionSchema, CorePollHasSafepointEffectWithoutMap)

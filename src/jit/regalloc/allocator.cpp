@@ -36,10 +36,10 @@ namespace cl::jit::regalloc
     {
         RegisterAllocation published =
             CL_TRY(regalloc::allocate_registers(graph, constraints));
-        auto [materialized, overlay] =
-            materialize_cfg(session, graph, published.transfer_schedule,
-                            constraints.target().materialization_scratch(),
-                            std::move(published.reference_maps));
+        auto [materialized, overlay] = materialize_cfg(
+            session, graph, published.transfer_schedule,
+            constraints.target().materialization_scratch(),
+            published.frame_layout, std::move(published.reference_maps));
         return Result<RegisterAllocatedCFG, RegisterAllocationError>::ok(
             {materialized,
              {std::move(published.occurrence_assignments), std::move(overlay)},

@@ -239,12 +239,13 @@ namespace cl::jit
         auto store =
             block->instruction_at(0).as<RegisterStoreStackInstruction>();
         EXPECT_EQ(x0, store.source());
-        EXPECT_EQ(StackLocationKind::SpillSlot, store.destination().kind());
+        EXPECT_EQ(StackOffset(-8), store.destination());
         EXPECT_EQ(lhs.id(), block->instruction_at(1).id());
         EXPECT_EQ(poll.id(), block->instruction_at(2).id());
-        const std::array expected{PhysicalLocation::reg(x0),
-                                  PhysicalLocation::reg(x1),
-                                  PhysicalLocation::stack(store.destination())};
+        const std::array expected{
+            PhysicalLocation::reg(x0), PhysicalLocation::reg(x1),
+            PhysicalLocation::stack(
+                output.frame_layout.unproject(store.destination()))};
         EXPECT_TRUE(std::ranges::is_permutation(output.graph->reference_map(id),
                                                 expected));
         EXPECT_EQ(use.id(), block->instruction_at(3).id());
@@ -319,8 +320,6 @@ namespace cl::jit
             ASSERT_EQ(InstructionKind::RegisterLoadStack, instruction.kind());
             RegisterLoadStackInstruction load =
                 instruction.as<RegisterLoadStackInstruction>();
-            EXPECT_EQ(StackLocationKind::IncomingParameter,
-                      load.source().kind());
             loaded_fp |= load.source().byte_offset() == fp_slot.byte_offset() &&
                          load.destination() == x1;
             loaded_pc |= load.source().byte_offset() == pc_slot.byte_offset() &&

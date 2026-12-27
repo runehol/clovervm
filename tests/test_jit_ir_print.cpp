@@ -120,8 +120,12 @@ namespace cl::jit
         PhysicalRegister src(RegisterClass::GPR, 1);
         PhysicalRegister dst(RegisterClass::GPR, 2);
         PhysicalRegister fp(RegisterClass::SIMD, 3);
-        StackLocation spill(StackLocationKind::SpillSlot, -17);
+        StackOffset spill(-17);
         builder.emplace_instruction<RegisterMoveInstruction>(entry, dst, src);
+        builder.emplace_instruction<RegisterLoadStackInstruction>(
+            entry, StackOffset(32), dst);
+        builder.emplace_instruction<RegisterLoadStackInstruction>(
+            entry, StackOffset(0), src);
         builder.emplace_instruction<RegisterLoadStackInstruction>(entry, spill,
                                                                   fp);
         builder.emplace_instruction<RegisterStoreStackInstruction>(entry, spill,
@@ -132,8 +136,10 @@ namespace cl::jit
         EXPECT_EQ("graph {\n"
                   "bb0(%0):\n"
                   "  x2 = mov x1\n"
-                  "  v3 = load spill_slot(-17)\n"
-                  "  spill_slot(-17) = store v3\n"
+                  "  x2 = load [fp + 32]\n"
+                  "  x1 = load [fp]\n"
+                  "  v3 = load [fp - 17]\n"
+                  "  [fp - 17] = store v3\n"
                   "  bare_return %0\n"
                   "}\n",
                   format_ir(*builder.finalize()));
@@ -284,11 +290,11 @@ namespace cl::jit
         const auto &assignments = output.assignments;
         EXPECT_EQ("graph {\n"
                   "bb0(%0@x0, %1@x1):\n"
-                  "  spill_slot(-8) = store x1\n"
+                  "  [fp - 8] = store x1\n"
                   "  %2 = inline_tag_guard_with_side_exit %0@x0, "
                   "[%1@spill_slot(-8)] "
                   "{expected_class = smi, side_exit_region = sr0}\n"
-                  "  x0 = load spill_slot(-8)\n"
+                  "  x0 = load [fp - 8]\n"
                   "  bare_return %1@x0\n"
                   "}\n",
                   format_ir(*output.graph, assignments));

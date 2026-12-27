@@ -511,16 +511,8 @@ namespace cl::jit
                     CL_JIT_INSTRUCTION_KIND_CASE(RegisterLoadStack)
                     CL_JIT_INSTRUCTION_KIND_CASE(RegisterStoreStack)
                     {
-                        // Both layouts put the two-word stack attribute first.
-                        if(!valid_stack_location_kind_attribute(
-                               instruction.slot(0)))
-                        {
-                            return invalid(
-                                instruction_name(instruction) +
-                                " has an invalid stack location kind");
-                        }
                         if(!valid_physical_register_attribute(
-                               instruction.slot(2)))
+                               instruction.slot(1)))
                         {
                             return invalid(
                                 instruction_name(instruction) +

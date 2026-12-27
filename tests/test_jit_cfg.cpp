@@ -298,26 +298,12 @@ namespace cl::jit
         expect_invalid_with(builder, "moves between register classes");
     }
 
-    TEST(JitCfgVerifier, MachineRejectsInvalidStackKind)
-    {
-        CompilationSession session{test::compiler_thread()};
-        auto builder = GraphBuilder::machine(session, {});
-        Block *entry = builder.emplace_block();
-        auto parameter = builder.emplace_parameter<ParameterInstruction>(entry);
-        builder.emplace_instruction<RegisterLoadStackInstruction>(
-            entry, StackLocation(static_cast<StackLocationKind>(255), -1),
-            PhysicalRegister(RegisterClass::GPR, 0));
-        builder.emplace_instruction<BareReturnInstruction>(
-            entry, TaggedValueRef(parameter));
-        expect_invalid_with(builder, "invalid stack location kind");
-    }
-
     TEST(JitCfgVerifier, MachineCopiesAreIllegalInMachineSSAAndSideExitRegions)
     {
         CompilationSession session{test::compiler_thread()};
         auto factory = GraphBuilder::machine(session, {});
         PhysicalRegister reg(RegisterClass::GPR, 0);
-        StackLocation stack(StackLocationKind::FrameHeader, -1);
+        StackOffset stack(-1);
         std::array<Instruction, 3> copies{
             factory.make_instruction<RegisterMoveInstruction>(
                 reg, PhysicalRegister(RegisterClass::GPR, 1)),

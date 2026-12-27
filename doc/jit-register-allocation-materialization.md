@@ -2259,10 +2259,12 @@ Inserted copies have explicit locations and need no assignment lookup.
 
 ### Shared frame layout
 
-Every stack operand carries an area and a signed 32-bit byte offset from
+Each stack operand in the transfer schedule carries an area and a signed 32-bit byte offset from
 that area's base. [Storage identity](../src/jit/transfer_storage.h) includes
 the area and the byte range determined by the offset and access width.
-Projection retains both area and offset for emission.
+Composition and move resolution preserve both fields. When constructing an
+explicit Machine copy, the builder uses [`FrameLayout::project`](../src/jit/frame_layout.cpp)
+to obtain the signed byte displacement from FP.
 
 Allocator-generated copies may read frame-header cells. After composition
 and move resolution, [`emit_copies`](../src/jit/cfg_materializer.cpp) calls
@@ -2383,8 +2385,8 @@ vector of copies. A pending source holds a program location or a saved
 marker. Each emitted copy carries its allocation type once. Its register
 operands use the same alternatives as `RegisterAccess`. Projection maps
 `.saved` and `.temporary` to the [target bindings](#target-configuration)
-at that type. It preserves program register numbers, stack
-kinds and offsets. Frame layout has already resolved spill slots.
+at that type. It preserves program register numbers. Explicit loads and
+stores use FP-relative offsets, including for outgoing arguments.
 
 ### Machine instructions and verification
 
@@ -2395,14 +2397,13 @@ correspond to the alternatives of [`CopyOperation`](../src/jit/materializer_reso
 | Instruction | Destination attribute | Source attribute |
 |---|---|---|
 | `RegisterMove` | `PhysicalRegister` | `PhysicalRegister` of the same class |
-| `RegisterLoadStack` | `PhysicalRegister` | `StackLocation` |
-| `RegisterStoreStack` | `StackLocation` | `PhysicalRegister` |
+| `RegisterLoadStack` | `PhysicalRegister` | `StackOffset` |
+| `RegisterStoreStack` | `StackOffset` | `PhysicalRegister` |
 
 Both endpoints use [typed instruction attributes](../src/jit/instruction.h).
-Register class and number occupy one 32-bit word. Stack kind and signed
-frame offset occupy two words. Loads and stores place the stack attribute
-**first** for eight-byte alignment. Both fit in three inline slots. The table
-shows dataflow direction independently of storage order.
+Each endpoint occupies one 32-bit word. Loads and stores encode the signed
+FP-relative byte offset in slot 0 and the physical register in slot 1.
+The table shows dataflow direction independently of storage order.
 
 The [AArch64 instruction switch](../src/jit/aarch64_cfg_emitter.cpp)
 currently encodes the eight-byte operation for each register class.
@@ -2612,7 +2613,8 @@ requires unique `(kind, byte_offset)` pairs. For example,
 A transfer from `xstack0` to `xstack1` must copy the value between areas.
 A transfer from `xstack0` to itself disappears. Lean retains the fixture index
 on the access. The [C++ projection](../tests/materializer_differential/projection.cpp)
-recovers it by kind and offset.
+uses the original fixture layout to unproject the FP-relative offset, then
+looks up the resulting area and byte offset.
 
 ### Differential cases
 

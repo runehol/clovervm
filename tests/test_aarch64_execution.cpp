@@ -1229,7 +1229,8 @@ def delete_equality():
         const AllocationConstraints &platform = constraints_result.value();
         auto [machine, overlay] =
             materialize_cfg(session, *graph, schedule,
-                            platform.target().materialization_scratch(), {});
+                            platform.target().materialization_scratch(),
+                            FrameLayout(0, 0, 0), {});
         using A = regalloc::OccurrenceAnchor;
         EffectiveAssignments locations({{A::operand(branch.id(), 0), r0},
                                         {A::operand(both.id(), 0), r0},
@@ -3424,7 +3425,7 @@ def replace_equal():
         EXPECT_NE(std::string::npos, observer.machine_ssa.find("cond_br %"));
         EXPECT_NE(std::string::npos, observer.machine.find(" = mov x"));
         EXPECT_NE(std::string::npos,
-                  observer.machine.find(" = load frame_header("));
+                  observer.machine.find(" = load [fp + 16]"));
         EXPECT_EQ(4u, observer.block_count);
         EXPECT_EQ(2u, observer.move_count);
         EXPECT_EQ(1u, observer.machine_unconditional_branch_count);
@@ -3566,9 +3567,8 @@ def replace_equal():
         auto builder = GraphBuilder::machine(session, {});
         Block *entry = builder.emplace_block();
         Block *loop = builder.emplace_block();
-        constexpr StackLocation incoming(StackLocationKind::IncomingParameter,
-                                         32);
-        constexpr StackLocation spill(StackLocationKind::SpillSlot, -256);
+        constexpr StackOffset incoming(32);
+        constexpr StackOffset spill(-256);
         auto append = [&](PhysicalRegister saved, PhysicalRegister temporary) {
             builder.emplace_instruction<RegisterLoadStackInstruction>(
                 entry, incoming, saved);
@@ -3617,9 +3617,8 @@ def replace_equal():
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
-        constexpr StackLocation incoming(StackLocationKind::IncomingParameter,
-                                         32);
-        constexpr StackLocation local(StackLocationKind::FrameHeader, -8);
+        constexpr StackOffset incoming(32);
+        constexpr StackOffset local(-8);
         builder.emplace_instruction<RegisterLoadStackInstruction>(entry,
                                                                   incoming, x1);
         builder.emplace_instruction<RegisterStoreStackInstruction>(entry, local,
@@ -3659,9 +3658,8 @@ def replace_equal():
             builder.emplace_parameter<ParameterInstruction>(entry);
         ParameterF64Instruction parameter =
             builder.emplace_parameter<ParameterF64Instruction>(entry);
-        constexpr StackLocation incoming(StackLocationKind::IncomingParameter,
-                                         32);
-        constexpr StackLocation local(StackLocationKind::FrameHeader, -8);
+        constexpr StackOffset incoming(32);
+        constexpr StackOffset local(-8);
         builder.emplace_instruction<RegisterLoadStackInstruction>(entry,
                                                                   incoming, v1);
         AddF64Instruction add = builder.emplace_instruction<AddF64Instruction>(
@@ -3952,7 +3950,7 @@ def replace_equal():
                                       &Instruction::kind);
         ASSERT_NE(instructions.end(), load);
         auto reload = (*load).as<RegisterLoadStackInstruction>();
-        EXPECT_EQ(incoming, reload.source());
+        EXPECT_EQ(StackOffset(40), reload.source());
         EXPECT_EQ(x0, reload.destination());
     }
 
@@ -3990,13 +3988,13 @@ def replace_equal():
         ASSERT_NE(call, store);
         auto save = (*store).as<RegisterStoreStackInstruction>();
         EXPECT_EQ(x0, save.source());
-        EXPECT_EQ(spill, save.destination());
+        EXPECT_EQ(StackOffset(spill.byte_offset()), save.destination());
         auto load = std::ranges::find(call, instructions.end(),
                                       InstructionKind::RegisterLoadStack,
                                       &Instruction::kind);
         ASSERT_NE(instructions.end(), load);
         auto reload = (*load).as<RegisterLoadStackInstruction>();
-        EXPECT_EQ(spill, reload.source());
+        EXPECT_EQ(StackOffset(spill.byte_offset()), reload.source());
         EXPECT_EQ(x0, reload.destination());
     }
 
@@ -4141,7 +4139,7 @@ def replace_equal():
             // A store here could overwrite the value repaired by the collector.
             for(auto it = poll; it != mapped; ++it)
                 if((*it).kind() == InstructionKind::RegisterStoreStack)
-                    EXPECT_NE(first_outgoing,
+                    EXPECT_NE(output.frame_layout.project(first_outgoing),
                               (*it)
                                   .as<RegisterStoreStackInstruction>()
                                   .destination());
@@ -4293,7 +4291,8 @@ def replace_equal():
         ASSERT_NE(poll, store);
         auto save = (*store).as<RegisterStoreStackInstruction>();
         EXPECT_EQ(x0, save.source());
-        EXPECT_EQ(first_outgoing, save.destination());
+        EXPECT_EQ(output.frame_layout.project(first_outgoing),
+                  save.destination());
     }
 
     TEST(AArch64Execution, ManagedCallReuseExcludesStaleOutgoingRoots)
@@ -4333,7 +4332,8 @@ def replace_equal():
             {
                 auto slot = instruction.as<RegisterStoreStackInstruction>()
                                 .destination();
-                if(slot.kind() == StackLocationKind::OutgoingCallArgument)
+                if(output.frame_layout.unproject(slot).kind() ==
+                   StackLocationKind::OutgoingCallArgument)
                     ++stores;
             }
             if(instruction.kind() == InstructionKind::PollWithRefMap)
@@ -4395,7 +4395,8 @@ def replace_equal():
         auto store =
             transfer->instruction_at(0).as<RegisterStoreStackInstruction>();
         EXPECT_EQ(x0, store.source());
-        EXPECT_EQ(first_outgoing, store.destination());
+        EXPECT_EQ(output.frame_layout.project(first_outgoing),
+                  store.destination());
         ASSERT_EQ(1u, transfer->block_successor_edges().size());
         const Block *successor =
             transfer->block_successor_edges().front()->target();
@@ -4455,9 +4456,9 @@ def replace_equal():
                 continue;
             auto load = (*second).as<RegisterLoadStackInstruction>();
             if(load.destination() == x0)
-                spill_load = load.source();
+                spill_load = output.frame_layout.unproject(load.source());
             else if(load.destination() == x1)
-                incoming_load = load.source();
+                incoming_load = output.frame_layout.unproject(load.source());
         }
         ASSERT_NE(instructions.end(), second);
         ASSERT_TRUE(spill_load);
@@ -4569,14 +4570,15 @@ def replace_equal():
             {
                 ASSERT_FALSE(saw_call);
                 auto store = instruction.as<RegisterStoreStackInstruction>();
-                EXPECT_EQ(StackLocationKind::SpillSlot,
-                          store.destination().kind());
+                const StackLocation destination =
+                    output.frame_layout.unproject(store.destination());
+                EXPECT_EQ(StackLocationKind::SpillSlot, destination.kind());
                 auto &slot =
                     store.source().register_class() == RegisterClass::GPR
                         ? tagged_slot
                         : double_slot;
                 ASSERT_FALSE(slot.has_value());
-                slot = store.destination();
+                slot = destination;
             }
             else if(instruction.kind() == InstructionKind::NativeCallWithRefMap)
             {
@@ -4594,7 +4596,7 @@ def replace_equal():
                     load.destination().register_class() == RegisterClass::GPR;
                 auto &slot = tagged_load ? tagged_slot : double_slot;
                 ASSERT_TRUE(slot);
-                EXPECT_EQ(*slot, load.source());
+                EXPECT_EQ(output.frame_layout.project(*slot), load.source());
                 EXPECT_EQ(PhysicalLocation::reg(load.destination()),
                           tagged_load ? output.assignments.input(unboxed, 0)
                                       : output.assignments.input(sum, 0));
@@ -5228,7 +5230,7 @@ def replace_equal():
         Block *entry = builder.emplace_block();
         // The first eight-byte slot beyond the signed nine-bit offset.
         builder.emplace_instruction<RegisterStoreStackInstruction>(
-            entry, StackLocation(StackLocationKind::SpillSlot, -264), v0);
+            entry, StackOffset(-264), v0);
         builder.emplace_instruction<UnconditionalBranchInstruction>(
             entry, builder.make_block_edge(entry, entry));
         CodeCache cache;

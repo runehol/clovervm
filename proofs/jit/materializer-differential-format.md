@@ -462,10 +462,11 @@ any helpers. Scratch roles stay symbolic.
 **C++** builds a real `MachineSSA` graph and records the correspondence
 between fixture IDs and allocated IDs. Use one tagged parameter per block,
 opaque constants for body instructions and the parameter for conditions,
-returns and outgoing arguments. Resolve slots from the fixture and pass the
-[typed schedule](../../tests/materializer_differential/runner.cpp) to
-[`materialize_cfg`](../../src/jit/cfg_materializer.h). Serialize the
-published `Machine` graph before layout.
+returns and outgoing arguments. The [runner](../../tests/materializer_differential/runner.cpp)
+derives the smallest managed frame covering all fixture slots. It passes
+that layout and the typed schedule to [`materialize_cfg`](../../src/jit/cfg_materializer.h)
+and retains the layout for serialization. The C++ runner requires aligned
+eight-byte cells in the managed frame areas described above.
 
 The [C++ projection](../../tests/materializer_differential/projection.cpp)
 checks facts lost in serialization before accepting the result.
@@ -486,7 +487,8 @@ checks facts lost in serialization before accepting the result.
   Recover each rebuilt branch's fixture ID through the overlay and check
   it against the source terminator. Reject unresolved references.
 - Decode actual copy opcodes and operands. Reverse scratch bindings by
-  class and number and stack bindings by kind and signed offset. Derive
+  class and number. Unproject each FP-relative displacement with the input
+  layout and find the fixture index by stack area and byte offset. Derive
   the stack class from the register operand. Reject unmapped locations.
   Never substitute expected operands or targets for observed ones.
 - Stream the same operands through a fresh

@@ -1193,11 +1193,11 @@ namespace cl::jit::regalloc
             const auto saved =
                 block->instruction_at(0).as<RegisterStoreStackInstruction>();
             EXPECT_EQ(store.source.reg(), saved.source());
-            EXPECT_EQ(slot, PhysicalLocation::stack(saved.destination()));
+            EXPECT_EQ(StackOffset(-8), saved.destination());
             EXPECT_EQ(call.id(), block->instruction_at(1).id());
             const auto restored =
                 block->instruction_at(2).as<RegisterLoadStackInstruction>();
-            EXPECT_EQ(slot, PhysicalLocation::stack(restored.source()));
+            EXPECT_EQ(StackOffset(-8), restored.source());
             EXPECT_EQ(load.destination.reg(), restored.destination());
             EXPECT_EQ(ret.id(), block->instruction_at(3).id());
         }

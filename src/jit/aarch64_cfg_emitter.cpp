@@ -79,24 +79,27 @@ namespace cl::jit
         bool stack_access_fits(Instruction instruction,
                                const EffectiveAssignments &assignments)
         {
-            auto fits = [](StackLocation slot) {
+            auto fits = [](int32_t byte_offset) {
                 return aarch64_detail::try_encode_load_store_address(
-                           AArch64ManagedFramePointerRegister,
-                           slot.byte_offset(), sizeof(Value))
+                           AArch64ManagedFramePointerRegister, byte_offset,
+                           sizeof(Value))
                     .has_value();
             };
             auto input_fits = [&](size_t index) {
                 PhysicalLocation source = assignments.input(instruction, index);
-                return source.is_register() || fits(source.stack());
+                return source.is_register() ||
+                       fits(source.stack().byte_offset());
             };
             switch(instruction.kind())
             {
                 case InstructionKind::RegisterLoadStack:
                     return fits(instruction.as<RegisterLoadStackInstruction>()
-                                    .source());
+                                    .source()
+                                    .byte_offset());
                 case InstructionKind::RegisterStoreStack:
                     return fits(instruction.as<RegisterStoreStackInstruction>()
-                                    .destination());
+                                    .destination()
+                                    .byte_offset());
                 case InstructionKind::BoxF64:
                     return input_fits(BoxF64Instruction::source_operand_index);
                 case InstructionKind::Return:

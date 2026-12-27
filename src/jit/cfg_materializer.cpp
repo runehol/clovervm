@@ -50,10 +50,10 @@ namespace cl::jit::materializer_detail
 
     MaterializedBlockBuilder::MaterializedBlockBuilder(
         CompilationSession &session, const ControlFlowGraph &source,
-        MaterializationScratch scratch,
+        MaterializationScratch scratch, FrameLayout frame_layout,
         std::vector<ReferenceMap> reference_maps)
         : builder_(GraphBuilder::machine(session, std::move(reference_maps))),
-          scratch_(scratch)
+          scratch_(scratch), frame_layout_(frame_layout)
     {
         assert(source.is_published() &&
                source.ir_level() == IRLevel::MachineSSA);
@@ -110,7 +110,8 @@ namespace cl::jit::materializer_detail
                         std::get_if<materializer::LoadStack>(&copy.operation))
             {
                 builder_.emplace_instruction<RegisterLoadStackInstruction>(
-                    block, load->source, resolve(load->destination, scratch));
+                    block, frame_layout_.project(load->source),
+                    resolve(load->destination, scratch));
             }
             else
             {
@@ -121,7 +122,8 @@ namespace cl::jit::materializer_detail
                     fatal("allocator-generated store into the frame header");
                 }
                 builder_.emplace_instruction<RegisterStoreStackInstruction>(
-                    block, store.destination, resolve(store.source, scratch));
+                    block, frame_layout_.project(store.destination),
+                    resolve(store.source, scratch));
             }
         }
     }
