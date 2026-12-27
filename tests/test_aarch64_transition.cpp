@@ -487,7 +487,7 @@ namespace cl::jit
             assignments.input(owner, owner.side_exit_arguments_operand_index);
         ASSERT_TRUE(definition.is_register());
         ASSERT_EQ(RegisterClass::SIMD, definition.reg().register_class());
-        ASSERT_EQ(1u, output.managed_frame_spill_extent);
+        ASSERT_EQ(1u, output.frame_layout.spill_slots());
         constexpr int16_t spill_offset = -1;
         ASSERT_TRUE(source.is_stack());
         EXPECT_EQ(StackLocationKind::SpillSlot, source.stack().kind());

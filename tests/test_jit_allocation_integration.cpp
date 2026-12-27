@@ -294,7 +294,8 @@ namespace cl::jit
                  ret, {{ReturnInstruction::previous_frame_pointer_operand_index,
                         AccessTiming::Early, fixed(x1)},
                        {ReturnInstruction::return_pc_operand_index,
-                        AccessTiming::Early, fixed(x2)}})});
+                        AccessTiming::Early, fixed(x2)}})},
+            2);
         auto result =
             regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(result);
@@ -476,7 +477,8 @@ namespace cl::jit
                                LocationRequirement::fixed(incoming)}},
              {owner,
               {{index, AccessTiming::Late,
-                LocationRequirement::any_location()}}}});
+                LocationRequirement::any_location()}}}},
+            1);
         const auto result = regalloc::allocate_registers(graph, constraints);
         ASSERT_TRUE(result);
         const auto &published = result.value();
@@ -488,6 +490,7 @@ namespace cl::jit
                       Anchor::operand(owner.id(), index)),
                   incoming);
         EXPECT_EQ(0u, published.transfer_schedule.point_count());
-        EXPECT_EQ(0u, published.managed_frame_spill_extent);
+        EXPECT_EQ(1u, published.frame_layout.incoming_slots());
+        EXPECT_EQ(0u, published.frame_layout.spill_slots());
     }
 }  // namespace cl::jit

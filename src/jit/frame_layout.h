@@ -16,6 +16,10 @@ namespace cl::jit
         FrameLayout(uint32_t incoming_slots, uint32_t spill_slots,
                     uint32_t outgoing_slots);
 
+        uint32_t incoming_slots() const { return incoming_slots_; }
+        uint32_t spill_slots() const { return spill_slots_; }
+        uint32_t outgoing_slots() const { return outgoing_slots_; }
+
         // Reservation below FP, including alignment padding.
         uint32_t frame_size_in_slots() const;
 

@@ -50,8 +50,6 @@ namespace cl::jit
             return Result<RegisterAllocatedCFG, AArch64CompilationError>::error(
                 std::move(allocation).error());
         }
-        allocation.value().outgoing_argument_slots =
-            constraints.value().outgoing_argument_slots();
         if(options.observer != nullptr)
         {
             const RegisterAllocatedCFG &machine = allocation.value();
@@ -88,7 +86,7 @@ namespace cl::jit
                 std::move(emission).error());
         }
         return Result<AArch64CompiledCode, AArch64CompilationError>::ok(
-            {std::move(emission).value(), machine.managed_frame_spill_extent});
+            {std::move(emission).value(), machine.frame_layout.spill_slots()});
     }
 
 }  // namespace cl::jit

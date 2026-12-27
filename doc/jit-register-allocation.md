@@ -63,20 +63,21 @@ The backend ensures that distinct areas occupy disjoint memory in each frame.
 
 - `allocate_registers` returns `RegisterAllocation`. It owns the occurrence
   map, transfer schedule and [reference maps](jit-reference-maps.md#representation-and-ownership)
-  indexed by original graph IDs. It reports the spill extent in `Value`
-  slots. The internal bundles and slices die here.
+  indexed by original graph IDs. After assignment the driver constructs a
+  [`FrameLayout`](../src/jit/frame_layout.h) from the incoming parameter count
+  on the stack, the spill extent and the maximum outgoing stack argument
+  count. The internal bundles and slices die here.
 - `allocate_and_materialize` moves the reference maps into the Machine
   graph, preserving unused indices and leaving MachineSSA unchanged.
   It consumes the schedule and returns
   [`RegisterAllocatedCFG`](../src/jit/emission_assignments.h). The compilation
-  session owns the rebuilt graph. The result keeps the spill extent and
+  session owns the rebuilt graph. The result keeps the frame layout and
   `EffectiveAssignments`, which owns the occurrence map and the ID overlay
   for rebuilt branches. The schedule can be discarded.
 - The [AArch64 constraint builder](../src/jit/aarch64_allocation_constraints.cpp)
-  records the maximum number of outgoing stack arguments in
-  `AllocationConstraints`. After materialization the [backend](../src/jit/aarch64_backend.cpp)
-  copies this count to `RegisterAllocatedCFG::outgoing_argument_slots`.
-  The count excludes alignment padding and is separate from the spill extent.
+  records both argument counts in `AllocationConstraints`. They exclude
+  register arguments and alignment padding. The layout rounds the spill and
+  outgoing areas independently when computing the reservation below FP.
 
 The [driver errors](../src/jit/register_allocation_error.h) distinguish
 unsupported arities (`UnsupportedEntryArity` and `UnsupportedNativeCallArity`),
@@ -2813,7 +2814,7 @@ position and edge transfers by edge ID. The differential runner compares
 these groups with Lean without constructing a graph.
 
 In the JIT, `publish` [attaches](#transfer-placement) these transfers to
-the original graph by ID and records the spill extent. The materializer
+the original graph by ID and stores the frame layout. The materializer
 consumes the resulting schedule.
 
 For each `EdgeArgument`, visit its [incident entries](#finalizing-bundles).
@@ -2847,7 +2848,7 @@ entry per scanned occurrence, including operands, results, temporaries,
 clobbers, recovery uses, edge arguments and parameters.
 
 After materialization, [`RegisterAllocatedCFG`](../src/jit/emission_assignments.h)
-holds the session-owned graph pointer, `EffectiveAssignments` and spill extent.
+holds the session-owned graph pointer, `EffectiveAssignments` and frame layout.
 `EffectiveAssignments` owns the occurrence map and instruction ID overlay and
 provides `input`, `result` and `temporary` queries. Each operand has its own
 entry, eliminating the need for input overrides.

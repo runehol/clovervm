@@ -2193,7 +2193,7 @@ The [schedule](../src/jit/transfer_schedule.h) is the materializer's only
 input from publication. The compilation session owns the original and
 rebuilt graphs. The driver moves the occurrence map and returned overlay
 into [`EffectiveAssignments`](#emitter-responsibilities). It returns the
-rebuilt graph pointer, effective assignments and spill extent together in
+rebuilt graph pointer, effective assignments and frame layout together in
 [`RegisterAllocatedCFG`](../src/jit/emission_assignments.h). The schedule
 can be discarded before observation and emission.
 
@@ -2275,7 +2275,7 @@ The [frame layout](jit-register-allocation.md#spill-slot-frame-layout)
 guarantees identical or disjoint cells. Half-open lifetimes allow a
 parallel reload and store to reuse an entire cell across register classes.
 All reads observe the incoming value. The next phase sees the new occupant.
-The materializer receives the final byte offsets and has no role in slot
+The materializer receives area-relative byte offsets and has no role in slot
 selection. The [transition adapter](../src/jit/aarch64_transition.cpp)
 converts aligned byte offsets back to frame slots.
 

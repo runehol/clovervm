@@ -124,7 +124,7 @@
 
   <g id="emission">
     <rect class="neutral" x="42" y="893" width="736" height="117" rx="8"/>
-    <text class="hint" x="410" y="915">RegisterAllocatedCFG · Machine graph + effective assignments + spill extent</text>
+    <text class="hint" x="410" y="915">RegisterAllocatedCFG · Machine graph + effective assignments + frame layout</text>
     <text class="main" x="410" y="940">emit_aarch64_from_cfg</text>
     <text class="main" x="410" y="964">%1@x0 = no_safepoint_call [%0@x1, %0@x2]</text>
     <path class="line rule" d="M58 976H762"/>

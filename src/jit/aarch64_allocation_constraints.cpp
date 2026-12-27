@@ -374,6 +374,11 @@ namespace cl::jit
             fatal("JIT incoming parameter offset exceeds the signed 32-bit "
                   "range");
 
+        const uint32_t incoming_parameter_slots =
+            parameter_count > PlatformIntegerArgumentRegisterCount
+                ? static_cast<uint32_t>(parameter_count -
+                                        PlatformIntegerArgumentRegisterCount)
+                : 0;
         const uint32_t outgoing_argument_slots =
             count_outgoing_argument_slots(graph);
         std::vector<InstructionAllocationConstraints> overrides;
@@ -582,7 +587,8 @@ namespace cl::jit
              preserved_gprs},
             {RegisterClass::SIMD, SIMDAllocationOrder, SIMDScratchRegisters});
         return ConstraintResult::ok(AllocationConstraints(
-            std::move(target), std::move(overrides), outgoing_argument_slots));
+            std::move(target), std::move(overrides), incoming_parameter_slots,
+            outgoing_argument_slots));
     }
 
 }  // namespace cl::jit

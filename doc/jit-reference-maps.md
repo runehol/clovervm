@@ -436,9 +436,10 @@ Suspended call maps contain only FP-relative stack cells. Poll maps can
 also name staged outgoing arguments relative to the managed call-time SP.
 Machine IR retains this base on every outgoing load and store.
 
-**Proposed executable layout.** Only `OutgoingCallArgument` needs late
-resolution. Under the [reserved call frame convention](aarch64-jit-calling-convention.md#planned-compiled-argument-window),
-the backend converts the spill extent from `Value` slots to bytes.
+Only `OutgoingCallArgument` needs late resolution.
+[`FrameLayout::project`](../src/jit/frame_layout.cpp) implements the
+[reserved call frame convention](aarch64-jit-calling-convention.md#planned-compiled-argument-window).
+Machine IR does not yet apply this projection.
 For spill bytes S and aligned outgoing bytes A, the FP-relative
 displacement of `OutgoingCallArgument(d)` is `-align_up(S, 16) - A + d`.
 
@@ -641,10 +642,10 @@ lower_to_aarch64_machine_ir(CompilationSession &session,
 The [backend](../src/jit/aarch64_backend.cpp) lowers the optimized Core
 graph in place, inserts link-register preservation and notifies
 `on_machine_ssa_ir`. It builds constraints and calls
-`regalloc::allocate_and_materialize`. The backend copies
-`outgoing_argument_slots` from the constraints into the allocated CFG,
-separately from `managed_frame_spill_extent`. Both counts use `Value`
-slots. The allocator knows nothing about the final frame layout.
+`regalloc::allocate_and_materialize`. The [allocation driver](../src/jit/regalloc/allocator.cpp)
+combines the incoming and outgoing stack counts from the constraints with
+the assigned spill extent. It publishes the resulting `FrameLayout` and
+carries it through to `RegisterAllocatedCFG`.
 
 The backend notifies `on_machine_ir` with the Machine graph and effective
 assignments before returning the allocated CFG. The compilation session

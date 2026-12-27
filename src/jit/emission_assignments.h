@@ -2,10 +2,10 @@
 #define CL_JIT_EMISSION_ASSIGNMENTS_H
 
 #include "jit/cfg_materializer.h"
+#include "jit/frame_layout.h"
 #include "jit/regalloc/publication.h"
 
 #include <cstddef>
-#include <cstdint>
 #include <utility>
 
 namespace cl::jit
@@ -54,9 +54,7 @@ namespace cl::jit
     {
         ControlFlowGraph *graph;
         EffectiveAssignments assignments;
-        uint32_t managed_frame_spill_extent;
-        // Filled by the backend after allocation. Excludes alignment padding.
-        uint32_t outgoing_argument_slots = 0;
+        FrameLayout frame_layout;
     };
 }  // namespace cl::jit
 

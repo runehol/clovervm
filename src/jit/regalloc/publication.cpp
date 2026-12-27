@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <optional>
 #include <utility>
+#include <vector>
 
 namespace cl::jit::regalloc
 {
@@ -126,17 +127,16 @@ namespace cl::jit::regalloc
     RegisterAllocation publish(const ControlFlowGraph &graph,
                                const PackedProblem &problem,
                                const RegisterAllocationResult &assigned,
-                               std::span<const ReferenceMapSite> sites)
+                               std::span<const ReferenceMapSite> sites,
+                               FrameLayout frame_layout)
     {
-        RegisterAllocation result;
-        result.reference_maps.resize(graph.reference_map_count());
+        OccurrenceAssignments occurrences;
+        std::vector<ReferenceMap> maps(graph.reference_map_count());
         RegisterTransferPlan transfers =
-            publish_slices(problem, assigned, result.occurrence_assignments,
-                           sites, result.reference_maps);
-        result.transfer_schedule = RegisterTransferSchedule::attach_transfers(
-            graph, std::move(transfers));
-        result.managed_frame_spill_extent =
-            assigned.managed_frame_spill_extent();
-        return result;
+            publish_slices(problem, assigned, occurrences, sites, maps);
+        return {std::move(occurrences),
+                RegisterTransferSchedule::attach_transfers(
+                    graph, std::move(transfers)),
+                std::move(maps), frame_layout};
     }
 }  // namespace cl::jit::regalloc

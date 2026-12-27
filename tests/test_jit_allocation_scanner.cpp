@@ -271,7 +271,10 @@ namespace cl::jit::regalloc
             const auto result = assign(target, problem, scanned.frequencies);
             ASSERT_TRUE(result);
             const RegisterAllocation published =
-                publish(graph, problem, *result, scanned.reference_map_sites);
+                publish(graph, problem, *result, scanned.reference_map_sites,
+                        FrameLayout(constraints.incoming_parameter_slots(),
+                                    result.value().managed_frame_spill_extent(),
+                                    constraints.outgoing_argument_slots()));
             check_published_occurrences(scanned.scan, problem, *result,
                                         published.occurrence_assignments);
             check_transfer_sequences(graph, published.transfer_schedule);
@@ -396,7 +399,7 @@ namespace cl::jit::regalloc
             graph, AllocationConstraints(test::target, {}));
         ASSERT_TRUE(result);
         const auto &[occurrence_assignments, transfer_schedule, reference_maps,
-                     spill_extent] = result.value();
+                     layout] = result.value();
         EXPECT_TRUE(reference_maps.empty());
         EXPECT_EQ(2u, occurrence_assignments.size());
         const auto location =
@@ -405,7 +408,7 @@ namespace cl::jit::regalloc
         EXPECT_EQ(location, occurrence_assignments.at(Anchor::operand(
                                 ret.id(), ret.return_value_operand_index)));
         EXPECT_EQ(0u, transfer_schedule.point_count());
-        EXPECT_EQ(0u, spill_extent);
+        EXPECT_EQ(0u, layout.spill_slots());
     }
 
     TEST(JitAllocationDriver, ReportsUnsatisfiableEntryConstraints)
@@ -1155,9 +1158,9 @@ namespace cl::jit::regalloc
                 regalloc::allocate_registers(graph, constraints);
             ASSERT_TRUE(result);
             const auto &[occurrence_assignments, transfer_schedule,
-                         reference_maps, spill_extent] = result.value();
+                         reference_maps, layout] = result.value();
             EXPECT_TRUE(reference_maps.empty());
-            EXPECT_EQ(1u, spill_extent);
+            EXPECT_EQ(1u, layout.spill_slots());
             const auto stores = transfer_schedule.before(call.id());
             const auto loads = transfer_schedule.before(ret.id());
             ASSERT_EQ(1u, stores.size());
@@ -1179,7 +1182,8 @@ namespace cl::jit::regalloc
                 regalloc::allocate_and_materialize(session, graph, constraints);
             ASSERT_TRUE(materialized);
             const RegisterAllocatedCFG &compiled = materialized.value();
-            EXPECT_EQ(spill_extent, compiled.managed_frame_spill_extent);
+            EXPECT_EQ(layout.spill_slots(),
+                      compiled.frame_layout.spill_slots());
             EXPECT_EQ(store.source, compiled.assignments.result(value.id()));
             EXPECT_EQ(load.destination,
                       compiled.assignments.input(

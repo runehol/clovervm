@@ -1,6 +1,7 @@
 #include "jit/regalloc/allocator.h"
 
 #include "jit/allocation_constraints.h"
+#include "jit/frame_layout.h"
 #include "jit/regalloc/assignment.h"
 #include "jit/regalloc/live_range_scanner.h"
 #include "jit/regalloc/packing.h"
@@ -21,8 +22,11 @@ namespace cl::jit::regalloc
 
         RegisterAllocationResult result =
             CL_TRY(assign(target, problem, frequencies));
+        const FrameLayout frame_layout(constraints.incoming_parameter_slots(),
+                                       result.managed_frame_spill_extent(),
+                                       constraints.outgoing_argument_slots());
         return Result<RegisterAllocation, RegisterAllocationError>::ok(
-            publish(graph, problem, result, reference_map_sites));
+            publish(graph, problem, result, reference_map_sites, frame_layout));
     }
 
     Result<RegisterAllocatedCFG, RegisterAllocationError>
@@ -39,6 +43,6 @@ namespace cl::jit::regalloc
         return Result<RegisterAllocatedCFG, RegisterAllocationError>::ok(
             {materialized,
              {std::move(published.occurrence_assignments), std::move(overlay)},
-             published.managed_frame_spill_extent});
+             published.frame_layout});
     }
 }  // namespace cl::jit::regalloc

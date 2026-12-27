@@ -3823,7 +3823,7 @@ def replace_equal():
                     lower_to_aarch64_machine_ir(session, *graph, {});
                 ASSERT_TRUE(allocation);
                 const auto &output = allocation.value();
-                EXPECT_EQ(0u, output.outgoing_argument_slots);
+                EXPECT_EQ(0u, output.frame_layout.outgoing_slots());
                 const auto &machine = *output.graph;
                 const auto instructions =
                     machine.normal_entry_block()->instructions();
@@ -4074,7 +4074,7 @@ def replace_equal():
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         // Neither the closure nor the alignment padding is an outgoing slot.
-        EXPECT_EQ(3u, output.outgoing_argument_slots);
+        EXPECT_EQ(3u, output.frame_layout.outgoing_slots());
         const auto &machine = *output.graph;
         constexpr std::array<uint32_t, 3> overflow = {1, 3, 2};
         size_t index = 0;
@@ -4199,7 +4199,10 @@ def replace_equal():
         const std::string dump = format_ir(machine, output.assignments);
         SCOPED_TRACE(dump);
         ASSERT_EQ(5u, machine.reference_map_count());
-        EXPECT_EQ(1u, output.outgoing_argument_slots);
+        EXPECT_EQ(1u, output.frame_layout.incoming_slots());
+        EXPECT_EQ(1u, output.frame_layout.spill_slots());
+        EXPECT_EQ(1u, output.frame_layout.outgoing_slots());
+        EXPECT_EQ(4u, output.frame_layout.frame_size_in_slots());
         // Check each stop in program order, leaving intervening copies free
         // to use any legal register.
         size_t next = 0;
@@ -4263,11 +4266,13 @@ def replace_equal():
                   PhysicalLocation::stack(first_outgoing))}});
         AllocationConstraints constraints(
             platform.value().target(), std::move(overrides),
+            platform.value().incoming_parameter_slots(),
             platform.value().outgoing_argument_slots());
         auto allocation =
             regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
+        EXPECT_EQ(1u, output.frame_layout.outgoing_slots());
         expect_staged_argument(output, *output.graph->normal_entry_block());
         EXPECT_EQ(PhysicalLocation::stack(first_outgoing),
                   output.assignments.input(
@@ -4316,7 +4321,7 @@ def replace_equal():
         auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
-        EXPECT_EQ(3u, output.outgoing_argument_slots);
+        EXPECT_EQ(3u, output.frame_layout.outgoing_slots());
         const auto &machine = *output.graph;
         ASSERT_EQ(3u, machine.reference_map_count());
         size_t stores = 0;
@@ -4375,6 +4380,7 @@ def replace_equal():
                                  PhysicalLocation::stack(first_outgoing))});
         AllocationConstraints constraints(
             platform.value().target(), std::move(overrides),
+            platform.value().incoming_parameter_slots(),
             platform.value().outgoing_argument_slots());
         auto allocation =
             regalloc::allocate_and_materialize(session, *graph, constraints);
@@ -4812,7 +4818,7 @@ def replace_equal():
             JitCompilerOptions{&execution_observer});
         ASSERT_TRUE(compiled);
         EXPECT_EQ(expected, execution_observer.levels);
-        EXPECT_EQ(machine.managed_frame_spill_extent,
+        EXPECT_EQ(machine.frame_layout.spill_slots(),
                   compiled.value().managed_frame_spill_extent);
         uint64_t input = static_cast<uint64_t>(Value::from_smi(42).as.integer);
         EXPECT_EQ(input, execute_published_jit(compiled.value().code, {input}));
@@ -5442,7 +5448,7 @@ subtract(5.0, 2.0)
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;
-        EXPECT_EQ(0u, output.managed_frame_spill_extent);
+        EXPECT_EQ(0u, output.frame_layout.spill_slots());
         CodeCache cache;
         Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
             *output.graph, assignments, cache, boxing_targets(context));
