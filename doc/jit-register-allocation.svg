@@ -115,6 +115,6 @@
     <path class="b rule" d="M410 994H758"/>
     <text class="hint" x="584" y="1017">Two operand locations</text>
     <text class="code" x="584" y="1044">call[0] → x1    call[1] → x2</text>
-    <text class="hint" x="400" y="1098">RegisterAllocation owns both tables and reports the spill extent</text>
+    <text class="hint" x="400" y="1098">RegisterAllocation owns both tables and retains the frame layout</text>
   </g>
 </svg>

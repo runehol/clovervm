@@ -195,7 +195,7 @@ namespace cl::jit
                                                       CodeObject &code,
                                                       JitCodeObject &compiled)
         {
-            ASSERT_EQ(compiled.managed_frame_spill_extent(), 0u);
+            ASSERT_EQ(compiled.frame_layout().frame_size_in_slots(), 0u);
             AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
             // This single-threaded stub raises a bare poll with one byte store.
             static_assert(sizeof(std::atomic<bool>) == 1);
@@ -231,7 +231,7 @@ namespace cl::jit
             code.publish_jit_code(thread.make_internal_raw<JitCodeObject>(
                 entry.code, compiled.interpreter_tail_entry_thunk(),
                 entry.constant_pool(), assembler.emitter().tagged_value_count(),
-                entry.encoded_code_size(), 0));
+                entry.encoded_code_size(), compiled.frame_layout()));
         }
 
         HandAssignedLocations
@@ -357,17 +357,6 @@ namespace cl::jit
         };
 
     }  // namespace
-
-    TEST(AArch64Execution, EntrySharesCapacityBetweenSpillsAndRecovery)
-    {
-        EXPECT_TRUE(jit_frame_fits(0, 0, 0));
-        EXPECT_TRUE(jit_frame_fits(8, 8, 2));
-        EXPECT_FALSE(jit_frame_fits(7, 8, 2));
-        EXPECT_TRUE(jit_frame_fits(10, 4, 10));
-        EXPECT_FALSE(jit_frame_fits(9, 4, 10));
-        EXPECT_TRUE(jit_frame_fits(6, 6, 6));
-        EXPECT_FALSE(jit_frame_fits(5, 6, 6));
-    }
 
     TEST(AArch64Execution, SliceEqualityCallbacksAndInvalidation)
     {
@@ -2068,7 +2057,7 @@ def augmented_xor_immediate(a):
         }
     }
 
-    TEST(AArch64Execution, PendingSafepointUsesEnterForPublishedCode)
+    TEST(AArch64Execution, PendingSafepointAllowsPublishedEntry)
     {
         PythonJitExecutionFixture fixture;
         fixture.execute_module(L"def target(value): return value\n"
@@ -2087,17 +2076,16 @@ def augmented_xor_immediate(a):
         fixture.thread()->get_machine()->clear_safepoint_request();
 
         EXPECT_EQ(Value::from_smi(42), result);
-        EXPECT_NE(std::string::npos,
+        EXPECT_EQ(std::string::npos,
                   trace.find(">>> enter target\n    0 Enter"));
     }
 
-    TEST(AArch64Execution, IneligiblePublishedEntryStaysInterpreted)
+    TEST(AArch64Execution, UnsupportedEntryArityStaysInterpreted)
     {
         PythonJitExecutionFixture fixture;
         fixture.execute_module(LR"(
-def target(value): return value
 def wide(a, b, c, d, e, f, g, h, i): return i
-def caller(): return target(42) + wide(1, 2, 3, 4, 5, 6, 7, 8, 9)
+def caller(): return wide(1, 2, 3, 4, 5, 6, 7, 8, 9)
 )");
         auto wide = fixture.jit_compile(L"wide");
         ASSERT_FALSE(wide);
@@ -2105,23 +2093,12 @@ def caller(): return target(42) + wide(1, 2, 3, 4, 5, 6, 7, 8, 9)
                   std::get<RegisterAllocationError>(wide.error()));
 
         ThreadState *thread = fixture.thread();
-        CodeObject *target = fixture.code_object(L"target");
-        auto code = compile_jit_code(*thread, *target);
-        ASSERT_TRUE(code);
-        StackHeapRoot<JitCodeObject> entry(fixture.thread(), code.value());
-        // Exercise the entry guard independently of allocator heuristics.
-        target->publish_jit_code(thread->make_internal_raw<JitCodeObject>(
-            entry->code(), entry->interpreter_tail_entry_thunk(),
-            std::span<std::byte>{}, 0, entry->encoded_code_size(),
-            std::numeric_limits<uint32_t>::max()));
         thread->set_trace_interpreter_instructions(true);
         testing::internal::CaptureStderr();
         Value result = fixture.call(L"caller");
         std::string trace = testing::internal::GetCapturedStderr();
         thread->set_trace_interpreter_instructions(false);
-        EXPECT_EQ(Value::from_smi(51), result);
-        EXPECT_NE(std::string::npos,
-                  trace.find(">>> enter target\n    0 Enter"));
+        EXPECT_EQ(Value::from_smi(9), result);
         EXPECT_NE(std::string::npos, trace.find(">>> enter wide\n    0 Enter"));
     }
 
@@ -4837,8 +4814,11 @@ def replace_equal():
             JitCompilerOptions{&execution_observer});
         ASSERT_TRUE(compiled);
         EXPECT_EQ(expected, execution_observer.levels);
-        EXPECT_EQ(machine.assignments.frame_layout().spill_slots(),
-                  compiled.value().managed_frame_spill_extent);
+        const FrameLayout &expected_layout = machine.assignments.frame_layout();
+        const FrameLayout &layout = compiled.value().frame_layout;
+        EXPECT_EQ(expected_layout.incoming_slots(), layout.incoming_slots());
+        EXPECT_EQ(expected_layout.spill_slots(), layout.spill_slots());
+        EXPECT_EQ(expected_layout.outgoing_slots(), layout.outgoing_slots());
         uint64_t input = static_cast<uint64_t>(Value::from_smi(42).as.integer);
         EXPECT_EQ(input, execute_published_jit(compiled.value().code, {input}));
         EXPECT_EQ(static_cast<uint64_t>(Value::Ellipsis().as.integer),
@@ -5281,7 +5261,8 @@ calculate(5.0, 2.0)
         ASSERT_TRUE(fixture.jit_compile(L"calculate"));
         ASSERT_EQ(0u, fixture.code_object(L"calculate")
                           ->get_jit_code()
-                          ->managed_frame_spill_extent());
+                          ->frame_layout()
+                          .frame_size_in_slots());
         ThreadState *thread = fixture.thread();
         StackRoot<TValue<Float>> lhs(thread,
                                      thread->make_object_value<Float>(5.0));
@@ -5349,7 +5330,7 @@ calculate(5.0, 2.0)
                                      thread->make_object_value<Float>(1.0));
         CodeObject *code = fixture.code_object(L"calculate");
         JitCodeObject *compiled = code->get_jit_code();
-        ASSERT_EQ(0u, compiled->managed_frame_spill_extent());
+        ASSERT_EQ(0u, compiled->frame_layout().frame_size_in_slots());
         alignas(16) std::array<Value, 64> frame;
         frame.fill(Value::not_present());
         Value *fp = frame.data() + 32;
@@ -5395,7 +5376,8 @@ subtract(5.0, 2.0)
         ASSERT_TRUE(fixture.is_jit_compiled(L"subtract"));
         ASSERT_EQ(0u, fixture.code_object(L"subtract")
                           ->get_jit_code()
-                          ->managed_frame_spill_extent());
+                          ->frame_layout()
+                          .frame_size_in_slots());
         ThreadState *thread = fixture.thread();
         std::string trace;
         auto invoke = [&](Value a, Value b) {

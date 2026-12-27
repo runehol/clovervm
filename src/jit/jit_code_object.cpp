@@ -3,6 +3,7 @@
 #include "runtime/fatal.h"
 
 #include <cassert>
+#include <cstdint>
 
 namespace cl::jit
 {
@@ -11,13 +12,12 @@ namespace cl::jit
                                  std::span<std::byte> constant_pool,
                                  size_t tagged_value_count,
                                  size_t encoded_code_size,
-                                 uint32_t managed_frame_spill_extent)
+                                 FrameLayout frame_layout)
         : HeapObject(native_layout), code_(code),
           interpreter_tail_entry_thunk_(interpreter_tail_entry_thunk),
           constant_pool_(constant_pool),
           tagged_value_count_(tagged_value_count),
-          encoded_code_size_(encoded_code_size),
-          managed_frame_spill_extent_(managed_frame_spill_extent)
+          encoded_code_size_(encoded_code_size), frame_layout_(frame_layout)
     {
 #if defined(__aarch64__)
         if(interpreter_tail_entry_thunk.bits_for_indirect_target() == 0)

@@ -3022,21 +3022,17 @@ transition scratch before overwriting either source. The
 and continuation slots after the transfers. No dedicated move scratch
 slot is needed in the managed frame.
 
-For an in-place exit, ensure capacity below FP for the **maximum** of the
-JIT spill extent and the full interpreter recovery extent, both in the
-same units and including their respective padding. This capacity check
-does not reserve interpreter homes during JIT execution. The
-[interpreter entry check](../src/runtime/interpreter.cpp) uses
-[`jit_frame_fits`](../src/jit/aarch64_jit_entry.h) with both extents in
-`Value` slots.
+In-place recovery needs enough space below FP for the larger of the
+compiled frame and the interpreter recovery frame, including padding.
+The [JIT code object](../src/jit/jit_code_object.h) retains the compiled
+`FrameLayout`. Entry assumes sufficient managed stack space.
 
 #### Frame visibility at safepoints
 
 Whenever the [root visitor](../src/memory/managed_frame_roots.h) can inspect
 a frame, its interpreter root slots must contain valid tagged values.
-A pending safepoint request prevents compiled entry. A request that arrives
-after the entry check stays pending because neither compiled code nor the
-transition executor services safepoints.
+Compiled entry skips the interpreter's `Enter` poll. Requests remain
+pending through compiled execution and the transition executor.
 
 On normal return, the compiled callee has left the frame chain before the
 interpreter can service the request. On a side exit, the executor restores

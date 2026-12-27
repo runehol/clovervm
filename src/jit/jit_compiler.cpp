@@ -69,8 +69,7 @@ namespace cl::jit
             select_aarch64_interpreter_tail_jit_entry_thunk(
                 code_object.function_signature.n_parameters),
             compiled.code.constant_pool(), compiled.code.tagged_value_count(),
-            compiled.code.encoded_code_size(),
-            compiled.managed_frame_spill_extent);
+            compiled.code.encoded_code_size(), compiled.frame_layout);
         return Result<JitCodeObject *, JitCompilationError>::ok(result);
     }
 

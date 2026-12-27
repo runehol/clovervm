@@ -1161,19 +1161,12 @@ namespace cl
     }
 
 #if defined(__aarch64__)
-    static ALWAYSINLINE DispatchTableEntry
-    published_jit_entry(ThreadState *thread, Value *fp, void *&dispatch,
-                        CodeObject *code_object, jit::JitCodeObject *jit_code)
+    static ALWAYSINLINE DispatchTableEntry published_jit_entry(
+        void *&dispatch, CodeObject *code_object, jit::JitCodeObject *jit_code)
     {
-        // Compilation can request collection, so test for a pending poll
-        // afterwards, before compiled code reuses interpreter slots.
         if(jit_code != nullptr &&
            code_object->function_signature.n_parameters <=
-               jit::MaxRegisterEntryParameters &&
-           jit::jit_frame_fits(size_t(fp - thread->clover_stack_begin()),
-                               code_object->get_interpreter_below_fp_slots(),
-                               jit_code->managed_frame_spill_extent()) &&
-           !thread->safepoint_requested())
+               jit::MaxRegisterEntryParameters)
         {
             dispatch = reinterpret_cast<void *>(
                 jit_code->entry().bits_for_indirect_target());
@@ -1195,7 +1188,7 @@ namespace cl
             }
         }
         if(DispatchTableEntry entry = published_jit_entry(
-               thread, fp, dispatch, code_object, code_object->get_jit_code()))
+               dispatch, code_object, code_object->get_jit_code()))
         {
             MUSTTAIL return entry(ARGS);
         }
@@ -1231,7 +1224,7 @@ namespace cl
             }
         }
 
-        return published_jit_entry(thread, fp, dispatch, code_object, jit_code);
+        return published_jit_entry(dispatch, code_object, jit_code);
 #else
         return nullptr;
 #endif

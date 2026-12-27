@@ -665,7 +665,9 @@ owns the graphs. This path needs no code cache or runtime targets.
 The production wrapper `compile_to_aarch64` obtains the VM stubs, calls
 the shared lowering entry point and supplies the side-exit thunk and
 `BoxF64` stub to [emission](../src/jit/aarch64_cfg_emitter.cpp).
-Successful compilation retains the spill extent alongside the emitted code.
+The backend returns the full `FrameLayout` alongside the emitted code.
+The [compiler](../src/jit/jit_compiler.cpp) stores both in the
+[`JitCodeObject`](../src/jit/jit_code_object.h).
 
 ### Failure handling
 
@@ -827,9 +829,9 @@ with a relocated object.
    and a borrowed writable save image. The current
    [publication path](../src/runtime/thread_state.cpp) validates bytecode
    PCs and derives the frame low address from interpreter slots. A compiled
-   stop uses its own PC validation and compiled frame extent. Extend the
-   [entry capacity check](../src/jit/aarch64_jit_entry.h) to cover the
-   larger of the compiled reservation and interpreter recovery space.
+   stop uses its own PC validation and compiled frame extent. The
+   managed stack must accommodate the larger of the compiled reservation
+   and interpreter recovery space.
    Keep the save image stable until the runtime withdraws the record,
    before restoring registers or releasing the stub frame. A nested entry
    must preserve the outer publication.
@@ -855,8 +857,8 @@ has no result to replace the interpreter accumulator. In particular,
 from the repaired image. The slow path must service the VM's pending
 request without converting the machine PC to a bytecode offset.
 
-Exercise a conditional loop with a request raised **after** compiled
-entry, since a pending request at entry selects the interpreter. Make
+Exercise a conditional loop with a request raised during compiled
+execution. Make
 both the taken and fall-through cases consume relocated values. Check
 that a subsequent side exit reconstructs those values, and that the
 thread no longer publishes the stub's save image after resumption. A
@@ -948,8 +950,8 @@ Both execution modes would use the following order.
 3. Continue with any `MakeCell` instructions and the body. A subsequent
    side exit must recover the copied cells without repeating entry.
 
-The interpreter and compiled entry must agree on the closure input
-even when a pending request selects interpreted entry. Update the
+The interpreter and compiled entry must agree on the closure input.
+Update the
 [entry accumulator constraint](../src/jit/aarch64_allocation_constraints.cpp)
 to require `x20` only for a closure. Test both modes with collection at
 entry. Verify that recovery sees the relocated cells and resumes after

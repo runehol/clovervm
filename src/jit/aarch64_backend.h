@@ -3,10 +3,10 @@
 
 #include "jit/code_cache.h"
 #include "jit/emission_assignments.h"
+#include "jit/frame_layout.h"
 #include "jit/register_allocation_error.h"
 #include "util/result.h"
 
-#include <cstdint>
 #include <variant>
 
 namespace cl::jit
@@ -21,7 +21,7 @@ namespace cl::jit
     struct AArch64CompiledCode
     {
         PublishedCode code;
-        uint32_t managed_frame_spill_extent;
+        FrameLayout frame_layout;
     };
 
     // Lower the Core graph to MachineSSA in place. The session owns both

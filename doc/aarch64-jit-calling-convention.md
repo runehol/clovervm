@@ -13,11 +13,10 @@
 
 The implemented boundary enters published AArch64 code from the interpreter
 and supports normal return and side-exit recovery. Entry accepts up to eight
-logical parameters. The [entry check](../src/jit/aarch64_jit_entry.h)
-requires enough Value slots below FP for the larger of the interpreter
-frame extent and the published JIT spill extent. The two layouts
+logical parameters. The interpreter and compiled layouts
 [reuse the same storage](jit-register-allocation.md#managed-jit-frame).
-A pending safepoint uses interpreted `Enter`.
+[Compiled entry](../src/runtime/interpreter.cpp) bypasses interpreted
+`Enter`. A pending safepoint request waits for the next poll.
 Automatic tiering is opt-in. Stack-passed parameters and direct calls
 between compiled Python functions are future work. The compiled-call
 transport sections below describe that future design.
