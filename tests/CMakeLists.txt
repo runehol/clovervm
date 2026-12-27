@@ -110,6 +110,7 @@ target_sources(test_clovervm PRIVATE
 	test_jit_f64_box_simplification.cpp
 	test_jit_graph_rewrites.cpp
 	test_jit_code_object.cpp
+	test_jit_reference_map_table.cpp
 	test_jit_ir_print.cpp
 	test_jit_side_exit_lowering.cpp
 	test_jit_materializer_composition.cpp

@@ -192,6 +192,8 @@ add_library(libclovervm_objects OBJECT
     jit/allocation_constraints.h
     jit/physical_location.h
     jit/reference_map.h
+    jit/reference_map_table.cpp
+    jit/reference_map_table.h
     jit/allocation_target.h
     jit/regalloc/allocation_state.cpp
     jit/regalloc/allocation_state.h
