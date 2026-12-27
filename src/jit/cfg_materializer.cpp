@@ -1,6 +1,9 @@
 #include "jit/cfg_materializer.h"
 
+#include "jit/cfg_verifier.h"
 #include "runtime/fatal.h"
+
+#include <span>
 
 #include <cassert>
 #include <utility>
@@ -10,6 +13,26 @@ namespace cl::jit::materializer_detail
 {
     namespace
     {
+        std::vector<ReferenceMap>
+        project_reference_maps(const ControlFlowGraph &source,
+                               const FrameLayout &layout,
+                               std::span<const UnresolvedReferenceMap> maps)
+        {
+            const auto check = verify_reference_map_areas(source, maps);
+            if(!check.valid)
+                fatal(check.message);
+
+            std::vector<ReferenceMap> result(maps.size());
+            for(size_t i = 0; i < maps.size(); ++i)
+            {
+                auto &roots = result[i].locations;
+                roots.reserve(maps[i].locations.size());
+                for(PhysicalLocation location: maps[i].locations)
+                    roots.push_back(layout.project(location));
+            }
+            return result;
+        }
+
         void append_parameter(GraphBuilder &builder, Block *block,
                               Instruction parameter)
         {
@@ -51,8 +74,10 @@ namespace cl::jit::materializer_detail
     MaterializedBlockBuilder::MaterializedBlockBuilder(
         CompilationSession &session, const ControlFlowGraph &source,
         MaterializationScratch scratch, FrameLayout frame_layout,
-        std::vector<ReferenceMap> reference_maps)
-        : builder_(GraphBuilder::machine(session, std::move(reference_maps))),
+        std::vector<UnresolvedReferenceMap> reference_maps)
+        : builder_(GraphBuilder::machine(
+              session,
+              project_reference_maps(source, frame_layout, reference_maps))),
           scratch_(scratch), frame_layout_(frame_layout)
     {
         assert(source.is_published() &&

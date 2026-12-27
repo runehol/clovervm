@@ -33,7 +33,7 @@ namespace cl::jit::regalloc
     {
         OccurrenceAssignments occurrence_assignments;
         RegisterTransferSchedule transfer_schedule;
-        std::vector<ReferenceMap> reference_maps;
+        std::vector<UnresolvedReferenceMap> reference_maps;
         FrameLayout frame_layout;
     };
 
@@ -44,7 +44,7 @@ namespace cl::jit::regalloc
                    const RegisterAllocationResult &assigned,
                    OccurrenceAssignments &locations,
                    std::span<const ReferenceMapSite> sites = {},
-                   std::span<ReferenceMap> maps = {});
+                   std::span<UnresolvedReferenceMap> maps = {});
 
     // Attach transfers using the unchanged MachineSSA graph used for scanning.
     RegisterAllocation publish(const ControlFlowGraph &graph,

@@ -10,6 +10,7 @@
 #include "jit/emission_assignments.h"
 #include "jit/instruction.h"
 #include "jit/machine_address_internal.h"
+#include "jit/reference_map_table.h"
 #include "jit/transition_program_emitter.h"
 #include "object_model/object.h"
 #include "object_model/shape.h"
@@ -28,6 +29,35 @@
 
 namespace cl::jit
 {
+    Result<void, JitCodeError>
+    add_aarch64_reference_map(ReferenceMapTableBuilder &builder,
+                              MachineAddress pc,
+                              std::span<const ResolvedLocation> locations)
+    {
+        constexpr int32_t slot_bytes = sizeof(Value);
+        uint32_t mask = 0;
+        std::vector<int32_t> slots;
+        for(ResolvedLocation location: locations)
+        {
+            if(location.is_register())
+            {
+                const PhysicalRegister reg = location.reg();
+                if(reg.register_class() != RegisterClass::GPR ||
+                   reg.number() >= 32)
+                    fatal("invalid AArch64 reference map register");
+                mask |= uint32_t{1} << reg.number();
+            }
+            else
+            {
+                const int32_t offset = location.stack().byte_offset();
+                if(offset % slot_bytes != 0)
+                    fatal("unaligned AArch64 reference map slot");
+                slots.push_back(offset / slot_bytes);
+            }
+        }
+        return builder.add(pc, slots, mask);
+    }
+
     namespace
     {
         constexpr XRegister Scratch0(16);

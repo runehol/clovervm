@@ -111,24 +111,26 @@ namespace cl::jit
         const auto last = builder.emplace_reference_map();
         Block *entry = builder.emplace_block();
         auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_instruction<PollWithRefMapInstruction>(entry, first);
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(value));
         const ControlFlowGraph *source = builder.finalize();
 
-        const std::array first_roots{
+        std::vector<UnresolvedReferenceMap> maps(source->reference_map_count());
+        maps[first.value()].locations = {
             PhysicalLocation::reg(x(1)),
+            PhysicalLocation::stack({StackLocationKind::IncomingParameter, 32}),
             PhysicalLocation::stack(
-                {StackLocationKind::OutgoingCallArgument, 0})};
-        const std::array last_roots{
+                {StackLocationKind::OutgoingCallArgument, 32})};
+        maps[last.value()].locations = {
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -8})};
-        std::vector<ReferenceMap> maps(source->reference_map_count());
-        maps[first.value()].locations.assign(first_roots.begin(),
-                                             first_roots.end());
-        maps[last.value()].locations.assign(last_roots.begin(),
-                                            last_roots.end());
+        const std::array first_roots{ResolvedLocation::reg(x(1)),
+                                     ResolvedLocation::stack(StackOffset(32)),
+                                     ResolvedLocation::stack(StackOffset(-32))};
+        const std::array last_roots{ResolvedLocation::stack(StackOffset(-8))};
         const auto output =
             materialize_cfg(session, *source, Schedule{}, scratch,
-                            FrameLayout(0, 1, 1), std::move(maps));
+                            FrameLayout(1, 1, 5), std::move(maps));
         ASSERT_EQ(3u, output.graph->reference_map_count());
         EXPECT_TRUE(std::ranges::equal(first_roots,
                                        output.graph->reference_map(first)));

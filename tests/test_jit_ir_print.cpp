@@ -52,13 +52,11 @@ namespace cl::jit
     {
         CompilationSession session{test::compiler_thread()};
         std::vector<ReferenceMap> maps(3);
-        maps[0].locations = {PhysicalLocation::reg({RegisterClass::GPR, 9})};
-        maps[2].locations = {
-            PhysicalLocation::reg({RegisterClass::GPR, 3}),
-            PhysicalLocation::stack({StackLocationKind::SpillSlot, -8}),
-            PhysicalLocation::stack({StackLocationKind::IncomingParameter, 32}),
-            PhysicalLocation::stack(
-                {StackLocationKind::OutgoingCallArgument, 32})};
+        maps[0].locations = {ResolvedLocation::reg({RegisterClass::GPR, 9})};
+        maps[2].locations = {ResolvedLocation::reg({RegisterClass::GPR, 3}),
+                             ResolvedLocation::stack(StackOffset(-8)),
+                             ResolvedLocation::stack(StackOffset(32)),
+                             ResolvedLocation::stack(StackOffset(-32))};
         auto builder = GraphBuilder::machine(session, std::move(maps));
         Block *entry = builder.emplace_block();
         auto value = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -69,19 +67,17 @@ namespace cl::jit
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(value));
         const ControlFlowGraph *graph = builder.finalize();
-        EXPECT_EQ(
-            "poll_with_ref_map {reference_map_id = rm2 [x3, spill_slot(-8), "
-            "incoming_parameter(32), outgoing_call_argument(32)]}",
-            format_instruction(*graph, poll));
-        EXPECT_EQ(
-            "graph {\n"
-            "bb0(%0):\n"
-            "  poll_with_ref_map {reference_map_id = rm2 [x3, spill_slot(-8), "
-            "incoming_parameter(32), outgoing_call_argument(32)]}\n"
-            "  poll_with_ref_map {reference_map_id = rm1 []}\n"
-            "  bare_return %0\n"
-            "}\n",
-            format_ir(*graph));
+        EXPECT_EQ("poll_with_ref_map {reference_map_id = rm2 [x3, [fp - 8], "
+                  "[fp + 32], [fp - 32]]}",
+                  format_instruction(*graph, poll));
+        EXPECT_EQ("graph {\n"
+                  "bb0(%0):\n"
+                  "  poll_with_ref_map {reference_map_id = rm2 [x3, [fp - 8], "
+                  "[fp + 32], [fp - 32]]}\n"
+                  "  poll_with_ref_map {reference_map_id = rm1 []}\n"
+                  "  bare_return %0\n"
+                  "}\n",
+                  format_ir(*graph));
     }
 
     TEST(JitIRPrint, PrintsDenseValuesAndPositionalOperands)

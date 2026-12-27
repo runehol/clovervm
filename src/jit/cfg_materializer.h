@@ -46,11 +46,10 @@ namespace cl::jit
         class MaterializedBlockBuilder
         {
         public:
-            MaterializedBlockBuilder(CompilationSession &session,
-                                     const ControlFlowGraph &source,
-                                     MaterializationScratch scratch,
-                                     FrameLayout frame_layout,
-                                     std::vector<ReferenceMap> reference_maps);
+            MaterializedBlockBuilder(
+                CompilationSession &session, const ControlFlowGraph &source,
+                MaterializationScratch scratch, FrameLayout frame_layout,
+                std::vector<UnresolvedReferenceMap> reference_maps);
 
             template <TransferSchedule Schedule>
             void materialize_block(const Block &original,
@@ -178,7 +177,7 @@ namespace cl::jit
     materialize_cfg(CompilationSession &session, const ControlFlowGraph &source,
                     const Schedule &schedule, MaterializationScratch scratch,
                     FrameLayout frame_layout,
-                    std::vector<ReferenceMap> reference_maps)
+                    std::vector<UnresolvedReferenceMap> reference_maps)
     {
         assert(reference_maps.size() == source.reference_map_count());
         materializer_detail::MaterializedBlockBuilder output(

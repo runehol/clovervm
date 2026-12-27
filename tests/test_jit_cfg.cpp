@@ -57,8 +57,7 @@ namespace cl::jit
         const ControlFlowGraph *source = finish(ssa);
         ASSERT_EQ(2u, source->reference_map_count());
 
-        const auto spill =
-            PhysicalLocation::stack({StackLocationKind::SpillSlot, -8});
+        const auto spill = ResolvedLocation::stack(StackOffset(-8));
         std::vector<ReferenceMap> maps(source->reference_map_count());
         maps[second.value()].locations.push_back(spill);
         auto machine = GraphBuilder::machine(session, std::move(maps));
@@ -217,7 +216,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, RejectsIllegalAndDuplicatePollRoots)
     {
         CompilationSession session{test::compiler_thread()};
-        const auto check = [&](std::vector<PhysicalLocation> roots,
+        const auto check = [&](std::vector<ResolvedLocation> roots,
                                const char *message) {
             auto builder = GraphBuilder::machine(
                 session, {ReferenceMap{std::move(roots)}});
@@ -229,15 +228,41 @@ namespace cl::jit
                 entry, TaggedValueRef(value));
             expect_invalid_with(builder, message);
         };
-        const auto gpr = PhysicalLocation::reg({RegisterClass::GPR, 1});
-        const auto spill =
-            PhysicalLocation::stack({StackLocationKind::SpillSlot, -8});
+        const auto gpr = ResolvedLocation::reg({RegisterClass::GPR, 1});
+        const auto spill = ResolvedLocation::stack(StackOffset(-8));
         check({gpr, spill, gpr}, "duplicate reference map location");
         check({spill, spill}, "duplicate reference map location");
-        check({PhysicalLocation::reg({RegisterClass::SIMD, 1})},
+        check({ResolvedLocation::reg({RegisterClass::SIMD, 1})},
               "illegal reference map location");
-        check({PhysicalLocation::stack({StackLocationKind::FrameHeader, 16})},
-              "illegal reference map location");
+    }
+
+    TEST(JitCfgVerifier, ChecksStackAreasBeforeProjection)
+    {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        const auto poll = builder.emplace_reference_map();
+        const auto call = builder.emplace_reference_map();
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_instruction<PollWithRefMapInstruction>(entry, poll);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        test_support::build_mapped_call_block(
+            builder, InstructionKind::ManagedCallWithRefMap, target.get(),
+            call);
+        const auto *graph = builder.finalize();
+        std::array<UnresolvedReferenceMap, 2> maps;
+        const auto outgoing = PhysicalLocation::stack(
+            {StackLocationKind::OutgoingCallArgument, 0});
+        maps[poll.value()].locations = {
+            PhysicalLocation::stack({StackLocationKind::FrameHeader, 16})};
+        EXPECT_FALSE(verify_reference_map_areas(*graph, maps).valid);
+        maps[poll.value()].locations = {outgoing};
+        EXPECT_TRUE(verify_reference_map_areas(*graph, maps).valid);
+        maps[call.value()].locations = {outgoing};
+        EXPECT_FALSE(verify_reference_map_areas(*graph, maps).valid);
     }
 
     TEST(JitCfgVerifier, ManagedCallsRequireSurvivingStackRoots)
@@ -245,13 +270,12 @@ namespace cl::jit
         StackHeapRoot<JitCodeObject> target =
             test_support::make_compiled_target(test::compiler_thread());
         CompilationSession session{test::compiler_thread()};
-        const auto check = [&](InstructionKind kind, PhysicalLocation root) {
+        const auto check = [&](InstructionKind kind, ResolvedLocation root) {
             auto builder =
                 GraphBuilder::machine(session, {ReferenceMap{{root}}});
             test_support::build_mapped_call_block(builder, kind, target.get(),
                                                   ReferenceMapId(0));
-            if(root.is_register() ||
-               root.stack().kind() == StackLocationKind::OutgoingCallArgument)
+            if(root.is_register())
                 expect_invalid_with(builder, "illegal reference map location");
             else
                 EXPECT_NE(nullptr, builder.finalize());
@@ -259,11 +283,9 @@ namespace cl::jit
         for(auto kind: {InstructionKind::ManagedCallWithRefMap,
                         InstructionKind::ManagedClosureCallWithRefMap})
         {
-            check(kind, PhysicalLocation::reg({RegisterClass::GPR, 1}));
-            check(kind, PhysicalLocation::stack(
-                            {StackLocationKind::OutgoingCallArgument, 0}));
-            check(kind,
-                  PhysicalLocation::stack({StackLocationKind::SpillSlot, -8}));
+            check(kind, ResolvedLocation::reg({RegisterClass::GPR, 1}));
+
+            check(kind, ResolvedLocation::stack(StackOffset(-8)));
         }
     }
 

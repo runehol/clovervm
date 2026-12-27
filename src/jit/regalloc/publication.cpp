@@ -23,8 +23,8 @@ namespace cl::jit::regalloc
         };
 
         void publish_roots(std::span<const ReferenceMapSite> sites,
-                           std::span<ReferenceMap> maps, const Bundle &bundle,
-                           const SliceCoverage &coverage,
+                           std::span<UnresolvedReferenceMap> maps,
+                           const Bundle &bundle, const SliceCoverage &coverage,
                            PhysicalLocation location)
         {
             if(location.is_stack() &&
@@ -58,10 +58,12 @@ namespace cl::jit::regalloc
         }
     }  // namespace
 
-    RegisterTransferPlan publish_slices(
-        const PackedProblem &problem, const RegisterAllocationResult &assigned,
-        OccurrenceAssignments &locations,
-        std::span<const ReferenceMapSite> sites, std::span<ReferenceMap> maps)
+    RegisterTransferPlan
+    publish_slices(const PackedProblem &problem,
+                   const RegisterAllocationResult &assigned,
+                   OccurrenceAssignments &locations,
+                   std::span<const ReferenceMapSite> sites,
+                   std::span<UnresolvedReferenceMap> maps)
     {
         assert(std::ranges::is_sorted(sites, {}, &ReferenceMapSite::position));
         size_t count = 0;
@@ -131,7 +133,7 @@ namespace cl::jit::regalloc
                                FrameLayout frame_layout)
     {
         OccurrenceAssignments occurrences;
-        std::vector<ReferenceMap> maps(graph.reference_map_count());
+        std::vector<UnresolvedReferenceMap> maps(graph.reference_map_count());
         RegisterTransferPlan transfers =
             publish_slices(problem, assigned, occurrences, sites, maps);
         return {std::move(occurrences),

@@ -145,7 +145,7 @@ namespace cl::jit
         EXPECT_EQ(poll.id(), header->instruction_at(0).id());
         const auto roots = output.graph->reference_map(id);
         ASSERT_EQ(1u, roots.size());
-        EXPECT_EQ(PhysicalLocation::reg(x0), roots.front());
+        EXPECT_EQ(ResolvedLocation::reg(x0), roots.front());
         EXPECT_EQ(ResolvedLocation::reg(x0), output.assignments.input(ret, 0));
     }
 
@@ -196,8 +196,8 @@ namespace cl::jit
         expect_register_move(back->instruction_at(1), save.source(), other);
         expect_register_move(back->instruction_at(2), other, saved);
         EXPECT_EQ(poll.id(), header->instruction_at(0).id());
-        const std::array expected{PhysicalLocation::reg(x0),
-                                  PhysicalLocation::reg(x1)};
+        const std::array expected{ResolvedLocation::reg(x0),
+                                  ResolvedLocation::reg(x1)};
         EXPECT_TRUE(
             std::ranges::is_permutation(graph.reference_map(id), expected));
     }
@@ -242,10 +242,9 @@ namespace cl::jit
         EXPECT_EQ(StackOffset(-8), store.destination());
         EXPECT_EQ(lhs.id(), block->instruction_at(1).id());
         EXPECT_EQ(poll.id(), block->instruction_at(2).id());
-        const std::array expected{
-            PhysicalLocation::reg(x0), PhysicalLocation::reg(x1),
-            PhysicalLocation::stack(output.assignments.frame_layout().unproject(
-                store.destination()))};
+        const std::array expected{ResolvedLocation::reg(x0),
+                                  ResolvedLocation::reg(x1),
+                                  ResolvedLocation::stack(store.destination())};
         EXPECT_TRUE(std::ranges::is_permutation(output.graph->reference_map(id),
                                                 expected));
         EXPECT_EQ(use.id(), block->instruction_at(3).id());

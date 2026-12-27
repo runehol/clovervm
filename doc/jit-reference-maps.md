@@ -6,11 +6,12 @@
 | Status | Accepted |
 | Implementation | Partial |
 | Scope | Writable roots at explicit compiled polls and in callers suspended at collecting calls |
-| Owning layers | Lowering assigns map IDs. Allocation publication selects roots. Materialization transfers the maps to the Machine graph. |
+| Owning layers | Lowering assigns map IDs. Allocation publication selects roots. Materialization projects roots into the Machine graph. AArch64 encodes the resolved locations. |
 | Validated against | `d47e29da` (2026-12-27) |
 | Supersedes | N/A |
 
-Reference maps are complete through Machine IR. The emitter rejects
+Machine IR carries resolved reference maps. The AArch64 encoder can
+build a table given continuation PCs. The emitter still rejects
 executable polls and collecting calls.
 
 A reference map lists the **writable cells the collector must repair**
@@ -224,14 +225,20 @@ cannot supply it, and recovery must never replay a committed call.
 ### Representation and ownership
 
 A `ReferenceMap` is a first-class IR data structure. Each entry describes
-one writable cell containing a live tagged value. The same
-[`PhysicalLocation`](../src/jit/physical_location.h) type represents
-registers and stack slots in allocation and in reference maps.
+one writable cell containing a live tagged value. Allocation publishes
+[`PhysicalLocation`](../src/jit/physical_location.h) entries with explicit
+stack areas. Machine IR uses [`ResolvedLocation`](../src/jit/resolved_location.h)
+entries with FP-relative byte offsets.
 
 ```cpp
-struct ReferenceMap
+struct UnresolvedReferenceMap
 {
     std::vector<PhysicalLocation> locations;
+};
+
+struct ReferenceMap
+{
+    std::vector<ResolvedLocation> locations;
 };
 
 using ReferenceMapId = DenseId<ReferenceMap>;
@@ -249,7 +256,7 @@ no machine PC.
 |---|---|---|
 | Core | No map ID | No maps |
 | MachineSSA | Mapped variants carry an ID | Empty map at every allocated index |
-| Machine | Same immutable instruction and ID | Physical locations for each surviving stop |
+| Machine | Same immutable instruction and ID | Resolved locations for each surviving stop |
 
 **ID allocation.** Only a [builder](../src/jit/graph_builder.h) created with
 `GraphBuilder::machine_ssa(session)` can call `emplace_reference_map()`.
@@ -434,9 +441,9 @@ The [allocator](../src/jit/regalloc/spill_region.h) assigns spills signed
 FP-relative offsets. Header fields and incoming parameters also use FP.
 Suspended call maps contain only FP-relative stack cells. Poll maps can
 also name staged outgoing arguments relative to the managed call-time SP.
-The Machine builder projects explicit loads and stores to FP-relative
-byte offsets. [`EffectiveAssignments`](../src/jit/emission_assignments.h)
-projects each occurrence when queried. Reference maps retain the area.
+Materialization projects explicit loads, stores and reference maps to
+FP-relative byte offsets. [`EffectiveAssignments`](../src/jit/emission_assignments.h)
+projects each occurrence when queried.
 
 Only `OutgoingCallArgument` needs late resolution.
 [`FrameLayout::project`](../src/jit/frame_layout.cpp) implements the
@@ -573,9 +580,11 @@ PollWithRefMap         #3  {}
 
 ### Machine graph ownership
 
-The completed array moves from the plan through
-[`RegisterAllocation`](../src/jit/regalloc/allocator.h) into
-`GraphBuilder::machine(session, std::move(reference_maps))`. The
+[`RegisterAllocation`](../src/jit/regalloc/publication.h) owns the unresolved
+maps and frame layout. The [materializer](../src/jit/cfg_materializer.cpp)
+projects the array in index order, preserving empty and unused entries
+and the order of roots within each map. It passes the resolved maps to
+`GraphBuilder::machine`. The
 [builder](../src/jit/graph_builder.cpp) owns the populated maps before
 it adds the original mapped instructions and publishes the graph.
 The original MachineSSA graph keeps its empty maps.
@@ -591,7 +600,7 @@ to slice storage escape into Machine IR.
 
 MachineSSA prints `poll_with_ref_map {reference_map_id = rm0}`.
 Machine adds the assigned locations, for example
-`poll_with_ref_map {reference_map_id = rm0 [x3, spill_slot(-8)]}`.
+`poll_with_ref_map {reference_map_id = rm0 [x3, [fp - 8]]}`.
 An empty Machine map prints `rm0 []`. A Machine peephole rewrite
 must preserve the root locations at each stop or rebuild its map. Keeping
 the same ID does not justify moving a poll across a spill or reload.
@@ -678,9 +687,11 @@ MachineSSA or Machine instruction carries an ID exactly when it has
 `MayEnterSafepoint`. Each owner has a unique, in-range ID. Reachable
 side-exit regions cannot contain safepoints. MachineSSA maps are empty.
 
-In Machine IR the verifier checks for duplicate locations in each owned
-map. Both kinds of stop admit spills and incoming parameters. Only polls
-also admit GPRs and outgoing argument cells. Unused Machine entries
+Before projection, the verifier rejects frame header roots and outgoing
+argument cells at calls. Both kinds of stop admit spills and incoming
+parameters. Polls also admit outgoing argument cells. After projection,
+the Machine verifier rejects duplicate locations in each owned map and
+allows register roots only for GPRs at polls. Unused Machine entries
 require no location checks. These structural checks cannot establish
 that a map contains every live root.
 
@@ -736,8 +747,8 @@ words are never interpreted as managed headers.
 
 ### Registering continuations
 
-For each emitted stop, record its `ReferenceMapId`, the kind implied
-by its opcode and a continuation label. These bindings belong to one
+For each emitted stop, record its `ReferenceMapId` and a continuation
+label. These bindings belong to one
 [emission attempt](../src/jit/aarch64_cfg_emitter.cpp). If near literal
 addressing fails, discard the bindings and generate fresh labels for the
 far addressing attempt. Both attempts read the same immutable logical maps.
@@ -1022,8 +1033,8 @@ code and establish the interpreter's full frame on recovery.
 
 ## AArch64 reference map table
 
-Each [`JitCodeObject`](../src/jit/jit_code_object.h) owns one immutable
-`ReferenceMapTable`. It combines a sorted array of fixed-size entries
+The planned runtime integration gives each [`JitCodeObject`](../src/jit/jit_code_object.h)
+one immutable `ReferenceMapTable`. It combines a sorted array of fixed-size entries
 with a common pool of 32-bit words. The table is specific to the final
 executable placement. Moving code requires rebinding its absolute PCs.
 
@@ -1072,7 +1083,7 @@ save cell for `xr`. Only polls can have register roots. A poll with none
 omits the mask, just like a suspended call. Lookup returns zero for an
 absent mask and a borrowed span over just the stack words.
 
-The backend [resolves outgoing arguments](#resolving-stack-locations)
+The [materializer resolves outgoing arguments](#resolving-stack-locations)
 before encoding. One contiguous bitmap covers incoming parameters,
 spills and staged outgoing arguments. Stack bit i selects
 `fp[highest_slot - i]`, with the subtraction performed in signed
@@ -1093,14 +1104,16 @@ pool words. Several entries can share payloads through their offsets.
 
 ### Storage and lifetime
 
-The proposed builder counts the entries and payload words, reserves
-native vector storage and fills both arrays before publication. It
-checks representability, slot alignment, frame bounds, legal registers
-and pool ranges including the optional mask. A valid map that exceeds
-the format limits causes a recoverable compilation failure. No field
-is silently truncated.
+Given a continuation PC and a Machine map,
+[`add_aarch64_reference_map`](../src/jit/aarch64_cfg_emitter.cpp) converts
+aligned FP-relative byte offsets to signed eight-byte slot indices and
+GPR numbers to mask bits. The [table builder](../src/jit/reference_map_table.cpp)
+appends the optional mask and stack bitmap to the pool. It returns
+`JitCodeError::ReferenceMapTooLarge` if the highest slot, bitmap length
+or pool size exceeds the format limits. Finalization sorts the entries
+by PC and rejects duplicate keys.
 
-The compiler moves the completed table into the stable code object.
+At publication the compiler will move the table into the stable code object.
 The [existing destruction hook](../src/jit/jit_code_object.cpp) runs
 its C++ destructor, releasing both vectors. Neither buffer contains
 managed references. The lookup view borrows the table while its owner

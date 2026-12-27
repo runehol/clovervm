@@ -5,6 +5,7 @@
 #include "runtime/fatal.h"
 
 #include <cstdint>
+#include <utility>
 #include <variant>
 
 namespace cl::jit
@@ -65,6 +66,19 @@ namespace cl::jit
 
         friend bool operator==(const ResolvedLocation &,
                                const ResolvedLocation &) = default;
+
+        template <typename H>
+        friend H AbslHashValue(H hash, const ResolvedLocation &location)
+        {
+            if(location.is_register())
+            {
+                PhysicalRegister reg = location.reg();
+                return H::combine(std::move(hash), true, reg.register_class(),
+                                  reg.number());
+            }
+            return H::combine(std::move(hash), false,
+                              location.stack().byte_offset());
+        }
 
     private:
         explicit ResolvedLocation(PhysicalRegister reg) : storage_(reg) {}

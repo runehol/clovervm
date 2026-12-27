@@ -1,7 +1,7 @@
 #ifndef CL_JIT_IR_PRINT_H
 #define CL_JIT_IR_PRINT_H
 
-#include "jit/physical_location.h"
+#include "jit/physical_register.h"
 
 #include <fmt/format.h>
 
@@ -14,7 +14,6 @@ namespace cl::jit
     class Instruction;
 
     const char *register_class_name(RegisterClass register_class);
-    std::string format_physical_location(PhysicalLocation location);
     std::string format_ir(const ControlFlowGraph &graph);
     std::string format_ir(const ControlFlowGraph &graph,
                           const EffectiveAssignments &assignments);

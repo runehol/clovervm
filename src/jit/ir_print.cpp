@@ -37,22 +37,6 @@ namespace cl::jit
 
     namespace
     {
-        const char *stack_location_kind_name(StackLocationKind kind)
-        {
-            switch(kind)
-            {
-                case StackLocationKind::IncomingParameter:
-                    return "incoming_parameter";
-                case StackLocationKind::FrameHeader:
-                    return "frame_header";
-                case StackLocationKind::SpillSlot:
-                    return "spill_slot";
-                case StackLocationKind::OutgoingCallArgument:
-                    return "outgoing_call_argument";
-            }
-            fatal("invalid stack location kind in JIT dump");
-        }
-
         std::string format_register(PhysicalRegister reg)
         {
             switch(reg.register_class())
@@ -82,19 +66,7 @@ namespace cl::jit
                        ? format_register(location.reg())
                        : format_stack_offset(location.stack());
         }
-    }  // namespace
 
-    std::string format_physical_location(PhysicalLocation location)
-    {
-        if(location.is_register())
-            return format_register(location.reg());
-        StackLocation stack = location.stack();
-        return fmt::format("{}({})", stack_location_kind_name(stack.kind()),
-                           stack.byte_offset());
-    }
-
-    namespace
-    {
         class IRPrintState
         {
         public:
@@ -393,7 +365,7 @@ namespace cl::jit
                 {
                     if(i != 0)
                         write(", ");
-                    write(format_physical_location(roots[i]));
+                    write(format_resolved_location(roots[i]));
                 }
                 write("]");
             }

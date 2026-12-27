@@ -318,8 +318,7 @@ namespace cl::jit::regalloc
         ASSERT_EQ(3u, output.graph->reference_map_count());
         const auto roots = output.graph->reference_map(live);
         ASSERT_EQ(1u, roots.size());
-        EXPECT_EQ(output.assignments.result(value.id()),
-                  output.assignments.frame_layout().project(roots.front()));
+        EXPECT_EQ(output.assignments.result(value.id()), roots.front());
         EXPECT_TRUE(output.graph->reference_map(empty).empty());
         EXPECT_TRUE(output.graph->reference_map(unused).empty());
         EXPECT_TRUE(graph.reference_map(live).empty());

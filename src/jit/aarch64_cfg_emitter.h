@@ -3,11 +3,21 @@
 
 #include "jit/code_cache.h"
 
+#include <span>
+
 namespace cl::jit
 {
     class AArch64MacroAssembler;
     class ControlFlowGraph;
     class EffectiveAssignments;
+    class ReferenceMapTableBuilder;
+    class ResolvedLocation;
+
+    [[nodiscard]] Result<void, JitCodeError>
+    add_aarch64_reference_map(ReferenceMapTableBuilder &builder,
+                              MachineAddress pc,
+                              std::span<const ResolvedLocation> locations);
+
     struct AArch64RuntimeTargets
     {
         MachineAddress side_exit_thunk;
