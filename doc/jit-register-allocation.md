@@ -80,9 +80,8 @@ The backend ensures that distinct areas occupy disjoint memory in each frame.
 
 The [driver errors](../src/jit/register_allocation_error.h) distinguish
 unsupported arities (`UnsupportedEntryArity` and `UnsupportedNativeCallArity`),
-an unsupported scan (`UnsupportedSnapshotConsumer`),
-a blocked assignment (`UnsatisfiableRegisterConstraints`) and exhaustion
-of the signed byte-offset representation (`FrameOffsetOverflow`).
+an unsupported scan (`UnsupportedSnapshotConsumer`) and
+a blocked assignment (`UnsatisfiableRegisterConstraints`).
 
 ### Proof boundary
 
@@ -1962,9 +1961,8 @@ The [C++ assignment loop](../src/jit/regalloc/assignment.cpp) chooses a
 step for the selected slice. Selection updates only search
 scratch and conflict marks. The decision holds no references to slices or
 occupancy. Discard the saved probes before applying any decision. A
-`FreshSpill` decision grows the frame only during application. If its
-offset cannot be represented, report `FrameOffsetOverflow` and leave the slice
-unassigned. A blocked slice also remains unassigned.
+`FreshSpill` decision grows the frame only during application.
+A blocked slice remains unassigned.
 
 Check the [requirement summary](#slice-location-requirements) first.
 `Incompatible` admits no placement. Go directly to a
@@ -3009,8 +3007,7 @@ and does not determine spill offsets.
 
 Tagged values, raw words and unboxed floats can all spill. Ordinary
 clobbers, occurrence requirements and splits handle live-through values
-at supported calls. A feasible scan must complete allocation
-given sufficient frame space. Frame overflow remains a separate error.
+at supported calls. A feasible scan must complete allocation.
 
 #### Reusing the frame on a side exit
 
@@ -3069,9 +3066,9 @@ With the JIT's zero initial boundary, `RegisterAllocationResult::managed_frame_s
 divides `-int64_t(final_boundary)` by `sizeof(Value)` to report runtime slots.
 Even at `INT32_MIN`, the extent fits in a `uint32_t` (2²⁸ eight-byte slots).
 
-Check representability before narrowing to a signed 32-bit displacement.
-Overflow leaves the boundary and vectors unchanged and indicates a layout error,
-separate from allocation feasibility.
+The compiler checks incoming parameter and spill offsets before narrowing
+them to signed 32-bit displacements. An unrepresentable offset is a fatal
+compiler invariant violation.
 
 To compare C++ with Lean, associate each logical slot with its concrete
 extent at creation. Each new mapping must preserve all previous mappings

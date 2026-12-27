@@ -75,9 +75,6 @@ namespace
                             UnsupportedSnapshotConsumer:
                             return "UnsupportedSnapshotConsumer";
                         case cl::jit::RegisterAllocationError::
-                            FrameOffsetOverflow:
-                            return "FrameOffsetOverflow";
-                        case cl::jit::RegisterAllocationError::
                             UnsupportedEntryArity:
                             return "UnsupportedEntryArity";
                         case cl::jit::RegisterAllocationError::

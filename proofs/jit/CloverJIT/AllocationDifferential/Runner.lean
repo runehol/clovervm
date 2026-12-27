@@ -108,22 +108,13 @@ private def publishChecked (p : Problem) {bs : Array (Bundle target)}
     Assignment.publish_agrees_with_scan (targetLaws p.valid)
       (frameLayoutLaws valid.2.1 supported) p.wellFormed packed valid done⟩
 
-/-- Only used spills need a representable signed byte displacement.
-    Logical spills grow down from zero. -/
-private def reportPublication (p : Problem) {bs : Array (Bundle target)}
-    (s : Assignment bs) (pub : Publication target)
-    (agrees : pub.AgreesWithScan (machine p.config) p.scan) (result : Json) : Json :=
-  if s.usedSlots.any (fun id => spillOffset id < -(2^31 : Int)) then
-    result.setObjVal! "publication_error" (.str "frame_offset_overflow")
-  else result.setObjVal! "publication" (publication p pub agrees)
-
 private def finish (p : Problem) {bs : Array (Bundle target)}
     (packed : PackingCorrect (machine p.config) p.scan bs)
     (s : Assignment bs) (valid : s.Valid (machine p.config)) (result : Json) : Json :=
   if done : s.Complete then
     if supported : EightByteSpills s then
       let pub := publishChecked p packed s valid done supported
-      reportPublication p s pub.val pub.property result
+      result.setObjVal! "publication" (publication p pub.val pub.property)
     else result.setObjVal! "publication_error" (.str "unsupported_spill_width")
   else result
 
@@ -173,7 +164,7 @@ private def searchFields (p : Problem) {bs : Array (Bundle target)}
       let c := counts pub.val pub.property.unique
       let report := Json.mkObj (scoreFields c ++ [("trace", toJson (sol.trace.map action)),
         ("assignment", inspectAssignment p sol.assignment)])
-      reportPublication p sol.assignment pub.val pub.property report
+      report.setObjVal! "publication" (publication p pub.val pub.property)
   [("search", stats), ("reference", reference), ("best", best)]
 
 inductive Mode where

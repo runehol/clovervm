@@ -371,8 +371,8 @@ namespace cl::jit
                 ? graph.bytecode_state_order()->n_parameters()
                 : entry->parameters().size();
         if(parameter_count > max_parameters)
-            return ConstraintResult::error(
-                RegisterAllocationError::FrameOffsetOverflow);
+            fatal("JIT incoming parameter offset exceeds the signed 32-bit "
+                  "range");
 
         const uint32_t outgoing_argument_slots =
             count_outgoing_argument_slots(graph);

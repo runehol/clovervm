@@ -284,7 +284,7 @@ class SplitComparisonTests(unittest.TestCase):
 
     def test_publication_presence(self):
         with self.assertRaises(ValueError):
-            self.compare_report(dict(self.report, publication_error="frame_offset_overflow"))
+            self.compare_report(dict(self.report, publication_error="unsupported_spill_width"))
         self.complete_fanout()
         modified = deepcopy(self.report)
         del modified["publication"]

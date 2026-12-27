@@ -80,10 +80,8 @@ namespace cl::jit::regalloc::differential
 
         // The next slot is free by construction. Grow the frame only on
         // success.
-        const auto fresh = region.allocate(type);
-        if(!fresh)
-            return false;
-        place(state, problem, id, FreePlacement{*fresh, 0});
+        const PhysicalLocation fresh = region.allocate(type);
+        place(state, problem, id, FreePlacement{fresh, 0});
         return true;
     }
 }  // namespace cl::jit::regalloc::differential

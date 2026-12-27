@@ -173,13 +173,8 @@ def canonical_publication(report, bundles, cells):
         return None
 
     spills = {loc for loc in locations if loc[0] == "spill"}
-    error = None
     if any(size != 8 for _, size, _ in spills):
         error = "unsupported_spill_width"
-    elif spills:
-        if any(8 * (index + 1) > 2**31 for _, _, index in spills):
-            error = "frame_offset_overflow"
-    if error:
         if fields != {"publication_error"} or report["publication_error"] != error:
             raise ValueError(f"expected publication error {error}")
         return None

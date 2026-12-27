@@ -199,10 +199,9 @@ namespace cl::jit::regalloc::test
                     place(state, problem, id, *eviction);
                 else
                 {
-                    const auto fresh = state.spill_region.allocate(
+                    const PhysicalLocation fresh = state.spill_region.allocate(
                         problem.bundle(state.slice(id).bundle).type);
-                    ASSERT_TRUE(fresh);
-                    place(state, problem, id, FreePlacement{*fresh, 0});
+                    place(state, problem, id, FreePlacement{fresh, 0});
                 }
                 ASSERT_NO_FATAL_FAILURE(
                     check_assignment(target, problem, state));
