@@ -58,6 +58,31 @@ namespace cl::jit
         return builder.add(pc, slots, mask);
     }
 
+    void ReferenceMapBindings::bind(AArch64MacroAssembler &assembler,
+                                    ReferenceMapId id)
+    {
+        auto &emitter = assembler.emitter();
+        const Label continuation = emitter.make_label();
+        emitter.resolve(continuation);
+        pending_.push_back({continuation, id});
+    }
+
+    Result<ReferenceMapTable, JitCodeError>
+    ReferenceMapBindings::finalize(const ControlFlowGraph &graph,
+                                   AArch64MacroAssembler &assembler,
+                                   MachineAddress code_address) const
+    {
+        ReferenceMapTableBuilder builder;
+        for(const auto &[continuation, id]: pending_)
+        {
+            const MachineAddress pc = code_address.offset_by(
+                assembler.emitter().label_offset(continuation));
+            CL_TRY(add_aarch64_reference_map(builder, pc,
+                                             graph.reference_map(id)));
+        }
+        return Result<ReferenceMapTable, JitCodeError>::ok(builder.finalize());
+    }
+
     namespace
     {
         constexpr XRegister Scratch0(16);

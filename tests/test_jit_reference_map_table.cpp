@@ -1,7 +1,13 @@
+#include "jit/aarch64_assembler.h"
 #include "jit/aarch64_cfg_emitter.h"
+#include "jit/compilation_session.h"
+#include "jit/graph_builder.h"
 #include "jit/machine_address_internal.h"
 #include "jit/reference_map_table.h"
 #include "jit/resolved_location.h"
+#include "jit_code_cache_test_support.h"
+#include "runtime/trusted_handler.h"
+#include "test_helpers.h"
 
 #include <gtest/gtest.h>
 
@@ -15,6 +21,81 @@ namespace cl::jit
     {
         const MachineAddress pc =
             detail::MachineAddressAccess::from_bits(0x100001000ull);
+    }
+
+    TEST(ReferenceMapBindings, BindsReturnPCsAfterRelaxationAndPoolRetry)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine(
+            session,
+            {ReferenceMap{{ResolvedLocation::stack(StackOffset(-8))}},
+             ReferenceMap{{ResolvedLocation::reg({RegisterClass::GPR, 2}),
+                           ResolvedLocation::stack(StackOffset(-32))}},
+             ReferenceMap{}});
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto poll = builder.emplace_instruction<PollWithRefMapInstruction>(
+            entry, ReferenceMapId(1));
+        auto target = erase_trusted_handler_target(
+            +[](ThreadState *, Value v) { return v; });
+        auto call =
+            builder.emplace_instruction<NativeCallWithRefMapInstruction>(
+                entry, std::array{TaggedValueRef(value)}, target,
+                ReferenceMapId(0));
+        auto empty = builder.emplace_instruction<PollWithRefMapInstruction>(
+            entry, ReferenceMapId(2));
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(call));
+        const ControlFlowGraph *graph = builder.finalize();
+
+        // Force a pool retry. The calls exercise layout only and never execute.
+        test_support::CacheAndPlatform fixture(16, 2 * 1024 * 1024);
+        const auto attempt = [&](AArch64ValuePoolMode mode) {
+            AArch64MacroAssembler assembler(mode);
+            ReferenceMapBindings bindings;
+            assembler.emitter().add_value_to_constant_pool(Value::None());
+            const MachineAddress near_target =
+                detail::MachineAddressAccess::from_bits(0x10000100);
+            assembler.bl(near_target);
+            bindings.bind(assembler, poll.reference_map_id());
+            assembler.bl(
+                detail::MachineAddressAccess::from_bits(0x1234000000005678));
+            bindings.bind(assembler, call.reference_map_id());
+            assembler.bl(near_target);
+            bindings.bind(assembler, empty.reference_map_id());
+            assembler.emit_ret();
+
+            auto allocation = assembler.emitter().finalize(*fixture.cache);
+            if(mode == AArch64ValuePoolMode::NearLiteral)
+            {
+                ASSERT_FALSE(allocation);
+                EXPECT_EQ(JitCodeError::PoolOutOfRange, allocation.error());
+                return;
+            }
+            ASSERT_TRUE(allocation);
+            ASSERT_EQ(32u, allocation.value().encoded_code_size());
+            const MachineAddress base =
+                allocation.value().code.execute_address();
+            auto table = bindings.finalize(*graph, assembler, base);
+            ASSERT_TRUE(table);
+
+            // A direct BL, four address-building instructions and BLR, then BL.
+            const auto first = table.value().lookup(base.offset_by(4));
+            EXPECT_EQ(-4, first.highest_slot);
+            EXPECT_EQ(4u, first.register_mask);
+            ASSERT_EQ(1u, first.stack_bitmap.size());
+            EXPECT_EQ(1u, first.stack_bitmap[0]);
+            const auto second = table.value().lookup(base.offset_by(24));
+            EXPECT_EQ(-1, second.highest_slot);
+            EXPECT_EQ(0u, second.register_mask);
+            ASSERT_EQ(1u, second.stack_bitmap.size());
+            EXPECT_EQ(1u, second.stack_bitmap[0]);
+            const auto last = table.value().lookup(base.offset_by(28));
+            EXPECT_TRUE(last.stack_bitmap.empty());
+            EXPECT_EQ(0u, last.register_mask);
+        };
+        attempt(AArch64ValuePoolMode::NearLiteral);
+        attempt(AArch64ValuePoolMode::FarPageRelative);
     }
 
     TEST(JitReferenceMapTable, EncodesAArch64ResolvedRoots)
