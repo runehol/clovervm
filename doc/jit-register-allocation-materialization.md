@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Implemented for GPR64Raw, GPR64Tagged and SIMD64 |
+| Implementation | Implemented |
 | Scope | Lowering scheduled transfers to Machine CFGs for JIT emission |
 | Owning layers | The allocator supplies assignments and transfers. The materializer lowers transfers and projects the CFG. The emitter consumes the result. |
-| Validated against | `61332164`, 2026-12-26. See the [verification record](#verification-record). |
+| Validated against | `61332164`, 2026-12-26. See the [verification record](#verification-record). Reference map projection at `308bad6e` (2026-12-27) |
 | Supersedes | The [original post-allocation rewrite](https://github.com/runehol/clovervm/blob/46934f7f8793e19bb43253987b728055d0230489/doc/jit-register-allocation.md#L104-L111) |
 | Producer | [JIT register allocation](jit-register-allocation.md#driver-interface) |
 
@@ -2190,8 +2190,10 @@ auto [materialized, overlay] =
                     published.frame_layout, std::move(published.reference_maps));
 ```
 
-The compilation session owns the original and rebuilt graphs. The driver
-moves the occurrence map and returned overlay into
+The [Machine builder](../src/jit/cfg_materializer.cpp) projects each
+[reference map](jit-reference-maps.md#machine-graph-ownership) through the
+same layout as explicit loads and stores. The session owns the original
+and rebuilt graphs. The driver moves the occurrence map and returned overlay into
 [`EffectiveAssignments`](#emitter-responsibilities) alongside the frame layout.
 It returns the rebuilt graph pointer and effective assignments together in
 [`RegisterAllocatedCFG`](../src/jit/emission_assignments.h). The schedule

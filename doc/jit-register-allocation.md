@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Implemented for the AArch64 JIT |
+| Implementation | Implemented |
 | Scope | MachineSSA scanning, register allocation, publication and the interface to materialization |
 | Owning layers | Target preparation, register allocator, materializer and backend |
-| Validated against | `317cb402` on 2026-12-26 |
+| Validated against | `317cb402` on 2026-12-26. Reference map publication at `308bad6e` (2026-12-27) |
 | Supersedes | The original register allocator design and its separate strategies and proofs document |
 
 The [production driver](../src/jit/regalloc/allocator.cpp) turns a published
@@ -67,7 +67,7 @@ The backend ensures that distinct areas occupy disjoint memory in each frame.
   [`FrameLayout`](../src/jit/frame_layout.h) from the incoming parameter count
   on the stack, the spill extent and the maximum outgoing stack argument
   count. The internal bundles and slices die here.
-- `allocate_and_materialize` moves the reference maps into the Machine
+- `allocate_and_materialize` projects reference maps into the Machine
   graph, preserving unused indices and leaving MachineSSA unchanged.
   It consumes the schedule and returns
   [`RegisterAllocatedCFG`](../src/jit/emission_assignments.h). The compilation
@@ -2963,18 +2963,20 @@ across the call. Both destinations read the same incoming location.
 before call    { stack[0] ← x2, x1 ← x2 }
 ```
 
-### Stack maps
+### Reference maps
 
-Future stack-map construction belongs to publication. Every slice inherits
-its bundle's allocation type, including an empty slice carrying a value
-between split points. Before discarding the assignment, publication can
-identify live roots at a safepoint by looking for `GPR64Tagged` bundles.
-The allocator needs no GC-specific logic or separate taggedness metadata.
+[Publication](../src/jit/regalloc/publication.cpp) records a writable
+root when one interval of a `GPR64Tagged` slice covers both Early and
+Late at a [recorded stop](jit-reference-maps.md#site-recording-during-live-range-scanning).
+A slice with no occurrences can still carry a live value between a store
+and a reload. Two adjacent intervals for different values in one
+register cannot satisfy the test together. The caller code cell in the
+frame header is a separate structural root.
 
-Every incoming edge establishes the same parameter locations, and
-well-formed connections require identical allocation types at both ends.
-Consequently a single static map describes the live roots at a call site
-regardless of which edge was taken.
+Each incoming edge establishes the same parameter locations and allocation
+types. One map therefore describes the stop regardless of the incoming
+edge. [Materialization](jit-reference-maps.md#machine-graph-ownership)
+projects the selected locations to registers and FP-relative offsets.
 
 ## From assigned locations to physical storage
 
@@ -2986,8 +2988,10 @@ This makes the set a valid input to the parallel transfer semantics.
 
 **The AArch64 pipeline keeps the compatible frame header and
 starts spill allocation at byte offset zero.** The boundary is exclusive.
-The first eight-byte spill occupies `[FP - 8, FP)`. A function with no
-spills needs no JIT storage below FP.
+The first eight-byte spill occupies `[FP - 8, FP)`. The
+[frame layout](jit-reference-maps.md#resolving-stack-locations) reserves
+the outgoing argument area below the spills and rounds each area to
+16 bytes. Both areas can be empty.
 
 | Byte offset from FP | Contents |
 |---|---|
@@ -2996,6 +3000,7 @@ spills needs no JIT storage below FP.
 | +8 | Compiled return PC, used to save the link register |
 | 0 | Previous FP |
 | −8, −16, … | Allocator-created eight-byte spills, as needed |
+| Below the aligned spill area | Reserved outgoing arguments, starting at the call-time SP |
 
 The [entry constraints](../src/jit/aarch64_allocation_constraints.cpp)
 fix the [header fields](../src/bytecode/code_object.h) in memory and the
@@ -3040,9 +3045,10 @@ the captured values and clears padding and continuation slots before
 resuming the interpreter. In both cases raw spills are invisible to the
 interpreter root visitor.
 
-Introducing a safepoint while a compiled frame is live requires revisiting
-this invariant and providing [stack maps](#stack-maps). Python calls from
-compiled code and return adapters remain separate work.
+A [continuing compiled poll](jit-reference-maps.md#first-executable-poll)
+requires a walker that uses the compiled frame's reference map to select
+writable cells. Python calls from compiled code and return adapters remain
+separate work.
 
 ### Spill-slot frame layout
 
@@ -3701,7 +3707,8 @@ reported only `propext`, `Quot.sound` and `Classical.choice`.
   constraints, including preservation of recovery inputs when an instruction
   overwrites a reused operand.
 - **Runtime integration.** Continuing compiled safepoints need
-  [stack maps](#stack-maps). Compiled Python calls and return adapters
+  [publication and scanning](jit-reference-maps.md#executable-integration)
+  of compiled frames. Compiled Python calls and return adapters
   remain part of the [calling convention work](aarch64-jit-calling-convention.md#cross-engine-calls).
 - **Coverage and performance.** Extend generated testing from scanned
   problems to whole MachineSSA graphs. Measure compilation time and emitted

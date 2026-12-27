@@ -2,14 +2,14 @@
 
 | Field | Value |
 |---|---|
-| Document type | Implementation roadmap |
-| Status | Active |
-| Implementation | Interpreter loop polls and published constant repair are in place. Compiled polls remain open. |
+| Document type | Implementation plan |
+| Status | Accepted |
+| Implementation | Partial |
 | Owning layers | JIT lowering and recovery, interpreter reentry and runtime collection policy |
 | Supersedes | N/A |
 | Scope | Prioritized work that turns the current executable AArch64 JIT slice into a broader and runtime-complete compiler |
-| Design authority | [JIT Compiler and IR](jit-compiler-and-ir.md), [JIT Register Allocation](jit-register-allocation.md), [JIT Register Allocation Materialization](jit-register-allocation-materialization.md), [JIT Side-Exit Lowering](jit-side-exit-lowering.md), and [JIT Transition Programs](jit-transition-program.md) |
-| Validated against | Original compiler sequence at `f2fe20d8`, GC boundaries at `b47c67f1` |
+| Design authority | [JIT Compiler and IR](jit-compiler-and-ir.md), [JIT Register Allocation](jit-register-allocation.md), [JIT Reference Maps](jit-reference-maps.md), [JIT Register Allocation Materialization](jit-register-allocation-materialization.md), [JIT Side-Exit Lowering](jit-side-exit-lowering.md), and [JIT Transition Programs](jit-transition-program.md) |
+| Validated against | Original compiler sequence at `f2fe20d8`, GC boundaries at `b47c67f1`. Compiled entry and reference maps at `308bad6e` (2026-12-27) |
 
 This roadmap records implementation order rather than adding architecture. The
 owning design documents remain authoritative for IR, allocation, recovery,
@@ -41,15 +41,17 @@ uses loop backedges to compute block depths for register allocation.
 It still lowers the jumps to branches without compiled polls. A long
 compiled loop can delay service.
 
-Poll at those explicit bytecode sites. Keep the clear path in generated code.
-On a pending request, reconstruct the committed state before the loop jump
-and let the interpreter service the poll. Preserve the accumulator and
-evaluate the condition exactly once, including on a fall-through iteration.
-Leave minor versus full selection to the VM.
+The compiler builds [reference maps](jit-reference-maps.md)
+for explicit polls through Machine IR. The next runtime boundary is
+[resuming the same compiled frame](jit-reference-maps.md#first-executable-poll).
+On the slow path, publish the frame, service the request and reload
+repaired roots. A poll needs no side exit.
 
-Exercise a loop with live references and a pending request. Force relocation
-and check both outcomes of a conditional jump, repaired aliases, and absence
-of repeated loop-body effects. Also check that a bare poll resumes correctly.
+Insert polls at the three loop-jump sites once the runtime can scan the
+stopped frame. Force relocation and check both outcomes of conditional
+jumps. The condition must run exactly once, including on fall-through.
+Verify that aliases see the relocated object and that a later side exit
+recovers the repaired values.
 
 ### 2. Complete the Direct Operator Slice
 
@@ -87,18 +89,12 @@ with a young child across a minor, then repeat after remembered-set reset.
 
 ### 4. Broaden Compiled Calls
 
-For JIT-to-JIT calls, move ownership of return-address and return-`CodeObject`
-spilling from the caller to the callee. The caller should transport that return
-context in the compiled calling convention; the callee materializes canonical
-frame-header cells only when its own calls, safepoints, exits, or register
-pressure require them. A leaf function can then keep the return context in
-registers and return without frame-header stores.
-
-General calls still require managed frame-header construction, stack-passed
-arguments, recovery of interpreter state, [stack maps](jit-register-allocation.md#stack-maps)
-for continuing safepoints, exception dispatch and runtime call adaptation. Those boundaries
-remain later work rather than being inferred from the restricted trusted-call
-path.
+Machine IR already models register and stack arguments, caller clobbers
+and reference maps for suspended callers. Executable calls still need guarded
+adaptation, [caller-owned frame setup](jit-reference-maps.md#caller-owned-frame-setup),
+mixed-frame scanning and return adapters. Exception dispatch is a
+separate concern. [Leaf frame elision](jit-reference-maps.md#possible-frame-elision)
+is a possible later optimization.
 
 Semantic IR, inference, inlining, and polymorphic partition realization remain
 deferred until the direct Core path has broader executable coverage and

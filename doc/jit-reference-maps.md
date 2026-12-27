@@ -6,13 +6,16 @@
 | Status | Accepted |
 | Implementation | Partial |
 | Scope | Writable roots at explicit compiled polls and in callers suspended at collecting calls |
-| Owning layers | Lowering assigns map IDs. Allocation publication selects roots. Materialization projects roots into the Machine graph. AArch64 encodes the resolved locations. |
-| Validated against | `d47e29da` (2026-12-27) |
+| Owning layers | Lowering assigns map IDs. Allocation publication selects roots. Materialization resolves locations. AArch64 binds continuations. Each JIT code object owns its table. |
+| Validated against | `308bad6e` (2026-12-27) |
 | Supersedes | N/A |
 
-Machine IR carries resolved reference maps. The AArch64 backend builds
-a table for each compiled code object. Production tables are empty
-while the emitter rejects executable polls and collecting calls.
+**Implemented through publication.** The compiler builds precise maps for
+explicit polls and collecting calls through Machine IR. The AArch64 backend
+can bind a map to a return address and publish the table with the code.
+The emitter still rejects instructions that can enter a safepoint, so
+production tables are empty. [Executable integration](#executable-integration)
+describes how a stopped frame would expose its roots to the collector.
 
 A reference map lists the **writable cells the collector must repair**
 at one compiled stop. If a value moves, the next instruction that uses
@@ -23,8 +26,8 @@ it must read the repaired copy. A stale copy in a dead location is harmless.
 | Active poll | The current frame resumes at the poll continuation | Tagged spills, incoming parameters, staged outgoing arguments and saved GPRs |
 | Suspended call | The caller resumes after the callee returns | Tagged spills and incoming parameters |
 
-The frame walker visits the [caller code cell](#protecting-the-frame-header)
-separately. [Side exits](jit-side-exit-lowering.md) reconstruct Python
+The [caller code cell](#protecting-the-frame-header) is a structural root
+that the frame walker visits separately. [Side exits](jit-side-exit-lowering.md) reconstruct Python
 state. A reference map needs no variable names, interpreter destinations
 or boxing recipes. A value needed only by a later side exit still counts
 as live. The [bytecode translator](../src/jit/core_bytecode_translator.cpp)
@@ -94,11 +97,15 @@ exercise this path without executing the stops.
 | [Core to MachineSSA](#core-to-machinessa-lowering) | Assigns each stop an ID and an empty map in the CFG. |
 | [AArch64 constraints](#aarch64-allocation-constraints) | Fixes argument and result locations and reserves clobbered cells. |
 | [Allocation](#constructing-maps) | Records stop positions, assigns locations and populates maps during publication. |
-| [Materialization](#materializing-machine-ir) | Inserts transfers and attaches the populated array to the Machine CFG. |
+| [Materialization](#materializing-machine-ir) | Emits transfers and projects each map to registers and FP-relative offsets. |
 | [Verification](#compiler-verification) | Checks the graph and the locations allowed at each stop. |
+| [Emission](#registering-continuations) | Resolves labels after relaxation and builds the PC table before cache publication. |
+| [Publication](#storage-and-lifetime) | Transfers the table from `PublishedCode` to `JitCodeObject`. |
 
-The emitter rejects mapped instructions. [Executable integration](#executable-integration)
-describes the proposed runtime protocol, including PC lookup and frame walking.
+The [binding tests](../tests/test_jit_reference_map_table.cpp) use explicit
+assembler calls to exercise PC binding and lookup independently of instruction support.
+The [code object tests](../tests/test_jit_code_object.cpp) check ownership
+across collection.
 
 ## Reference maps in the IR
 
@@ -169,8 +176,8 @@ The `compiled_target` attribute holds a resolved
 pool borrows the target. Its owner must keep it alive throughout compilation.
 The printer gives each distinct target a graph-local name such as `jit0`.
 Lowering preserves this attribute. Neither the `Function` nor the callee's
-`CodeObject` is a call operand. The target identifies the compiled entry and spill
-extent without imposing a register constraint. Both forms retain
+`CodeObject` is a call operand. The target identifies the compiled entry and frame
+layout without imposing a register constraint. Both forms retain
 the tagged result and `interpreter_return_pc_offset` attribute. The
 [interpreter continuation](jit-compiler-and-ir.md#planned-python-calls)
 identifies where the caller resumes in bytecode. The reference map
@@ -417,8 +424,8 @@ The interpreter's register numbering and parameter layout never enter
 this calculation.
 
 - Each stacked argument has an Early fixed use. The allocator may stage
-  the value before the call, including on an incoming edge. The area
-  stays explicit on every materialized load and store.
+  the value before the call, including on an incoming edge. The transfer
+  schedule retains the area until materialization projects the address.
 - AArch64 computes the maximum stacked argument count across the graph.
   Every mapped call clobbers that many eight-byte cells Late, even if
   the call itself takes no stacked arguments. Neither native form
@@ -570,7 +577,7 @@ The inserted copies have no positions in the original site list.
 ```text
 PollWithRefMap         #2  { x3 }
 RegisterStoreStack     [fp - 8] <- x3
-ManagedCallWithRefMap  #0  { SpillSlot(-8) }
+ManagedCallWithRefMap  #0  { [fp - 8] }
 RegisterLoadStack      x5 <- [fp - 8]
 ... last use of x5 ...
 PollWithRefMap         #3  {}
@@ -590,8 +597,8 @@ it adds the original mapped instructions and publishes the graph.
 The original MachineSSA graph keeps its empty maps.
 
 The [materializer](../src/jit/cfg_materializer.h) emits the entire
-parallel move sequence before the stop. It uses the published locations
-directly. Scratch registers used to break cycles never enter a map.
+parallel move sequence before the stop. Stores and map entries use the
+same FP-relative offsets. Scratch registers used to break cycles never enter a map.
 
 [`RegisterAllocatedCFG`](../src/jit/emission_assignments.h) refers to the
 published Machine graph. The [backend](../src/jit/aarch64_backend.cpp)
@@ -630,8 +637,8 @@ could overwrite the caller code.
 
 Allocator-generated copies may read the frame header.
 [`MaterializedBlockBuilder::emit_copies`](../src/jit/cfg_materializer.cpp)
-checks each resolved `StoreStack` destination before constructing
-`RegisterStoreStack`. A `FrameHeader` destination is fatal in both
+checks the area of each `StoreStack` destination before projecting it
+into a `RegisterStoreStack` operand. A `FrameHeader` destination is fatal in both
 Debug and Release.
 
 The check runs after transfer composition and parallel move resolution.
@@ -691,8 +698,8 @@ MachineSSA or Machine instruction carries an ID exactly when it has
 `MayEnterSafepoint`. Each owner has a unique, in-range ID. Reachable
 side-exit regions cannot contain safepoints. MachineSSA maps are empty.
 
-Before projection, the verifier rejects frame header roots and outgoing
-argument cells at calls. Both kinds of stop admit spills and incoming
+Before projection, the verifier rejects frame header roots at every stop
+and outgoing argument cells at calls. Both kinds of stop admit spills and incoming
 parameters. Polls also admit outgoing argument cells. After projection,
 the Machine verifier rejects duplicate locations in each owned map and
 allows register roots only for GPRs at polls. Unused Machine entries
@@ -714,17 +721,104 @@ The [Lean model](../proofs/jit/README.md) and the
 cover storage identity, clobbers and transfers. They do not prove map
 completeness or exercise collector relocation.
 
+## AArch64 reference map table
+
+Each [`JitCodeObject`](../src/jit/jit_code_object.h) owns one
+`ReferenceMapTable` and exposes it through `reference_maps()` as a const
+reference. The table combines a sorted array of fixed-size entries
+with a common pool of 32-bit words. The table is specific to the final
+executable placement. Moving code requires rebinding its absolute PCs.
+
+### Registering continuations
+
+Each [emission attempt](../src/jit/aarch64_cfg_emitter.cpp) owns a fresh
+`ReferenceMapBindings`. Calling `bind(assembler, id)` immediately after a
+linking instruction records a label at its continuation and the Machine
+graph's map ID. A retry with far addressing discards the first attempt's
+labels. Both attempts read the same immutable graph.
+
+After [machine code finalization](../src/jit/machine_code_emitter.h),
+`ReferenceMapBindings::finalize` adds each label's final byte offset to the
+executable base address. For example, a direct `bl` at `0x1000` writes
+`0x1004` to LR. If the call expands to four address-building instructions
+and a `blr`, LR contains `0x1014`. The table key is the exact address in
+LR. There is no adjustment to find the calling instruction.
+
+Each binding produces one entry, even for an empty map. An unused map ID
+produces none. The [binding test](../tests/test_jit_reference_map_table.cpp)
+forces a retry and checks three continuations at byte offsets 4, 24 and 28.
+
+### Entry format
+
+The [table](../src/jit/reference_map_table.h) stores 16-byte entries
+sorted by absolute PC. The ID and opcode stay in the compiler.
+
+| Field | Storage | Meaning |
+|---|---|---|
+| `pc` | `MachineAddress` (8 bytes) | Exact return address |
+| `pool_offset` | `uint32_t` | Index of the first 32-bit payload word |
+| `highest_slot` | `int16_t` | Highest stack root address in eight-byte slots relative to FP |
+| `bitmap_words_and_flags` | `uint16_t` | Bit 15 selects a leading GPR mask. Bits 0–14 count stack bitmap words. |
+
+`lookup(return_pc)` uses binary search and returns a `ReferenceMapView`
+with the highest slot, a register mask and a borrowed span of bitmap words.
+A missing key is fatal.
+
+### Payload and scanning
+
+When present, the first word is the GPR mask. Bit r selects the writable
+save cell for `xr`. Only polls can have register roots. A poll with none
+omits the mask, just like a suspended call. Lookup returns zero for an
+absent mask and a borrowed span over just the stack words.
+
+The [materializer resolves outgoing arguments](#resolving-stack-locations)
+before encoding. One contiguous bitmap covers incoming parameters,
+spills and staged outgoing arguments. Stack bit i selects
+`fp[highest_slot - i]`, with the subtraction performed in signed
+arithmetic. Bit i is bit `i % 32` of word `i / 32`, counting from the
+least significant bit. Header slots, holes, padding and unused high
+bits stay clear. The scanner needs no frame size or stack area tags.
+
+For example, a poll with roots in `x2`, `fp[4]` and `fp[-1]` has
+`highest_slot = 4` and `bitmap_words_and_flags = 0x8001`. Its two
+pool words are `0x00000004` and `0x00000021`. Stack bits 0 and 5
+select the incoming parameter and spill. Bits 1 through 4 skip the
+entire frame header. A call with the same stack roots appends just
+`0x00000021` and records a length of one with the flag clear.
+
+With no stack roots the length and highest slot are zero. A register-only
+poll still consumes one mask word. A completely empty map consumes no
+pool words. The builder appends each payload independently.
+
+### Storage and lifetime
+
+Given a continuation PC and a Machine map,
+[`add_aarch64_reference_map`](../src/jit/aarch64_cfg_emitter.cpp) converts
+aligned FP-relative byte offsets to signed eight-byte slot indices and
+GPR numbers to mask bits. The [table builder](../src/jit/reference_map_table.cpp)
+appends the optional mask and stack bitmap to the pool. It returns
+`JitCodeError::ReferenceMapTooLarge` if the highest slot, bitmap length
+or pool size exceeds the format limits. Finalization sorts the entries
+by PC and rejects duplicate keys.
+
+At publication the compiler moves the table into the stable code object.
+The [existing destruction hook](../src/jit/jit_code_object.cpp) runs
+its C++ destructor, releasing both vectors. Neither buffer contains
+managed references. The lookup view borrows the table while its owner
+is rooted. The mask and bitmap describe writable roots elsewhere and
+remain unchanged during collection.
+
 ## Executable integration
 
-**Proposed runtime protocol.** The rest of this document describes
-designs outside the implemented compiler pipeline. No emitted PC has
-a reference map today. A resumable stop requires the emitted PC,
-published frame and runtime walker to agree with the owning instruction.
+**Proposed runtime protocol.** The table and its lookup API are available.
+The [managed frame walker](../src/memory/managed_frame_roots.h) currently
+treats every active frame as interpreted. Executable stops still need
+instruction emission, publication of the stopped frame, root scanning
+and resumption from the repaired cells.
 
-The simplest case is [one executable poll](#first-executable-poll) in a
-frame entered from the interpreter. Direct managed calls, fused closure
-entry and native reentry are separate extensions. The [reference map table](#aarch64-reference-map-table)
-uses one format for all of them.
+The first target is [one executable poll](#first-executable-poll) in a
+compiled frame entered from the interpreter. Direct managed calls,
+fused closure entry and native reentry are separate extensions.
 
 ### Finding a map from a stopped frame
 
@@ -744,22 +838,12 @@ has another compiled version. Interpreter recovery also needs a traced
 link from that version to its bytecode owner. Neither scanning nor
 unwinding needs a global PC registry to discover the owner.
 
-The [current walker](../src/memory/managed_frame_roots.h) assumes an
-interpreter frame at every step. The proposed layout check precedes
-that cast. It applies only to committed managed frames. Native stack
-words are never interpreted as managed headers.
+Only committed managed frames have this header. Native stack words
+must never be interpreted as managed headers.
 
-### Registering continuations
+### Continuation placement
 
-Each [emission attempt](../src/jit/aarch64_cfg_emitter.cpp) owns a fresh
-`ReferenceMapBindings` collection of continuation labels and map IDs.
-A retry with far addressing discards the first attempt's bindings.
-Both attempts read the same immutable Machine maps. After relaxation,
-the emitter adds each final label offset to the executable base address
-and builds the table before publishing the code.
-The opcode determines which locations are legal at construction.
-Lookup needs only the absolute machine PC. The compile-time ID and
-stop kind are absent from the entry.
+Both types of stop use the same [binding mechanism](#registering-continuations).
 
 - **Call.** Bind the label immediately after the instruction that sets the
   return address, before any reload or result move. On AArch64 this is the
@@ -771,18 +855,6 @@ stop kind are absent from the entry.
   The shared stub's own runtime return PC cannot distinguish poll sites.
   Preserve the function's incoming return address separately, including
   in a function whose only machine call is the poll slow path.
-
-Resolve labels against the executable address and the
-[final fragment starts](../src/jit/machine_code_emitter.h) after relaxation.
-For example, a direct `bl` at `0x1000` writes `0x1004` to LR. If the
-same call expands to four address-building instructions and a `blr`,
-LR contains `0x1014`. The final value in LR is the key in both cases.
-
-Sort all entries together by absolute PC. Reject duplicate PCs, unbound
-labels, misaligned addresses and continuations outside the encoded code.
-Each distinct machine continuation needs its own entry, even if several
-share a payload. An eliminated stop gets none. Publish the table with
-the [successful compilation](../src/jit/jit_compiler.cpp).
 
 ### Walking the table
 
@@ -811,19 +883,15 @@ recovery. A continuing poll changes that invariant. The first executable
 test must collect inside a loop and resume in the same compiled activation
 with a relocated object.
 
-1. **Bind real PCs.** Insert `Poll` in the
+1. **Emit the poll.** Insert `Poll` in the
    [translator](../src/jit/core_bytecode_translator.cpp) at `LoopJump`,
    `LoopJumpIfTrue` and `LoopJumpIfFalse`, before guard or branch lowering.
-   Keep it through Core optimization and MachineSSA lowering. Loop depth
-   alone cannot identify these sites. Cover both outcomes of conditional
-   jumps. Include the slow call in
-   [link-register preservation](../src/jit/aarch64_link_register_preservation.cpp).
-   The poll preserves allocatable registers and outgoing slots. Its slow
-   path needs separate storage for saves and helper arguments.
-   Its slow call overwrites the link register. Resolve labels after relaxation in
-   [finalization](../src/jit/machine_code_emitter.h) and hand the checked
-   table to `JitCodeObject` with the code. Keep executable polling disabled
-   until the runtime can scan and resume the frame.
+   Loop depth alone cannot identify these sites. Cover both outcomes of
+   conditional jumps. [Link-register preservation](../src/jit/aarch64_link_register_preservation.cpp)
+   already treats `PollWithRefMap` as a potential call. Emit the slow call
+   and bind its continuation before branching back to the fast path.
+   Preserve allocatable registers and outgoing slots. Keep executable
+   polling disabled until the runtime can scan and resume the frame.
 2. **Publish a compiled stop.** Give
    [`PublishedFrameState`](../src/runtime/thread_state.h) an explicit
    compiled alternative with managed FP, rooted owner, machine continuation
@@ -859,8 +927,7 @@ from the repaired image. The slow path must service the VM's pending
 request without converting the machine PC to a bytecode offset.
 
 Exercise a conditional loop with a request raised during compiled
-execution. Make
-both the taken and fall-through cases consume relocated values. Check
+execution. Make both the taken and fall-through cases consume relocated values. Check
 that a subsequent side exit reconstructs those values, and that the
 thread no longer publishes the stub's save image after resumption. A
 test that only checks the final Python result can pass by falling back
@@ -984,8 +1051,8 @@ before inspecting a header, such as distinguished adapter returns.
 
 - Emit one key for a live empty map and none for a removed stop. Cover
   the case where every stop has been removed.
-- Force a near-to-far emission retry and verify that every PC belongs
-  to the successful layout.
+- Exercise emitted poll slow paths after a near-to-far retry. Two polls
+  calling the same stub must select their own entries.
 - Stage an argument in `OutgoingCallArgument(0)` before a guard that
   captures it for recovery. Force the side exit before the call and
   verify the interpreter receives the staged value. With 48 spill bytes
@@ -998,10 +1065,8 @@ before inspecting a header, such as distinguished adapter returns.
 - Force relocation with an active poll above suspended callers and across
   native reentry. Check normal return, exceptional return and a later side
   exit. Exercise both short and expanded call encodings and an empty map.
-- Round-trip empty, register-only, stack-only and mixed payloads. Cover
-  shared pool offsets, bits 31 and 32, header gaps, invalid pool bounds,
-  a forbidden call mask and a PC between keys. Two polls using the same
-  stub must still select their own entries.
+- Scan empty, register-only, stack-only and mixed maps. Cross the word
+  boundary at bits 31 and 32 and leave frame header gaps untouched.
 - Walk alternating interpreted and compiled frames, including two versions
   of one bytecode owner. Verify that the suspended version remains rooted
   and supplies its own table.
@@ -1033,93 +1098,3 @@ still recover the required state. Before adopting this convention,
 specify how to keep code and its bytecode owner alive during lookup,
 walk a frameless activation, recognize adapter returns outside compiled
 code and establish the interpreter's full frame on recovery.
-
-## AArch64 reference map table
-
-Each [`JitCodeObject`](../src/jit/jit_code_object.h) owns one
-`ReferenceMapTable` and exposes it through `reference_maps()` as a const
-reference. The table combines a sorted array of fixed-size entries
-with a common pool of 32-bit words. The table is specific to the final
-executable placement. Moving code requires rebinding its absolute PCs.
-
-```cpp
-struct ReferenceMapEntry
-{
-    MachineAddress pc;
-    uint32_t pool_offset;
-    int16_t highest_slot;
-    uint16_t bitmap_words_and_flags;
-};
-static_assert(sizeof(ReferenceMapEntry) == 16);
-
-struct ReferenceMapView
-{
-    int16_t highest_slot;
-    uint32_t register_mask;
-    std::span<const uint32_t> stack_bitmap;
-};
-
-class ReferenceMapTable
-{
-public:
-    ReferenceMapView lookup(MachineAddress return_pc) const;
-
-private:
-    std::vector<ReferenceMapEntry> entries_;
-    std::vector<uint32_t> pool_;
-};
-```
-
-The [machine address](../src/jit/machine_address.h) occupies eight bytes
-on AArch64. The remaining eight bytes describe the payload.
-
-| Field | Unit and meaning |
-|---|---|
-| `pool_offset` | Index of the first 32-bit payload word in this table's pool |
-| `highest_slot` | Signed index of the highest addressed stack root in eight-byte `Value` cells relative to FP |
-| `bitmap_words_and_flags`, bit 15 | A 32-bit register mask precedes the stack bitmap |
-| `bitmap_words_and_flags`, bits 0–14 | Number of 32-bit stack bitmap words, excluding the mask |
-
-### Payload and scanning
-
-When present, the first word is the GPR mask. Bit r selects the writable
-save cell for `xr`. Only polls can have register roots. A poll with none
-omits the mask, just like a suspended call. Lookup returns zero for an
-absent mask and a borrowed span over just the stack words.
-
-The [materializer resolves outgoing arguments](#resolving-stack-locations)
-before encoding. One contiguous bitmap covers incoming parameters,
-spills and staged outgoing arguments. Stack bit i selects
-`fp[highest_slot - i]`, with the subtraction performed in signed
-arithmetic. Bit i is bit `i % 32` of word `i / 32`, counting from the
-least significant bit. Header slots, holes, padding and unused high
-bits stay clear. The scanner needs no frame size or stack area tags.
-
-For example, a poll with roots in `x2`, `fp[4]` and `fp[-1]` has
-`highest_slot = 4` and `bitmap_words_and_flags = 0x8001`. Its two
-pool words are `0x00000004` and `0x00000021`. Stack bits 0 and 5
-select the incoming parameter and spill. Bits 1 through 4 skip the
-entire frame header. A call with the same stack roots can point
-directly at the second word with a length of one and the flag clear.
-
-With no stack roots the length and highest slot are zero. A register-only
-poll still consumes one mask word. A completely empty map consumes no
-pool words. Several entries can share payloads through their offsets.
-
-### Storage and lifetime
-
-Given a continuation PC and a Machine map,
-[`add_aarch64_reference_map`](../src/jit/aarch64_cfg_emitter.cpp) converts
-aligned FP-relative byte offsets to signed eight-byte slot indices and
-GPR numbers to mask bits. The [table builder](../src/jit/reference_map_table.cpp)
-appends the optional mask and stack bitmap to the pool. It returns
-`JitCodeError::ReferenceMapTooLarge` if the highest slot, bitmap length
-or pool size exceeds the format limits. Finalization sorts the entries
-by PC and rejects duplicate keys.
-
-At publication the compiler moves the table into the stable code object.
-The [existing destruction hook](../src/jit/jit_code_object.cpp) runs
-its C++ destructor, releasing both vectors. Neither buffer contains
-managed references. The lookup view borrows the table while its owner
-is rooted. The mask and bitmap describe writable roots elsewhere and
-remain unchanged during collection.
