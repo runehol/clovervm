@@ -269,6 +269,69 @@ namespace cl
         return string_for_int_number_token(cu, offset);
     }
 
+    static std::wstring_view radix_literal_error(std::wstring_view spelling)
+    {
+        if(spelling.size() < 2 || spelling.front() != L'0')
+            return {};
+
+        switch(spelling[1])
+        {
+            case L'x':
+            case L'X':
+                return L"invalid hexadecimal literal";
+            case L'o':
+            case L'O':
+                return L"invalid octal literal";
+            case L'b':
+            case L'B':
+                return L"invalid binary literal";
+            default:
+                return {};
+        }
+    }
+
+    std::wstring_view invalid_number_literal_message(const CompilationUnit &cu,
+                                                     uint32_t offset)
+    {
+        std::wstring_view radix_error =
+            radix_literal_error(cu.get_source_view().substr(offset));
+        return radix_error.empty() ? L"invalid decimal literal" : radix_error;
+    }
+
+    static bool has_invalid_number_suffix(const CompilationUnit &cu,
+                                          uint32_t offset,
+                                          std::wstring_view number)
+    {
+        std::wstring_view source = cu.get_source_view().substr(offset);
+        std::wstring_view suffix = source.substr(number.size());
+        if(suffix.empty())
+            return false;
+
+        wchar_t first = suffix.front();
+        if(!(first >= L'a' && first <= L'z') &&
+           !(first >= L'A' && first <= L'Z') && first != L'_')
+            return false;
+
+        // Leave incomplete radix prefixes to the existing tokenization path.
+        if(number == L"0" && !radix_literal_error(source).empty())
+            return false;
+
+        // Leave imaginary-looking spellings and underscore-digit tails to
+        // the existing tokenization path.
+        if((first == L'j' || first == L'J') &&
+           radix_literal_error(number).empty())
+            return false;
+        if(first == L'_' && suffix.size() > 1 && suffix[1] >= L'0' &&
+           suffix[1] <= L'9')
+            return false;
+
+        std::wstring_view name =
+            string_for_name_token(cu, offset + number.size());
+        return name != L"and" && name != L"else" && name != L"for" &&
+               name != L"if" && name != L"in" && name != L"is" &&
+               name != L"not" && name != L"or";
+    }
+
     std::wstring_view string_for_string_token(const CompilationUnit &cu,
                                               uint32_t offset)
     {
@@ -355,6 +418,18 @@ namespace cl
         uint32_t end = source_code.size();
         uint32_t bracket_depth = 0;
         static constexpr uint32_t tabsize = 8;
+
+        auto emit_number = [&](Token kind, std::wstring_view number) {
+            if(has_invalid_number_suffix(cu, pos, number))
+            {
+                tokens.emplace_back(Token::ERRORTOKEN_INVALID_NUMBER_LITERAL,
+                                    pos);
+                pos = end;
+                return;
+            }
+            tokens.emplace_back(kind, pos);
+            pos += number.size();
+        };
 
         auto consume_line_join = [&] {
             const uint32_t follower = ++pos;
@@ -698,9 +773,7 @@ namespace cl
                                 {
                                     std::wstring_view m =
                                         string_for_float_number_token(cu, pos);
-                                    tokens.emplace_back(Token::FLOAT_NUMBER,
-                                                        pos);
-                                    pos += m.size();
+                                    emit_number(Token::FLOAT_NUMBER, m);
                                 }
                                 else
                                 {
@@ -843,9 +916,7 @@ namespace cl
                                                                           pos);
                                         if(!m.empty())
                                         {
-                                            tokens.emplace_back(
-                                                Token::FLOAT_NUMBER, pos);
-                                            pos += m.size();
+                                            emit_number(Token::FLOAT_NUMBER, m);
                                             break;
                                         }
                                     }
@@ -856,9 +927,7 @@ namespace cl
                                                                         pos);
                                         if(!m.empty())
                                         {
-                                            tokens.emplace_back(
-                                                Token::INT_NUMBER, pos);
-                                            pos += m.size();
+                                            emit_number(Token::INT_NUMBER, m);
                                             break;
                                         }
                                     }

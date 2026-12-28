@@ -127,6 +127,7 @@ namespace cl
         ERRORTOKEN_LINE_JOIN_EOF,
         ERRORTOKEN_STRING_LINE_JOIN_EOF,
         ERRORTOKEN_INVALID_STRING_PREFIX,
+        ERRORTOKEN_INVALID_NUMBER_LITERAL,
     };
 
     const wchar_t *to_wstring(Token t);

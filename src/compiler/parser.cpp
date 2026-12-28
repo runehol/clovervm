@@ -533,7 +533,8 @@ namespace cl
                    token == Token::ERRORTOKEN_INVALID_LINE_JOIN ||
                    token == Token::ERRORTOKEN_LINE_JOIN_EOF ||
                    token == Token::ERRORTOKEN_STRING_LINE_JOIN_EOF ||
-                   token == Token::ERRORTOKEN_INVALID_STRING_PREFIX;
+                   token == Token::ERRORTOKEN_INVALID_STRING_PREFIX ||
+                   token == Token::ERRORTOKEN_INVALID_NUMBER_LITERAL;
         }
 
         std::wstring expected_token_message(Token expected, Token actual,
@@ -594,6 +595,10 @@ namespace cl
                             error_indentation_level};
                 case Token::ERRORTOKEN_INVALID_STRING_PREFIX:
                     return {std::wstring(invalid_string_prefix_message(
+                                *ast.compilation_unit, source_pos)) +
+                            format_error_context(source_pos)};
+                case Token::ERRORTOKEN_INVALID_NUMBER_LITERAL:
+                    return {std::wstring(invalid_number_literal_message(
                                 *ast.compilation_unit, source_pos)) +
                             format_error_context(source_pos)};
                 case Token::ERRORTOKEN_UNTERMINATED_TRIPLE_STRING:
