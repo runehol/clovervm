@@ -232,3 +232,65 @@ def test_parse_known_args():
 
 
 test_parse_known_args()
+
+
+def test_mutually_exclusive_groups():
+    parser = argparse.ArgumentParser("tool", add_help=False, exit_on_error=False)
+    parser.add_mutually_exclusive_group()
+    group = parser.add_mutually_exclusive_group(required=True)
+    flag = group.add_argument("-a", "--alpha", action="store_true", default=True)
+    parser.add_argument("-v", action="store_true")
+    group.add_argument("-b", "--beta", nargs="?", metavar="VAL")
+    other = parser.add_mutually_exclusive_group()
+    other.add_argument("-x", action="store_true")
+    other.add_argument("-y", action="store_true")
+    assert flag.dest == "alpha"
+    usage = "usage: tool (-a | -b [VAL]) [-v] [-x | -y]\n"
+    assert parser.format_usage() == usage
+    help_text = parser.format_help()
+    assert help_text.startswith(usage)
+    assert help_text.find("-a, --alpha") < help_text.find("  -v") < help_text.find("-b, --beta")
+    assert parser.parse_args(["--alph", "-a", "-x"]).alpha
+    assert parser.parse_args(["-b"]).beta is None
+    result = parser.parse_known_args(["--beta=hello", "--unknown"])
+    assert result[0].beta == "hello" and result[1] == ["--unknown"]
+    assert error_message(parser, ["-ab"]) == (
+        "argument -b/--beta: not allowed with argument -a/--alpha")
+    assert error_message(parser, ["-x", "-y"]) == "argument -y: not allowed with argument -x"
+    assert error_message(parser, ["--unknown"]) == (
+        "one of the arguments -a/--alpha -b/--beta is required")
+    parser.add_argument("--must", required=True)
+    assert error_message(parser, []) == "the following arguments are required: --must"
+
+    singleton = argparse.ArgumentParser("tool", add_help=False, exit_on_error=False)
+    only = singleton.add_mutually_exclusive_group(required=True)
+    assert singleton.format_usage() == "usage: tool\n"
+    assert error_message(singleton, []) == "one of the arguments  is required"
+    singleton.add_argument("--taken", action="store_true")
+    for case in (("--taken", {"required": True}), ("target", {})):
+        try:
+            only.add_argument(case[0], **case[1])
+        except ValueError as error:
+            assert str(error) == "mutually exclusive arguments must be optional"
+        else:
+            raise AssertionError("expected group member validation failure")
+    try:
+        only.add_argument("--new", "--taken")
+    except argparse.ArgumentError as error:
+        assert str(error) == "argument --new/--taken: conflicting option string: --taken"
+    else:
+        raise AssertionError("expected a duplicate alias error")
+    only.add_argument("--new", action="store_true")
+    assert singleton.format_usage() == "usage: tool [--taken] --new\n"
+    assert error_message(singleton, ["--taken"]) == "one of the arguments --new is required"
+    assert singleton.parse_args(["--new"]).new
+    for case in (((True,), {}), ((), {"title": "choices"})):
+        try:
+            singleton.add_mutually_exclusive_group(*case[0], **case[1])
+        except TypeError:
+            pass
+        else:
+            raise AssertionError("expected a group creation argument error")
+
+
+test_mutually_exclusive_groups()
