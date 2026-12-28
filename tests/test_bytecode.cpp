@@ -67,7 +67,157 @@ namespace
         ADD_FAILURE() << "block not found at offset " << start_pc_offset;
         return decoder.blocks().front();
     }
+
+    constexpr OperandWidth widths[] = {
+        OperandWidth::Default, OperandWidth::Wide16, OperandWidth::Wide32};
+
+    static_assert(
+        [] {
+            for(size_t i = 0; i < size_t(BytecodeFormat::Invalid); ++i)
+            {
+                for(OperandWidth width: widths)
+                {
+                    const auto &layout =
+                        bytecode_format_info(BytecodeFormat(i), width);
+                    uint8_t header = width == OperandWidth::Default ? 1 : 2;
+                    size_t cursor = header;
+                    for(size_t idx = 0; idx < layout.operand_count; ++idx)
+                    {
+                        if(cursor == layout.continuation_offset)
+                            cursor += header;
+                        if(layout.operand_offset(idx) != cursor)
+                            return false;
+                        cursor += layout.operand_width(idx);
+                    }
+                    // A continuation may have no operands.
+                    if(cursor == layout.continuation_offset)
+                        cursor += header;
+                    if(cursor != layout.length())
+                        return false;
+                }
+            }
+            return true;
+        }(),
+        "Operands and entry headers must fill the bundle without gaps");
+
+    static_assert(
+        [] {
+            for(OperandWidth width: widths)
+            {
+                if(bytecode_info(Bytecode::BinaryPow)
+                       .format_info(width)
+                       .continuation_offset !=
+                   bytecode_info(Bytecode::BinaryPowSmi)
+                       .format_info(width)
+                       .continuation_offset)
+                    return false;
+            }
+            return true;
+        }(),
+        "Binary operator retry needs a single head length per width");
+
+    constexpr bool matches_continuation(Bytecode head, Bytecode tail)
+    {
+        for(OperandWidth width: widths)
+        {
+            const auto &bundle = bytecode_info(head).format_info(width);
+            const auto &entry = bytecode_info(tail).format_info(width);
+            if(!bundle.continuation_offset ||
+               bundle.entry_length() + entry.length() != bundle.length() ||
+               bundle.operand_count < entry.operand_count)
+                return false;
+            size_t first = bundle.operand_count - entry.operand_count;
+            for(size_t i = 0; i < entry.operand_count; ++i)
+            {
+                const auto &field = bundle.operand(first + i);
+                if(field.kind != entry.operand(i).kind ||
+                   field.size != entry.operand_width(i) ||
+                   field.offset !=
+                       bundle.entry_length() + entry.operand_offset(i))
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    static_assert(matches_continuation(Bytecode::LoadMethod,
+                                       Bytecode::FinishLoadMethod));
+    static_assert(matches_continuation(Bytecode::JumpIfTrue,
+                                       Bytecode::FinishJumpIfTrue));
+    static_assert(matches_continuation(Bytecode::JumpIfFalse,
+                                       Bytecode::FinishJumpIfFalse));
+    static_assert(matches_continuation(Bytecode::ToBool,
+                                       Bytecode::FinishTruthiness));
+    static_assert(matches_continuation(Bytecode::ToBoolNot,
+                                       Bytecode::FinishTruthinessNot));
+    static_assert(matches_continuation(Bytecode::BinaryPow,
+                                       Bytecode::CheckOperatorNotImplemented));
+    static_assert(matches_continuation(Bytecode::BinaryPowSmi,
+                                       Bytecode::CheckOperatorNotImplemented));
+    static_assert(matches_continuation(
+        Bytecode::TernaryPow, Bytecode::CheckTernaryOperatorNotImplemented));
 }  // namespace
+
+TEST(BytecodeFormat, scalable_fields_and_fixed_displacements)
+{
+    constexpr const auto &mov =
+        bytecode_info(Bytecode::MovSmi).format_info(OperandWidth::Wide32);
+    static_assert(mov.operand(0).is_signed() && mov.operand(1).is_signed());
+    static_assert(mov.operand_offset(1) == 6 && mov.length() == 10);
+
+    for(OperandWidth width: widths)
+    {
+        const auto &jump =
+            bytecode_info(Bytecode::JumpIfEqualSmi).format_info(width);
+        EXPECT_EQ(2, jump.operand_width(1));
+        EXPECT_TRUE(jump.operand(1).is_signed());
+        EXPECT_EQ(jump.length() - 2, jump.relative_jump_operand_offset());
+        const auto &slots =
+            bytecode_format_info(BytecodeFormat::SlotCountU16, width);
+        EXPECT_EQ(2, slots.operand_width(0));
+        EXPECT_FALSE(slots.operand(0).is_signed());
+    }
+}
+
+TEST(BytecodeFormat, compound_layouts_include_both_entry_headers)
+{
+    struct Example
+    {
+        OperandWidth width;
+        int binary_head;
+        int pair_offset;
+        int method_length;
+        int jump_head;
+        int jump_length;
+    };
+    constexpr Example examples[] = {
+        {OperandWidth::Default, 3, 5, 6, 2, 5},
+        {OperandWidth::Wide16, 6, 10, 12, 4, 8},
+        {OperandWidth::Wide32, 10, 16, 20, 6, 10},
+    };
+    for(const auto &ex: examples)
+    {
+        const auto &binary =
+            bytecode_info(Bytecode::BinaryPow).format_info(ex.width);
+        const auto &smi =
+            bytecode_info(Bytecode::BinaryPowSmi).format_info(ex.width);
+        EXPECT_EQ(ex.binary_head, binary.continuation_offset);
+
+        EXPECT_TRUE(smi.operand(0).is_signed());
+        EXPECT_FALSE(smi.operand(1).is_signed());
+
+        const auto &method =
+            bytecode_info(Bytecode::LoadMethod).format_info(ex.width);
+        EXPECT_EQ(ex.pair_offset, method.operand_offset(3));
+        EXPECT_EQ(ex.method_length, method.length());
+
+        const auto &jump =
+            bytecode_info(Bytecode::JumpIfTrue).format_info(ex.width);
+        EXPECT_EQ(ex.jump_head, jump.entry_length());
+        EXPECT_EQ(ex.jump_length - 2, jump.relative_jump_operand_offset());
+        EXPECT_EQ(ex.jump_length, jump.length());
+    }
+}
 
 TEST(BytecodeFormat, every_opcode_has_authoritative_metadata)
 {
@@ -171,7 +321,7 @@ TEST(BytecodeInstruction, negative_smi_is_sign_extended)
     CodeObject *code = builder.finalize().value();
     BytecodeInstruction instruction = decode_instruction(*code, pc);
     ASSERT_EQ(1u, instruction.operands().size());
-    EXPECT_EQ(BytecodeOperandKind::Smi8, instruction.operands()[0].kind);
+    EXPECT_EQ(BytecodeOperandKind::Smi, instruction.operands()[0].kind);
     EXPECT_EQ(-128, instruction.operands()[0].value);
 }
 

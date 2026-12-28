@@ -214,7 +214,7 @@ namespace cl::jit
             case Bytecode::LdaSmi:
             case Bytecode::MovSmi:
                 assert(instruction.operands().back().kind ==
-                       BytecodeOperandKind::Smi8);
+                       BytecodeOperandKind::Smi);
                 outputs.push_back(emit_constant(
                     block,
                     Value::from_smi(instruction.operands().back().value)));

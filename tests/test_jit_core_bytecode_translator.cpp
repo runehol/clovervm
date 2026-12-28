@@ -496,7 +496,7 @@ namespace cl::jit
                 fixture.code_builder.emit_lda_smi(0, 19).value();
                 fixture.code_builder.emit_star(0, temporary[0]).value();
                 if(bytecode_info(opcode).format ==
-                   BytecodeFormat::Smi8OperatorCacheWithContinuation)
+                   BytecodeFormat::SmiOperatorCacheWithContinuation)
                     operator_pc = fixture.code_builder
                                       .emit_operator_smi(
                                           0, opcode, 3,

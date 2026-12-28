@@ -809,13 +809,13 @@ namespace cl
         instruction.semantic_opcode_ = instruction.encoded_opcode_;
 
         const BytecodeInfo &info = bytecode_info(instruction.encoded_opcode_);
-        BytecodeFormatInfo format = info.format_info();
+        const BytecodeFormatInfo &format = info.format_info();
         instruction.next_pc_offset_ = pc_offset + format.length();
         assert(instruction.next_pc_offset_ <= code_object.size());
 
         for(size_t idx = 0; idx < format.operand_count; ++idx)
         {
-            BytecodeOperandKind kind = format.operands[idx];
+            BytecodeOperandKind kind = format.operand(idx).kind;
             uint32_t operand_offset = pc_offset + format.operand_offset(idx);
             int32_t value;
             if(kind == BytecodeOperandKind::Register)
@@ -823,7 +823,7 @@ namespace cl
                 value = code_object.register_for_frame_offset(
                     int8_t(code_object.code[operand_offset]));
             }
-            else if(kind == BytecodeOperandKind::Smi8)
+            else if(kind == BytecodeOperandKind::Smi)
             {
                 value = int8_t(code_object.code[operand_offset]);
             }

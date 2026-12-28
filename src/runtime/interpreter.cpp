@@ -2004,7 +2004,7 @@ namespace cl
                 .continuation_offset;
         static_assert(distance ==
                       bytecode_format_info(
-                          BytecodeFormat::Smi8OperatorCacheWithContinuation)
+                          BytecodeFormat::SmiOperatorCacheWithContinuation)
                           .continuation_offset);
         return continuation_pc - distance;
     }
@@ -2013,7 +2013,7 @@ namespace cl
     binary_operator_uses_immediate(const uint8_t *operator_pc)
     {
         return bytecode_info(Bytecode(operator_pc[0])).format ==
-               BytecodeFormat::Smi8OperatorCacheWithContinuation;
+               BytecodeFormat::SmiOperatorCacheWithContinuation;
     }
 
     static ALWAYSINLINE void save_binary_operator_continuation(
