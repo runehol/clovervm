@@ -134,6 +134,140 @@ for path in (root, relative, dangling, cycle, logics / "child", nul):
     assert not path.is_file() and not path.is_file(follow_symlinks=False)
 expect_error(TypeError, logics.is_file, False)
 
+
+class UnrenderablePath(Path):
+    def __str__(self):
+        raise self.error("cannot render path")
+
+
+class InvalidFollowOption:
+    def __bool__(self):
+        raise ValueError("cannot test truth")
+
+
+def check_path_predicates():
+    for case in (
+        (root, (True, True, True, True)),
+        (logics, (True, True, False, False)),
+        (relative, (True, True, True, False)),
+        (absolute, (True, True, False, False)),
+        (dangling, (False, True, False, False)),
+        (cycle, (False, True, False, False)),
+        (relative / ".." / "dir", (True, True, True, True)),
+        (root / "missing", (False, False, False, False)),
+        (logics / "child", (False, False, False, False)),
+        (nul, (False, False, False, False)),
+    ):
+        path = case[0]
+        expected = case[1]
+        assert path.exists() is expected[0]
+        assert path.exists(follow_symlinks=False) is expected[1]
+        assert path.is_dir() is expected[2]
+        assert path.is_dir(follow_symlinks=False) is expected[3]
+
+    for check in (root.exists, root.is_dir):
+        expect_error(TypeError, check, False)
+        expect_error(TypeError, check, follow=False)
+        expect_error(ValueError, check, follow_symlinks=InvalidFollowOption())
+
+    path = UnrenderablePath("unrenderable")
+    for error in (OSError, ValueError, TypeError):
+        path.error = error
+        expect_error(error, path.iterdir)
+        for check in (path.exists, path.is_dir):
+            for follow in (True, False):
+                if error is TypeError:
+                    expect_error(TypeError, check, follow_symlinks=follow)
+                else:
+                    assert check(follow_symlinks=follow) is False
+
+
+class ListingPath(Path):
+    constructed_from = []
+    fail = False
+
+    def __init__(self, path):
+        Path.__init__(self, path)
+        ListingPath.constructed_from.append(path)
+        if ListingPath.fail:
+            raise StopIteration
+
+
+def check_iterdir():
+    def listed(path):
+        names = []
+        for child in path.iterdir():
+            names.append(str(child))
+        return sorted(names)
+
+    for case in (
+        (root / "missing", FileNotFoundError, errno.ENOENT),
+        (dangling, FileNotFoundError, errno.ENOENT),
+        (logics, NotADirectoryError, errno.ENOTDIR),
+        (logics / "child", NotADirectoryError, errno.ENOTDIR),
+        (cycle, OSError, errno.ELOOP),
+    ):
+        path = case[0]
+        error = expect_error(case[1], path.iterdir)
+        assert error.errno == case[2] and error.filename == str(path)
+    expect_error(ValueError, nul.iterdir)
+    expect_error(TypeError, root.iterdir, False)
+    expect_error(TypeError, root.iterdir, path=".")
+
+    directory = root / "nested" / "dir"
+    assert list(directory.iterdir()) == []
+    try:
+        (directory / "first").write_bytes(b"")
+        (directory / "second").write_bytes(b"")
+        assert listed(relative) == [
+            str(relative / "first"), str(relative / "second"),
+        ]
+        cwd = os.getcwd()
+        os.chdir(str(directory))
+        try:
+            assert listed(Path("./")) == ["first", "second"]
+            assert listed(Path("../dir")) == ["../dir/first", "../dir/second"]
+        finally:
+            os.chdir(cwd)
+
+        double_root = "/" + str(directory)
+        assert listed(Path(double_root)) == [
+            double_root + "/first", double_root + "/second",
+        ]
+
+        path = ListingPath(str(directory) + "//./")
+        ListingPath.constructed_from.clear()
+        children = path.iterdir()
+        assert iter(children) is children
+        assert ListingPath.constructed_from == []
+        os.rename(str(directory / "first"), str(directory / "renamed"))
+        child = next(children)
+        assert child.__class__ is ListingPath
+        assert ListingPath.constructed_from == [str(child)]
+        names = [child.name]
+        for child in children:
+            names.append(child.name)
+        assert sorted(names) == ["first", "second"]
+        expect_error(StopIteration, next, children)
+
+        children = path.iterdir()
+        ListingPath.fail = True
+        try:
+            expect_error(RuntimeError, next, children)
+        finally:
+            ListingPath.fail = False
+        expect_error(StopIteration, next, children)
+    finally:
+        for name in ("first", "second", "renamed"):
+            try:
+                os.unlink(str(directory / name))
+            except FileNotFoundError:
+                pass
+
+
+check_path_predicates()
+check_iterdir()
+
 # The directory listing temporarily opens one descriptor both times.
 fd_dir = "/dev/fd"
 has_fd_dir = os.path.isdir(fd_dir)
