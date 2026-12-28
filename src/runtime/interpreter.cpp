@@ -277,10 +277,17 @@ namespace cl
         return Value::exception_marker();
     }
 
+    static RegisterIndex local_slot_for_error(const CodeObject *code_object,
+                                              const uint8_t *pc)
+    {
+        BytecodeHeader header = read_bytecode_header(pc);
+        int32_t offset = int32_t(read_operand(pc, header.layout().operand(0)));
+        return code_object->register_for_frame_offset(offset);
+    }
+
     NOINLINE INTERP_CC Value unbound_local_error(PARAMS)
     {
-        int32_t reg = int8_t(pc[1]);
-        RegisterIndex slot_idx = code_object->register_for_frame_offset(reg);
+        RegisterIndex slot_idx = local_slot_for_error(code_object, pc);
         assert(uint32_t(slot_idx) < code_object->local_scope.extract()->size());
         {
             TValue<String> name =
@@ -304,8 +311,7 @@ namespace cl
 
     NOINLINE INTERP_CC Value empty_cell_error(PARAMS)
     {
-        RegisterIndex slot_idx =
-            code_object->register_for_frame_offset(int8_t(pc[1]));
+        RegisterIndex slot_idx = local_slot_for_error(code_object, pc);
         RegisterIndex first_local =
             int32_t(code_object->get_padded_n_parameters()) + FrameHeaderSize;
         if(slot_idx < first_local ||
@@ -3437,10 +3443,13 @@ namespace cl
         COMPLETE();
     }
 
+    template <OperandWidth Width>
     static INTERP_CC Value op_load_local_checked(PARAMS)
     {
-        START(2);
-        int32_t reg = int8_t(pc[1]);
+        constexpr auto &layout =
+            bytecode_info(Bytecode::LoadLocalChecked).format_info(Width);
+        START(layout.length());
+        RegisterIndex reg = read_operand<layout, 0>(pc);
         accumulator = fp[reg];
         if(unlikely(accumulator.is_not_present()))
         {
@@ -3449,18 +3458,23 @@ namespace cl
         COMPLETE();
     }
 
-    static INTERP_CC Value op_make_cell(PARAMS)
+    template <OperandWidth Width> static INTERP_CC Value op_make_cell(PARAMS)
     {
-        START(2);
-        int32_t reg = int8_t(pc[1]);
+        constexpr auto &layout =
+            bytecode_info(Bytecode::MakeCell).format_info(Width);
+        START(layout.length());
+        RegisterIndex reg = read_operand<layout, 0>(pc);
         fp[reg] = thread->make_object_value<Cell>(fp[reg]).raw_value();
         COMPLETE();
     }
 
+    template <OperandWidth Width>
     static INTERP_CC Value op_load_cell_checked(PARAMS)
     {
-        START(2);
-        int32_t reg = int8_t(pc[1]);
+        constexpr auto &layout =
+            bytecode_info(Bytecode::LoadCellChecked).format_info(Width);
+        START(layout.length());
+        RegisterIndex reg = read_operand<layout, 0>(pc);
         accumulator = native_cast<Cell>(fp[reg])->value();
         if(unlikely(accumulator.is_not_present()))
         {
@@ -3469,18 +3483,22 @@ namespace cl
         COMPLETE();
     }
 
-    static INTERP_CC Value op_store_cell(PARAMS)
+    template <OperandWidth Width> static INTERP_CC Value op_store_cell(PARAMS)
     {
-        START(2);
-        int32_t reg = int8_t(pc[1]);
+        constexpr auto &layout =
+            bytecode_info(Bytecode::StoreCell).format_info(Width);
+        START(layout.length());
+        RegisterIndex reg = read_operand<layout, 0>(pc);
         native_cast<Cell>(fp[reg])->set_value(thread, accumulator);
         COMPLETE();
     }
 
-    static INTERP_CC Value op_del_cell(PARAMS)
+    template <OperandWidth Width> static INTERP_CC Value op_del_cell(PARAMS)
     {
-        START(2);
-        int32_t reg = int8_t(pc[1]);
+        constexpr auto &layout =
+            bytecode_info(Bytecode::DelCell).format_info(Width);
+        START(layout.length());
+        RegisterIndex reg = read_operand<layout, 0>(pc);
         Cell *cell = native_cast<Cell>(fp[reg]);
         if(unlikely(cell->value().is_not_present()))
         {
@@ -3563,10 +3581,12 @@ namespace cl
         COMPLETE();
     }
 
-    static INTERP_CC Value op_del_local(PARAMS)
+    template <OperandWidth Width> static INTERP_CC Value op_del_local(PARAMS)
     {
-        START(2);
-        int32_t reg = int8_t(pc[1]);
+        constexpr auto &layout =
+            bytecode_info(Bytecode::DelLocal).format_info(Width);
+        START(layout.length());
+        RegisterIndex reg = read_operand<layout, 0>(pc);
         if(unlikely(fp[reg].is_not_present()))
         {
             MUSTTAIL return unbound_local_error(ARGS);

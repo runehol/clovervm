@@ -461,6 +461,22 @@ TEST(Interpreter, lda_smi_sign_extends_each_width_and_resumes_compact_dispatch)
               run({uint8_t(Bytecode::Wide32), load, 0, 0, 0, 0x80}));
 }
 
+static void append_wide(CodeObject *code, Bytecode prefix, Bytecode opcode,
+                        std::initializer_list<int32_t> operands)
+{
+    size_t start = code->code.size();
+    code->code.push_back(uint8_t(prefix));
+    code->code.push_back(uint8_t(opcode));
+    const auto &layout =
+        read_bytecode_header(code->code.data() + start).layout();
+    ASSERT_EQ(layout.operand_count, operands.size());
+    code->code.resize(start + layout.length());
+    size_t index = 0;
+    for(int32_t value: operands)
+        write_operand(code->code.data() + start, layout.operand(index++),
+                      value);
+}
+
 TEST(Interpreter, mixed_width_register_transfers_preserve_accumulator)
 {
     test::VmTestContext context;
@@ -473,31 +489,17 @@ TEST(Interpreter, mixed_width_register_transfers_preserve_accumulator)
         code->interpreter_below_fp_slots = 32772;
         code->code = {uint8_t(Bytecode::Enter), 4, 0x80,
                       uint8_t(Bytecode::LdaSmi), 42};
-        auto emit = [&](Bytecode prefix, Bytecode opcode,
-                        std::initializer_list<int32_t> operands) {
-            size_t start = code->code.size();
-            code->code.push_back(uint8_t(prefix));
-            code->code.push_back(uint8_t(opcode));
-            const auto &layout =
-                read_bytecode_header(code->code.data() + start).layout();
-            ASSERT_EQ(layout.operand_count, operands.size());
-            code->code.resize(start + layout.length());
-            size_t index = 0;
-            for(int32_t value: operands)
-                write_operand(code->code.data() + start,
-                              layout.operand(index++), value);
-        };
-
-        emit(w16, Bytecode::Star, {-129});
-        emit(w32, Bytecode::Mov, {-32769, -129});
-        emit(w16, Bytecode::MovSmi, {-129, INT16_MIN});
-        emit(w16, Bytecode::Mov, {-130, -129});
-        emit(w32, Bytecode::MovSmi, {-32770, INT32_MIN});
-        emit(w32, Bytecode::Star, {-32771});
+        append_wide(code, w16, Bytecode::Star, {-129});
+        append_wide(code, w32, Bytecode::Mov, {-32769, -129});
+        append_wide(code, w16, Bytecode::MovSmi, {-129, INT16_MIN});
+        append_wide(code, w16, Bytecode::Mov, {-130, -129});
+        append_wide(code, w32, Bytecode::MovSmi, {-32770, INT32_MIN});
+        append_wide(code, w32, Bytecode::Star, {-32771});
         if(result.has_value())
         {
             code->code.push_back(uint8_t(Bytecode::LdaNone));
-            emit(*result < INT16_MIN ? w32 : w16, Bytecode::Ldar, {*result});
+            append_wide(code, *result < INT16_MIN ? w32 : w16, Bytecode::Ldar,
+                        {*result});
         }
         code->code.push_back(uint8_t(Bytecode::Return));
         code->source_offsets.resize(code->code.size());
@@ -14988,7 +14990,8 @@ TEST(HeavyInterpreter,
         test::ReclamationMode::EverySafepoint);
 }
 
-static CodeObjectBuilder make_cell_test_builder(test::VmTestContext &context)
+static CodeObjectBuilder make_cell_test_builder(test::VmTestContext &context,
+                                                uint32_t parameters = 1)
 {
     auto name =
         context.vm().get_or_create_interned_string_value(L"<cell-test>");
@@ -14996,8 +14999,96 @@ static CodeObjectBuilder make_cell_test_builder(test::VmTestContext &context)
         &context.vm(), nullptr, context.vm().global_builtins_module(),
         context.thread()->make_internal_raw<Scope>(context.thread(), nullptr),
         name);
-    builder.configure_positional_function(1);
+    builder.configure_positional_function(parameters);
     return builder;
+}
+
+static CodeObject *make_wide_local_code(test::VmTestContext &context,
+                                        int32_t offset)
+{
+    auto builder = make_cell_test_builder(context, 0);
+    Scope *scope = builder.get_local_scope_ptr();
+    scope->reserve_empty_slots(context.thread(), size_t(-offset - 1));
+    RegisterIndex slot = scope->register_slot_index_for_write(
+        context.thread(),
+        context.vm().get_or_create_interned_string_value(L"target"));
+    CodeObject *code = builder.finalize().value();
+    EXPECT_EQ(offset, code->frame_offset_for_register(slot));
+    return code;
+}
+
+TEST(Interpreter, wide_local_and_cell_transfers)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    for(Bytecode prefix: {Bytecode::Wide16, Bytecode::Wide32})
+    {
+        int32_t offset = prefix == Bytecode::Wide16 ? -129 : -32769;
+        CodeObject *code = make_wide_local_code(context, offset);
+        append_wide(code, prefix, Bytecode::MovSmi, {offset, 42});
+        append_wide(code, prefix, Bytecode::LoadLocalChecked, {offset});
+        append_wide(code, prefix, Bytecode::DelLocal, {offset});
+        append_wide(code, prefix, Bytecode::MakeCell, {offset});
+        append_wide(code, prefix, Bytecode::StoreCell, {offset});
+        code->code.push_back(uint8_t(Bytecode::LdaNone));
+        append_wide(code, prefix, Bytecode::LoadCellChecked, {offset});
+        append_wide(code, prefix, Bytecode::DelCell, {offset});
+        code->code.push_back(uint8_t(Bytecode::Return));
+        code->source_offsets.resize(code->code.size());
+        EXPECT_EQ(Value::from_smi(42),
+                  context.thread()->run_clovervm_code_object(code));
+    }
+}
+
+TEST(Interpreter, wide_checked_locals_and_cells_report_the_deleted_name)
+{
+    for(Bytecode opcode: {Bytecode::LoadLocalChecked, Bytecode::DelLocal,
+                          Bytecode::LoadCellChecked, Bytecode::DelCell})
+    {
+        SCOPED_TRACE(bytecode_name(opcode));
+        test::VmTestContext context;
+        ThreadState::ActivationScope activation(context.thread());
+        constexpr int32_t offset = -32769;
+        constexpr Bytecode prefix = Bytecode::Wide32;
+        CodeObject *code = make_wide_local_code(context, offset);
+        append_wide(code, prefix, Bytecode::MovSmi, {offset, 42});
+        if(opcode == Bytecode::LoadCellChecked || opcode == Bytecode::DelCell)
+        {
+            append_wide(code, prefix, Bytecode::MakeCell, {offset});
+            append_wide(code, prefix, Bytecode::DelCell, {offset});
+        }
+        else
+        {
+            append_wide(code, prefix, Bytecode::DelLocal, {offset});
+        }
+        append_wide(code, prefix, opcode, {offset});
+        code->code.push_back(uint8_t(Bytecode::Return));
+        code->source_offsets.resize(code->code.size());
+        EXPECT_TRUE(context.thread()
+                        ->run_clovervm_code_object(code)
+                        .is_exception_marker());
+        expect_thread_python_error(context.thread(), L"UnboundLocalError",
+                                   L"cannot access local variable 'target' "
+                                   L"where it is not associated with a value");
+    }
+}
+
+TEST(Interpreter, wide_local_error_dispatches_from_the_prefix)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObject *code = make_wide_local_code(context, -129);
+    uint32_t start = uint32_t(code->code.size());
+    append_wide(code, Bytecode::Wide16, Bytecode::LoadLocalChecked, {-129});
+    code->code.push_back(uint8_t(Bytecode::Return));
+    // Restrict lookup to the prefix byte to distinguish it from the opcode.
+    code->exception_table.push_back(
+        {start, start + 1, uint32_t(code->code.size())});
+    code->code.push_back(uint8_t(Bytecode::ClearActiveException));
+    code->code.push_back(uint8_t(Bytecode::LdaTrue));
+    code->code.push_back(uint8_t(Bytecode::Return));
+    code->source_offsets.resize(code->code.size());
+    EXPECT_EQ(Value::True(), context.thread()->run_clovervm_code_object(code));
 }
 
 TEST(Interpreter, cell_opcodes_box_and_update_slots)
@@ -15061,15 +15152,19 @@ TEST(Interpreter, checked_cell_opcodes_report_the_binding_scope)
     {
         OwnLocal,
         FreeVar,
+        WideFreeVar,
         OwnLocalAfterFreeVar,
     };
     for(Bytecode opcode: {Bytecode::LoadCellChecked, Bytecode::DelCell})
     {
         SCOPED_TRACE(bytecode_name(opcode));
-        for(Binding binding: {Binding::OwnLocal, Binding::FreeVar,
-                              Binding::OwnLocalAfterFreeVar})
+        for(Binding binding:
+            {Binding::OwnLocal, Binding::FreeVar, Binding::WideFreeVar,
+             Binding::OwnLocalAfterFreeVar})
         {
             SCOPED_TRACE(static_cast<int>(binding));
+            bool is_free =
+                binding == Binding::FreeVar || binding == Binding::WideFreeVar;
             test::VmTestContext context;
             ThreadState *thread = context.thread();
             ThreadState::ActivationScope activation(thread);
@@ -15096,7 +15191,7 @@ TEST(Interpreter, checked_cell_opcodes_report_the_binding_scope)
                                                            cell.raw_value());
                 closure = Optional<TValue<Tuple>>::some(cells.value());
             }
-            if(binding == Binding::FreeVar)
+            if(is_free)
             {
                 // Seed the slot explicitly until CopyFreeVars is available.
                 builder.emit_ldar(0, 0).value();
@@ -15106,17 +15201,24 @@ TEST(Interpreter, checked_cell_opcodes_report_the_binding_scope)
             {
                 builder.emit_make_cell(0, slot).value();
             }
-            if(opcode == Bytecode::LoadCellChecked)
+            if(binding != Binding::WideFreeVar)
             {
-                builder.emit_load_cell_checked(0, slot).value();
+                if(opcode == Bytecode::LoadCellChecked)
+                    builder.emit_load_cell_checked(0, slot).value();
+                else
+                    builder.emit_del_cell(0, slot).value();
+                builder.emit_return(0).value();
             }
-            else
-            {
-                builder.emit_del_cell(0, slot).value();
-            }
-            builder.emit_return(0).value();
             auto code =
                 TValue<CodeObject>::from_oop(builder.finalize().value());
+            if(binding == Binding::WideFreeVar)
+            {
+                append_wide(code.extract(), Bytecode::Wide16, opcode,
+                            {code.extract()->frame_offset_for_register(slot)});
+                code.extract()->code.push_back(uint8_t(Bytecode::Return));
+                code.extract()->source_offsets.resize(
+                    code.extract()->code.size());
+            }
             StackRoot<TValue<Function>> function(
                 thread, thread->make_object_value<Function>(
                             code, Optional<TValue<String>>::none(),
@@ -15125,7 +15227,7 @@ TEST(Interpreter, checked_cell_opcodes_report_the_binding_scope)
             EXPECT_EQ(Value::exception_marker(),
                       thread->call_clovervm_function(function.value(),
                                                      cell.raw_value()));
-            if(binding == Binding::FreeVar)
+            if(is_free)
             {
                 expect_thread_python_error(
                     thread, L"NameError",

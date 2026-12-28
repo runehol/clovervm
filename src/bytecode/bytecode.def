@@ -6,7 +6,8 @@ CL_BYTECODE(LdaFalse, NoOperands, Sequential, None, op_lda_false)
 CL_BYTECODE(LdaNone, NoOperands, Sequential, None, op_lda_none)
 
 CL_SCALED_BYTECODE(Ldar, Register, Sequential, None, op_ldar)
-CL_BYTECODE(LoadLocalChecked, Register, Sequential, None, op_load_local_checked)
+CL_SCALED_BYTECODE(LoadLocalChecked, Register, Sequential, None,
+                   op_load_local_checked)
 CL_BYTECODE(Enter, SlotCountU16, Sequential, None, op_enter)
 CL_SCALED_BYTECODE(Star, Register, Sequential, None, op_star)
 CL_SCALED_BYTECODE(Mov, RegisterRegister, Sequential, None, op_mov)
@@ -48,7 +49,7 @@ CL_BYTECODE(LdaGlobal, ConstantModuleGlobalReadCache, Sequential, None,
 CL_BYTECODE(StaGlobal, ConstantModuleGlobalMutationCache, Sequential, None,
             op_sta_global)
 CL_BYTECODE(DelGlobal, Constant, Sequential, None, op_del_global)
-CL_BYTECODE(DelLocal, Register, Sequential, None, op_del_local)
+CL_SCALED_BYTECODE(DelLocal, Register, Sequential, None, op_del_local)
 
 CL_BYTECODE(LoadAttr, RegisterConstantAttributeReadCache, Sequential, None,
             op_load_attr)
@@ -365,10 +366,11 @@ CL_BYTECODE(LoopJumpIfFalse, OperatorCacheContinuationRelativeJump,
 CL_BYTECODE(JumpIfEqualSmi, SmiRelativeJump, ConditionalJump, None,
             op_jump_if_equal_smi)
 
-CL_BYTECODE(MakeCell, Register, Sequential, None, op_make_cell)
-CL_BYTECODE(LoadCellChecked, Register, Sequential, None, op_load_cell_checked)
-CL_BYTECODE(StoreCell, Register, Sequential, None, op_store_cell)
-CL_BYTECODE(DelCell, Register, Sequential, None, op_del_cell)
+CL_SCALED_BYTECODE(MakeCell, Register, Sequential, None, op_make_cell)
+CL_SCALED_BYTECODE(LoadCellChecked, Register, Sequential, None,
+                   op_load_cell_checked)
+CL_SCALED_BYTECODE(StoreCell, Register, Sequential, None, op_store_cell)
+CL_SCALED_BYTECODE(DelCell, Register, Sequential, None, op_del_cell)
 CL_BYTECODE(CopyFreeVars, NoOperands, Sequential, None, op_copy_free_vars)
 CL_BYTECODE(CreateFunctionWithClosure, ConstantRegister, Sequential, None,
             op_create_function_with_closure)
