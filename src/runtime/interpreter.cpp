@@ -6074,15 +6074,11 @@ namespace cl
         MUSTTAIL return op_jump_if_false<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_jump_if_equal_smi(PARAMS)
     {
-        int8_t expected = pc[1];
-        int16_t rel_target = read_unaligned<int16_t>(&pc[2]);
-        pc += 4;
-        if(accumulator == Value::from_smi(expected))
-        {
-            pc += rel_target;
-        }
+        Value expected = Value::from_smi(read_operand<Layout, 0>(pc));
+        advance_conditional_jump<Layout>(pc, accumulator == expected);
 
         START(0);
         COMPLETE();
@@ -7340,10 +7336,10 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_for_iter(PARAMS)
     {
-        int32_t reg = int8_t(pc[1]);
-        int16_t rel_target = read_unaligned<int16_t>(&pc[2]);
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value iterator_value = fp[reg];
 
         if(unlikely(!iterator_value.is_ptr()))
@@ -7379,11 +7375,9 @@ namespace cl
 
         bool exhausted =
             step_smi > 0 ? current_smi >= stop_smi : current_smi <= stop_smi;
-        pc += 4;
         if(exhausted)
         {
             accumulator = Value::None();
-            pc += rel_target;
         }
         else
         {
@@ -7395,21 +7389,17 @@ namespace cl
             iterator->current = next;
         }
 
+        advance_conditional_jump<Layout>(pc, exhausted);
         START(0);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_for_prep_range1(PARAMS)
     {
-        int32_t reg = int8_t(pc[1]);
-        int16_t rel_target = read_unaligned<int16_t>(&pc[2]);
-        Value callable = fp[reg];
-        pc += 4;
-        if(callable != thread->get_machine()->get_range_builtin())
-        {
-            pc += rel_target;
-        }
-        else
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        bool fallback = fp[reg] != thread->get_machine()->get_range_builtin();
+        if(!fallback)
         {
             TValue<SMI> stop = INTERP_TRY(try_intlike_value_to_smi(
                 thread, fp[reg - 1], L"range() arguments must be integers"));
@@ -7417,21 +7407,17 @@ namespace cl
             fp[reg - 1] = stop.raw_value();
         }
 
+        advance_conditional_jump<Layout>(pc, fallback);
         START(0);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_for_prep_range2(PARAMS)
     {
-        int32_t reg = int8_t(pc[1]);
-        int16_t rel_target = read_unaligned<int16_t>(&pc[2]);
-        Value callable = fp[reg];
-        pc += 4;
-        if(callable != thread->get_machine()->get_range_builtin())
-        {
-            pc += rel_target;
-        }
-        else
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        bool fallback = fp[reg] != thread->get_machine()->get_range_builtin();
+        if(!fallback)
         {
             TValue<SMI> start = INTERP_TRY(try_intlike_value_to_smi(
                 thread, fp[reg - 1], L"range() arguments must be integers"));
@@ -7441,21 +7427,17 @@ namespace cl
             fp[reg - 1] = stop.raw_value();
         }
 
+        advance_conditional_jump<Layout>(pc, fallback);
         START(0);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_for_prep_range3(PARAMS)
     {
-        int32_t reg = int8_t(pc[1]);
-        int16_t rel_target = read_unaligned<int16_t>(&pc[2]);
-        Value callable = fp[reg];
-        pc += 4;
-        if(callable != thread->get_machine()->get_range_builtin())
-        {
-            pc += rel_target;
-        }
-        else
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        bool fallback = fp[reg] != thread->get_machine()->get_range_builtin();
+        if(!fallback)
         {
             TValue<SMI> start = INTERP_TRY(try_intlike_value_to_smi(
                 thread, fp[reg - 1], L"range() arguments must be integers"));
@@ -7472,14 +7454,15 @@ namespace cl
             fp[reg - 2] = step.raw_value();
         }
 
+        advance_conditional_jump<Layout>(pc, fallback);
         START(0);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_for_iter_range1(PARAMS)
     {
-        int32_t reg = int8_t(pc[1]);
-        int16_t rel_target = read_unaligned<int16_t>(&pc[2]);
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value current = fp[reg];
         Value stop = fp[reg - 1];
 
@@ -7490,11 +7473,10 @@ namespace cl
 
         int64_t current_smi = current.get_smi();
         int64_t stop_smi = stop.get_smi();
-        pc += 4;
-        if(current_smi >= stop_smi)
+        bool exhausted = current_smi >= stop_smi;
+        if(exhausted)
         {
             accumulator = Value::None();
-            pc += rel_target;
         }
         else
         {
@@ -7507,14 +7489,15 @@ namespace cl
             fp[reg] = Value::from_smi(next_smi);
         }
 
+        advance_conditional_jump<Layout>(pc, exhausted);
         START(0);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_for_iter_range_step(PARAMS)
     {
-        int32_t reg = int8_t(pc[1]);
-        int16_t rel_target = read_unaligned<int16_t>(&pc[2]);
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value current = fp[reg];
         Value stop = fp[reg - 1];
         Value step = fp[reg - 2];
@@ -7534,11 +7517,9 @@ namespace cl
 
         bool exhausted =
             step_smi > 0 ? current_smi >= stop_smi : current_smi <= stop_smi;
-        pc += 4;
         if(exhausted)
         {
             accumulator = Value::None();
-            pc += rel_target;
         }
         else
         {
@@ -7550,6 +7531,7 @@ namespace cl
             fp[reg] = next.raw_value();
         }
 
+        advance_conditional_jump<Layout>(pc, exhausted);
         START(0);
         COMPLETE();
     }

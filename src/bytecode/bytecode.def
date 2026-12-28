@@ -285,17 +285,18 @@ CL_SCALED_BYTECODE(CallCodeObject, CodeObjectCall, Sequential, None,
 CL_SCALED_BYTECODE(ImportName, ImportName, Sequential, None, op_import_name)
 CL_SCALED_BYTECODE(ImportFrom, Constant, Sequential, None, op_import_from)
 
-CL_BYTECODE(ForIter, RegisterRelativeJump, ConditionalJump, None, op_for_iter)
-CL_BYTECODE(ForPrepRange1, RegisterRelativeJump, ConditionalJump, None,
-            op_for_prep_range1)
-CL_BYTECODE(ForPrepRange2, RegisterRelativeJump, ConditionalJump, None,
-            op_for_prep_range2)
-CL_BYTECODE(ForPrepRange3, RegisterRelativeJump, ConditionalJump, None,
-            op_for_prep_range3)
-CL_BYTECODE(ForIterRange1, RegisterRelativeJump, ConditionalJump, None,
-            op_for_iter_range1)
-CL_BYTECODE(ForIterRangeStep, RegisterRelativeJump, ConditionalJump, None,
-            op_for_iter_range_step)
+CL_SCALED_BYTECODE(ForIter, RegisterRelativeJump, ConditionalJump, None,
+                   op_for_iter)
+CL_SCALED_BYTECODE(ForPrepRange1, RegisterRelativeJump, ConditionalJump, None,
+                   op_for_prep_range1)
+CL_SCALED_BYTECODE(ForPrepRange2, RegisterRelativeJump, ConditionalJump, None,
+                   op_for_prep_range2)
+CL_SCALED_BYTECODE(ForPrepRange3, RegisterRelativeJump, ConditionalJump, None,
+                   op_for_prep_range3)
+CL_SCALED_BYTECODE(ForIterRange1, RegisterRelativeJump, ConditionalJump, None,
+                   op_for_iter_range1)
+CL_SCALED_BYTECODE(ForIterRangeStep, RegisterRelativeJump, ConditionalJump,
+                   None, op_for_iter_range_step)
 
 CL_SCALED_BYTECODE(CreateDict, RegisterCount, Sequential, None, op_create_dict)
 CL_SCALED_BYTECODE(CreateList, RegisterCount, Sequential, None, op_create_list)
@@ -379,8 +380,8 @@ CL_SCALED_BYTECODE(LoopJumpIfTrue, OperatorCacheContinuationRelativeJump,
 CL_SCALED_BYTECODE(LoopJumpIfFalse, OperatorCacheContinuationRelativeJump,
                    ConditionalJump, ConditionalTruthiness,
                    op_loop_jump_if_false)
-CL_BYTECODE(JumpIfEqualSmi, SmiRelativeJump, ConditionalJump, None,
-            op_jump_if_equal_smi)
+CL_SCALED_BYTECODE(JumpIfEqualSmi, SmiRelativeJump, ConditionalJump, None,
+                   op_jump_if_equal_smi)
 
 CL_SCALED_BYTECODE(MakeCell, Register, Sequential, None, op_make_cell)
 CL_SCALED_BYTECODE(LoadCellChecked, Register, Sequential, None,

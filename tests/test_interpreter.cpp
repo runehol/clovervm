@@ -58,6 +58,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace cl;
@@ -15231,6 +15232,73 @@ TEST(Interpreter, wide_truthiness_conversions_and_conditional_branches)
         }
 }
 
+TEST(Interpreter, range_prep_errors_dispatch_from_the_instruction_start)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    for(OperandWidth width:
+        {OperandWidth::Default, OperandWidth::Wide16, OperandWidth::Wide32})
+    {
+        SCOPED_TRACE(int(width));
+        RegisterIndex reg = width == OperandWidth::Default  ? -1
+                            : width == OperandWidth::Wide16 ? -129
+                                                            : -32769;
+        for(auto [opcode, bad_arg]: {std::pair{Bytecode::ForPrepRange1, 1},
+                                     std::pair{Bytecode::ForPrepRange2, 2},
+                                     std::pair{Bytecode::ForPrepRange3, 3},
+                                     std::pair{Bytecode::ForPrepRange3, 0}})
+        {
+            SCOPED_TRACE(bytecode_name(opcode));
+            SCOPED_TRACE(bad_arg);
+            auto builder = make_cell_test_builder(context, 0);
+            {
+                CodeObjectBuilder::TemporaryReg slots(builder,
+                                                      uint32_t(-reg) + 3);
+            }
+            CodeObject *code = builder.finalize().value();
+            code->constant_table.emplace_back(context.vm().get_range_builtin());
+            append_wide(code, Bytecode::Wide32, Bytecode::LdaConstant, {0});
+            append_wide(code, Bytecode::Wide32, Bytecode::Star, {reg});
+            for(int i = 1; i <= 3; ++i)
+            {
+                if(i == bad_arg)
+                {
+                    code->code.push_back(uint8_t(Bytecode::LdaNone));
+                    append_wide(code, Bytecode::Wide32, Bytecode::Star,
+                                {reg - i});
+                }
+                else
+                    append_wide(code, Bytecode::Wide32, Bytecode::MovSmi,
+                                {reg - i, 0});
+            }
+            uint32_t start = uint32_t(code->code.size());
+            if(width == OperandWidth::Default)
+                code->code.insert(code->code.end(),
+                                  {uint8_t(opcode), uint8_t(reg), 0, 0});
+            else
+                append_wide(code,
+                            width == OperandWidth::Wide16 ? Bytecode::Wide16
+                                                          : Bytecode::Wide32,
+                            opcode, {reg, 0});
+            code->code.push_back(uint8_t(Bytecode::Return));
+            // Only the opcode or prefix byte is protected, never the next PC.
+            code->exception_table.push_back(
+                {start, start + 1, uint32_t(code->code.size())});
+            append_wide(code, Bytecode::Wide32,
+                        Bytecode::DrainActiveExceptionInto, {-1});
+            append_wide(code, Bytecode::Wide32, Bytecode::Ldar, {-1});
+            code->code.push_back(uint8_t(Bytecode::Return));
+            code->source_offsets.resize(code->code.size());
+            Value error = thread->run_clovervm_code_object(code);
+            ASSERT_TRUE(has_native_layout<ExceptionObject>(error));
+            EXPECT_EQ(thread->class_for_builtin_name(bad_arg ? L"TypeError"
+                                                             : L"ValueError"),
+                      thread->class_of_value(error));
+        }
+    }
+}
+
 static CodeObject *make_wide_local_code(test::VmTestContext &context,
                                         int32_t offset)
 {
@@ -15698,6 +15766,95 @@ TEST_P(WideOperands, general_dict_probes_and_mutations)
     EXPECT_EQ(Value::from_smi(20), values->item_unchecked(4));
     EXPECT_EQ(Value::from_smi(100), values->item_unchecked(5));
     EXPECT_EQ(19u, native_cast<Dict>(values->item_unchecked(6))->size());
+}
+
+TEST_P(WideOperands, range_preparation_and_exhaustion)
+{
+    code->constant_table.emplace_back(context.vm().get_range_builtin());
+    code->constant_table.emplace_back(
+        Value::from_oop(context.thread()->make_object_raw<RangeIterator>(
+            TValue<SMI>::from_smi(8), TValue<SMI>::from_smi(9),
+            TValue<SMI>::from_smi(1))));
+    RegisterIndex dest = -1;
+    auto check_one_iteration = [&](Bytecode iter) {
+        // Record the first value, then require exhaustion on the next step.
+        emit(iter, {first, 1});
+        code->code.push_back(uint8_t(Bytecode::Nop));
+        emit(Bytecode::Star, {dest--});
+        emit(iter, {first, 1});
+        code->code.push_back(uint8_t(Bytecode::Return));
+        emit(Bytecode::Star, {dest--});
+    };
+    for(Bytecode prep: {Bytecode::ForPrepRange1, Bytecode::ForPrepRange2,
+                        Bytecode::ForPrepRange3})
+    {
+        emit(Bytecode::LdaConstant, {0});
+        emit(Bytecode::Star, {first});
+        emit(Bytecode::MovSmi,
+             {first - 1, prep == Bytecode::ForPrepRange1 ? 1 : 5});
+        emit(Bytecode::MovSmi,
+             {first - 2, prep == Bytecode::ForPrepRange3 ? 3 : 6});
+        emit(Bytecode::MovSmi, {first - 3, -2});
+        emit(prep, {first, 1});
+        code->code.push_back(uint8_t(Bytecode::Nop));
+        check_one_iteration(prep == Bytecode::ForPrepRange3
+                                ? Bytecode::ForIterRangeStep
+                                : Bytecode::ForIterRange1);
+    }
+    emit(Bytecode::LdaConstant, {1});
+    emit(Bytecode::Star, {first});
+    check_one_iteration(Bytecode::ForIter);
+    emit(Bytecode::CreateTuple, {-1, 8});
+    Value result = run();
+    ASSERT_TRUE(has_native_layout<Tuple>(result));
+    Tuple *values = native_cast<Tuple>(result);
+    size_t index = 0;
+    for(int expected: {0, 5, 5, 8})
+    {
+        EXPECT_EQ(Value::from_smi(expected), values->item_unchecked(index++));
+        EXPECT_EQ(Value::None(), values->item_unchecked(index++));
+    }
+}
+
+TEST_P(WideOperands, range_fallback_preserves_arguments)
+{
+    emit(Bytecode::MovSmi, {first, 42});
+    code->code.push_back(uint8_t(Bytecode::LdaNone));
+    emit(Bytecode::Star, {first - 1});
+    for(Bytecode prep: {Bytecode::ForPrepRange1, Bytecode::ForPrepRange2,
+                        Bytecode::ForPrepRange3})
+    {
+        emit(prep, {first, 1});
+        code->code.push_back(uint8_t(Bytecode::Return));
+    }
+    emit(Bytecode::CreateTuple, {first, 2});
+    Value result = run();
+    ASSERT_TRUE(has_native_layout<Tuple>(result));
+    EXPECT_EQ(Value::from_smi(42),
+              native_cast<Tuple>(result)->item_unchecked(0));
+    EXPECT_EQ(Value::None(), native_cast<Tuple>(result)->item_unchecked(1));
+}
+
+TEST_P(WideOperands, jump_if_equal_smi_scales_only_the_immediate)
+{
+    int32_t low = GetParam() == Bytecode::Wide16 ? INT16_MIN : INT32_MIN;
+    int32_t high = GetParam() == Bytecode::Wide16 ? INT16_MAX : INT32_MAX;
+    emit(Bytecode::LdaSmi, {high});
+    emit(Bytecode::JumpIfEqualSmi, {high, 1});
+    code->code.push_back(uint8_t(Bytecode::Return));
+    // A truncated comparison would confuse the maximum with -1.
+    emit(Bytecode::LdaSmi, {-1});
+    emit(Bytecode::JumpIfEqualSmi, {high, 3});
+    code->code.insert(code->code.end(), {uint8_t(Bytecode::Jump), 1, 0,
+                                         uint8_t(Bytecode::Return)});
+    emit(Bytecode::LdaSmi, {low});
+    // Jump past a return, then branch backwards to it on an exact match.
+    code->code.insert(code->code.end(), {uint8_t(Bytecode::Jump), 1, 0,
+                                         uint8_t(Bytecode::Return)});
+    int32_t length = GetParam() == Bytecode::Wide16 ? 6 : 8;
+    emit(Bytecode::JumpIfEqualSmi, {low, -length - 1});
+    code->code.push_back(uint8_t(Bytecode::LdaNone));
+    EXPECT_EQ(Value::from_smi(low), run());
 }
 
 TEST_P(WideOperands, unary_smi_fast_paths_and_negation_overflow)
