@@ -27,6 +27,22 @@ def expect_exit(parser, args, code, stdout="", stderr="", *, known=False):
         sys.stderr = saved_stderr
 
 
+def test_group_cli():
+    parser = argparse.ArgumentParser("wire")
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("-a", action="store_true")
+    group.add_argument("-b", action="store_true")
+    usage = "usage: wire [-h] (-a | -b)\n"
+    expect_exit(parser, ["--extra"], 2, known=True,
+                stderr=usage + "wire: error: one of the arguments -a -b is required\n")
+    expect_exit(parser, ["-ab"], 2,
+                stderr=usage + "wire: error: argument -b: not allowed with argument -a\n")
+    expect_exit(parser, ["--help"], 0, stdout=parser.format_help())
+
+
+test_group_cli()
+
+
 def test_parser_help_text():
     parser = argparse.ArgumentParser(
         "wire", add_help=False, description="\tA  tool.\n\nGo.\v",

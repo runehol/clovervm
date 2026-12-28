@@ -210,3 +210,130 @@ zero_tokens = parser()
 zero_tokens.add_argument("first", type=change_required)
 tail = zero_tokens.add_argument("tail", nargs="?")
 assert zero_tokens.parse_args(["a"]).tail is None
+
+
+def test_group_callback_order():
+    p = parser()
+    group = p.add_mutually_exclusive_group(required=True)
+    group.add_argument("-a", action="store_true", default=True, dest="mode")
+    calls = []
+    default = object()
+    ns = argparse.Namespace(mode=False)
+
+    def convert(token):
+        calls.append((token, ns.mode))
+        if token == "bad":
+            raise argparse.ArgumentTypeError("converter rejected input")
+        if token == "other":
+            return token
+        return default
+
+    group.add_argument("-b", type=convert, choices=[default], default=default)
+    assert p.parse_args(["-b", "same"], ns).b is default
+    assert calls == [("same", False)]
+    calls.clear()
+    assert error_message(p, ["-ab"], ns) == "argument -b: expected one argument"
+    assert calls == [] and ns.mode is False
+    assert error_message(p, ["-ab=same"], ns) == "argument -b: not allowed with argument -a"
+    assert calls == [("same", True)] and ns.mode is True and ns.b is default
+    # The converter returns the default object while the supplied namespace
+    # holds a different value. A conflict must leave that value in place.
+    ns.b = "supplied"
+    assert error_message(p, ["-a", "-b", "same"], ns) == (
+        "argument -b: not allowed with argument -a")
+    assert ns.b == "supplied"
+    assert error_message(p, ["-a", "-b", "bad"], ns) == (
+        "argument -b: converter rejected input")
+    assert error_message(p, ["-a", "-b", "other"], ns).startswith(
+        "argument -b: invalid choice: 'other'")
+    assert calls == [("same", True), ("same", True), ("bad", True), ("other", True)]
+    p.add_argument("--late", type=convert, default="bad")
+    assert error_message(p, []) == "argument --late: converter rejected input"
+
+
+def test_group_membership_during_callback():
+    p = parser()
+    group = p.add_mutually_exclusive_group(required=True)
+    group.add_argument("-a", action="store_true")
+    p.add_argument("-x", action="store_true")
+
+    def register(token):
+        group.add_argument("-b", action="store_true")
+        return token
+
+    p.add_argument("--register", type=register)
+    # The cluster is classified using its first flag. Its suffix resolves
+    # after registration and can satisfy the live required group.
+    result = p.parse_args(["--register", "now", "-xb"])
+    assert result.x and result.b and not result.a
+    assert error_message(p, ["-ab"]) == "argument -b: not allowed with argument -a"
+
+    p = parser()
+    group = p.add_mutually_exclusive_group(required=True)
+    group.add_argument("-a", action="store_true")
+    p.add_argument("--register", type=register)
+    # The new flag was absent from this parse's conflict snapshot.
+    result = p.parse_args(["--register", "now", "-ab"])
+    assert result.a and result.b
+
+    p = parser()
+    p.add_argument("-x", action="store_true")
+
+    def register_group(token):
+        new_group = p.add_mutually_exclusive_group(required=True)
+        new_group.add_argument("-b", action="store_true")
+        return token
+
+    p.add_argument("--register", type=register_group)
+    assert p.parse_args(["--register", "now", "-xb"]).b
+
+
+def test_group_presence_after_option_mutation():
+    p = parser()
+    group = p.add_mutually_exclusive_group(required=True)
+    group.add_argument("-a", action="store_true")
+
+    def change_options(token):
+        if token != "explicit":
+            flag.option_strings.clear()
+        return token
+
+    flag = group.add_argument("-b", nargs="?", const="fallback", type=change_options)
+    assert error_message(p, ["-b"]) == "one of the arguments -a b is required"
+    flag.option_strings.append("-b")
+    result = p.parse_args(["-b", "-a"])
+    assert result.a and result.b == "fallback"
+    flag.option_strings.append("-b")
+    assert error_message(p, ["-b", "explicit", "-b", "-a"]) == (
+        "argument -a: not allowed with argument b")
+    flag.option_strings.append("-b")
+    assert error_message(p, ["-b", "clear", "-a"]) == (
+        "argument -a: not allowed with argument b")
+
+
+def test_group_usage_after_metadata_mutation():
+    p = parser()
+    group = p.add_mutually_exclusive_group()
+    only = group.add_argument("-x", action="store_true")
+    only.required = True
+    assert p.format_usage() == "usage: tool -x\n"
+    assert error_message(p, []) == "the following arguments are required: -x"
+
+    class Choice:
+        def __init__(self, group):
+            self.group = group
+
+        def __str__(self):
+            self.group.required = True
+            return "choice"
+
+    group.add_argument("-y", choices=[Choice(group)])
+    group.required = False
+    assert p.format_usage() == "usage: tool [-x | -y {choice}]\n"
+    assert p.format_usage() == "usage: tool (-x | -y {choice})\n"
+
+
+test_group_callback_order()
+test_group_membership_during_callback()
+test_group_presence_after_option_mutation()
+test_group_usage_after_metadata_mutation()
