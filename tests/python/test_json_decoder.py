@@ -44,6 +44,9 @@ class Offset(int):
     def __index__(self):
         raise AssertionError("index override")
 
+    def __lt__(self, other):
+        raise AssertionError("comparison override")
+
 
 text = Text(chr(233) + chr(119070) + '\n"ok" remainder')
 assert decoder.raw_decode(text, Offset(3)) == ("ok", 7)
@@ -63,6 +66,26 @@ class OverriddenRawDecoder(json.JSONDecoder):
 
 
 assert OverriddenRawDecoder().decode(" \tx ") == "override"
+
+
+class RawDecoderWithEnd(json.JSONDecoder):
+    def __init__(self, end):
+        self.end = end
+
+    def raw_decode(self, s, idx=0):
+        return "override", self.end
+
+
+for end in (-1, 10, -(2**63), 2**63 - 1, Offset(-1), True):
+    assert RawDecoderWithEnd(end).decode("") == "override"
+assert RawDecoderWithEnd(-1).decode(" \t\r\n") == "override"
+check_error(RawDecoderWithEnd(-1).decode, "x", "Extra data", 0, 1, 1)
+check_error(RawDecoderWithEnd(-1).decode, " \tx", "Extra data", 2, 1, 3)
+for end in (None, 0.0, "0"):
+    raises(TypeError, RawDecoderWithEnd(end).decode, "")
+for end in (2**63, -(2**63) - 1):
+    raises(OverflowError, RawDecoderWithEnd(end).decode, "")
+
 check_error(decoder.raw_decode, " 1", "Expecting value", 0, 1, 1)
 check_error(decoder.raw_decode, "", "Expecting value", 0, 1, 1)
 check_error(decoder.decode, "\t \r\n", "Expecting value", 4, 2, 1)

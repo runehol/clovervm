@@ -43,6 +43,17 @@ if hasattr(json, "_MAX_DEPTH"):
     else:
         assert False
 
+    class CustomEndDecoder(json.JSONDecoder):
+        def raw_decode(self, s, idx=0):
+            return None, CustomOffset()
+
+    try:
+        CustomEndDecoder().decode("")
+    except TypeError:
+        pass
+    else:
+        assert False
+
     stopping_error = StopIteration(7)
 
     def stop(token):
