@@ -689,6 +689,22 @@ TEST(NativeModuleBuild, ImportingNativeExtensionPopulatesModuleGlobals)
     EXPECT_EQ(module.raw_value(), cached);
 }
 
+TEST(NativeModuleBuild, NativeDoubleConversionAcceptsBoolAndBigInt)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(),
+              context.run_file(L"from _test_native import sum2\n"
+                               L"assert sum2(True, False) == 1.0\n"
+                               L"assert sum2(2**100 + 1, -(2**100)) == 0.0\n"
+                               L"try:\n"
+                               L"    sum2(10**1000, '2')\n"
+                               L"except OverflowError:\n"
+                               L"    pass\n"
+                               L"else:\n"
+                               L"    assert False\n"
+                               L"True\n"));
+}
+
 TEST(NativeModuleBuild, BooleanFactoriesReturnExactSingletons)
 {
     test::VmTestContext context;

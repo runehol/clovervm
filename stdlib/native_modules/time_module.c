@@ -202,6 +202,25 @@ static clover_handle time_thread_time_ns(clover_context *ctx)
 #endif
 }
 
+static clover_status checked_time_t(clover_context *ctx, int64_t seconds,
+                                    time_t *out)
+{
+    // The POSIX hosts supported here use signed 32- or 64-bit time_t.
+    _Static_assert((time_t)-1 < 0, "time_t must be signed");
+    _Static_assert(sizeof(time_t) == sizeof(int32_t) ||
+                       sizeof(time_t) == sizeof(int64_t),
+                   "unsupported time_t width");
+    if(sizeof(time_t) == sizeof(int32_t) &&
+       (seconds < INT32_MIN || seconds > INT32_MAX))
+    {
+        (void)clover_raise_overflow_error(ctx,
+                                          "timestamp out of range for time_t");
+        return CLOVER_STATUS_ERROR;
+    }
+    *out = (time_t)seconds;
+    return CLOVER_STATUS_OK;
+}
+
 static clover_handle time_sleep(clover_context *ctx, clover_handle seconds)
 {
     double seconds_double;
@@ -210,24 +229,34 @@ static clover_handle time_sleep(clover_context *ctx, clover_handle seconds)
     {
         return clover_propagate_error(ctx);
     }
+    if(isnan(seconds_double))
+    {
+        return clover_raise_value_error(ctx, "sleep length is NaN");
+    }
+    double nanoseconds = seconds_double * (double)NS_PER_SECOND;
+    if(nanoseconds < -0x1p63 || nanoseconds >= 0x1p63)
+    {
+        return clover_raise_overflow_error(ctx, "sleep length out of range");
+    }
     if(seconds_double < 0.0)
     {
         return clover_raise_value_error(ctx,
                                         "sleep length must be non-negative");
     }
-    if(!isfinite(seconds_double))
-    {
-        return clover_raise_value_error(ctx, "sleep length must be finite");
-    }
 
     struct timespec remaining;
-    remaining.tv_sec = (time_t)seconds_double;
-    remaining.tv_nsec =
-        (long)((seconds_double - (double)remaining.tv_sec) * 1000000000.0);
-    if(remaining.tv_nsec >= 1000000000L)
+    int64_t whole_seconds = (int64_t)seconds_double;
+    remaining.tv_nsec = (long)((seconds_double - (double)whole_seconds) *
+                               (double)NS_PER_SECOND);
+    if(remaining.tv_nsec >= NS_PER_SECOND)
     {
-        remaining.tv_sec += 1;
-        remaining.tv_nsec -= 1000000000L;
+        ++whole_seconds;
+        remaining.tv_nsec -= NS_PER_SECOND;
+    }
+    if(checked_time_t(ctx, whole_seconds, &remaining.tv_sec) !=
+       CLOVER_STATUS_OK)
+    {
+        return clover_propagate_error(ctx);
     }
     while(nanosleep(&remaining, &remaining) != 0)
     {
@@ -242,7 +271,7 @@ static clover_handle time_sleep(clover_context *ctx, clover_handle seconds)
 static clover_handle tm_to_tuple(clover_context *ctx, const struct tm *tm)
 {
     clover_handle items[] = {
-        clover_int_from_int64(ctx, tm->tm_year + 1900),
+        clover_int_from_int64(ctx, (int64_t)tm->tm_year + 1900),
         clover_int_from_int64(ctx, tm->tm_mon + 1),
         clover_int_from_int64(ctx, tm->tm_mday),
         clover_int_from_int64(ctx, tm->tm_hour),
@@ -255,15 +284,24 @@ static clover_handle tm_to_tuple(clover_context *ctx, const struct tm *tm)
     return clover_tuple_from_array(ctx, items, 9);
 }
 
+static clover_status calendar_time_t(clover_context *ctx, clover_handle seconds,
+                                     time_t *out)
+{
+    int64_t whole_seconds;
+    if(clover_int_as_int64(ctx, seconds, &whole_seconds) != CLOVER_STATUS_OK)
+    {
+        return CLOVER_STATUS_ERROR;
+    }
+    return checked_time_t(ctx, whole_seconds, out);
+}
+
 static clover_handle time_gmtime(clover_context *ctx, clover_handle seconds)
 {
-    double seconds_double;
-    if(clover_float_as_double(ctx, seconds, &seconds_double) !=
-       CLOVER_STATUS_OK)
+    time_t timestamp;
+    if(calendar_time_t(ctx, seconds, &timestamp) != CLOVER_STATUS_OK)
     {
         return clover_propagate_error(ctx);
     }
-    time_t timestamp = (time_t)floor(seconds_double);
     struct tm tm;
     if(gmtime_r(&timestamp, &tm) == NULL)
     {
@@ -275,13 +313,11 @@ static clover_handle time_gmtime(clover_context *ctx, clover_handle seconds)
 
 static clover_handle time_localtime(clover_context *ctx, clover_handle seconds)
 {
-    double seconds_double;
-    if(clover_float_as_double(ctx, seconds, &seconds_double) !=
-       CLOVER_STATUS_OK)
+    time_t timestamp;
+    if(calendar_time_t(ctx, seconds, &timestamp) != CLOVER_STATUS_OK)
     {
         return clover_propagate_error(ctx);
     }
-    time_t timestamp = (time_t)floor(seconds_double);
     struct tm tm;
     if(localtime_r(&timestamp, &tm) == NULL)
     {

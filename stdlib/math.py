@@ -15,7 +15,6 @@ atan = _math.atan
 atan2 = _math.atan2
 atanh = _math.atanh
 cbrt = _math.cbrt
-ceil = _math.ceil
 copysign = _math.copysign
 cos = _math.cos
 cosh = _math.cosh
@@ -25,7 +24,6 @@ exp = _math.exp
 exp2 = _math.exp2
 expm1 = _math.expm1
 fabs = _math.fabs
-floor = _math.floor
 fma = _math.fma
 fmod = _math.fmod
 frexp = _math.frexp
@@ -43,8 +41,28 @@ sinh = _math.sinh
 sqrt = _math.sqrt
 tan = _math.tan
 tanh = _math.tanh
-trunc = _math.trunc
 ulp = _math.ulp
+
+
+def ceil(x, /):
+    """Return the ceiling of x, as an integer."""
+    if isinstance(x, int):
+        return int(x)
+    return float.__ceil__(x)
+
+
+def floor(x, /):
+    """Return the floor of x, as an integer."""
+    if isinstance(x, int):
+        return int(x)
+    return float.__floor__(x)
+
+
+def trunc(x, /):
+    """Truncate x toward zero."""
+    if isinstance(x, int):
+        return int(x)
+    return float.__trunc__(x)
 
 
 def _abs(x):

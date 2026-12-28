@@ -432,15 +432,28 @@ extern "C" CL_EXPORT clover_status clover_float_as_double(clover_context *ctx,
     {
         return CLOVER_STATUS_ERROR;
     }
-    if(unwrapped.is_smi())
+    if((unwrapped.as.integer & cl::value_not_smi_or_boolean_mask) == 0)
     {
-        *out = static_cast<double>(unwrapped.get_smi());
+        cl::Value integer_value;
+        integer_value.as.integer =
+            unwrapped.as.integer & cl::value_boolean_to_integer_mask;
+        *out = static_cast<double>(integer_value.get_smi());
         return CLOVER_STATUS_OK;
     }
-
     if(cl::has_native_layout<cl::Float>(unwrapped))
     {
         *out = unwrapped.get_ptr<cl::Float>()->value();
+        return CLOVER_STATUS_OK;
+    }
+    if(cl::has_native_layout<cl::BigInt>(unwrapped))
+    {
+        cl::Expected<double> result = cl::bigint_to_double(
+            ctx->thread, unwrapped.get_ptr<cl::BigInt>()->view());
+        if(result.has_exception())
+        {
+            return CLOVER_STATUS_ERROR;
+        }
+        *out = result.value();
         return CLOVER_STATUS_OK;
     }
 
