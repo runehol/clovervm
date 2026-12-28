@@ -3,10 +3,11 @@
 from _zlib import _inflate_raw_bounded
 from binascii import crc32 as _crc32
 from io import FileIO as _FileIO
+from io import open as _open
 from struct import Struct as _Struct
 import zlib
 
-__all__ = ["BadZipFile", "ZipFile", "ZIP_STORED", "ZIP_DEFLATED"]
+__all__ = ["BadZipFile", "ZipFile", "ZIP_STORED", "ZIP_DEFLATED", "is_zipfile"]
 
 ZIP_STORED = 0
 ZIP_DEFLATED = 8
@@ -46,7 +47,7 @@ class BadZipFile(Exception):
     """The archive or member is malformed."""
 
 
-def _read_exact(stream, size):
+def _read_exact(stream, size, *, allow_eof=False):
     if size == 0:
         return b""
     # FileIO can return short reads and reserves the whole requested size
@@ -59,6 +60,8 @@ def _read_exact(stream, size):
             raise TypeError("ZIP streams must return bytes from read()")
         part_size = bytes.__len__(part)
         if part_size == 0:
+            if allow_eof:
+                return None
             raise BadZipFile("Truncated ZIP archive")
         if part_size > requested:
             raise ValueError("ZIP stream returned more bytes than requested")
@@ -71,32 +74,81 @@ def _read_exact(stream, size):
     return b"".join(parts)
 
 
-def _find_end_record(stream):
+def _find_end_record(stream, *, allow_eof=False):
     stream.seek(0, 2)
     end = stream.tell()
     if end < _END.size:
-        raise BadZipFile("End of central directory not found")
+        return None
     record_offset = end - _END.size
     stream.seek(record_offset)
-    fields = _END.unpack(_read_exact(stream, _END.size))
+    record = _read_exact(stream, _END.size, allow_eof=allow_eof)
+    if record is None:
+        return None
+    fields = _END.unpack(record)
     if fields[0] == _END_SIGNATURE and fields[7] == 0:
         return record_offset, fields
 
     tail_start = max(0, end - _END.size - _MAX_COMMENT)
     stream.seek(tail_start)
-    tail = _read_exact(stream, end - tail_start)
+    tail = _read_exact(stream, end - tail_start, allow_eof=allow_eof)
+    if tail is None:
+        return None
     # The comment can itself contain the signature. Require a complete record
     # whose comment accounts for the rest of the file.
     search_end = len(tail)
     while True:
         pos = tail.rfind(_END_SIGNATURE, 0, search_end)
         if pos < 0:
-            raise BadZipFile("End of central directory not found")
+            return None
         if len(tail) - pos >= _END.size:
             fields = _END.unpack_from(tail, pos)
             if fields[7] == len(tail) - pos - _END.size:
                 return tail_start + pos, fields
         search_end = pos
+
+
+def _check_zipfile(stream):
+    try:
+        # EOF is a negative probe even if the stream shrank after seek/tell.
+        record = _find_end_record(stream, allow_eof=True)
+        if record is None:
+            return False
+        record_offset = record[0]
+        fields = record[1]
+        size = fields[5]
+        if fields[4] == 0 and size == 0 and fields[6] == 0:
+            return True
+        if fields[1] != fields[2]:
+            return False
+        stream.seek(record_offset - size)
+        if size < _CENTRAL.size:
+            return False
+        header = _read_exact(stream, _CENTRAL.size, allow_eof=True)
+        return header is not None and header[:4] == _CENTRAL_SIGNATURE
+    except OSError:
+        # A borrowed stream still gets a chance to restore its position.
+        return False
+
+
+def is_zipfile(filename):
+    """Recognize a ZIP archive from a string path or seekable binary stream."""
+    result = False
+    try:
+        if hasattr(filename, "read"):
+            position = filename.tell()
+            result = _check_zipfile(filename)
+            filename.seek(position)
+        elif isinstance(filename, str):
+            with _open(filename, "rb") as stream:
+                result = _check_zipfile(stream)
+        else:
+            raise TypeError("is_zipfile() requires a string path or seekable binary stream")
+    except OSError:
+        # Restore or close may fail after the result has been computed.
+        pass
+    except BadZipFile:
+        pass
+    return result
 
 
 def _has_zip64_end(stream, end_offset):
@@ -122,6 +174,8 @@ def _has_zip64_end(stream, end_offset):
 
 def _directory_location(stream):
     record = _find_end_record(stream)
+    if record is None:
+        raise BadZipFile("End of central directory not found")
     record_offset = record[0]
     fields = record[1]
     count = fields[4]
