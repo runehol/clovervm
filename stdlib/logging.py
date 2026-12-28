@@ -15,7 +15,7 @@ NOTSET = 0
 BASIC_FORMAT = "%(levelname)s:%(name)s:%(message)s"
 
 __all__ = [
-    "BASIC_FORMAT", "CRITICAL", "DEBUG", "ERROR", "FATAL", "FileHandler", "INFO",
+    "BASIC_FORMAT", "CRITICAL", "DEBUG", "ERROR", "FATAL", "FileHandler", "Filter", "INFO",
     "NOTSET", "WARN", "WARNING", "Formatter", "Handler", "Logger",
     "StreamHandler", "basicConfig", "critical", "debug", "error",
     "getLogger", "info", "log", "root", "warn", "warning",
@@ -133,8 +133,47 @@ class Formatter:
 _default_formatter = Formatter()
 
 
-class Handler:
+class Filter:
+    """Allow records from a named logger and its descendants."""
+
+    def __init__(self, name=""):
+        self.name = name
+        self.nlen = len(name)
+
+    def filter(self, record):
+        if self.nlen == 0 or self.name == record.name:
+            return True
+        if record.name.find(self.name, 0, self.nlen) != 0:
+            return False
+        return record.name[self.nlen] == "."
+
+
+class _Filterer:
+    def __init__(self):
+        self.filters = []
+
+    def addFilter(self, filter):
+        if filter not in self.filters:
+            self.filters.append(filter)
+
+    def removeFilter(self, filter):
+        if filter in self.filters:
+            self.filters.remove(filter)
+
+    def filter(self, record):
+        for callback in self.filters:
+            if hasattr(callback, "filter"):
+                result = callback.filter(record)
+            else:
+                result = callback(record)
+            if not result:
+                return False
+        return record
+
+
+class Handler(_Filterer):
     def __init__(self, level=NOTSET):
+        _Filterer.__init__(self)
         self.level = _check_level(level)
         self.formatter = None
         self._closed = False
@@ -152,8 +191,10 @@ class Handler:
         return formatter.format(record)
 
     def handle(self, record):
-        self.emit(record)
-        return True
+        result = self.filter(record)
+        if result:
+            self.emit(record)
+        return result
 
     def emit(self, record):
         raise NotImplementedError("emit must be implemented by Handler subclasses")
@@ -258,8 +299,9 @@ class _StderrHandler(StreamHandler):
 lastResort = _StderrHandler()
 
 
-class Logger:
+class Logger(_Filterer):
     def __init__(self, name, level=NOTSET):
+        _Filterer.__init__(self)
         self.name = name
         self.level = _check_level(level)
         self.parent = None
@@ -289,6 +331,10 @@ class Logger:
         if handler in self.handlers:
             self.handlers.remove(handler)
 
+    def handle(self, record):
+        if not self.disabled and self.filter(record):
+            self.callHandlers(record)
+
     def callHandlers(self, record):
         current = self
         found = 0
@@ -302,7 +348,7 @@ class Logger:
             lastResort.handle(record)
 
     def _log(self, level, msg, args):
-        self.callHandlers(_LogRecord(self.name, level, msg, args))
+        self.handle(_LogRecord(self.name, level, msg, args))
 
     def log(self, level, msg, *args):
         if not isinstance(level, int):
