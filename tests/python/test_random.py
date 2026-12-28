@@ -2,6 +2,7 @@
 # are also the mt19937ar authors' init_by_array example.
 
 import random as random_module
+from math import isclose
 from random import Random
 
 
@@ -607,6 +608,91 @@ def check_continuous_draws():
 check_continuous_draws()
 
 
+def check_gauss_stream_and_state():
+    r = Random(17)
+    reference = Random(17)
+    before = r.getstate()
+    raises(TypeError, r.gauss, 1, 2, 3)
+    raises(TypeError, r.gauss, mean=1)
+    assert r.getstate() == before
+
+    first = r.gauss()
+    assert isinstance(first, float)
+    # The transcendental functions can differ in the last bits between libms.
+    assert isclose(first, -1.7957207107381599, rel_tol=1e-14)
+    snapshot = r.getstate()
+    assert isclose(snapshot[2], -0.24963070978623944, rel_tol=1e-14)
+    reference.random()
+    reference.random()
+    assert snapshot[1] == reference.getstate()[1]
+    assert isclose(r.gauss(sigma=-2, mu=10), 10.499261419572479, rel_tol=1e-14)
+    assert r.getstate() == (3, snapshot[1], None)
+    assert r.random() == reference.random() == 0.9604947743238768
+
+    restored = Random(0)
+    restored.setstate(snapshot)
+    assert restored.getstate() == snapshot
+    assert restored.gauss(2) == 2 + snapshot[2]
+    assert restored.getstate() == (3, snapshot[1], None)
+    restored.setstate((3, snapshot[1], 0.0))
+    assert restored.gauss() == 0.0
+    assert restored.getstate() == (3, snapshot[1], None)
+
+    restored.setstate(snapshot)
+    restored.seed(17)
+    assert restored.getstate() == before
+    assert Random.gauss(self=restored) == first
+    restored.seed(17)
+    assert restored.gauss(sigma=0) == 0.0
+    assert restored.getstate() == snapshot
+
+    r.seed(17)
+    raises(TypeError, r.gauss, mu=None)
+    assert r.getstate() == snapshot
+    raises(TypeError, r.gauss, sigma=None)
+    assert r.getstate() == (3, snapshot[1], None)
+
+
+class RebindingGaussian(Random):
+    def random(self):
+        events.append("original")
+        self.random = lambda: events.append("replacement") or 0.75
+        return 0.25
+
+
+class ReseedingGaussian(Random):
+    def random(self):
+        events.append(self.getstate()[1][-1])
+        if len(events) == 1:
+            self.seed(31)
+        return Random.random(self)
+
+
+def check_gauss_callbacks():
+    r = RebindingGaussian(17)
+    reference = Random(17)
+    events.clear()
+    r.gauss()
+    snapshot = r.getstate()
+    assert snapshot[1] == reference.getstate()[1]
+    assert events == ["original", "original"]
+    assert r.gauss() == snapshot[2]
+    assert events == ["original", "original"]
+    r.gauss()
+    assert events == ["original", "original", "replacement", "replacement"]
+
+    r = ReseedingGaussian(17)
+    reference = Random(31)
+    events.clear()
+    assert r.gauss() == reference.gauss()
+    assert events == [624, 2]
+    assert r.getstate() == reference.getstate()
+
+
+check_gauss_stream_and_state()
+check_gauss_callbacks()
+
+
 from random import *
 
 
@@ -626,8 +712,8 @@ def mixed_module_draws(generator):
 
 
 def check_module_generator():
-    exports = ("Random", "choice", "choices", "getrandbits", "getstate", "randint",
-               "random", "randrange", "sample", "seed", "setstate", "shuffle",
+    exports = ("Random", "choice", "choices", "gauss", "getrandbits", "getstate",
+               "randint", "random", "randrange", "sample", "seed", "setstate", "shuffle",
                "triangular", "uniform")
     assert random_module.__all__ == exports
     raises(NameError, lambda: _inst)
@@ -671,7 +757,11 @@ def check_module_generator():
     assert uniform(a=2, b=-1) == reference.uniform(a=2, b=-1)
     assert triangular(high=4, mode=1) == reference.triangular(high=4, mode=1)
     assert getstate() == reference.getstate()
+    assert gauss(mu=2) == reference.gauss(mu=2)
+    assert getstate() == reference.getstate()
     assert random() == reference.random()
+    assert gauss(sigma=3) == reference.gauss(sigma=3)
+    assert getstate() == reference.getstate()
 
 
 check_module_generator()
