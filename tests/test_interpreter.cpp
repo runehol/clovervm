@@ -14161,7 +14161,8 @@ static void check_truthiness_callback_roots(void *opaque, ThreadState *thread,
     EXPECT_EQ(code->interpreted_pc_for_offset(pc_offset), record.resume_pc);
     if(code == check.caller)
     {
-        Bytecode opcode = Bytecode(code->code[pc_offset]);
+        Bytecode opcode =
+            read_bytecode_header(code->code.data() + pc_offset).opcode;
         if(opcode == Bytecode::LoopJumpIfTrue ||
            opcode == Bytecode::LoopJumpIfFalse)
         {
@@ -15087,6 +15088,147 @@ static CodeObjectBuilder make_cell_test_builder(test::VmTestContext &context,
         name);
     builder.configure_positional_function(parameters);
     return builder;
+}
+
+static CodeObject *make_wide_truthiness_caller(test::VmTestContext &context,
+                                               Bytecode prefix, Bytecode opcode,
+                                               int32_t cache)
+{
+    auto builder = make_cell_test_builder(context);
+    {
+        CodeObjectBuilder::TemporaryReg error(builder, 1);
+    }
+    // Let the builder reserve the scanned continuation slots, then replace
+    // the compact conversion with the wide bundle under test.
+    uint32_t start = builder.emit_to_bool(0).value();
+    CodeObject *code = builder.finalize().value();
+    code->code.resize(start);
+    code->inline_caches.operator_caches.resize(cache + 1);
+    bool loop = opcode == Bytecode::LoopJumpIfTrue ||
+                opcode == Bytecode::LoopJumpIfFalse;
+    if(loop)
+    {
+        // Skip a return that the loop branch can target backwards.
+        code->code.insert(code->code.end(), {uint8_t(Bytecode::Jump), 1, 0,
+                                             uint8_t(Bytecode::Return)});
+    }
+    append_wide(code, prefix, Bytecode::Ldar,
+                {code->frame_offset_for_register(0)});
+    uint32_t head = uint32_t(code->code.size());
+    if(opcode == Bytecode::ToBool || opcode == Bytecode::ToBoolNot)
+        append_wide(code, prefix, opcode, {cache});
+    else
+    {
+        // A taken branch returns the original receiver, fallthrough returns
+        // None.
+        int32_t delta = 1;
+        if(loop)
+        {
+            OperandWidth width = prefix == Bytecode::Wide16
+                                     ? OperandWidth::Wide16
+                                     : OperandWidth::Wide32;
+            uint32_t end =
+                head + bytecode_info(opcode).format_info(width).length();
+            delta =
+                int32_t(start + bytecode_length(Bytecode::Jump)) - int32_t(end);
+        }
+        append_wide(code, prefix, opcode, {cache, delta});
+        code->code.push_back(uint8_t(Bytecode::LdaNone));
+    }
+    code->code.push_back(uint8_t(Bytecode::Return));
+    // Only the head prefix is protected. A bad callback result must be
+    // attributed here even when validation runs in the continuation.
+    code->exception_table.push_back(
+        {head, head + 1, uint32_t(code->code.size())});
+    append_wide(code, prefix, Bytecode::DrainActiveExceptionInto, {-1});
+    append_wide(code, prefix, Bytecode::Ldar, {-1});
+    code->code.push_back(uint8_t(Bytecode::Return));
+    code->source_offsets.resize(code->code.size());
+    return code;
+}
+
+TEST(Interpreter, wide_truthiness_conversions_and_conditional_branches)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    StackRoot<Value> truthy(
+        thread, context.run_file(
+                    L"class C:\n    def __bool__(self): return True\nC()\n"));
+    StackRoot<Value> falsy(
+        thread,
+        context.run_file(L"class C:\n    def __len__(self): return 0\nC()\n"));
+    StackRoot<Value> bad_bool(
+        thread,
+        context.run_file(L"class C:\n    def __bool__(self): return 1\nC()\n"));
+    StackRoot<Value> bad_len(
+        thread,
+        context.run_file(L"class C:\n    def __len__(self): return -1\nC()\n"));
+    StackRoot<Value> zero_float(thread, context.run_file(L"0.0\n"));
+    for(Bytecode prefix: {Bytecode::Wide16, Bytecode::Wide32})
+        for(Bytecode opcode:
+            {Bytecode::ToBool, Bytecode::ToBoolNot, Bytecode::JumpIfTrue,
+             Bytecode::JumpIfFalse, Bytecode::LoopJumpIfTrue,
+             Bytecode::LoopJumpIfFalse})
+        {
+            SCOPED_TRACE(bytecode_name(prefix));
+            SCOPED_TRACE(bytecode_name(opcode));
+            int32_t index = prefix == Bytecode::Wide16 ? 256 : 65536;
+            CodeObject *caller =
+                make_wide_truthiness_caller(context, prefix, opcode, index);
+            StackRoot<TValue<Function>> fun(
+                thread, thread->make_object_value<Function>(
+                            TValue<CodeObject>::from_oop(caller),
+                            Optional<TValue<String>>::none()));
+            auto call = [&](Value arg) {
+                return thread->call_clovervm_function(fun.value(), arg);
+            };
+            auto check = [&](Value value, bool truth) {
+                Value expected = Value::None();
+                if(opcode == Bytecode::ToBool || opcode == Bytecode::ToBoolNot)
+                    expected = truth == (opcode == Bytecode::ToBool)
+                                   ? Value::True()
+                                   : Value::False();
+                else
+                {
+                    bool jump_true = opcode == Bytecode::JumpIfTrue ||
+                                     opcode == Bytecode::LoopJumpIfTrue;
+                    expected = truth == jump_true ? value : Value::None();
+                }
+                EXPECT_EQ(expected, call(value));
+            };
+            check(Value::from_smi(0), false);
+            check(Value::from_smi(7), true);
+            auto &caches = caller->inline_caches.operator_caches;
+            for(int i = 0; i < 2; ++i)
+                check(zero_float.value(), false);
+            EXPECT_FALSE(caches[index].trusted_handler.is_null());
+            TruthinessSafepointCheck polls{nullptr, caller, truthy.borrow(),
+                                           true};
+            context.vm().set_safepoint_callback_for_testing(
+                check_truthiness_callback_roots, &polls);
+            context.vm().start_forcing_safepoints(SafepointAction::TestPoll);
+            for(int i = 0; i < 2; ++i)
+                check(truthy.value(), true);
+            context.vm().stop_forcing_safepoints();
+            context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+            bool loop = opcode == Bytecode::LoopJumpIfTrue ||
+                        opcode == Bytecode::LoopJumpIfFalse;
+            EXPECT_EQ(loop ? 2u : 0u, polls.loop_polls);
+            EXPECT_TRUE(caches[index].matches_unary(truthy.value()));
+            for(int i = 0; i < 2; ++i)
+                check(falsy.value(), false);
+            EXPECT_TRUE(caches[index].matches_unary(falsy.value()));
+            EXPECT_EQ(nullptr, caches[0].operand_lookup_validity_cells[0]);
+            Value error = call(bad_bool.value());
+            ASSERT_TRUE(has_native_layout<ExceptionObject>(error));
+            EXPECT_EQ(thread->class_for_builtin_name(L"TypeError"),
+                      thread->class_of_value(error));
+            error = call(bad_len.value());
+            ASSERT_TRUE(has_native_layout<ExceptionObject>(error));
+            EXPECT_EQ(thread->class_for_builtin_name(L"ValueError"),
+                      thread->class_of_value(error));
+        }
 }
 
 static CodeObject *make_wide_local_code(test::VmTestContext &context,

@@ -1,4 +1,5 @@
 // name, encoded operand format, control flow, compound semantic role, handler
+// Scaled handlers may supply additional template arguments after the handler.
 CL_SCALED_BYTECODE(LdaConstant, Constant, Sequential, None, op_lda_constant)
 CL_SCALED_BYTECODE(LdaSmi, Smi, Sequential, None, op_lda_smi)
 CL_BYTECODE(LdaTrue, NoOperands, Sequential, None, op_lda_true)
@@ -200,14 +201,16 @@ CL_BYTECODE(CheckTernaryOperatorNotImplemented, NoOperands, Sequential,
             TernaryOperatorContinuation,
             op_check_ternary_operator_not_implemented)
 
-CL_BYTECODE(ToBool, OperatorCacheWithContinuation, Sequential, Truthiness,
-            op_to_bool)
-CL_BYTECODE(FinishTruthiness, NoOperands, Sequential, TruthinessContinuation,
-            op_finish_truthiness<TruthinessCompletion::Bool>)
-CL_BYTECODE(ToBoolNot, OperatorCacheWithContinuation, Sequential, Truthiness,
-            op_to_bool_not)
-CL_BYTECODE(FinishTruthinessNot, NoOperands, Sequential, TruthinessContinuation,
-            op_finish_truthiness<TruthinessCompletion::NotBool>)
+CL_SCALED_BYTECODE(ToBool, OperatorCacheWithContinuation, Sequential,
+                   Truthiness, op_to_bool)
+CL_SCALED_BYTECODE(FinishTruthiness, NoOperands, Sequential,
+                   TruthinessContinuation, op_finish_truthiness,
+                   TruthinessCompletion::Bool)
+CL_SCALED_BYTECODE(ToBoolNot, OperatorCacheWithContinuation, Sequential,
+                   Truthiness, op_to_bool_not)
+CL_SCALED_BYTECODE(FinishTruthinessNot, NoOperands, Sequential,
+                   TruthinessContinuation, op_finish_truthiness,
+                   TruthinessCompletion::NotBool)
 CL_SCALED_BYTECODE(Neg, OperatorCache, Sequential, None, op_negate)
 CL_SCALED_BYTECODE(Pos, OperatorCache, Sequential, None, op_plus)
 CL_BYTECODE(Sqrt, NoOperands, Sequential, None, op_sqrt)
@@ -360,21 +363,22 @@ CL_BYTECODE(ClearActiveException, NoOperands, Sequential, None,
 CL_BYTECODE(ReraiseActiveException, NoOperands, Terminator, None,
             op_reraise_active_exception)
 CL_BYTECODE(Jump, RelativeJump, UnconditionalJump, None, op_jump)
-CL_BYTECODE(JumpIfTrue, OperatorCacheContinuationRelativeJump, ConditionalJump,
-            ConditionalTruthiness, op_jump_if_true)
-CL_BYTECODE(FinishJumpIfTrue, RelativeJump, ConditionalJump,
-            ConditionalTruthinessContinuation,
-            op_finish_truthiness<TruthinessCompletion::JumpTrue>)
-CL_BYTECODE(JumpIfFalse, OperatorCacheContinuationRelativeJump, ConditionalJump,
-            ConditionalTruthiness, op_jump_if_false)
-CL_BYTECODE(FinishJumpIfFalse, RelativeJump, ConditionalJump,
-            ConditionalTruthinessContinuation,
-            op_finish_truthiness<TruthinessCompletion::JumpFalse>)
+CL_SCALED_BYTECODE(JumpIfTrue, OperatorCacheContinuationRelativeJump,
+                   ConditionalJump, ConditionalTruthiness, op_jump_if_true)
+CL_SCALED_BYTECODE(FinishJumpIfTrue, RelativeJump, ConditionalJump,
+                   ConditionalTruthinessContinuation, op_finish_truthiness,
+                   TruthinessCompletion::JumpTrue)
+CL_SCALED_BYTECODE(JumpIfFalse, OperatorCacheContinuationRelativeJump,
+                   ConditionalJump, ConditionalTruthiness, op_jump_if_false)
+CL_SCALED_BYTECODE(FinishJumpIfFalse, RelativeJump, ConditionalJump,
+                   ConditionalTruthinessContinuation, op_finish_truthiness,
+                   TruthinessCompletion::JumpFalse)
 CL_BYTECODE(LoopJump, RelativeJump, UnconditionalJump, None, op_loop_jump)
-CL_BYTECODE(LoopJumpIfTrue, OperatorCacheContinuationRelativeJump,
-            ConditionalJump, ConditionalTruthiness, op_loop_jump_if_true)
-CL_BYTECODE(LoopJumpIfFalse, OperatorCacheContinuationRelativeJump,
-            ConditionalJump, ConditionalTruthiness, op_loop_jump_if_false)
+CL_SCALED_BYTECODE(LoopJumpIfTrue, OperatorCacheContinuationRelativeJump,
+                   ConditionalJump, ConditionalTruthiness, op_loop_jump_if_true)
+CL_SCALED_BYTECODE(LoopJumpIfFalse, OperatorCacheContinuationRelativeJump,
+                   ConditionalJump, ConditionalTruthiness,
+                   op_loop_jump_if_false)
 CL_BYTECODE(JumpIfEqualSmi, SmiRelativeJump, ConditionalJump, None,
             op_jump_if_equal_smi)
 

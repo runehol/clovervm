@@ -136,7 +136,7 @@ namespace cl
 
     enum class Bytecode : uint8_t
     {
-#define CL_BYTECODE(name, format, control_flow, compound_role, handler) name,
+#define CL_BYTECODE(name, format, control_flow, compound_role, ...) name,
 #define CL_SCALED_BYTECODE CL_BYTECODE
 #include "bytecode/bytecode.def"
 #undef CL_SCALED_BYTECODE
@@ -476,7 +476,7 @@ namespace cl
 
     inline constexpr auto BytecodeInfoTable = [] {
         std::array<BytecodeInfo, BytecodeInfoTableSize> table{{
-#define CL_BYTECODE(name, format, control_flow, compound_role, handler)        \
+#define CL_BYTECODE(name, format, control_flow, compound_role, ...)            \
     {#name, BytecodeFormat::format, BytecodeControlFlow::control_flow,         \
      BytecodeCompoundRole::compound_role},
 #define CL_SCALED_BYTECODE CL_BYTECODE

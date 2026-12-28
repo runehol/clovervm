@@ -5106,7 +5106,8 @@ namespace cl
     static NOINLINE DispatchTableEntry enter_truthiness_function(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object,
-        const OperatorInlineCache &entry, Value saved_receiver)
+        const OperatorInlineCache &entry, Value saved_receiver,
+        uint32_t instr_len)
     {
         Value *slots = continuation_slots(fp, code_object);
         slots[0] = Value::from_smi(int64_t(entry.truth_result_kind));
@@ -5115,7 +5116,7 @@ namespace cl
         DispatchTableEntry target = enter_function_frame_from_positional_args(
             accumulator, thread, fp, pc, dispatch, code_object,
             TValue<Function>::from_oop(entry.function),
-            OperatorCallArguments<0>{self}, 2, entry.adaptation);
+            OperatorCallArguments<0>{self}, instr_len, entry.adaptation);
         return target != nullptr ? target : dispatch_entry_for_pc(dispatch, pc);
     }
 
@@ -5127,7 +5128,19 @@ namespace cl
         JumpFalse
     };
 
-    template <TruthinessCompletion Completion, bool FromContinuation>
+    template <const BytecodeFormatInfo &Layout>
+    static ALWAYSINLINE void advance_conditional_jump(const uint8_t *&pc,
+                                                      bool take)
+    {
+        constexpr int index = Layout.relative_jump_operand_index();
+        static_assert(index >= 0);
+        const uint8_t *start = pc;
+        pc += Layout.length();
+        if(take)
+            pc += read_operand<Layout, index>(start);
+    }
+
+    template <const BytecodeFormatInfo &Layout, TruthinessCompletion Completion>
     static ALWAYSINLINE void
     complete_truthiness_result(Value &accumulator, Value result, Value receiver,
                                const uint8_t *&pc)
@@ -5137,10 +5150,7 @@ namespace cl
         {
             bool take = (result == Value::True()) ==
                         (Completion == TruthinessCompletion::JumpTrue);
-            const uint8_t *offset = pc + (FromContinuation ? 1 : 3);
-            pc += FromContinuation ? 3 : 5;
-            if(take)
-                pc += read_unaligned<int16_t>(offset);
+            advance_conditional_jump<Layout>(pc, take);
             accumulator = receiver;
         }
         else
@@ -5148,7 +5158,7 @@ namespace cl
             if constexpr(Completion == TruthinessCompletion::NotBool)
                 result.as.integer ^= int64_t{1} << value_tag_bits;
             accumulator = result;
-            pc += FromContinuation ? 1 : 3;
+            pc += Layout.length();
         }
     }
 
@@ -5158,19 +5168,20 @@ namespace cl
         Walk,
     };
 
-    template <TruthinessCompletion Completion,
+    template <const BytecodeFormatInfo &Layout, TruthinessCompletion Completion,
               TruthinessLookup Lookup = TruthinessLookup::Cache>
     NOINLINE static INTERP_CC Value op_truthiness_dispatch(PARAMS)
     {
         Value receiver = accumulator;
+        uint32_t cache_idx = read_operand<Layout, 0>(pc);
         OperatorInlineCache &cache =
-            code_object->inline_caches.operator_caches[pc[1]];
+            code_object->inline_caches.operator_caches[cache_idx];
         OperatorInlineCache entry;
         if constexpr(Lookup == TruthinessLookup::Cache)
         {
             if(unlikely(!cache.matches_unary(receiver)))
             {
-                MUSTTAIL return op_truthiness_dispatch<Completion,
+                MUSTTAIL return op_truthiness_dispatch<Layout, Completion,
                                                        TruthinessLookup::Walk>(
                     ARGS);
             }
@@ -5198,7 +5209,7 @@ namespace cl
                 {
                     MUSTTAIL return propagate_pending_exception(ARGS);
                 }
-                complete_truthiness_result<Completion, false>(
+                complete_truthiness_result<Layout, Completion>(
                     accumulator, result, receiver, pc);
                 START(0);
                 COMPLETE();
@@ -5234,18 +5245,19 @@ namespace cl
             {
                 MUSTTAIL return propagate_pending_exception(ARGS);
             }
-            complete_truthiness_result<Completion, false>(accumulator, result,
-                                                          receiver, pc);
+            complete_truthiness_result<Layout, Completion>(accumulator, result,
+                                                           receiver, pc);
             START(0);
             COMPLETE();
         }
         DispatchTableEntry target = enter_truthiness_function(
             accumulator, thread, fp, pc, dispatch, code_object, entry,
-            preserve_receiver ? receiver : Value::not_present());
+            preserve_receiver ? receiver : Value::not_present(),
+            Layout.entry_length());
         MUSTTAIL return target(ARGS);
     }
 
-    template <TruthinessCompletion Completion>
+    template <const BytecodeFormatInfo &Layout, TruthinessCompletion Completion>
     NOINLINE static INTERP_CC Value op_finish_truthiness(PARAMS)
     {
         Value *slots = continuation_slots(fp, code_object);
@@ -5258,26 +5270,34 @@ namespace cl
         if(unlikely(accumulator.is_exception_marker()))
         {
             // Attribute validation errors to the bundled conversion site.
-            pc -= 2;
+            constexpr auto format =
+                Completion == TruthinessCompletion::JumpTrue ||
+                        Completion == TruthinessCompletion::JumpFalse
+                    ? BytecodeFormat::OperatorCacheContinuationRelativeJump
+                    : BytecodeFormat::OperatorCacheWithContinuation;
+            pc -= bytecode_format_info(format, read_bytecode_header(pc).width)
+                      .continuation_offset;
             MUSTTAIL return propagate_pending_exception(ARGS);
         }
         Value receiver = Value::not_present();
         if constexpr(Completion == TruthinessCompletion::JumpTrue ||
                      Completion == TruthinessCompletion::JumpFalse)
             receiver = slots[-1];
-        complete_truthiness_result<Completion, true>(accumulator, accumulator,
-                                                     receiver, pc);
+        complete_truthiness_result<Layout, Completion>(accumulator, accumulator,
+                                                       receiver, pc);
         START(0);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_to_bool(PARAMS)
     {
-        START(3);
+        START(Layout.length());
         Value a = accumulator;
         if(unlikely((a.as.integer & value_ptr_mask) != 0))
         {
-            MUSTTAIL return op_truthiness_dispatch<TruthinessCompletion::Bool>(
+            MUSTTAIL return op_truthiness_dispatch<Layout,
+                                                   TruthinessCompletion::Bool>(
                 ARGS);
         }
 
@@ -5285,14 +5305,15 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_to_bool_not(PARAMS)
     {
-        START(3);
+        START(Layout.length());
         Value a = accumulator;
         if(unlikely((a.as.integer & value_ptr_mask) != 0))
         {
             MUSTTAIL return op_truthiness_dispatch<
-                TruthinessCompletion::NotBool>(ARGS);
+                Layout, TruthinessCompletion::NotBool>(ARGS);
         }
 
         accumulator = a.is_truthy() ? Value::False() : Value::True();
@@ -5992,32 +6013,28 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static ALWAYSINLINE INTERP_CC Value op_jump_if_true(PARAMS)
     {
         if(unlikely((accumulator.as.integer & value_ptr_mask) != 0))
         {
             MUSTTAIL return op_truthiness_dispatch<
-                TruthinessCompletion::JumpTrue>(ARGS);
+                Layout, TruthinessCompletion::JumpTrue>(ARGS);
         }
-        const uint8_t *offset = pc + 3;
-        pc += 5;
-        if(accumulator.is_truthy())
-            pc += read_unaligned<int16_t>(offset);
+        advance_conditional_jump<Layout>(pc, accumulator.is_truthy());
         START(0);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static ALWAYSINLINE INTERP_CC Value op_jump_if_false(PARAMS)
     {
         if(unlikely((accumulator.as.integer & value_ptr_mask) != 0))
         {
             MUSTTAIL return op_truthiness_dispatch<
-                TruthinessCompletion::JumpFalse>(ARGS);
+                Layout, TruthinessCompletion::JumpFalse>(ARGS);
         }
-        const uint8_t *offset = pc + 3;
-        pc += 5;
-        if(accumulator.is_falsy())
-            pc += read_unaligned<int16_t>(offset);
+        advance_conditional_jump<Layout>(pc, accumulator.is_falsy());
         START(0);
         COMPLETE();
     }
@@ -6039,18 +6056,22 @@ namespace cl
         MUSTTAIL return op_jump(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_loop_jump_if_true(PARAMS)
     {
         if(unlikely(thread->safepoint_requested()))
-            MUSTTAIL return op_loop_safepoint_slow<op_jump_if_true>(ARGS);
-        MUSTTAIL return op_jump_if_true(ARGS);
+            MUSTTAIL return op_loop_safepoint_slow<op_jump_if_true<Layout>>(
+                ARGS);
+        MUSTTAIL return op_jump_if_true<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_loop_jump_if_false(PARAMS)
     {
         if(unlikely(thread->safepoint_requested()))
-            MUSTTAIL return op_loop_safepoint_slow<op_jump_if_false>(ARGS);
-        MUSTTAIL return op_jump_if_false(ARGS);
+            MUSTTAIL return op_loop_safepoint_slow<op_jump_if_false<Layout>>(
+                ARGS);
+        MUSTTAIL return op_jump_if_false<Layout>(ARGS);
     }
 
     static INTERP_CC Value op_jump_if_equal_smi(PARAMS)
@@ -7625,10 +7646,12 @@ namespace cl
 #define CL_BYTECODE(name, format, control_flow, compound_role, handler)        \
     if constexpr(Width == OperandWidth::Default)                               \
         tbl.table[size_t(Bytecode::name)] = handler;
-#define CL_SCALED_BYTECODE(name, format, control_flow, compound_role, handler) \
+#define CL_SCALED_BYTECODE(name, format, control_flow, compound_role, handler, \
+                           ...)                                                \
     if constexpr(supports_operand_width(Bytecode::name, Width))                \
         tbl.table[size_t(Bytecode::name)] =                                    \
-            handler<bytecode_info(Bytecode::name).format_info(Width)>;
+            handler<bytecode_info(Bytecode::name)                              \
+                        .format_info(Width) __VA_OPT__(, ) __VA_ARGS__>;
 #include "bytecode/bytecode.def"
 #undef CL_SCALED_BYTECODE
 #undef CL_BYTECODE
