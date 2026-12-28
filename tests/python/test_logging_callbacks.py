@@ -438,3 +438,100 @@ test_record_filters()
 test_filter_failure()
 test_log_record_constructor()
 test_filter_record_replacement()
+
+
+def test_set_stream():
+    class ObservedStream:
+        def __init__(self):
+            self.seen = []
+            self.error = None
+            self.closed = False
+
+        def __eq__(self, other):
+            raise AssertionError("setStream must compare identity")
+
+        def flush(self):
+            self.seen.append(self.handler.stream)
+            if self.error is not None:
+                raise self.error
+
+        def close(self):
+            self.closed = True
+
+    previous = ObservedStream()
+    replacement = StringIO()
+    handler = logging.StreamHandler(previous)
+    previous.handler = handler
+    failure = RuntimeError("flush failed")
+    previous.error = failure
+    assert handler.setStream(stream=previous) is None
+    assert previous.seen == []
+    try:
+        handler.setStream(replacement)
+    except RuntimeError as error:
+        assert error is failure
+    else:
+        raise AssertionError("setStream must propagate the flush exception")
+    assert handler.stream is previous
+    assert len(previous.seen) == 1 and previous.seen[0] is previous
+
+    previous.error = None
+    assert handler.setStream(replacement) is previous
+    assert handler.stream is replacement
+    assert len(previous.seen) == 2 and previous.seen[1] is previous
+    assert not previous.closed
+
+    logger = logging.Logger("logging_callbacks.swap")
+    logger.propagate = False
+    logger.addHandler(handler)
+    logger.warning("new destination")
+    assert replacement.getvalue() == "new destination\n"
+    assert handler.setStream(None) is replacement
+    assert handler.stream is None and not replacement.closed
+
+
+def test_null_handler():
+    def unexpected(record):
+        raise AssertionError("null handler called a filter or emitted a record")
+
+    class NullSubclass(logging.NullHandler):
+        def emit(self, record):
+            raise AssertionError("null handler dispatched to overridden emit")
+
+    handler = logging.NullHandler(level="ERROR")
+    assert isinstance(handler, logging.Handler) and handler.level == logging.ERROR
+    assert "NullHandler" in logging.__all__
+    assert handler.lock is None
+    handler.lock = object()
+    assert handler.createLock() is None and handler.lock is None
+    handler.addFilter(unexpected)
+    assert handler.handle(record=None) is None
+    assert handler.emit(record=None) is None
+    assert handler.flush() is None
+    assert NullSubclass().handle(None) is None
+
+    logger = logging.Logger("logging_callbacks.quiet")
+    logger.propagate = False
+    output = StringIO()
+    fallback = logging.StreamHandler(output)
+    saved_last_resort = logging.lastResort
+    try:
+        logging.lastResort = fallback
+        logger.warning("fallback")
+        logger.addHandler(handler)
+        logger.warning("below handler level")
+        logger.error("at handler level")
+        assert output.getvalue() == "fallback\n"
+
+        parent = logging.Logger("logging_callbacks.parent")
+        parent.addHandler(fallback)
+        logger.parent = parent
+        logger.propagate = True
+        logger.error("propagated")
+        assert output.getvalue() == "fallback\npropagated\n"
+    finally:
+        logging.lastResort = saved_last_resort
+
+
+test_set_stream()
+test_null_handler()

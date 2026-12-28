@@ -17,7 +17,7 @@ BASIC_FORMAT = "%(levelname)s:%(name)s:%(message)s"
 
 __all__ = [
     "BASIC_FORMAT", "CRITICAL", "DEBUG", "ERROR", "FATAL", "FileHandler", "Filter", "INFO",
-    "NOTSET", "WARN", "WARNING", "Formatter", "Handler", "LogRecord", "Logger",
+    "NOTSET", "WARN", "WARNING", "Formatter", "Handler", "LogRecord", "Logger", "NullHandler",
     "StreamHandler", "basicConfig", "critical", "debug", "error",
     "getLogger", "info", "log", "root", "warn", "warning",
 ]
@@ -235,6 +235,23 @@ class Handler(_Filterer):
         self._closed = True
 
 
+class NullHandler(Handler):
+    """Discard records sent to this handler."""
+
+    def __init__(self, level=NOTSET):
+        Handler.__init__(self, level)
+        self.createLock()
+
+    def createLock(self):
+        self.lock = None
+
+    def handle(self, record):
+        pass
+
+    def emit(self, record):
+        pass
+
+
 class StreamHandler(Handler):
     terminator = "\n"
 
@@ -251,6 +268,15 @@ class StreamHandler(Handler):
         message = self.format(record)
         self.stream.write(message + self.terminator)
         self.flush()
+
+    def setStream(self, stream):
+        """Flush and replace the stream, returning the previous stream on change."""
+        if stream is self.stream:
+            return None
+        previous = self.stream
+        self.flush()
+        self.stream = stream
+        return previous
 
 
 class FileHandler(StreamHandler):
