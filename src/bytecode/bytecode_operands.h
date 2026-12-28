@@ -55,7 +55,7 @@ namespace cl
                                                : OperandWidth::Wide32;
             opcode = Bytecode(pc[1]);
         }
-        assert(is_valid_bytecode(opcode));
+        assert(supports_operand_width(opcode, width));
         return {opcode, width};
     }
 

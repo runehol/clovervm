@@ -7503,7 +7503,8 @@ namespace cl
     if constexpr(Width == OperandWidth::Default)                               \
         tbl.table[size_t(Bytecode::name)] = handler;
 #define CL_SCALED_BYTECODE(name, format, control_flow, compound_role, handler) \
-    tbl.table[size_t(Bytecode::name)] = handler<Width>;
+    if constexpr(supports_operand_width(Bytecode::name, Width))                \
+        tbl.table[size_t(Bytecode::name)] = handler<Width>;
 #include "bytecode/bytecode.def"
 #undef CL_SCALED_BYTECODE
 #undef CL_BYTECODE

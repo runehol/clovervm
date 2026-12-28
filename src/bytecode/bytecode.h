@@ -165,10 +165,15 @@ namespace cl
                kind == K::RelativeJumpI16;
     }
 
-    constexpr uint8_t operand_size(BytecodeOperandKind kind, OperandWidth width)
+    constexpr bool is_scalable_operand(BytecodeOperandKind kind)
     {
         using K = BytecodeOperandKind;
-        if(kind == K::RelativeJumpI16 || kind == K::SlotCountU16)
+        return kind != K::RelativeJumpI16 && kind != K::SlotCountU16;
+    }
+
+    constexpr uint8_t operand_size(BytecodeOperandKind kind, OperandWidth width)
+    {
+        if(!is_scalable_operand(kind))
             return 2;
         return uint8_t(1u << uint8_t(width));
     }
@@ -211,6 +216,16 @@ namespace cl
         constexpr uint8_t operand_offset(size_t idx) const
         {
             return operand(idx).offset;
+        }
+
+        constexpr bool has_scalable_operand() const
+        {
+            for(size_t idx = 0; idx < operand_count; ++idx)
+            {
+                if(is_scalable_operand(operand(idx).kind))
+                    return true;
+            }
+            return false;
         }
 
         constexpr int8_t cache_operand_index() const
@@ -416,6 +431,8 @@ namespace cl
         // Position in the decoded operand list, independent of operand widths.
         int8_t cache_operand_index =
             bytecode_format_info(format).cache_operand_index();
+        bool supports_wide =
+            bytecode_format_info(format).has_scalable_operand();
 
         constexpr const BytecodeFormatInfo &
         format_info(OperandWidth width = OperandWidth::Default) const
@@ -431,8 +448,34 @@ namespace cl
         }
     };
 
-    inline constexpr std::array<BytecodeInfo, BytecodeInfoTableSize>
-        BytecodeInfoTable{{
+    constexpr Bytecode continuation_opcode(Bytecode opcode,
+                                           BytecodeCompoundRole role)
+    {
+        switch(role)
+        {
+            case BytecodeCompoundRole::MethodLoad:
+                return Bytecode::FinishLoadMethod;
+            case BytecodeCompoundRole::ConditionalTruthiness:
+                return opcode == Bytecode::JumpIfTrue ||
+                               opcode == Bytecode::LoopJumpIfTrue
+                           ? Bytecode::FinishJumpIfTrue
+                           : Bytecode::FinishJumpIfFalse;
+            case BytecodeCompoundRole::Truthiness:
+                return opcode == Bytecode::ToBool
+                           ? Bytecode::FinishTruthiness
+                           : Bytecode::FinishTruthinessNot;
+            case BytecodeCompoundRole::BinaryOperator:
+                return Bytecode::CheckOperatorNotImplemented;
+            case BytecodeCompoundRole::TernaryOperator:
+                return Bytecode::CheckTernaryOperatorNotImplemented;
+            default:
+                assert(false && "Expected a compound bytecode head");
+                return Bytecode::Invalid;
+        }
+    }
+
+    inline constexpr auto BytecodeInfoTable = [] {
+        std::array<BytecodeInfo, BytecodeInfoTableSize> table{{
 #define CL_BYTECODE(name, format, control_flow, compound_role, handler)        \
     {#name, BytecodeFormat::format, BytecodeControlFlow::control_flow,         \
      BytecodeCompoundRole::compound_role},
@@ -441,6 +484,21 @@ namespace cl
 #undef CL_SCALED_BYTECODE
 #undef CL_BYTECODE
         }};
+
+        // A continuation inherits the width of its bundle even when it has
+        // only a fixed displacement or no operands of its own.
+        for(size_t i = 0; i < size_t(Bytecode::Invalid); ++i)
+        {
+            const BytecodeInfo &info = table[i];
+            if(info.supports_wide && info.format_info().continuation_offset)
+            {
+                Bytecode tail =
+                    continuation_opcode(Bytecode(i), info.compound_role);
+                table[size_t(tail)].supports_wide = true;
+            }
+        }
+        return table;
+    }();
 
     static_assert(
         [] {
@@ -473,27 +531,7 @@ namespace cl
 
     constexpr Bytecode continuation_opcode(Bytecode opcode)
     {
-        switch(bytecode_info(opcode).compound_role)
-        {
-            case BytecodeCompoundRole::MethodLoad:
-                return Bytecode::FinishLoadMethod;
-            case BytecodeCompoundRole::ConditionalTruthiness:
-                return opcode == Bytecode::JumpIfTrue ||
-                               opcode == Bytecode::LoopJumpIfTrue
-                           ? Bytecode::FinishJumpIfTrue
-                           : Bytecode::FinishJumpIfFalse;
-            case BytecodeCompoundRole::Truthiness:
-                return opcode == Bytecode::ToBool
-                           ? Bytecode::FinishTruthiness
-                           : Bytecode::FinishTruthinessNot;
-            case BytecodeCompoundRole::BinaryOperator:
-                return Bytecode::CheckOperatorNotImplemented;
-            case BytecodeCompoundRole::TernaryOperator:
-                return Bytecode::CheckTernaryOperatorNotImplemented;
-            default:
-                assert(false && "Expected a compound bytecode head");
-                return Bytecode::Invalid;
-        }
+        return continuation_opcode(opcode, bytecode_info(opcode).compound_role);
     }
 
     constexpr uint8_t bytecode_length(Bytecode bytecode)
@@ -505,6 +543,16 @@ namespace cl
     constexpr bool is_valid_bytecode(Bytecode bytecode)
     {
         return size_t(bytecode) < size_t(Bytecode::Invalid);
+    }
+
+    constexpr bool supports_operand_width(Bytecode opcode, OperandWidth width)
+    {
+        if(!is_valid_bytecode(opcode))
+            return false;
+        return width == OperandWidth::Default ||
+               ((width == OperandWidth::Wide16 ||
+                 width == OperandWidth::Wide32) &&
+                bytecode_info(opcode).supports_wide);
     }
 
     inline const char *bytecode_name(Bytecode bytecode)

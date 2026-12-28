@@ -305,6 +305,41 @@ TEST(BytecodeHeader, prefixes_have_dispatch_slots_only)
     }
 }
 
+TEST(BytecodeHeader, supported_widths_follow_the_bundle_operands)
+{
+    for(size_t i = 0; i < BytecodeTableSize; ++i)
+    {
+        Bytecode opcode = Bytecode(i);
+        EXPECT_EQ(is_valid_bytecode(opcode),
+                  supports_operand_width(opcode, OperandWidth::Default));
+    }
+
+    for(OperandWidth width: {OperandWidth::Wide16, OperandWidth::Wide32})
+    {
+        for(Bytecode opcode:
+            {Bytecode::Invalid, Bytecode::Wide16, Bytecode::Wide32,
+             Bytecode::Nop, Bytecode::Ldar0, Bytecode::Star15, Bytecode::Enter,
+             Bytecode::Jump, Bytecode::LoopJump})
+        {
+            EXPECT_FALSE(supports_operand_width(opcode, width))
+                << bytecode_name(opcode);
+        }
+
+        for(Bytecode opcode:
+            {Bytecode::MovSmi, Bytecode::JumpIfEqualSmi, Bytecode::BinaryPow,
+             Bytecode::CheckOperatorNotImplemented, Bytecode::TernaryPow,
+             Bytecode::CheckTernaryOperatorNotImplemented, Bytecode::ToBool,
+             Bytecode::FinishTruthiness, Bytecode::FinishTruthinessNot,
+             Bytecode::JumpIfTrue, Bytecode::FinishJumpIfTrue,
+             Bytecode::FinishJumpIfFalse, Bytecode::LoadMethod,
+             Bytecode::FinishLoadMethod})
+        {
+            EXPECT_TRUE(supports_operand_width(opcode, width))
+                << bytecode_name(opcode);
+        }
+    }
+}
+
 #ifndef NDEBUG
 TEST(BytecodeHeaderDeathTest, rejects_invalid_and_nested_prefixes)
 {
@@ -312,15 +347,26 @@ TEST(BytecodeHeaderDeathTest, rejects_invalid_and_nested_prefixes)
     if constexpr(BytecodeInfoTableSize < size_t(Bytecode::Wide32))
     {
         const uint8_t unused[] = {uint8_t(BytecodeInfoTableSize)};
-        EXPECT_DEATH((void)read_bytecode_header(unused), "is_valid_bytecode");
+        EXPECT_DEATH((void)read_bytecode_header(unused),
+                     "supports_operand_width");
     }
     const uint8_t bad_opcode[] = {uint8_t(Bytecode::Wide16),
                                   uint8_t(Bytecode::Invalid)};
     const uint8_t nested[] = {uint8_t(Bytecode::Wide32),
                               uint8_t(Bytecode::Wide16)};
-    EXPECT_DEATH((void)read_bytecode_header(invalid), "is_valid_bytecode");
-    EXPECT_DEATH((void)read_bytecode_header(bad_opcode), "is_valid_bytecode");
-    EXPECT_DEATH((void)read_bytecode_header(nested), "is_valid_bytecode");
+    EXPECT_DEATH((void)read_bytecode_header(invalid), "supports_operand_width");
+    EXPECT_DEATH((void)read_bytecode_header(bad_opcode),
+                 "supports_operand_width");
+    EXPECT_DEATH((void)read_bytecode_header(nested), "supports_operand_width");
+}
+
+TEST(BytecodeHeaderDeathTest, rejects_prefix_on_fixed_width_entries)
+{
+    const uint8_t nop[] = {uint8_t(Bytecode::Wide16), uint8_t(Bytecode::Nop)};
+    const uint8_t enter[] = {uint8_t(Bytecode::Wide32),
+                             uint8_t(Bytecode::Enter), 0, 0};
+    EXPECT_DEATH((void)read_bytecode_header(nop), "supports_operand_width");
+    EXPECT_DEATH((void)read_bytecode_header(enter), "supports_operand_width");
 }
 #endif
 
