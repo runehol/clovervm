@@ -15323,6 +15323,54 @@ TEST(Interpreter, checked_cell_opcodes_report_the_binding_scope)
     }
 }
 
+TEST(Interpreter, wide_create_os_error_uses_the_dynamic_class_register)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    for(Bytecode prefix: {Bytecode::Wide16, Bytecode::Wide32})
+    {
+        SCOPED_TRACE(bytecode_name(prefix));
+        RegisterIndex offset = prefix == Bytecode::Wide16 ? -129 : -32769;
+        auto builder = make_cell_test_builder(context);
+        builder.emit_ldar(0, 0).value();
+        {
+            CodeObjectBuilder::TemporaryReg slots(builder, uint32_t(-offset));
+        }
+        CodeObject *code = builder.finalize().value();
+        append_wide(code, prefix, Bytecode::Star, {offset});
+        code->code.push_back(uint8_t(Bytecode::LdaNone));
+        append_wide(code, prefix, Bytecode::CreateOSError, {offset});
+        code->code.push_back(uint8_t(Bytecode::Return));
+        code->source_offsets.resize(code->code.size());
+        StackRoot<TValue<Function>> factory(
+            thread, thread->make_object_value<Function>(
+                        TValue<CodeObject>::from_oop(code),
+                        Optional<TValue<String>>::none()));
+
+        for(const wchar_t *name: {L"OSError", L"FileNotFoundError"})
+        {
+            ClassObject *cls = thread->class_for_builtin_name(name);
+            Value result = thread->call_clovervm_function(factory.value(),
+                                                          Value::from_oop(cls));
+            ASSERT_TRUE(has_native_layout<OSErrorObject>(result));
+            EXPECT_EQ(cls, thread->class_of_value(result));
+        }
+
+        for(Value invalid:
+            {Value::from_oop(context.vm().list_class()), Value::from_smi(42)})
+        {
+            Value result =
+                thread->call_clovervm_function(factory.value(), invalid);
+            ASSERT_TRUE(result.is_exception_marker());
+            expect_thread_python_error(
+                thread, L"TypeError",
+                L"native instance layout requires a builtin allocator");
+            thread->clear_pending_exception();
+        }
+    }
+}
+
 TEST(Interpreter, wide_constant_loads_and_function_creation)
 {
     test::VmTestContext context;

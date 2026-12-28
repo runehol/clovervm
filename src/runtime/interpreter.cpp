@@ -5439,18 +5439,26 @@ namespace cl
         COMPLETE();
     }
 
-    NOINLINE INTERP_CC Value create_os_error_slow(PARAMS)
+    template <OperandWidth Width>
+    NOINLINE static INTERP_CC Value create_os_error_slow(PARAMS)
     {
-        START(2);
-        TValue<ClassObject> cls = TValue<ClassObject>::from_value_assumed(
-            fp[static_cast<int8_t>(pc[1])]);
+        constexpr auto &layout =
+            bytecode_info(Bytecode::CreateOSError).format_info(Width);
+        START(layout.length());
+        RegisterIndex reg = read_operand<layout, 0>(pc);
+        TValue<ClassObject> cls =
+            TValue<ClassObject>::from_value_assumed(fp[reg]);
         accumulator = allocate_default_os_error(thread, cls).raw_value();
         COMPLETE();
     }
 
+    template <OperandWidth Width>
     static INTERP_CC Value op_create_os_error(PARAMS)
     {
-        Value cls_value = fp[static_cast<int8_t>(pc[1])];
+        constexpr auto &layout =
+            bytecode_info(Bytecode::CreateOSError).format_info(Width);
+        RegisterIndex reg = read_operand<layout, 0>(pc);
+        Value cls_value = fp[reg];
         if(unlikely(
                !has_native_layout<ClassObject>(cls_value) ||
                cls_value.get_ptr<ClassObject>()->instance_native_layout_id() !=
@@ -5458,7 +5466,7 @@ namespace cl
         {
             MUSTTAIL return incompatible_instance_storage(ARGS);
         }
-        MUSTTAIL return create_os_error_slow(ARGS);
+        MUSTTAIL return create_os_error_slow<Width>(ARGS);
     }
 
     template <OperandWidth Width>

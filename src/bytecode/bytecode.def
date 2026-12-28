@@ -317,7 +317,8 @@ CL_SCALED_BYTECODE(CreateExceptionKnownClass, Constant, Sequential, None,
                    op_create_exception_known_class)
 CL_SCALED_BYTECODE(CreateStopIterationKnownClass, Constant, Sequential, None,
                    op_create_stop_iteration_known_class)
-CL_BYTECODE(CreateOSError, Register, Sequential, None, op_create_os_error)
+CL_SCALED_BYTECODE(CreateOSError, Register, Sequential, None,
+                   op_create_os_error)
 CL_SCALED_BYTECODE(IsInstanceOfKnownClass, Constant, Sequential, None,
                    op_is_instance_of_known_class)
 CL_BYTECODE(BuildClass, NoOperands, Terminator, None, op_build_class)
