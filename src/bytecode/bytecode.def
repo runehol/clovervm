@@ -1,321 +1,384 @@
-// name, encoded operand format, control flow, compound semantic role
-CL_BYTECODE(LdaConstant, Constant, Sequential, None)
-CL_BYTECODE(LdaSmi, Smi, Sequential, None)
-CL_BYTECODE(LdaTrue, NoOperands, Sequential, None)
-CL_BYTECODE(LdaFalse, NoOperands, Sequential, None)
-CL_BYTECODE(LdaNone, NoOperands, Sequential, None)
+// name, encoded operand format, control flow, compound semantic role, handler
+CL_BYTECODE(LdaConstant, Constant, Sequential, None, op_lda_constant)
+CL_BYTECODE(LdaSmi, Smi, Sequential, None, op_lda_smi)
+CL_BYTECODE(LdaTrue, NoOperands, Sequential, None, op_lda_true)
+CL_BYTECODE(LdaFalse, NoOperands, Sequential, None, op_lda_false)
+CL_BYTECODE(LdaNone, NoOperands, Sequential, None, op_lda_none)
 
-CL_BYTECODE(Ldar, Register, Sequential, None)
-CL_BYTECODE(LoadLocalChecked, Register, Sequential, None)
-CL_BYTECODE(Enter, SlotCountU16, Sequential, None)
-CL_BYTECODE(Star, Register, Sequential, None)
-CL_BYTECODE(Mov, RegisterRegister, Sequential, None)
-CL_BYTECODE(Ldar0, NoOperands, Sequential, None)
-CL_BYTECODE(Ldar1, NoOperands, Sequential, None)
-CL_BYTECODE(Ldar2, NoOperands, Sequential, None)
-CL_BYTECODE(Ldar3, NoOperands, Sequential, None)
-CL_BYTECODE(Ldar4, NoOperands, Sequential, None)
-CL_BYTECODE(Ldar5, NoOperands, Sequential, None)
-CL_BYTECODE(Ldar6, NoOperands, Sequential, None)
-CL_BYTECODE(Ldar7, NoOperands, Sequential, None)
-CL_BYTECODE(Ldar8, NoOperands, Sequential, None)
-CL_BYTECODE(Ldar9, NoOperands, Sequential, None)
-CL_BYTECODE(Ldar10, NoOperands, Sequential, None)
-CL_BYTECODE(Ldar11, NoOperands, Sequential, None)
-CL_BYTECODE(Ldar12, NoOperands, Sequential, None)
-CL_BYTECODE(Ldar13, NoOperands, Sequential, None)
-CL_BYTECODE(Ldar14, NoOperands, Sequential, None)
-CL_BYTECODE(Ldar15, NoOperands, Sequential, None)
-CL_BYTECODE(Star0, NoOperands, Sequential, None)
-CL_BYTECODE(Star1, NoOperands, Sequential, None)
-CL_BYTECODE(Star2, NoOperands, Sequential, None)
-CL_BYTECODE(Star3, NoOperands, Sequential, None)
-CL_BYTECODE(Star4, NoOperands, Sequential, None)
-CL_BYTECODE(Star5, NoOperands, Sequential, None)
-CL_BYTECODE(Star6, NoOperands, Sequential, None)
-CL_BYTECODE(Star7, NoOperands, Sequential, None)
-CL_BYTECODE(Star8, NoOperands, Sequential, None)
-CL_BYTECODE(Star9, NoOperands, Sequential, None)
-CL_BYTECODE(Star10, NoOperands, Sequential, None)
-CL_BYTECODE(Star11, NoOperands, Sequential, None)
-CL_BYTECODE(Star12, NoOperands, Sequential, None)
-CL_BYTECODE(Star13, NoOperands, Sequential, None)
-CL_BYTECODE(Star14, NoOperands, Sequential, None)
-CL_BYTECODE(Star15, NoOperands, Sequential, None)
+CL_BYTECODE(Ldar, Register, Sequential, None, op_ldar)
+CL_BYTECODE(LoadLocalChecked, Register, Sequential, None, op_load_local_checked)
+CL_BYTECODE(Enter, SlotCountU16, Sequential, None, op_enter)
+CL_BYTECODE(Star, Register, Sequential, None, op_star)
+CL_BYTECODE(Mov, RegisterRegister, Sequential, None, op_mov)
+CL_BYTECODE(Ldar0, NoOperands, Sequential, None, op_ldar0)
+CL_BYTECODE(Ldar1, NoOperands, Sequential, None, op_ldar1)
+CL_BYTECODE(Ldar2, NoOperands, Sequential, None, op_ldar2)
+CL_BYTECODE(Ldar3, NoOperands, Sequential, None, op_ldar3)
+CL_BYTECODE(Ldar4, NoOperands, Sequential, None, op_ldar4)
+CL_BYTECODE(Ldar5, NoOperands, Sequential, None, op_ldar5)
+CL_BYTECODE(Ldar6, NoOperands, Sequential, None, op_ldar6)
+CL_BYTECODE(Ldar7, NoOperands, Sequential, None, op_ldar7)
+CL_BYTECODE(Ldar8, NoOperands, Sequential, None, op_ldar8)
+CL_BYTECODE(Ldar9, NoOperands, Sequential, None, op_ldar9)
+CL_BYTECODE(Ldar10, NoOperands, Sequential, None, op_ldar10)
+CL_BYTECODE(Ldar11, NoOperands, Sequential, None, op_ldar11)
+CL_BYTECODE(Ldar12, NoOperands, Sequential, None, op_ldar12)
+CL_BYTECODE(Ldar13, NoOperands, Sequential, None, op_ldar13)
+CL_BYTECODE(Ldar14, NoOperands, Sequential, None, op_ldar14)
+CL_BYTECODE(Ldar15, NoOperands, Sequential, None, op_ldar15)
+CL_BYTECODE(Star0, NoOperands, Sequential, None, op_star0)
+CL_BYTECODE(Star1, NoOperands, Sequential, None, op_star1)
+CL_BYTECODE(Star2, NoOperands, Sequential, None, op_star2)
+CL_BYTECODE(Star3, NoOperands, Sequential, None, op_star3)
+CL_BYTECODE(Star4, NoOperands, Sequential, None, op_star4)
+CL_BYTECODE(Star5, NoOperands, Sequential, None, op_star5)
+CL_BYTECODE(Star6, NoOperands, Sequential, None, op_star6)
+CL_BYTECODE(Star7, NoOperands, Sequential, None, op_star7)
+CL_BYTECODE(Star8, NoOperands, Sequential, None, op_star8)
+CL_BYTECODE(Star9, NoOperands, Sequential, None, op_star9)
+CL_BYTECODE(Star10, NoOperands, Sequential, None, op_star10)
+CL_BYTECODE(Star11, NoOperands, Sequential, None, op_star11)
+CL_BYTECODE(Star12, NoOperands, Sequential, None, op_star12)
+CL_BYTECODE(Star13, NoOperands, Sequential, None, op_star13)
+CL_BYTECODE(Star14, NoOperands, Sequential, None, op_star14)
+CL_BYTECODE(Star15, NoOperands, Sequential, None, op_star15)
 
-CL_BYTECODE(LdaGlobal, ConstantModuleGlobalReadCache, Sequential, None)
-CL_BYTECODE(StaGlobal, ConstantModuleGlobalMutationCache, Sequential, None)
-CL_BYTECODE(DelGlobal, Constant, Sequential, None)
-CL_BYTECODE(DelLocal, Register, Sequential, None)
+CL_BYTECODE(LdaGlobal, ConstantModuleGlobalReadCache, Sequential, None,
+            op_lda_global)
+CL_BYTECODE(StaGlobal, ConstantModuleGlobalMutationCache, Sequential, None,
+            op_sta_global)
+CL_BYTECODE(DelGlobal, Constant, Sequential, None, op_del_global)
+CL_BYTECODE(DelLocal, Register, Sequential, None, op_del_local)
 
-CL_BYTECODE(LoadAttr, RegisterConstantAttributeReadCache, Sequential, None)
-CL_BYTECODE(LoadMethod, MethodLoad, Sequential, MethodLoad)
-CL_BYTECODE(FinishLoadMethod, Register, Sequential, MethodLoadContinuation)
-CL_BYTECODE(StoreAttr, RegisterConstantAttributeMutationCache, Sequential,
-            None)
-CL_BYTECODE(DelAttr, RegisterConstantAttributeMutationCache, Sequential, None)
-CL_BYTECODE(GetItem, RegisterOperatorCache, Sequential, None)
-CL_BYTECODE(SetItem, RegisterRegisterOperatorCache, Sequential, None)
-CL_BYTECODE(DelItem, RegisterOperatorCache, Sequential, None)
-CL_BYTECODE(CallSpecialMethod0, SpecialMethodCall, Sequential, None)
-CL_BYTECODE(CallSpecialMethod1, SpecialMethodCall, Sequential, None)
-CL_BYTECODE(CallSpecialMethod2, SpecialMethodCall, Sequential, None)
-CL_BYTECODE(CallSpecialMethod3, SpecialMethodCall, Sequential, None)
+CL_BYTECODE(LoadAttr, RegisterConstantAttributeReadCache, Sequential, None,
+            op_load_attr)
+CL_BYTECODE(LoadMethod, MethodLoad, Sequential, MethodLoad, op_load_method)
+CL_BYTECODE(FinishLoadMethod, Register, Sequential, MethodLoadContinuation,
+            op_finish_load_method)
+CL_BYTECODE(StoreAttr, RegisterConstantAttributeMutationCache, Sequential, None,
+            op_store_attr)
+CL_BYTECODE(DelAttr, RegisterConstantAttributeMutationCache, Sequential, None,
+            op_del_attr)
+CL_BYTECODE(GetItem, RegisterOperatorCache, Sequential, None, op_get_item)
+CL_BYTECODE(SetItem, RegisterRegisterOperatorCache, Sequential, None,
+            op_set_item)
+CL_BYTECODE(DelItem, RegisterOperatorCache, Sequential, None, op_del_item)
+CL_BYTECODE(CallSpecialMethod0, SpecialMethodCall, Sequential, None,
+            op_call_special_method0)
+CL_BYTECODE(CallSpecialMethod1, SpecialMethodCall, Sequential, None,
+            op_call_special_method1)
+CL_BYTECODE(CallSpecialMethod2, SpecialMethodCall, Sequential, None,
+            op_call_special_method2)
+CL_BYTECODE(CallSpecialMethod3, SpecialMethodCall, Sequential, None,
+            op_call_special_method3)
 
 // Keep the paired arithmetic blocks even-aligned.
 CL_BYTECODE(Add, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_add)
 CL_BYTECODE(InPlaceAdd, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_add)
 CL_BYTECODE(Sub, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_sub)
 CL_BYTECODE(InPlaceSub, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_sub)
 CL_BYTECODE(Mul, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_mul)
 CL_BYTECODE(InPlaceMul, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_mul)
 CL_BYTECODE(MatMul, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_matmul)
 CL_BYTECODE(InPlaceMatMul, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_matmul)
 CL_BYTECODE(TrueDiv, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_truediv_dispatch)
 CL_BYTECODE(InPlaceTrueDiv, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_truediv_dispatch)
 CL_BYTECODE(FloorDiv, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_floordiv)
 CL_BYTECODE(InPlaceFloorDiv, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_floordiv)
 CL_BYTECODE(BinaryPow, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_binary_pow)
 CL_BYTECODE(InPlaceBinaryPow, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_binary_pow)
 CL_BYTECODE(LShift, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_lshift)
 CL_BYTECODE(InPlaceLShift, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_lshift)
 CL_BYTECODE(RShift, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_rshift)
 CL_BYTECODE(InPlaceRShift, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_rshift)
 CL_BYTECODE(Mod, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_mod)
 CL_BYTECODE(InPlaceMod, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_mod)
 CL_BYTECODE(Or, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_or)
 CL_BYTECODE(InPlaceOr, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_or)
 CL_BYTECODE(And, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_and)
 CL_BYTECODE(InPlaceAnd, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_and)
 CL_BYTECODE(Xor, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_xor)
 CL_BYTECODE(InPlaceXor, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_xor)
 
 CL_BYTECODE(AddSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_add_smi)
 CL_BYTECODE(InPlaceAddSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_add_smi)
 CL_BYTECODE(SubSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_sub_smi)
 CL_BYTECODE(InPlaceSubSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_sub_smi)
 CL_BYTECODE(MulSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_mul_smi)
 CL_BYTECODE(InPlaceMulSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_mul_smi)
 CL_BYTECODE(FloorDivSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_floordiv_smi)
 CL_BYTECODE(InPlaceFloorDivSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_floordiv_smi)
 CL_BYTECODE(BinaryPowSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_binary_pow_smi)
 CL_BYTECODE(InPlaceBinaryPowSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_binary_pow_smi)
 CL_BYTECODE(LShiftSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_lshift_smi)
 CL_BYTECODE(InPlaceLShiftSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_lshift_smi)
 CL_BYTECODE(RShiftSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_rshift_smi)
 CL_BYTECODE(InPlaceRShiftSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_rshift_smi)
 CL_BYTECODE(ModSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_mod_smi)
 CL_BYTECODE(InPlaceModSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
-CL_BYTECODE(OrSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_mod_smi)
+CL_BYTECODE(OrSmi, SmiOperatorCacheWithContinuation, Sequential, BinaryOperator,
+            op_or_smi)
 CL_BYTECODE(InPlaceOrSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_or_smi)
 CL_BYTECODE(AndSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_and_smi)
 CL_BYTECODE(InPlaceAndSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_and_smi)
 CL_BYTECODE(XorSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_xor_smi)
 CL_BYTECODE(InPlaceXorSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_xor_smi)
 
 CL_BYTECODE(TernaryPow, RegisterRegisterOperatorCacheWithContinuation,
-            Sequential,
-            TernaryOperator)
+            Sequential, TernaryOperator, op_ternary_pow)
 
 CL_BYTECODE(TestEqual, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_eq)
 CL_BYTECODE(TestNotEqual, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_ne)
 CL_BYTECODE(TestLess, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_lt)
 CL_BYTECODE(TestLessEqual, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
+            BinaryOperator, op_le)
 CL_BYTECODE(TestGreater, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator)
-CL_BYTECODE(TestGreaterEqual, RegisterOperatorCacheWithContinuation,
-            Sequential,
-            BinaryOperator)
-CL_BYTECODE(TestIs, Register, Sequential, None)
-CL_BYTECODE(TestIsNot, Register, Sequential, None)
-CL_BYTECODE(Contains, RegisterOperatorCache, Sequential, None)
+            BinaryOperator, op_gt)
+CL_BYTECODE(TestGreaterEqual, RegisterOperatorCacheWithContinuation, Sequential,
+            BinaryOperator, op_ge)
+CL_BYTECODE(TestIs, Register, Sequential, None, op_is)
+CL_BYTECODE(TestIsNot, Register, Sequential, None, op_is_not)
+CL_BYTECODE(Contains, RegisterOperatorCache, Sequential, None, op_contains)
 CL_BYTECODE(CheckOperatorNotImplemented, NoOperands, Sequential,
-            BinaryOperatorContinuation)
+            BinaryOperatorContinuation, op_check_operator_not_implemented)
 CL_BYTECODE(CheckTernaryOperatorNotImplemented, NoOperands, Sequential,
-            TernaryOperatorContinuation)
+            TernaryOperatorContinuation,
+            op_check_ternary_operator_not_implemented)
 
-CL_BYTECODE(ToBool, OperatorCacheWithContinuation, Sequential, Truthiness)
-CL_BYTECODE(FinishTruthiness, NoOperands, Sequential, TruthinessContinuation)
-CL_BYTECODE(ToBoolNot, OperatorCacheWithContinuation, Sequential, Truthiness)
-CL_BYTECODE(FinishTruthinessNot, NoOperands, Sequential, TruthinessContinuation)
-CL_BYTECODE(Neg, OperatorCache, Sequential, None)
-CL_BYTECODE(Pos, OperatorCache, Sequential, None)
-CL_BYTECODE(Sqrt, NoOperands, Sequential, None)
-CL_BYTECODE(Invert, OperatorCache, Sequential, None)
-CL_BYTECODE(CanonicalizeHash, NoOperands, Sequential, None)
+CL_BYTECODE(ToBool, OperatorCacheWithContinuation, Sequential, Truthiness,
+            op_to_bool)
+CL_BYTECODE(FinishTruthiness, NoOperands, Sequential, TruthinessContinuation,
+            op_finish_truthiness<TruthinessCompletion::Bool>)
+CL_BYTECODE(ToBoolNot, OperatorCacheWithContinuation, Sequential, Truthiness,
+            op_to_bool_not)
+CL_BYTECODE(FinishTruthinessNot, NoOperands, Sequential, TruthinessContinuation,
+            op_finish_truthiness<TruthinessCompletion::NotBool>)
+CL_BYTECODE(Neg, OperatorCache, Sequential, None, op_negate)
+CL_BYTECODE(Pos, OperatorCache, Sequential, None, op_plus)
+CL_BYTECODE(Sqrt, NoOperands, Sequential, None, op_sqrt)
+CL_BYTECODE(Invert, OperatorCache, Sequential, None, op_invert)
+CL_BYTECODE(CanonicalizeHash, NoOperands, Sequential, None,
+            op_canonicalize_hash)
 
-CL_BYTECODE(DictPromoteStringKeyed, Register, Sequential, None)
-CL_BYTECODE(DictTryStringKeyedInsertIfAbsent, FourRegisters, Sequential, None)
-CL_BYTECODE(DictNextEntry, ThreeRegisters, Sequential, None)
-CL_BYTECODE(DictTryStringKeyedSetDefault, FourRegisters, Sequential, None)
-CL_BYTECODE(DictTryStringKeyedPop, ThreeRegisters, Sequential, None)
-CL_BYTECODE(DictProbeStart, ThreeRegisters, Sequential, None)
-CL_BYTECODE(DictProbeForLookup, RegisterRegister, Sequential, None)
-CL_BYTECODE(DictProbeForInsert, RegisterRegister, Sequential, None)
-CL_BYTECODE(DictProbeAdvance, Register, Sequential, None)
-CL_BYTECODE(DictEntryKey, Register, Sequential, None)
-CL_BYTECODE(DictEntryValue, Register, Sequential, None)
-CL_BYTECODE(DictEntryStillMatches, FiveRegisters, Sequential, None)
-CL_BYTECODE(DictResizeForInsert, Register, Sequential, None)
-CL_BYTECODE(DictInsertNew, SixRegisters, Sequential, None)
-CL_BYTECODE(DictOverwriteEntry, ThreeRegisters, Sequential, None)
-CL_BYTECODE(DictDeleteEntry, RegisterRegister, Sequential, None)
+CL_BYTECODE(DictPromoteStringKeyed, Register, Sequential, None,
+            op_dict_promote_string_keyed)
+CL_BYTECODE(DictTryStringKeyedInsertIfAbsent, FourRegisters, Sequential, None,
+            op_dict_try_string_keyed_insert_if_absent)
+CL_BYTECODE(DictNextEntry, ThreeRegisters, Sequential, None, op_dict_next_entry)
+CL_BYTECODE(DictTryStringKeyedSetDefault, FourRegisters, Sequential, None,
+            op_dict_try_string_keyed_setdefault)
+CL_BYTECODE(DictTryStringKeyedPop, ThreeRegisters, Sequential, None,
+            op_dict_try_string_keyed_pop)
+CL_BYTECODE(DictProbeStart, ThreeRegisters, Sequential, None,
+            op_dict_probe_start)
+CL_BYTECODE(DictProbeForLookup, RegisterRegister, Sequential, None,
+            op_dict_probe_for_lookup)
+CL_BYTECODE(DictProbeForInsert, RegisterRegister, Sequential, None,
+            op_dict_probe_for_insert)
+CL_BYTECODE(DictProbeAdvance, Register, Sequential, None, op_dict_probe_advance)
+CL_BYTECODE(DictEntryKey, Register, Sequential, None, op_dict_entry_key)
+CL_BYTECODE(DictEntryValue, Register, Sequential, None, op_dict_entry_value)
+CL_BYTECODE(DictEntryStillMatches, FiveRegisters, Sequential, None,
+            op_dict_entry_still_matches)
+CL_BYTECODE(DictResizeForInsert, Register, Sequential, None,
+            op_dict_resize_for_insert)
+CL_BYTECODE(DictInsertNew, SixRegisters, Sequential, None, op_dict_insert_new)
+CL_BYTECODE(DictOverwriteEntry, ThreeRegisters, Sequential, None,
+            op_dict_overwrite_entry)
+CL_BYTECODE(DictDeleteEntry, RegisterRegister, Sequential, None,
+            op_dict_delete_entry)
 
-CL_BYTECODE(Nop, NoOperands, Sequential, None)
+CL_BYTECODE(Nop, NoOperands, Sequential, None, op_nop)
 
-CL_BYTECODE(CallPositional, PositionalCall, Sequential, None)
-CL_BYTECODE(CallKeyword, KeywordCall, Sequential, None)
-CL_BYTECODE(CallMethodPositional, MethodPositionalPairCall, Sequential, None)
-CL_BYTECODE(CallMethodKeyword, MethodKeywordPairCall, Sequential, None)
-CL_BYTECODE(CallExpanded, ExpandedCall, Sequential, None)
-CL_BYTECODE(CallMethodExpanded, ExpandedCall, Sequential, None)
-CL_BYTECODE(CallIntrinsic0, NativeTarget, Sequential, None)
-CL_BYTECODE(CallIntrinsic1, NativeTarget, Sequential, None)
-CL_BYTECODE(CallIntrinsic2, NativeTarget, Sequential, None)
-CL_BYTECODE(CallIntrinsic3, NativeTarget, Sequential, None)
-CL_BYTECODE(CallIntrinsic4, NativeTarget, Sequential, None)
-CL_BYTECODE(CallIntrinsic5, NativeTarget, Sequential, None)
-CL_BYTECODE(CallIntrinsic6, NativeTarget, Sequential, None)
-CL_BYTECODE(CallIntrinsic7, NativeTarget, Sequential, None)
-CL_BYTECODE(CallExtension0, NativeTarget, Sequential, None)
-CL_BYTECODE(CallExtension1, NativeTarget, Sequential, None)
-CL_BYTECODE(CallExtension2, NativeTarget, Sequential, None)
-CL_BYTECODE(CallExtension3, NativeTarget, Sequential, None)
-CL_BYTECODE(CallExtension4, NativeTarget, Sequential, None)
-CL_BYTECODE(CallExtension5, NativeTarget, Sequential, None)
-CL_BYTECODE(CallExtension6, NativeTarget, Sequential, None)
-CL_BYTECODE(CallExtension7, NativeTarget, Sequential, None)
-CL_BYTECODE(CallRuntimeIntrinsic0, RuntimeIntrinsic, Sequential, None)
-CL_BYTECODE(CallCodeObject, CodeObjectCall, Sequential, None)
-CL_BYTECODE(ImportName, ImportName, Sequential, None)
-CL_BYTECODE(ImportFrom, Constant, Sequential, None)
+CL_BYTECODE(CallPositional, PositionalCall, Sequential, None,
+            op_call_positional)
+CL_BYTECODE(CallKeyword, KeywordCall, Sequential, None, op_call_keyword)
+CL_BYTECODE(CallMethodPositional, MethodPositionalPairCall, Sequential, None,
+            op_call_method_positional)
+CL_BYTECODE(CallMethodKeyword, MethodKeywordPairCall, Sequential, None,
+            op_call_method_keyword)
+CL_BYTECODE(CallExpanded, ExpandedCall, Sequential, None, op_call_expanded)
+CL_BYTECODE(CallMethodExpanded, ExpandedCall, Sequential, None,
+            op_call_expanded)
+CL_BYTECODE(CallIntrinsic0, NativeTarget, Sequential, None, op_call_intrinsic0)
+CL_BYTECODE(CallIntrinsic1, NativeTarget, Sequential, None, op_call_intrinsic1)
+CL_BYTECODE(CallIntrinsic2, NativeTarget, Sequential, None, op_call_intrinsic2)
+CL_BYTECODE(CallIntrinsic3, NativeTarget, Sequential, None, op_call_intrinsic3)
+CL_BYTECODE(CallIntrinsic4, NativeTarget, Sequential, None, op_call_intrinsic4)
+CL_BYTECODE(CallIntrinsic5, NativeTarget, Sequential, None, op_call_intrinsic5)
+CL_BYTECODE(CallIntrinsic6, NativeTarget, Sequential, None, op_call_intrinsic6)
+CL_BYTECODE(CallIntrinsic7, NativeTarget, Sequential, None, op_call_intrinsic7)
+CL_BYTECODE(CallExtension0, NativeTarget, Sequential, None, op_call_extension0)
+CL_BYTECODE(CallExtension1, NativeTarget, Sequential, None, op_call_extension1)
+CL_BYTECODE(CallExtension2, NativeTarget, Sequential, None, op_call_extension2)
+CL_BYTECODE(CallExtension3, NativeTarget, Sequential, None, op_call_extension3)
+CL_BYTECODE(CallExtension4, NativeTarget, Sequential, None, op_call_extension4)
+CL_BYTECODE(CallExtension5, NativeTarget, Sequential, None, op_call_extension5)
+CL_BYTECODE(CallExtension6, NativeTarget, Sequential, None, op_call_extension6)
+CL_BYTECODE(CallExtension7, NativeTarget, Sequential, None, op_call_extension7)
+CL_BYTECODE(CallRuntimeIntrinsic0, RuntimeIntrinsic, Sequential, None,
+            op_call_runtime_intrinsic0)
+CL_BYTECODE(CallCodeObject, CodeObjectCall, Sequential, None,
+            op_call_code_object)
+CL_BYTECODE(ImportName, ImportName, Sequential, None, op_import_name)
+CL_BYTECODE(ImportFrom, Constant, Sequential, None, op_import_from)
 
-CL_BYTECODE(ForIter, RegisterRelativeJump, ConditionalJump, None)
-CL_BYTECODE(ForPrepRange1, RegisterRelativeJump, ConditionalJump, None)
-CL_BYTECODE(ForPrepRange2, RegisterRelativeJump, ConditionalJump, None)
-CL_BYTECODE(ForPrepRange3, RegisterRelativeJump, ConditionalJump, None)
-CL_BYTECODE(ForIterRange1, RegisterRelativeJump, ConditionalJump, None)
-CL_BYTECODE(ForIterRangeStep, RegisterRelativeJump, ConditionalJump, None)
+CL_BYTECODE(ForIter, RegisterRelativeJump, ConditionalJump, None, op_for_iter)
+CL_BYTECODE(ForPrepRange1, RegisterRelativeJump, ConditionalJump, None,
+            op_for_prep_range1)
+CL_BYTECODE(ForPrepRange2, RegisterRelativeJump, ConditionalJump, None,
+            op_for_prep_range2)
+CL_BYTECODE(ForPrepRange3, RegisterRelativeJump, ConditionalJump, None,
+            op_for_prep_range3)
+CL_BYTECODE(ForIterRange1, RegisterRelativeJump, ConditionalJump, None,
+            op_for_iter_range1)
+CL_BYTECODE(ForIterRangeStep, RegisterRelativeJump, ConditionalJump, None,
+            op_for_iter_range_step)
 
-CL_BYTECODE(CreateDict, RegisterCount, Sequential, None)
-CL_BYTECODE(CreateList, RegisterCount, Sequential, None)
-CL_BYTECODE(CreateTuple, RegisterCount, Sequential, None)
-CL_BYTECODE(ListAppend, Register, Sequential, None)
-CL_BYTECODE(ListExtend, Register, Sequential, None)
-CL_BYTECODE(BuildCallKeywords, RegisterRegister, Sequential, None)
-CL_BYTECODE(MergeCallKeywords, RegisterRegister, Sequential, None)
-CL_BYTECODE(AddCallKeyword, RegisterRegisterConstantRegister, Sequential, None)
-CL_BYTECODE(ListToTuple, Register, Sequential, None)
-CL_BYTECODE(ToExactTuple, Register, Sequential, None)
-CL_BYTECODE(ToExactList, Register, Sequential, None)
-CL_BYTECODE(CreateBinarySlice, Register, Sequential, None)
-CL_BYTECODE(CreateTernarySlice, RegisterRegister, Sequential, None)
-CL_BYTECODE(CreateFunction, Constant, Sequential, None)
-CL_BYTECODE(CreateFunctionWithDefaults, ConstantRegister, Sequential, None)
-CL_BYTECODE(CreateClass, ConstantRegister, Sequential, None)
-CL_BYTECODE(CreateInstanceKnownClass, Constant, Sequential, None)
-CL_BYTECODE(CreateListKnownClass, Constant, Sequential, None)
-CL_BYTECODE(CreateExceptionKnownClass, Constant, Sequential, None)
-CL_BYTECODE(CreateStopIterationKnownClass, Constant, Sequential, None)
-CL_BYTECODE(CreateOSError, Register, Sequential, None)
-CL_BYTECODE(IsInstanceOfKnownClass, Constant, Sequential, None)
-CL_BYTECODE(BuildClass, NoOperands, Terminator, None)
-CL_BYTECODE(CheckInitReturnedNone, NoOperands, Sequential, None)
-CL_BYTECODE(RaiseAssertionError, NoOperands, Terminator, None)
-CL_BYTECODE(RaiseAssertionErrorWithMessage, NoOperands, Terminator, None)
-CL_BYTECODE(RaiseUnwind, NoOperands, Terminator, None)
-CL_BYTECODE(RaiseUnwindWithContext, Register, Terminator, None)
-CL_BYTECODE(RaiseBare, NoOperands, Terminator, None)
+CL_BYTECODE(CreateDict, RegisterCount, Sequential, None, op_create_dict)
+CL_BYTECODE(CreateList, RegisterCount, Sequential, None, op_create_list)
+CL_BYTECODE(CreateTuple, RegisterCount, Sequential, None, op_create_tuple)
+CL_BYTECODE(ListAppend, Register, Sequential, None, op_list_append)
+CL_BYTECODE(ListExtend, Register, Sequential, None, op_list_extend)
+CL_BYTECODE(BuildCallKeywords, RegisterRegister, Sequential, None,
+            op_build_call_keywords)
+CL_BYTECODE(MergeCallKeywords, RegisterRegister, Sequential, None,
+            op_merge_call_keywords)
+CL_BYTECODE(AddCallKeyword, RegisterRegisterConstantRegister, Sequential, None,
+            op_add_call_keyword)
+CL_BYTECODE(ListToTuple, Register, Sequential, None, op_list_to_tuple)
+CL_BYTECODE(ToExactTuple, Register, Sequential, None, op_to_exact_tuple)
+CL_BYTECODE(ToExactList, Register, Sequential, None, op_to_exact_list)
+CL_BYTECODE(CreateBinarySlice, Register, Sequential, None,
+            op_create_binary_slice)
+CL_BYTECODE(CreateTernarySlice, RegisterRegister, Sequential, None,
+            op_create_ternary_slice)
+CL_BYTECODE(CreateFunction, Constant, Sequential, None, op_create_function)
+CL_BYTECODE(CreateFunctionWithDefaults, ConstantRegister, Sequential, None,
+            op_create_function_with_defaults)
+CL_BYTECODE(CreateClass, ConstantRegister, Sequential, None, op_create_class)
+CL_BYTECODE(CreateInstanceKnownClass, Constant, Sequential, None,
+            op_create_instance_known_class)
+CL_BYTECODE(CreateListKnownClass, Constant, Sequential, None,
+            op_create_list_known_class)
+CL_BYTECODE(CreateExceptionKnownClass, Constant, Sequential, None,
+            op_create_exception_known_class)
+CL_BYTECODE(CreateStopIterationKnownClass, Constant, Sequential, None,
+            op_create_stop_iteration_known_class)
+CL_BYTECODE(CreateOSError, Register, Sequential, None, op_create_os_error)
+CL_BYTECODE(IsInstanceOfKnownClass, Constant, Sequential, None,
+            op_is_instance_of_known_class)
+CL_BYTECODE(BuildClass, NoOperands, Terminator, None, op_build_class)
+CL_BYTECODE(CheckInitReturnedNone, NoOperands, Sequential, None,
+            op_check_init_returned_none)
+CL_BYTECODE(RaiseAssertionError, NoOperands, Terminator, None,
+            op_raise_assertion_error)
+CL_BYTECODE(RaiseAssertionErrorWithMessage, NoOperands, Terminator, None,
+            op_raise_assertion_error_with_message)
+CL_BYTECODE(RaiseUnwind, NoOperands, Terminator, None, op_raise_unwind)
+CL_BYTECODE(RaiseUnwindWithContext, Register, Terminator, None,
+            op_raise_unwind_with_context)
+CL_BYTECODE(RaiseBare, NoOperands, Terminator, None, op_raise_bare)
 
-CL_BYTECODE(Return, NoOperands, Terminator, None)
-CL_BYTECODE(ReturnOrRaiseException, NoOperands, Terminator, None)
-CL_BYTECODE(ReturnToNative, NoOperands, Terminator, None)
-CL_BYTECODE(ReturnExceptionMarkerToNative, NoOperands, Terminator, None)
-CL_BYTECODE(LdaActiveException, NoOperands, Sequential, None)
-CL_BYTECODE(ActiveExceptionIsInstance, NoOperands, Sequential, None)
-CL_BYTECODE(DrainActiveExceptionInto, Register, Sequential, None)
-CL_BYTECODE(ClearActiveException, NoOperands, Sequential, None)
-CL_BYTECODE(ReraiseActiveException, NoOperands, Terminator, None)
-CL_BYTECODE(Jump, RelativeJump, UnconditionalJump, None)
+CL_BYTECODE(Return, NoOperands, Terminator, None, op_return)
+CL_BYTECODE(ReturnOrRaiseException, NoOperands, Terminator, None,
+            op_return_or_raise_exception)
+CL_BYTECODE(ReturnToNative, NoOperands, Terminator, None, op_return_to_native)
+CL_BYTECODE(ReturnExceptionMarkerToNative, NoOperands, Terminator, None,
+            op_return_exception_marker_to_native)
+CL_BYTECODE(LdaActiveException, NoOperands, Sequential, None,
+            op_lda_active_exception)
+CL_BYTECODE(ActiveExceptionIsInstance, NoOperands, Sequential, None,
+            op_active_exception_is_instance)
+CL_BYTECODE(DrainActiveExceptionInto, Register, Sequential, None,
+            op_drain_active_exception_into)
+CL_BYTECODE(ClearActiveException, NoOperands, Sequential, None,
+            op_clear_active_exception)
+CL_BYTECODE(ReraiseActiveException, NoOperands, Terminator, None,
+            op_reraise_active_exception)
+CL_BYTECODE(Jump, RelativeJump, UnconditionalJump, None, op_jump)
 CL_BYTECODE(JumpIfTrue, OperatorCacheContinuationRelativeJump, ConditionalJump,
-            ConditionalTruthiness)
+            ConditionalTruthiness, op_jump_if_true)
 CL_BYTECODE(FinishJumpIfTrue, RelativeJump, ConditionalJump,
-            ConditionalTruthinessContinuation)
+            ConditionalTruthinessContinuation,
+            op_finish_truthiness<TruthinessCompletion::JumpTrue>)
 CL_BYTECODE(JumpIfFalse, OperatorCacheContinuationRelativeJump, ConditionalJump,
-            ConditionalTruthiness)
+            ConditionalTruthiness, op_jump_if_false)
 CL_BYTECODE(FinishJumpIfFalse, RelativeJump, ConditionalJump,
-            ConditionalTruthinessContinuation)
-CL_BYTECODE(LoopJump, RelativeJump, UnconditionalJump, None)
-CL_BYTECODE(LoopJumpIfTrue, OperatorCacheContinuationRelativeJump, ConditionalJump,
-            ConditionalTruthiness)
-CL_BYTECODE(LoopJumpIfFalse, OperatorCacheContinuationRelativeJump, ConditionalJump,
-            ConditionalTruthiness)
-CL_BYTECODE(JumpIfEqualSmi, SmiRelativeJump, ConditionalJump, None)
+            ConditionalTruthinessContinuation,
+            op_finish_truthiness<TruthinessCompletion::JumpFalse>)
+CL_BYTECODE(LoopJump, RelativeJump, UnconditionalJump, None, op_loop_jump)
+CL_BYTECODE(LoopJumpIfTrue, OperatorCacheContinuationRelativeJump,
+            ConditionalJump, ConditionalTruthiness, op_loop_jump_if_true)
+CL_BYTECODE(LoopJumpIfFalse, OperatorCacheContinuationRelativeJump,
+            ConditionalJump, ConditionalTruthiness, op_loop_jump_if_false)
+CL_BYTECODE(JumpIfEqualSmi, SmiRelativeJump, ConditionalJump, None,
+            op_jump_if_equal_smi)
 
-CL_BYTECODE(MakeCell, Register, Sequential, None)
-CL_BYTECODE(LoadCellChecked, Register, Sequential, None)
-CL_BYTECODE(StoreCell, Register, Sequential, None)
-CL_BYTECODE(DelCell, Register, Sequential, None)
-CL_BYTECODE(CopyFreeVars, NoOperands, Sequential, None)
-CL_BYTECODE(CreateFunctionWithClosure, ConstantRegister, Sequential, None)
+CL_BYTECODE(MakeCell, Register, Sequential, None, op_make_cell)
+CL_BYTECODE(LoadCellChecked, Register, Sequential, None, op_load_cell_checked)
+CL_BYTECODE(StoreCell, Register, Sequential, None, op_store_cell)
+CL_BYTECODE(DelCell, Register, Sequential, None, op_del_cell)
+CL_BYTECODE(CopyFreeVars, NoOperands, Sequential, None, op_copy_free_vars)
+CL_BYTECODE(CreateFunctionWithClosure, ConstantRegister, Sequential, None,
+            op_create_function_with_closure)
 CL_BYTECODE(CreateFunctionWithDefaultsAndClosure, ConstantRegisterRegister,
-            Sequential, None)
+            Sequential, None, op_create_function_with_defaults_and_closure)
 
-CL_BYTECODE(MovSmi, RegisterSmi, Sequential, None)
+CL_BYTECODE(MovSmi, RegisterSmi, Sequential, None, op_mov_smi)
 CL_BYTECODE(LdaGlobalTo, ConstantModuleGlobalReadCacheRegister, Sequential,
-            None)
-CL_BYTECODE(GetItemFrom, RegisterRegisterOperatorCache, Sequential, None)
+            None, op_lda_global_to)
+CL_BYTECODE(GetItemFrom, RegisterRegisterOperatorCache, Sequential, None,
+            op_get_item_from)
 
-CL_BYTECODE(Invalid, Invalid, Invalid, None)
+CL_BYTECODE(Invalid, Invalid, Invalid, None, raise_unknown_opcode_exception)

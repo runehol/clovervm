@@ -136,7 +136,7 @@ namespace cl
 
     enum class Bytecode : uint8_t
     {
-#define CL_BYTECODE(name, format, control_flow, compound_role) name,
+#define CL_BYTECODE(name, format, control_flow, compound_role, handler) name,
 #include "bytecode/bytecode.def"
 #undef CL_BYTECODE
         // Prefixes have dispatch slots but no standalone instruction metadata.
@@ -431,7 +431,7 @@ namespace cl
 
     inline constexpr std::array<BytecodeInfo, BytecodeInfoTableSize>
         BytecodeInfoTable{{
-#define CL_BYTECODE(name, format, control_flow, compound_role)                 \
+#define CL_BYTECODE(name, format, control_flow, compound_role, handler)        \
     {#name, BytecodeFormat::format, BytecodeControlFlow::control_flow,         \
      BytecodeCompoundRole::compound_role},
 #include "bytecode/bytecode.def"
