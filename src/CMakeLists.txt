@@ -505,12 +505,9 @@ target_include_directories(
     libclovervm_objects PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/")
 target_include_directories(
     libclovervm_objects PUBLIC "${CMAKE_SOURCE_DIR}/include")
-target_include_directories(
-    libclovervm_objects PRIVATE "${PROJECT_BINARY_DIR}/_deps/ctre-src/include")
-
 target_link_libraries(
     libclovervm_objects PRIVATE project_options project_warnings
-                               FastFloat::fast_float simdutf::simdutf)
+                               FastFloat::fast_float simdutf::simdutf ctre::ctre)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|AppleClang|GNU")
     target_compile_options(libclovervm_objects PRIVATE -fno-exceptions)
 else()
