@@ -277,6 +277,29 @@ TEST(Tokenizer, triple_quoted_strings_may_span_lines)
     EXPECT_EQ(expected_spellings, actual_spellings);
 }
 
+TEST(Tokenizer, short_string_line_joins_preserve_spelling_and_offsets)
+{
+    test::VmTestContext context;
+    for(std::wstring_view newline: {L"\n", L"\r\n", L"\r"})
+    {
+        std::wstring literal = L"r'a\\";
+        literal += newline;
+        literal += L"  b'";
+        CompilationUnit input(literal + L"'c'\n");
+        TokenVector tv = tokenize(context.thread(), input).value();
+        uint32_t adjacent_offset = literal.size();
+
+        EXPECT_EQ(tv.tokens, (std::vector{Token::STRING, Token::STRING,
+                                          Token::NEWLINE, Token::ENDMARKER}));
+        EXPECT_EQ(
+            tv.source_offsets,
+            (std::vector<uint32_t>{0, adjacent_offset, adjacent_offset + 3,
+                                   adjacent_offset + 4}));
+        EXPECT_EQ(string_for_string_token(input, 0), literal);
+        EXPECT_EQ(input.get_line_column(adjacent_offset), (std::pair{2u, 5u}));
+    }
+}
+
 TEST(Tokenizer, comment_issue)
 {
     test::VmTestContext context;

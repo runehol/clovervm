@@ -1617,6 +1617,23 @@ True
 )"));
 }
 
+TEST(Interpreter, short_string_line_joins_decode_text_and_bytes)
+{
+    test::VmTestContext context;
+    for(std::wstring_view newline: {L"\n", L"\r\n", L"\r"})
+    {
+        std::wstring join = L"\\";
+        join += newline;
+        std::wstring source = L"assert 'a" + join + L"  b' 'c' == 'a  bc'\n" +
+                              L"assert r\"a" + join + L"b\" == 'a\\\\\\nb'\n" +
+                              L"assert b'a" + join + L"b' b'c' == b'abc'\n" +
+                              L"assert Br'a" + join + L"b' == b'a\\\\\\nb'\n" +
+                              L"assert U'a\\\\" + join +
+                              L"b' == 'a\\\\b'\nTrue\n";
+        EXPECT_EQ(Value::True(), context.run_file(source.c_str()));
+    }
+}
+
 TEST(Interpreter, float_literal_values)
 {
     test::VmTestContext test_context;
