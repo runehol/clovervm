@@ -15245,6 +15245,112 @@ TEST(Interpreter, checked_cell_opcodes_report_the_binding_scope)
     }
 }
 
+TEST(Interpreter, wide_constant_loads_and_function_creation)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    StackRoot<TValue<Tuple>> defaults(thread,
+                                      thread->make_object_value<Tuple>(1));
+    defaults.extract()->initialize_item_unchecked(thread, 0,
+                                                  Value::from_smi(91));
+    StackRoot<TValue<Tuple>> closure(thread,
+                                     thread->make_object_value<Tuple>(1));
+    closure.extract()->initialize_item_unchecked(
+        thread, 0,
+        thread->make_object_value<Cell>(Value::from_smi(42)).raw_value());
+
+    for(Bytecode opcode:
+        {Bytecode::CreateFunction, Bytecode::CreateFunctionWithDefaults,
+         Bytecode::CreateFunctionWithClosure,
+         Bytecode::CreateFunctionWithDefaultsAndClosure})
+    {
+        SCOPED_TRACE(bytecode_name(opcode));
+        bool has_defaults =
+            opcode == Bytecode::CreateFunctionWithDefaults ||
+            opcode == Bytecode::CreateFunctionWithDefaultsAndClosure;
+        bool has_closure =
+            opcode == Bytecode::CreateFunctionWithClosure ||
+            opcode == Bytecode::CreateFunctionWithDefaultsAndClosure;
+        auto builder = make_cell_test_builder(context);
+        if(has_defaults)
+        {
+            builder.function_signature().first_default_slot = 0;
+            builder.function_signature().default_presence_mask = 1;
+        }
+        if(has_closure)
+        {
+            builder.get_local_scope_ptr()->register_slot_index_for_write(
+                thread,
+                context.vm().get_or_create_interned_string_value(L"captured"));
+            builder.set_n_freevars(1);
+            builder.emit_copy_free_vars(0).value();
+        }
+        builder.emit_ldar(0, 0).value();
+        builder.emit_return(0).value();
+        CodeObject *target = builder.finalize().value();
+
+        for(Bytecode prefix: {Bytecode::Wide16, Bytecode::Wide32})
+        {
+            SCOPED_TRACE(bytecode_name(prefix));
+            // Exercise the high bit of an unsigned 16-bit index and the
+            // first index beyond it, with registers outside each narrower
+            // width.
+            int32_t index = prefix == Bytecode::Wide16 ? 32768 : 65536;
+            int32_t defaults_reg = prefix == Bytecode::Wide16 ? -129 : -32769;
+            int32_t closure_reg = defaults_reg - 1;
+            auto factory = make_cell_test_builder(context, 0);
+            {
+                CodeObjectBuilder::TemporaryReg slots(factory,
+                                                      uint32_t(-closure_reg));
+            }
+            CodeObject *code = factory.finalize().value();
+            code->constant_table.resize(index, Member<Value>(Value::None()));
+            code->constant_table.emplace_back(Value::from_oop(target));
+            code->constant_table.emplace_back(defaults.raw_value());
+            code->constant_table.emplace_back(closure.raw_value());
+
+            if(has_defaults)
+            {
+                append_wide(code, prefix, Bytecode::LdaConstant, {index + 1});
+                append_wide(code, prefix, Bytecode::Star, {defaults_reg});
+            }
+            if(has_closure)
+            {
+                append_wide(code, prefix, Bytecode::LdaConstant, {index + 2});
+                append_wide(code, prefix, Bytecode::Star, {closure_reg});
+            }
+            if(has_defaults && has_closure)
+                append_wide(code, prefix, opcode,
+                            {index, defaults_reg, closure_reg});
+            else if(has_defaults || has_closure)
+                append_wide(code, prefix, opcode,
+                            {index, has_defaults ? defaults_reg : closure_reg});
+            else
+                append_wide(code, prefix, opcode, {index});
+            code->code.push_back(uint8_t(Bytecode::Return));
+            code->source_offsets.resize(code->code.size());
+
+            Value created = thread->run_clovervm_code_object(code);
+            ASSERT_TRUE(has_native_layout<Function>(created));
+            StackRoot<TValue<Function>> function(
+                thread, TValue<Function>::from_value_assumed(created));
+            EXPECT_EQ(target, function.extract()->code_object.extract());
+            ASSERT_EQ(has_closure, function.extract()->closure().has_value());
+            if(has_closure)
+            {
+                EXPECT_EQ(closure.value(),
+                          function.extract()->closure().value());
+            }
+            Value result =
+                has_defaults ? thread->call_clovervm_function(function.value())
+                             : thread->call_clovervm_function(
+                                   function.value(), Value::from_smi(73));
+            EXPECT_EQ(Value::from_smi(has_defaults ? 91 : 73), result);
+        }
+    }
+}
+
 TEST(Interpreter, closure_creation_opcodes_share_code_and_keep_distinct_cells)
 {
     test::VmTestContext context;

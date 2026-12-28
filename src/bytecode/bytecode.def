@@ -1,5 +1,5 @@
 // name, encoded operand format, control flow, compound semantic role, handler
-CL_BYTECODE(LdaConstant, Constant, Sequential, None, op_lda_constant)
+CL_SCALED_BYTECODE(LdaConstant, Constant, Sequential, None, op_lda_constant)
 CL_SCALED_BYTECODE(LdaSmi, Smi, Sequential, None, op_lda_smi)
 CL_BYTECODE(LdaTrue, NoOperands, Sequential, None, op_lda_true)
 CL_BYTECODE(LdaFalse, NoOperands, Sequential, None, op_lda_false)
@@ -304,9 +304,10 @@ CL_BYTECODE(CreateBinarySlice, Register, Sequential, None,
             op_create_binary_slice)
 CL_BYTECODE(CreateTernarySlice, RegisterRegister, Sequential, None,
             op_create_ternary_slice)
-CL_BYTECODE(CreateFunction, Constant, Sequential, None, op_create_function)
-CL_BYTECODE(CreateFunctionWithDefaults, ConstantRegister, Sequential, None,
-            op_create_function_with_defaults)
+CL_SCALED_BYTECODE(CreateFunction, Constant, Sequential, None,
+                   op_create_function)
+CL_SCALED_BYTECODE(CreateFunctionWithDefaults, ConstantRegister, Sequential,
+                   None, op_create_function_with_defaults)
 CL_BYTECODE(CreateClass, ConstantRegister, Sequential, None, op_create_class)
 CL_BYTECODE(CreateInstanceKnownClass, Constant, Sequential, None,
             op_create_instance_known_class)
@@ -372,10 +373,11 @@ CL_SCALED_BYTECODE(LoadCellChecked, Register, Sequential, None,
 CL_SCALED_BYTECODE(StoreCell, Register, Sequential, None, op_store_cell)
 CL_SCALED_BYTECODE(DelCell, Register, Sequential, None, op_del_cell)
 CL_BYTECODE(CopyFreeVars, NoOperands, Sequential, None, op_copy_free_vars)
-CL_BYTECODE(CreateFunctionWithClosure, ConstantRegister, Sequential, None,
-            op_create_function_with_closure)
-CL_BYTECODE(CreateFunctionWithDefaultsAndClosure, ConstantRegisterRegister,
-            Sequential, None, op_create_function_with_defaults_and_closure)
+CL_SCALED_BYTECODE(CreateFunctionWithClosure, ConstantRegister, Sequential,
+                   None, op_create_function_with_closure)
+CL_SCALED_BYTECODE(CreateFunctionWithDefaultsAndClosure,
+                   ConstantRegisterRegister, Sequential, None,
+                   op_create_function_with_defaults_and_closure)
 
 CL_SCALED_BYTECODE(MovSmi, RegisterSmi, Sequential, None, op_mov_smi)
 CL_BYTECODE(LdaGlobalTo, ConstantModuleGlobalReadCacheRegister, Sequential,

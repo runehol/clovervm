@@ -3394,11 +3394,13 @@ namespace cl
         COMPLETE();
     }
 
-    static INTERP_CC Value op_lda_constant(PARAMS)
+    template <OperandWidth Width> static INTERP_CC Value op_lda_constant(PARAMS)
     {
-        START(2);
-        uint8_t const_offset = pc[1];
-        accumulator = code_object->constant_table[const_offset];
+        constexpr auto &layout =
+            bytecode_info(Bytecode::LdaConstant).format_info(Width);
+        START(layout.length());
+        uint32_t index = read_operand<layout, 0>(pc);
+        accumulator = code_object->constant_table[index];
         COMPLETE();
     }
 
@@ -5250,12 +5252,15 @@ namespace cl
         COMPLETE();
     }
 
+    template <OperandWidth Width>
     static INTERP_CC Value op_create_function(PARAMS)
     {
-        START(2);
-        uint8_t const_offset = pc[1];
+        constexpr auto &layout =
+            bytecode_info(Bytecode::CreateFunction).format_info(Width);
+        START(layout.length());
+        uint32_t index = read_operand<layout, 0>(pc);
         TValue<CodeObject> code_obj = TValue<CodeObject>::from_value_assumed(
-            code_object->constant_table[const_offset].value());
+            code_object->constant_table[index].value());
 
         accumulator = thread
                           ->make_object_value<Function>(
@@ -5265,13 +5270,17 @@ namespace cl
         COMPLETE();
     }
 
+    template <OperandWidth Width>
     static INTERP_CC Value op_create_function_with_defaults(PARAMS)
     {
-        START(3);
-        uint8_t const_offset = pc[1];
-        int32_t defaults_reg = int8_t(pc[2]);
+        constexpr auto &layout =
+            bytecode_info(Bytecode::CreateFunctionWithDefaults)
+                .format_info(Width);
+        START(layout.length());
+        uint32_t index = read_operand<layout, 0>(pc);
+        RegisterIndex defaults_reg = read_operand<layout, 1>(pc);
         TValue<CodeObject> code_obj = TValue<CodeObject>::from_value_assumed(
-            code_object->constant_table[const_offset].value());
+            code_object->constant_table[index].value());
         TValue<Tuple> defaults =
             TValue<Tuple>::from_value_assumed(fp[defaults_reg]);
 
@@ -5284,13 +5293,19 @@ namespace cl
         COMPLETE();
     }
 
+    template <OperandWidth Width>
     static INTERP_CC Value op_create_function_with_closure(PARAMS)
     {
-        START(3);
+        constexpr auto &layout =
+            bytecode_info(Bytecode::CreateFunctionWithClosure)
+                .format_info(Width);
+        START(layout.length());
+        uint32_t index = read_operand<layout, 0>(pc);
+        RegisterIndex closure_reg = read_operand<layout, 1>(pc);
         TValue<CodeObject> code = TValue<CodeObject>::from_value_assumed(
-            code_object->constant_table[pc[1]].value());
+            code_object->constant_table[index].value());
         TValue<Tuple> closure =
-            TValue<Tuple>::from_value_assumed(fp[int8_t(pc[2])]);
+            TValue<Tuple>::from_value_assumed(fp[closure_reg]);
         accumulator = thread
                           ->make_object_value<Function>(
                               code, code.extract()->docstring.value(),
@@ -5300,15 +5315,22 @@ namespace cl
         COMPLETE();
     }
 
+    template <OperandWidth Width>
     static INTERP_CC Value op_create_function_with_defaults_and_closure(PARAMS)
     {
-        START(4);
+        constexpr auto &layout =
+            bytecode_info(Bytecode::CreateFunctionWithDefaultsAndClosure)
+                .format_info(Width);
+        START(layout.length());
+        uint32_t index = read_operand<layout, 0>(pc);
+        RegisterIndex defaults_reg = read_operand<layout, 1>(pc);
+        RegisterIndex closure_reg = read_operand<layout, 2>(pc);
         TValue<CodeObject> code = TValue<CodeObject>::from_value_assumed(
-            code_object->constant_table[pc[1]].value());
+            code_object->constant_table[index].value());
         TValue<Tuple> defaults =
-            TValue<Tuple>::from_value_assumed(fp[int8_t(pc[2])]);
+            TValue<Tuple>::from_value_assumed(fp[defaults_reg]);
         TValue<Tuple> closure =
-            TValue<Tuple>::from_value_assumed(fp[int8_t(pc[3])]);
+            TValue<Tuple>::from_value_assumed(fp[closure_reg]);
         accumulator = thread
                           ->make_object_value<Function>(
                               code, code.extract()->docstring.value(),
