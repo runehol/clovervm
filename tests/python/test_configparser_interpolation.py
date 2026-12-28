@@ -6,6 +6,7 @@ from configparser import (
     InterpolationMissingOptionError,
     InterpolationSyntaxError,
     MAX_INTERPOLATION_DEPTH,
+    NoSectionError,
     RawConfigParser,
 )
 import io
@@ -279,6 +280,135 @@ def check_valueless_options():
         assert False
 
 
+def check_live_section_proxy():
+    parser = ConfigParser(default_section="Base")
+    parser.read_string(
+        "[Base]\nHost=default\n[App]\nHost=local\nURL=https://%(HOST)s/\n"
+        + "Broken=%(absent)s\n"
+    )
+    app = parser["App"]
+    defaults = parser["Base"]
+    assert app["uRL"] == "https://local/"
+    assert "HOST" in app
+    assert "Missing" not in app
+    for name in ("app", "DEFAULT"):
+        try:
+            parser[name]
+        except KeyError as error:
+            assert error.args == (name,)
+        else:
+            assert False
+    assert "Broken" in app
+    try:
+        app["Broken"]
+    except InterpolationMissingOptionError:
+        pass
+    else:
+        assert False
+
+    parser["App"]["HOST"] = "updated"
+    assert app["URL"] == "https://updated/"
+    del parser["App"]["HOST"]
+    assert app["URL"] == "https://default/"
+    try:
+        del app["HOST"]
+    except KeyError as error:
+        assert error.args == ("HOST",)
+    else:
+        assert False
+    defaults["HOST"] = "new"
+    assert app["URL"] == "https://new/"
+    del defaults["Host"]
+    try:
+        app["HOST"]
+    except KeyError as error:
+        assert error.args == ("HOST",)
+    else:
+        assert False
+
+    parser.remove_section("App")
+    assert "URL" not in app
+    try:
+        app["URL"]
+    except KeyError as error:
+        assert error.args == ("URL",)
+    else:
+        assert False
+    try:
+        del app["URL"]
+    except KeyError as error:
+        assert error.args == ("URL",)
+    else:
+        assert False
+    try:
+        app["URL"] = "stale"
+    except NoSectionError as error:
+        assert error.section == "App"
+    else:
+        assert False
+    parser.read_dict({"App": {"URL": "recreated"}})
+    assert app["URL"] == "recreated"
+
+
+def check_section_proxy_uses_stored_name():
+    class FalseName(str):
+        def __bool__(self):
+            return False
+
+    class UnhashableName(str):
+        __hash__ = None
+
+    for parser_type in (RawConfigParser, ConfigParser):
+        parser = parser_type({"shared": "default"})
+        try:
+            parser[UnhashableName("DEFAULT")]
+        except TypeError:
+            pass
+        else:
+            assert False
+        parser.add_section("Added")
+        parser.read_string("[Parsed]\n")
+        for name in ("Added", "Parsed"):
+            parser.set(name, "local", "before")
+            proxy = parser[FalseName(name)]
+            assert "local" in proxy
+            assert proxy["local"] == "before"
+            proxy["SHARED"] = "updated"
+            assert parser.get(name, "shared") == "updated"
+            assert parser.defaults() == {"shared": "default"}
+            del proxy["SHARED"]
+            assert proxy["shared"] == "default"
+
+
+def check_section_proxy_assignment():
+    raw = RawConfigParser()
+    raw.add_section("S")
+    raw.set("S", "key", 7)
+    assert raw["S"]["KEY"] == 7
+    for pair in ((42, "text"), ("key", 8), ("key", None)):
+        try:
+            raw["S"][pair[0]] = pair[1]
+        except TypeError:
+            pass
+        else:
+            assert False
+    assert raw["S"]["key"] == 7
+    raw["S"]["key"] = "75%"
+    assert raw["S"]["key"] == "75%"
+
+    parser = ConfigParser(allow_no_value=True)
+    parser.add_section("S")
+    parser["DEFAULT"]["flag"] = None
+    assert parser["S"]["flag"] is None
+    try:
+        parser["S"]["flag"] = "75%"
+    except ValueError:
+        pass
+    else:
+        assert False
+    assert parser["S"]["flag"] is None
+
+
 def check_real_file():
     directory = mkdtemp(prefix="clover-configparser-interpolation-")
     path = directory + "/values.ini"
@@ -303,4 +433,7 @@ check_nonstring_override()
 check_lookup_errors()
 check_validation_and_depth()
 check_valueless_options()
+check_live_section_proxy()
+check_section_proxy_uses_stored_name()
+check_section_proxy_assignment()
 check_real_file()
