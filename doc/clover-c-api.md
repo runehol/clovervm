@@ -341,6 +341,13 @@ Python truth testing.
 
 Integer constructors preserve the full signed or unsigned 64-bit range, returning
 a tagged small integer when possible and a heap BigInt otherwise.
+`clover_float_as_double` reads stored float, int, and bool payloads, including
+supported native subclasses. Booleans convert to `0.0` or `1.0`. Heap integers
+round to binary64 with ties to even and raise `OverflowError` if the rounded
+result would be infinite. Other types raise `TypeError`. The conversion does
+not invoke Python conversion hooks. A failure leaves a supplied output slot
+set to `0.0`.
+
 `clover_int_as_int64` accepts either representation and raises `OverflowError`
 when the value lies outside the signed 64-bit range.
 `clover_int_as_uint64` accepts nonnegative integers through `UINT64_MAX` and
