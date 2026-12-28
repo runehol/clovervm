@@ -136,9 +136,14 @@ namespace cl
 #define CL_BYTECODE(name, format, control_flow, compound_role) name,
 #include "bytecode/bytecode.def"
 #undef CL_BYTECODE
+        // Prefixes have dispatch slots but no standalone instruction metadata.
+        Wide16 = 255,
+        Wide32 = 254,
     };
 
-    static constexpr size_t BytecodeTableSize = size_t(Bytecode::Invalid) + 1;
+    static constexpr size_t BytecodeInfoTableSize =
+        size_t(Bytecode::Invalid) + 1;
+    static constexpr size_t BytecodeTableSize = 256;
     static constexpr size_t BytecodeOperandLimit = 8;
 
     enum class OperandWidth : uint8_t
@@ -421,7 +426,7 @@ namespace cl
         }
     };
 
-    inline constexpr std::array<BytecodeInfo, BytecodeTableSize>
+    inline constexpr std::array<BytecodeInfo, BytecodeInfoTableSize>
         BytecodeInfoTable{{
 #define CL_BYTECODE(name, format, control_flow, compound_role)                 \
     {#name, BytecodeFormat::format, BytecodeControlFlow::control_flow,         \
@@ -455,6 +460,7 @@ namespace cl
 
     constexpr const BytecodeInfo &bytecode_info(Bytecode bytecode)
     {
+        assert(size_t(bytecode) < BytecodeInfoTable.size());
         return BytecodeInfoTable[size_t(bytecode)];
     }
 
@@ -473,6 +479,7 @@ namespace cl
         return bytecode_info(bytecode).length();
     }
 
+    // Only base opcodes can identify an instruction.
     constexpr bool is_valid_bytecode(Bytecode bytecode)
     {
         return size_t(bytecode) < size_t(Bytecode::Invalid);
@@ -480,6 +487,10 @@ namespace cl
 
     inline const char *bytecode_name(Bytecode bytecode)
     {
+        if(bytecode == Bytecode::Wide16)
+            return "Wide16";
+        if(bytecode == Bytecode::Wide32)
+            return "Wide32";
         size_t idx = size_t(bytecode);
         return idx < BytecodeInfoTable.size() ? BytecodeInfoTable[idx].name
                                               : "<unknown>";
@@ -531,7 +542,8 @@ namespace cl
         return true;
     }());
 
-    static_assert(BytecodeTableSize <= 256);
+    static_assert(BytecodeInfoTableSize <= size_t(Bytecode::Wide32),
+                  "Base opcodes must not overlap the width prefixes");
     static_assert(size_t(Bytecode::Ldar15) - size_t(Bytecode::Ldar0) + 1 ==
                   size_t(n_fastpath_ldar_star));
     static_assert(size_t(Bytecode::Star15) - size_t(Bytecode::Star0) + 1 ==

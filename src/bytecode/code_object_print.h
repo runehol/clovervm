@@ -1015,6 +1015,8 @@ template <> struct fmt::formatter<cl::CodeObject>
             case cl::Bytecode::ReraiseActiveException:
                 break;
 
+            case cl::Bytecode::Wide16:
+            case cl::Bytecode::Wide32:
             case cl::Bytecode::Invalid:
                 break;
         }

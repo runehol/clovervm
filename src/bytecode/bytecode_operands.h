@@ -22,6 +22,38 @@ namespace cl
         return Bytecode(pc[Width == OperandWidth::Default ? 0 : 1]);
     }
 
+    struct BytecodeHeader
+    {
+        Bytecode opcode;
+        OperandWidth width;
+
+        constexpr const BytecodeInfo &info() const
+        {
+            return bytecode_info(opcode);
+        }
+
+        constexpr const BytecodeFormatInfo &layout() const
+        {
+            return info().format_info(width);
+        }
+    };
+
+    // The caller supplies a complete header (two bytes for a prefixed entry).
+    // Both the head and a standalone continuation use their own start PC.
+    inline BytecodeHeader read_bytecode_header(const uint8_t *pc)
+    {
+        Bytecode opcode = Bytecode(pc[0]);
+        OperandWidth width = OperandWidth::Default;
+        if(opcode >= Bytecode::Wide32)
+        {
+            width = opcode == Bytecode::Wide16 ? OperandWidth::Wide16
+                                               : OperandWidth::Wide32;
+            opcode = Bytecode(pc[1]);
+        }
+        assert(is_valid_bytecode(opcode));
+        return {opcode, width};
+    }
+
     template <typename T> ALWAYSINLINE T read_unaligned(const uint8_t *p)
     {
         static_assert(std::is_integral_v<T> && !std::is_same_v<T, bool>);

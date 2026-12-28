@@ -254,6 +254,74 @@ namespace
     }
 }  // namespace
 
+TEST(BytecodeHeader, resolves_compact_and_prefixed_entries)
+{
+    const uint8_t compact[] = {uint8_t(Bytecode::Return)};
+    BytecodeHeader ret = read_bytecode_header(compact);
+    EXPECT_EQ(Bytecode::Return, ret.opcode);
+    EXPECT_EQ(OperandWidth::Default, ret.width);
+    EXPECT_EQ(1, ret.layout().length());
+
+    const uint8_t bytes[] = {uint8_t(Bytecode::Wide16),
+                             uint8_t(Bytecode::MovSmi),
+                             0,
+                             0,
+                             0,
+                             0,
+                             uint8_t(Bytecode::Wide32),
+                             uint8_t(Bytecode::MovSmi),
+                             0,
+                             0,
+                             0,
+                             0,
+                             0,
+                             0,
+                             0,
+                             0};
+    BytecodeHeader first = read_bytecode_header(bytes);
+    EXPECT_EQ(Bytecode::MovSmi, first.opcode);
+    EXPECT_EQ(OperandWidth::Wide16, first.width);
+    ASSERT_EQ(6, first.layout().length());
+    BytecodeHeader second =
+        read_bytecode_header(bytes + first.layout().length());
+    EXPECT_EQ(Bytecode::MovSmi, second.opcode);
+    EXPECT_EQ(OperandWidth::Wide32, second.width);
+    EXPECT_EQ(10, second.layout().length());
+    EXPECT_EQ(&first.info(), &second.info());
+}
+
+TEST(BytecodeHeader, prefixes_have_dispatch_slots_only)
+{
+    static_assert(uint8_t(Bytecode::Wide16) == 255);
+    static_assert(uint8_t(Bytecode::Wide32) == 254);
+    static_assert(BytecodeTableSize == 256);
+    for(Bytecode prefix: {Bytecode::Wide16, Bytecode::Wide32})
+    {
+        EXPECT_FALSE(is_valid_bytecode(prefix));
+        EXPECT_GE(size_t(prefix), BytecodeInfoTable.size());
+        EXPECT_LT(size_t(prefix), BytecodeTableSize);
+    }
+}
+
+#ifndef NDEBUG
+TEST(BytecodeHeaderDeathTest, rejects_invalid_and_nested_prefixes)
+{
+    const uint8_t invalid[] = {uint8_t(Bytecode::Invalid)};
+    if constexpr(BytecodeInfoTableSize < size_t(Bytecode::Wide32))
+    {
+        const uint8_t unused[] = {uint8_t(BytecodeInfoTableSize)};
+        EXPECT_DEATH((void)read_bytecode_header(unused), "is_valid_bytecode");
+    }
+    const uint8_t bad_opcode[] = {uint8_t(Bytecode::Wide16),
+                                  uint8_t(Bytecode::Invalid)};
+    const uint8_t nested[] = {uint8_t(Bytecode::Wide32),
+                              uint8_t(Bytecode::Wide16)};
+    EXPECT_DEATH((void)read_bytecode_header(invalid), "is_valid_bytecode");
+    EXPECT_DEATH((void)read_bytecode_header(bad_opcode), "is_valid_bytecode");
+    EXPECT_DEATH((void)read_bytecode_header(nested), "is_valid_bytecode");
+}
+#endif
+
 TEST(BytecodeOperands, signed_and_unsigned_boundaries)
 {
     check_binary_operands<OperandWidth::Default>(INT8_MIN, INT8_MAX, UINT8_MAX);
@@ -270,34 +338,43 @@ TEST(BytecodeOperands, method_pair_is_addressable_from_both_entries)
         bytecode_info(Bytecode::LoadMethod).format_info(width);
     constexpr const auto &finish =
         bytecode_info(Bytecode::FinishLoadMethod).format_info(width);
-    // Stand-in prefix bytes distinguish the entry start from the opcode.
-    std::array<uint8_t, 20> bytes = {0xfe, uint8_t(Bytecode::LoadMethod),
-                                     0,    0,
-                                     0,    0,
-                                     0,    0,
-                                     0,    0,
-                                     0,    0,
-                                     0,    0,
-                                     0xfe, uint8_t(Bytecode::FinishLoadMethod),
-                                     0,    0,
-                                     0,    0};
+    constexpr uint8_t prefix = uint8_t(Bytecode::Wide32);
+    std::array<uint8_t, 20> bytes = {
+        prefix, uint8_t(Bytecode::LoadMethod),
+        0,      0,
+        0,      0,
+        0,      0,
+        0,      0,
+        0,      0,
+        0,      0,
+        prefix, uint8_t(Bytecode::FinishLoadMethod),
+        0,      0,
+        0,      0};
     uint8_t *pc = bytes.data();
     uint8_t *tail = pc + method.continuation_offset;
+    BytecodeHeader head = read_bytecode_header(pc);
+    BytecodeHeader continuation = read_bytecode_header(tail);
+    EXPECT_EQ(Bytecode::LoadMethod, head.opcode);
+    EXPECT_EQ(width, head.width);
+    EXPECT_EQ(Bytecode::FinishLoadMethod, continuation.opcode);
+    EXPECT_EQ(width, continuation.width);
+    EXPECT_EQ(head.layout().length(),
+              head.layout().entry_length() + continuation.layout().length());
     EXPECT_EQ(Bytecode::LoadMethod, read_opcode<width>(pc));
     EXPECT_EQ(Bytecode::FinishLoadMethod, read_opcode<width>(tail));
     write_operand(pc, method.operand(1), 0xfedcba98u);
     write_operand(tail, finish.operand(0), -180);
     const std::array<uint8_t, 20> expected = {
-        0xfe, uint8_t(Bytecode::LoadMethod),
-        0,    0,
-        0,    0,
-        0x98, 0xba,
-        0xdc, 0xfe,
-        0,    0,
-        0,    0,
-        0xfe, uint8_t(Bytecode::FinishLoadMethod),
-        0x4c, 0xff,
-        0xff, 0xff};
+        prefix, uint8_t(Bytecode::LoadMethod),
+        0,      0,
+        0,      0,
+        0x98,   0xba,
+        0xdc,   0xfe,
+        0,      0,
+        0,      0,
+        prefix, uint8_t(Bytecode::FinishLoadMethod),
+        0x4c,   0xff,
+        0xff,   0xff};
     EXPECT_EQ(expected, bytes);
     EXPECT_EQ(0xfedcba98u, (read_operand<method, 1>(pc)));
     EXPECT_EQ(-180, (read_operand<method, 3>(pc)));
@@ -308,13 +385,13 @@ TEST(BytecodeOperands, branch_displacement_stays_signed_and_two_bytes)
 {
     constexpr const auto &jump =
         bytecode_info(Bytecode::JumpIfTrue).format_info(OperandWidth::Wide32);
-    uint8_t bytes[] = {0xfe,
+    uint8_t bytes[] = {uint8_t(Bytecode::Wide32),
                        uint8_t(Bytecode::JumpIfTrue),
                        0,
                        0,
                        0,
                        0,
-                       0xfe,
+                       uint8_t(Bytecode::Wide32),
                        uint8_t(Bytecode::FinishJumpIfTrue),
                        0x34,
                        0x80,

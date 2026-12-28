@@ -787,6 +787,8 @@ namespace cl
             case Bytecode::CallExtension5:
             case Bytecode::CallExtension6:
             case Bytecode::CallExtension7:
+            case Bytecode::Wide16:
+            case Bytecode::Wide32:
             case Bytecode::Invalid:
                 assert(false && "unreachable semantic opcode");
                 break;
