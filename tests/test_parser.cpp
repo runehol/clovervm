@@ -734,6 +734,37 @@ TEST(Parser, string_literal_stores_constant_value)
                              parsed.ast.constants[literal_idx])));
 }
 
+TEST(Parser, adjacent_strings_store_one_constant_at_the_first_literal)
+{
+    test::ParsedFile parsed(L"('a' r'\\n' u'''b''' '')\n");
+    const AstVector &ast = parsed.ast;
+    ASSERT_EQ(1u, ast.children[ast.root_node].size());
+    int32_t stmt_idx = ast.children[ast.root_node][0];
+    ASSERT_EQ(1u, ast.children[stmt_idx].size());
+    int32_t literal_idx = ast.children[stmt_idx][0];
+    ASSERT_TRUE(ast.kinds[literal_idx].node_kind ==
+                AstNodeKind::EXPRESSION_LITERAL);
+    ASSERT_TRUE(ast.kinds[literal_idx].operator_kind ==
+                AstOperatorKind::STRING);
+    EXPECT_EQ(1u, ast.source_offsets[literal_idx]);
+    EXPECT_EQ(L"a\\nb", string_view(TValue<String>::from_value_assumed(
+                            ast.constants[literal_idx])));
+}
+
+TEST(Parser, adjacent_literals_reject_mixed_kinds_and_split_escapes)
+{
+    expect_parse_error(L"('' b'')",
+                       "SyntaxError: cannot mix bytes and nonbytes literals");
+    expect_parse_error(L"(b'' '')",
+                       "SyntaxError: cannot mix bytes and nonbytes literals");
+    expect_parse_error(L"('\\x4' '1')",
+                       "SyntaxError: Invalid \\x escape in string literal");
+    expect_parse_error(L"(b'\\x4' b'1')",
+                       "SyntaxError: Invalid \\x escape in bytes literal");
+    expect_parse_error(L"('a' b'b' '\\x4')",
+                       "SyntaxError: Invalid \\x escape in string literal");
+}
+
 TEST(Parser, float_literal_stores_constant_value)
 {
     test::ParsedFile parsed(L"1.5\n");

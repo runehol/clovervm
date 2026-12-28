@@ -1597,6 +1597,26 @@ TEST(Interpreter, str_constructor_rejects_non_string_dunder_str_return)
                         L"TypeError", L"__str__ returned non-str");
 }
 
+TEST(Interpreter, adjacent_string_and_bytes_literals)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+def documented():
+    ('first '  # implicit join
+
+     'second')
+    'separate statement'
+
+assert documented.__doc__ == 'first second'
+assert ('a''b') == 'ab'
+text = 'a' \
+       'b'
+assert text == 'ab'
+assert (b'a' rb'\n' b'\x00\xff') == b'a\\n\x00\xff'
+True
+)"));
+}
+
 TEST(Interpreter, float_literal_values)
 {
     test::VmTestContext test_context;
