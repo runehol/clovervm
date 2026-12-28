@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace cl
@@ -28,6 +29,13 @@ namespace cl
         // Covers signed and unsigned 32-bit fields. Registers are logical
         // indices and branch displacements remain relative.
         int64_t value;
+
+        RegisterIndex register_index() const
+        {
+            assert(kind == BytecodeOperandKind::Register);
+            assert(value >= 0 && std::in_range<RegisterIndex>(value));
+            return RegisterIndex(value);
+        }
     };
 
     enum class BytecodeValueLocationKind : uint8_t

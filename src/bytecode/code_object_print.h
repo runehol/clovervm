@@ -5,12 +5,15 @@
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
 #include "bytecode/bytecode_instruction.h"
-#include "bytecode/bytecode_operands.h"
 #include "bytecode/code_object.h"
 #include "object_model/class_object.h"
 #include <cassert>
+#include <cstddef>
+#include <cstdint>
 #include <fmt/format.h>
 #include <fmt/xchar.h>
+#include <initializer_list>
+#include <utility>
 
 namespace cl
 {
@@ -174,126 +177,91 @@ template <> struct fmt::formatter<cl::CodeObject>
 
     template <typename Out>
     void print_reg(Out &out, const cl::CodeObject &code_obj,
-                   int32_t frame_offset) const
+                   cl::RegisterIndex reg) const
     {
-        if(frame_offset >= 0)
-        {
-            cl::RegisterIndex reg =
-                code_obj.register_for_frame_offset(frame_offset);
+        int32_t offset = code_obj.frame_offset_for_register(reg);
+        if(offset >= 0)
             fmt::format_to(out, "p{}", reg);
-        }
-        else if(frame_offset < 0)
-        {
-            int32_t frame_slot = -frame_offset - 1;
-            fmt::format_to(out, "r{}", frame_slot);
-        }
-    }
-
-    template <typename Out>
-    void disassemble_reg(const cl::CodeObject &code_obj, Out &out,
-                         uint32_t pc) const
-    {
-        print_reg(out, code_obj, int8_t(code_obj.code[pc]));
+        else
+            fmt::format_to(out, "r{}", -offset - 1);
     }
 
     template <typename Out>
     void print_reg_span(Out &out, const cl::CodeObject &code_obj,
-                        int32_t first_reg, uint32_t n_regs) const
+                        cl::RegisterIndex first_reg, int64_t count) const
     {
         fmt::format_to(out, "{{");
         print_reg(out, code_obj, first_reg);
-        if(n_regs < 2)
-        {
-            fmt::format_to(out, ":{}", n_regs);
-        }
+        if(count < 2)
+            fmt::format_to(out, ":{}", count);
         else
         {
             fmt::format_to(out, "..");
-            print_reg(out, code_obj, first_reg - int32_t(n_regs) + 1);
+            int64_t last_reg = first_reg + count - 1;
+            assert(std::in_range<cl::RegisterIndex>(last_reg));
+            print_reg(out, code_obj, cl::RegisterIndex(last_reg));
         }
         fmt::format_to(out, "}}");
     }
 
     template <typename Out>
-    void disassemble_reg_span(const cl::CodeObject &code_obj, Out &out,
-                              uint32_t pc) const
+    void print_operand(Out &out, const cl::CodeObject &code_obj,
+                       const cl::BytecodeInstruction &instruction,
+                       size_t idx) const
     {
-        print_reg_span(out, code_obj, static_cast<int8_t>(code_obj.code[pc]),
-                       code_obj.code[pc + 1]);
-    }
-
-    template <typename Out>
-    void disassemble_constant(const cl::CodeObject &code_obj, Out &out,
-                              uint32_t pc) const
-    {
-        fmt::format_to(out, "c[{}]", code_obj.code[pc]);
-    }
-
-    template <typename Out>
-    void disassemble_read_cache(const cl::CodeObject &code_obj, Out &out,
-                                uint32_t pc) const
-    {
-        fmt::format_to(out, "read_ic[{}]", code_obj.code[pc]);
-    }
-
-    template <typename Out>
-    void disassemble_mutation_cache(const cl::CodeObject &code_obj, Out &out,
-                                    uint32_t pc) const
-    {
-        fmt::format_to(out, "mutation_ic[{}]", code_obj.code[pc]);
-    }
-
-    template <typename Out>
-    void disassemble_module_global_read_cache(const cl::CodeObject &code_obj,
-                                              Out &out, uint32_t pc) const
-    {
-        fmt::format_to(out, "module_global_read_ic[{}]", code_obj.code[pc]);
-    }
-
-    template <typename Out>
-    void
-    disassemble_module_global_mutation_cache(const cl::CodeObject &code_obj,
-                                             Out &out, uint32_t pc) const
-    {
-        fmt::format_to(out, "module_global_mutation_ic[{}]", code_obj.code[pc]);
-    }
-
-    template <typename Out>
-    void disassemble_function_call_cache(const cl::CodeObject &code_obj,
-                                         Out &out, uint32_t pc) const
-    {
-        fmt::format_to(out, "call_ic[{}]", code_obj.code[pc]);
-    }
-
-    template <typename Out>
-    void disassemble_keyword_call_cache(const cl::CodeObject &code_obj,
-                                        Out &out, uint32_t pc) const
-    {
-        fmt::format_to(out, "keyword_call_ic[{}]", code_obj.code[pc]);
-    }
-
-    template <typename Out>
-    void disassemble_operator_cache(const cl::CodeObject &code_obj, Out &out,
-                                    uint32_t pc) const
-    {
-        fmt::format_to(out, "operator_ic[{}]", code_obj.code[pc]);
-    }
-
-    template <typename Out>
-    void disassemble_smi8(const cl::CodeObject &code_obj, Out &out,
-                          uint32_t pc) const
-    {
-        int32_t smi = int8_t(code_obj.code[pc]);
-        fmt::format_to(out, "{}", smi);
-    }
-
-    template <typename Out>
-    void disassemble_jump_target(const cl::CodeObject &code_obj, Out &out,
-                                 uint32_t pc) const
-    {
-        int16_t rel_target = cl::read_unaligned<int16_t>(&code_obj.code[pc]);
-        uint32_t actual_target = pc + 2 + rel_target;
-        fmt::format_to(out, "{}", actual_target);
+        using K = cl::BytecodeOperandKind;
+        const auto &operand = instruction.operands()[idx];
+        int64_t value = operand.value;
+        switch(operand.kind)
+        {
+            case K::Register:
+                print_reg(out, code_obj, operand.register_index());
+                break;
+            case K::Constant:
+                fmt::format_to(out, "c[{}]", value);
+                break;
+            case K::Smi:
+            case K::Count:
+            case K::ArgumentCount:
+            case K::KeywordCount:
+            case K::ImportLevel:
+            case K::NativeTarget:
+                fmt::format_to(out, "{}", value);
+                break;
+            case K::SlotCountU16:
+                fmt::format_to(out, "#{}", value);
+                break;
+            case K::RelativeJumpI16:
+                fmt::format_to(out, "{}", *instruction.jump_target_pc_offset());
+                break;
+            case K::RuntimeIntrinsic:
+                fmt::format_to(out, "{}", cl::RuntimeIntrinsic0(value));
+                break;
+            case K::AttributeReadCache:
+                fmt::format_to(out, "read_ic[{}]", value);
+                break;
+            case K::AttributeMutationCache:
+                fmt::format_to(out, "mutation_ic[{}]", value);
+                break;
+            case K::ModuleGlobalReadCache:
+                fmt::format_to(out, "module_global_read_ic[{}]", value);
+                break;
+            case K::ModuleGlobalMutationCache:
+                fmt::format_to(out, "module_global_mutation_ic[{}]", value);
+                break;
+            case K::FunctionCallCache:
+                fmt::format_to(out, "call_ic[{}]", value);
+                break;
+            case K::KeywordCallCache:
+                fmt::format_to(out, "keyword_call_ic[{}]", value);
+                break;
+            case K::ExpandedCallCache:
+                fmt::format_to(out, "expanded_call_cache[{}]", value);
+                break;
+            case K::OperatorCache:
+                fmt::format_to(out, "operator_ic[{}]", value);
+                break;
+        }
     }
 
     template <typename Out>
@@ -309,719 +277,131 @@ template <> struct fmt::formatter<cl::CodeObject>
     disassemble_instruction(const cl::CodeObject &code_obj, Out &out,
                             const cl::BytecodeInstruction &instruction) const
     {
-        uint32_t pc = instruction.pc_offset();
-        cl::Bytecode bc = instruction.encoded_opcode();
-        fmt::format_to(out, "{:5d} {}", pc, bc);
-
-        ++pc;
-
-        switch(bc)
+        using B = cl::Bytecode;
+        B opcode = instruction.encoded_opcode();
+        fmt::format_to(out, "{:5d} ", instruction.pc_offset());
+        switch(instruction.width())
         {
-            case cl::Bytecode::Enter:
-                fmt::format_to(out, " #{}", instruction.operands()[0].value);
-                pc += 2;
+            case cl::OperandWidth::Default:
                 break;
-
-            case cl::Bytecode::LdaTrue:
-            case cl::Bytecode::LdaFalse:
-            case cl::Bytecode::LdaNone:
+            case cl::OperandWidth::Wide16:
+                fmt::format_to(out, "{} ", B::Wide16);
                 break;
-
-            case cl::Bytecode::LdaConstant:
-                fmt::format_to(out, " ");
-                disassemble_constant(code_obj, out, pc++);
+            case cl::OperandWidth::Wide32:
+                fmt::format_to(out, "{} ", B::Wide32);
                 break;
+        }
+        fmt::format_to(out, "{}", opcode);
 
-            case cl::Bytecode::LdaSmi:
-                fmt::format_to(out, " ");
-                disassemble_smi8(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::MovSmi:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_smi8(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::Ldar:
-            case cl::Bytecode::LoadLocalChecked:
-            case cl::Bytecode::Star:
-            case cl::Bytecode::DelLocal:
-            case cl::Bytecode::MakeCell:
-            case cl::Bytecode::LoadCellChecked:
-            case cl::Bytecode::StoreCell:
-            case cl::Bytecode::DelCell:
-            case cl::Bytecode::ListAppend:
-            case cl::Bytecode::ListExtend:
-            case cl::Bytecode::ListToTuple:
-            case cl::Bytecode::ToExactTuple:
-            case cl::Bytecode::ToExactList:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::BuildCallKeywords:
-            case cl::Bytecode::MergeCallKeywords:
-            case cl::Bytecode::Mov:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_reg(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::Ldar0:
-            case cl::Bytecode::Ldar1:
-            case cl::Bytecode::Ldar2:
-            case cl::Bytecode::Ldar3:
-            case cl::Bytecode::Ldar4:
-            case cl::Bytecode::Ldar5:
-            case cl::Bytecode::Ldar6:
-            case cl::Bytecode::Ldar7:
-            case cl::Bytecode::Ldar8:
-            case cl::Bytecode::Ldar9:
-            case cl::Bytecode::Ldar10:
-            case cl::Bytecode::Ldar11:
-            case cl::Bytecode::Ldar12:
-            case cl::Bytecode::Ldar13:
-            case cl::Bytecode::Ldar14:
-            case cl::Bytecode::Ldar15:
-            case cl::Bytecode::Star0:
-            case cl::Bytecode::Star1:
-            case cl::Bytecode::Star2:
-            case cl::Bytecode::Star3:
-            case cl::Bytecode::Star4:
-            case cl::Bytecode::Star5:
-            case cl::Bytecode::Star6:
-            case cl::Bytecode::Star7:
-            case cl::Bytecode::Star8:
-            case cl::Bytecode::Star9:
-            case cl::Bytecode::Star10:
-            case cl::Bytecode::Star11:
-            case cl::Bytecode::Star12:
-            case cl::Bytecode::Star13:
-            case cl::Bytecode::Star14:
-            case cl::Bytecode::Star15:
-                break;
-
-            case cl::Bytecode::LdaGlobal:
-            case cl::Bytecode::LdaGlobalTo:
-                fmt::format_to(out, " ");
-                disassemble_constant(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_module_global_read_cache(code_obj, out, pc++);
-                if(bc == cl::Bytecode::LdaGlobalTo)
+        const auto &operands = instruction.operands();
+        auto print = [&](size_t idx) {
+            print_operand(out, code_obj, instruction, idx);
+        };
+        auto span = [&](size_t idx, int64_t count) {
+            print_reg_span(out, code_obj, operands[idx].register_index(),
+                           count);
+        };
+        auto print_fields =
+            [&](std::initializer_list<const char *> labels = {}) {
+                assert(labels.size() == 0 || labels.size() == operands.size());
+                for(size_t i = 0; i < operands.size(); ++i)
                 {
-                    fmt::format_to(out, ", ");
-                    disassemble_reg(code_obj, out, pc++);
+                    fmt::format_to(out, "{}{}", i == 0 ? " " : ", ",
+                                   labels.size() ? labels.begin()[i] : "");
+                    print(i);
                 }
-                break;
+            };
 
-            case cl::Bytecode::StaGlobal:
-                fmt::format_to(out, " ");
-                disassemble_constant(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_module_global_mutation_cache(code_obj, out, pc++);
+        switch(opcode)
+        {
+            case B::DictNextEntry:
+                print_fields({"", "index=", "entry="});
                 break;
-
-            case cl::Bytecode::DelGlobal:
-                fmt::format_to(out, " ");
-                disassemble_constant(code_obj, out, pc++);
+            case B::DictProbeStart:
+                print_fields({"", "generation=", "hash_index="});
                 break;
-
-            case cl::Bytecode::FinishLoadMethod:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
+            case B::DictTryStringKeyedInsertIfAbsent:
+            case B::DictTryStringKeyedSetDefault:
+                print_fields({"", "key=", "default=", "result="});
                 break;
-
-            case cl::Bytecode::LoadAttr:
-            case cl::Bytecode::LoadMethod:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_constant(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_read_cache(code_obj, out, pc++);
-                if(bc == cl::Bytecode::LoadMethod)
-                {
-                    assert(cl::Bytecode(code_obj.code[pc]) ==
-                           cl::Bytecode::FinishLoadMethod);
-                    ++pc;
-                    fmt::format_to(out, ", ");
-                    disassemble_reg(code_obj, out, pc++);
-                }
+            case B::DictTryStringKeyedPop:
+                print_fields({"", "key=", "result="});
                 break;
-
-            case cl::Bytecode::StoreAttr:
-            case cl::Bytecode::DelAttr:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_constant(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_mutation_cache(code_obj, out, pc++);
+            case B::DictInsertNew:
+                print_fields({"", "hash_index=", "first_tombstone_index=",
+                              "hash=", "key=", "value="});
                 break;
-
-            case cl::Bytecode::GetItem:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_operator_cache(code_obj, out, pc++);
+            case B::DictOverwriteEntry:
+                print_fields({"", "entry=", "value="});
                 break;
-
-            case cl::Bytecode::GetItemFrom:
-            case cl::Bytecode::SetItem:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_operator_cache(code_obj, out, pc++);
+            case B::DictDeleteEntry:
+                print_fields({"", "hash_index="});
                 break;
-
-            case cl::Bytecode::DelItem:
+            case B::CreateList:
+            case B::CreateTuple:
+            case B::CreateDict:
                 fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_operator_cache(code_obj, out, pc++);
+                span(0, operands[1].value * (opcode == B::CreateDict ? 2 : 1));
                 break;
-
-            case cl::Bytecode::CallSpecialMethod0:
-            case cl::Bytecode::CallSpecialMethod1:
-            case cl::Bytecode::CallSpecialMethod2:
-            case cl::Bytecode::CallSpecialMethod3:
+            case B::CallExpanded:
+            case B::CallMethodExpanded:
                 fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_constant(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_operator_cache(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_constant(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_constant(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::TestIs:
-            case cl::Bytecode::TestIsNot:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::Contains:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_operator_cache(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::Add:
-            case cl::Bytecode::InPlaceAdd:
-            case cl::Bytecode::Sub:
-            case cl::Bytecode::InPlaceSub:
-            case cl::Bytecode::Mul:
-            case cl::Bytecode::InPlaceMul:
-            case cl::Bytecode::MatMul:
-            case cl::Bytecode::InPlaceMatMul:
-            case cl::Bytecode::TrueDiv:
-            case cl::Bytecode::InPlaceTrueDiv:
-            case cl::Bytecode::FloorDiv:
-            case cl::Bytecode::InPlaceFloorDiv:
-            case cl::Bytecode::BinaryPow:
-            case cl::Bytecode::InPlaceBinaryPow:
-            case cl::Bytecode::LShift:
-            case cl::Bytecode::InPlaceLShift:
-            case cl::Bytecode::RShift:
-            case cl::Bytecode::InPlaceRShift:
-            case cl::Bytecode::Mod:
-            case cl::Bytecode::InPlaceMod:
-            case cl::Bytecode::Or:
-            case cl::Bytecode::InPlaceOr:
-            case cl::Bytecode::And:
-            case cl::Bytecode::InPlaceAnd:
-            case cl::Bytecode::Xor:
-            case cl::Bytecode::InPlaceXor:
-            case cl::Bytecode::TestEqual:
-            case cl::Bytecode::TestNotEqual:
-            case cl::Bytecode::TestLess:
-            case cl::Bytecode::TestLessEqual:
-            case cl::Bytecode::TestGreater:
-            case cl::Bytecode::TestGreaterEqual:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_operator_cache(code_obj, out, pc++);
-                assert(cl::Bytecode(code_obj.code[pc]) ==
-                       cl::Bytecode::CheckOperatorNotImplemented);
-                ++pc;
-                break;
-
-            case cl::Bytecode::TernaryPow:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_operator_cache(code_obj, out, pc++);
-                assert(cl::Bytecode(code_obj.code[pc]) ==
-                       cl::Bytecode::CheckTernaryOperatorNotImplemented);
-                ++pc;
-                break;
-
-            case cl::Bytecode::AddSmi:
-            case cl::Bytecode::InPlaceAddSmi:
-            case cl::Bytecode::SubSmi:
-            case cl::Bytecode::InPlaceSubSmi:
-            case cl::Bytecode::MulSmi:
-            case cl::Bytecode::InPlaceMulSmi:
-            case cl::Bytecode::FloorDivSmi:
-            case cl::Bytecode::InPlaceFloorDivSmi:
-            case cl::Bytecode::BinaryPowSmi:
-            case cl::Bytecode::InPlaceBinaryPowSmi:
-            case cl::Bytecode::LShiftSmi:
-            case cl::Bytecode::InPlaceLShiftSmi:
-            case cl::Bytecode::RShiftSmi:
-            case cl::Bytecode::InPlaceRShiftSmi:
-            case cl::Bytecode::ModSmi:
-            case cl::Bytecode::InPlaceModSmi:
-            case cl::Bytecode::OrSmi:
-            case cl::Bytecode::InPlaceOrSmi:
-            case cl::Bytecode::AndSmi:
-            case cl::Bytecode::InPlaceAndSmi:
-            case cl::Bytecode::XorSmi:
-            case cl::Bytecode::InPlaceXorSmi:
-                fmt::format_to(out, " ");
-                disassemble_smi8(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_operator_cache(code_obj, out, pc++);
-                assert(cl::Bytecode(code_obj.code[pc]) ==
-                       cl::Bytecode::CheckOperatorNotImplemented);
-                ++pc;
-                break;
-
-            case cl::Bytecode::Neg:
-            case cl::Bytecode::Pos:
-            case cl::Bytecode::Invert:
-                fmt::format_to(out, " ");
-                disassemble_operator_cache(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::ToBool:
-            case cl::Bytecode::ToBoolNot:
-                fmt::format_to(out, " ");
-                disassemble_operator_cache(code_obj, out, pc++);
-                assert(
-                    cl::Bytecode(code_obj.code[pc]) ==
-                    (cl::Bytecode(code_obj.code[pc - 2]) == cl::Bytecode::ToBool
-                         ? cl::Bytecode::FinishTruthiness
-                         : cl::Bytecode::FinishTruthinessNot));
-                ++pc;
-                break;
-
-            case cl::Bytecode::Nop:
-            case cl::Bytecode::CopyFreeVars:
-            case cl::Bytecode::FinishTruthiness:
-            case cl::Bytecode::FinishTruthinessNot:
-            case cl::Bytecode::Sqrt:
-            case cl::Bytecode::CanonicalizeHash:
-            case cl::Bytecode::CheckOperatorNotImplemented:
-            case cl::Bytecode::CheckTernaryOperatorNotImplemented:
-                break;
-
-            case cl::Bytecode::AddCallKeyword:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_constant(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_reg(code_obj, out, pc++);
-                break;
-            case cl::Bytecode::DictNextEntry:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", index=");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", entry=");
-                disassemble_reg(code_obj, out, pc++);
-                break;
-            case cl::Bytecode::DictProbeStart:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", generation=");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", hash_index=");
-                disassemble_reg(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::DictProbeForLookup:
-            case cl::Bytecode::DictProbeForInsert:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_reg(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::DictProbeAdvance:
-            case cl::Bytecode::DictEntryKey:
-            case cl::Bytecode::DictEntryValue:
-            case cl::Bytecode::DictResizeForInsert:
-            case cl::Bytecode::DictPromoteStringKeyed:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::DictTryStringKeyedInsertIfAbsent:
-            case cl::Bytecode::DictTryStringKeyedSetDefault:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", key=");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", default=");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", result=");
-                disassemble_reg(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::DictTryStringKeyedPop:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", key=");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", result=");
-                disassemble_reg(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::DictEntryStillMatches:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_reg(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::DictInsertNew:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", hash_index=");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", first_tombstone_index=");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", hash=");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", key=");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", value=");
-                disassemble_reg(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::DictOverwriteEntry:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", entry=");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", value=");
-                disassemble_reg(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::DictDeleteEntry:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", hash_index=");
-                disassemble_reg(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::CallExpanded:
-            case cl::Bytecode::CallMethodExpanded:
-                fmt::format_to(out, " ");
-                if(bc == cl::Bytecode::CallMethodExpanded)
-                    print_reg_span(out, code_obj, int8_t(code_obj.code[pc++]),
-                                   2);
+                if(opcode == B::CallMethodExpanded)
+                    span(0, 2);
                 else
-                    disassemble_reg(code_obj, out, pc++);
+                    print(0);
                 fmt::format_to(out, ", containers=");
-                disassemble_reg(code_obj, out, pc++);
+                print(1);
                 fmt::format_to(out, ", first_arg=");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", expanded_call_cache[{}]",
-                               code_obj.code[pc++]);
+                print(2);
+                fmt::format_to(out, ", ");
+                print(3);
                 break;
-
-            case cl::Bytecode::CallMethodPositional:
+            case B::CallPositional:
+            case B::CallMethodPositional:
+            case B::CallKeyword:
+            case B::CallMethodKeyword:
                 {
+                    bool method = opcode == B::CallMethodPositional ||
+                                  opcode == B::CallMethodKeyword;
                     fmt::format_to(out, " ");
-                    int32_t pair_reg = int8_t(code_obj.code[pc++]);
-                    uint8_t n_args = code_obj.code[pc++];
-                    print_reg_span(out, code_obj, pair_reg,
-                                   uint32_t(n_args) + 2);
-                    fmt::format_to(out, ", ");
-                    disassemble_function_call_cache(code_obj, out, pc++);
-                }
-                break;
-
-            case cl::Bytecode::CallPositional:
-                {
-                    fmt::format_to(out, " ");
-                    int32_t callable_reg = int8_t(code_obj.code[pc++]);
-                    int32_t first_arg_reg = int8_t(code_obj.code[pc++]);
-                    uint8_t n_args = code_obj.code[pc++];
-                    uint32_t cache_idx_offset = pc++;
-                    print_reg(out, code_obj, callable_reg);
-                    fmt::format_to(out, ", ");
-                    print_reg_span(out, code_obj, first_arg_reg, n_args);
-                    fmt::format_to(out, ", ");
-                    disassemble_function_call_cache(code_obj, out,
-                                                    cache_idx_offset);
-                }
-                break;
-
-            case cl::Bytecode::CallKeyword:
-            case cl::Bytecode::CallMethodKeyword:
-                {
-                    fmt::format_to(out, " ");
-                    int32_t callable_reg = int8_t(code_obj.code[pc++]);
-                    bool method_call = bc == cl::Bytecode::CallMethodKeyword;
-                    int32_t first_arg_reg = method_call
-                                                ? callable_reg
-                                                : int8_t(code_obj.code[pc++]);
-                    uint8_t n_pos_args = code_obj.code[pc++];
-                    int32_t first_kw_value_reg = int8_t(code_obj.code[pc++]);
-                    uint8_t n_kw_args = code_obj.code[pc++];
-                    uint32_t keyword_names_idx = pc++;
-                    uint32_t cache_idx_offset = pc++;
-                    if(method_call)
-                    {
-                        print_reg_span(out, code_obj, callable_reg,
-                                       uint32_t(n_pos_args) + 2);
-                    }
+                    if(method)
+                        span(0, operands[1].value + 2);
                     else
                     {
-                        print_reg(out, code_obj, callable_reg);
+                        print(0);
                         fmt::format_to(out, ", ");
-                        print_reg_span(out, code_obj, first_arg_reg,
-                                       n_pos_args);
+                        span(1, operands[2].value);
                     }
-                    fmt::format_to(out, ", kw_values=");
-                    print_reg_span(out, code_obj, first_kw_value_reg,
-                                   n_kw_args);
-                    fmt::format_to(out, ", kw=");
-                    uint8_t constant_idx = code_obj.code[keyword_names_idx];
-                    cl::Value constant =
-                        code_obj.constant_table[constant_idx].value();
-                    if(cl::has_native_layout<cl::Tuple>(constant))
+                    if(opcode == B::CallKeyword ||
+                       opcode == B::CallMethodKeyword)
                     {
-                        cl::format_tuple_constant(
-                            out, constant.get_ptr<cl::Tuple>());
-                    }
-                    else
-                    {
-                        disassemble_constant(code_obj, out, keyword_names_idx);
+                        size_t values = method ? 2 : 3;
+                        size_t names = values + 2;
+                        fmt::format_to(out, ", kw_values=");
+                        span(values, operands[values + 1].value);
+                        fmt::format_to(out, ", kw=");
+                        cl::Value constant =
+                            code_obj.constant_table[operands[names].value]
+                                .value();
+                        if(cl::has_native_layout<cl::Tuple>(constant))
+                            out = cl::format_tuple_constant(
+                                out, constant.get_ptr<cl::Tuple>());
+                        else
+                            print(names);
                     }
                     fmt::format_to(out, ", ");
-                    disassemble_keyword_call_cache(code_obj, out,
-                                                   cache_idx_offset);
+                    print(operands.size() - 1);
+                    break;
                 }
-                break;
-
-            case cl::Bytecode::CallIntrinsic0:
-            case cl::Bytecode::CallIntrinsic1:
-            case cl::Bytecode::CallIntrinsic2:
-            case cl::Bytecode::CallIntrinsic3:
-            case cl::Bytecode::CallIntrinsic4:
-            case cl::Bytecode::CallIntrinsic5:
-            case cl::Bytecode::CallIntrinsic6:
-            case cl::Bytecode::CallIntrinsic7:
-            case cl::Bytecode::CallExtension0:
-            case cl::Bytecode::CallExtension1:
-            case cl::Bytecode::CallExtension2:
-            case cl::Bytecode::CallExtension3:
-            case cl::Bytecode::CallExtension4:
-            case cl::Bytecode::CallExtension5:
-            case cl::Bytecode::CallExtension6:
-            case cl::Bytecode::CallExtension7:
-                fmt::format_to(out, " {}", code_obj.code[pc++]);
-                break;
-
-            case cl::Bytecode::CallRuntimeIntrinsic0:
-                fmt::format_to(out, " {}",
-                               cl::RuntimeIntrinsic0(code_obj.code[pc++]));
-                break;
-
-            case cl::Bytecode::CallCodeObject:
-                fmt::format_to(out, " ");
-                disassemble_constant(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", {}", code_obj.code[pc++]);
-                break;
-
-            case cl::Bytecode::ImportName:
-                fmt::format_to(out, " ");
-                disassemble_constant(code_obj, out, pc++);
-                fmt::format_to(out, ", {}", code_obj.code[pc++]);
-                break;
-
-            case cl::Bytecode::ImportFrom:
-                fmt::format_to(out, " ");
-                disassemble_constant(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::ForIter:
-            case cl::Bytecode::ForPrepRange1:
-            case cl::Bytecode::ForPrepRange2:
-            case cl::Bytecode::ForPrepRange3:
-            case cl::Bytecode::ForIterRange1:
-            case cl::Bytecode::ForIterRangeStep:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_jump_target(code_obj, out, pc);
-                pc += 2;
-                break;
-
-            case cl::Bytecode::CreateList:
-            case cl::Bytecode::CreateTuple:
-                fmt::format_to(out, " ");
-                disassemble_reg_span(code_obj, out, pc);
-                pc += 2;
-                break;
-
-            case cl::Bytecode::CreateDict:
-                {
-                    fmt::format_to(out, " ");
-                    int32_t first_reg =
-                        static_cast<int8_t>(code_obj.code[pc++]);
-                    uint8_t n_entries = code_obj.code[pc++];
-                    print_reg_span(out, code_obj, first_reg,
-                                   static_cast<uint8_t>(n_entries * 2));
-                }
-                break;
-
-            case cl::Bytecode::CreateBinarySlice:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::CreateTernarySlice:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_reg(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::CreateFunction:
-                fmt::format_to(out, " ");
-                disassemble_constant(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::CreateFunctionWithDefaults:
-            case cl::Bytecode::CreateFunctionWithClosure:
-                fmt::format_to(out, " ");
-                disassemble_constant(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_reg(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::CreateFunctionWithDefaultsAndClosure:
-                fmt::format_to(out, " ");
-                disassemble_constant(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_reg(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_reg(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::CreateClass:
-                fmt::format_to(out, " ");
-                disassemble_constant(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_reg(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::CreateInstanceKnownClass:
-            case cl::Bytecode::CreateListKnownClass:
-            case cl::Bytecode::CreateExceptionKnownClass:
-            case cl::Bytecode::CreateStopIterationKnownClass:
-            case cl::Bytecode::IsInstanceOfKnownClass:
-                fmt::format_to(out, " ");
-                disassemble_constant(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::BuildClass:
-            case cl::Bytecode::CheckInitReturnedNone:
-            case cl::Bytecode::RaiseAssertionError:
-            case cl::Bytecode::RaiseAssertionErrorWithMessage:
-            case cl::Bytecode::RaiseUnwind:
-            case cl::Bytecode::RaiseBare:
-                break;
-            case cl::Bytecode::CreateOSError:
-            case cl::Bytecode::RaiseUnwindWithContext:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::JumpIfTrue:
-            case cl::Bytecode::LoopJumpIfTrue:
-            case cl::Bytecode::JumpIfFalse:
-            case cl::Bytecode::LoopJumpIfFalse:
-                fmt::format_to(out, " ");
-                disassemble_operator_cache(code_obj, out, pc++);
-                assert(cl::Bytecode(code_obj.code[pc]) ==
-                       cl::continuation_opcode(
-                           cl::Bytecode(code_obj.code[pc - 2])));
-                ++pc;
-                fmt::format_to(out, ", ");
-                disassemble_jump_target(code_obj, out, pc);
-                pc += 2;
-                break;
-            case cl::Bytecode::Jump:
-            case cl::Bytecode::LoopJump:
-            case cl::Bytecode::FinishJumpIfTrue:
-            case cl::Bytecode::FinishJumpIfFalse:
-                fmt::format_to(out, " ");
-                disassemble_jump_target(code_obj, out, pc);
-                pc += 2;
-                break;
-            case cl::Bytecode::JumpIfEqualSmi:
-                fmt::format_to(out, " ");
-                disassemble_smi8(code_obj, out, pc++);
-                fmt::format_to(out, ", ");
-                disassemble_jump_target(code_obj, out, pc);
-                pc += 2;
-                break;
-
-            case cl::Bytecode::Return:
-            case cl::Bytecode::ReturnOrRaiseException:
-            case cl::Bytecode::ReturnToNative:
-            case cl::Bytecode::ReturnExceptionMarkerToNative:
-                break;
-
-            case cl::Bytecode::LdaActiveException:
-            case cl::Bytecode::ActiveExceptionIsInstance:
-                break;
-
-            case cl::Bytecode::DrainActiveExceptionInto:
-                fmt::format_to(out, " ");
-                disassemble_reg(code_obj, out, pc++);
-                break;
-
-            case cl::Bytecode::ClearActiveException:
-            case cl::Bytecode::ReraiseActiveException:
-                break;
-
-            case cl::Bytecode::Wide16:
-            case cl::Bytecode::Wide32:
-            case cl::Bytecode::Invalid:
+            default:
+                // Compact loads and stores already identify their register in
+                // the mnemonic. Their decoded register is implicit.
+                if(opcode < B::Ldar0 || opcode > B::Star15)
+                    print_fields();
                 break;
         }
         fmt::format_to(out, "\n");
-        assert(pc == instruction.next_pc_offset());
         return instruction.next_pc_offset();
     }
 

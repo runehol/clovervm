@@ -9,6 +9,9 @@
 namespace cl
 {
 
+    // Logical bytecode register index. Frame-relative offsets use int32_t.
+    using RegisterIndex = int32_t;
+
     inline constexpr int32_t n_fastpath_ldar_star = 16;
 
     enum class RuntimeIntrinsic0 : uint8_t

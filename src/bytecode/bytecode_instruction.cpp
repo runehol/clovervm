@@ -2,7 +2,6 @@
 #include "bytecode/bytecode_operands.h"
 #include "bytecode/code_object.h"
 #include <cassert>
-#include <utility>
 
 namespace cl
 {
@@ -125,14 +124,18 @@ namespace cl
 
         void source_register(size_t operand_idx, int64_t count = 1)
         {
-            add_registers(instruction.sources_, register_index(operand_idx),
+            assert(operand_idx < instruction.operands_.size());
+            add_registers(instruction.sources_,
+                          instruction.operands_[operand_idx].register_index(),
                           count);
         }
 
         void destination_register(size_t operand_idx, uint32_t count = 1)
         {
+            assert(operand_idx < instruction.operands_.size());
             add_registers(instruction.destinations_,
-                          register_index(operand_idx), count);
+                          instruction.operands_[operand_idx].register_index(),
+                          count);
         }
 
         void source_parameters(uint32_t count)
@@ -167,15 +170,6 @@ namespace cl
         }
 
     private:
-        RegisterIndex register_index(size_t idx) const
-        {
-            assert(idx < instruction.operands_.size());
-            assert(instruction.operands_[idx].kind ==
-                   BytecodeOperandKind::Register);
-            assert(std::in_range<RegisterIndex>(operand(idx)));
-            return RegisterIndex(operand(idx));
-        }
-
         void add_registers(std::vector<BytecodeValueLocation> &locations,
                            RegisterIndex first_register, int64_t count)
         {

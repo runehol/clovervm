@@ -28,9 +28,6 @@
 
 namespace cl
 {
-    // Logical bytecode register index. Frame-relative offsets use int32_t.
-    using RegisterIndex = int32_t;
-
     class ThreadState;
     class VirtualMachine;
     namespace jit

@@ -7,12 +7,14 @@
 #include "bytecode/bytecode_operands.h"
 #include "bytecode/code_object.h"
 #include "bytecode/code_object_builder.h"
+#include "bytecode/code_object_print.h"
 #include "memory/root.h"
 #include "test_helpers.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <gtest/gtest.h>
+#include <iterator>
 #include <memory>
 #include <ranges>
 #include <span>
@@ -767,6 +769,19 @@ TEST(BytecodeDecoder, mixed_width_blocks_use_prefix_pcs)
     EXPECT_EQ(INT32_MIN, (*body.instructions().begin()).operands()[0].value);
     EXPECT_EQ(UINT32_MAX, (*exit.instructions().begin()).operands()[0].value);
     EXPECT_EQ(INT16_MIN, (*handler.instructions().begin()).operands()[0].value);
+
+    EXPECT_EQ("Code object:\n"
+              "    0 Enter #0\n"
+              "    3 Wide16 JumpIfTrue operator_ic[256], 20\n"
+              "   11 Wide32 LdaSmi -2147483648\n"
+              "   17 LoopJump 3\n"
+              "   20 Wide32 LdaConstant c[4294967295]\n"
+              "   26 Return\n"
+              "   27 Wide16 LdaSmi -32768\n"
+              "   31 Return\n"
+              "Exception table:\n"
+              "    3..11 -> 27\n",
+              fmt::to_string(*code));
 }
 
 TEST(BytecodeDecoder, wide_method_registers_and_continuation_effects)
@@ -808,6 +823,43 @@ TEST(BytecodeDecoder, wide_method_registers_and_continuation_effects)
     EXPECT_EQ(method.operands()[3].value, finish.operands()[0].value);
     EXPECT_TRUE(finish.sources().front().is_accumulator());
     EXPECT_EQ(-40001, finish.destinations()[1].frame_offset);
+
+    EXPECT_EQ(
+        "Code object:\n"
+        "    0 Wide32 LoadMethod r128, c[2147483648], read_ic[65536], r39999\n",
+        fmt::to_string(*code));
+    fmt::memory_buffer buffer;
+    auto out = std::back_inserter(buffer);
+    fmt::formatter<CodeObject> formatter;
+    EXPECT_EQ(20u, formatter.disassemble_instruction(*code, out, finish));
+    EXPECT_EQ("   14 Wide32 FinishLoadMethod r39999\n", fmt::to_string(buffer));
+}
+
+TEST(BytecodeDisassembly, wide_register_spans)
+{
+    test::VmTestContext context;
+    CodeObject *code = context.compile_file(L"pass\n");
+    code->n_temporaries = 600;
+    code->interpreter_below_fp_slots = 600;
+    constexpr uint8_t wide = uint8_t(Bytecode::Wide16);
+    code->code = {wide, uint8_t(Bytecode::CreateDict),
+                  0x7f, 0xff,
+                  0x80, 0,
+                  wide, uint8_t(Bytecode::CallPositional),
+                  0xff, 0xff,
+                  0x7f, 0xff,
+                  0,    1,
+                  1,    1,
+                  wide, uint8_t(Bytecode::CallMethodPositional),
+                  0x7f, 0xff,
+                  0,    1,
+                  2,    1};
+    code->source_offsets.resize(code->code.size());
+    EXPECT_EQ("Code object:\n"
+              "    0 Wide16 CreateDict {r128..r383}\n"
+              "    6 Wide16 CallPositional r0, {r128..r383}, call_ic[257]\n"
+              "   16 Wide16 CallMethodPositional {r128..r385}, call_ic[258]\n",
+              fmt::to_string(*code));
 }
 
 #ifndef NDEBUG
