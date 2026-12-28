@@ -137,7 +137,8 @@ or supported behavior. If you encounter a choice that changes observable
 behavior beyond what was agreed or crosses the approved scope, raise it
 with the human before proceeding.
 
-Include the consequential decisions in your implementation handoff.
+Show the full decision table directly in your user-facing implementation
+handoff in the worker chat, even when you also send it to the coordinator.
 
 | Choice made | Strongest alternative considered | What tipped the decision |
 | --- | --- | --- |
@@ -152,11 +153,11 @@ no consequential choices, say so in one sentence. Omit routine choices.
 Call out any choice that repeats policy or machinery already owned
 elsewhere. Keep the notes in the thread or scratch files.
 
-For a coordinated wave, leave a compact handoff in the worker chat after local
-review and fixes. Include the final decision table (or the one-sentence note
-that there were no consequential choices), the current delivery state, a link
+For a coordinated wave, prepare the handoff after local review and fixes.
+Along with the final decision table (or the one-sentence note that there
+were no consequential choices), include the current delivery state, a link
 to the worker chat or PR, and any reusable gap with a probe or regression.
-The user grants standing authorization to send this handoff once to the
+The user grants standing authorization to also send this handoff once to the
 coordinator named in the launch instructions. Proceed without asking the
 user again unless they explicitly suspend report-back. If the messaging tool
 requires its own approval or delivery is unavailable, flag that in the worker
