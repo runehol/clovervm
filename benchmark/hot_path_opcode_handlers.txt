@@ -69,6 +69,7 @@ op_mov_smi
 op_mul
 op_mul_smi
 op_negate
+op_nop
 op_plus
 op_sqrt
 op_return

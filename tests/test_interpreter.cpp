@@ -423,6 +423,19 @@ static Value run_is_instance_of_known_class(test::VmTestContext &test_context,
     return test_context.thread()->run_clovervm_code_object(code_obj);
 }
 
+TEST(Interpreter, nop_preserves_accumulator_and_falls_through)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObject *code = context.compile_file(L"42\n");
+    ASSERT_EQ(Bytecode::Return, Bytecode(code->code.back()));
+    code->code.insert(code->code.end() - 1, uint8_t(Bytecode::Nop));
+    code->source_offsets.insert(code->source_offsets.end() - 1, 0);
+
+    EXPECT_EQ(Value::from_smi(42),
+              context.thread()->run_clovervm_code_object(code));
+}
+
 TEST(Interpreter, is_instance_of_known_class_handles_inline_values)
 {
     test::VmTestContext test_context;

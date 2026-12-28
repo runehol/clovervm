@@ -3382,6 +3382,12 @@ namespace cl
         MUSTTAIL return attribute_error(ARGS);
     }
 
+    static INTERP_CC Value op_nop(PARAMS)
+    {
+        START(bytecode_length(Bytecode::Nop));
+        COMPLETE();
+    }
+
     static INTERP_CC Value op_lda_constant(PARAMS)
     {
         START(2);
@@ -7495,6 +7501,7 @@ namespace cl
         SET_TABLE_ENTRY(Bytecode::CopyFreeVars, op_copy_free_vars);
         SET_TABLE_ENTRY(Bytecode::Star, op_star);
         SET_TABLE_ENTRY(Bytecode::Mov, op_mov);
+        SET_TABLE_ENTRY(Bytecode::Nop, op_nop);
         SET_TABLE_ENTRY(Bytecode::LdaConstant, op_lda_constant);
         SET_TABLE_ENTRY(Bytecode::LdaSmi, op_lda_smi);
         SET_TABLE_ENTRY(Bytecode::MovSmi, op_mov_smi);
