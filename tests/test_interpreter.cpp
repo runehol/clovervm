@@ -568,6 +568,84 @@ TEST(Interpreter, wide_dispatch_rejects_compact_only_handlers)
                                L"Unknown opcode");
 }
 
+static Value run_wide_known_class(test::VmTestContext &context, Bytecode prefix,
+                                  Bytecode opcode, ClassObject *cls)
+{
+    StackHeapRoot<ClassObject> target(context.thread(), cls);
+    CodeObject *code = context.compile_file(L"pass\n");
+    int32_t index = prefix == Bytecode::Wide16 ? 32768 : 65536;
+    code->constant_table.resize(index, Member<Value>(Value::None()));
+    code->constant_table.emplace_back(Value::from_oop(target.get()));
+    code->code = {uint8_t(Bytecode::Enter), 0, 0, uint8_t(Bytecode::LdaTrue)};
+    append_wide(code, prefix, opcode, {index});
+    code->code.push_back(uint8_t(Bytecode::Return));
+    code->source_offsets.resize(code->code.size());
+    return context.thread()->run_clovervm_code_object(code);
+}
+
+TEST(Interpreter, wide_known_class_allocations_check_native_layout)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    struct Case
+    {
+        Bytecode opcode;
+        const wchar_t *name;
+        NativeLayoutId layout;
+    };
+    constexpr Case cases[] = {
+        {Bytecode::CreateInstanceKnownClass, L"object",
+         NativeLayoutId::Instance},
+        {Bytecode::CreateListKnownClass, L"list", NativeLayoutId::List},
+        {Bytecode::CreateExceptionKnownClass, L"ValueError",
+         NativeLayoutId::Exception},
+        {Bytecode::CreateStopIterationKnownClass, L"StopIteration",
+         NativeLayoutId::StopIteration},
+    };
+    for(Bytecode prefix: {Bytecode::Wide16, Bytecode::Wide32})
+    {
+        SCOPED_TRACE(bytecode_name(prefix));
+        for(const Case &item: cases)
+        {
+            SCOPED_TRACE(bytecode_name(item.opcode));
+            StackHeapRoot<ClassObject> cls(
+                thread, thread->class_for_builtin_name(item.name));
+            Value result =
+                run_wide_known_class(context, prefix, item.opcode, cls.get());
+            ASSERT_TRUE(result.is_ptr());
+            EXPECT_EQ(item.layout,
+                      result.get_ptr<Object>()->native_layout_id());
+            EXPECT_EQ(cls.get(), thread->class_of_value(result));
+
+            Value error = run_wide_known_class(context, prefix, item.opcode,
+                                               context.vm().tuple_class());
+            ASSERT_TRUE(error.is_exception_marker());
+            expect_thread_python_error(
+                thread, L"TypeError",
+                L"native instance layout requires a builtin allocator");
+            thread->clear_pending_exception();
+        }
+    }
+}
+
+TEST(Interpreter, wide_known_class_checks_exact_inherited_and_unrelated_types)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    for(Bytecode prefix: {Bytecode::Wide16, Bytecode::Wide32})
+    {
+        SCOPED_TRACE(bytecode_name(prefix));
+        auto check = [&](ClassObject *cls) {
+            return run_wide_known_class(context, prefix,
+                                        Bytecode::IsInstanceOfKnownClass, cls);
+        };
+        EXPECT_EQ(Value::True(), check(context.vm().bool_class()));
+        EXPECT_EQ(Value::True(), check(context.vm().int_class()));
+        EXPECT_EQ(Value::False(), check(context.vm().str_class()));
+    }
+}
+
 TEST(Interpreter, is_instance_of_known_class_handles_inline_values)
 {
     test::VmTestContext test_context;

@@ -5352,12 +5352,16 @@ namespace cl
         COMPLETE();
     }
 
+    template <OperandWidth Width>
     static INTERP_CC Value op_create_instance_known_class(PARAMS)
     {
-        START(2);
-        uint8_t const_offset = pc[1];
+        constexpr auto &layout =
+            bytecode_info(Bytecode::CreateInstanceKnownClass)
+                .format_info(Width);
+        START(layout.length());
+        uint32_t index = read_operand<layout, 0>(pc);
         ClassObject *cls = native_cast<ClassObject>(
-            code_object->constant_table[const_offset].value());
+            code_object->constant_table[index].value());
         if(unlikely(cls->instance_native_layout_id() !=
                     NativeLayoutId::Instance))
         {
@@ -5368,33 +5372,45 @@ namespace cl
         COMPLETE();
     }
 
+    template <OperandWidth Width>
     NOINLINE static INTERP_CC Value create_list_known_class_slow(PARAMS)
     {
-        START(2);
+        constexpr auto &layout =
+            bytecode_info(Bytecode::CreateListKnownClass).format_info(Width);
+        START(layout.length());
+        uint32_t index = read_operand<layout, 0>(pc);
         TValue<ClassObject> cls = TValue<ClassObject>::from_value_assumed(
-            code_object->constant_table[pc[1]].value());
+            code_object->constant_table[index].value());
         accumulator = allocate_default_list(thread, cls).raw_value();
         COMPLETE();
     }
 
+    template <OperandWidth Width>
     static INTERP_CC Value op_create_list_known_class(PARAMS)
     {
+        constexpr auto &layout =
+            bytecode_info(Bytecode::CreateListKnownClass).format_info(Width);
+        uint32_t index = read_operand<layout, 0>(pc);
         TValue<ClassObject> cls = TValue<ClassObject>::from_value_assumed(
-            code_object->constant_table[pc[1]].value());
+            code_object->constant_table[index].value());
         if(unlikely(cls.extract()->instance_native_layout_id() !=
                     NativeLayoutId::List))
         {
             MUSTTAIL return incompatible_instance_storage(ARGS);
         }
-        MUSTTAIL return create_list_known_class_slow(ARGS);
+        MUSTTAIL return create_list_known_class_slow<Width>(ARGS);
     }
 
+    template <OperandWidth Width>
     static INTERP_CC Value op_create_exception_known_class(PARAMS)
     {
-        START(2);
-        uint8_t const_offset = pc[1];
+        constexpr auto &layout =
+            bytecode_info(Bytecode::CreateExceptionKnownClass)
+                .format_info(Width);
+        START(layout.length());
+        uint32_t index = read_operand<layout, 0>(pc);
         TValue<ClassObject> cls = TValue<ClassObject>::from_value_assumed(
-            code_object->constant_table[const_offset].value());
+            code_object->constant_table[index].value());
         if(unlikely(cls.extract()->instance_native_layout_id() !=
                     NativeLayoutId::Exception))
         {
@@ -5404,12 +5420,16 @@ namespace cl
         COMPLETE();
     }
 
+    template <OperandWidth Width>
     static INTERP_CC Value op_create_stop_iteration_known_class(PARAMS)
     {
-        START(2);
-        uint8_t const_offset = pc[1];
+        constexpr auto &layout =
+            bytecode_info(Bytecode::CreateStopIterationKnownClass)
+                .format_info(Width);
+        START(layout.length());
+        uint32_t index = read_operand<layout, 0>(pc);
         TValue<ClassObject> cls = TValue<ClassObject>::from_value_assumed(
-            code_object->constant_table[const_offset].value());
+            code_object->constant_table[index].value());
         if(unlikely(cls.extract()->instance_native_layout_id() !=
                     NativeLayoutId::StopIteration))
         {
@@ -5441,12 +5461,15 @@ namespace cl
         MUSTTAIL return create_os_error_slow(ARGS);
     }
 
+    template <OperandWidth Width>
     static INTERP_CC Value op_is_instance_of_known_class(PARAMS)
     {
-        START(2);
-        uint8_t const_offset = pc[1];
+        constexpr auto &layout =
+            bytecode_info(Bytecode::IsInstanceOfKnownClass).format_info(Width);
+        START(layout.length());
+        uint32_t index = read_operand<layout, 0>(pc);
         ClassObject *target_class = native_cast<ClassObject>(
-            code_object->constant_table[const_offset].value());
+            code_object->constant_table[index].value());
         ClassObject *actual_class = thread->class_of_value(accumulator);
         accumulator = actual_class == target_class ||
                               is_subclass_of(actual_class, target_class)
