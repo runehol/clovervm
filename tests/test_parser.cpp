@@ -278,6 +278,69 @@ TEST(Parser, short_string_unescaped_newline_stops_continuation)
     }
 }
 
+TEST(Parser, invalid_number_suffixes_fail_without_requesting_continuation)
+{
+    const struct
+    {
+        const wchar_t *source;
+        std::wstring_view diagnostic;
+    } cases[] = {
+        {L"1ub'''a\n", L"invalid decimal literal"},
+        {L"1r'''a\n", L"invalid decimal literal"},
+        {L"1foo\n", L"invalid decimal literal"},
+        {L"1iffoo\n", L"invalid decimal literal"},
+        {L"1_\n", L"invalid decimal literal"},
+        {L"1.r'''a\n", L"invalid decimal literal"},
+        {L".5r'''a\n", L"invalid decimal literal"},
+        {L"1e+2r'''a\n", L"invalid decimal literal"},
+        {L"1e+\n", L"invalid decimal literal"},
+        {L"(1r'''a\n", L"invalid decimal literal"},
+        {L"0xAr'''a\n", L"invalid hexadecimal literal"},
+        {L"0o7r'''a\n", L"invalid octal literal"},
+        {L"0b1r'''a\n", L"invalid binary literal"},
+    };
+
+    VirtualMachine vm;
+    ThreadState *thread = vm.get_default_thread();
+    ThreadState::ActivationScope active_thread(thread);
+    for(const auto &test_case: cases)
+    {
+        SCOPED_TRACE(unicode::encode_utf8(test_case.source));
+        CompilationUnit compilation_unit(test_case.source);
+        TokenVector tokens(tokenize(thread, compilation_unit).value());
+        for(StartRule start_rule: {StartRule::File, StartRule::Interactive})
+        {
+            SCOPED_TRACE(static_cast<int>(start_rule));
+            CompileContinuationInfo continuation;
+            ASSERT_TRUE(cl::parse(thread, tokens, start_rule, &continuation)
+                            .has_exception());
+            EXPECT_FALSE(continuation.incomplete_input);
+            ASSERT_EQ(thread->pending_exception_kind(),
+                      PendingExceptionKind::Object);
+            TValue<Exception> exception = thread->pending_exception_object();
+            EXPECT_EQ(
+                string_as_wchar_t(
+                    exception.extract()->get_shape()->get_class()->get_name()),
+                std::wstring_view(L"SyntaxError"));
+            std::wstring_view message = string_as_wchar_t(
+                cl::test::native_exception_message(exception));
+            EXPECT_TRUE(message.starts_with(test_case.diagnostic));
+            thread->clear_pending_exception();
+        }
+    }
+}
+
+TEST(Parser, numbers_can_be_immediately_followed_by_expression_keywords)
+{
+    for(const wchar_t *source:
+        {L"1and 2\n", L".5if True else 2\n", L"1not in []\n"})
+    {
+        SCOPED_TRACE(unicode::encode_utf8(source));
+        EXPECT_TRUE(
+            parse_ast_with_start_rule(source, StartRule::File).has_value());
+    }
+}
+
 TEST(Parser, incompatible_string_prefixes_fail_without_requesting_continuation)
 {
     expect_parse_error(
