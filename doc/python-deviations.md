@@ -642,6 +642,14 @@ count and keyword errors use the existing native-call binder, so their wording
 can differ from CPython. Formatting mini-language support and `int.__format__`
 are outside this slice.
 
+### Numeric rounding accepts stored integer precision
+
+The native `int.__round__` and `float.__round__` accept stored integer precision,
+including bool and int subclasses. A non-int precision object with a custom
+`__index__` raises `TypeError` without calling the hook. CPython 3.14.10 accepts
+such objects through the general index protocol. User-defined `__round__`
+methods still receive any non-`None` precision passed to the builtin.
+
 ### Some integer consumers still require SMI-sized tagged integers
 
 In Python, `bool` is a subclass of `int`, and arbitrary-precision integers are

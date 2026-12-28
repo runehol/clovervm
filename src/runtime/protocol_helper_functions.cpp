@@ -35,7 +35,8 @@ namespace cl
     }
 
     Value call_special_method(ThreadState &thread, Value receiver,
-                              TValue<String> name, Value argument)
+                              TValue<String> name, Value argument,
+                              MissingSpecialMethod missing)
     {
         const auto read =
             resolve_special_method_read_descriptor(&thread, receiver, name);
@@ -45,12 +46,28 @@ namespace cl
             receiver, read, callable, self);
         if(target == MethodCallTargetStatus::Missing)
         {
+            if(missing == MissingSpecialMethod::ReturnNotPresentOnLookupMiss)
+            {
+                return Value::not_present();
+            }
             return thread.set_pending_builtin_exception_none(L"AttributeError");
         }
         if(target == MethodCallTargetStatus::RequiresDescriptorDispatch)
         {
             StackRoot<> retained_argument(&thread, argument);
             callable = execute_attribute_read(thread, receiver, read);
+            if(callable.is_exception_marker() &&
+               missing == MissingSpecialMethod::ReturnNotPresentOnLookupMiss &&
+               thread.pending_exception_kind() ==
+                   PendingExceptionKind::Object &&
+               is_subclass_of(
+                   thread.class_of_value(
+                       thread.pending_exception_object().raw_value()),
+                   thread.class_for_builtin_name(L"AttributeError")))
+            {
+                thread.clear_pending_exception();
+                return Value::not_present();
+            }
             CL_PROPAGATE_EXCEPTION(callable);
             argument = retained_argument.value();
         }

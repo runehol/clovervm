@@ -265,6 +265,171 @@ namespace cl
             thread, std::ceil(self.get_ptr<Float>()->value())));
     }
 
+    struct FloatBinaryRatio
+    {
+        int64_t significand;
+        int exponent;
+    };
+
+    static FloatBinaryRatio finite_float_binary_ratio(double value)
+    {
+        static_assert(FLT_RADIX == 2 && DBL_MANT_DIG == 53 &&
+                      DBL_MAX_EXP == 1024);
+        static_assert(value_smi_max >= (int64_t{1} << DBL_MANT_DIG) - 1);
+        int exponent;
+        double fraction = std::frexp(value, &exponent);
+        int64_t significand =
+            static_cast<int64_t>(std::ldexp(fraction, DBL_MANT_DIG));
+        if(significand == 0)
+        {
+            return {0, 0};
+        }
+        exponent -= DBL_MANT_DIG;
+        // Reduce before constructing either integer, including for subnormals.
+        while(significand % 2 == 0)
+        {
+            significand /= 2;
+            ++exponent;
+        }
+        return {significand, exponent};
+    }
+
+    static double round_to_integral_even(double value)
+    {
+        double rounded = std::round(value);
+        if(std::fabs(value - rounded) == 0.5)
+        {
+            return 2.0 * std::round(value / 2.0);
+        }
+        return rounded;
+    }
+
+    [[nodiscard]] static Expected<double>
+    round_float_decimal(ThreadState *thread, double value, int ndigits)
+    {
+        const FloatBinaryRatio ratio = finite_float_binary_ratio(value);
+        SmiViewStorage binary_storage;
+        StackRoot<> numerator(thread, Value::from_smi(ratio.significand));
+        StackRoot<> denominator(thread, Value::from_smi(1));
+        if(ratio.exponent > 0)
+        {
+            numerator = CL_TRY(bigint_lshift(
+                thread, smi_bigint_view(ratio.significand, &binary_storage),
+                uint64_t(ratio.exponent)));
+        }
+        else if(ratio.exponent < 0)
+        {
+            denominator = CL_TRY(
+                bigint_lshift(thread, smi_bigint_view(1, &binary_storage),
+                              uint64_t(-ratio.exponent)));
+        }
+
+        // Scale the exact ratio before rounding the quotient. Binary64
+        // multiplication can change which side of a decimal tie value is on.
+        StackRoot<> power(
+            thread, CL_TRY(bigint_pow10(thread, uint64_t(std::abs(ndigits)))));
+        SmiViewStorage numerator_storage;
+        SmiViewStorage denominator_storage;
+        SmiViewStorage power_storage;
+        if(ndigits > 0)
+        {
+            numerator = CL_TRY(bigint_mul(
+                thread,
+                exact_int_value_bigint_view(numerator.value(),
+                                            &numerator_storage),
+                exact_int_value_bigint_view(power.value(), &power_storage)));
+        }
+        else
+        {
+            denominator = CL_TRY(bigint_mul(
+                thread,
+                exact_int_value_bigint_view(denominator.value(),
+                                            &denominator_storage),
+                exact_int_value_bigint_view(power.value(), &power_storage)));
+        }
+
+        Value quotient = CL_TRY(bigint_nearest_quotient(
+            thread,
+            exact_int_value_bigint_view(numerator.value(), &numerator_storage),
+            exact_int_value_bigint_view(denominator.value(),
+                                        &denominator_storage)));
+        SmiViewStorage quotient_storage;
+        if(ndigits > 0)
+        {
+            return bigint_true_divide(
+                thread,
+                exact_int_value_bigint_view(quotient, &quotient_storage),
+                exact_int_value_bigint_view(power.value(), &power_storage));
+        }
+        Value multiple = CL_TRY(bigint_mul(
+            thread, exact_int_value_bigint_view(quotient, &quotient_storage),
+            exact_int_value_bigint_view(power.value(), &power_storage)));
+        SmiViewStorage multiple_storage;
+        return bigint_to_double(
+            thread, exact_int_value_bigint_view(multiple, &multiple_storage));
+    }
+
+    [[nodiscard]] static Value native_float_round(ThreadState *thread,
+                                                  Value self, Value ndigits)
+    {
+        if(!has_native_layout<Float>(self))
+        {
+            return thread->set_pending_builtin_exception_string(
+                L"TypeError", L"float.__round__ expects a float receiver");
+        }
+        double value = self.get_ptr<Float>()->value();
+        if(ndigits.is_none())
+        {
+            return CL_TRY(
+                int_value_from_double(thread, round_to_integral_even(value)));
+        }
+        if(!is_intlike_value(ndigits))
+        {
+            return thread->set_pending_builtin_exception_string(
+                L"TypeError", L"ndigits must be an integer");
+        }
+        if(!std::isfinite(value) || value == 0.0)
+        {
+            return box_float(thread, value);
+        }
+
+        // Beyond these decimal precisions, every binary64 rounds back to
+        // itself at the fine end and to signed zero at the coarse end.
+        constexpr int max_precision = 323;
+        constexpr int min_precision = -308;
+        constexpr size_t precision_bits = std::bit_width(
+            static_cast<unsigned>(std::max(max_precision, -min_precision)));
+        static_assert(DBL_MANT_DIG == 53 && DBL_MIN_EXP == -1021 &&
+                      DBL_MAX_EXP == 1024);
+        SmiViewStorage precision_storage;
+        ConstBigIntView precision =
+            intlike_value_bigint_view(ndigits, &precision_storage);
+        if(bigint_abs_bit_length(precision) > precision_bits)
+        {
+            return box_float(thread, precision.signum > 0
+                                         ? value
+                                         : std::copysign(0.0, value));
+        }
+        int digits =
+            static_cast<int>(CL_TRY(bigint_to_int64(thread, precision)));
+        if(digits > max_precision || (digits > 0 && std::trunc(value) == value))
+        {
+            return box_float(thread, value);
+        }
+        if(digits < min_precision)
+        {
+            return box_float(thread, std::copysign(0.0, value));
+        }
+        if(digits == 0)
+        {
+            return box_float(thread, round_to_integral_even(value));
+        }
+        return box_float(
+            thread,
+            std::copysign(CL_TRY(round_float_decimal(thread, value, digits)),
+                          value));
+    }
+
     [[nodiscard]] static Value native_float_conjugate(ThreadState *thread,
                                                       Value self)
     {
@@ -575,28 +740,7 @@ namespace cl
                 L"OverflowError", L"cannot convert Infinity to integer ratio");
         }
 
-        static_assert(FLT_RADIX == 2 && DBL_MANT_DIG == 53 &&
-                      DBL_MAX_EXP == 1024);
-        static_assert(value_smi_max >= (int64_t{1} << DBL_MANT_DIG) - 1);
-        int exponent;
-        double fraction = std::frexp(value, &exponent);
-        int64_t significand =
-            static_cast<int64_t>(std::ldexp(fraction, DBL_MANT_DIG));
-        exponent -= DBL_MANT_DIG;
-        if(significand == 0)
-        {
-            exponent = 0;
-        }
-        else
-        {
-            // Reduce before constructing either integer. This also normalizes
-            // subnormals, whose denominator may be as large as 2**1074.
-            while(significand % 2 == 0)
-            {
-                significand /= 2;
-                ++exponent;
-            }
-        }
+        const auto [significand, exponent] = finite_float_binary_ratio(value);
 
         StackRoot<Value> numerator(
             thread, CL_TRY(int_value_from_int64(thread, significand)));
@@ -1801,6 +1945,10 @@ namespace cl
                                      L"Return the greatest integer <= self."),
             builtin_intrinsic_method(L"__ceil__", native_float_ceil,
                                      L"Return the least integer >= self."),
+            with_defaults(
+                builtin_intrinsic_method(L"__round__", native_float_round,
+                                         L"Round self to a given precision."),
+                pow_defaults.value()),
             builtin_intrinsic_method(
                 L"is_integer", native_float_is_integer,
                 L"Return whether self is a finite integer."),

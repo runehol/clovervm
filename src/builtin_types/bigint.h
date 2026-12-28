@@ -180,6 +180,13 @@ namespace cl
     [[nodiscard]] Expected<Value>
     bigint_pow_nonnegative(ThreadState *thread, ConstBigIntView base,
                            ConstBigIntView exponent);
+    [[nodiscard]] Expected<Value> bigint_pow10(ThreadState *thread,
+                                               uint64_t exponent);
+    // Nearest integer to dividend / divisor, with ties going to even.
+    // The divisor must be positive.
+    [[nodiscard]] Expected<Value>
+    bigint_nearest_quotient(ThreadState *thread, ConstBigIntView dividend,
+                            ConstBigIntView divisor);
     [[nodiscard]] Expected<Value> bigint_modular_pow(ThreadState *thread,
                                                      ConstBigIntView base,
                                                      ConstBigIntView exponent,
