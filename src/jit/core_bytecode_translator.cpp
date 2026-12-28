@@ -204,7 +204,7 @@ namespace cl::jit
             case Bytecode::LdaConstant:
                 {
                     assert(instruction.operands().size() == 1);
-                    int32_t index = instruction.operands()[0].value;
+                    int64_t index = instruction.operands()[0].value;
                     assert(index >= 0 &&
                            size_t(index) < code_object_.constant_table.size());
                     outputs.push_back(emit_constant(

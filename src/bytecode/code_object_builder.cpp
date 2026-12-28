@@ -1864,8 +1864,7 @@ namespace cl
         {
             uint8_t cache_idx = CL_TRY(allocate_operator_cache());
             emplace_back(source_offset, cache_idx);
-            CL_TRY(
-                emit_opcode(source_offset, conditional_jump_continuation(c)));
+            CL_TRY(emit_opcode(source_offset, continuation_opcode(c)));
         }
         uint32_t pos = code_obj->code.size();
         emplace_back(source_offset, 0);

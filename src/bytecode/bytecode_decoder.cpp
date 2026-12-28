@@ -15,20 +15,16 @@ namespace cl
                control_flow == BytecodeControlFlow::UnconditionalJump;
     }
 
-    static uint32_t jump_target_offset(const CodeObject &code_object,
-                                       uint32_t pc_offset,
-                                       const BytecodeInfo &info)
+    static uint32_t read_jump_target(const CodeObject &code_object,
+                                     uint32_t pc_offset, BytecodeHeader header)
     {
-        int8_t operand_offset = info.relative_jump_operand_offset();
-        assert(operand_offset >= 0);
-        uint32_t displacement_offset = pc_offset + uint32_t(operand_offset);
-        assert(displacement_offset + 2 <= code_object.size());
-        int32_t displacement =
-            read_unaligned<int16_t>(&code_object.code[displacement_offset]);
-        int64_t target = int64_t(displacement_offset) + 2 + displacement;
-        assert(target >= 0);
-        assert(target < int64_t(code_object.size()));
-        return uint32_t(target);
+        const auto &layout = header.layout();
+        int8_t idx = layout.relative_jump_operand_index();
+        assert(idx >= 0);
+        int32_t displacement = int32_t(read_operand(
+            code_object.code.data() + pc_offset, layout.operand(size_t(idx))));
+        return jump_target_offset(pc_offset + layout.length(), displacement,
+                                  uint32_t(code_object.size()));
     }
 
     BytecodeInstruction BytecodeInstructionIterator::operator*() const
@@ -73,22 +69,21 @@ namespace cl
         uint32_t code_size = uint32_t(code_object_.size());
         assert(code_size > 0);
 
-        std::vector<bool> leaders(code_size + 1, false);
+        std::vector<bool> leaders(size_t(code_size) + 1, false);
         std::vector<bool> exception_handler_offsets(code_size, false);
         leaders[0] = true;
         for(uint32_t pc_offset = 0; pc_offset < code_size;)
         {
-            Bytecode opcode = Bytecode(code_object_.code[pc_offset]);
-            assert(is_valid_bytecode(opcode));
-            const BytecodeInfo &info = bytecode_info(opcode);
-            uint32_t next_pc_offset = pc_offset + bytecode_length(opcode);
-            assert(next_pc_offset <= code_size);
+            BytecodeHeader header =
+                read_instruction_header(code_object_.code, pc_offset);
+            const BytecodeInfo &info = header.info();
+            uint32_t next_pc_offset = pc_offset + header.layout().length();
             instruction_offsets_.push_back(pc_offset);
 
             if(is_jump(info.control_flow))
             {
                 uint32_t target =
-                    jump_target_offset(code_object_, pc_offset, info);
+                    read_jump_target(code_object_, pc_offset, header);
                 leaders[target] = true;
             }
 
@@ -145,8 +140,9 @@ namespace cl
         {
             uint32_t last_pc_offset =
                 instruction_offsets_[block.end_instruction_ - 1];
-            Bytecode opcode = Bytecode(code_object_.code[last_pc_offset]);
-            const BytecodeInfo &info = bytecode_info(opcode);
+            BytecodeHeader header =
+                read_instruction_header(code_object_.code, last_pc_offset);
+            const BytecodeInfo &info = header.info();
             if(info.control_flow == BytecodeControlFlow::Sequential ||
                info.control_flow == BytecodeControlFlow::ConditionalJump)
             {
@@ -161,7 +157,7 @@ namespace cl
             if(is_jump(info.control_flow))
             {
                 uint32_t target =
-                    jump_target_offset(code_object_, last_pc_offset, info);
+                    read_jump_target(code_object_, last_pc_offset, header);
                 BytecodeBlockId successor = block_at_offset[target];
                 assert(successor != InvalidBlockId);
                 block.successors_.push_back(successor);

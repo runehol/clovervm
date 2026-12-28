@@ -464,14 +464,29 @@ namespace cl
         return BytecodeInfoTable[size_t(bytecode)];
     }
 
-    constexpr Bytecode conditional_jump_continuation(Bytecode opcode)
+    constexpr Bytecode continuation_opcode(Bytecode opcode)
     {
-        assert(bytecode_info(opcode).compound_role ==
-               BytecodeCompoundRole::ConditionalTruthiness);
-        return opcode == Bytecode::JumpIfTrue ||
-                       opcode == Bytecode::LoopJumpIfTrue
-                   ? Bytecode::FinishJumpIfTrue
-                   : Bytecode::FinishJumpIfFalse;
+        switch(bytecode_info(opcode).compound_role)
+        {
+            case BytecodeCompoundRole::MethodLoad:
+                return Bytecode::FinishLoadMethod;
+            case BytecodeCompoundRole::ConditionalTruthiness:
+                return opcode == Bytecode::JumpIfTrue ||
+                               opcode == Bytecode::LoopJumpIfTrue
+                           ? Bytecode::FinishJumpIfTrue
+                           : Bytecode::FinishJumpIfFalse;
+            case BytecodeCompoundRole::Truthiness:
+                return opcode == Bytecode::ToBool
+                           ? Bytecode::FinishTruthiness
+                           : Bytecode::FinishTruthinessNot;
+            case BytecodeCompoundRole::BinaryOperator:
+                return Bytecode::CheckOperatorNotImplemented;
+            case BytecodeCompoundRole::TernaryOperator:
+                return Bytecode::CheckTernaryOperatorNotImplemented;
+            default:
+                assert(false && "Expected a compound bytecode head");
+                return Bytecode::Invalid;
+        }
     }
 
     constexpr uint8_t bytecode_length(Bytecode bytecode)

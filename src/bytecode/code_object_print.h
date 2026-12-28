@@ -973,7 +973,7 @@ template <> struct fmt::formatter<cl::CodeObject>
                 fmt::format_to(out, " ");
                 disassemble_operator_cache(code_obj, out, pc++);
                 assert(cl::Bytecode(code_obj.code[pc]) ==
-                       cl::conditional_jump_continuation(
+                       cl::continuation_opcode(
                            cl::Bytecode(code_obj.code[pc - 2])));
                 ++pc;
                 fmt::format_to(out, ", ");

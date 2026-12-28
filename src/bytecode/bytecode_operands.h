@@ -38,13 +38,18 @@ namespace cl
         }
     };
 
+    constexpr bool is_width_prefix(Bytecode opcode)
+    {
+        return opcode >= Bytecode::Wide32;
+    }
+
     // The caller supplies a complete header (two bytes for a prefixed entry).
     // Both the head and a standalone continuation use their own start PC.
     inline BytecodeHeader read_bytecode_header(const uint8_t *pc)
     {
         Bytecode opcode = Bytecode(pc[0]);
         OperandWidth width = OperandWidth::Default;
-        if(opcode >= Bytecode::Wide32)
+        if(is_width_prefix(opcode))
         {
             width = opcode == Bytecode::Wide16 ? OperandWidth::Wide16
                                                : OperandWidth::Wide32;

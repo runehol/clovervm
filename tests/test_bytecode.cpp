@@ -688,6 +688,144 @@ TEST(KeywordCallInlineCache, copy_clones_keyword_destination_registers)
     EXPECT_EQ(-2, snapshot.keyword_dest_regs[1]);
 }
 
+TEST(BytecodeDecoder, mixed_width_blocks_use_prefix_pcs)
+{
+    test::VmTestContext context;
+    CodeObject *code = context.compile_file(L"pass\n");
+    constexpr uint8_t w16 = uint8_t(Bytecode::Wide16);
+    constexpr uint8_t w32 = uint8_t(Bytecode::Wide32);
+    code->code = {/*  0 */ uint8_t(Bytecode::Enter),
+                  0,
+                  0,
+                  /*  3 */ w16,
+                  uint8_t(Bytecode::JumpIfTrue),
+                  0,
+                  1,
+                  /*  7 */ w16,
+                  uint8_t(Bytecode::FinishJumpIfTrue),
+                  9,
+                  0,
+                  /* 11 */ w32,
+                  uint8_t(Bytecode::LdaSmi),
+                  0,
+                  0,
+                  0,
+                  0x80,
+                  /* 17 */ uint8_t(Bytecode::LoopJump),
+                  0xef,
+                  0xff,
+                  /* 20 */ w32,
+                  uint8_t(Bytecode::LdaConstant),
+                  0xff,
+                  0xff,
+                  0xff,
+                  0xff,
+                  /* 26 */ uint8_t(Bytecode::Return),
+                  /* 27 */ w16,
+                  uint8_t(Bytecode::LdaSmi),
+                  0,
+                  0x80,
+                  /* 31 */ uint8_t(Bytecode::Return)};
+    code->source_offsets.resize(code->code.size());
+    code->exception_table.push_back({3, 11, 27});
+    code->inline_caches.operator_caches.resize(257);
+    BytecodeDecoder decoder(*code);
+    ASSERT_EQ(5u, decoder.blocks().size());
+    const auto &branch = find_block(decoder, 3);
+    const auto &body = find_block(decoder, 11);
+    const auto &exit = find_block(decoder, 20);
+    const auto &handler = find_block(decoder, 27);
+    ASSERT_EQ(1u, branch.instructions().size());
+    BytecodeInstruction jump = *branch.instructions().begin();
+    EXPECT_EQ(3u, jump.pc_offset());
+    EXPECT_EQ(OperandWidth::Wide16, jump.width());
+    EXPECT_EQ(Bytecode::JumpIfTrue, jump.encoded_opcode());
+    EXPECT_EQ(Bytecode::JumpIfTrue, jump.semantic_opcode());
+    EXPECT_EQ(7u, jump.continuation_pc_offset());
+    EXPECT_EQ(11u, jump.next_pc_offset());
+    EXPECT_EQ(20u, jump.jump_target_pc_offset());
+    EXPECT_EQ(256, jump.operands()[0].value);
+    EXPECT_NE(nullptr, jump.operator_cache());
+    EXPECT_EQ((std::vector<BytecodeBlockId>{body.id(), exit.id()}),
+              branch.successors());
+    ASSERT_EQ(1u, branch.protected_spans().size());
+    EXPECT_EQ(handler.id(), branch.protected_spans()[0].handler_block_id);
+    EXPECT_EQ(1u, branch.protected_spans()[0].end_instruction);
+
+    BytecodeInstruction tail = decode_instruction(*code, 7);
+    EXPECT_EQ(Bytecode::FinishJumpIfTrue, tail.encoded_opcode());
+    EXPECT_EQ(OperandWidth::Wide16, tail.width());
+    EXPECT_FALSE(tail.continuation_pc_offset());
+    EXPECT_EQ(jump.next_pc_offset(), tail.next_pc_offset());
+    EXPECT_EQ(jump.jump_target_pc_offset(), tail.jump_target_pc_offset());
+
+    BytecodeInstruction back = *body.instructions().rbegin();
+    EXPECT_EQ(OperandWidth::Default, back.width());
+    EXPECT_EQ(-17, back.operands()[0].value);
+    EXPECT_EQ(3u, back.jump_target_pc_offset());
+    EXPECT_EQ((std::vector<BytecodeBlockId>{branch.id()}), body.successors());
+    EXPECT_EQ(INT32_MIN, (*body.instructions().begin()).operands()[0].value);
+    EXPECT_EQ(UINT32_MAX, (*exit.instructions().begin()).operands()[0].value);
+    EXPECT_EQ(INT16_MIN, (*handler.instructions().begin()).operands()[0].value);
+}
+
+TEST(BytecodeDecoder, wide_method_registers_and_continuation_effects)
+{
+    test::VmTestContext context;
+    CodeObject *code = context.compile_file(L"pass\n");
+    code->n_temporaries = 40002;
+    code->interpreter_below_fp_slots = 40002;
+    constexpr uint8_t wide = uint8_t(Bytecode::Wide32);
+    code->code = {wide, uint8_t(Bytecode::LoadMethod),
+                  0x7f, 0xff,
+                  0xff, 0xff,  // receiver -129
+                  0,    0,
+                  0,    0x80,  // name index 2^31
+                  0,    0,
+                  1,    0,  // cache index 65536
+                  wide, uint8_t(Bytecode::FinishLoadMethod),
+                  0xc0, 0x63,
+                  0xff, 0xff};  // pair -40000
+    code->source_offsets.resize(code->code.size());
+
+    BytecodeInstruction method = decode_instruction(*code, 0);
+    EXPECT_EQ(OperandWidth::Wide32, method.width());
+    EXPECT_EQ(14u, method.continuation_pc_offset());
+    EXPECT_EQ(20u, method.next_pc_offset());
+    ASSERT_EQ(4u, method.operands().size());
+    EXPECT_EQ(code->register_for_frame_offset(-129),
+              method.operands()[0].value);
+    EXPECT_EQ(0x80000000u, method.operands()[1].value);
+    EXPECT_EQ(65536, method.operands()[2].value);
+    EXPECT_EQ(code->register_for_frame_offset(-40000),
+              method.operands()[3].value);
+    EXPECT_EQ(-129, method.sources().front().frame_offset);
+    EXPECT_EQ(-40000, method.destinations()[0].frame_offset);
+    EXPECT_EQ(-40001, method.destinations()[1].frame_offset);
+
+    BytecodeInstruction finish = decode_instruction(*code, 14);
+    EXPECT_EQ(method.next_pc_offset(), finish.next_pc_offset());
+    EXPECT_EQ(method.operands()[3].value, finish.operands()[0].value);
+    EXPECT_TRUE(finish.sources().front().is_accumulator());
+    EXPECT_EQ(-40001, finish.destinations()[1].frame_offset);
+}
+
+#ifndef NDEBUG
+TEST(BytecodeDecoderDeathTest, rejects_mismatched_continuations)
+{
+    test::VmTestContext context;
+    CodeObject *code = context.compile_file(L"pass\n");
+    code->code = {
+        uint8_t(Bytecode::Wide16), uint8_t(Bytecode::ToBool),          0, 0,
+        uint8_t(Bytecode::Wide32), uint8_t(Bytecode::FinishTruthiness)};
+    code->source_offsets.resize(code->code.size());
+    EXPECT_DEATH((void)decode_instruction(*code, 0), "continuation.width");
+    code->code[4] = uint8_t(Bytecode::Wide16);
+    code->code[5] = uint8_t(Bytecode::FinishTruthinessNot);
+    EXPECT_DEATH((void)BytecodeDecoder(*code), "continuation.opcode");
+}
+#endif
+
 TEST(BytecodeDecoder, exposes_entry_and_exception_handler_blocks)
 {
     test::VmTestContext context;
