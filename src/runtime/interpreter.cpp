@@ -333,10 +333,11 @@ namespace cl
         COMPLETE();
     }
 
-    template <const BytecodeFormatInfo &Layout>
     NOINLINE INTERP_CC Value module_global_name_error(PARAMS)
     {
-        uint32_t name_idx = read_operand<Layout, 0>(pc);
+        BytecodeHeader header = read_bytecode_header(pc);
+        uint32_t name_idx =
+            uint32_t(read_operand(pc, header.layout().operand(0)));
         TValue<String> name = TValue<String>::from_value_assumed(
             code_object->constant_table[name_idx].value());
         ExceptionalTarget target = set_name_error_and_resolve_frame_exit(
@@ -862,12 +863,9 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_drain_active_exception_into(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DrainActiveExceptionInto)
-                .format_info(Width);
         if(!thread->has_pending_exception())
         {
             MUSTTAIL return active_exception_required_system_error(ARGS);
@@ -883,8 +881,8 @@ namespace cl
             MUSTTAIL return active_exception_required_system_error(ARGS);
         }
 
-        START(layout.length());
-        RegisterIndex reg = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         fp[reg] = thread->pending_exception_object().raw_value();
         thread->clear_pending_exception();
         COMPLETE();
@@ -968,12 +966,10 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE INTERP_CC Value raise_unwind_with_context(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::RaiseUnwindWithContext).format_info(Width);
-        RegisterIndex context_reg = read_operand<layout, 0>(pc);
+        RegisterIndex context_reg = read_operand<Layout, 0>(pc);
         TValue<Exception> raised =
             make_raise_exception_object(thread, accumulator);
         INTERP_TRY(set_exception_context(thread, raised, fp[context_reg]));
@@ -3396,22 +3392,20 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width> static INTERP_CC Value op_lda_constant(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_lda_constant(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::LdaConstant).format_info(Width);
-        START(layout.length());
-        uint32_t index = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        uint32_t index = read_operand<Layout, 0>(pc);
         accumulator = code_object->constant_table[index];
         COMPLETE();
     }
 
-    template <OperandWidth Width> static INTERP_CC Value op_lda_smi(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_lda_smi(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::LdaSmi).format_info(Width);
-        START(layout.length());
-        int32_t smi = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        int32_t smi = read_operand<Layout, 0>(pc);
         accumulator = Value::from_smi(smi);
         COMPLETE();
     }
@@ -3437,23 +3431,20 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width> static INTERP_CC Value op_ldar(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_ldar(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::Ldar).format_info(Width);
-        START(layout.length());
-        RegisterIndex reg = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         accumulator = fp[reg];
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_load_local_checked(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::LoadLocalChecked).format_info(Width);
-        START(layout.length());
-        RegisterIndex reg = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         accumulator = fp[reg];
         if(unlikely(accumulator.is_not_present()))
         {
@@ -3462,23 +3453,20 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width> static INTERP_CC Value op_make_cell(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_make_cell(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::MakeCell).format_info(Width);
-        START(layout.length());
-        RegisterIndex reg = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         fp[reg] = thread->make_object_value<Cell>(fp[reg]).raw_value();
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_load_cell_checked(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::LoadCellChecked).format_info(Width);
-        START(layout.length());
-        RegisterIndex reg = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         accumulator = native_cast<Cell>(fp[reg])->value();
         if(unlikely(accumulator.is_not_present()))
         {
@@ -3487,22 +3475,20 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width> static INTERP_CC Value op_store_cell(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_store_cell(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::StoreCell).format_info(Width);
-        START(layout.length());
-        RegisterIndex reg = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         native_cast<Cell>(fp[reg])->set_value(thread, accumulator);
         COMPLETE();
     }
 
-    template <OperandWidth Width> static INTERP_CC Value op_del_cell(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_del_cell(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DelCell).format_info(Width);
-        START(layout.length());
-        RegisterIndex reg = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Cell *cell = native_cast<Cell>(fp[reg]);
         if(unlikely(cell->value().is_not_present()))
         {
@@ -3553,44 +3539,40 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width> static INTERP_CC Value op_star(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_star(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::Star).format_info(Width);
-        START(layout.length());
-        RegisterIndex reg = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         fp[reg] = accumulator;
         COMPLETE();
     }
 
-    template <OperandWidth Width> static INTERP_CC Value op_mov(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_mov(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::Mov).format_info(Width);
-        START(layout.length());
-        RegisterIndex dst = read_operand<layout, 0>(pc);
-        RegisterIndex src = read_operand<layout, 1>(pc);
+        START(Layout.length());
+        RegisterIndex dst = read_operand<Layout, 0>(pc);
+        RegisterIndex src = read_operand<Layout, 1>(pc);
         fp[dst] = fp[src];
         COMPLETE();
     }
 
-    template <OperandWidth Width> static INTERP_CC Value op_mov_smi(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_mov_smi(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::MovSmi).format_info(Width);
-        START(layout.length());
-        RegisterIndex dst = read_operand<layout, 0>(pc);
-        int32_t smi = read_operand<layout, 1>(pc);
+        START(Layout.length());
+        RegisterIndex dst = read_operand<Layout, 0>(pc);
+        int32_t smi = read_operand<Layout, 1>(pc);
         fp[dst] = Value::from_smi(smi);
         COMPLETE();
     }
 
-    template <OperandWidth Width> static INTERP_CC Value op_del_local(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_del_local(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DelLocal).format_info(Width);
-        START(layout.length());
-        RegisterIndex reg = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         if(unlikely(fp[reg].is_not_present()))
         {
             MUSTTAIL return unbound_local_error(ARGS);
@@ -3659,85 +3641,76 @@ namespace cl
         return load_module_global_from_plan(descriptor.plan);
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_lda_global_cache_miss(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::LdaGlobal).format_info(Width);
-        START(layout.length());
-        uint32_t name_idx = read_operand<layout, 0>(pc);
-        uint32_t cache_idx = read_operand<layout, 1>(pc);
+        START(Layout.length());
+        uint32_t name_idx = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 1>(pc);
         accumulator = load_module_global_on_cache_miss(thread, code_object,
                                                        name_idx, cache_idx);
         if(unlikely(accumulator.is_not_present()))
         {
-            MUSTTAIL return module_global_name_error<layout>(ARGS);
+            MUSTTAIL return module_global_name_error(ARGS);
         }
         COMPLETE();
     }
 
-    template <OperandWidth Width> static INTERP_CC Value op_lda_global(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_lda_global(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::LdaGlobal).format_info(Width);
-        START(layout.length());
-        uint32_t cache_idx = read_operand<layout, 1>(pc);
+        START(Layout.length());
+        uint32_t cache_idx = read_operand<Layout, 1>(pc);
         ModuleGlobalReadInlineCache &cache =
             code_object->inline_caches.module_global_read_caches[cache_idx];
         if(unlikely(!cache.matches()))
         {
-            MUSTTAIL return op_lda_global_cache_miss<Width>(ARGS);
+            MUSTTAIL return op_lda_global_cache_miss<Layout>(ARGS);
         }
         accumulator = load_module_global_slot_from_plan_inline(cache.slot);
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_lda_global_to_cache_miss(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::LdaGlobalTo).format_info(Width);
-        START(layout.length());
-        uint32_t name_idx = read_operand<layout, 0>(pc);
-        uint32_t cache_idx = read_operand<layout, 1>(pc);
+        START(Layout.length());
+        uint32_t name_idx = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 1>(pc);
         Value result = load_module_global_on_cache_miss(thread, code_object,
                                                         name_idx, cache_idx);
         if(unlikely(result.is_not_present()))
         {
             accumulator = result;
-            MUSTTAIL return module_global_name_error<layout>(ARGS);
+            MUSTTAIL return module_global_name_error(ARGS);
         }
-        RegisterIndex dest = read_operand<layout, 2>(pc);
+        RegisterIndex dest = read_operand<Layout, 2>(pc);
         fp[dest] = result;
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_lda_global_to(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::LdaGlobalTo).format_info(Width);
-        START(layout.length());
-        uint32_t cache_idx = read_operand<layout, 1>(pc);
+        START(Layout.length());
+        uint32_t cache_idx = read_operand<Layout, 1>(pc);
         ModuleGlobalReadInlineCache &cache =
             code_object->inline_caches.module_global_read_caches[cache_idx];
         if(unlikely(!cache.matches()))
         {
-            MUSTTAIL return op_lda_global_to_cache_miss<Width>(ARGS);
+            MUSTTAIL return op_lda_global_to_cache_miss<Layout>(ARGS);
         }
-        RegisterIndex dest = read_operand<layout, 2>(pc);
+        RegisterIndex dest = read_operand<Layout, 2>(pc);
         fp[dest] = load_module_global_slot_from_plan_inline(cache.slot);
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_sta_global_cache_miss(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::StaGlobal).format_info(Width);
-        START(layout.length());
-        uint32_t name_idx = read_operand<layout, 0>(pc);
-        uint32_t cache_idx = read_operand<layout, 1>(pc);
+        START(Layout.length());
+        uint32_t name_idx = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 1>(pc);
         TValue<String> name = TValue<String>::from_value_assumed(
             code_object->constant_table[name_idx].value());
         ModuleObject *module = code_object->get_defining_module().extract();
@@ -3762,29 +3735,27 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width> static INTERP_CC Value op_sta_global(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_sta_global(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::StaGlobal).format_info(Width);
-        START(layout.length());
-        uint32_t cache_idx = read_operand<layout, 1>(pc);
+        START(Layout.length());
+        uint32_t cache_idx = read_operand<Layout, 1>(pc);
         ModuleGlobalMutationInlineCache &cache =
             code_object->inline_caches.module_global_mutation_caches[cache_idx];
         if(unlikely(!cache.matches()))
         {
-            MUSTTAIL return op_sta_global_cache_miss<Width>(ARGS);
+            MUSTTAIL return op_sta_global_cache_miss<Layout>(ARGS);
         }
         store_module_global_from_store_existing_plan(
             thread, cache.store_existing, accumulator);
         COMPLETE();
     }
 
-    template <OperandWidth Width> static INTERP_CC Value op_del_global(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_del_global(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DelGlobal).format_info(Width);
-        START(layout.length());
-        uint32_t name_idx = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        uint32_t name_idx = read_operand<Layout, 0>(pc);
         TValue<String> name = TValue<String>::from_value_assumed(
             code_object->constant_table[name_idx].value());
         ModuleObject *module = code_object->get_defining_module().extract();
@@ -3792,13 +3763,13 @@ namespace cl
             resolve_module_global_delete_descriptor(thread, module, name);
         if(unlikely(!descriptor.is_found()))
         {
-            MUSTTAIL return module_global_name_error<layout>(ARGS);
+            MUSTTAIL return module_global_name_error(ARGS);
         }
         bool deleted =
             delete_module_global_from_plan(thread, module, descriptor.plan);
         if(unlikely(!deleted))
         {
-            MUSTTAIL return module_global_name_error<layout>(ARGS);
+            MUSTTAIL return module_global_name_error(ARGS);
         }
         COMPLETE();
     }
@@ -4429,12 +4400,11 @@ namespace cl
 #undef DEFINE_BITWISE_SMI_OPERATOR
 #undef DEFINE_BITWISE_REG_OPERATOR
 
-    template <OperandWidth Width> static INTERP_CC Value op_is(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_is(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::TestIs).format_info(Width);
-        START(layout.length());
-        RegisterIndex reg = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value a = fp[reg];
         Value b = accumulator;
 
@@ -4443,12 +4413,11 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width> static INTERP_CC Value op_is_not(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_is_not(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::TestIsNot).format_info(Width);
-        START(layout.length());
-        RegisterIndex reg = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value a = fp[reg];
         Value b = accumulator;
         accumulator =
@@ -4770,49 +4739,42 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_dict_promote_string_keyed_slow(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DictPromoteStringKeyed).format_info(Width);
-        START(layout.length());
-        RegisterIndex receiver_reg = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         TrustedDictBytecodeAccess::promote_string_keyed(
             thread, fp[receiver_reg].get_ptr<Dict>());
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_promote_string_keyed(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DictPromoteStringKeyed).format_info(Width);
-        RegisterIndex receiver_reg = read_operand<layout, 0>(pc);
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         Dict *dict = fp[receiver_reg].get_ptr<Dict>();
         if(unlikely(dict->get_shape() ==
                     thread->get_exact_dict_string_key_shape()))
         {
-            MUSTTAIL return op_dict_promote_string_keyed_slow<Width>(ARGS);
+            MUSTTAIL return op_dict_promote_string_keyed_slow<Layout>(ARGS);
         }
 
-        START(layout.length());
+        START(Layout.length());
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value
     op_dict_try_string_keyed_setdefault_string_shape(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DictTryStringKeyedSetDefault)
-                .format_info(Width);
-        START(layout.length());
-        RegisterIndex receiver_reg = read_operand<layout, 0>(pc);
-        RegisterIndex key_reg = read_operand<layout, 1>(pc);
-        RegisterIndex default_reg = read_operand<layout, 2>(pc);
-        RegisterIndex result_reg = read_operand<layout, 3>(pc);
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex key_reg = read_operand<Layout, 1>(pc);
+        RegisterIndex default_reg = read_operand<Layout, 2>(pc);
+        RegisterIndex result_reg = read_operand<Layout, 3>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         TrustedDictBytecodeAccess::StringKeyedSetDefaultResult result =
             TrustedDictBytecodeAccess::try_string_keyed_setdefault(
@@ -4823,39 +4785,34 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_try_string_keyed_setdefault(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DictTryStringKeyedSetDefault)
-                .format_info(Width);
-        RegisterIndex receiver_reg = read_operand<layout, 0>(pc);
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         Dict *dict = fp[receiver_reg].get_ptr<Dict>();
         if(unlikely(dict->get_shape() ==
                     thread->get_exact_dict_string_key_shape()))
         {
             MUSTTAIL return op_dict_try_string_keyed_setdefault_string_shape<
-                Width>(ARGS);
+                Layout>(ARGS);
         }
 
-        START(layout.length());
-        RegisterIndex result_reg = read_operand<layout, 3>(pc);
+        START(Layout.length());
+        RegisterIndex result_reg = read_operand<Layout, 3>(pc);
         fp[result_reg] = Value::None();
         accumulator = Value::False();
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value
     op_dict_try_string_keyed_pop_string_shape(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DictTryStringKeyedPop).format_info(Width);
-        START(layout.length());
-        RegisterIndex receiver_reg = read_operand<layout, 0>(pc);
-        RegisterIndex key_reg = read_operand<layout, 1>(pc);
-        RegisterIndex result_reg = read_operand<layout, 2>(pc);
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex key_reg = read_operand<Layout, 1>(pc);
+        RegisterIndex result_reg = read_operand<Layout, 2>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         TrustedDictBytecodeAccess::StringKeyedPopResult result =
             TrustedDictBytecodeAccess::try_string_keyed_pop(
@@ -4865,37 +4822,33 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_try_string_keyed_pop(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DictTryStringKeyedPop).format_info(Width);
-        RegisterIndex receiver_reg = read_operand<layout, 0>(pc);
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         Dict *dict = fp[receiver_reg].get_ptr<Dict>();
         if(unlikely(dict->get_shape() ==
                     thread->get_exact_dict_string_key_shape()))
         {
-            MUSTTAIL return op_dict_try_string_keyed_pop_string_shape<Width>(
+            MUSTTAIL return op_dict_try_string_keyed_pop_string_shape<Layout>(
                 ARGS);
         }
 
-        START(layout.length());
-        RegisterIndex result_reg = read_operand<layout, 2>(pc);
+        START(Layout.length());
+        RegisterIndex result_reg = read_operand<Layout, 2>(pc);
         fp[result_reg] = Value::None();
         accumulator = Value::from_smi(TrustedDictBytecodeAccess::PopGeneral);
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_probe_start(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DictProbeStart).format_info(Width);
-        START(layout.length());
-        RegisterIndex receiver_reg = read_operand<layout, 0>(pc);
-        RegisterIndex generation_reg = read_operand<layout, 1>(pc);
-        RegisterIndex hash_idx_reg = read_operand<layout, 2>(pc);
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex generation_reg = read_operand<Layout, 1>(pc);
+        RegisterIndex hash_idx_reg = read_operand<Layout, 2>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(accumulator.is_smi());
 
@@ -4911,14 +4864,12 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_probe_for_lookup(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DictProbeForLookup).format_info(Width);
-        START(layout.length());
-        RegisterIndex receiver_reg = read_operand<layout, 0>(pc);
-        RegisterIndex hash_idx_reg = read_operand<layout, 1>(pc);
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex hash_idx_reg = read_operand<Layout, 1>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(accumulator.is_smi());
         assert(fp[hash_idx_reg].is_smi());
@@ -4931,14 +4882,12 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_probe_for_insert(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DictProbeForInsert).format_info(Width);
-        START(layout.length());
-        RegisterIndex receiver_reg = read_operand<layout, 0>(pc);
-        RegisterIndex hash_idx_reg = read_operand<layout, 1>(pc);
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex hash_idx_reg = read_operand<Layout, 1>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(accumulator.is_smi());
         assert(fp[hash_idx_reg].is_smi());
@@ -4951,13 +4900,11 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_probe_advance(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DictProbeAdvance).format_info(Width);
-        START(layout.length());
-        RegisterIndex receiver_reg = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(accumulator.is_smi());
 
@@ -4969,13 +4916,11 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_entry_key(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DictEntryKey).format_info(Width);
-        START(layout.length());
-        RegisterIndex receiver_reg = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(accumulator.is_smi());
         accumulator = TrustedDictBytecodeAccess::entry_key(
@@ -4984,13 +4929,11 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_entry_value(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DictEntryValue).format_info(Width);
-        START(layout.length());
-        RegisterIndex receiver_reg = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(accumulator.is_smi());
         accumulator = TrustedDictBytecodeAccess::entry_value(
@@ -4999,17 +4942,15 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_entry_still_matches(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DictEntryStillMatches).format_info(Width);
-        START(layout.length());
-        RegisterIndex receiver_reg = read_operand<layout, 0>(pc);
-        RegisterIndex generation_reg = read_operand<layout, 1>(pc);
-        RegisterIndex hash_idx_reg = read_operand<layout, 2>(pc);
-        RegisterIndex entry_idx_reg = read_operand<layout, 3>(pc);
-        RegisterIndex candidate_key_reg = read_operand<layout, 4>(pc);
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex generation_reg = read_operand<Layout, 1>(pc);
+        RegisterIndex hash_idx_reg = read_operand<Layout, 2>(pc);
+        RegisterIndex entry_idx_reg = read_operand<Layout, 3>(pc);
+        RegisterIndex candidate_key_reg = read_operand<Layout, 4>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(fp[generation_reg].is_smi());
         assert(fp[hash_idx_reg].is_smi());
@@ -5025,48 +4966,42 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_dict_resize_for_insert_slow(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DictResizeForInsert).format_info(Width);
-        START(layout.length());
-        RegisterIndex receiver_reg = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         TrustedDictBytecodeAccess::resize_for_insert(
             thread, fp[receiver_reg].get_ptr<Dict>());
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_resize_for_insert(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DictResizeForInsert).format_info(Width);
-        RegisterIndex receiver_reg = read_operand<layout, 0>(pc);
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         if(unlikely(TrustedDictBytecodeAccess::needs_resize_for_insert(
                fp[receiver_reg].get_ptr<Dict>())))
         {
-            MUSTTAIL return op_dict_resize_for_insert_slow<Width>(ARGS);
+            MUSTTAIL return op_dict_resize_for_insert_slow<Layout>(ARGS);
         }
 
-        START(layout.length());
+        START(Layout.length());
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_insert_new(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DictInsertNew).format_info(Width);
-        START(layout.length());
-        RegisterIndex receiver_reg = read_operand<layout, 0>(pc);
-        RegisterIndex hash_idx_reg = read_operand<layout, 1>(pc);
-        RegisterIndex first_tombstone_idx_reg = read_operand<layout, 2>(pc);
-        RegisterIndex hash_reg = read_operand<layout, 3>(pc);
-        RegisterIndex key_reg = read_operand<layout, 4>(pc);
-        RegisterIndex value_reg = read_operand<layout, 5>(pc);
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex hash_idx_reg = read_operand<Layout, 1>(pc);
+        RegisterIndex first_tombstone_idx_reg = read_operand<Layout, 2>(pc);
+        RegisterIndex hash_reg = read_operand<Layout, 3>(pc);
+        RegisterIndex key_reg = read_operand<Layout, 4>(pc);
+        RegisterIndex value_reg = read_operand<Layout, 5>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(fp[hash_idx_reg].is_smi());
         assert(fp[hash_idx_reg].get_smi() >= 0);
@@ -5082,15 +5017,13 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_dict_overwrite_entry_slow(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DictOverwriteEntry).format_info(Width);
-        START(layout.length());
-        RegisterIndex receiver_reg = read_operand<layout, 0>(pc);
-        RegisterIndex entry_idx_reg = read_operand<layout, 1>(pc);
-        RegisterIndex value_reg = read_operand<layout, 2>(pc);
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex entry_idx_reg = read_operand<Layout, 1>(pc);
+        RegisterIndex value_reg = read_operand<Layout, 2>(pc);
         TrustedDictBytecodeAccess::overwrite_entry_slow(
             thread, fp[receiver_reg].get_ptr<Dict>(),
             static_cast<int32_t>(fp[entry_idx_reg].get_smi()), fp[value_reg]);
@@ -5098,15 +5031,13 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_overwrite_entry(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DictOverwriteEntry).format_info(Width);
-        START(layout.length());
-        RegisterIndex receiver_reg = read_operand<layout, 0>(pc);
-        RegisterIndex entry_idx_reg = read_operand<layout, 1>(pc);
-        RegisterIndex value_reg = read_operand<layout, 2>(pc);
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex entry_idx_reg = read_operand<Layout, 1>(pc);
+        RegisterIndex value_reg = read_operand<Layout, 2>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(fp[entry_idx_reg].is_smi());
         assert(fp[entry_idx_reg].get_smi() >= 0);
@@ -5114,19 +5045,17 @@ namespace cl
                fp[receiver_reg].get_ptr<Dict>(),
                static_cast<int32_t>(fp[entry_idx_reg].get_smi()),
                fp[value_reg])))
-            MUSTTAIL return op_dict_overwrite_entry_slow<Width>(ARGS);
+            MUSTTAIL return op_dict_overwrite_entry_slow<Layout>(ARGS);
         accumulator = Value::None();
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_delete_entry(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DictDeleteEntry).format_info(Width);
-        START(layout.length());
-        RegisterIndex receiver_reg = read_operand<layout, 0>(pc);
-        RegisterIndex hash_idx_reg = read_operand<layout, 1>(pc);
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex hash_idx_reg = read_operand<Layout, 1>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(fp[hash_idx_reg].is_smi());
         assert(fp[hash_idx_reg].get_smi() >= 0);
@@ -5349,13 +5278,11 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_function(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::CreateFunction).format_info(Width);
-        START(layout.length());
-        uint32_t index = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        uint32_t index = read_operand<Layout, 0>(pc);
         TValue<CodeObject> code_obj = TValue<CodeObject>::from_value_assumed(
             code_object->constant_table[index].value());
 
@@ -5367,15 +5294,12 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_function_with_defaults(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::CreateFunctionWithDefaults)
-                .format_info(Width);
-        START(layout.length());
-        uint32_t index = read_operand<layout, 0>(pc);
-        RegisterIndex defaults_reg = read_operand<layout, 1>(pc);
+        START(Layout.length());
+        uint32_t index = read_operand<Layout, 0>(pc);
+        RegisterIndex defaults_reg = read_operand<Layout, 1>(pc);
         TValue<CodeObject> code_obj = TValue<CodeObject>::from_value_assumed(
             code_object->constant_table[index].value());
         TValue<Tuple> defaults =
@@ -5390,15 +5314,12 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_function_with_closure(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::CreateFunctionWithClosure)
-                .format_info(Width);
-        START(layout.length());
-        uint32_t index = read_operand<layout, 0>(pc);
-        RegisterIndex closure_reg = read_operand<layout, 1>(pc);
+        START(Layout.length());
+        uint32_t index = read_operand<Layout, 0>(pc);
+        RegisterIndex closure_reg = read_operand<Layout, 1>(pc);
         TValue<CodeObject> code = TValue<CodeObject>::from_value_assumed(
             code_object->constant_table[index].value());
         TValue<Tuple> closure =
@@ -5412,16 +5333,13 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_function_with_defaults_and_closure(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::CreateFunctionWithDefaultsAndClosure)
-                .format_info(Width);
-        START(layout.length());
-        uint32_t index = read_operand<layout, 0>(pc);
-        RegisterIndex defaults_reg = read_operand<layout, 1>(pc);
-        RegisterIndex closure_reg = read_operand<layout, 2>(pc);
+        START(Layout.length());
+        uint32_t index = read_operand<Layout, 0>(pc);
+        RegisterIndex defaults_reg = read_operand<Layout, 1>(pc);
+        RegisterIndex closure_reg = read_operand<Layout, 2>(pc);
         TValue<CodeObject> code = TValue<CodeObject>::from_value_assumed(
             code_object->constant_table[index].value());
         TValue<Tuple> defaults =
@@ -5449,14 +5367,11 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_instance_known_class(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::CreateInstanceKnownClass)
-                .format_info(Width);
-        START(layout.length());
-        uint32_t index = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        uint32_t index = read_operand<Layout, 0>(pc);
         ClassObject *cls = native_cast<ClassObject>(
             code_object->constant_table[index].value());
         if(unlikely(cls->instance_native_layout_id() !=
@@ -5469,25 +5384,21 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value create_list_known_class_slow(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::CreateListKnownClass).format_info(Width);
-        START(layout.length());
-        uint32_t index = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        uint32_t index = read_operand<Layout, 0>(pc);
         TValue<ClassObject> cls = TValue<ClassObject>::from_value_assumed(
             code_object->constant_table[index].value());
         accumulator = allocate_default_list(thread, cls).raw_value();
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_list_known_class(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::CreateListKnownClass).format_info(Width);
-        uint32_t index = read_operand<layout, 0>(pc);
+        uint32_t index = read_operand<Layout, 0>(pc);
         TValue<ClassObject> cls = TValue<ClassObject>::from_value_assumed(
             code_object->constant_table[index].value());
         if(unlikely(cls.extract()->instance_native_layout_id() !=
@@ -5495,17 +5406,14 @@ namespace cl
         {
             MUSTTAIL return incompatible_instance_storage(ARGS);
         }
-        MUSTTAIL return create_list_known_class_slow<Width>(ARGS);
+        MUSTTAIL return create_list_known_class_slow<Layout>(ARGS);
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_exception_known_class(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::CreateExceptionKnownClass)
-                .format_info(Width);
-        START(layout.length());
-        uint32_t index = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        uint32_t index = read_operand<Layout, 0>(pc);
         TValue<ClassObject> cls = TValue<ClassObject>::from_value_assumed(
             code_object->constant_table[index].value());
         if(unlikely(cls.extract()->instance_native_layout_id() !=
@@ -5517,14 +5425,11 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_stop_iteration_known_class(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::CreateStopIterationKnownClass)
-                .format_info(Width);
-        START(layout.length());
-        uint32_t index = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        uint32_t index = read_operand<Layout, 0>(pc);
         TValue<ClassObject> cls = TValue<ClassObject>::from_value_assumed(
             code_object->constant_table[index].value());
         if(unlikely(cls.extract()->instance_native_layout_id() !=
@@ -5536,25 +5441,21 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value create_os_error_slow(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::CreateOSError).format_info(Width);
-        START(layout.length());
-        RegisterIndex reg = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         TValue<ClassObject> cls =
             TValue<ClassObject>::from_value_assumed(fp[reg]);
         accumulator = allocate_default_os_error(thread, cls).raw_value();
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_os_error(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::CreateOSError).format_info(Width);
-        RegisterIndex reg = read_operand<layout, 0>(pc);
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value cls_value = fp[reg];
         if(unlikely(
                !has_native_layout<ClassObject>(cls_value) ||
@@ -5563,16 +5464,14 @@ namespace cl
         {
             MUSTTAIL return incompatible_instance_storage(ARGS);
         }
-        MUSTTAIL return create_os_error_slow<Width>(ARGS);
+        MUSTTAIL return create_os_error_slow<Layout>(ARGS);
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_is_instance_of_known_class(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::IsInstanceOfKnownClass).format_info(Width);
-        START(layout.length());
-        uint32_t index = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        uint32_t index = read_operand<Layout, 0>(pc);
         ClassObject *target_class = native_cast<ClassObject>(
             code_object->constant_table[index].value());
         ClassObject *actual_class = thread->class_of_value(accumulator);
@@ -5584,13 +5483,12 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width> static INTERP_CC Value op_create_list(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_create_list(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::CreateList).format_info(Width);
-        START(layout.length());
-        RegisterIndex reg = read_operand<layout, 0>(pc);
-        uint32_t n_items = read_operand<layout, 1>(pc);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t n_items = read_operand<Layout, 1>(pc);
 
         TValue<List> list = thread->make_object_value<List>(thread, n_items);
         for(uint32_t idx = 0; idx < n_items; ++idx)
@@ -5603,13 +5501,11 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_list_append(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::ListAppend).format_info(Width);
-        START(layout.length());
-        RegisterIndex reg = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<List>(fp[reg]));
         List *builder = fp[reg].get_ptr<List>();
         assert(builder->get_shape() ==
@@ -5618,18 +5514,15 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value
     op_dict_try_string_keyed_insert_if_absent(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DictTryStringKeyedInsertIfAbsent)
-                .format_info(Width);
-        START(layout.length());
-        RegisterIndex dict_reg = read_operand<layout, 0>(pc);
-        RegisterIndex key_reg = read_operand<layout, 1>(pc);
-        RegisterIndex value_reg = read_operand<layout, 2>(pc);
-        RegisterIndex result_reg = read_operand<layout, 3>(pc);
+        START(Layout.length());
+        RegisterIndex dict_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex key_reg = read_operand<Layout, 1>(pc);
+        RegisterIndex value_reg = read_operand<Layout, 2>(pc);
+        RegisterIndex result_reg = read_operand<Layout, 3>(pc);
         assert(has_native_layout<Dict>(fp[dict_reg]));
         Dict *dict = fp[dict_reg].get_ptr<Dict>();
         fp[result_reg] = Value::None();
@@ -5652,15 +5545,13 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_dict_next_entry(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::DictNextEntry).format_info(Width);
-        START(layout.length());
-        RegisterIndex source_reg = read_operand<layout, 0>(pc);
-        RegisterIndex index_reg = read_operand<layout, 1>(pc);
-        RegisterIndex entry_reg = read_operand<layout, 2>(pc);
+        START(Layout.length());
+        RegisterIndex source_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex index_reg = read_operand<Layout, 1>(pc);
+        RegisterIndex entry_reg = read_operand<Layout, 2>(pc);
         assert(has_native_layout<Dict>(fp[source_reg]));
         assert(fp[index_reg].is_smi() && fp[index_reg].get_smi() >= 0);
         size_t index = static_cast<size_t>(fp[index_reg].get_smi());
@@ -5676,16 +5567,14 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_build_call_keywords(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::BuildCallKeywords).format_info(Width);
         Shape *shape = accumulator.is_ptr()
                            ? accumulator.get_ptr<Object>()->get_shape()
                            : nullptr;
-        RegisterIndex callable_reg = read_operand<layout, 0>(pc);
-        RegisterIndex dict_reg = read_operand<layout, 1>(pc);
+        RegisterIndex callable_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex dict_reg = read_operand<Layout, 1>(pc);
         const bool exact_general =
             shape == thread->get_exact_dict_general_shape();
         bool copy_source = shape == thread->get_exact_dict_string_key_shape();
@@ -5712,7 +5601,7 @@ namespace cl
             fp[dict_reg] =
                 accumulator.get_ptr<Dict>()->copy(thread).raw_value();
             accumulator = Value::None();
-            START(layout.length());
+            START(Layout.length());
             COMPLETE();
         }
         // Install the fresh destination before callbacks; normal helper returns
@@ -5725,7 +5614,7 @@ namespace cl
                 : thread->get_machine()->call_keyword_mapping_function();
         DispatchTableEntry target = enter_function_frame_from_positional_args(
             accumulator, thread, fp, pc, dispatch, code_object, function,
-            {args + 2, 3}, layout.length(), FunctionCallAdaptation::FixedArity);
+            {args + 2, 3}, Layout.length(), FunctionCallAdaptation::FixedArity);
         if(target != nullptr)
         {
             MUSTTAIL return target(ARGS);
@@ -5734,13 +5623,11 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_merge_call_keywords(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::MergeCallKeywords).format_info(Width);
-        RegisterIndex callable_reg = read_operand<layout, 0>(pc);
-        RegisterIndex dict_reg = read_operand<layout, 1>(pc);
+        RegisterIndex callable_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex dict_reg = read_operand<Layout, 1>(pc);
         assert(has_native_layout<Dict>(fp[dict_reg]));
         Shape *source_shape = accumulator.is_ptr()
                                   ? accumulator.get_ptr<Object>()->get_shape()
@@ -5760,7 +5647,7 @@ namespace cl
                 MUSTTAIL return propagate_pending_exception(ARGS);
             }
             accumulator = Value::None();
-            START(layout.length());
+            START(Layout.length());
             COMPLETE();
         }
         Value args[] = {accumulator, fp[dict_reg], fp[callable_reg]};
@@ -5771,7 +5658,7 @@ namespace cl
                 : thread->get_machine()->call_keyword_mapping_function();
         DispatchTableEntry target = enter_function_frame_from_positional_args(
             accumulator, thread, fp, pc, dispatch, code_object, function,
-            {args + 2, 3}, layout.length(), FunctionCallAdaptation::FixedArity);
+            {args + 2, 3}, Layout.length(), FunctionCallAdaptation::FixedArity);
         if(target != nullptr)
         {
             MUSTTAIL return target(ARGS);
@@ -5780,15 +5667,13 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_add_call_keyword(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::AddCallKeyword).format_info(Width);
-        RegisterIndex callable_reg = read_operand<layout, 0>(pc);
-        RegisterIndex dict_reg = read_operand<layout, 1>(pc);
-        uint32_t key_index = read_operand<layout, 2>(pc);
-        RegisterIndex value_reg = read_operand<layout, 3>(pc);
+        RegisterIndex callable_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex dict_reg = read_operand<Layout, 1>(pc);
+        uint32_t key_index = read_operand<Layout, 2>(pc);
+        RegisterIndex value_reg = read_operand<Layout, 3>(pc);
         TValue<String> key = TValue<String>::from_value_assumed(
             code_object->constant_table[key_index].value());
         assert(is_exact_string(thread, key.raw_value()));
@@ -5805,7 +5690,7 @@ namespace cl
                 MUSTTAIL return propagate_pending_exception(ARGS);
             }
             accumulator = Value::None();
-            START(layout.length());
+            START(Layout.length());
             COMPLETE();
         }
         Value args[] = {fp[value_reg], key.raw_value(), fp[dict_reg],
@@ -5814,7 +5699,7 @@ namespace cl
             thread->get_machine()->call_keyword_add_function();
         DispatchTableEntry target = enter_function_frame_from_positional_args(
             accumulator, thread, fp, pc, dispatch, code_object, function,
-            {args + 3, 4}, layout.length(), FunctionCallAdaptation::FixedArity);
+            {args + 3, 4}, Layout.length(), FunctionCallAdaptation::FixedArity);
         if(target != nullptr)
         {
             MUSTTAIL return target(ARGS);
@@ -5823,12 +5708,10 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_list_extend(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::ListExtend).format_info(Width);
-        RegisterIndex builder_reg = read_operand<layout, 0>(pc);
+        RegisterIndex builder_reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<List>(fp[builder_reg]));
         List *builder = fp[builder_reg].get_ptr<List>();
         assert(builder->get_shape() == thread->get_exact_list_shape());
@@ -5839,14 +5722,14 @@ namespace cl
         {
             builder->extend_from_tuple(thread, source.get_ptr<Tuple>());
             accumulator = Value::None();
-            START(layout.length());
+            START(Layout.length());
             COMPLETE();
         }
         if(source_shape == thread->get_exact_list_shape())
         {
             builder->extend_from_list(thread, source.get_ptr<List>());
             accumulator = Value::None();
-            START(layout.length());
+            START(Layout.length());
             COMPLETE();
         }
 
@@ -5855,7 +5738,7 @@ namespace cl
             thread->get_machine()->list_extend_function();
         DispatchTableEntry target = enter_function_frame_from_positional_args(
             accumulator, thread, fp, pc, dispatch, code_object, function,
-            {args + 1, 2}, layout.length(), FunctionCallAdaptation::FixedArity);
+            {args + 1, 2}, Layout.length(), FunctionCallAdaptation::FixedArity);
         if(target != nullptr)
         {
             MUSTTAIL return target(ARGS);
@@ -5864,13 +5747,11 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_list_to_tuple(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::ListToTuple).format_info(Width);
-        START(layout.length());
-        RegisterIndex reg = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<List>(fp[reg]));
         List *builder = fp[reg].get_ptr<List>();
         assert(builder->get_shape() ==
@@ -5879,18 +5760,16 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_to_exact_tuple_slow(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::ToExactTuple).format_info(Width);
-        RegisterIndex source_reg = read_operand<layout, 0>(pc);
+        RegisterIndex source_reg = read_operand<Layout, 0>(pc);
 
         TValue<Function> function =
             thread->get_machine()->iterable_to_exact_tuple_function();
         DispatchTableEntry target = enter_function_frame_from_positional_args(
             accumulator, thread, fp, pc, dispatch, code_object, function,
-            {fp + source_reg, 1}, layout.length(),
+            {fp + source_reg, 1}, Layout.length(),
             FunctionCallAdaptation::FixedArity);
         if(target != nullptr)
         {
@@ -5900,18 +5779,16 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_to_exact_list_slow(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::ToExactList).format_info(Width);
-        RegisterIndex source_reg = read_operand<layout, 0>(pc);
+        RegisterIndex source_reg = read_operand<Layout, 0>(pc);
 
         TValue<Function> function =
             thread->get_machine()->iterable_to_exact_list_function();
         DispatchTableEntry target = enter_function_frame_from_positional_args(
             accumulator, thread, fp, pc, dispatch, code_object, function,
-            {fp + source_reg, 1}, layout.length(),
+            {fp + source_reg, 1}, Layout.length(),
             FunctionCallAdaptation::FixedArity);
         if(target != nullptr)
         {
@@ -5921,47 +5798,42 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_to_exact_tuple(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::ToExactTuple).format_info(Width);
-        RegisterIndex source_reg = read_operand<layout, 0>(pc);
+        RegisterIndex source_reg = read_operand<Layout, 0>(pc);
         Value source = fp[source_reg];
         if(likely(source.is_ptr() && source.get_ptr<Object>()->get_shape() ==
                                          thread->get_exact_tuple_shape()))
         {
             accumulator = source;
-            START(layout.length());
+            START(Layout.length());
             COMPLETE();
         }
-        MUSTTAIL return op_to_exact_tuple_slow<Width>(ARGS);
+        MUSTTAIL return op_to_exact_tuple_slow<Layout>(ARGS);
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_to_exact_list(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::ToExactList).format_info(Width);
-        RegisterIndex source_reg = read_operand<layout, 0>(pc);
+        RegisterIndex source_reg = read_operand<Layout, 0>(pc);
         Value source = fp[source_reg];
         if(likely(source.is_ptr() && source.get_ptr<Object>()->get_shape() ==
                                          thread->get_exact_list_shape()))
         {
             accumulator = source;
-            START(layout.length());
+            START(Layout.length());
             COMPLETE();
         }
-        MUSTTAIL return op_to_exact_list_slow<Width>(ARGS);
+        MUSTTAIL return op_to_exact_list_slow<Layout>(ARGS);
     }
 
-    template <OperandWidth Width> static INTERP_CC Value op_create_tuple(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_create_tuple(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::CreateTuple).format_info(Width);
-        START(layout.length());
-        RegisterIndex reg = read_operand<layout, 0>(pc);
-        uint32_t n_items = read_operand<layout, 1>(pc);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t n_items = read_operand<Layout, 1>(pc);
 
         accumulator =
             Tuple::from_frame_arguments(thread, fp, reg, n_items).raw_value();
@@ -5969,13 +5841,11 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_binary_slice(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::CreateBinarySlice).format_info(Width);
-        START(layout.length());
-        RegisterIndex start_reg = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        RegisterIndex start_reg = read_operand<Layout, 0>(pc);
 
         accumulator =
             make_slice(thread, fp[start_reg], accumulator, Value::None())
@@ -5984,14 +5854,12 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_ternary_slice(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::CreateTernarySlice).format_info(Width);
-        START(layout.length());
-        RegisterIndex start_reg = read_operand<layout, 0>(pc);
-        RegisterIndex stop_reg = read_operand<layout, 1>(pc);
+        START(Layout.length());
+        RegisterIndex start_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex stop_reg = read_operand<Layout, 1>(pc);
 
         accumulator =
             make_slice(thread, fp[start_reg], fp[stop_reg], accumulator)
@@ -6018,13 +5886,12 @@ namespace cl
         return Expected<TValue<Dict>>::ok(dict.value());
     }
 
-    template <OperandWidth Width> static INTERP_CC Value op_create_dict(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_create_dict(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::CreateDict).format_info(Width);
-        START(layout.length());
-        RegisterIndex reg = read_operand<layout, 0>(pc);
-        uint32_t n_items = read_operand<layout, 1>(pc);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t n_items = read_operand<Layout, 1>(pc);
         publish_native_frame(thread, fp, code_object);
         Expected<TValue<Dict>> dict =
             create_dict_literal(thread, fp, reg, n_items);
@@ -6043,12 +5910,11 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width> static INTERP_CC Value op_create_class(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_create_class(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::CreateClass).format_info(Width);
-        uint32_t body_const_offset = read_operand<layout, 0>(pc);
-        RegisterIndex first_arg_reg = read_operand<layout, 1>(pc);
+        uint32_t body_const_offset = read_operand<Layout, 0>(pc);
+        RegisterIndex first_arg_reg = read_operand<Layout, 1>(pc);
         TValue<CodeObject> body_code = TValue<CodeObject>::from_value_assumed(
             code_object->constant_table[body_const_offset].value());
 
@@ -6056,7 +5922,7 @@ namespace cl
                ClassBodyParameterCount);
         enter_code_object_frame_from_prepared_args(
             fp, pc, code_object, body_code.extract(), first_arg_reg,
-            layout.length());
+            Layout.length());
 
         START(0);
         COMPLETE();
@@ -6195,10 +6061,10 @@ namespace cl
         MUSTTAIL return raise_unwind(ARGS);
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_raise_unwind_with_context(PARAMS)
     {
-        MUSTTAIL return raise_unwind_with_context<Width>(ARGS);
+        MUSTTAIL return raise_unwind_with_context<Layout>(ARGS);
     }
 
     static INTERP_CC Value op_raise_bare(PARAMS)
@@ -6333,21 +6199,19 @@ namespace cl
         MUSTTAIL return op_call_positional_miss(ARGS);
     }
 
-    template <OperandWidth Width>
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_code_object(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::CallCodeObject).format_info(Width);
-        uint32_t const_offset = read_operand<layout, 0>(pc);
-        RegisterIndex first_arg_reg = read_operand<layout, 1>(pc);
-        uint32_t n_args = read_operand<layout, 2>(pc);
+        uint32_t const_offset = read_operand<Layout, 0>(pc);
+        RegisterIndex first_arg_reg = read_operand<Layout, 1>(pc);
+        uint32_t n_args = read_operand<Layout, 2>(pc);
         CodeObject *target_code_object = native_cast<CodeObject>(
             code_object->constant_table[const_offset].value());
         assert(n_args == target_code_object->function_signature.n_parameters);
         (void)n_args;
         enter_code_object_frame_from_prepared_args(
             fp, pc, code_object, target_code_object, first_arg_reg,
-            layout.length());
+            Layout.length());
 
         START(0);
         COMPLETE();
@@ -7398,13 +7262,12 @@ namespace cl
         __builtin_unreachable();
     }
 
-    template <OperandWidth Width> static INTERP_CC Value op_import_name(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_import_name(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::ImportName).format_info(Width);
-        START(layout.length());
-        uint32_t name_idx = read_operand<layout, 0>(pc);
-        uint32_t level = read_operand<layout, 1>(pc);
+        START(Layout.length());
+        uint32_t name_idx = read_operand<Layout, 0>(pc);
+        uint32_t level = read_operand<Layout, 1>(pc);
         Value fromlist = accumulator;
         publish_native_frame(thread, fp, code_object);
         accumulator =
@@ -7419,12 +7282,11 @@ namespace cl
         COMPLETE();
     }
 
-    template <OperandWidth Width> static INTERP_CC Value op_import_from(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_import_from(PARAMS)
     {
-        constexpr auto &layout =
-            bytecode_info(Bytecode::ImportFrom).format_info(Width);
-        START(layout.length());
-        uint32_t name_idx = read_operand<layout, 0>(pc);
+        START(Layout.length());
+        uint32_t name_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         accumulator = import_from(thread, accumulator,
                                   TValue<String>::from_value_assumed(
@@ -7744,7 +7606,8 @@ namespace cl
         tbl.table[size_t(Bytecode::name)] = handler;
 #define CL_SCALED_BYTECODE(name, format, control_flow, compound_role, handler) \
     if constexpr(supports_operand_width(Bytecode::name, Width))                \
-        tbl.table[size_t(Bytecode::name)] = handler<Width>;
+        tbl.table[size_t(Bytecode::name)] =                                    \
+            handler<bytecode_info(Bytecode::name).format_info(Width)>;
 #include "bytecode/bytecode.def"
 #undef CL_SCALED_BYTECODE
 #undef CL_BYTECODE
