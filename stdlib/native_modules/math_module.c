@@ -70,6 +70,16 @@ static clover_handle math_binary(clover_context *ctx, clover_handle left,
     return math_float_result(ctx, result);
 }
 
+static double pow_with_domain_check(double base, double exponent)
+{
+    if(base == 0.0 && isfinite(exponent) && exponent < 0.0)
+    {
+        // A NaN from these inputs signals a domain error to math_binary.
+        return NAN;
+    }
+    return pow(base, exponent);
+}
+
 #define MATH_UNARY_WRAPPER(wrapper_name, c_func, can_overflow)                 \
     static clover_handle wrapper_name(clover_context *ctx,                     \
                                       clover_handle value)                     \
@@ -114,7 +124,7 @@ MATH_UNARY_WRAPPER(math_tanh, tanh, 0)
 MATH_BINARY_WRAPPER(math_atan2, atan2, 0)
 MATH_BINARY_WRAPPER(math_copysign, copysign, 0)
 MATH_BINARY_WRAPPER(math_fmod, fmod, 0)
-MATH_BINARY_WRAPPER(math_pow, pow, 1)
+MATH_BINARY_WRAPPER(math_pow, pow_with_domain_check, 1)
 MATH_BINARY_WRAPPER(math_remainder, remainder, 0)
 
 static clover_handle math_ceil(clover_context *ctx, clover_handle value)
