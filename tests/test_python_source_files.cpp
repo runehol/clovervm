@@ -158,6 +158,15 @@ TEST(HeavyPythonSourceFiles,
     }
 }
 
+TEST(HeavyPythonSourceFiles, FloatPowerSurvivesEverySafepointReclamation)
+{
+    std::wstring source = read_source_file("tests/python/float_power.py");
+    cl::test::VmTestContext context;
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
 TEST(HeavyPythonSourceFiles, BoundMethodSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/test_bound_method.py");
