@@ -179,6 +179,37 @@ class TestCase:
         if not first != second:
             self.fail(msg)
 
+    def assertAlmostEqual(self, first, second, places=None, msg=None, delta=None):
+        if first == second:
+            return
+        if delta is not None and places is not None:
+            raise TypeError("specify delta or places not both")
+        diff = abs(first - second)
+        if delta is not None:
+            if diff <= delta:
+                return
+        else:
+            if places is None:
+                places = 7
+            if round(diff, places) == 0:
+                return
+        self.fail(msg)
+
+    def assertNotAlmostEqual(self, first, second, places=None, msg=None, delta=None):
+        if delta is not None and places is not None:
+            raise TypeError("specify delta or places not both")
+        diff = abs(first - second)
+        if not (first == second):
+            if delta is not None:
+                if diff > delta:
+                    return
+            else:
+                if places is None:
+                    places = 7
+                if round(diff, places) != 0:
+                    return
+        self.fail(msg)
+
     def assertLess(self, a, b, msg=None):
         if not a < b:
             self.fail(msg)
