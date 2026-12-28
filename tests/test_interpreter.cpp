@@ -1371,6 +1371,27 @@ TEST(Interpreter, integer_literal_can_be_bigint)
                   L"288_230_376_151_711_744 == int('288230376151711744')\n"));
 }
 
+TEST(Interpreter, prefixed_integer_literals)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::from_smi(1), context.run_file(L"0x1\n"));
+    EXPECT_EQ(Value::from_smi(7), context.run_file(L"0o7\n"));
+    EXPECT_EQ(Value::from_smi(1), context.run_file(L"0b1\n"));
+    EXPECT_EQ(Value::from_smi(-65296), context.run_file(L"-0X_Ff_10\n"));
+    EXPECT_EQ(Value::from_smi(56), context.run_file(L"0O_7_0\n"));
+    EXPECT_EQ(Value::from_smi(2), context.run_file(L"0B_1_0\n"));
+
+    expect_string_value(context.run_file(L"str(0x1_0000_0000_0000_0001)\n"),
+                        L"18446744073709551617");
+    expect_string_value(
+        context.run_file(L"str(0o2_000_000_000_000_000_000_001)\n"),
+        L"18446744073709551617");
+    expect_string_value(
+        context.run_file(L"str(0b1_00000000_00000000_00000000_00000000"
+                         L"_00000000_00000000_00000000_00000001)\n"),
+        L"18446744073709551617");
+}
+
 TEST(Interpreter, negative_integer_literal_can_be_bigint)
 {
     test::VmTestContext context;
