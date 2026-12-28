@@ -44,6 +44,8 @@ expect_cli(launcher-version 0 "^clovervm " "^$" --version plain.py)
 set(pathlib_project "${TEST_DIR}/pathlib-project")
 file(MAKE_DIRECTORY "${pathlib_project}/scripts" "${pathlib_project}/nested/dir")
 file(REMOVE "${pathlib_project}/missing" "${pathlib_project}/absent.dat")
+file(REMOVE "${pathlib_project}/nested/dir/first" "${pathlib_project}/nested/dir/second"
+    "${pathlib_project}/nested/dir/renamed")
 configure_file("${CMAKE_CURRENT_LIST_DIR}/pathlib_filesystem.py"
     "${pathlib_project}/scripts/pathlib_filesystem.py" COPYONLY)
 file(WRITE "${pathlib_project}/LOGICS.md" "café\r\nnext\rlast\n")

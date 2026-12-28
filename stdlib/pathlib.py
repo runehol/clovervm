@@ -273,6 +273,49 @@ class PurePosixPath:
         return self.__class__("/".join(parts))
 
 
+class _PathDirectoryIterator:
+    def __init__(self, path_type, prefix, names):
+        self._path_type = path_type
+        self._prefix = prefix
+        self._names = iter(names)
+        self._running = False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self._running:
+            raise ValueError("generator already executing")
+        names = self._names
+        if names is None:
+            raise StopIteration
+
+        # If advancing or constructing the child raises, leave the iterator closed.
+        self._names = None
+        name = next(names)
+        self._running = True
+        try:
+            child = self._path_type(self._prefix + name)
+        except StopIteration:
+            raise RuntimeError("generator raised StopIteration")
+        finally:
+            self._running = False
+        self._names = names
+        return child
+
+
+def _path_stat_or_none(path, follow_symlinks):
+    import os
+
+    stat_path = os.stat if follow_symlinks else os.lstat
+    try:
+        return stat_path(str(path))
+    except OSError:
+        return None
+    except ValueError:
+        return None
+
+
 class Path(PurePosixPath):
     """A POSIX path with filesystem resolution and file I/O."""
 
@@ -280,6 +323,31 @@ class Path(PurePosixPath):
         import os
 
         return self.__class__(os.path._realpath(str(self), strict))
+
+    def iterdir(self):
+        """Iterate over paths to the immediate children in arbitrary order."""
+        import os
+
+        path = str.__str__(str(self))
+        names = os.listdir(path)
+        if path == ".":
+            prefix = ""
+        elif path.endswith("/"):
+            prefix = path
+        else:
+            prefix = path + "/"
+        return _PathDirectoryIterator(self.__class__, prefix, names)
+
+    def exists(self, *, follow_symlinks=True):
+        """Return whether this path exists."""
+        return _path_stat_or_none(self, follow_symlinks) is not None
+
+    def is_dir(self, *, follow_symlinks=True):
+        """Return whether this path refers to a directory."""
+        import stat
+
+        st = _path_stat_or_none(self, follow_symlinks)
+        return st is not None and stat.S_ISDIR(st[stat.ST_MODE])
 
     def is_file(self, *, follow_symlinks=True):
         import os
