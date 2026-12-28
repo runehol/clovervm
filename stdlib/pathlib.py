@@ -359,6 +359,41 @@ class Path(PurePosixPath):
         st = os.path._stat_or_none(os.lstat, path)
         return st is not None and stat.S_ISREG(st[stat.ST_MODE])
 
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """Create this directory, optionally creating missing parents."""
+        import os
+
+        try:
+            os.mkdir(str(self), mode)
+        except FileNotFoundError:
+            if not parents:
+                raise
+            parent = self.parent
+            if parent is self:
+                raise
+            parent.mkdir(parents=True, exist_ok=True)
+            self.mkdir(mode, parents=False, exist_ok=exist_ok)
+        except OSError:
+            # The OS can report errors other than EEXIST for an existing directory.
+            if not exist_ok or not self.is_dir():
+                raise
+
+    def unlink(self, missing_ok=False):
+        """Remove this file or symlink."""
+        import os
+
+        try:
+            os.unlink(str(self))
+        except FileNotFoundError:
+            if not missing_ok:
+                raise
+
+    def rmdir(self):
+        """Remove this directory if it is empty."""
+        import os
+
+        os.rmdir(str(self))
+
     def open(self, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
         """Open this path through the shared stream factory."""
         import io

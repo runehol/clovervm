@@ -3,6 +3,7 @@
 import errno
 import io
 import os
+import stat
 import _textio
 from pathlib import Path, PurePosixPath
 
@@ -484,3 +485,104 @@ check_text_cleanup(text_path)
 
 if has_fd_dir:
     assert sorted(os.listdir(fd_dir)) == before
+
+
+mutation_dir_link = root / "mutation-dir-link"
+mutation_dangling = root / "mutation-dangling"
+
+
+def check_mkdir():
+    base = root / "created"
+    leaf = base / "parent" / "leaf"
+
+    def access_mode(path):
+        return os.stat(str(path))[stat.ST_MODE] & 0o777
+
+    old_umask = os.umask(0o027)
+    try:
+        error = expect_error(FileNotFoundError, leaf.mkdir, exist_ok=True)
+        assert error.errno == errno.ENOENT and error.filename == str(leaf)
+        assert not base.exists()
+        assert leaf.mkdir(0o700, True) is None
+        assert access_mode(base) == 0o750
+        assert access_mode(leaf.parent) == 0o750
+        assert access_mode(leaf) == 0o700
+        assert leaf.mkdir(mode=0o777, parents=True, exist_ok=True) is None
+        assert access_mode(leaf) == 0o700
+        expect_error(FileExistsError, leaf.mkdir, parents=True)
+        expect_error(OSError, base.rmdir)
+    finally:
+        os.umask(old_umask)
+        for directory in (leaf, leaf.parent, base):
+            try:
+                os.rmdir(str(directory))
+            except FileNotFoundError:
+                pass
+
+    assert mutation_dir_link.mkdir(exist_ok=True) is None
+    expect_error(FileExistsError, mutation_dir_link.mkdir)
+    for path in (logics, absolute, mutation_dangling):
+        expect_error(FileExistsError, path.mkdir, parents=True, exist_ok=True)
+    error = expect_error(FileExistsError, (mutation_dangling / "child").mkdir, parents=True)
+    assert error.filename == str(mutation_dangling)
+    error = expect_error(NotADirectoryError, (logics / "child").mkdir, parents=True, exist_ok=True)
+    assert error.errno == errno.ENOTDIR
+    expect_error(ValueError, nul.mkdir, parents=True, exist_ok=True)
+    expect_error(TypeError, root.mkdir, "bad", exist_ok=True)
+    expect_error(TypeError, root.mkdir, parent_mode=0o700)
+
+
+def check_mkdir_error_precedence():
+    mkdir = os.mkdir
+    for failure in (PermissionError(errno.EACCES, "injected"),
+                    FileNotFoundError(errno.ENOENT, "injected")):
+        calls = []
+
+        def fail(path, mode):
+            calls.append(path)
+            raise failure
+
+        os.mkdir = fail
+        try:
+            if isinstance(failure, PermissionError):
+                assert root.mkdir(exist_ok=True) is None
+                assert expect_error(PermissionError, logics.mkdir, exist_ok=True) is failure
+                assert calls == [str(root), str(logics)]
+            else:
+                assert expect_error(FileNotFoundError, Path(".").mkdir,
+                                    parents=True, exist_ok=True) is failure
+                assert calls == ["."]
+        finally:
+            os.mkdir = mkdir
+
+
+def check_path_removal():
+    empty = mutation_dir_link / "empty"
+    try:
+        assert empty.mkdir() is None
+        expect_error(OSError, empty.unlink, missing_ok=True)
+        assert empty.rmdir() is None
+    finally:
+        try:
+            os.rmdir(str(empty))
+        except FileNotFoundError:
+            pass
+    expect_error(FileNotFoundError, empty.rmdir)
+    expect_error(TypeError, empty.rmdir, True)
+    expect_error(NotADirectoryError, logics.rmdir)
+    expect_error(NotADirectoryError, mutation_dir_link.rmdir)
+    expect_error(NotADirectoryError, (logics / "child").unlink, missing_ok=True)
+    expect_error(ValueError, nul.unlink, missing_ok=True)
+
+    assert mutation_dangling.unlink() is None
+    assert not mutation_dangling.exists(follow_symlinks=False)
+    expect_error(FileNotFoundError, mutation_dangling.unlink)
+    assert (mutation_dangling / "child").unlink(missing_ok=True) is None
+    assert mutation_dir_link.unlink(True) is None
+    assert not mutation_dir_link.exists(follow_symlinks=False)
+    assert (root / "nested" / "dir").is_dir()
+
+
+check_mkdir()
+check_mkdir_error_precedence()
+check_path_removal()

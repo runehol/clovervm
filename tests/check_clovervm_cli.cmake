@@ -60,6 +60,8 @@ file(CREATE_LINK "${long_link_prefix}LOGICS.md" "${pathlib_project}/long" SYMBOL
 file(CREATE_LINK "missing" "${pathlib_project}/dangling" SYMBOLIC)
 file(CREATE_LINK "cycle" "${pathlib_project}/cycle" SYMBOLIC)
 file(CREATE_LINK "LOGICS.md/" "${pathlib_project}/trailing" SYMBOLIC)
+file(CREATE_LINK "nested/dir" "${pathlib_project}/mutation-dir-link" SYMBOLIC)
+file(CREATE_LINK "missing-mutation-target" "${pathlib_project}/mutation-dangling" SYMBOLIC)
 expect_cli(pathlib-filesystem 0 "^$" "^$" pathlib-check.py)
 
 expect_cli(unknown-launcher-option 1 "^$" "launcher-unknown" --launcher-unknown plain.py)
