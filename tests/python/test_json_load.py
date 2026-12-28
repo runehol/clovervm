@@ -76,6 +76,45 @@ def check_decode_error(stream, text, pos, line, column):
         assert False
 
 
+def test_pairs_and_constant_read_timing():
+    events = []
+
+    class FalsyConstant:
+        def __init__(self, events):
+            self.events = events
+
+        def __bool__(self):
+            self.events.append("constant setup")
+            return False
+
+    def pairs_hook(pairs):
+        events.append("pairs")
+        return pairs
+
+    reader = RecordingReader(events, '{"z":Infinity,"a":{},"z":2}')
+    assert json.load(reader, parse_constant=FalsyConstant(events),
+                     object_pairs_hook=pairs_hook) == [
+        ("z", float("inf")), ("a", []), ("z", 2)
+    ]
+    assert events == ["lookup", ("read", (), {}), "constant setup", "pairs", "pairs"]
+    events.clear()
+
+    failure = KeyError("constant")
+
+    def fail(token):
+        events.append(token)
+        raise failure
+
+    reader = RecordingReader(events, '{"z":-Infinity}')
+    try:
+        json.load(reader, parse_constant=fail, object_pairs_hook=pairs_hook)
+    except KeyError as error:
+        assert error is failure
+        assert events == ["lookup", ("read", (), {}), "-Infinity"]
+    else:
+        assert False
+
+
 def test_text_streams():
     text = '{"city":"Z\u00fcrich","scores":[1,2]}\n'
     expected = {"city": "Z\u00fcrich", "scores": [1, 2]}
@@ -103,4 +142,5 @@ def test_text_streams():
 
 
 test_reader_and_hooks()
+test_pairs_and_constant_read_timing()
 test_text_streams()
