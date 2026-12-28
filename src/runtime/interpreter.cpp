@@ -3427,10 +3427,12 @@ namespace cl
         COMPLETE();
     }
 
-    static INTERP_CC Value op_ldar(PARAMS)
+    template <OperandWidth Width> static INTERP_CC Value op_ldar(PARAMS)
     {
-        START(2);
-        int32_t reg = int8_t(pc[1]);
+        constexpr auto &layout =
+            bytecode_info(Bytecode::Ldar).format_info(Width);
+        START(layout.length());
+        RegisterIndex reg = read_operand<layout, 0>(pc);
         accumulator = fp[reg];
         COMPLETE();
     }
@@ -3529,31 +3531,35 @@ namespace cl
         COMPLETE();
     }
 
-    static INTERP_CC Value op_star(PARAMS)
+    template <OperandWidth Width> static INTERP_CC Value op_star(PARAMS)
     {
-        START(2);
-        int32_t reg = int8_t(pc[1]);
+        constexpr auto &layout =
+            bytecode_info(Bytecode::Star).format_info(Width);
+        START(layout.length());
+        RegisterIndex reg = read_operand<layout, 0>(pc);
         fp[reg] = accumulator;
-
         COMPLETE();
     }
 
-    static INTERP_CC Value op_mov(PARAMS)
+    template <OperandWidth Width> static INTERP_CC Value op_mov(PARAMS)
     {
-        START(3);
-        int32_t dst_reg = int8_t(pc[1]);
-        int32_t src_reg = int8_t(pc[2]);
-        fp[dst_reg] = fp[src_reg];
-
+        constexpr auto &layout =
+            bytecode_info(Bytecode::Mov).format_info(Width);
+        START(layout.length());
+        RegisterIndex dst = read_operand<layout, 0>(pc);
+        RegisterIndex src = read_operand<layout, 1>(pc);
+        fp[dst] = fp[src];
         COMPLETE();
     }
 
-    static INTERP_CC Value op_mov_smi(PARAMS)
+    template <OperandWidth Width> static INTERP_CC Value op_mov_smi(PARAMS)
     {
-        START(bytecode_length(Bytecode::MovSmi));
-        int32_t dst_reg = int8_t(pc[1]);
-        int8_t smi = pc[2];
-        fp[dst_reg] = Value::from_smi(smi);
+        constexpr auto &layout =
+            bytecode_info(Bytecode::MovSmi).format_info(Width);
+        START(layout.length());
+        RegisterIndex dst = read_operand<layout, 0>(pc);
+        int32_t smi = read_operand<layout, 1>(pc);
+        fp[dst] = Value::from_smi(smi);
         COMPLETE();
     }
 

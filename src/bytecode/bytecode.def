@@ -5,11 +5,11 @@ CL_BYTECODE(LdaTrue, NoOperands, Sequential, None, op_lda_true)
 CL_BYTECODE(LdaFalse, NoOperands, Sequential, None, op_lda_false)
 CL_BYTECODE(LdaNone, NoOperands, Sequential, None, op_lda_none)
 
-CL_BYTECODE(Ldar, Register, Sequential, None, op_ldar)
+CL_SCALED_BYTECODE(Ldar, Register, Sequential, None, op_ldar)
 CL_BYTECODE(LoadLocalChecked, Register, Sequential, None, op_load_local_checked)
 CL_BYTECODE(Enter, SlotCountU16, Sequential, None, op_enter)
-CL_BYTECODE(Star, Register, Sequential, None, op_star)
-CL_BYTECODE(Mov, RegisterRegister, Sequential, None, op_mov)
+CL_SCALED_BYTECODE(Star, Register, Sequential, None, op_star)
+CL_SCALED_BYTECODE(Mov, RegisterRegister, Sequential, None, op_mov)
 CL_BYTECODE(Ldar0, NoOperands, Sequential, None, op_ldar0)
 CL_BYTECODE(Ldar1, NoOperands, Sequential, None, op_ldar1)
 CL_BYTECODE(Ldar2, NoOperands, Sequential, None, op_ldar2)
@@ -375,7 +375,7 @@ CL_BYTECODE(CreateFunctionWithClosure, ConstantRegister, Sequential, None,
 CL_BYTECODE(CreateFunctionWithDefaultsAndClosure, ConstantRegisterRegister,
             Sequential, None, op_create_function_with_defaults_and_closure)
 
-CL_BYTECODE(MovSmi, RegisterSmi, Sequential, None, op_mov_smi)
+CL_SCALED_BYTECODE(MovSmi, RegisterSmi, Sequential, None, op_mov_smi)
 CL_BYTECODE(LdaGlobalTo, ConstantModuleGlobalReadCacheRegister, Sequential,
             None, op_lda_global_to)
 CL_BYTECODE(GetItemFrom, RegisterRegisterOperatorCache, Sequential, None,

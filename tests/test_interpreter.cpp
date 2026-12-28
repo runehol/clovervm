@@ -10,6 +10,7 @@
 #include "builtin_types/tuple.h"
 #include "builtin_types/tuple_iterator.h"
 #include "bytecode/bytecode_decoder.h"
+#include "bytecode/bytecode_operands.h"
 #include "bytecode/code_object_builder.h"
 #include "bytecode/code_object_print.h"
 #include "compiler/codegen.h"
@@ -458,6 +459,56 @@ TEST(Interpreter, lda_smi_sign_extends_each_width_and_resumes_compact_dispatch)
               run({uint8_t(Bytecode::Wide16), load, 0, 0x80}));
     EXPECT_EQ(Value::from_smi(INT32_MIN),
               run({uint8_t(Bytecode::Wide32), load, 0, 0, 0, 0x80}));
+}
+
+TEST(Interpreter, mixed_width_register_transfers_preserve_accumulator)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    constexpr Bytecode w16 = Bytecode::Wide16;
+    constexpr Bytecode w32 = Bytecode::Wide32;
+    auto run = [&](std::optional<RegisterIndex> result = std::nullopt) {
+        CodeObject *code = context.compile_file(L"pass\n");
+        code->n_temporaries = 32772;
+        code->interpreter_below_fp_slots = 32772;
+        code->code = {uint8_t(Bytecode::Enter), 4, 0x80,
+                      uint8_t(Bytecode::LdaSmi), 42};
+        auto emit = [&](Bytecode prefix, Bytecode opcode,
+                        std::initializer_list<int32_t> operands) {
+            size_t start = code->code.size();
+            code->code.push_back(uint8_t(prefix));
+            code->code.push_back(uint8_t(opcode));
+            const auto &layout =
+                read_bytecode_header(code->code.data() + start).layout();
+            ASSERT_EQ(layout.operand_count, operands.size());
+            code->code.resize(start + layout.length());
+            size_t index = 0;
+            for(int32_t value: operands)
+                write_operand(code->code.data() + start,
+                              layout.operand(index++), value);
+        };
+
+        emit(w16, Bytecode::Star, {-129});
+        emit(w32, Bytecode::Mov, {-32769, -129});
+        emit(w16, Bytecode::MovSmi, {-129, INT16_MIN});
+        emit(w16, Bytecode::Mov, {-130, -129});
+        emit(w32, Bytecode::MovSmi, {-32770, INT32_MIN});
+        emit(w32, Bytecode::Star, {-32771});
+        if(result.has_value())
+        {
+            code->code.push_back(uint8_t(Bytecode::LdaNone));
+            emit(*result < INT16_MIN ? w32 : w16, Bytecode::Ldar, {*result});
+        }
+        code->code.push_back(uint8_t(Bytecode::Return));
+        code->source_offsets.resize(code->code.size());
+        return context.thread()->run_clovervm_code_object(code);
+    };
+
+    EXPECT_EQ(Value::from_smi(42), run());
+    EXPECT_EQ(Value::from_smi(42), run(-32771));
+    EXPECT_EQ(Value::from_smi(42), run(-32769));
+    EXPECT_EQ(Value::from_smi(INT16_MIN), run(-130));
+    EXPECT_EQ(Value::from_smi(INT32_MIN), run(-32770));
 }
 
 TEST(Interpreter, trace_wide_instructions_once_at_prefix_pcs)
