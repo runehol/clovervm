@@ -2675,7 +2675,7 @@ namespace cl
     static ALWAYSINLINE DispatchTableEntry dispatch_cached_unary_operator(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
         CodeObject *&code_object, Value &accumulator,
-        OperatorDispatchTableId table_id, uint8_t cache_idx, Value operand0,
+        OperatorDispatchTableId table_id, uint32_t cache_idx, Value operand0,
         const uint8_t *next_pc)
     {
         OperatorInlineCache &cache =
@@ -4116,33 +4116,37 @@ namespace cl
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_negate_dispatch(PARAMS)
     {
-        uint8_t cache_idx = pc[1];
+        uint32_t cache_idx = read_operand<Layout, 0>(pc);
         Value a = accumulator;
         DispatchTableEntry next_dispatch_fun = dispatch_cached_unary_operator(
             thread, fp, pc, dispatch, code_object, accumulator,
-            OperatorDispatchTableId::Neg, cache_idx, a, pc + 2);
+            OperatorDispatchTableId::Neg, cache_idx, a, pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_plus_dispatch(PARAMS)
     {
-        uint8_t cache_idx = pc[1];
+        uint32_t cache_idx = read_operand<Layout, 0>(pc);
         Value a = accumulator;
         DispatchTableEntry next_dispatch_fun = dispatch_cached_unary_operator(
             thread, fp, pc, dispatch, code_object, accumulator,
-            OperatorDispatchTableId::Pos, cache_idx, a, pc + 2);
+            OperatorDispatchTableId::Pos, cache_idx, a, pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_invert_dispatch(PARAMS)
     {
-        uint8_t cache_idx = pc[1];
+        uint32_t cache_idx = read_operand<Layout, 0>(pc);
         Value a = accumulator;
         DispatchTableEntry next_dispatch_fun = dispatch_cached_unary_operator(
             thread, fp, pc, dispatch, code_object, accumulator,
-            OperatorDispatchTableId::Invert, cache_idx, a, pc + 2);
+            OperatorDispatchTableId::Invert, cache_idx, a,
+            pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
@@ -4670,13 +4674,14 @@ namespace cl
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_negate(PARAMS)
     {
-        START(2);
+        START(Layout.length());
         Value a = accumulator;
         if(unlikely(A_NOT_SMI()))
         {
-            MUSTTAIL return op_negate_dispatch(ARGS);
+            MUSTTAIL return op_negate_dispatch<Layout>(ARGS);
         }
 
         if(unlikely(__builtin_sub_overflow(0, a.as.integer,
@@ -4684,31 +4689,33 @@ namespace cl
         {
             accumulator.as.integer = static_cast<int64_t>(
                 uint64_t{0} - static_cast<uint64_t>(accumulator.as.integer));
-            MUSTTAIL return op_negate_dispatch(ARGS);
+            MUSTTAIL return op_negate_dispatch<Layout>(ARGS);
         }
 
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_plus(PARAMS)
     {
-        START(2);
+        START(Layout.length());
         Value a = accumulator;
         if(unlikely(A_NOT_SMI()))
         {
-            MUSTTAIL return op_plus_dispatch(ARGS);
+            MUSTTAIL return op_plus_dispatch<Layout>(ARGS);
         }
 
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_invert(PARAMS)
     {
-        START(2);
+        START(Layout.length());
         Value a = accumulator;
         if(unlikely(A_NOT_SMI()))
         {
-            MUSTTAIL return op_invert_dispatch(ARGS);
+            MUSTTAIL return op_invert_dispatch<Layout>(ARGS);
         }
 
         accumulator.as.integer =

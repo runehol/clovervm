@@ -15558,6 +15558,97 @@ TEST_P(WideOperands, general_dict_probes_and_mutations)
     EXPECT_EQ(19u, native_cast<Dict>(values->item_unchecked(6))->size());
 }
 
+TEST_P(WideOperands, unary_smi_fast_paths_and_negation_overflow)
+{
+    auto &caches = code->inline_caches.operator_caches;
+    caches.resize(index + 4);
+    code->constant_table.emplace_back(Value::from_smi(kMinSmi));
+    emit(Bytecode::LdaSmi, {13});
+    emit(Bytecode::Neg, {index});
+    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Pos, {index + 1});
+    emit(Bytecode::Star, {-2});
+    emit(Bytecode::Invert, {index + 2});
+    emit(Bytecode::Star, {-3});
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Neg, {index + 3});
+    emit(Bytecode::Star, {-4});
+    emit(Bytecode::CreateTuple, {-1, 4});
+    finish();
+    for(int i = 0; i < 2; ++i)
+    {
+        Value result = context.thread()->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        EXPECT_EQ(Value::from_smi(-13), values->item_unchecked(0));
+        EXPECT_EQ(Value::from_smi(-13), values->item_unchecked(1));
+        EXPECT_EQ(Value::from_smi(12), values->item_unchecked(2));
+        Value promoted = values->item_unchecked(3);
+        ASSERT_TRUE(has_native_layout<BigInt>(promoted));
+        EXPECT_EQ(-kMinSmi, bigint_to_int64(context.thread(),
+                                            promoted.get_ptr<BigInt>()->view())
+                                .value());
+        for(int32_t site = 0; site < 3; ++site)
+            EXPECT_TRUE(caches[index + site].trusted_handler.is_null());
+        EXPECT_FALSE(caches[index + 3].trusted_handler.is_null());
+    }
+}
+
+TEST_P(WideOperands, unary_calls_resume_after_wide_cache_indices)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> operand(thread, context.run_file(LR"(
+class Operand:
+    def __neg__(self): return 11
+    def __pos__(self): return 22
+    def __invert__(self): return 33
+Operand()
+)"));
+    ASSERT_FALSE(operand.value().is_exception_marker());
+    code->constant_table.emplace_back(operand.value());
+    auto &caches = code->inline_caches.operator_caches;
+    caches.resize(index + 3);
+    int32_t site = 0;
+    for(Bytecode op: {Bytecode::Neg, Bytecode::Pos, Bytecode::Invert})
+    {
+        emit(Bytecode::LdaConstant, {0});
+        emit(op, {index + site});
+        emit(Bytecode::Star, {-1 - site});
+        ++site;
+    }
+    emit(Bytecode::CreateTuple, {-1, 3});
+    finish();
+    for(int i = 0; i < 2; ++i)
+    {
+        Value result = thread->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        for(int32_t j = 0; j < 3; ++j)
+        {
+            EXPECT_EQ(Value::from_smi(11 * (j + 1)), values->item_unchecked(j));
+            EXPECT_NE(nullptr, caches[index + j].function);
+            EXPECT_EQ(nullptr, caches[j].function);
+        }
+    }
+}
+
+TEST_P(WideOperands, unary_error_dispatches_from_the_prefix)
+{
+    code->inline_caches.operator_caches.resize(index + 1);
+    code->code.push_back(uint8_t(Bytecode::LdaNone));
+    uint32_t start = uint32_t(code->code.size());
+    emit(Bytecode::Invert, {index});
+    code->code.push_back(uint8_t(Bytecode::Return));
+    code->exception_table.push_back(
+        {start, start + 1, uint32_t(code->code.size())});
+    emit(Bytecode::DrainActiveExceptionInto, {first});
+    emit(Bytecode::Ldar, {first});
+    Value error = run();
+    ASSERT_TRUE(has_native_layout<ExceptionObject>(error));
+    EXPECT_EQ(context.thread()->class_for_builtin_name(L"TypeError"),
+              context.thread()->class_of_value(error));
+}
+
 TEST_P(WideOperands, item_and_membership_sites_use_wide_operator_caches)
 {
     RegisterIndex receiver = first, key = first - 1, value = first - 2;

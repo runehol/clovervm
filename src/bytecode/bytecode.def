@@ -208,10 +208,10 @@ CL_BYTECODE(ToBoolNot, OperatorCacheWithContinuation, Sequential, Truthiness,
             op_to_bool_not)
 CL_BYTECODE(FinishTruthinessNot, NoOperands, Sequential, TruthinessContinuation,
             op_finish_truthiness<TruthinessCompletion::NotBool>)
-CL_BYTECODE(Neg, OperatorCache, Sequential, None, op_negate)
-CL_BYTECODE(Pos, OperatorCache, Sequential, None, op_plus)
+CL_SCALED_BYTECODE(Neg, OperatorCache, Sequential, None, op_negate)
+CL_SCALED_BYTECODE(Pos, OperatorCache, Sequential, None, op_plus)
 CL_BYTECODE(Sqrt, NoOperands, Sequential, None, op_sqrt)
-CL_BYTECODE(Invert, OperatorCache, Sequential, None, op_invert)
+CL_SCALED_BYTECODE(Invert, OperatorCache, Sequential, None, op_invert)
 CL_BYTECODE(CanonicalizeHash, NoOperands, Sequential, None,
             op_canonicalize_hash)
 
