@@ -3005,21 +3005,7 @@ namespace cl
         Method,
     };
 
-    template <AttributeReadMode Mode>
-    static constexpr uint32_t attribute_read_length =
-        bytecode_length(Mode == AttributeReadMode::Method ? Bytecode::LoadMethod
-                                                          : Bytecode::LoadAttr);
-    static constexpr uint32_t method_load_continuation_offset =
-        bytecode_info(Bytecode::LoadMethod).format_info().continuation_offset;
-    static_assert(method_load_continuation_offset ==
-                  bytecode_length(Bytecode::LoadAttr));
-
-    static ALWAYSINLINE int32_t method_pair_operand(const uint8_t *pc)
-    {
-        return int8_t(pc[method_load_continuation_offset + 1]);
-    }
-
-    static ALWAYSINLINE void write_method_pair(Value *fp, int32_t pair,
+    static ALWAYSINLINE void write_method_pair(Value *fp, RegisterIndex pair,
                                                Value callable, Value receiver)
     {
         fp[pair] = callable;
@@ -3034,17 +3020,17 @@ namespace cl
     }
 
     static ALWAYSINLINE void
-    write_split_method_pair(Value *fp, const uint8_t *pc, Value base,
+    write_split_method_pair(Value *fp, RegisterIndex pair, Value base,
                             const AttributeReadPlan &plan, Value selected)
     {
         if(plan.kind == AttributeReadPlanKind::BindFunctionReceiver)
         {
-            write_method_pair(fp, method_pair_operand(pc), selected, base);
+            write_method_pair(fp, pair, selected, base);
             return;
         }
 
         assert(plan.kind == AttributeReadPlanKind::StaticMethodGet);
-        write_method_pair(fp, method_pair_operand(pc),
+        write_method_pair(fp, pair,
                           native_cast<StaticMethod>(selected)->wrapped(),
                           Value::not_present());
     }
@@ -3053,7 +3039,8 @@ namespace cl
     enter_exact_property_fget(ThreadState *thread, Value *&fp,
                               const uint8_t *&pc, void *&dispatch,
                               CodeObject *&code_object, Value &accumulator,
-                              Value getter, uint32_t instr_len)
+                              Value getter, RegisterIndex reg,
+                              uint32_t instr_len)
     {
         auto cached_target = CL_TRY(resolve_call_target(thread, getter));
         ResolvedCallTarget target =
@@ -3068,15 +3055,18 @@ namespace cl
 
         return enter_resolved_positional_call(
             thread, fp, pc, dispatch, code_object, accumulator, target.function,
-            {fp + int8_t(pc[1]), 1, target.receiver}, instr_len);
+            {fp + reg, 1, target.receiver}, instr_len);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_load_attr_descriptor_hit(PARAMS)
     {
-        constexpr uint32_t call_instr_len = bytecode_length(Bytecode::LoadAttr);
-        Value receiver = fp[int8_t(pc[1])];
+        constexpr uint32_t call_instr_len = Layout.entry_length();
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
+        Value receiver = fp[reg];
         const AttributeReadPlan &plan =
-            code_object->inline_caches.attribute_read_caches[pc[3]].plan;
+            code_object->inline_caches.attribute_read_caches[cache_idx].plan;
         assert(plan.path == AttributeReadPlanPath::InstanceClassChain);
         assert(plan.storage_owner != nullptr);
 
@@ -3090,7 +3080,8 @@ namespace cl
         {
             INTERP_TRY(assign_dispatch_entry(
                 enter_exact_property_fget(thread, fp, pc, dispatch, code_object,
-                                          accumulator, getter, call_instr_len),
+                                          accumulator, getter, reg,
+                                          call_instr_len),
                 jit_entry));
         }
         else
@@ -3110,13 +3101,13 @@ namespace cl
         COMPLETE();
     }
 
-    template <AttributeReadMode Mode>
+    template <const BytecodeFormatInfo &Layout, AttributeReadMode Mode>
     NOINLINE static INTERP_CC Value op_load_attr_cache_miss(PARAMS)
     {
-        START(attribute_read_length<Mode>);
-        int32_t reg = int8_t(pc[1]);
-        uint8_t const_offset = pc[2];
-        uint8_t cache_idx = pc[3];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t const_offset = read_operand<Layout, 1>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[reg];
         TValue<String> attr_name = TValue<String>::from_value_assumed(
             code_object->constant_table[const_offset].value());
@@ -3136,7 +3127,8 @@ namespace cl
                 {
                     cache.populate(thread, code_object, receiver, descriptor);
                 }
-                write_split_method_pair(fp, pc, receiver, descriptor.plan,
+                write_split_method_pair(fp, read_operand<Layout, 3>(pc),
+                                        receiver, descriptor.plan,
                                         descriptor.lookup_value);
                 COMPLETE();
             }
@@ -3165,7 +3157,7 @@ namespace cl
                 descriptor.plan.adaptation =
                     function_call_adaptation_for_positional_call(function, 3);
                 cache.populate(thread, code_object, receiver, descriptor);
-                MUSTTAIL return op_load_attr_descriptor_hit(ARGS);
+                MUSTTAIL return op_load_attr_descriptor_hit<Layout>(ARGS);
             }
 
             if(descriptor.generic_getter.is_not_present())
@@ -3180,8 +3172,7 @@ namespace cl
                 INTERP_TRY(assign_dispatch_entry(
                     enter_resolved_positional_call(
                         thread, fp, pc, dispatch, code_object, accumulator,
-                        function, {args + 2, 3},
-                        bytecode_length(Bytecode::LoadAttr)),
+                        function, {args + 2, 3}, Layout.entry_length()),
                     jit_entry));
                 if(jit_entry != nullptr)
                 {
@@ -3203,7 +3194,7 @@ namespace cl
             accumulator = result;
             if constexpr(Mode == AttributeReadMode::Method)
             {
-                write_method_pair(fp, method_pair_operand(pc), result,
+                write_method_pair(fp, read_operand<Layout, 3>(pc), result,
                                   Value::not_present());
             }
             COMPLETE();
@@ -3214,7 +3205,7 @@ namespace cl
             {
                 MUSTTAIL return attribute_error(ARGS);
             }
-            write_method_pair(fp, method_pair_operand(pc), accumulator,
+            write_method_pair(fp, read_operand<Layout, 3>(pc), accumulator,
                               Value::not_present());
         }
         if(descriptor.is_cacheable())
@@ -3252,14 +3243,16 @@ namespace cl
             });
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_store_attr_cached_slow(PARAMS);
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_store_attr_cache_miss(PARAMS)
     {
-        START(4);
-        int32_t reg = int8_t(pc[1]);
-        uint8_t const_offset = pc[2];
-        uint8_t cache_idx = pc[3];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t const_offset = read_operand<Layout, 1>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[reg];
         TValue<String> attr_name = TValue<String>::from_value_assumed(
             code_object->constant_table[const_offset].value());
@@ -3280,7 +3273,7 @@ namespace cl
                         MUSTTAIL return wrong_arity_error(ARGS);
                     }
                     cache.populate(thread, code_object, receiver, descriptor);
-                    MUSTTAIL return op_store_attr_cached_slow(ARGS);
+                    MUSTTAIL return op_store_attr_cached_slow<Layout>(ARGS);
                 }
                 INTERP_TRY(invoke_descriptor_mutation(
                     thread, fp, pc, code_object, accumulator, descriptor.plan,
@@ -3354,12 +3347,13 @@ namespace cl
         MUSTTAIL return attribute_assignment_error(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_del_attr_cache_miss(PARAMS)
     {
-        START(4);
-        int32_t reg = int8_t(pc[1]);
-        uint8_t const_offset = pc[2];
-        uint8_t cache_idx = pc[3];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t const_offset = read_operand<Layout, 1>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[reg];
         TValue<String> attr_name = TValue<String>::from_value_assumed(
             code_object->constant_table[const_offset].value());
@@ -3774,18 +3768,18 @@ namespace cl
         COMPLETE();
     }
 
-    template <AttributeReadMode Mode>
+    template <const BytecodeFormatInfo &Layout, AttributeReadMode Mode>
     static ALWAYSINLINE INTERP_CC Value op_load_attribute(PARAMS)
     {
-        START(attribute_read_length<Mode>);
-        int32_t reg = int8_t(pc[1]);
-        uint8_t cache_idx = pc[3];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[reg];
         AttributeReadInlineCache &cache =
             code_object->inline_caches.attribute_read_caches[cache_idx];
         if(unlikely(!cache.matches(receiver)))
         {
-            MUSTTAIL return op_load_attr_cache_miss<Mode>(ARGS);
+            MUSTTAIL return op_load_attr_cache_miss<Layout, Mode>(ARGS);
         }
         if constexpr(Mode == AttributeReadMode::Method)
         {
@@ -3794,7 +3788,8 @@ namespace cl
                 Value selected =
                     read_plan_storage_owner(receiver, cache.plan)
                         ->read_storage_location(cache.plan.storage_location);
-                write_split_method_pair(fp, pc, receiver, cache.plan, selected);
+                write_split_method_pair(fp, read_operand<Layout, 3>(pc),
+                                        receiver, cache.plan, selected);
                 COMPLETE();
             }
         }
@@ -3803,11 +3798,11 @@ namespace cl
         if(unlikely(plan_status ==
                     AttributeLoadPlanStatus::RequiresDescriptorDispatch))
         {
-            MUSTTAIL return op_load_attr_descriptor_hit(ARGS);
+            MUSTTAIL return op_load_attr_descriptor_hit<Layout>(ARGS);
         }
         if(unlikely(plan_status == AttributeLoadPlanStatus::Slow))
         {
-            MUSTTAIL return op_load_attr_cache_miss<Mode>(ARGS);
+            MUSTTAIL return op_load_attr_cache_miss<Layout, Mode>(ARGS);
         }
         if constexpr(Mode == AttributeReadMode::Method)
         {
@@ -3815,34 +3810,41 @@ namespace cl
             {
                 MUSTTAIL return attribute_error(ARGS);
             }
-            write_method_pair(fp, method_pair_operand(pc), accumulator,
+            write_method_pair(fp, read_operand<Layout, 3>(pc), accumulator,
                               Value::not_present());
         }
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_load_attr(PARAMS)
     {
-        MUSTTAIL return op_load_attribute<AttributeReadMode::Value>(ARGS);
+        MUSTTAIL return op_load_attribute<Layout, AttributeReadMode::Value>(
+            ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_load_method(PARAMS)
     {
-        MUSTTAIL return op_load_attribute<AttributeReadMode::Method>(ARGS);
+        MUSTTAIL return op_load_attribute<Layout, AttributeReadMode::Method>(
+            ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_finish_load_method(PARAMS)
     {
-        START(2);
-        write_method_pair(fp, int8_t(pc[1]), accumulator, Value::not_present());
+        START(Layout.length());
+        write_method_pair(fp, read_operand<Layout, 0>(pc), accumulator,
+                          Value::not_present());
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_store_attr_cached_slow(PARAMS)
     {
-        START(4);
-        int32_t reg = int8_t(pc[1]);
-        uint8_t cache_idx = pc[3];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[reg];
         AttributeMutationInlineCache &cache =
             code_object->inline_caches.attribute_mutation_caches[cache_idx];
@@ -3883,59 +3885,65 @@ namespace cl
                                                   receiver));
             COMPLETE();
         }
-        MUSTTAIL return op_store_attr_cache_miss(ARGS);
+        MUSTTAIL return op_store_attr_cache_miss<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_store_attr(PARAMS)
     {
-        START(4);
-        int32_t reg = int8_t(pc[1]);
-        uint8_t cache_idx = pc[3];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[reg];
         AttributeMutationInlineCache &cache =
             code_object->inline_caches.attribute_mutation_caches[cache_idx];
         if(unlikely(!cache.matches(receiver)))
         {
-            MUSTTAIL return op_store_attr_cache_miss(ARGS);
+            MUSTTAIL return op_store_attr_cache_miss<Layout>(ARGS);
         }
         if(unlikely(!store_attr_from_plan_inline_fast(thread, receiver,
                                                       cache.plan, accumulator)))
         {
-            MUSTTAIL return op_store_attr_cached_slow(ARGS);
+            MUSTTAIL return op_store_attr_cached_slow<Layout>(ARGS);
         }
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_del_attr_cached_slow(PARAMS)
     {
-        START(4);
-        Value receiver = fp[int8_t(pc[1])];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
+        Value receiver = fp[reg];
         const AttributeMutationPlan &plan =
-            code_object->inline_caches.attribute_mutation_caches[pc[3]].plan;
+            code_object->inline_caches.attribute_mutation_caches[cache_idx]
+                .plan;
         if(plan.is_descriptor_delete())
         {
             INTERP_TRY(invoke_descriptor_mutation(thread, fp, pc, code_object,
                                                   accumulator, plan, receiver));
             COMPLETE();
         }
-        MUSTTAIL return op_del_attr_cache_miss(ARGS);
+        MUSTTAIL return op_del_attr_cache_miss<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_del_attr(PARAMS)
     {
-        START(4);
-        int32_t reg = int8_t(pc[1]);
-        uint8_t cache_idx = pc[3];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[reg];
         AttributeMutationInlineCache &cache =
             code_object->inline_caches.attribute_mutation_caches[cache_idx];
         if(unlikely(!cache.matches(receiver)))
         {
-            MUSTTAIL return op_del_attr_cache_miss(ARGS);
+            MUSTTAIL return op_del_attr_cache_miss<Layout>(ARGS);
         }
         if(unlikely(!cache.plan.is_delete_own_property()))
         {
-            MUSTTAIL return op_del_attr_cached_slow(ARGS);
+            MUSTTAIL return op_del_attr_cached_slow<Layout>(ARGS);
         }
         delete_attr_delete_own_property_inline_fast(thread, receiver,
                                                     cache.plan);

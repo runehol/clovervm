@@ -471,6 +471,13 @@ static void append_wide(CodeObject *code, Bytecode prefix, Bytecode opcode,
         read_bytecode_header(code->code.data() + start).layout();
     ASSERT_EQ(layout.operand_count, operands.size());
     code->code.resize(start + layout.length());
+    if(layout.continuation_offset)
+    {
+        size_t tail = start + layout.continuation_offset;
+        code->code[tail] = uint8_t(prefix);
+        code->code[tail + 1] = uint8_t(
+            continuation_opcode(opcode, bytecode_info(opcode).compound_role));
+    }
     size_t index = 0;
     for(int32_t value: operands)
         write_operand(code->code.data() + start, layout.operand(index++),
@@ -12967,7 +12974,8 @@ static void check_method_load_return_safepoint(
         return;
     }
     ++check.observations;
-    EXPECT_EQ(Bytecode::FinishLoadMethod, Bytecode(code->code[pc_offset]));
+    EXPECT_EQ(Bytecode::FinishLoadMethod,
+              read_bytecode_header(code->code.data() + pc_offset).opcode);
     EXPECT_EQ(code->interpreted_pc_for_offset(pc_offset), record.resume_pc);
     EXPECT_EQ(accumulator, record.accumulator_or_not_present);
     ASSERT_TRUE(accumulator.is_collectible_ptr());
@@ -15548,6 +15556,194 @@ TEST_P(WideOperands, general_dict_probes_and_mutations)
     EXPECT_EQ(Value::from_smi(20), values->item_unchecked(4));
     EXPECT_EQ(Value::from_smi(100), values->item_unchecked(5));
     EXPECT_EQ(19u, native_cast<Dict>(values->item_unchecked(6))->size());
+}
+
+TEST_P(WideOperands, attribute_store_load_and_delete_replay_cached_plans)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> base(thread, context.run_file(L"class C: pass\nC()\n"));
+    ASSERT_TRUE(has_native_layout<Instance>(base.value()));
+    code->constant_table.emplace_back(base.value());
+    code->constant_table.resize(index, Member<Value>(Value::None()));
+    code->constant_table.emplace_back(
+        interned_string(thread, L"x").raw_value());
+    auto &reads = code->inline_caches.attribute_read_caches;
+    auto &writes = code->inline_caches.attribute_mutation_caches;
+    reads.resize(index + 1);
+    writes.resize(index + 2);
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::LdaSmi, {42});
+    emit(Bytecode::StoreAttr, {first, index, index});
+    emit(Bytecode::LoadAttr, {first, index, index});
+    emit(Bytecode::Star, {first - 1});
+    emit(Bytecode::DelAttr, {first, index, index + 1});
+    emit(Bytecode::Ldar, {first - 1});
+    finish();
+    for(int i = 0; i < 2; ++i)
+    {
+        EXPECT_EQ(Value::from_smi(42), thread->run_clovervm_code_object(code));
+        EXPECT_TRUE(
+            load_attr(thread, base.value(), interned_string(thread, L"x"))
+                .is_not_present());
+        EXPECT_TRUE(writes[index].matches(base.value()));
+        EXPECT_NE(nullptr, reads[index].receiver_shape);
+        EXPECT_NE(nullptr, writes[index + 1].receiver_shape);
+        EXPECT_EQ(nullptr, reads[0].receiver_shape);
+        EXPECT_EQ(nullptr, writes[0].receiver_shape);
+        EXPECT_EQ(nullptr, writes[1].receiver_shape);
+    }
+}
+
+TEST_P(WideOperands, attribute_descriptor_mutations_and_getter_returns)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> base(thread, context.run_file(LR"(
+class Descriptor:
+    def __get__(self, obj, owner):
+        return obj.saved
+    def __set__(self, obj, value):
+        obj.saved = value + 1
+    def __delete__(self, obj):
+        obj.saved = 0
+class C:
+    x = Descriptor()
+C()
+)"));
+    ASSERT_FALSE(base.value().is_exception_marker());
+    code->constant_table.emplace_back(base.value());
+    code->constant_table.emplace_back(
+        interned_string(thread, L"x").raw_value());
+    code->inline_caches.attribute_read_caches.resize(1);
+    code->inline_caches.attribute_mutation_caches.resize(2);
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::LdaSmi, {41});
+    emit(Bytecode::StoreAttr, {first, 1, 0});
+    emit(Bytecode::LoadAttr, {first, 1, 0});
+    emit(Bytecode::Star, {first - 1});
+    emit(Bytecode::DelAttr, {first, 1, 1});
+    emit(Bytecode::Ldar, {first - 1});
+    finish();
+    for(int i = 0; i < 2; ++i)
+    {
+        EXPECT_EQ(Value::from_smi(42), thread->run_clovervm_code_object(code));
+        EXPECT_EQ(
+            Value::from_smi(0),
+            load_attr(thread, base.value(), interned_string(thread, L"saved")));
+    }
+}
+
+TEST_P(WideOperands, load_method_splits_binding_and_invalidates_on_replacement)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> base(thread, context.run_file(LR"(
+class C:
+    def method(self):
+        return 1
+C()
+)"));
+    ASSERT_FALSE(base.value().is_exception_marker());
+    TValue<String> name = interned_string(thread, L"method");
+    code->constant_table.emplace_back(base.value());
+    code->constant_table.resize(index, Member<Value>(Value::None()));
+    code->constant_table.emplace_back(name.raw_value());
+    auto &reads = code->inline_caches.attribute_read_caches;
+    reads.resize(index + 1);
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::LoadMethod, {first, index, index, first - 1});
+    emit(Bytecode::Ldar, {first - 2});
+    emit(Bytecode::TestIs, {first});
+    emit(Bytecode::Star, {first - 2});
+    emit(Bytecode::CreateTuple, {first - 1, 2});
+    finish();
+    auto check_pair = [&](Value callable, Value bound) {
+        Value result = thread->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *pair = native_cast<Tuple>(result);
+        EXPECT_EQ(callable, pair->item_unchecked(0));
+        EXPECT_EQ(bound, pair->item_unchecked(1));
+    };
+    ClassObject *cls = thread->class_of_value(base.value());
+    StackRoot<Value> function(thread, cls->get_own_property(name));
+    check_pair(function.value(), Value::True());
+    ASSERT_TRUE(reads[index].matches(base.value()));
+    check_pair(function.value(), Value::True());
+    ASSERT_TRUE(thread->class_of_value(base.value())
+                    ->set_own_property(thread, name, Value::from_smi(17))
+                    .value());
+    EXPECT_FALSE(reads[index].matches(base.value()));
+    check_pair(Value::from_smi(17), Value::False());
+}
+
+TEST_P(WideOperands, property_returns_to_prefixed_finish_load_method)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> base(thread, context.run_file(LR"(
+class C:
+    @property
+    def method(self):
+        return [42]
+C()
+)"));
+    ASSERT_FALSE(base.value().is_exception_marker());
+    code->constant_table.emplace_back(base.value());
+    code->constant_table.emplace_back(
+        interned_string(thread, L"method").raw_value());
+    code->inline_caches.attribute_read_caches.resize(index + 1);
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    uint32_t start = uint32_t(code->code.size());
+    emit(Bytecode::LoadMethod, {first, 1, index, first - 1});
+    emit(Bytecode::Ldar, {first - 1});
+    finish();
+    MethodLoadReturnCheck check{
+        code, start + (GetParam() == Bytecode::Wide16 ? 8u : 14u)};
+    ASSERT_EQ(uint8_t(GetParam()), code->code[check.continuation_pc]);
+    context.vm().set_safepoint_callback_for_testing(
+        check_method_load_return_safepoint, &check);
+    context.vm().start_forcing_safepoints(SafepointAction::TestPoll);
+    for(int i = 0; i < 2; ++i)
+    {
+        Value result = thread->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<List>(result));
+        EXPECT_EQ(Value::from_smi(42),
+                  native_cast<List>(result)->item_unchecked(0));
+    }
+    context.vm().stop_forcing_safepoints();
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    EXPECT_EQ(2u, check.observations);
+}
+
+TEST_P(WideOperands, method_getter_exception_reaches_caller)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> base(thread, context.run_file(LR"(
+class C:
+    @property
+    def method(self):
+        raise ValueError("getter failed")
+C()
+)"));
+    ASSERT_FALSE(base.value().is_exception_marker());
+    code->constant_table.emplace_back(base.value());
+    code->constant_table.emplace_back(
+        interned_string(thread, L"method").raw_value());
+    code->inline_caches.attribute_read_caches.resize(1);
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    uint32_t start = uint32_t(code->code.size());
+    emit(Bytecode::LoadMethod, {first, 1, 0, first - 1});
+    uint32_t end = uint32_t(code->code.size());
+    code->code.push_back(uint8_t(Bytecode::Return));
+    code->exception_table.push_back({start, end, uint32_t(code->code.size())});
+    emit(Bytecode::DrainActiveExceptionInto, {first - 1});
+    emit(Bytecode::Ldar, {first - 1});
+    Value error = run();
+    ASSERT_TRUE(has_native_layout<ExceptionObject>(error));
+    EXPECT_EQ(thread->class_for_builtin_name(L"ValueError"),
+              thread->class_of_value(error));
 }
 
 TEST_P(WideOperands, global_cache_indices_expand_independently_of_the_name)

@@ -51,15 +51,16 @@ CL_SCALED_BYTECODE(StaGlobal, ConstantModuleGlobalMutationCache, Sequential,
 CL_SCALED_BYTECODE(DelGlobal, Constant, Sequential, None, op_del_global)
 CL_SCALED_BYTECODE(DelLocal, Register, Sequential, None, op_del_local)
 
-CL_BYTECODE(LoadAttr, RegisterConstantAttributeReadCache, Sequential, None,
-            op_load_attr)
-CL_BYTECODE(LoadMethod, MethodLoad, Sequential, MethodLoad, op_load_method)
-CL_BYTECODE(FinishLoadMethod, Register, Sequential, MethodLoadContinuation,
-            op_finish_load_method)
-CL_BYTECODE(StoreAttr, RegisterConstantAttributeMutationCache, Sequential, None,
-            op_store_attr)
-CL_BYTECODE(DelAttr, RegisterConstantAttributeMutationCache, Sequential, None,
-            op_del_attr)
+CL_SCALED_BYTECODE(LoadAttr, RegisterConstantAttributeReadCache, Sequential,
+                   None, op_load_attr)
+CL_SCALED_BYTECODE(LoadMethod, MethodLoad, Sequential, MethodLoad,
+                   op_load_method)
+CL_SCALED_BYTECODE(FinishLoadMethod, Register, Sequential,
+                   MethodLoadContinuation, op_finish_load_method)
+CL_SCALED_BYTECODE(StoreAttr, RegisterConstantAttributeMutationCache,
+                   Sequential, None, op_store_attr)
+CL_SCALED_BYTECODE(DelAttr, RegisterConstantAttributeMutationCache, Sequential,
+                   None, op_del_attr)
 CL_BYTECODE(GetItem, RegisterOperatorCache, Sequential, None, op_get_item)
 CL_BYTECODE(SetItem, RegisterRegisterOperatorCache, Sequential, None,
             op_set_item)
