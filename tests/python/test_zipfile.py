@@ -181,6 +181,143 @@ def test_owned_cleanup():
         zipfile._FileIO = original
 
 
+def test_is_zipfile():
+    data = archive([member(b"x", b"ok")], prefix=b"launcher", comment=b"comment")
+    central = data.index(b"PK\x01\x02")
+    end = data.index(b"PK\x05\x06")
+    bad_count = patch(data, end + 8, b"\x02\0\x02\0")
+    raises(zipfile.BadZipFile, zipfile.ZipFile, BytesIO(bad_count))
+    for case in (
+        (data, True), (archive([]), True), (bad_count, True),
+        (archive([], comment=b"fake PK\x05\x06"), True),
+        (b"bad", False), (data + b"junk", False),
+        (patch(data, central, b"xxxx"), False),
+        (patch(data, end + 4, b"\x01\0"), False),
+    ):
+        stream = BytesIO(case[0])
+        stream.seek(2)
+        assert zipfile.is_zipfile(filename=stream) is case[1]
+        assert stream.tell() == 2
+        assert not stream.closed
+    assert zipfile.is_zipfile(ShortReads(data)) is True
+    bad_start = patch(data, end + 12, struct.pack("<I", end + 1))
+    raises(ValueError, zipfile.is_zipfile, BytesIO(bad_start))
+
+    with NamedTemporaryFile(buffering=0) as file:
+        path = file.name
+        assert zipfile.is_zipfile(path) is False
+        assert file.write(data) == len(data)
+        assert zipfile.is_zipfile(path) is True
+        with FileIO(path, "rb") as stream:
+            stream.seek(2)
+            assert zipfile.is_zipfile(stream) is True
+            assert stream.tell() == 2
+            assert not stream.closed
+    assert zipfile.is_zipfile(path) is False
+    raises(ValueError, zipfile.is_zipfile, "\x00")
+    raises(ValueError, zipfile.is_zipfile, stream)
+    raises(TypeError, zipfile.is_zipfile, object())
+    raises(TypeError, zipfile.is_zipfile)
+    raises(TypeError, zipfile.is_zipfile, path, path)
+
+
+class ProbeStream(BytesIO):
+    read_error = None
+    restore_error = None
+    close_error = None
+    truncate_at = None
+
+    def read(self, size=-1):
+        if self.read_error is not None:
+            raise self.read_error
+        if self.truncate_at is not None and self.tell() == self.truncate_at:
+            self.truncate(self.truncate_at)
+        return BytesIO.read(self, size)
+
+    def seek(self, offset, whence=0):
+        if offset == 2 and whence == 0 and self.restore_error is not None:
+            raise self.restore_error
+        return BytesIO.seek(self, offset, whence)
+
+    def close(self):
+        BytesIO.close(self)
+        if self.close_error is not None:
+            raise self.close_error
+
+
+def test_is_zipfile_error_precedence():
+    data = archive([], prefix=b"launcher")
+    stream = ProbeStream(data)
+    stream.seek(2)
+    stream.read_error = OSError("probe read failed")
+    assert zipfile.is_zipfile(stream) is False
+    assert stream.tell() == 2
+    stream.read_error = zipfile.BadZipFile("probe callback failed")
+    assert zipfile.is_zipfile(stream) is False
+    assert stream.tell() != 2
+    stream.seek(2)
+    stream.read_error = TypeError("probe callback failed")
+    raises(TypeError, zipfile.is_zipfile, stream)
+    assert stream.tell() != 2
+    stream.seek(2)
+    stream.read_error = None
+    stream.restore_error = OSError("restore failed")
+    assert zipfile.is_zipfile(stream) is True
+    assert stream.tell() != 2
+    BytesIO.seek(stream, 2)
+    stream.restore_error = ValueError("restore rejected")
+    raises(ValueError, zipfile.is_zipfile, stream)
+    assert not stream.closed
+
+    opened = [None]
+
+    def open_stream(path, mode):
+        assert path == "probe.zip"
+        assert mode == "rb"
+        return opened[0]
+
+    original = zipfile._open
+    zipfile._open = open_stream
+    try:
+        for case in ((data, True), (b"bad", False)):
+            opened[0] = ProbeStream(case[0])
+            assert zipfile.is_zipfile("probe.zip") is case[1]
+            assert opened[0].closed
+        opened[0] = ProbeStream(data)
+        opened[0].close_error = OSError("close failed")
+        assert zipfile.is_zipfile("probe.zip") is True
+        assert opened[0].closed
+        opened[0] = ProbeStream(data)
+        opened[0].read_error = TypeError("probe callback failed")
+        raises(TypeError, zipfile.is_zipfile, "probe.zip")
+        assert opened[0].closed
+        opened[0] = ProbeStream(data)
+        opened[0].read_error = TypeError("probe callback failed")
+        opened[0].close_error = OSError("close failed")
+        assert zipfile.is_zipfile("probe.zip") is False
+        assert opened[0].closed
+    finally:
+        zipfile._open = original
+
+
+def test_is_zipfile_cursor_on_eof():
+    members = [member(b"x", b"ok")]
+    data = archive(members)
+    end = data.index(b"PK\x05\x06")
+    central = data.index(b"PK\x01\x02")
+    for case in ((data, end), (archive(members, comment=b"comment"), 0), (data, central)):
+        stream = ProbeStream(case[0])
+        stream.seek(2)
+        stream.truncate_at = case[1]
+        assert zipfile.is_zipfile(stream) is False
+        assert stream.tell() == 2
+        assert not stream.closed
+
+    stream = ProbeStream(data)
+    stream.truncate_at = end
+    raises(zipfile.BadZipFile, zipfile.ZipFile, stream)
+
+
 def test_bad_directory():
     bad_zip = zipfile.BadZipFile
     data = archive([member(b"x", b"ok")])
@@ -290,6 +427,9 @@ def test_deflate_bounds():
 
 test_index_and_ownership()
 test_owned_cleanup()
+test_is_zipfile()
+test_is_zipfile_error_precedence()
+test_is_zipfile_cursor_on_eof()
 test_bad_directory()
 test_bad_member()
 test_deflate_bounds()
