@@ -15323,6 +15323,227 @@ TEST(Interpreter, checked_cell_opcodes_report_the_binding_scope)
     }
 }
 
+namespace
+{
+    class WideCollections : public testing::TestWithParam<Bytecode>
+    {
+    protected:
+        test::VmTestContext context;
+        ThreadState::ActivationScope activation{context.thread()};
+        const RegisterIndex first =
+            GetParam() == Bytecode::Wide16 ? -129 : -32769;
+        CodeObject *code = nullptr;
+
+        void SetUp() override
+        {
+            auto builder = make_cell_test_builder(context, 0);
+            {
+                // Leave room for 257 key/value pairs below the wide base.
+                CodeObjectBuilder::TemporaryReg slots(builder,
+                                                      uint32_t(-first) + 514);
+            }
+            code = builder.finalize().value();
+        }
+
+        void emit(Bytecode opcode, std::initializer_list<int32_t> operands)
+        {
+            append_wide(code, GetParam(), opcode, operands);
+        }
+
+        Value run()
+        {
+            code->code.push_back(uint8_t(Bytecode::Return));
+            code->source_offsets.resize(code->code.size());
+            return context.thread()->run_clovervm_code_object(code);
+        }
+    };
+}  // namespace
+
+INSTANTIATE_TEST_SUITE_P(Interpreter, WideCollections,
+                         testing::Values(Bytecode::Wide16, Bytecode::Wide32));
+
+TEST_P(WideCollections, literal_counts_and_order)
+{
+    constexpr int32_t count = 257;
+    for(int32_t i = 0; i < 2 * count; ++i)
+        emit(Bytecode::MovSmi, {first - i, i});
+    emit(Bytecode::CreateList, {first, count});
+    emit(Bytecode::Star, {-1});
+    emit(Bytecode::CreateTuple, {first, count});
+    emit(Bytecode::Star, {-2});
+    emit(Bytecode::CreateDict, {first, count});
+    emit(Bytecode::Star, {-3});
+    emit(Bytecode::CreateTuple, {first, 0});
+    emit(Bytecode::Star, {-4});
+    emit(Bytecode::CreateTuple, {-1, 4});
+    Value result = run();
+    ASSERT_TRUE(has_native_layout<Tuple>(result));
+    Tuple *values = native_cast<Tuple>(result);
+    ASSERT_EQ(4u, values->size());
+    EXPECT_EQ(0u, native_cast<Tuple>(values->item_unchecked(3))->size());
+    List *list = native_cast<List>(values->item_unchecked(0));
+    Tuple *tuple = native_cast<Tuple>(values->item_unchecked(1));
+    Dict *dict = native_cast<Dict>(values->item_unchecked(2));
+    ASSERT_EQ(count, list->size());
+    ASSERT_EQ(count, tuple->size());
+    ASSERT_EQ(count, dict->size());
+    int32_t i = 0;
+    for(Dict::EntryView entry: *dict)
+    {
+        EXPECT_EQ(Value::from_smi(i), list->item_unchecked(i));
+        EXPECT_EQ(Value::from_smi(i), tuple->item_unchecked(i));
+        EXPECT_EQ(Value::from_smi(2 * i), entry.key);
+        EXPECT_EQ(Value::from_smi(2 * i + 1), entry.value);
+        ++i;
+    }
+    EXPECT_EQ(count, i);
+}
+
+TEST_P(WideCollections, conversions_resume_at_the_next_instruction)
+{
+    emit(Bytecode::CreateList, {first, 0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::LdaSmi, {17});
+    emit(Bytecode::ListAppend, {first});
+    emit(Bytecode::ToExactList, {first});
+    emit(Bytecode::Star, {first - 1});
+    emit(Bytecode::ToExactTuple, {first - 1});
+    emit(Bytecode::Star, {first - 2});
+    emit(Bytecode::ToExactTuple, {first - 2});
+    emit(Bytecode::ListExtend, {first});
+    emit(Bytecode::ToExactList, {first - 2});
+    emit(Bytecode::ListExtend, {first});
+    // A string takes the iterable helper rather than either direct copy path.
+    code->constant_table.emplace_back(
+        context.vm().get_or_create_interned_string_value(L"x").raw_value());
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::ListExtend, {first});
+    emit(Bytecode::ListToTuple, {first});
+    emit(Bytecode::Ldar, {first});
+    Value result = run();
+    ASSERT_TRUE(has_native_layout<Tuple>(result));
+    Tuple *tuple = native_cast<Tuple>(result);
+    ASSERT_EQ(4u, tuple->size());
+    for(size_t i = 0; i < 3; ++i)
+        EXPECT_EQ(Value::from_smi(17), tuple->item_unchecked(i));
+    EXPECT_EQ(L"x",
+              cl_test_string_to_wstring(TValue<String>::from_value_assumed(
+                  tuple->item_unchecked(3))));
+}
+
+TEST_P(WideCollections, slice_operands)
+{
+    emit(Bytecode::MovSmi, {first, 3});
+    emit(Bytecode::MovSmi, {first - 1, 9});
+    emit(Bytecode::LdaSmi, {5});
+    emit(Bytecode::CreateBinarySlice, {first});
+    emit(Bytecode::Star, {first - 2});
+    emit(Bytecode::LdaSmi, {-2});
+    emit(Bytecode::CreateTernarySlice, {first, first - 1});
+    emit(Bytecode::Star, {first - 3});
+    emit(Bytecode::CreateTuple, {first - 2, 2});
+    Value result = run();
+    ASSERT_TRUE(has_native_layout<Tuple>(result));
+    Tuple *slices = native_cast<Tuple>(result);
+    ASSERT_EQ(2u, slices->size());
+    Slice *binary = native_cast<Slice>(slices->item_unchecked(0));
+    Slice *ternary = native_cast<Slice>(slices->item_unchecked(1));
+    EXPECT_EQ(Value::from_smi(3), binary->start);
+    EXPECT_EQ(Value::from_smi(5), binary->stop);
+    EXPECT_EQ(Value::None(), binary->step);
+    EXPECT_EQ(Value::from_smi(3), ternary->start);
+    EXPECT_EQ(Value::from_smi(9), ternary->stop);
+    EXPECT_EQ(Value::from_smi(-2), ternary->step);
+}
+
+TEST_P(WideCollections, string_keyed_dict_operations)
+{
+    code->constant_table.emplace_back(
+        context.vm().get_or_create_interned_string_value(L"key").raw_value());
+    emit(Bytecode::CreateDict, {first, 0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first - 1});
+    emit(Bytecode::MovSmi, {first - 2, 91});
+    emit(Bytecode::DictTryStringKeyedInsertIfAbsent,
+         {first, first - 1, first - 2, first - 3});
+    emit(Bytecode::MovSmi, {first - 2, 72});
+    emit(Bytecode::DictTryStringKeyedSetDefault,
+         {first, first - 1, first - 2, first - 4});
+    emit(Bytecode::DictTryStringKeyedPop, {first, first - 1, first - 5});
+    emit(Bytecode::Star, {first - 6});
+    emit(Bytecode::CreateTuple, {first - 3, 4});
+    Value result = run();
+    ASSERT_TRUE(has_native_layout<Tuple>(result));
+    Tuple *values = native_cast<Tuple>(result);
+    ASSERT_EQ(4u, values->size());
+    EXPECT_EQ(Value::True(), values->item_unchecked(0));
+    EXPECT_EQ(Value::from_smi(91), values->item_unchecked(1));
+    EXPECT_EQ(Value::from_smi(91), values->item_unchecked(2));
+    EXPECT_EQ(Value::from_smi(TrustedDictBytecodeAccess::PopStringHit),
+              values->item_unchecked(3));
+}
+
+TEST_P(WideCollections, general_dict_probes_and_mutations)
+{
+    RegisterIndex dict = first, generation = first - 1, bucket = first - 2,
+                  tombstone = first - 3, hash = first - 4, key = first - 5,
+                  value = first - 6, entry = first - 7;
+    emit(Bytecode::CreateDict, {first, 0});
+    emit(Bytecode::Star, {dict});
+    emit(Bytecode::DictPromoteStringKeyed, {dict});
+    emit(Bytecode::MovSmi, {tombstone, -1});
+    // Consecutive small integer keys hash to distinct buckets across growth.
+    for(int32_t i = 0; i < 20; ++i)
+    {
+        emit(Bytecode::DictResizeForInsert, {dict});
+        emit(Bytecode::MovSmi, {key, i});
+        emit(Bytecode::MovSmi, {value, i + 100});
+        emit(Bytecode::MovSmi, {hash, i});
+        emit(Bytecode::Ldar, {hash});
+        emit(Bytecode::DictProbeStart, {dict, generation, bucket});
+        emit(Bytecode::DictProbeForInsert, {dict, bucket});
+        emit(Bytecode::Star, {-1});
+        emit(Bytecode::DictInsertNew,
+             {dict, bucket, tombstone, hash, key, value});
+    }
+    emit(Bytecode::Ldar, {hash});
+    emit(Bytecode::DictProbeStart, {dict, generation, bucket});
+    emit(Bytecode::DictProbeForLookup, {dict, bucket});
+    emit(Bytecode::Star, {entry});
+    emit(Bytecode::DictEntryKey, {dict});
+    emit(Bytecode::Star, {-2});
+    emit(Bytecode::DictEntryStillMatches,
+         {dict, generation, bucket, entry, key});
+    emit(Bytecode::Star, {-3});
+    emit(Bytecode::MovSmi, {value, 777});
+    emit(Bytecode::DictOverwriteEntry, {dict, entry, value});
+    emit(Bytecode::Ldar, {entry});
+    emit(Bytecode::DictEntryValue, {dict});
+    emit(Bytecode::Star, {-4});
+    emit(Bytecode::DictDeleteEntry, {dict, bucket});
+    emit(Bytecode::Ldar, {bucket});
+    emit(Bytecode::DictProbeAdvance, {dict});
+    emit(Bytecode::Star, {-5});
+    emit(Bytecode::MovSmi, {entry, 0});
+    emit(Bytecode::DictNextEntry, {dict, entry, first - 8});
+    emit(Bytecode::Mov, {-6, first - 9});
+    emit(Bytecode::Mov, {-7, dict});
+    emit(Bytecode::CreateTuple, {-1, 7});
+    Value result = run();
+    ASSERT_TRUE(has_native_layout<Tuple>(result));
+    Tuple *values = native_cast<Tuple>(result);
+    ASSERT_EQ(7u, values->size());
+    EXPECT_EQ(Value::from_smi(TrustedDictBytecodeAccess::InsertProbeEmpty),
+              values->item_unchecked(0));
+    EXPECT_EQ(Value::from_smi(19), values->item_unchecked(1));
+    EXPECT_EQ(Value::True(), values->item_unchecked(2));
+    EXPECT_EQ(Value::from_smi(777), values->item_unchecked(3));
+    EXPECT_EQ(Value::from_smi(20), values->item_unchecked(4));
+    EXPECT_EQ(Value::from_smi(100), values->item_unchecked(5));
+    EXPECT_EQ(19u, native_cast<Dict>(values->item_unchecked(6))->size());
+}
+
 TEST(Interpreter, wide_create_os_error_uses_the_dynamic_class_register)
 {
     test::VmTestContext context;

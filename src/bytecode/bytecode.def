@@ -211,33 +211,37 @@ CL_BYTECODE(Invert, OperatorCache, Sequential, None, op_invert)
 CL_BYTECODE(CanonicalizeHash, NoOperands, Sequential, None,
             op_canonicalize_hash)
 
-CL_BYTECODE(DictPromoteStringKeyed, Register, Sequential, None,
-            op_dict_promote_string_keyed)
-CL_BYTECODE(DictTryStringKeyedInsertIfAbsent, FourRegisters, Sequential, None,
-            op_dict_try_string_keyed_insert_if_absent)
-CL_BYTECODE(DictNextEntry, ThreeRegisters, Sequential, None, op_dict_next_entry)
-CL_BYTECODE(DictTryStringKeyedSetDefault, FourRegisters, Sequential, None,
-            op_dict_try_string_keyed_setdefault)
-CL_BYTECODE(DictTryStringKeyedPop, ThreeRegisters, Sequential, None,
-            op_dict_try_string_keyed_pop)
-CL_BYTECODE(DictProbeStart, ThreeRegisters, Sequential, None,
-            op_dict_probe_start)
-CL_BYTECODE(DictProbeForLookup, RegisterRegister, Sequential, None,
-            op_dict_probe_for_lookup)
-CL_BYTECODE(DictProbeForInsert, RegisterRegister, Sequential, None,
-            op_dict_probe_for_insert)
-CL_BYTECODE(DictProbeAdvance, Register, Sequential, None, op_dict_probe_advance)
-CL_BYTECODE(DictEntryKey, Register, Sequential, None, op_dict_entry_key)
-CL_BYTECODE(DictEntryValue, Register, Sequential, None, op_dict_entry_value)
-CL_BYTECODE(DictEntryStillMatches, FiveRegisters, Sequential, None,
-            op_dict_entry_still_matches)
-CL_BYTECODE(DictResizeForInsert, Register, Sequential, None,
-            op_dict_resize_for_insert)
-CL_BYTECODE(DictInsertNew, SixRegisters, Sequential, None, op_dict_insert_new)
-CL_BYTECODE(DictOverwriteEntry, ThreeRegisters, Sequential, None,
-            op_dict_overwrite_entry)
-CL_BYTECODE(DictDeleteEntry, RegisterRegister, Sequential, None,
-            op_dict_delete_entry)
+CL_SCALED_BYTECODE(DictPromoteStringKeyed, Register, Sequential, None,
+                   op_dict_promote_string_keyed)
+CL_SCALED_BYTECODE(DictTryStringKeyedInsertIfAbsent, FourRegisters, Sequential,
+                   None, op_dict_try_string_keyed_insert_if_absent)
+CL_SCALED_BYTECODE(DictNextEntry, ThreeRegisters, Sequential, None,
+                   op_dict_next_entry)
+CL_SCALED_BYTECODE(DictTryStringKeyedSetDefault, FourRegisters, Sequential,
+                   None, op_dict_try_string_keyed_setdefault)
+CL_SCALED_BYTECODE(DictTryStringKeyedPop, ThreeRegisters, Sequential, None,
+                   op_dict_try_string_keyed_pop)
+CL_SCALED_BYTECODE(DictProbeStart, ThreeRegisters, Sequential, None,
+                   op_dict_probe_start)
+CL_SCALED_BYTECODE(DictProbeForLookup, RegisterRegister, Sequential, None,
+                   op_dict_probe_for_lookup)
+CL_SCALED_BYTECODE(DictProbeForInsert, RegisterRegister, Sequential, None,
+                   op_dict_probe_for_insert)
+CL_SCALED_BYTECODE(DictProbeAdvance, Register, Sequential, None,
+                   op_dict_probe_advance)
+CL_SCALED_BYTECODE(DictEntryKey, Register, Sequential, None, op_dict_entry_key)
+CL_SCALED_BYTECODE(DictEntryValue, Register, Sequential, None,
+                   op_dict_entry_value)
+CL_SCALED_BYTECODE(DictEntryStillMatches, FiveRegisters, Sequential, None,
+                   op_dict_entry_still_matches)
+CL_SCALED_BYTECODE(DictResizeForInsert, Register, Sequential, None,
+                   op_dict_resize_for_insert)
+CL_SCALED_BYTECODE(DictInsertNew, SixRegisters, Sequential, None,
+                   op_dict_insert_new)
+CL_SCALED_BYTECODE(DictOverwriteEntry, ThreeRegisters, Sequential, None,
+                   op_dict_overwrite_entry)
+CL_SCALED_BYTECODE(DictDeleteEntry, RegisterRegister, Sequential, None,
+                   op_dict_delete_entry)
 
 CL_BYTECODE(Nop, NoOperands, Sequential, None, op_nop)
 
@@ -286,24 +290,25 @@ CL_BYTECODE(ForIterRange1, RegisterRelativeJump, ConditionalJump, None,
 CL_BYTECODE(ForIterRangeStep, RegisterRelativeJump, ConditionalJump, None,
             op_for_iter_range_step)
 
-CL_BYTECODE(CreateDict, RegisterCount, Sequential, None, op_create_dict)
-CL_BYTECODE(CreateList, RegisterCount, Sequential, None, op_create_list)
-CL_BYTECODE(CreateTuple, RegisterCount, Sequential, None, op_create_tuple)
-CL_BYTECODE(ListAppend, Register, Sequential, None, op_list_append)
-CL_BYTECODE(ListExtend, Register, Sequential, None, op_list_extend)
+CL_SCALED_BYTECODE(CreateDict, RegisterCount, Sequential, None, op_create_dict)
+CL_SCALED_BYTECODE(CreateList, RegisterCount, Sequential, None, op_create_list)
+CL_SCALED_BYTECODE(CreateTuple, RegisterCount, Sequential, None,
+                   op_create_tuple)
+CL_SCALED_BYTECODE(ListAppend, Register, Sequential, None, op_list_append)
+CL_SCALED_BYTECODE(ListExtend, Register, Sequential, None, op_list_extend)
 CL_BYTECODE(BuildCallKeywords, RegisterRegister, Sequential, None,
             op_build_call_keywords)
 CL_BYTECODE(MergeCallKeywords, RegisterRegister, Sequential, None,
             op_merge_call_keywords)
 CL_BYTECODE(AddCallKeyword, RegisterRegisterConstantRegister, Sequential, None,
             op_add_call_keyword)
-CL_BYTECODE(ListToTuple, Register, Sequential, None, op_list_to_tuple)
-CL_BYTECODE(ToExactTuple, Register, Sequential, None, op_to_exact_tuple)
-CL_BYTECODE(ToExactList, Register, Sequential, None, op_to_exact_list)
-CL_BYTECODE(CreateBinarySlice, Register, Sequential, None,
-            op_create_binary_slice)
-CL_BYTECODE(CreateTernarySlice, RegisterRegister, Sequential, None,
-            op_create_ternary_slice)
+CL_SCALED_BYTECODE(ListToTuple, Register, Sequential, None, op_list_to_tuple)
+CL_SCALED_BYTECODE(ToExactTuple, Register, Sequential, None, op_to_exact_tuple)
+CL_SCALED_BYTECODE(ToExactList, Register, Sequential, None, op_to_exact_list)
+CL_SCALED_BYTECODE(CreateBinarySlice, Register, Sequential, None,
+                   op_create_binary_slice)
+CL_SCALED_BYTECODE(CreateTernarySlice, RegisterRegister, Sequential, None,
+                   op_create_ternary_slice)
 CL_SCALED_BYTECODE(CreateFunction, Constant, Sequential, None,
                    op_create_function)
 CL_SCALED_BYTECODE(CreateFunctionWithDefaults, ConstantRegister, Sequential,
