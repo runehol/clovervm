@@ -1,12 +1,11 @@
 """JSON encoding and decoding for CloverVM strings and text streams.
 
 This subset follows CPython 3.14 for builtin values and ordinary function
-callbacks. JSONDecoder supports the keyword-only object_hook, parse_float,
-and parse_int options. It accepts str input and signed 64-bit integer offsets
-with no custom __index__ support. The scanner and its attributes are private
-implementation details. Bytes input, JSONEncoder, cls, indentation, skipkeys,
-and the decoder options parse_constant, object_pairs_hook, and strict are
-outside this subset.
+callbacks. The decoders support the keyword-only object_hook, parse_float,
+parse_int, parse_constant, and object_pairs_hook options. JSONDecoder accepts
+str input and signed 64-bit integer offsets with no custom __index__ support.
+Scanner attributes are private implementation details. Bytes input, JSONEncoder,
+cls, indentation, skipkeys, and strict are outside this subset.
 Nesting (including default conversions) is limited to 512; exceeding it raises
 RuntimeError under this module's explicit cap until VM recursion guards are
 available. Integer conversion
@@ -15,12 +14,14 @@ finite float formatting uses the VM's builtin representation.
 The private _json module supplies exact-dict detection and live entry cursors;
 parsing and encoding policy remain in this module.
 
-Object names must be quoted strings; duplicate names retain their last value.
+Object names must be quoted strings. Dict decoding keeps the last value for
+duplicate names. object_pairs_hook takes priority over object_hook and receives
+all decoded pairs in source order.
 Only space, tab, CR, and LF are whitespace. Standard JSON escapes are accepted;
 surrogate pairs combine and lone surrogates are preserved. NaN and signed
-Infinity are accepted on input and controlled by allow_nan on output. Encoder
-keys may be str, int, float, bool, or None, sorted before string conversion when
-requested.
+Infinity are accepted on input. parse_constant receives their exact spellings,
+and allow_nan controls their use on output. Encoder keys may be str, int, float,
+bool, or None, sorted before string conversion when requested.
 Callback exceptions propagate, except that JSONDecoder translates StopIteration
 using its value as the error position. JSONDecodeError positions follow
 CPython's accelerated decoder, without exception notes or pickling compatibility.
@@ -77,6 +78,7 @@ class JSONDecodeError(ValueError):
 
 class _Parser:
     def __init__(self, doc, object_hook, parse_float, parse_int, *,
+                 parse_constant, object_pairs_hook,
                  defer_value_errors=False):
         self.original_doc = doc
         self.doc = str.__str__(doc)
@@ -85,6 +87,8 @@ class _Parser:
         self.object_hook = object_hook
         self.parse_float = parse_float
         self.parse_int = parse_int
+        self.parse_constant = parse_constant
+        self.object_pairs_hook = object_pairs_hook
         self.defer_value_errors = defer_value_errors
 
     def _error(self, msg, pos):
@@ -226,7 +230,8 @@ class _Parser:
     def _object(self, depth):
         self.pos += 1
         self._space()
-        result = {}
+        pairs_hook = self.object_pairs_hook
+        result = {} if pairs_hook is None else []
         if self._peek() != "}":
             while True:
                 if self._peek() != '"':
@@ -239,7 +244,11 @@ class _Parser:
                     self._error("Expecting ':' delimiter", self.pos)
                 self.pos += 1
                 self._space()
-                result[key] = self._value(depth + 1)
+                value = self._value(depth + 1)
+                if pairs_hook is None:
+                    result[key] = value
+                else:
+                    result.append((key, value))
                 self._space()
                 ch = self._peek()
                 if ch == "}":
@@ -252,6 +261,8 @@ class _Parser:
                 if self._peek() == "}":
                     self._error("Illegal trailing comma before end of object", comma)
         self.pos += 1
+        if pairs_hook is not None:
+            return pairs_hook(result)
         if self.object_hook is not None:
             return self.object_hook(result)
         return result
@@ -275,6 +286,8 @@ class _Parser:
                     return True
                 if token == "false":
                     return False
+                if self.parse_constant is not None:
+                    return self.parse_constant(token)
                 if token == "NaN":
                     return float("nan")
                 if token == "Infinity":
@@ -294,10 +307,13 @@ def _skip_json_space(text, pos, end):
 class JSONDecoder:
     """Decode JSON text with optional object and numeric token callbacks."""
 
-    def __init__(self, *, object_hook=None, parse_float=None, parse_int=None):
+    def __init__(self, *, object_hook=None, parse_float=None, parse_int=None,
+                 parse_constant=None, object_pairs_hook=None):
         self._object_hook = object_hook
         self._parse_float = parse_float or float
         self._parse_int = parse_int or int
+        self._parse_constant = parse_constant or None
+        self._object_pairs_hook = object_pairs_hook
 
     def decode(self, s):
         """Decode a complete JSON document, allowing surrounding whitespace."""
@@ -326,6 +342,8 @@ class JSONDecoder:
             raise ValueError("idx cannot be negative")
 
         parser = _Parser(s, self._object_hook, self._parse_float, self._parse_int,
+                         parse_constant=self._parse_constant,
+                         object_pairs_hook=self._object_pairs_hook,
                          defer_value_errors=True)
         if idx >= parser.end:
             raise JSONDecodeError("Expecting value", s, idx)
@@ -337,19 +355,24 @@ class JSONDecoder:
         return result, parser.pos
 
 
-def load(fp, *, object_hook=None, parse_float=None, parse_int=None):
+def load(fp, *, object_hook=None, parse_float=None, parse_int=None,
+         parse_constant=None, object_pairs_hook=None):
     """Read a complete JSON document from a text stream and decode it."""
     return loads(fp.read(), object_hook=object_hook, parse_float=parse_float,
-                 parse_int=parse_int)
+                 parse_int=parse_int, parse_constant=parse_constant,
+                 object_pairs_hook=object_pairs_hook)
 
 
-def loads(s, *, object_hook=None, parse_float=None, parse_int=None):
-    """Decode a JSON str; optional callbacks receive dicts or number tokens."""
+def loads(s, *, object_hook=None, parse_float=None, parse_int=None,
+          parse_constant=None, object_pairs_hook=None):
+    """Decode a JSON str with optional object and numeric token callbacks."""
     if not isinstance(s, str):
         raise TypeError("the JSON object must be str")
     if s.startswith(chr(65279)):
         raise JSONDecodeError("Unexpected UTF-8 BOM (decode using utf-8-sig)", s, 0)
-    parser = _Parser(s, object_hook, parse_float or float, parse_int or int)
+    parser = _Parser(s, object_hook, parse_float or float, parse_int or int,
+                     parse_constant=parse_constant or None,
+                     object_pairs_hook=object_pairs_hook)
     parser._space()
     result = parser._value(0)
     parser._space()
