@@ -102,6 +102,38 @@ TEST(HeavyPythonSourceFiles,
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
+TEST(HeavyPythonSourceFiles, RoundSurvivesEverySafepointReclamation)
+{
+    std::wstring source = read_source_file("tests/python/round_builtin.py");
+    cl::test::VmTestContext context;
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
+TEST(PythonSourceFiles, RoundStoredPrecisionLimits)
+{
+    cl::test::VmTestContext context;
+    EXPECT_FALSE(context
+                     .run_file(LR"(
+class CustomIndex:
+    def __index__(self):
+        raise AssertionError("custom __index__ must not run")
+
+for number in (1, 1.0):
+    try:
+        round(number, CustomIndex())
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("expected TypeError")
+
+assert round(1, -(10**80)) == 0
+assert round(-(10**90), -80) == -(10**90)
+)")
+                     .is_exception_marker());
+}
+
 TEST(HeavyPythonSourceFiles, LoggingCallbacksSurviveEverySafepointReclamation)
 {
     std::wstring source =

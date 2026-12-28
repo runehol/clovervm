@@ -6,6 +6,7 @@
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
+#include "memory/root.h"
 #include "object_model/attr.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
@@ -28,6 +29,31 @@ namespace cl
     {
         int64_t length = CL_TRY(validate_length_result(thread, result));
         return CL_TRY(int_value_from_int64(thread, length));
+    }
+
+    [[nodiscard]] static Value builtin_round(ThreadState *thread, Value number,
+                                             Value ndigits)
+    {
+        StackRoot<> receiver(thread, number);
+        StackRoot<> precision(thread, ndigits);
+        TValue<String> name =
+            thread->get_machine()->get_or_create_interned_string_value(
+                L"__round__");
+        Value result = call_special_method(
+            *thread, receiver.value(), name,
+            precision.value().is_none() ? Value::not_present()
+                                        : precision.value(),
+            MissingSpecialMethod::ReturnNotPresentOnLookupMiss);
+        if(result.is_not_present())
+        {
+            std::wstring message = L"type ";
+            message.append(string_view(
+                thread->class_of_value(receiver.value())->get_name()));
+            message += L" doesn't define __round__ method";
+            return thread->set_pending_builtin_exception_string(
+                L"TypeError", message.c_str());
+        }
+        return result;
     }
 
     [[nodiscard]] static Value
@@ -333,6 +359,12 @@ namespace cl
             L"__clover_runtime_type__",
             CL_TRY(make_intrinsic_function(vm, builtin_runtime_type))
                 .raw_value());
+        ThreadState *thread = vm->get_default_thread();
+        StackRoot<TValue<Tuple>> round_defaults(
+            thread, thread->make_object_value<Tuple>(1));
+        round_defaults.extract()->initialize_item_unchecked(thread, 0,
+                                                            Value::None());
+        static constexpr const wchar_t *round_names[] = {L"number", L"ndigits"};
         const BuiltinIntrinsicMethod functions[] = {
             builtin_intrinsic_method(L"isinstance", builtin_isinstance),
             builtin_intrinsic_method(L"issubclass", builtin_issubclass),
@@ -344,6 +376,12 @@ namespace cl
             builtin_intrinsic_method(L"hex", builtin_int_base<4>),
             builtin_intrinsic_method(L"ord", builtin_ord),
             builtin_intrinsic_method(L"chr", builtin_chr),
+            with_keyword_parameter_names(
+                with_defaults(builtin_intrinsic_method(
+                                  L"round", builtin_round,
+                                  L"Round a number to a given precision."),
+                              round_defaults.value()),
+                round_names, 2, 0),
         };
         const auto metadata = NativeFunctionMetadata::for_builtin_module(
             *vm->global_builtins_module().extract());
