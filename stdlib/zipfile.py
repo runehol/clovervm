@@ -7,7 +7,7 @@ from io import open as _open
 from struct import Struct as _Struct
 import zlib
 
-__all__ = ["BadZipFile", "ZipFile", "ZIP_STORED", "ZIP_DEFLATED", "is_zipfile"]
+__all__ = ["BadZipFile", "ZipFile", "ZipInfo", "ZIP_STORED", "ZIP_DEFLATED", "is_zipfile"]
 
 ZIP_STORED = 0
 ZIP_DEFLATED = 8
@@ -196,21 +196,74 @@ def _directory_location(stream):
 
 def _decode_name(raw_name, flags):
     if flags & _UTF8_NAME:
-        name = raw_name.decode("utf-8")
-    else:
-        name = raw_name.decode("latin-1")
-        if not name.isascii():
-            chars = []
-            for byte in raw_name:
-                chars.append(chr(byte) if byte < 128 else _CP437_HIGH[byte - 128])
-            name = "".join(chars)
-    # Keep the full bytes for comparing the local and central headers.
-    nul = name.find("\x00")
-    return name if nul < 0 else name[:nul]
+        return raw_name.decode("utf-8")
+    name = raw_name.decode("latin-1")
+    if name.isascii():
+        return name
+    chars = []
+    for byte in raw_name:
+        chars.append(chr(byte) if byte < 128 else _CP437_HIGH[byte - 128])
+    return "".join(chars)
+
+
+class ZipInfo:
+    """Mutable metadata describing a ZIP member."""
+
+    def __init__(self, filename="NoName", date_time=(1980, 1, 1, 0, 0, 0)):
+        self.orig_filename = filename
+        nul = filename.find("\x00")
+        self.filename = filename if nul < 0 else filename[:nul]
+        self.date_time = date_time
+        if date_time[0] < 1980:
+            raise ValueError("ZIP does not support timestamps before 1980")
+
+        self.compress_type = ZIP_STORED
+        self.compress_level = None
+        self.comment = b""
+        self.extra = b""
+        self.create_system = 3  # POSIX
+        self.create_version = 20
+        self.extract_version = 20
+        self.reserved = 0
+        self.flag_bits = 0
+        self.volume = 0
+        self.internal_attr = 0
+        self.external_attr = 0
+        self.compress_size = 0
+        self.file_size = 0
+
+    def is_dir(self):
+        """Return whether the member name has a trailing slash."""
+        return bool(self.filename.endswith("/"))
+
+
+def _make_info(header, name, extra, comment, entry):
+    dos_time = header[5]
+    dos_date = header[6]
+    date_time = (1980 + (dos_date >> 9), (dos_date >> 5) & 15, dos_date & 31,
+                 dos_time >> 11, (dos_time >> 5) & 63, (dos_time & 31) * 2)
+    info = ZipInfo(name, date_time)
+    info.create_system = header[1] >> 8
+    info.create_version = header[1] & 255
+    info.extract_version = header[2] & 255
+    info.reserved = header[2] >> 8
+    info.flag_bits = entry.flags
+    info.compress_type = entry.method
+    info.CRC = entry.crc
+    info.compress_size = entry.compressed_size
+    info.file_size = entry.size
+    info.volume = header[13]
+    info.internal_attr = header[14]
+    info.external_attr = header[15]
+    info.header_offset = entry.offset
+    info.extra = extra
+    info.comment = comment
+    return info
 
 
 class _Entry:
     def __init__(self, raw_name, flags, method, crc, compressed_size, size, offset):
+        # The read path uses these validated fields independently of ZipInfo.
         self.raw_name = raw_name
         self.flags = flags
         self.method = method
@@ -241,7 +294,7 @@ def _read_directory(stream):
     end = location[1]
     prefix = location[2]
     count = location[3]
-    names = []
+    infos = []
     entries = []
     by_name = {}
     cursor = start
@@ -274,18 +327,19 @@ def _read_directory(stream):
         if disk:
             raise BadZipFile("Multi-disk ZIP entries are not supported")
         raw_name = _read_exact(stream, name_length)
-        if extra_length:
-            _check_extra_fields(_read_exact(stream, extra_length))
-        if comment_length:
-            stream.seek(cursor)
+        extra = _read_exact(stream, extra_length)
+        _check_extra_fields(extra)
+        comment = _read_exact(stream, comment_length)
         name = _decode_name(raw_name, flags)
         entry = _Entry(raw_name, flags, method, crc, compressed_size, size,
                        prefix + offset)
+        info = _make_info(header, name, extra, comment, entry)
+        entry.info = info
         if entries and entry.offset < entries[-1].offset:
             offsets_in_order = False
-        names.append(name)
+        infos.append(info)
         entries.append(entry)
-        by_name[name] = entry
+        by_name[info.filename] = entry
     if cursor != end:
         raise BadZipFile("Central directory size does not match its entry count")
 
@@ -301,7 +355,7 @@ def _read_directory(stream):
             raise BadZipFile("Overlapping or out-of-bounds ZIP entries")
         entry.limit = limit
         limit = entry.offset
-    return names, by_name
+    return infos, by_name
 
 
 def _read_entry(stream, entry):
@@ -372,7 +426,7 @@ class ZipFile:
             owns_stream = isinstance(file, str)
             stream = _FileIO(file, "rb") if owns_stream else file
             directory = _read_directory(stream)
-            self._names = directory[0]
+            self._infos = directory[0]
             self._by_name = directory[1]
             self._owns_stream = owns_stream
             self._stream = stream
@@ -385,7 +439,21 @@ class ZipFile:
 
     def namelist(self):
         """Return member names in central-directory order."""
-        return self._names.copy()
+        names = []
+        for info in self._infos:
+            names.append(info.filename)
+        return names
+
+    def infolist(self):
+        """Return the archive's list of ZipInfo objects in directory order."""
+        return self._infos
+
+    def getinfo(self, name):
+        """Return the ZipInfo object indexed under the member name."""
+        entry = self._by_name.get(name)
+        if entry is None:
+            raise KeyError("There is no item named " + repr(name) + " in the archive")
+        return entry.info
 
     def read(self, name):
         """Read and validate the member with the given name."""

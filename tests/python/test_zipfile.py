@@ -110,6 +110,7 @@ def test_index_and_ownership():
          member(b"local64", b"local only", local_zip64=True)],
         order=[4, 0, 2, 1, 3, 5, 6],
         comment=b"ends with a fake PK\x05\x06 signature", prefix=b"launcher",
+        member_comment=b"a comment longer than a short read",
     )
     stream = ShortReads(result)
     stream.seek(2)
@@ -120,6 +121,7 @@ def test_index_and_ownership():
         assert actual == names
         actual.clear()
         assert reader.namelist() == names
+        assert reader.getinfo("same").comment == b"a comment longer than a short read"
         assert reader.read(name="same") == b"last"
         assert reader.read("caf\u00e9") == b"deflated"
         assert reader.read("r\u00e9sum\u00e9") == b"CP437"
@@ -147,6 +149,118 @@ def test_index_and_ownership():
             with zipfile.ZipFile(raw) as reader:
                 assert reader.read("dir/") == b""
             assert not raw.closed
+
+
+def test_zipinfo_directory_index():
+    prefix = b"launcher"
+    extra = b"\xfe\xca\x01\x00\xff"
+    comment = b"\x00\xfe"
+    first = member(b"same", b"first physical", 8, flags=8)
+    second = member(b"same", b"second physical")
+    folder = member(b"dir/", b"")
+    nul_name = member(b"caf\xc3\xa9\x00raw", b"raw", flags=UTF8_NAME)
+    result = archive([first, second, folder, nul_name], order=[2, 1, 0, 3],
+                     prefix=prefix, extra=extra, member_comment=comment)
+    # Give the first physical entry nonzero central metadata and no local
+    # timestamp, so the test distinguishes the two records.
+    central = result.index(b"PK\x01\x02")
+    stride = 46 + len(b"same") + len(extra) + len(comment)
+    target = central + 2 * stride
+    result = patch(result, target + 4, struct.pack("<HH", (7 << 8) | 45, (42 << 8) | 20))
+    dos_time = (23 << 11) | (59 << 5) | 29
+    dos_date = ((2026 - 1980) << 9) | (12 << 5) | 27
+    result = patch(result, target + 12, struct.pack("<HH", dos_time, dos_date))
+    internal_attr = 4660
+    external_attr = 4275878552
+    result = patch(result, target + 36, struct.pack("<HI", internal_attr, external_attr))
+
+    stream = BytesIO(result)
+    with zipfile.ZipFile(stream) as reader:
+        position = stream.tell()
+        infos = reader.infolist()
+        expected_names = ["dir/", "same", "same", "caf\u00e9"]
+        assert len(infos) == len(expected_names)
+        for index in range(len(infos)):
+            assert infos[index].filename == expected_names[index]
+        assert reader.infolist() is infos
+        assert infos[0].is_dir()
+        assert infos[1] is not infos[2]
+        info = reader.getinfo(name="same")
+        assert info is infos[2]
+        assert info.__class__ is zipfile.ZipInfo
+        assert not info.is_dir()
+        assert info.orig_filename == "same"
+        assert infos[3].orig_filename == "caf\u00e9\x00raw"
+        assert info.date_time == (2026, 12, 27, 23, 59, 58)
+        assert info.comment == comment and info.extra == extra
+        assert info.create_system == 7 and info.create_version == 45
+        assert info.extract_version == 20 and info.reserved == 42
+        assert info.internal_attr == internal_attr and info.external_attr == external_attr
+        assert info.flag_bits == 8 and info.volume == 0
+        assert info.compress_type == zipfile.ZIP_DEFLATED and info.compress_level is None
+        assert info.header_offset == len(prefix)
+        assert info.CRC == first[1][3]
+        assert info.compress_size == first[1][4] and info.file_size == first[1][5]
+        assert stream.tell() == position
+        assert reader.read("same") == b"first physical"
+        raises(KeyError, reader.getinfo, "missing")
+        raises(KeyError, reader.getinfo, b"same")
+        raises(TypeError, reader.getinfo, [])
+        raises(TypeError, reader.getinfo)
+        raises(TypeError, reader.infolist, "extra")
+        info.filename = "renamed"
+        info.comment = b"changed"
+        infos.reverse()
+        assert reader.namelist() == ["caf\u00e9", "renamed", "same", "dir/"]
+        assert reader.getinfo("same") is info
+        raises(KeyError, reader.getinfo, "renamed")
+
+    assert reader.infolist() is infos
+    assert reader.getinfo("same") is info and info.comment == b"changed"
+    raises(KeyError, reader.getinfo, "missing")
+    raises(ValueError, reader.read, "same")
+    with zipfile.ZipFile(BytesIO(archive([]))) as empty:
+        assert empty.infolist() == []
+
+    assert "ZipInfo" in zipfile.__all__
+    default = zipfile.ZipInfo()
+    assert default.filename == "NoName" and default.date_time == (1980, 1, 1, 0, 0, 0)
+    direct = zipfile.ZipInfo(filename="folder/\x00raw", date_time=(2000, 1, 2, 3, 4, 6))
+    assert direct.is_dir() and direct.orig_filename == "folder/\x00raw"
+    assert direct.date_time == (2000, 1, 2, 3, 4, 6)
+    raises(ValueError, zipfile.ZipInfo, "old", (1979, 1, 1, 0, 0, 0))
+
+    class TruthyFilename(str):
+        def endswith(self, suffix):
+            assert suffix == "/"
+            return 21
+
+    direct.filename = TruthyFilename("folder/")
+    assert direct.is_dir() is True
+
+
+def test_zipinfo_edits_leave_read_records_private():
+    result = archive([member(b"x", b"payload", 8), member(b"y", b"other")])
+    with zipfile.ZipFile(BytesIO(result)) as reader:
+        info = reader.getinfo("x")
+        info.orig_filename = "y"
+        info.header_offset = reader.getinfo("y").header_offset
+        info.compress_size = ZIP64_SIZE
+        info.file_size = ZIP64_SIZE
+        info.flag_bits = 1
+        info.compress_type = zipfile.ZIP_STORED
+        info.CRC = 0
+        reader.infolist().clear()
+        assert reader.namelist() == []
+        assert reader.getinfo("x") is info
+        raises(KeyError, reader.getinfo, ("missing", "tuple"))
+        assert reader.read("x") == b"payload"
+
+    central = result.index(b"PK\x01\x02")
+    wrong_crc = patch(result, central + 16, bytes(4))
+    with zipfile.ZipFile(BytesIO(wrong_crc)) as reader:
+        reader.getinfo("x").CRC = crc32(b"payload")
+        raises(zipfile.BadZipFile, reader.read, "x")
 
 
 def test_owned_cleanup():
@@ -341,6 +455,12 @@ def test_bad_directory():
     raises(NotImplementedError, zipfile.ZipFile,
            BytesIO(patch(data, central + 6, b"\x40\0")))
 
+    with_comment = archive([member(b"x", b"ok")], member_comment=b"comment")
+    stream = ProbeStream(with_comment)
+    stream.truncate_at = with_comment.index(b"comment")
+    raises(bad_zip, zipfile.ZipFile, stream)
+    assert not stream.closed
+
     with zipfile.ZipFile(BytesIO(archive(
         [member(b"x", b"ok"), member(b"y", b"next")], extra=b"\xef\xbe\x01\0a",
         member_comment=b"PK\x06\x07" + bytes(16),
@@ -426,6 +546,8 @@ def test_deflate_bounds():
 
 
 test_index_and_ownership()
+test_zipinfo_directory_index()
+test_zipinfo_edits_leave_read_records_private()
 test_owned_cleanup()
 test_is_zipfile()
 test_is_zipfile_error_precedence()
