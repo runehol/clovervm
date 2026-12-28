@@ -44,11 +44,11 @@ CL_BYTECODE(Star13, NoOperands, Sequential, None, op_star13)
 CL_BYTECODE(Star14, NoOperands, Sequential, None, op_star14)
 CL_BYTECODE(Star15, NoOperands, Sequential, None, op_star15)
 
-CL_BYTECODE(LdaGlobal, ConstantModuleGlobalReadCache, Sequential, None,
-            op_lda_global)
-CL_BYTECODE(StaGlobal, ConstantModuleGlobalMutationCache, Sequential, None,
-            op_sta_global)
-CL_BYTECODE(DelGlobal, Constant, Sequential, None, op_del_global)
+CL_SCALED_BYTECODE(LdaGlobal, ConstantModuleGlobalReadCache, Sequential, None,
+                   op_lda_global)
+CL_SCALED_BYTECODE(StaGlobal, ConstantModuleGlobalMutationCache, Sequential,
+                   None, op_sta_global)
+CL_SCALED_BYTECODE(DelGlobal, Constant, Sequential, None, op_del_global)
 CL_SCALED_BYTECODE(DelLocal, Register, Sequential, None, op_del_local)
 
 CL_BYTECODE(LoadAttr, RegisterConstantAttributeReadCache, Sequential, None,
@@ -387,8 +387,8 @@ CL_SCALED_BYTECODE(CreateFunctionWithDefaultsAndClosure,
                    op_create_function_with_defaults_and_closure)
 
 CL_SCALED_BYTECODE(MovSmi, RegisterSmi, Sequential, None, op_mov_smi)
-CL_BYTECODE(LdaGlobalTo, ConstantModuleGlobalReadCacheRegister, Sequential,
-            None, op_lda_global_to)
+CL_SCALED_BYTECODE(LdaGlobalTo, ConstantModuleGlobalReadCacheRegister,
+                   Sequential, None, op_lda_global_to)
 CL_BYTECODE(GetItemFrom, RegisterRegisterOperatorCache, Sequential, None,
             op_get_item_from)
 

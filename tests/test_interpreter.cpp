@@ -15351,10 +15351,15 @@ namespace
             append_wide(code, GetParam(), opcode, operands);
         }
 
-        Value run()
+        void finish()
         {
             code->code.push_back(uint8_t(Bytecode::Return));
             code->source_offsets.resize(code->code.size());
+        }
+
+        Value run()
+        {
+            finish();
             return context.thread()->run_clovervm_code_object(code);
         }
     };
@@ -15543,6 +15548,78 @@ TEST_P(WideOperands, general_dict_probes_and_mutations)
     EXPECT_EQ(Value::from_smi(20), values->item_unchecked(4));
     EXPECT_EQ(Value::from_smi(100), values->item_unchecked(5));
     EXPECT_EQ(19u, native_cast<Dict>(values->item_unchecked(6))->size());
+}
+
+TEST_P(WideOperands, global_cache_indices_expand_independently_of_the_name)
+{
+    TValue<String> name =
+        context.vm().get_or_create_interned_string_value(L"wide_global");
+    code->constant_table.emplace_back(name.raw_value());
+    auto &reads = code->inline_caches.module_global_read_caches;
+    auto &writes = code->inline_caches.module_global_mutation_caches;
+    reads.resize(index + 2);
+    writes.resize(index + 1);
+    ThreadState *thread = context.thread();
+
+    emit(Bytecode::LdaGlobal, {0, index});
+    emit(Bytecode::Star, {-1});
+    emit(Bytecode::LdaSmi, {42});
+    emit(Bytecode::StaGlobal, {0, index});
+    emit(Bytecode::LdaSmi, {73});
+    emit(Bytecode::LdaGlobalTo, {0, index + 1, first});
+    emit(Bytecode::Star, {-2});
+    emit(Bytecode::Mov, {-3, first});
+    emit(Bytecode::CreateTuple, {-1, 3});
+
+    finish();
+
+    // Exercise each site cold and warm, with a rebind in between.
+    for(int32_t initial: {11, 19})
+    {
+        ASSERT_TRUE(
+            code->get_defining_module()
+                .extract()
+                ->set_own_property(thread, name, Value::from_smi(initial))
+                .value());
+        Value result = thread->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        EXPECT_EQ(Value::from_smi(initial), values->item_unchecked(0));
+        EXPECT_EQ(Value::from_smi(73), values->item_unchecked(1));
+        EXPECT_EQ(Value::from_smi(42), values->item_unchecked(2));
+        EXPECT_TRUE(reads[index].matches());
+        EXPECT_TRUE(reads[index + 1].matches());
+        EXPECT_TRUE(writes[index].matches());
+        EXPECT_FALSE(reads[0].matches());
+        EXPECT_FALSE(reads[1].matches());
+        EXPECT_FALSE(writes[0].matches());
+    }
+}
+
+TEST_P(WideOperands, delete_invalidates_cached_global_and_reports_wide_name)
+{
+    code->constant_table.resize(index, Member<Value>(Value::None()));
+    code->constant_table.emplace_back(
+        context.vm()
+            .get_or_create_interned_string_value(L"deleted_global")
+            .raw_value());
+    auto &reads = code->inline_caches.module_global_read_caches;
+    auto &writes = code->inline_caches.module_global_mutation_caches;
+    reads.resize(1);
+    writes.resize(1);
+    emit(Bytecode::LdaSmi, {42});
+    emit(Bytecode::StaGlobal, {index, 0});
+    emit(Bytecode::StaGlobal, {index, 0});
+    emit(Bytecode::LdaGlobalTo, {index, 0, first});
+    emit(Bytecode::DelGlobal, {index});
+    emit(Bytecode::LdaGlobalTo, {index, 0, first});
+    ASSERT_TRUE(run().is_exception_marker());
+    expect_thread_python_error(context.thread(), L"NameError",
+                               L"name 'deleted_global' is not defined");
+    EXPECT_NE(nullptr, reads[0].lookup_validity_cell);
+    EXPECT_NE(nullptr, writes[0].lookup_validity_cell);
+    EXPECT_FALSE(reads[0].matches());
+    EXPECT_FALSE(writes[0].matches());
 }
 
 TEST_P(WideOperands, identity_reads_the_wide_register)

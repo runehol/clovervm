@@ -333,9 +333,10 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE INTERP_CC Value module_global_name_error(PARAMS)
     {
-        uint8_t name_idx = pc[1];
+        uint32_t name_idx = read_operand<Layout, 0>(pc);
         TValue<String> name = TValue<String>::from_value_assumed(
             code_object->constant_table[name_idx].value());
         ExceptionalTarget target = set_name_error_and_resolve_frame_exit(
@@ -3641,8 +3642,8 @@ namespace cl
 
     static Value load_module_global_on_cache_miss(ThreadState *thread,
                                                   CodeObject *code_object,
-                                                  uint8_t name_idx,
-                                                  uint8_t cache_idx)
+                                                  uint32_t name_idx,
+                                                  uint32_t cache_idx)
     {
         TValue<String> name = TValue<String>::from_value_assumed(
             code_object->constant_table[name_idx].value());
@@ -3658,66 +3659,85 @@ namespace cl
         return load_module_global_from_plan(descriptor.plan);
     }
 
+    template <OperandWidth Width>
     NOINLINE static INTERP_CC Value op_lda_global_cache_miss(PARAMS)
     {
-        START(3);
-        accumulator =
-            load_module_global_on_cache_miss(thread, code_object, pc[1], pc[2]);
+        constexpr auto &layout =
+            bytecode_info(Bytecode::LdaGlobal).format_info(Width);
+        START(layout.length());
+        uint32_t name_idx = read_operand<layout, 0>(pc);
+        uint32_t cache_idx = read_operand<layout, 1>(pc);
+        accumulator = load_module_global_on_cache_miss(thread, code_object,
+                                                       name_idx, cache_idx);
         if(unlikely(accumulator.is_not_present()))
         {
-            MUSTTAIL return module_global_name_error(ARGS);
+            MUSTTAIL return module_global_name_error<layout>(ARGS);
         }
         COMPLETE();
     }
 
-    static INTERP_CC Value op_lda_global(PARAMS)
+    template <OperandWidth Width> static INTERP_CC Value op_lda_global(PARAMS)
     {
-        START(3);
-        uint8_t cache_idx = pc[2];
+        constexpr auto &layout =
+            bytecode_info(Bytecode::LdaGlobal).format_info(Width);
+        START(layout.length());
+        uint32_t cache_idx = read_operand<layout, 1>(pc);
         ModuleGlobalReadInlineCache &cache =
             code_object->inline_caches.module_global_read_caches[cache_idx];
         if(unlikely(!cache.matches()))
         {
-            MUSTTAIL return op_lda_global_cache_miss(ARGS);
+            MUSTTAIL return op_lda_global_cache_miss<Width>(ARGS);
         }
         accumulator = load_module_global_slot_from_plan_inline(cache.slot);
         COMPLETE();
     }
 
+    template <OperandWidth Width>
     NOINLINE static INTERP_CC Value op_lda_global_to_cache_miss(PARAMS)
     {
-        START(bytecode_length(Bytecode::LdaGlobalTo));
-        Value result =
-            load_module_global_on_cache_miss(thread, code_object, pc[1], pc[2]);
+        constexpr auto &layout =
+            bytecode_info(Bytecode::LdaGlobalTo).format_info(Width);
+        START(layout.length());
+        uint32_t name_idx = read_operand<layout, 0>(pc);
+        uint32_t cache_idx = read_operand<layout, 1>(pc);
+        Value result = load_module_global_on_cache_miss(thread, code_object,
+                                                        name_idx, cache_idx);
         if(unlikely(result.is_not_present()))
         {
             accumulator = result;
-            MUSTTAIL return module_global_name_error(ARGS);
+            MUSTTAIL return module_global_name_error<layout>(ARGS);
         }
-        fp[int8_t(pc[3])] = result;
+        RegisterIndex dest = read_operand<layout, 2>(pc);
+        fp[dest] = result;
         COMPLETE();
     }
 
+    template <OperandWidth Width>
     static INTERP_CC Value op_lda_global_to(PARAMS)
     {
-        START(bytecode_length(Bytecode::LdaGlobalTo));
-        uint8_t cache_idx = pc[2];
+        constexpr auto &layout =
+            bytecode_info(Bytecode::LdaGlobalTo).format_info(Width);
+        START(layout.length());
+        uint32_t cache_idx = read_operand<layout, 1>(pc);
         ModuleGlobalReadInlineCache &cache =
             code_object->inline_caches.module_global_read_caches[cache_idx];
         if(unlikely(!cache.matches()))
         {
-            MUSTTAIL return op_lda_global_to_cache_miss(ARGS);
+            MUSTTAIL return op_lda_global_to_cache_miss<Width>(ARGS);
         }
-        fp[int8_t(pc[3])] =
-            load_module_global_slot_from_plan_inline(cache.slot);
+        RegisterIndex dest = read_operand<layout, 2>(pc);
+        fp[dest] = load_module_global_slot_from_plan_inline(cache.slot);
         COMPLETE();
     }
 
+    template <OperandWidth Width>
     NOINLINE static INTERP_CC Value op_sta_global_cache_miss(PARAMS)
     {
-        START(3);
-        uint8_t name_idx = pc[1];
-        uint8_t cache_idx = pc[2];
+        constexpr auto &layout =
+            bytecode_info(Bytecode::StaGlobal).format_info(Width);
+        START(layout.length());
+        uint32_t name_idx = read_operand<layout, 0>(pc);
+        uint32_t cache_idx = read_operand<layout, 1>(pc);
         TValue<String> name = TValue<String>::from_value_assumed(
             code_object->constant_table[name_idx].value());
         ModuleObject *module = code_object->get_defining_module().extract();
@@ -3742,25 +3762,29 @@ namespace cl
         COMPLETE();
     }
 
-    static INTERP_CC Value op_sta_global(PARAMS)
+    template <OperandWidth Width> static INTERP_CC Value op_sta_global(PARAMS)
     {
-        START(3);
-        uint8_t cache_idx = pc[2];
+        constexpr auto &layout =
+            bytecode_info(Bytecode::StaGlobal).format_info(Width);
+        START(layout.length());
+        uint32_t cache_idx = read_operand<layout, 1>(pc);
         ModuleGlobalMutationInlineCache &cache =
             code_object->inline_caches.module_global_mutation_caches[cache_idx];
         if(unlikely(!cache.matches()))
         {
-            MUSTTAIL return op_sta_global_cache_miss(ARGS);
+            MUSTTAIL return op_sta_global_cache_miss<Width>(ARGS);
         }
         store_module_global_from_store_existing_plan(
             thread, cache.store_existing, accumulator);
         COMPLETE();
     }
 
-    static INTERP_CC Value op_del_global(PARAMS)
+    template <OperandWidth Width> static INTERP_CC Value op_del_global(PARAMS)
     {
-        START(2);
-        uint8_t name_idx = pc[1];
+        constexpr auto &layout =
+            bytecode_info(Bytecode::DelGlobal).format_info(Width);
+        START(layout.length());
+        uint32_t name_idx = read_operand<layout, 0>(pc);
         TValue<String> name = TValue<String>::from_value_assumed(
             code_object->constant_table[name_idx].value());
         ModuleObject *module = code_object->get_defining_module().extract();
@@ -3768,13 +3792,13 @@ namespace cl
             resolve_module_global_delete_descriptor(thread, module, name);
         if(unlikely(!descriptor.is_found()))
         {
-            MUSTTAIL return module_global_name_error(ARGS);
+            MUSTTAIL return module_global_name_error<layout>(ARGS);
         }
         bool deleted =
             delete_module_global_from_plan(thread, module, descriptor.plan);
         if(unlikely(!deleted))
         {
-            MUSTTAIL return module_global_name_error(ARGS);
+            MUSTTAIL return module_global_name_error<layout>(ARGS);
         }
         COMPLETE();
     }
