@@ -286,8 +286,6 @@ class Path(PurePosixPath):
         import stat
 
         path = str(self)
-        if "\x00" in path:
-            return False
         if follow_symlinks:
             return os.path.isfile(path)
         st = os.path._stat_or_none(os.lstat, path)

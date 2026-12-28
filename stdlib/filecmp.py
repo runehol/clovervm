@@ -22,16 +22,13 @@ def clear_cache():
     _cache.clear()
 
 
-def _check_path(path):
+def _check_path_type(path):
     if not isinstance(path, str):
         raise TypeError("filecmp requires string paths")
-    # The native stat and listdir wrappers pass paths to C string APIs.
-    if str.find(path, "\x00") != -1:
-        raise ValueError("embedded null character in path")
 
 
 def _signature(path):
-    _check_path(path)
+    _check_path_type(path)
     info = os.stat(path)
     return (stat.S_IFMT(info[stat.ST_MODE]), info[stat.ST_SIZE], info[stat.ST_MTIME])
 
@@ -87,7 +84,7 @@ def cmpfiles(a, b, common, shallow=True):
 
 
 def _listdir(path):
-    _check_path(path)
+    _check_path_type(path)
     return os.listdir(path)
 
 
@@ -101,7 +98,7 @@ def _filter_names(names, excluded):
 
 def _stat_type(path):
     try:
-        _check_path(path)
+        _check_path_type(path)
         return stat.S_IFMT(os.stat(path)[stat.ST_MODE])
     except OSError:
         return None
