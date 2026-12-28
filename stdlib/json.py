@@ -304,6 +304,15 @@ def _skip_json_space(text, pos, end):
     return pos
 
 
+def _checked_decoder_offset(idx):
+    if not isinstance(idx, int):
+        raise TypeError("idx must be an integer")
+    idx = int.__index__(idx)
+    if idx < _SSIZE_MIN or idx > _SSIZE_MAX:
+        raise OverflowError("Python int too large to convert to C ssize_t")
+    return idx
+
+
 class JSONDecoder:
     """Decode JSON text with optional object and numeric token callbacks."""
 
@@ -324,18 +333,20 @@ class JSONDecoder:
         if decoded.__class__ is not tuple or len(decoded) != 2:
             decoded = _read_pair(decoded, "raw_decode must return two items")
         result = decoded[0]
-        end = _skip_json_space(s, decoded[1], length)
+        end = _checked_decoder_offset(decoded[1])
+        # The reference whitespace matcher clamps its start to the stored length.
+        if end < 0:
+            end = 0
+        elif end > length:
+            end = length
+        end = _skip_json_space(s, end, length)
         if end != len(s):
             raise JSONDecodeError("Extra data", s, end)
         return result
 
     def raw_decode(self, s, idx=0):
         """Decode one value at idx and return it with its ending character offset."""
-        if not isinstance(idx, int):
-            raise TypeError("idx must be an integer")
-        idx = int.__index__(idx)
-        if idx < _SSIZE_MIN or idx > _SSIZE_MAX:
-            raise OverflowError("Python int too large to convert to C ssize_t")
+        idx = _checked_decoder_offset(idx)
         if not isinstance(s, str):
             raise TypeError("the JSON document must be str")
         if idx < 0:
