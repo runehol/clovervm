@@ -12,6 +12,7 @@ Geometric mean streams logarithms with compensated summation and inherits
 platform log/exp accuracy and builtin numeric payload conversion limits.
 Unweighted fmean uses the builtin numeric conversions of math.fsum.
 Covariance makes two passes over sized inputs and uses a compensated dot product.
+Pearson correlation uses the same dot product on materialized centered samples.
 Variance and standard deviation stream builtin numeric payloads with exact
 integer accumulation. A supplied center uses ordinary subtraction and
 multiplication before accumulation.
@@ -29,7 +30,7 @@ __all__ = (
     "StatisticsError", "median", "median_low", "median_high", "median_grouped",
     "mode", "multimode",
     "quantiles", "fmean", "geometric_mean", "variance", "pvariance", "stdev", "pstdev",
-    "covariance",
+    "covariance", "correlation",
 )
 
 
@@ -88,28 +89,29 @@ def _two_sum(a, b):
     return high, (a - (high - b_part)) + (b - b_part)
 
 
-def _finish_covariance_dot(high, low, tail):
+def _finish_dot(high, low, tail):
     result = _two_sum(low, high)
     return tail + result[1] + result[0]
 
 
-def _covariance_dot(x, y, x_mean, y_mean):
+def _dot(x, y, x_mean=None, y_mean=None):
     xs = iter(x)
     ys = iter(y)
+    center = x_mean is not None
     exhausted = []
     high = 0.0
     low = 0.0
     tail = 0.0
     compensated = True
     while True:
-        # Center each sample before advancing the other input, as the two
-        # generator expressions feeding CPython's sumprod do.
+        # For covariance, center each sample before advancing the other input,
+        # as the two generators feeding CPython's sumprod do.
         try:
             left = next(xs, exhausted)
-            if left is not exhausted:
+            if center and left is not exhausted:
                 left = left - x_mean
             right = next(ys, exhausted)
-            if right is not exhausted:
+            if center and right is not exhausted:
                 right = right - y_mean
         except StopIteration:
             raise RuntimeError("generator raised StopIteration")
@@ -118,7 +120,7 @@ def _covariance_dot(x, y, x_mean, y_mean):
             if left is not right:
                 raise ValueError("Inputs are not the same length")
             if compensated:
-                return _finish_covariance_dot(high, low, tail)
+                return _finish_dot(high, low, tail)
             return total
 
         product = left * right
@@ -135,7 +137,7 @@ def _covariance_dot(x, y, x_mean, y_mean):
                     tail = tail + lower[1] + carry[1]
                     continue
             # Finish the finite prefix before switching to ordinary arithmetic.
-            total = _finish_covariance_dot(high, low, tail)
+            total = _finish_dot(high, low, tail)
             compensated = False
         total = total + product
 
@@ -152,7 +154,64 @@ def covariance(x, y, /):
         raise StatisticsError("covariance requires at least two data points")
     x_mean = _fsum(x) / n
     y_mean = _fsum(y) / n
-    return _covariance_dot(x, y, x_mean, y_mean) / (n - 1)
+    return _dot(x, y, x_mean, y_mean) / (n - 1)
+
+
+# Pearson correlation and its denominator are adapted from CPython's
+# Lib/statistics.py at v3.14.10.
+# Copyright (c) Python Software Foundation.
+# The derived portions are licensed under the PSF License Agreement.
+def _sqrtprod(x, y):
+    root = _math.sqrt(x * y)
+    if not _math.isfinite(root):
+        if _math.isinf(root) and _math.isfinite(x) and _math.isfinite(y):
+            scale = _math.ldexp(1.0, -512)
+            return _sqrtprod(scale * x, scale * y) / scale
+        return root
+    if root == 0.0:
+        if x != 0.0 and y != 0.0:
+            scale = _math.ldexp(1.0, 537)
+            return _sqrtprod(scale * x, scale * y) / scale
+        return root
+    # Recover the error in the squared root before applying the correction.
+    residual = _dot((x, root), (y, -root))
+    return root + residual / (2.0 * root)
+
+
+def _center_samples(data, mean):
+    centered = []
+    for sample in data:
+        centered.append(sample - mean)
+    return centered
+
+
+def correlation(x, y, /, *, method="linear"):
+    """Return Pearson's correlation coefficient of two sized numeric inputs.
+
+    Both inputs must support two traversals and report at least two samples.
+    The supported method is "linear".
+    """
+    n = len(x)
+    if len(y) != n:
+        raise StatisticsError("correlation requires that both inputs have same number of data points")
+    if n < 2:
+        raise StatisticsError("correlation requires at least two data points")
+    if method not in {"linear": None, "ranked": None}:
+        raise ValueError("Unknown method: " + repr(method))
+    if method == "ranked":
+        raise NotImplementedError("ranked correlation is not supported")
+
+    x_mean = _fsum(x) / n
+    y_mean = _fsum(y) / n
+    x = _center_samples(x, x_mean)
+    y = _center_samples(y, y_mean)
+    cross = _dot(x, y)
+    x_squares = _dot(x, x)
+    y_squares = _dot(y, y)
+    try:
+        return cross / _sqrtprod(x_squares, y_squares)
+    except ZeroDivisionError:
+        raise StatisticsError("at least one of the inputs is constant")
 
 
 # Geometric mean policy adapted from CPython Lib/statistics.py at v3.14.10.
