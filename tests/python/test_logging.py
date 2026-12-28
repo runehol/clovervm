@@ -167,6 +167,14 @@ def test_lazy_messages_and_formatters():
     logger.addHandler(capture)
     logger.info("captured %s", Message())
     assert conversion_events == ["convert", "convert", "convert"]
+    assert capture.record.__class__ is logging.LogRecord
+    assert "LogRecord" in logging.__all__
+    assert capture.record.name == logger.name
+    assert capture.record.levelno == logging.INFO
+    assert capture.record.pathname == capture.record.filename == "(unknown file)"
+    assert capture.record.module == "(unknown file)" and capture.record.lineno == 0
+    assert capture.record.funcName == "(unknown function)"
+    assert capture.record.exc_info is None and capture.record.stack_info is None
     assert capture.record.msg == "captured %s"
     assert capture.record.getMessage() == "captured value"
     assert conversion_events == ["convert", "convert", "convert", "convert"]
