@@ -1130,7 +1130,7 @@ namespace cl
             if(peek() == Token::DOUBLESTAR)
             {
                 uint32_t source_pos = source_pos_and_advance();
-                int32_t rhs = CL_TRY(power());
+                int32_t rhs = CL_TRY(factor());
                 return Expected<int32_t>::ok(
                     ast.emplace_back(AstKind(AstNodeKind::EXPRESSION_BINARY,
                                              AstOperatorKind::POWER),

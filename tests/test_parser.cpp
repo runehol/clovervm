@@ -1304,6 +1304,34 @@ TEST(Parser, parse_error_reports_crlf_line_numbers)
                        "column 1), near \"\"");
 }
 
+TEST(Parser, power_with_unary_exponent)
+{
+    test::ParsedFile parsed(L"2.0 ** -512\n");
+    const AstVector &av = parsed.ast;
+    int32_t expression = av.children[av.children[av.root_node][0]][0];
+    EXPECT_EQ(AstKind(AstNodeKind::EXPRESSION_BINARY, AstOperatorKind::POWER),
+              av.kinds[expression]);
+    ASSERT_EQ(2u, av.children[expression].size());
+    int32_t exponent = av.children[expression][1];
+    EXPECT_EQ(AstKind(AstNodeKind::EXPRESSION_UNARY, AstOperatorKind::NEGATE),
+              av.kinds[exponent]);
+    ASSERT_EQ(1u, av.children[exponent].size());
+    int32_t operand = av.children[exponent][0];
+    EXPECT_EQ(AstKind(AstNodeKind::EXPRESSION_LITERAL, AstOperatorKind::NUMBER),
+              av.kinds[operand]);
+    EXPECT_EQ(Value::from_smi(512), av.constants[operand]);
+}
+
+TEST(Parser, power_rejects_malformed_exponent)
+{
+    expect_parse_error(L"2 ** -\n",
+                       "SyntaxError: Unexpected token NEWLINE at offset 6 "
+                       "(line 1, column 7), near \"2 ** -\"");
+    expect_parse_error(L"2 ** + * 3\n",
+                       "SyntaxError: Unexpected token STAR at offset 7 "
+                       "(line 1, column 8), near \"2 ** + * 3\"");
+}
+
 TEST(Parser, conditional_expression_precedence_and_associativity)
 {
     EXPECT_EQ("a or b if c and d else e or f\n",

@@ -1662,6 +1662,23 @@ TEST(Interpreter, builtin_pow_with_modulo_rejects_binary_only_pow)
                         L"TypeError", L"wrong number of arguments");
 }
 
+TEST(Interpreter, power_and_unary_precedence)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+assert 2 ** -512 == 1 / (2 ** 512)
+assert 2 ** +3 == 8
+assert 2 ** ~1 == 0.25
+assert 2 ** -+2 == 0.25
+assert -2 ** 2 == -4
+assert (-2) ** 2 == 4
+assert 2 ** 3 ** 2 == 512
+assert 2 ** -3 ** 2 == 0.001953125
+assert 2 ** -2 * 4 + 1 == 2.0
+True
+)"));
+}
+
 TEST(Interpreter, integer_power_errors)
 {
     expect_python_error(L"e = -1\n"
