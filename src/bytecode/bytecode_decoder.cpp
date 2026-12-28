@@ -1,5 +1,6 @@
 #include "bytecode/bytecode_decoder.h"
 
+#include "bytecode/bytecode_operands.h"
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
@@ -8,12 +9,6 @@
 
 namespace cl
 {
-    static int16_t read_int16_le(const uint8_t *p)
-    {
-        uint16_t raw = uint16_t(p[0]) | (uint16_t(p[1]) << 8);
-        return int16_t(raw);
-    }
-
     static bool is_jump(BytecodeControlFlow control_flow)
     {
         return control_flow == BytecodeControlFlow::ConditionalJump ||
@@ -29,7 +24,7 @@ namespace cl
         uint32_t displacement_offset = pc_offset + uint32_t(operand_offset);
         assert(displacement_offset + 2 <= code_object.size());
         int32_t displacement =
-            read_int16_le(&code_object.code[displacement_offset]);
+            read_unaligned<int16_t>(&code_object.code[displacement_offset]);
         int64_t target = int64_t(displacement_offset) + 2 + displacement;
         assert(target >= 0);
         assert(target < int64_t(code_object.size()));

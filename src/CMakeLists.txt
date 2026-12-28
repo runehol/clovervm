@@ -72,6 +72,7 @@ add_library(libclovervm_objects OBJECT
     bytecode/bytecode_decoder.h
     bytecode/bytecode_instruction.cpp
     bytecode/bytecode_instruction.h
+    bytecode/bytecode_operands.h
     api/clover_api.cpp
     "${CMAKE_SOURCE_DIR}/include/clovervm/clovervm.h"
     "${CMAKE_SOURCE_DIR}/include/clovervm/native_module.h"

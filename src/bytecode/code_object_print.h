@@ -5,6 +5,7 @@
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
 #include "bytecode/bytecode_instruction.h"
+#include "bytecode/bytecode_operands.h"
 #include "bytecode/code_object.h"
 #include "object_model/class_object.h"
 #include <cassert>
@@ -286,16 +287,11 @@ template <> struct fmt::formatter<cl::CodeObject>
         fmt::format_to(out, "{}", smi);
     }
 
-    static int16_t read_int16_le(const uint8_t *p)
-    {
-        return (p[0] << 0) | (p[1] << 8);
-    }
-
     template <typename Out>
     void disassemble_jump_target(const cl::CodeObject &code_obj, Out &out,
                                  uint32_t pc) const
     {
-        int16_t rel_target = read_int16_le(&code_obj.code[pc]);
+        int16_t rel_target = cl::read_unaligned<int16_t>(&code_obj.code[pc]);
         uint32_t actual_target = pc + 2 + rel_target;
         fmt::format_to(out, "{}", actual_target);
     }

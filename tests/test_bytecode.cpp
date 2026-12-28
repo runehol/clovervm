@@ -4,16 +4,20 @@
 #include "bytecode/bytecode.h"
 #include "bytecode/bytecode_decoder.h"
 #include "bytecode/bytecode_instruction.h"
+#include "bytecode/bytecode_operands.h"
 #include "bytecode/code_object.h"
 #include "bytecode/code_object_builder.h"
 #include "memory/root.h"
 #include "test_helpers.h"
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <gtest/gtest.h>
 #include <memory>
 #include <ranges>
 #include <span>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 using namespace cl;
@@ -217,6 +221,110 @@ TEST(BytecodeFormat, compound_layouts_include_both_entry_headers)
         EXPECT_EQ(ex.jump_length - 2, jump.relative_jump_operand_offset());
         EXPECT_EQ(ex.jump_length, jump.length());
     }
+}
+
+namespace
+{
+    template <OperandWidth Width>
+    void check_binary_operands(int32_t minimum, int32_t maximum,
+                               uint32_t max_cache)
+    {
+        constexpr const auto &layout =
+            bytecode_info(Bytecode::BinaryPowSmi).format_info(Width);
+        // Both wide operands start at odd addresses.
+        alignas(4) uint8_t storage[layout.length() + 1]{};
+        uint8_t *pc = storage + 1;
+        static_assert(
+            std::is_same_v<decltype(read_operand<layout, 0>(pc)), int32_t>);
+        static_assert(
+            std::is_same_v<decltype(read_operand<layout, 1>(pc)), uint32_t>);
+
+        for(int32_t value: {minimum, -1, 0, maximum})
+        {
+            write_operand(pc, layout.operand(0), value);
+            EXPECT_EQ(value, read_operand(pc, layout.operand(0)));
+            EXPECT_EQ(value, (read_operand<layout, 0>(pc)));
+        }
+        for(uint32_t value: {0u, max_cache})
+        {
+            write_operand(pc, layout.operand(1), value);
+            EXPECT_EQ(value, read_operand(pc, layout.operand(1)));
+            EXPECT_EQ(value, (read_operand<layout, 1>(pc)));
+        }
+    }
+}  // namespace
+
+TEST(BytecodeOperands, signed_and_unsigned_boundaries)
+{
+    check_binary_operands<OperandWidth::Default>(INT8_MIN, INT8_MAX, UINT8_MAX);
+    check_binary_operands<OperandWidth::Wide16>(INT16_MIN, INT16_MAX,
+                                                UINT16_MAX);
+    check_binary_operands<OperandWidth::Wide32>(INT32_MIN, INT32_MAX,
+                                                UINT32_MAX);
+}
+
+TEST(BytecodeOperands, method_pair_is_addressable_from_both_entries)
+{
+    constexpr auto width = OperandWidth::Wide32;
+    constexpr const auto &method =
+        bytecode_info(Bytecode::LoadMethod).format_info(width);
+    constexpr const auto &finish =
+        bytecode_info(Bytecode::FinishLoadMethod).format_info(width);
+    // Stand-in prefix bytes distinguish the entry start from the opcode.
+    std::array<uint8_t, 20> bytes = {0xfe, uint8_t(Bytecode::LoadMethod),
+                                     0,    0,
+                                     0,    0,
+                                     0,    0,
+                                     0,    0,
+                                     0,    0,
+                                     0,    0,
+                                     0xfe, uint8_t(Bytecode::FinishLoadMethod),
+                                     0,    0,
+                                     0,    0};
+    uint8_t *pc = bytes.data();
+    uint8_t *tail = pc + method.continuation_offset;
+    EXPECT_EQ(Bytecode::LoadMethod, read_opcode<width>(pc));
+    EXPECT_EQ(Bytecode::FinishLoadMethod, read_opcode<width>(tail));
+    write_operand(pc, method.operand(1), 0xfedcba98u);
+    write_operand(tail, finish.operand(0), -180);
+    const std::array<uint8_t, 20> expected = {
+        0xfe, uint8_t(Bytecode::LoadMethod),
+        0,    0,
+        0,    0,
+        0x98, 0xba,
+        0xdc, 0xfe,
+        0,    0,
+        0,    0,
+        0xfe, uint8_t(Bytecode::FinishLoadMethod),
+        0x4c, 0xff,
+        0xff, 0xff};
+    EXPECT_EQ(expected, bytes);
+    EXPECT_EQ(0xfedcba98u, (read_operand<method, 1>(pc)));
+    EXPECT_EQ(-180, (read_operand<method, 3>(pc)));
+    EXPECT_EQ(-180, (read_operand<finish, 0>(tail)));
+}
+
+TEST(BytecodeOperands, branch_displacement_stays_signed_and_two_bytes)
+{
+    constexpr const auto &jump =
+        bytecode_info(Bytecode::JumpIfTrue).format_info(OperandWidth::Wide32);
+    uint8_t bytes[] = {0xfe,
+                       uint8_t(Bytecode::JumpIfTrue),
+                       0,
+                       0,
+                       0,
+                       0,
+                       0xfe,
+                       uint8_t(Bytecode::FinishJumpIfTrue),
+                       0x34,
+                       0x80,
+                       uint8_t(Bytecode::Return)};
+    EXPECT_EQ(-32716, (read_operand<jump, 1>(bytes)));
+    write_operand(bytes, jump.operand(1), -2);
+    EXPECT_EQ(0xfe, bytes[8]);
+    EXPECT_EQ(0xff, bytes[9]);
+    EXPECT_EQ(Bytecode::Return,
+              read_opcode<OperandWidth::Default>(bytes + jump.length()));
 }
 
 TEST(BytecodeFormat, every_opcode_has_authoritative_metadata)

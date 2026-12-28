@@ -1,4 +1,5 @@
 #include "bytecode/bytecode_instruction.h"
+#include "bytecode/bytecode_operands.h"
 #include "bytecode/code_object.h"
 #include <cassert>
 
@@ -84,12 +85,6 @@ namespace cl
     {
         return cache_at(BytecodeOperandKind::OperatorCache,
                         &InlineCacheTables::operator_caches);
-    }
-
-    static int16_t read_int16_le(const uint8_t *p)
-    {
-        uint16_t raw = uint16_t(p[0]) | (uint16_t(p[1]) << 8);
-        return int16_t(raw);
     }
 
     static BytecodeValueLocation
@@ -829,12 +824,13 @@ namespace cl
             }
             else if(kind == BytecodeOperandKind::SlotCountU16)
             {
-                value = uint16_t(code_object.code[operand_offset]) |
-                        (uint16_t(code_object.code[operand_offset + 1]) << 8);
+                value =
+                    read_unaligned<uint16_t>(&code_object.code[operand_offset]);
             }
             else if(kind == BytecodeOperandKind::RelativeJumpI16)
             {
-                value = read_int16_le(&code_object.code[operand_offset]);
+                value =
+                    read_unaligned<int16_t>(&code_object.code[operand_offset]);
                 assert(!instruction.jump_target_pc_offset_.has_value());
                 instruction.jump_target_pc_offset_ =
                     uint32_t(int32_t(operand_offset + 2) + value);

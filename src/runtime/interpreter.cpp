@@ -12,6 +12,7 @@
 #include "builtin_types/slice.h"
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
+#include "bytecode/bytecode_operands.h"
 #include "bytecode/code_object.h"
 #include "bytecode/code_object_print.h"
 #include "gc/write_barrier.h"
@@ -119,17 +120,6 @@ namespace cl
 #define A_NOT_SMI() ((a.as.integer & value_not_smi_mask) != 0)
 #define A_OR_B_NOT_SMI()                                                       \
     (((a.as.integer | b.as.integer) & value_not_smi_mask) != 0)
-
-    static int16_t read_int16_le(const uint8_t *p)
-    {
-#ifdef NDEBUG_SANITIZER
-        uint16_t raw = uint16_t(p[0]) | (uint16_t(p[1]) << 8);
-        return int16_t(int32_t(uint32_t(raw) << 16) >> 16);
-#else
-        const int16_t *ptr = reinterpret_cast<const int16_t *>(p);
-        return *ptr;
-#endif
-    }
 
     [[maybe_unused]] static NOINLINE ExceptionalTarget
     resolve_exceptional_frame_exit(ThreadState *thread, Value *fp,
@@ -3495,7 +3485,7 @@ namespace cl
     static INTERP_CC Value op_enter(PARAMS)
     {
         START(3);
-        int32_t n_slots = uint16_t(pc[1]) | (uint16_t(pc[2]) << 8);
+        int32_t n_slots = read_unaligned<uint16_t>(&pc[1]);
         assert((n_slots & 1) == 0);
         Value *slots = fp - n_slots;
         Value empty;
@@ -5067,7 +5057,7 @@ namespace cl
             const uint8_t *offset = pc + (FromContinuation ? 1 : 3);
             pc += FromContinuation ? 3 : 5;
             if(take)
-                pc += read_int16_le(offset);
+                pc += read_unaligned<int16_t>(offset);
             accumulator = receiver;
         }
         else
@@ -5860,7 +5850,7 @@ namespace cl
 
     static ALWAYSINLINE INTERP_CC Value op_jump(PARAMS)
     {
-        int16_t rel_target = read_int16_le(&pc[1]);
+        int16_t rel_target = read_unaligned<int16_t>(&pc[1]);
         pc += 3;
         pc += rel_target;
 
@@ -5878,7 +5868,7 @@ namespace cl
         const uint8_t *offset = pc + 3;
         pc += 5;
         if(accumulator.is_truthy())
-            pc += read_int16_le(offset);
+            pc += read_unaligned<int16_t>(offset);
         START(0);
         COMPLETE();
     }
@@ -5893,7 +5883,7 @@ namespace cl
         const uint8_t *offset = pc + 3;
         pc += 5;
         if(accumulator.is_falsy())
-            pc += read_int16_le(offset);
+            pc += read_unaligned<int16_t>(offset);
         START(0);
         COMPLETE();
     }
@@ -5932,7 +5922,7 @@ namespace cl
     static INTERP_CC Value op_jump_if_equal_smi(PARAMS)
     {
         int8_t expected = pc[1];
-        int16_t rel_target = read_int16_le(&pc[2]);
+        int16_t rel_target = read_unaligned<int16_t>(&pc[2]);
         pc += 4;
         if(accumulator == Value::from_smi(expected))
         {
@@ -7195,7 +7185,7 @@ namespace cl
     static INTERP_CC Value op_for_iter(PARAMS)
     {
         int32_t reg = int8_t(pc[1]);
-        int16_t rel_target = read_int16_le(&pc[2]);
+        int16_t rel_target = read_unaligned<int16_t>(&pc[2]);
         Value iterator_value = fp[reg];
 
         if(unlikely(!iterator_value.is_ptr()))
@@ -7254,7 +7244,7 @@ namespace cl
     static INTERP_CC Value op_for_prep_range1(PARAMS)
     {
         int32_t reg = int8_t(pc[1]);
-        int16_t rel_target = read_int16_le(&pc[2]);
+        int16_t rel_target = read_unaligned<int16_t>(&pc[2]);
         Value callable = fp[reg];
         pc += 4;
         if(callable != thread->get_machine()->get_range_builtin())
@@ -7276,7 +7266,7 @@ namespace cl
     static INTERP_CC Value op_for_prep_range2(PARAMS)
     {
         int32_t reg = int8_t(pc[1]);
-        int16_t rel_target = read_int16_le(&pc[2]);
+        int16_t rel_target = read_unaligned<int16_t>(&pc[2]);
         Value callable = fp[reg];
         pc += 4;
         if(callable != thread->get_machine()->get_range_builtin())
@@ -7300,7 +7290,7 @@ namespace cl
     static INTERP_CC Value op_for_prep_range3(PARAMS)
     {
         int32_t reg = int8_t(pc[1]);
-        int16_t rel_target = read_int16_le(&pc[2]);
+        int16_t rel_target = read_unaligned<int16_t>(&pc[2]);
         Value callable = fp[reg];
         pc += 4;
         if(callable != thread->get_machine()->get_range_builtin())
@@ -7331,7 +7321,7 @@ namespace cl
     static INTERP_CC Value op_for_iter_range1(PARAMS)
     {
         int32_t reg = int8_t(pc[1]);
-        int16_t rel_target = read_int16_le(&pc[2]);
+        int16_t rel_target = read_unaligned<int16_t>(&pc[2]);
         Value current = fp[reg];
         Value stop = fp[reg - 1];
 
@@ -7366,7 +7356,7 @@ namespace cl
     static INTERP_CC Value op_for_iter_range_step(PARAMS)
     {
         int32_t reg = int8_t(pc[1]);
-        int16_t rel_target = read_int16_le(&pc[2]);
+        int16_t rel_target = read_unaligned<int16_t>(&pc[2]);
         Value current = fp[reg];
         Value stop = fp[reg - 1];
         Value step = fp[reg - 2];
