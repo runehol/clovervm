@@ -836,6 +836,15 @@ TEST(HeavyPythonSourceFiles,
     }
 }
 
+TEST(HeavyPythonSourceFiles, ItertoolsTeeSurvivesEverySafepointReclamation)
+{
+    std::wstring source = read_source_file("tests/python/itertools_tee.py");
+    cl::test::VmTestContext context;
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
 TEST(HeavyPythonSourceFiles, IntTrueDivisionSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/int_true_division.py");
