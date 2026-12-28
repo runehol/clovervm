@@ -102,12 +102,6 @@ namespace cl
     pc += instr_len;                                                           \
     MUSTTAIL return dispatch_fun(ARGS)
 
-#define START_BINARY_REG_ACC()                                                 \
-    START(2);                                                                  \
-    int32_t reg = int8_t(pc[1]);                                               \
-    Value a = fp[reg];                                                         \
-    Value b = accumulator
-
 #define START_BINARY_ACC_SMI()                                                 \
     START(2);                                                                  \
     Value a = accumulator;                                                     \
@@ -867,8 +861,12 @@ namespace cl
         COMPLETE();
     }
 
+    template <OperandWidth Width>
     static INTERP_CC Value op_drain_active_exception_into(PARAMS)
     {
+        constexpr auto &layout =
+            bytecode_info(Bytecode::DrainActiveExceptionInto)
+                .format_info(Width);
         if(!thread->has_pending_exception())
         {
             MUSTTAIL return active_exception_required_system_error(ARGS);
@@ -884,8 +882,8 @@ namespace cl
             MUSTTAIL return active_exception_required_system_error(ARGS);
         }
 
-        START(2);
-        int32_t reg = int8_t(pc[1]);
+        START(layout.length());
+        RegisterIndex reg = read_operand<layout, 0>(pc);
         fp[reg] = thread->pending_exception_object().raw_value();
         thread->clear_pending_exception();
         COMPLETE();
@@ -969,9 +967,12 @@ namespace cl
         COMPLETE();
     }
 
+    template <OperandWidth Width>
     NOINLINE INTERP_CC Value raise_unwind_with_context(PARAMS)
     {
-        int32_t context_reg = int8_t(pc[1]);
+        constexpr auto &layout =
+            bytecode_info(Bytecode::RaiseUnwindWithContext).format_info(Width);
+        RegisterIndex context_reg = read_operand<layout, 0>(pc);
         TValue<Exception> raised =
             make_raise_exception_object(thread, accumulator);
         INTERP_TRY(set_exception_context(thread, raised, fp[context_reg]));
@@ -4404,18 +4405,28 @@ namespace cl
 #undef DEFINE_BITWISE_SMI_OPERATOR
 #undef DEFINE_BITWISE_REG_OPERATOR
 
-    static INTERP_CC Value op_is(PARAMS)
+    template <OperandWidth Width> static INTERP_CC Value op_is(PARAMS)
     {
-        START_BINARY_REG_ACC();
+        constexpr auto &layout =
+            bytecode_info(Bytecode::TestIs).format_info(Width);
+        START(layout.length());
+        RegisterIndex reg = read_operand<layout, 0>(pc);
+        Value a = fp[reg];
+        Value b = accumulator;
 
         accumulator =
             (a.as.integer == b.as.integer) ? Value::True() : Value::False();
         COMPLETE();
     }
 
-    static INTERP_CC Value op_is_not(PARAMS)
+    template <OperandWidth Width> static INTERP_CC Value op_is_not(PARAMS)
     {
-        START_BINARY_REG_ACC();
+        constexpr auto &layout =
+            bytecode_info(Bytecode::TestIsNot).format_info(Width);
+        START(layout.length());
+        RegisterIndex reg = read_operand<layout, 0>(pc);
+        Value a = fp[reg];
+        Value b = accumulator;
         accumulator =
             (a.as.integer != b.as.integer) ? Value::True() : Value::False();
         COMPLETE();
@@ -5641,12 +5652,16 @@ namespace cl
         COMPLETE();
     }
 
+    template <OperandWidth Width>
     NOINLINE static INTERP_CC Value op_build_call_keywords(PARAMS)
     {
+        constexpr auto &layout =
+            bytecode_info(Bytecode::BuildCallKeywords).format_info(Width);
         Shape *shape = accumulator.is_ptr()
                            ? accumulator.get_ptr<Object>()->get_shape()
                            : nullptr;
-        int32_t callable_reg = int8_t(pc[1]), dict_reg = int8_t(pc[2]);
+        RegisterIndex callable_reg = read_operand<layout, 0>(pc);
+        RegisterIndex dict_reg = read_operand<layout, 1>(pc);
         const bool exact_general =
             shape == thread->get_exact_dict_general_shape();
         bool copy_source = shape == thread->get_exact_dict_string_key_shape();
@@ -5673,7 +5688,7 @@ namespace cl
             fp[dict_reg] =
                 accumulator.get_ptr<Dict>()->copy(thread).raw_value();
             accumulator = Value::None();
-            START(3);
+            START(layout.length());
             COMPLETE();
         }
         // Install the fresh destination before callbacks; normal helper returns
@@ -5686,7 +5701,7 @@ namespace cl
                 : thread->get_machine()->call_keyword_mapping_function();
         DispatchTableEntry target = enter_function_frame_from_positional_args(
             accumulator, thread, fp, pc, dispatch, code_object, function,
-            {args + 2, 3}, 3, FunctionCallAdaptation::FixedArity);
+            {args + 2, 3}, layout.length(), FunctionCallAdaptation::FixedArity);
         if(target != nullptr)
         {
             MUSTTAIL return target(ARGS);
@@ -5695,9 +5710,13 @@ namespace cl
         COMPLETE();
     }
 
+    template <OperandWidth Width>
     NOINLINE static INTERP_CC Value op_merge_call_keywords(PARAMS)
     {
-        int32_t callable_reg = int8_t(pc[1]), dict_reg = int8_t(pc[2]);
+        constexpr auto &layout =
+            bytecode_info(Bytecode::MergeCallKeywords).format_info(Width);
+        RegisterIndex callable_reg = read_operand<layout, 0>(pc);
+        RegisterIndex dict_reg = read_operand<layout, 1>(pc);
         assert(has_native_layout<Dict>(fp[dict_reg]));
         Shape *source_shape = accumulator.is_ptr()
                                   ? accumulator.get_ptr<Object>()->get_shape()
@@ -5717,7 +5736,7 @@ namespace cl
                 MUSTTAIL return propagate_pending_exception(ARGS);
             }
             accumulator = Value::None();
-            START(3);
+            START(layout.length());
             COMPLETE();
         }
         Value args[] = {accumulator, fp[dict_reg], fp[callable_reg]};
@@ -5728,7 +5747,7 @@ namespace cl
                 : thread->get_machine()->call_keyword_mapping_function();
         DispatchTableEntry target = enter_function_frame_from_positional_args(
             accumulator, thread, fp, pc, dispatch, code_object, function,
-            {args + 2, 3}, 3, FunctionCallAdaptation::FixedArity);
+            {args + 2, 3}, layout.length(), FunctionCallAdaptation::FixedArity);
         if(target != nullptr)
         {
             MUSTTAIL return target(ARGS);
@@ -5737,12 +5756,17 @@ namespace cl
         COMPLETE();
     }
 
+    template <OperandWidth Width>
     NOINLINE static INTERP_CC Value op_add_call_keyword(PARAMS)
     {
-        int32_t callable_reg = int8_t(pc[1]), dict_reg = int8_t(pc[2]),
-                value_reg = int8_t(pc[4]);
+        constexpr auto &layout =
+            bytecode_info(Bytecode::AddCallKeyword).format_info(Width);
+        RegisterIndex callable_reg = read_operand<layout, 0>(pc);
+        RegisterIndex dict_reg = read_operand<layout, 1>(pc);
+        uint32_t key_index = read_operand<layout, 2>(pc);
+        RegisterIndex value_reg = read_operand<layout, 3>(pc);
         TValue<String> key = TValue<String>::from_value_assumed(
-            code_object->constant_table[pc[3]].value());
+            code_object->constant_table[key_index].value());
         assert(is_exact_string(thread, key.raw_value()));
         assert(has_native_layout<Dict>(fp[dict_reg]));
         Dict *destination = fp[dict_reg].get_ptr<Dict>();
@@ -5757,7 +5781,7 @@ namespace cl
                 MUSTTAIL return propagate_pending_exception(ARGS);
             }
             accumulator = Value::None();
-            START(5);
+            START(layout.length());
             COMPLETE();
         }
         Value args[] = {fp[value_reg], key.raw_value(), fp[dict_reg],
@@ -5766,7 +5790,7 @@ namespace cl
             thread->get_machine()->call_keyword_add_function();
         DispatchTableEntry target = enter_function_frame_from_positional_args(
             accumulator, thread, fp, pc, dispatch, code_object, function,
-            {args + 3, 4}, 5, FunctionCallAdaptation::FixedArity);
+            {args + 3, 4}, layout.length(), FunctionCallAdaptation::FixedArity);
         if(target != nullptr)
         {
             MUSTTAIL return target(ARGS);
@@ -5995,11 +6019,12 @@ namespace cl
         COMPLETE();
     }
 
-    static INTERP_CC Value op_create_class(PARAMS)
+    template <OperandWidth Width> static INTERP_CC Value op_create_class(PARAMS)
     {
-        static constexpr uint32_t create_class_instr_len = 3;
-        uint8_t body_const_offset = pc[1];
-        int32_t first_arg_reg = int8_t(pc[2]);
+        constexpr auto &layout =
+            bytecode_info(Bytecode::CreateClass).format_info(Width);
+        uint32_t body_const_offset = read_operand<layout, 0>(pc);
+        RegisterIndex first_arg_reg = read_operand<layout, 1>(pc);
         TValue<CodeObject> body_code = TValue<CodeObject>::from_value_assumed(
             code_object->constant_table[body_const_offset].value());
 
@@ -6007,7 +6032,7 @@ namespace cl
                ClassBodyParameterCount);
         enter_code_object_frame_from_prepared_args(
             fp, pc, code_object, body_code.extract(), first_arg_reg,
-            create_class_instr_len);
+            layout.length());
 
         START(0);
         COMPLETE();
@@ -6146,9 +6171,10 @@ namespace cl
         MUSTTAIL return raise_unwind(ARGS);
     }
 
+    template <OperandWidth Width>
     static INTERP_CC Value op_raise_unwind_with_context(PARAMS)
     {
-        MUSTTAIL return raise_unwind_with_context(ARGS);
+        MUSTTAIL return raise_unwind_with_context<Width>(ARGS);
     }
 
     static INTERP_CC Value op_raise_bare(PARAMS)
@@ -6283,19 +6309,21 @@ namespace cl
         MUSTTAIL return op_call_positional_miss(ARGS);
     }
 
+    template <OperandWidth Width>
     static INTERP_CC Value op_call_code_object(PARAMS)
     {
-        static constexpr uint32_t call_instr_len = 4;
-        uint8_t const_offset = pc[1];
-        int32_t first_arg_reg = int8_t(pc[2]);
-        uint8_t n_args = pc[3];
+        constexpr auto &layout =
+            bytecode_info(Bytecode::CallCodeObject).format_info(Width);
+        uint32_t const_offset = read_operand<layout, 0>(pc);
+        RegisterIndex first_arg_reg = read_operand<layout, 1>(pc);
+        uint32_t n_args = read_operand<layout, 2>(pc);
         CodeObject *target_code_object = native_cast<CodeObject>(
             code_object->constant_table[const_offset].value());
         assert(n_args == target_code_object->function_signature.n_parameters);
         (void)n_args;
         enter_code_object_frame_from_prepared_args(
             fp, pc, code_object, target_code_object, first_arg_reg,
-            call_instr_len);
+            layout.length());
 
         START(0);
         COMPLETE();
@@ -7346,11 +7374,13 @@ namespace cl
         __builtin_unreachable();
     }
 
-    static INTERP_CC Value op_import_name(PARAMS)
+    template <OperandWidth Width> static INTERP_CC Value op_import_name(PARAMS)
     {
-        START(3);
-        uint8_t name_idx = pc[1];
-        uint8_t level = pc[2];
+        constexpr auto &layout =
+            bytecode_info(Bytecode::ImportName).format_info(Width);
+        START(layout.length());
+        uint32_t name_idx = read_operand<layout, 0>(pc);
+        uint32_t level = read_operand<layout, 1>(pc);
         Value fromlist = accumulator;
         publish_native_frame(thread, fp, code_object);
         accumulator =
@@ -7365,10 +7395,12 @@ namespace cl
         COMPLETE();
     }
 
-    static INTERP_CC Value op_import_from(PARAMS)
+    template <OperandWidth Width> static INTERP_CC Value op_import_from(PARAMS)
     {
-        START(2);
-        uint8_t name_idx = pc[1];
+        constexpr auto &layout =
+            bytecode_info(Bytecode::ImportFrom).format_info(Width);
+        START(layout.length());
+        uint32_t name_idx = read_operand<layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         accumulator = import_from(thread, accumulator,
                                   TValue<String>::from_value_assumed(

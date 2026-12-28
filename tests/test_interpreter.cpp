@@ -15325,13 +15325,14 @@ TEST(Interpreter, checked_cell_opcodes_report_the_binding_scope)
 
 namespace
 {
-    class WideCollections : public testing::TestWithParam<Bytecode>
+    class WideOperands : public testing::TestWithParam<Bytecode>
     {
     protected:
         test::VmTestContext context;
         ThreadState::ActivationScope activation{context.thread()};
         const RegisterIndex first =
             GetParam() == Bytecode::Wide16 ? -129 : -32769;
+        const int32_t index = GetParam() == Bytecode::Wide16 ? 256 : 65536;
         CodeObject *code = nullptr;
 
         void SetUp() override
@@ -15359,10 +15360,10 @@ namespace
     };
 }  // namespace
 
-INSTANTIATE_TEST_SUITE_P(Interpreter, WideCollections,
+INSTANTIATE_TEST_SUITE_P(Interpreter, WideOperands,
                          testing::Values(Bytecode::Wide16, Bytecode::Wide32));
 
-TEST_P(WideCollections, literal_counts_and_order)
+TEST_P(WideOperands, literal_counts_and_order)
 {
     constexpr int32_t count = 257;
     for(int32_t i = 0; i < 2 * count; ++i)
@@ -15399,7 +15400,7 @@ TEST_P(WideCollections, literal_counts_and_order)
     EXPECT_EQ(count, i);
 }
 
-TEST_P(WideCollections, conversions_resume_at_the_next_instruction)
+TEST_P(WideOperands, conversions_resume_at_the_next_instruction)
 {
     emit(Bytecode::CreateList, {first, 0});
     emit(Bytecode::Star, {first});
@@ -15431,7 +15432,7 @@ TEST_P(WideCollections, conversions_resume_at_the_next_instruction)
                   tuple->item_unchecked(3))));
 }
 
-TEST_P(WideCollections, slice_operands)
+TEST_P(WideOperands, slice_operands)
 {
     emit(Bytecode::MovSmi, {first, 3});
     emit(Bytecode::MovSmi, {first - 1, 9});
@@ -15456,7 +15457,7 @@ TEST_P(WideCollections, slice_operands)
     EXPECT_EQ(Value::from_smi(-2), ternary->step);
 }
 
-TEST_P(WideCollections, string_keyed_dict_operations)
+TEST_P(WideOperands, string_keyed_dict_operations)
 {
     code->constant_table.emplace_back(
         context.vm().get_or_create_interned_string_value(L"key").raw_value());
@@ -15484,7 +15485,7 @@ TEST_P(WideCollections, string_keyed_dict_operations)
               values->item_unchecked(3));
 }
 
-TEST_P(WideCollections, general_dict_probes_and_mutations)
+TEST_P(WideOperands, general_dict_probes_and_mutations)
 {
     RegisterIndex dict = first, generation = first - 1, bucket = first - 2,
                   tombstone = first - 3, hash = first - 4, key = first - 5,
@@ -15542,6 +15543,141 @@ TEST_P(WideCollections, general_dict_probes_and_mutations)
     EXPECT_EQ(Value::from_smi(20), values->item_unchecked(4));
     EXPECT_EQ(Value::from_smi(100), values->item_unchecked(5));
     EXPECT_EQ(19u, native_cast<Dict>(values->item_unchecked(6))->size());
+}
+
+TEST_P(WideOperands, identity_reads_the_wide_register)
+{
+    emit(Bytecode::MovSmi, {first, 42});
+    emit(Bytecode::LdaSmi, {42});
+    emit(Bytecode::TestIs, {first});
+    emit(Bytecode::Star, {-1});
+    emit(Bytecode::LdaSmi, {42});
+    emit(Bytecode::TestIsNot, {first});
+    emit(Bytecode::Star, {-2});
+    emit(Bytecode::CreateTuple, {-1, 2});
+    Value result = run();
+    ASSERT_TRUE(has_native_layout<Tuple>(result));
+    EXPECT_EQ(Value::True(), native_cast<Tuple>(result)->item_unchecked(0));
+    EXPECT_EQ(Value::False(), native_cast<Tuple>(result)->item_unchecked(1));
+}
+
+TEST_P(WideOperands, keyword_preparation_resumes_after_each_helper)
+{
+    RegisterIndex callable = first, dest = first - 1, source = first - 2,
+                  key = first - 3, value = first - 4;
+    code->constant_table.resize(index, Member<Value>(Value::None()));
+    for(const wchar_t *name: {L"a", L"b", L"c"})
+        code->constant_table.emplace_back(
+            context.vm().get_or_create_interned_string_value(name).raw_value());
+    code->code.push_back(uint8_t(Bytecode::LdaNone));
+    emit(Bytecode::Star, {callable});
+    // Exercise direct string-keyed operations, then force the general dict
+    // helpers and check the result of both sequences.
+    for(int32_t i = 0; i < 2; ++i)
+    {
+        emit(Bytecode::LdaConstant, {index});
+        emit(Bytecode::Star, {key});
+        emit(Bytecode::MovSmi, {value, 11});
+        emit(Bytecode::CreateDict, {key, 1});
+        emit(Bytecode::Star, {source});
+        if(i == 1)
+            emit(Bytecode::DictPromoteStringKeyed, {source});
+        emit(Bytecode::Ldar, {source});
+        emit(Bytecode::BuildCallKeywords, {callable, dest});
+        if(i == 1)
+            emit(Bytecode::DictPromoteStringKeyed, {dest});
+        emit(Bytecode::LdaConstant, {index + 1});
+        emit(Bytecode::Star, {key});
+        emit(Bytecode::MovSmi, {value, 22});
+        emit(Bytecode::CreateDict, {key, 1});
+        emit(Bytecode::MergeCallKeywords, {callable, dest});
+        emit(Bytecode::MovSmi, {value, 33});
+        emit(Bytecode::AddCallKeyword, {callable, dest, index + 2, value});
+        emit(Bytecode::Mov, {-1 - i, dest});
+    }
+    emit(Bytecode::CreateTuple, {-1, 2});
+    Value result = run();
+    ASSERT_TRUE(has_native_layout<Tuple>(result));
+    for(size_t i = 0; i < 2; ++i)
+    {
+        Dict *dict =
+            native_cast<Dict>(native_cast<Tuple>(result)->item_unchecked(i));
+        ASSERT_EQ(3u, dict->size());
+        int32_t j = 0;
+        for(Dict::EntryView entry: *dict)
+        {
+            EXPECT_EQ(code->constant_table[index + j].value(), entry.key);
+            EXPECT_EQ(Value::from_smi(11 * (j + 1)), entry.value);
+            ++j;
+        }
+    }
+}
+
+TEST_P(WideOperands, imports_read_wide_name_indices)
+{
+    code->constant_table.resize(index, Member<Value>(Value::None()));
+    for(const wchar_t *name: {L"sys", L"__name__"})
+        code->constant_table.emplace_back(
+            context.vm().get_or_create_interned_string_value(name).raw_value());
+    code->code.push_back(uint8_t(Bytecode::LdaNone));
+    emit(Bytecode::ImportName, {index, 0});
+    emit(Bytecode::ImportFrom, {index + 1});
+    Value result = run();
+    ASSERT_TRUE(has_native_layout<String>(result));
+    EXPECT_EQ(L"sys", cl_test_string_to_wstring(
+                          TValue<String>::from_value_assumed(result)));
+}
+
+TEST_P(WideOperands, prepared_frames_resume_after_each_call)
+{
+    auto builder = make_cell_test_builder(context, ClassBodyParameterCount);
+    builder.emit_ldar(0, 1).value();
+    builder.emit_return(0).value();
+    code->constant_table.resize(index, Member<Value>(Value::None()));
+    code->constant_table.emplace_back(
+        Value::from_oop(builder.finalize().value()));
+    emit(Bytecode::MovSmi, {first, 10});
+    emit(Bytecode::MovSmi, {first - 1, 42});
+    emit(Bytecode::CreateClass, {index, first});
+    emit(Bytecode::Star, {-1});
+    emit(Bytecode::MovSmi, {first - 1, 73});
+    emit(Bytecode::CallCodeObject, {index, first, 2});
+    emit(Bytecode::Star, {-2});
+    emit(Bytecode::CreateTuple, {-1, 2});
+    Value result = run();
+    ASSERT_TRUE(has_native_layout<Tuple>(result));
+    EXPECT_EQ(Value::from_smi(42),
+              native_cast<Tuple>(result)->item_unchecked(0));
+    EXPECT_EQ(Value::from_smi(73),
+              native_cast<Tuple>(result)->item_unchecked(1));
+}
+
+TEST_P(WideOperands, unwind_and_drain_preserve_context_at_the_prefix)
+{
+    ThreadState *thread = context.thread();
+    for(const wchar_t *name: {L"TypeError", L"ValueError"})
+        code->constant_table.emplace_back(
+            make_exception_object_with_string(
+                thread,
+                TValue<ClassObject>::from_oop(
+                    thread->class_for_builtin_name(name)),
+                L"boom")
+                .raw_value());
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::LdaConstant, {1});
+    uint32_t start = uint32_t(code->code.size());
+    emit(Bytecode::RaiseUnwindWithContext, {first});
+    code->exception_table.push_back(
+        {start, start + 1, uint32_t(code->code.size())});
+    emit(Bytecode::DrainActiveExceptionInto, {first - 1});
+    emit(Bytecode::Ldar, {first - 1});
+    Value result = run();
+    ASSERT_FALSE(thread->has_pending_exception());
+    ASSERT_EQ(code->constant_table[1].value(), result);
+    EXPECT_EQ(
+        code->constant_table[0].value(),
+        load_attr(thread, result, interned_string(thread, L"__context__")));
 }
 
 TEST(Interpreter, wide_create_os_error_uses_the_dynamic_class_register)
