@@ -1,6 +1,6 @@
 // name, encoded operand format, control flow, compound semantic role, handler
 CL_BYTECODE(LdaConstant, Constant, Sequential, None, op_lda_constant)
-CL_BYTECODE(LdaSmi, Smi, Sequential, None, op_lda_smi)
+CL_SCALED_BYTECODE(LdaSmi, Smi, Sequential, None, op_lda_smi)
 CL_BYTECODE(LdaTrue, NoOperands, Sequential, None, op_lda_true)
 CL_BYTECODE(LdaFalse, NoOperands, Sequential, None, op_lda_false)
 CL_BYTECODE(LdaNone, NoOperands, Sequential, None, op_lda_none)

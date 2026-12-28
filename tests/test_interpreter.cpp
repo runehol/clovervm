@@ -52,6 +52,7 @@
 #include <cwchar>
 #include <fmt/xchar.h>
 #include <gtest/gtest.h>
+#include <initializer_list>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -434,6 +435,84 @@ TEST(Interpreter, nop_preserves_accumulator_and_falls_through)
 
     EXPECT_EQ(Value::from_smi(42),
               context.thread()->run_clovervm_code_object(code));
+}
+
+TEST(Interpreter, lda_smi_sign_extends_each_width_and_resumes_compact_dispatch)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    auto run = [&](std::initializer_list<uint8_t> instruction) {
+        CodeObject *code = context.compile_file(L"pass\n");
+        code->code = {uint8_t(Bytecode::Enter), 0, 0};
+        code->code.insert(code->code.end(), instruction.begin(),
+                          instruction.end());
+        code->code.push_back(uint8_t(Bytecode::Nop));
+        code->code.push_back(uint8_t(Bytecode::Return));
+        code->source_offsets.resize(code->code.size());
+        return context.thread()->run_clovervm_code_object(code);
+    };
+
+    constexpr uint8_t load = uint8_t(Bytecode::LdaSmi);
+    EXPECT_EQ(Value::from_smi(-128), run({load, 0x80}));
+    EXPECT_EQ(Value::from_smi(-32768),
+              run({uint8_t(Bytecode::Wide16), load, 0, 0x80}));
+    EXPECT_EQ(Value::from_smi(INT32_MIN),
+              run({uint8_t(Bytecode::Wide32), load, 0, 0, 0, 0x80}));
+}
+
+TEST(Interpreter, trace_wide_instructions_once_at_prefix_pcs)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObject *code = context.compile_file(L"pass\n");
+    constexpr uint8_t load = uint8_t(Bytecode::LdaSmi);
+    code->code = {uint8_t(Bytecode::Enter),
+                  0,
+                  0,
+                  uint8_t(Bytecode::Wide16),
+                  load,
+                  0,
+                  1,
+                  uint8_t(Bytecode::Wide32),
+                  load,
+                  0,
+                  0,
+                  1,
+                  0,
+                  load,
+                  7,
+                  uint8_t(Bytecode::Return)};
+    code->source_offsets.resize(code->code.size());
+    context.thread()->set_trace_interpreter_instructions(true);
+    testing::internal::CaptureStderr();
+    Value actual = context.thread()->run_clovervm_code_object(code);
+    std::string trace = testing::internal::GetCapturedStderr();
+
+    EXPECT_EQ(Value::from_smi(7), actual);
+    EXPECT_NE(std::string::npos, trace.find("    0 Enter #0\n"
+                                            "    3 Wide16 LdaSmi 256\n"
+                                            "    7 Wide32 LdaSmi 65536\n"
+                                            "   13 LdaSmi 7\n"
+                                            "   15 Return\n"))
+        << trace;
+}
+
+TEST(Interpreter, wide_dispatch_rejects_compact_only_handlers)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObject *code = context.compile_file(L"pass\n");
+    code->code = {uint8_t(Bytecode::Enter),
+                  0,
+                  0,
+                  uint8_t(Bytecode::Wide16),
+                  uint8_t(Bytecode::LdaTrue),
+                  uint8_t(Bytecode::Return)};
+    code->source_offsets.resize(code->code.size());
+    EXPECT_TRUE(
+        context.thread()->run_clovervm_code_object(code).is_exception_marker());
+    expect_thread_python_error(context.thread(), L"SystemError",
+                               L"Unknown opcode");
 }
 
 TEST(Interpreter, is_instance_of_known_class_handles_inline_values)

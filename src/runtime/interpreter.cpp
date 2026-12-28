@@ -3396,10 +3396,12 @@ namespace cl
         COMPLETE();
     }
 
-    static INTERP_CC Value op_lda_smi(PARAMS)
+    template <OperandWidth Width> static INTERP_CC Value op_lda_smi(PARAMS)
     {
-        START(2);
-        int8_t smi = pc[1];
+        constexpr auto &layout =
+            bytecode_info(Bytecode::LdaSmi).format_info(Width);
+        START(layout.length());
+        int32_t smi = read_operand<layout, 0>(pc);
         accumulator = Value::from_smi(smi);
         COMPLETE();
     }
@@ -7483,21 +7485,42 @@ namespace cl
         return Value::exception_marker();
     }
 
-    constexpr DispatchTable make_dispatch_table()
+    template <OperandWidth Width> static INTERP_CC Value op_wide(PARAMS);
+
+    template <OperandWidth Width> constexpr DispatchTable make_dispatch_table()
     {
         DispatchTable tbl{};
         for(auto &entry: tbl.table)
             entry = raise_unknown_opcode_exception;
 
 #define CL_BYTECODE(name, format, control_flow, compound_role, handler)        \
-    tbl.table[size_t(Bytecode::name)] = handler;
+    if constexpr(Width == OperandWidth::Default)                               \
+        tbl.table[size_t(Bytecode::name)] = handler;
+#define CL_SCALED_BYTECODE(name, format, control_flow, compound_role, handler) \
+    tbl.table[size_t(Bytecode::name)] = handler<Width>;
 #include "bytecode/bytecode.def"
+#undef CL_SCALED_BYTECODE
 #undef CL_BYTECODE
 
+        if constexpr(Width == OperandWidth::Default)
+        {
+            tbl.table[size_t(Bytecode::Wide16)] = op_wide<OperandWidth::Wide16>;
+            tbl.table[size_t(Bytecode::Wide32)] = op_wide<OperandWidth::Wide32>;
+        }
         return tbl;
     }
 
-    constinit DispatchTable dispatch_table = make_dispatch_table();
+    template <OperandWidth Width> static INTERP_CC Value op_wide(PARAMS)
+    {
+        static constexpr DispatchTable table = make_dispatch_table<Width>();
+        // Keep pc at the prefix and dispatch on the original (possibly traced)
+        // table again when the selected handler completes.
+        auto *handler = table.table[pc[1]];
+        MUSTTAIL return handler(ARGS);
+    }
+
+    constinit DispatchTable dispatch_table =
+        make_dispatch_table<OperandWidth::Default>();
 
     enum class TraceFrameTransition
     {

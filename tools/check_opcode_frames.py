@@ -9,7 +9,7 @@ from pathlib import Path
 
 OPCODE_SYMBOL_RE = re.compile(
     r"^(?P<address>[0-9a-fA-F]+)\s+\S+\s+"
-    r"(?P<demangled>cl::(?P<name>op_[A-Za-z0-9_]+)\(.*\))$"
+    r"(?P<demangled>(?:cl::Value )?cl::(?P<name>op_[A-Za-z0-9_]+)(?:<[^>]+>)?\(.*\))$"
 )
 INSTRUCTION_RE = re.compile(
     r"^\s*(?:[0-9a-fA-F]+:)?\s*(?:[0-9a-fA-F]{8,16}\s+)?"

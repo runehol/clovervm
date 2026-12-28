@@ -137,7 +137,9 @@ namespace cl
     enum class Bytecode : uint8_t
     {
 #define CL_BYTECODE(name, format, control_flow, compound_role, handler) name,
+#define CL_SCALED_BYTECODE CL_BYTECODE
 #include "bytecode/bytecode.def"
+#undef CL_SCALED_BYTECODE
 #undef CL_BYTECODE
         // Prefixes have dispatch slots but no standalone instruction metadata.
         Wide16 = 255,
@@ -434,7 +436,9 @@ namespace cl
 #define CL_BYTECODE(name, format, control_flow, compound_role, handler)        \
     {#name, BytecodeFormat::format, BytecodeControlFlow::control_flow,         \
      BytecodeCompoundRole::compound_role},
+#define CL_SCALED_BYTECODE CL_BYTECODE
 #include "bytecode/bytecode.def"
+#undef CL_SCALED_BYTECODE
 #undef CL_BYTECODE
         }};
 
