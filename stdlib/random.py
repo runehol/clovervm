@@ -13,8 +13,8 @@ from math import cos as _cos, floor as _floor, isfinite as _isfinite, log as _lo
 from math import sin as _sin, sqrt as _sqrt, tau as _tau
 
 __all__ = (
-    "Random", "choice", "choices", "gauss", "getrandbits", "getstate", "randint",
-    "random", "randrange", "sample", "seed", "setstate", "shuffle",
+    "Random", "choice", "choices", "gauss", "getrandbits", "getstate", "randbytes",
+    "randint", "random", "randrange", "sample", "seed", "setstate", "shuffle",
     "triangular", "uniform",
 )
 _ONE = 1
@@ -96,6 +96,10 @@ class Random:
     def getrandbits(self, k, /):
         """Return a nonnegative integer with k random bits."""
         return _random.getrandbits(self._state[0], k)
+
+    def randbytes(self, n):
+        """Return n random bytes for non-cryptographic use."""
+        return self.getrandbits(n * 8).to_bytes(n, "little")
 
     def _randbelow(self, n):
         width = n.bit_length()
@@ -275,6 +279,7 @@ choices = _inst.choices
 gauss = _inst.gauss
 getrandbits = _inst.getrandbits
 getstate = _inst.getstate
+randbytes = _inst.randbytes
 randint = _inst.randint
 random = _inst.random
 randrange = _inst.randrange

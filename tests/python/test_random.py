@@ -1,5 +1,8 @@
 # Stream fixtures generated with CPython 3.14.10. The first ten raw words
 # are also the mt19937ar authors' init_by_array example.
+# The 16-byte randbytes fixture follows CPython's Lib/test/test_random.py.
+# That fixture is copyright (c) Python Software Foundation and licensed under
+# the PSF License Agreement.
 
 import random as random_module
 from math import isclose
@@ -693,6 +696,56 @@ check_gauss_stream_and_state()
 check_gauss_callbacks()
 
 
+def check_randbytes():
+    generator = Random(8675309)
+    before = generator.getstate()
+    assert generator.randbytes(0) == b""
+    assert generator.getstate() == before
+    assert generator.randbytes(n=16) == (
+        b"\x33\xa8\xf9\x66\xf4\xa4\xd0\x36\x19\x8f\x9f\x82\x02\x6f\x65\xf0"
+    )
+    assert generator.getstate()[1][-1] == 4
+
+    reference = Random(8675309)
+    generator.setstate(before)
+    for size in (False, True, 3, 4, 5, 8, 9):
+        result = generator.randbytes(size)
+        assert result.__class__ is bytes
+        assert result == reference.getrandbits(size * 8).to_bytes(size, "little")
+        assert generator.getstate() == reference.getstate()
+
+    before = generator.getstate()
+    raises(TypeError, generator.randbytes)
+    raises(TypeError, generator.randbytes, 1, 2)
+    raises(TypeError, generator.randbytes, 1.0)
+    raises(TypeError, generator.randbytes, "2")
+    raises(ValueError, generator.randbytes, -1)
+    raises(OverflowError, generator.randbytes, 1 << 61)
+    assert generator.getstate() == before
+
+    class Override(Random):
+        def __init__(self):
+            self.widths = []
+            self.result = 0
+
+        def getrandbits(self, width):
+            self.widths.append(width)
+            return self.result
+
+    override = Override()
+    assert override.randbytes(0) == b""
+    override.result = 0x0201
+    assert override.randbytes(3) == b"\x01\x02\x00"
+    raises(OverflowError, override.randbytes, 1)
+    raises(ValueError, override.randbytes, -1)
+    raises(TypeError, override.randbytes, 1.5)
+    assert override.widths == [0, 24, 8, -8, 12.0]
+    assert override.widths[-1].__class__ is float
+
+
+check_randbytes()
+
+
 from random import *
 
 
@@ -713,8 +766,8 @@ def mixed_module_draws(generator):
 
 def check_module_generator():
     exports = ("Random", "choice", "choices", "gauss", "getrandbits", "getstate",
-               "randint", "random", "randrange", "sample", "seed", "setstate", "shuffle",
-               "triangular", "uniform")
+               "randbytes", "randint", "random", "randrange", "sample", "seed",
+               "setstate", "shuffle", "triangular", "uniform")
     assert random_module.__all__ == exports
     raises(NameError, lambda: _inst)
     raises(NameError, lambda: _random)
@@ -754,6 +807,8 @@ def check_module_generator():
     assert mixed_module_draws(random_module) == actual
     assert getstate() == end
 
+    assert randbytes(n=5) == reference.randbytes(n=5)
+    assert getstate() == reference.getstate()
     assert uniform(a=2, b=-1) == reference.uniform(a=2, b=-1)
     assert triangular(high=4, mode=1) == reference.triangular(high=4, mode=1)
     assert getstate() == reference.getstate()
