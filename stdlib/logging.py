@@ -1,5 +1,6 @@
 """Basic hierarchical logging to text streams and files."""
 
+import os as _os
 import sys as _sys
 
 
@@ -16,7 +17,7 @@ BASIC_FORMAT = "%(levelname)s:%(name)s:%(message)s"
 
 __all__ = [
     "BASIC_FORMAT", "CRITICAL", "DEBUG", "ERROR", "FATAL", "FileHandler", "Filter", "INFO",
-    "NOTSET", "WARN", "WARNING", "Formatter", "Handler", "Logger",
+    "NOTSET", "WARN", "WARNING", "Formatter", "Handler", "LogRecord", "Logger",
     "StreamHandler", "basicConfig", "critical", "debug", "error",
     "getLogger", "info", "log", "root", "warn", "warning",
 ]
@@ -82,17 +83,41 @@ def _has_percent_field(fmt):
         search = position
 
 
-class _LogRecord:
-    def __init__(self, name, level, msg, args):
+class LogRecord:
+    """A logging event whose message is formatted on demand."""
+
+    def __init__(self, name, level, pathname, lineno, msg, args, exc_info,
+                 func=None, sinfo=None, **kwargs):
         self.name = name
-        self.levelno = level
-        self.levelname = _level_to_name.get(level)
-        if self.levelname is None:
-            self.levelname = "Level " + str(level)
         self.msg = msg
-        if len(args) == 1 and isinstance(args[0], dict) and args[0]:
+        if args and len(args) == 1 and isinstance(args[0], dict) and args[0]:
             args = args[0]
         self.args = args
+        levelname = _level_to_name.get(level)
+        if levelname is None:
+            levelname = _name_to_level.get(level)
+        if levelname is None:
+            levelname = "Level " + str(level)
+        self.levelname = levelname
+        self.levelno = level
+        self.pathname = pathname
+        filename = pathname
+        module = "Unknown module"
+        if isinstance(pathname, str):
+            try:
+                basename = _os.path.basename(pathname)
+                module = _os.path.splitext(basename)[0]
+                filename = basename
+            except Exception as error:
+                if not isinstance(error, (TypeError, ValueError, AttributeError)):
+                    raise
+        self.filename = filename
+        self.module = module
+        self.lineno = lineno
+        self.funcName = func
+        self.exc_info = exc_info
+        self.exc_text = None
+        self.stack_info = sinfo
 
     def getMessage(self):
         message = str(self.msg)
@@ -168,6 +193,8 @@ class _Filterer:
                 result = callback(record)
             if not result:
                 return False
+            if isinstance(result, LogRecord):
+                record = result
         return record
 
 
@@ -192,6 +219,8 @@ class Handler(_Filterer):
 
     def handle(self, record):
         result = self.filter(record)
+        if isinstance(result, LogRecord):
+            record = result
         if result:
             self.emit(record)
         return result
@@ -332,8 +361,14 @@ class Logger(_Filterer):
             self.handlers.remove(handler)
 
     def handle(self, record):
-        if not self.disabled and self.filter(record):
-            self.callHandlers(record)
+        if self.disabled:
+            return
+        result = self.filter(record)
+        if not result:
+            return
+        if isinstance(result, LogRecord):
+            record = result
+        self.callHandlers(record)
 
     def callHandlers(self, record):
         current = self
@@ -348,7 +383,8 @@ class Logger(_Filterer):
             lastResort.handle(record)
 
     def _log(self, level, msg, args):
-        self.handle(_LogRecord(self.name, level, msg, args))
+        self.handle(LogRecord(self.name, level, "(unknown file)", 0, msg,
+                              args, None, "(unknown function)"))
 
     def log(self, level, msg, *args):
         if not isinstance(level, int):

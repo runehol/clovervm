@@ -253,5 +253,188 @@ def test_filter_failure():
         target.removeFilter(fail)
 
 
+def test_log_record_constructor():
+    class Message:
+        def __init__(self, conversions):
+            self.conversions = conversions
+
+        def __str__(self):
+            self.conversions.append("message")
+            return "%(item)s"
+
+    conversions = []
+    message = Message(conversions)
+    fields = {"item": "formatted"}
+    exc_info = (ValueError, ValueError("example"), None)
+    record = logging.LogRecord(name="source", level=25, pathname="/src/.log.py",
+                               lineno=12, msg=message, args=(fields,),
+                               exc_info=exc_info, func="caller", sinfo="stack",
+                               unused=True)
+    assert record.name == "source" and record.levelno == 25
+    assert record.levelname == "Level 25"
+    assert record.pathname == "/src/.log.py" and record.lineno == 12
+    assert record.filename == ".log.py" and record.module == ".log"
+    assert record.funcName == "caller" and record.stack_info == "stack"
+    assert record.exc_info is exc_info and record.exc_text is None
+    assert record.msg is message and record.args is fields and conversions == []
+    assert not hasattr(record, "unused") and not hasattr(record, "message")
+    fields["item"] = "edited"
+    assert record.getMessage() == "edited" and conversions == ["message"]
+
+    for args in (None, (), []):
+        record = logging.LogRecord("source", logging.INFO, None, 0, "raw %s",
+                                   args, None)
+        assert record.args is args and record.getMessage() == "raw %s"
+        assert record.levelname == "INFO"
+        assert record.filename is None and record.module == "Unknown module"
+        assert record.funcName is None and record.stack_info is None
+
+    args = ({},)
+    record = logging.LogRecord("source", "WARN", "/src/.log", 1, "%s", args, None)
+    assert record.levelno == "WARN" and record.levelname == logging.WARNING
+    assert record.module == ".log" and record.args is args
+    assert record.getMessage() == "{}"
+
+    class FailingPath(str):
+        def rfind(self, sep):
+            raise self.failure
+
+    path = FailingPath("filter.py")
+    for error_type in (TypeError, ValueError, AttributeError):
+        path.failure = error_type("path derivation failed")
+        record = logging.LogRecord("source", logging.INFO, path, 1, "text", (), None)
+        assert record.pathname is path and record.filename is path
+        assert record.module == "Unknown module"
+    path.failure = RuntimeError("unexpected path failure")
+    try:
+        logging.LogRecord("source", logging.INFO, path, 1, "text", (), None)
+    except RuntimeError as error:
+        assert error is path.failure
+    else:
+        raise AssertionError("unexpected path errors should propagate")
+
+    required = ("source", logging.INFO, "log.py", 1, "text", (), None)
+    for args in (required[:-1], required + (None, None, None)):
+        try:
+            logging.LogRecord(*args)
+        except TypeError:
+            pass
+        else:
+            raise AssertionError("invalid record arity should fail")
+    try:
+        logging.LogRecord(*required, name="duplicate")
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("duplicate record argument should fail")
+
+
+def test_filter_record_replacement():
+    class Replacement(logging.LogRecord):
+        pass
+
+    class FalsyReplacement(logging.LogRecord):
+        def __bool__(self):
+            return False
+
+    class Capture(logging.Handler):
+        def __init__(self, emitted, level=logging.NOTSET):
+            logging.Handler.__init__(self, level)
+            self.emitted = emitted
+
+        def emit(self, record):
+            self.emitted.append((self, record))
+
+    class Override(Capture):
+        def filter(self, record):
+            return self.result
+
+    def make_record(cls, level, message):
+        return cls("replacement", level, "filter.py", 1, message, (), None)
+
+    def expect_record(expected, result):
+        def callback(record):
+            assert record is expected
+            return result
+        return callback
+
+    def unexpected(record):
+        raise AssertionError("filter should have been skipped")
+
+    emitted = []
+    original = make_record(logging.LogRecord, logging.INFO, "original")
+    first = make_record(logging.LogRecord, logging.DEBUG, "intermediate")
+    last = make_record(Replacement, logging.WARNING, "logger replacement")
+    local = make_record(Replacement, logging.DEBUG, "handler replacement")
+    falsy = make_record(FalsyReplacement, logging.ERROR, "vetoed")
+
+    parent = logging.Logger("replace", logging.CRITICAL)
+    child = logging.Logger("replace.child", logging.INFO)
+    child.parent = parent
+    parent.addFilter(unexpected)
+    child.addFilter(expect_record(original, first))
+    child.addFilter(expect_record(first, last))
+    child.addFilter(expect_record(last, 42))
+
+    first_handler = Capture(emitted, logging.WARNING)
+    first_handler.addFilter(expect_record(last, local))
+    first_handler.addFilter(expect_record(local, True))
+    sibling = Capture(emitted, logging.WARNING)
+    ancestor = Capture(emitted, logging.WARNING)
+    skipped = Capture(emitted, logging.ERROR)
+    skipped.addFilter(unexpected)
+    for handler in (first_handler, sibling, skipped):
+        child.addHandler(handler)
+    parent.addHandler(ancestor)
+
+    assert child.handle(original) is None
+    assert emitted == [(first_handler, local), (sibling, last), (ancestor, last)]
+    assert original.msg == "original" and last.msg == "logger replacement"
+    assert first_handler.handle(last) is local
+    assert emitted[-1] == (first_handler, local)
+
+    first_handler.addFilter(expect_record(local, falsy))
+    first_handler.addFilter(unexpected)
+    emitted.clear()
+    assert child.handle(original) is None
+    assert emitted == [(sibling, last), (ancestor, last)]
+
+    child.addFilter(expect_record(last, []))
+    child.addFilter(unexpected)
+    emitted.clear()
+    assert child.handle(original) is None and emitted == []
+
+    override = Override(emitted)
+    override.result = 42
+    assert override.handle(original) == 42
+    override.result = local
+    assert override.handle(original) is local
+    assert emitted == [(override, original), (override, local)]
+
+    class OverrideLogger(logging.Logger):
+        def filter(self, record):
+            return self.result
+
+    logger = OverrideLogger("override")
+    output = Capture(emitted)
+    logger.addHandler(output)
+    logger.result = True
+    logger.handle(original)
+    logger.result = last
+    logger.handle(original)
+    # If neither logger nor ancestor has a handler, the replacement
+    # supplies the record and the threshold for lastResort.
+    logger.removeHandler(output)
+    saved_last_resort = logging.lastResort
+    try:
+        logging.lastResort = ancestor
+        logger.handle(original)
+    finally:
+        logging.lastResort = saved_last_resort
+    assert emitted[-3:] == [(output, original), (output, last), (ancestor, last)]
+
+
 test_record_filters()
 test_filter_failure()
+test_log_record_constructor()
+test_filter_record_replacement()
