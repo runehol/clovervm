@@ -269,6 +269,9 @@ function(expect_repl name input expected_output)
 endfunction()
 
 set(continuation_prompt "[.][.][.] ")
+expect_repl(repl-incompatible-string-prefix
+    "ub'''a\n42\n"
+    "^>>> SyntaxError: 'u' and 'b' prefixes are incompatible at offset 0 [(]line 1, column 1[)][^\n]*\n>>> 42\n>>> \n$")
 expect_repl(repl-line-continuation
     "x = 1 + ${backslash}\n  2\nx\n"
     "^>>> ${continuation_prompt}>>> 3\n>>> \n$")

@@ -20,6 +20,8 @@ namespace cl
                                               uint32_t offset);
     std::wstring_view string_for_string_token(const CompilationUnit &cu,
                                               uint32_t offset);
+    std::wstring_view invalid_string_prefix_message(const CompilationUnit &cu,
+                                                    uint32_t offset);
 
 }  // namespace cl
 

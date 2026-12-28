@@ -278,33 +278,90 @@ TEST(Parser, short_string_unescaped_newline_stops_continuation)
     }
 }
 
-TEST(Parser, unicode_raw_prefixes_fail_without_requesting_continuation)
+TEST(Parser, incompatible_string_prefixes_fail_without_requesting_continuation)
 {
-    for(const wchar_t *prefix:
-        {L"ur", L"uR", L"Ur", L"UR", L"ru", L"rU", L"Ru", L"RU"})
-    {
-        std::wstring identifier = std::wstring(prefix) + L" = 1\n";
-        EXPECT_TRUE(
-            parse_ast_with_start_rule(identifier.c_str(), StartRule::File)
-                .has_value());
-
-        for(const std::wstring &source:
-            {std::wstring(prefix) + L"'text'\n",
-             L"'adjacent' " + std::wstring(prefix) + L"'''unfinished\n",
-             std::wstring(prefix) + L"'joined\\\n"})
-        {
-            CompileContinuationInfo continuation;
-            EXPECT_TRUE(parse_ast_with_start_rule(source.c_str(),
-                                                  StartRule::Interactive,
-                                                  &continuation)
-                            .has_exception());
-            EXPECT_FALSE(continuation.incomplete_input);
-        }
-    }
     expect_parse_error(
         L"Ru'abc'\n",
         "SyntaxError: 'u' and 'r' prefixes are incompatible at offset 0 "
         "(line 1, column 1), near \"Ru'abc'\"");
+
+    const struct
+    {
+        std::wstring_view prefixes[2];
+        std::wstring_view diagnostic;
+    } cases[] = {
+        {{L"ub", L"Bu"}, L"'u' and 'b' prefixes are incompatible"},
+        {{L"ur", L"Ru"}, L"'u' and 'r' prefixes are incompatible"},
+        {{L"uf", L"Fu"}, L"'u' and 'f' prefixes are incompatible"},
+        {{L"ut", L"Tu"}, L"'u' and 't' prefixes are incompatible"},
+        {{L"bf", L"Fb"}, L"'b' and 'f' prefixes are incompatible"},
+        {{L"bt", L"Tb"}, L"'b' and 't' prefixes are incompatible"},
+        {{L"ft", L"Tf"}, L"'f' and 't' prefixes are incompatible"},
+        {{L"rBu", L"bftru"}, L"'u' and 'b' prefixes are incompatible"},
+        {{L"ufr", L"rfU"}, L"'u' and 'r' prefixes are incompatible"},
+    };
+
+    VirtualMachine vm;
+    ThreadState *thread = vm.get_default_thread();
+    ThreadState::ActivationScope active_thread(thread);
+    for(const auto &test_case: cases)
+    {
+        for(std::wstring_view prefix: test_case.prefixes)
+        {
+            for(const std::wstring &source:
+                {std::wstring(prefix) + L"'text'\n",
+                 std::wstring(prefix) + L"\"\"\"complete\"\"\"\n",
+                 L"'adjacent' " + std::wstring(prefix) + L"'''unfinished\n",
+                 std::wstring(prefix) + L"'unfinished\n",
+                 std::wstring(prefix) + L"'joined\\\n"})
+            {
+                SCOPED_TRACE(unicode::encode_utf8(source));
+                CompilationUnit compilation_unit(source.c_str());
+                TokenVector tokens(tokenize(thread, compilation_unit).value());
+                for(StartRule start_rule:
+                    {StartRule::File, StartRule::Interactive})
+                {
+                    SCOPED_TRACE(static_cast<int>(start_rule));
+                    CompileContinuationInfo continuation;
+                    ASSERT_TRUE(
+                        cl::parse(thread, tokens, start_rule, &continuation)
+                            .has_exception());
+                    EXPECT_FALSE(continuation.incomplete_input);
+                    ASSERT_EQ(thread->pending_exception_kind(),
+                              PendingExceptionKind::Object);
+                    TValue<Exception> exception =
+                        thread->pending_exception_object();
+                    std::wstring_view message = string_as_wchar_t(
+                        cl::test::native_exception_message(exception));
+                    EXPECT_TRUE(message.starts_with(test_case.diagnostic));
+                    thread->clear_pending_exception();
+                }
+            }
+        }
+    }
+}
+
+TEST(Parser, string_prefix_check_preserves_identifiers_and_valid_literals)
+{
+    for(const wchar_t *source:
+        {L"ub = 1\n", L"rBu = 1\n", L"ubx = 1\n", L"uUB = 1\n", L"\"text\"\n",
+         L"u'text'\n", L"r'text'\n", L"b'text'\n", L"rb'text'\n",
+         L"bR'text'\n"})
+    {
+        EXPECT_TRUE(
+            parse_ast_with_start_rule(source, StartRule::File).has_value());
+    }
+
+    for(const wchar_t *source:
+        {L"ubx'''unfinished\n", L"uUB'''unfinished\n", L"ub '''unfinished\n",
+         L"rb'''unfinished\n", L"rf'''unfinished\n", L"tr'''unfinished\n"})
+    {
+        CompileContinuationInfo continuation;
+        EXPECT_TRUE(parse_ast_with_start_rule(source, StartRule::Interactive,
+                                              &continuation)
+                        .has_exception());
+        EXPECT_TRUE(continuation.incomplete_input);
+    }
 }
 
 TEST(Parser, invalid_character_reports_code_point)
