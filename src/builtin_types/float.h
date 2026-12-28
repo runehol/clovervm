@@ -38,6 +38,22 @@ namespace cl
 
     inline size_t Float::value_offset() { return CL_OFFSETOF(Float, value_); }
 
+    enum class FloatPowerStatus
+    {
+        Success,
+        ZeroToNegativePower,
+        ComplexResult,
+        Overflow,
+    };
+
+    struct FloatPowerResult
+    {
+        double value = 0.0;  // Valid only when status is Success.
+        FloatPowerStatus status = FloatPowerStatus::Success;
+    };
+
+    [[nodiscard]] FloatPowerResult float_power_unboxed(double base,
+                                                       double exponent);
     std::wstring format_float_value(double value);
     [[nodiscard]] Value box_float(ThreadState *thread, double value);
     BuiltinClassDefinition make_float_class(VirtualMachine *vm);

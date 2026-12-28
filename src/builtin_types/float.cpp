@@ -773,6 +773,84 @@ namespace cl
         return thread->make_object_value<Float>(left * right).raw_value();
     }
 
+    // The exponent has already been converted to a finite double.
+    static bool float_is_odd_integer(double exponent)
+    {
+        return std::fmod(std::abs(exponent), 2.0) == 1.0;
+    }
+
+    FloatPowerResult float_power_unboxed(double base, double exponent)
+    {
+        if(exponent == 0.0)
+            return {1.0};
+        if(std::isnan(base))
+            return {base};
+        if(base == 1.0)
+            return {1.0};
+        if(std::isnan(exponent))
+            return {exponent};
+
+        const double magnitude = std::abs(base);
+        if(std::isinf(exponent))
+        {
+            if(magnitude == 1.0)
+                return {1.0};
+            const bool grows = (magnitude > 1.0) == (exponent > 0.0);
+            return {grows ? std::abs(exponent) : 0.0};
+        }
+        if(std::isinf(base))
+        {
+            const double result = exponent > 0.0 ? magnitude : 0.0;
+            return {float_is_odd_integer(exponent) ? std::copysign(result, base)
+                                                   : result};
+        }
+        if(base == 0.0)
+        {
+            if(exponent < 0.0)
+                return {.status = FloatPowerStatus::ZeroToNegativePower};
+            return {float_is_odd_integer(exponent) ? base : 0.0};
+        }
+
+        if(base < 0.0 && exponent != std::trunc(exponent))
+            return {.status = FloatPowerStatus::ComplexResult};
+
+        const double result =
+            magnitude == 1.0 ? 1.0 : std::pow(magnitude, exponent);
+        if(std::isinf(result))
+            return {.status = FloatPowerStatus::Overflow};
+        // Integer operands have already been rounded by the float adapters.
+        const bool negate = base < 0.0 && float_is_odd_integer(exponent);
+        return {negate ? -result : result};
+    }
+
+    [[nodiscard]] static Value float_power(ThreadState *thread, double base,
+                                           double exponent)
+    {
+        const FloatPowerResult result = float_power_unboxed(base, exponent);
+        switch(result.status)
+        {
+            case FloatPowerStatus::Success:
+                return box_float(thread, result.value);
+            case FloatPowerStatus::ZeroToNegativePower:
+                return thread->set_pending_builtin_exception_string(
+                    L"ZeroDivisionError", L"zero to a negative power");
+            case FloatPowerStatus::ComplexResult:
+                return thread->set_pending_builtin_exception_string(
+                    L"NotImplementedError",
+                    L"complex power results are unsupported");
+            case FloatPowerStatus::Overflow:
+                return thread->set_pending_builtin_exception_string(
+                    L"OverflowError", L"float power result too large");
+        }
+        __builtin_unreachable();
+    }
+
+    [[nodiscard]] static Value float_reverse_power(ThreadState *thread,
+                                                   double left, double right)
+    {
+        return float_power(thread, right, left);
+    }
+
     static Value float_zero_division_error(ThreadState *thread)
     {
         return thread->set_pending_builtin_exception_string(
@@ -909,6 +987,7 @@ namespace cl
         using Self = FloatBinaryOperation<Function, ReceiverError>;
 
         static constexpr auto function = Function;
+        static constexpr auto receiver_error = ReceiverError;
 
         [[nodiscard]] static Value native(ThreadState *thread, Value self,
                                           Value other)
@@ -1282,6 +1361,39 @@ namespace cl
 
     static constexpr TrustedHandlerEffects FloatRaisingBinaryEffects =
         TrustedHandlerEffects::Allocate | TrustedHandlerEffects::Raise;
+
+    using FloatPowOperation =
+        FloatBinaryOperation<float_power,
+                             L"float.__pow__ expects a float receiver">;
+    using FloatRPowOperation =
+        FloatBinaryOperation<float_reverse_power,
+                             L"float.__rpow__ expects a float receiver">;
+    using FloatPowHandlers =
+        FloatPowOperation::Handlers<FloatRaisingBinaryEffects,
+                                    TrustedHandlerSemantics::Generic>;
+    using FloatRPowHandlers =
+        FloatRPowOperation::Handlers<FloatRaisingBinaryEffects,
+                                     TrustedHandlerSemantics::Generic>;
+    using FloatPowResolver =
+        FloatBinaryResolver<FloatPowHandlers, FloatRPowHandlers>;
+    using FloatRPowResolver =
+        FloatBinaryResolver<FloatRPowHandlers, FloatPowHandlers>;
+
+    template <typename Operation>
+    [[nodiscard]] static Value native_float_pow(ThreadState *thread, Value self,
+                                                Value other, Value modulo)
+    {
+        if(modulo == Value::None())
+            return Operation::native(thread, self, other);
+        if(!has_native_layout<Float>(self))
+        {
+            return thread->set_pending_builtin_exception_string(
+                L"TypeError", Operation::receiver_error.c_str());
+        }
+        return thread->set_pending_builtin_exception_string(
+            L"TypeError", L"pow() 3rd argument not allowed unless all "
+                          L"arguments are integers");
+    }
 
     using FloatTrueDivOperation =
         FloatBinaryOperation<float_true_divide,
@@ -1666,6 +1778,10 @@ namespace cl
             thread, vm->get_default_thread()->make_object_value<Tuple>(1));
         defaults.extract()->initialize_item_unchecked(thread, 0,
                                                       Value::from_smi(0));
+        StackRoot<TValue<Tuple>> pow_defaults(
+            thread, thread->make_object_value<Tuple>(1));
+        pow_defaults.extract()->initialize_item_unchecked(thread, 0,
+                                                          Value::None());
         BuiltinIntrinsicMethod methods[] = {
             with_defaults(builtin_intrinsic_method(
                               L"__new__", native_float_new,
@@ -1729,6 +1845,18 @@ namespace cl
                 vm, builtin_intrinsic_method(L"__rmul__",
                                              FloatRMulOperation::native,
                                              L"Return value * self.")),
+            with_trusted_handler_resolver<FloatPowResolver>(
+                vm, with_defaults(builtin_intrinsic_method(
+                                      L"__pow__",
+                                      native_float_pow<FloatPowOperation>,
+                                      L"Return pow(self, value, mod)."),
+                                  pow_defaults.value())),
+            with_trusted_handler_resolver<FloatRPowResolver>(
+                vm, with_defaults(builtin_intrinsic_method(
+                                      L"__rpow__",
+                                      native_float_pow<FloatRPowOperation>,
+                                      L"Return pow(value, self, mod)."),
+                                  pow_defaults.value())),
             with_trusted_handler_resolver<FloatTrueDivResolver>(
                 vm, builtin_intrinsic_method(L"__truediv__",
                                              FloatTrueDivOperation::native,
