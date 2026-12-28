@@ -1,3 +1,5 @@
+from math import copysign
+
 huge = int("18446744073709551616")
 
 # Power, division, floor division, and modulo preserve builtin numeric semantics.
@@ -20,6 +22,38 @@ assert 2 ** exponent == 0.125
 assert (-2) ** exponent == -0.125
 exponent = -1
 assert huge ** exponent == 5.421010862427522e-20
+
+
+def check_negative_integer_power_parity():
+    # The sign follows the exact exponent for both tagged and heap integers.
+    for exponent in (-(2**53 + 1), -(2**60 + 1)):
+        result = (-1) ** exponent
+        assert isinstance(result, float)
+        assert result == -1.0
+        even_exponent = exponent - 1
+        assert (-1) ** even_exponent == 1.0
+        underflow = (-2) ** exponent
+        assert underflow == 0.0
+        assert copysign(1.0, underflow) == -1.0
+        underflow = (-2) ** even_exponent
+        assert underflow == 0.0
+        assert copysign(1.0, underflow) == 1.0
+
+    # At the binary64 overflow midpoint, conversion fails before the zero check.
+    overflow_exponent = -(2**1024 - 2**970)
+    try:
+        0 ** (overflow_exponent + 1)
+        assert False
+    except ZeroDivisionError:
+        pass
+    try:
+        0 ** overflow_exponent
+        assert False
+    except OverflowError:
+        pass
+
+
+check_negative_integer_power_parity()
 
 assert 1 / 2 == 0.5
 assert 1.0 / 2 == 0.5

@@ -516,6 +516,19 @@ added.
 
 ## Numeric Semantics
 
+### Negative integer powers preserve exact exponent parity
+
+For integer operands and a negative exponent, power without a modulus returns
+a float. CloverVM computes the magnitude using binary64 conversions and takes
+the result sign from the original integer exponent. CPython 3.14.10 and 3.15.2
+determine parity after conversion to binary64, which can round a large odd
+integer to an even value.
+
+For example, `(-1) ** (-(2**60 + 1))` returns `-1.0` in CloverVM and `1.0` in
+CPython. With base `-2`, the same exponent returns `-0.0` in CloverVM and
+`0.0` in CPython. Integer conversion can still raise `OverflowError`, even
+for bases `0`, `1`, and `-1`.
+
 ### Reflected arithmetic priority uses the method's defining class
 
 CloverVM gives an arithmetic reflected hook priority when it finds the hook
