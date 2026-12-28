@@ -1,7 +1,8 @@
 """Read, edit, and write INI configuration."""
 
 # Parse and lookup semantics referenced to CPython Lib/configparser.py v3.14.10.
-# Portions of the diagnostics, interpolation, and read_dict are adapted from that file.
+# Portions of the diagnostics, interpolation, read_dict, and section proxy
+# behavior are adapted from that file.
 # Copyright (c) Python Software Foundation.
 # The derived portions are licensed under the PSF License Agreement.
 
@@ -347,6 +348,39 @@ def _interpolate(parser, section, option, value, layers):
     return "".join(parts)
 
 
+class _Section:
+    def __init__(self, name):
+        self.name = name
+        self.options = {}
+
+
+class _SectionProxy:
+    """Access options in a parser's current section of this name."""
+
+    def __init__(self, parser, name):
+        self._parser = parser
+        self._name = name
+
+    def __getitem__(self, key):
+        if not self._parser.has_option(self._name, key):
+            raise KeyError(key)
+        return self._parser.get(self._name, key)
+
+    def __setitem__(self, key, value):
+        self._parser._validate_option_value(key, value)
+        return self._parser.set(self._name, key, value)
+
+    def __delitem__(self, key):
+        if not (
+            self._parser.has_option(self._name, key)
+            and self._parser.remove_option(self._name, key)
+        ):
+            raise KeyError(key)
+
+    def __contains__(self, key):
+        return self._parser.has_option(self._name, key)
+
+
 class RawConfigParser:
     """Read, edit, and write INI values without interpolation."""
 
@@ -402,12 +436,24 @@ class RawConfigParser:
     def has_section(self, section):
         return section in self._sections
 
+    def __getitem__(self, section):
+        default_section = self.default_section
+        if section != default_section:
+            if not self.has_section(section):
+                raise KeyError(section)
+            name = self._sections[section].name
+        else:
+            # The default section also requires a hashable lookup key.
+            hash(section)
+            name = default_section
+        return _SectionProxy(self, name)
+
     def add_section(self, section):
         if section == self.default_section:
             raise ValueError("".join(("Invalid section name: ", repr(section))))
         if section in self._sections:
             raise DuplicateSectionError(section)
-        self._sections[section] = {}
+        self._sections[section] = _Section(section)
 
     def remove_section(self, section):
         existed = section in self._sections
@@ -419,11 +465,18 @@ class RawConfigParser:
         if not section or section == self.default_section:
             return self._defaults
         try:
-            return self._sections[section]
+            return self._sections[section].options
         except KeyError:
             pass
         # Raise after handling the lookup error to avoid displaying it as context.
         raise NoSectionError(section)
+
+    def _validate_option_value(self, option, value):
+        if not isinstance(option, str):
+            raise TypeError("option keys must be strings")
+        if not self._allow_no_value or value:
+            if not isinstance(value, str):
+                raise TypeError("option values must be strings")
 
     def set(self, section, option, value=None):
         # The raw parser truth-tests the value before resolving the section.
@@ -442,7 +495,7 @@ class RawConfigParser:
 
     def options(self, section):
         try:
-            names = self._sections[section].copy()
+            names = self._sections[section].options.copy()
         except KeyError:
             raise NoSectionError(section)
         names.update(self._defaults)
@@ -452,7 +505,7 @@ class RawConfigParser:
         """Return the option names and values for an explicit section."""
         values = self._defaults.copy()
         try:
-            values.update(self._sections[section])
+            values.update(self._sections[section].options)
         except KeyError:
             if section != self.default_section:
                 raise NoSectionError(section)
@@ -484,11 +537,11 @@ class RawConfigParser:
         if section not in self._sections:
             return False
         option = self.optionxform(option)
-        return option in self._sections[section] or option in self._defaults
+        return option in self._sections[section].options or option in self._defaults
 
     def _lookup_layers(self, section, vars):
         try:
-            section_options = self._sections[section]
+            section_options = self._sections[section].options
         except KeyError:
             if section != self.default_section:
                 raise NoSectionError(section)
@@ -559,7 +612,8 @@ class RawConfigParser:
         if self._defaults:
             self._write_section(fp, self.default_section, self._defaults.items(), delimiter)
         for section in self._sections:
-            self._write_section(fp, section, self._sections[section].items(), delimiter)
+            options = self._sections[section].options
+            self._write_section(fp, section, options.items(), delimiter)
 
     def _write_section(self, fp, section, items, delimiter):
         fp.write("".join(("[", str(section), "]\n")))
@@ -655,8 +709,8 @@ class RawConfigParser:
         finally:
             # Iterator callbacks can observe the fragments while a read is active.
             self._join_values(self._defaults)
-            for options in self._sections.values():
-                self._join_values(options)
+            for section in self._sections.values():
+                self._join_values(section.options)
 
     def _join_values(self, options):
         for item in options.items():
@@ -745,12 +799,13 @@ class RawConfigParser:
                         if self._strict:
                             if section in seen_sections:
                                 raise DuplicateSectionError(section, source, lineno)
-                        options = self._sections[section]
+                        options = self._sections[section].options
                     elif section == self.default_section:
                         options = self._defaults
                     else:
-                        options = {}
-                        self._sections[section] = options
+                        new_section = _Section(section)
+                        self._sections[section] = new_section
+                        options = new_section.options
                     if options is not self._defaults:
                         seen_sections[section] = None
                     option = None
@@ -806,9 +861,5 @@ class ConfigParser(RawConfigParser):
         RawConfigParser.add_section(self, section)
 
     def set(self, section, option, value=None):
-        if not isinstance(option, str):
-            raise TypeError("option keys must be strings")
-        if not self._allow_no_value or value:
-            if not isinstance(value, str):
-                raise TypeError("option values must be strings")
+        self._validate_option_value(option, value)
         RawConfigParser.set(self, section, option, value)
