@@ -32,7 +32,8 @@ to discover every dependency before specialist investigation. Avoid concurrent
 writers to the same module where a single slice is more coherent.
 
 Create chats only when requested, and message existing chats only with human
-authorization. Use the desktop thread tools, not hidden subagents, when the user
+authorization. The standing report-back authorization below covers worker
+handoffs. Use the desktop thread tools, not hidden subagents, when the user
 requests separate chats. Every new parallel task gets its own worktree from a
 verified base, including readiness/research chats and prerequisites launched
 from worker chats. The human need not repeat “with a worktree”: this standing
@@ -51,6 +52,14 @@ worktree isolation; do not wait for the human to notice or request the move.
 In every worktree handoff, explicitly instruct the worker to load and follow
 `clovervm-parallel-intent-review` at launch. Include this even for a single
 delegation, research, readiness, or a prerequisite launched by another worker.
+
+For workers in a coordinated wave, provide the receiving coordinator chat ID
+and host if needed. Carry the user's standing authorization for one direct
+handoff into the launch prompt. Request the reviewed decision log and
+evidence-backed follow-ups using the worker skill, or the restart brief if
+blocked. Follow any explicit user instruction suspending report-back. If
+direct delivery is unavailable or the tool requires its own approval, collect
+the handoff from the worker chat.
 
 Each launch must state the goal, concrete exclusions, review gate, publication
 permissions, and intended end state. The end state may be readiness only,
@@ -137,6 +146,11 @@ authorized landing in the same chat. Before merging, verify a passing review on
 GitHub itself for the exact PR head, along with required CI. Record the worker's
 outcome in the backlog and verify landing before treating it as evidence that a
 prerequisite is available.
+
+At the wave recap, compare the handoffs for recurring workarounds, shared
+prerequisites, and decisions that establish a pattern worth reusing. Keep
+links to the evidence in the conversation backlog. Use the findings to seed
+future wave proposals, and distinguish shared gaps from module-specific quirks.
 
 Name tested configurations and important skips, especially JIT ON versus OFF.
 Do not describe a standard release pass with tiering disabled as full JIT coverage.
