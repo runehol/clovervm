@@ -593,7 +593,8 @@ namespace cl
                             start_rule == StartRule::Interactive,
                             error_indentation_level};
                 case Token::ERRORTOKEN_INVALID_STRING_PREFIX:
-                    return {L"'u' and 'r' prefixes are incompatible" +
+                    return {std::wstring(invalid_string_prefix_message(
+                                *ast.compilation_unit, source_pos)) +
                             format_error_context(source_pos)};
                 case Token::ERRORTOKEN_UNTERMINATED_TRIPLE_STRING:
                     return {L"unterminated triple-quoted string "

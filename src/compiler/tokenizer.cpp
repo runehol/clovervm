@@ -3,6 +3,7 @@
 #include "compiler/token.h"
 #include <absl/container/flat_hash_map.h>
 #include <algorithm>
+#include <cassert>
 #include <ctre-unicode.hpp>
 #include <limits>
 #include <optional>
@@ -34,9 +35,108 @@ namespace cl
         "[0-9](?:_?[0-9])*[eE](?:\\+|-)?[0-9](?:_?[0-9])*)"};
     static constexpr auto float_number_re = ctre::re<float_number_pattern>();
 
-    static constexpr auto string_prefix_pattern =
-        ctll::fixed_string{"^[rRuUbB]{0,2}"};
-    static constexpr auto string_prefix_re = ctre::re<string_prefix_pattern>();
+    enum StringPrefixFlag : unsigned
+    {
+        BytesPrefix = 1 << 0,
+        RawPrefix = 1 << 1,
+        UnicodePrefix = 1 << 2,
+        FormatPrefix = 1 << 3,
+        TemplatePrefix = 1 << 4,
+    };
+
+    static unsigned string_prefix_flag(wchar_t c)
+    {
+        switch(c)
+        {
+            case L'b':
+            case L'B':
+                return BytesPrefix;
+            case L'r':
+            case L'R':
+                return RawPrefix;
+            case L'u':
+            case L'U':
+                return UnicodePrefix;
+            case L'f':
+            case L'F':
+                return FormatPrefix;
+            case L't':
+            case L'T':
+                return TemplatePrefix;
+            default:
+                return 0;
+        }
+    }
+
+    struct StringPrefixScan
+    {
+        size_t quote_offset;
+        std::wstring_view error_message;
+    };
+
+    static std::optional<StringPrefixScan>
+    scan_string_prefix(std::wstring_view s)
+    {
+        unsigned flags = 0;
+        size_t offset = 0;
+        for(; offset < s.size(); ++offset)
+        {
+            wchar_t c = s[offset];
+            if(c == L'\'' || c == L'"')
+            {
+                break;
+            }
+            unsigned flag = string_prefix_flag(c);
+            if(flag == 0 || (flags & flag) != 0)
+            {
+                return std::nullopt;
+            }
+            flags |= flag;
+        }
+        if(offset == s.size())
+        {
+            return std::nullopt;
+        }
+
+        if(offset > 1)
+        {
+            // Check in CPython's diagnostic order when several pairs conflict.
+            static constexpr struct
+            {
+                unsigned flags;
+                std::wstring_view message;
+            } incompatible_pairs[] = {
+                {UnicodePrefix | BytesPrefix,
+                 L"'u' and 'b' prefixes are incompatible"},
+                {UnicodePrefix | RawPrefix,
+                 L"'u' and 'r' prefixes are incompatible"},
+                {UnicodePrefix | FormatPrefix,
+                 L"'u' and 'f' prefixes are incompatible"},
+                {UnicodePrefix | TemplatePrefix,
+                 L"'u' and 't' prefixes are incompatible"},
+                {BytesPrefix | FormatPrefix,
+                 L"'b' and 'f' prefixes are incompatible"},
+                {BytesPrefix | TemplatePrefix,
+                 L"'b' and 't' prefixes are incompatible"},
+                {FormatPrefix | TemplatePrefix,
+                 L"'f' and 't' prefixes are incompatible"},
+            };
+            for(const auto &pair: incompatible_pairs)
+            {
+                if((flags & pair.flags) == pair.flags)
+                {
+                    return StringPrefixScan{offset, pair.message};
+                }
+            }
+        }
+
+        // Recognize f/t only for incompatible-prefix diagnostics.
+        if((flags & (FormatPrefix | TemplatePrefix)) != 0)
+        {
+            return std::nullopt;
+        }
+        return StringPrefixScan{offset, {}};
+    }
 
     struct StringTokenScan
     {
@@ -47,46 +147,19 @@ namespace cl
     static std::optional<StringTokenScan>
     scan_string_literal(std::wstring_view s)
     {
-        if(s.empty())
+        std::optional<StringPrefixScan> prefix = scan_string_prefix(s);
+        if(!prefix)
         {
             return std::nullopt;
         }
-
-        auto prefix_match = string_prefix_re.search(s);
-        size_t prefix_len = 0;
-        if(prefix_match)
+        if(!prefix->error_message.empty())
         {
-            prefix_len = std::wstring_view(prefix_match).size();
-        }
-        if(prefix_len >= s.size())
-        {
-            return std::nullopt;
+            return StringTokenScan{Token::ERRORTOKEN_INVALID_STRING_PREFIX,
+                                   s.size()};
         }
 
+        size_t prefix_len = prefix->quote_offset;
         wchar_t quote = s[prefix_len];
-        if(quote != L'\'' && quote != L'"')
-        {
-            return std::nullopt;
-        }
-
-        if(prefix_len == 2)
-        {
-            std::wstring_view prefix = s.substr(0, prefix_len);
-            if(prefix.find_first_of(L"rR") == std::wstring_view::npos)
-            {
-                return std::nullopt;
-            }
-            if(prefix.find_first_of(L"uU") != std::wstring_view::npos)
-            {
-                return StringTokenScan{Token::ERRORTOKEN_INVALID_STRING_PREFIX,
-                                       s.size()};
-            }
-            if(prefix.find_first_of(L"bB") == std::wstring_view::npos)
-            {
-                return std::nullopt;
-            }
-        }
-
         size_t quote_len = 1;
         if(prefix_len + 2 < s.size() && s[prefix_len + 1] == quote &&
            s[prefix_len + 2] == quote)
@@ -206,6 +279,15 @@ namespace cl
             return s.substr(0, scan->length);
         }
         return std::wstring_view();
+    }
+
+    std::wstring_view invalid_string_prefix_message(const CompilationUnit &cu,
+                                                    uint32_t offset)
+    {
+        std::optional<StringPrefixScan> prefix =
+            scan_string_prefix(cu.get_source_view().substr(offset));
+        assert(prefix && !prefix->error_message.empty());
+        return prefix->error_message;
     }
 
     static absl::flat_hash_map<std::wstring_view, Token>
