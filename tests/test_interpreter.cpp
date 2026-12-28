@@ -1,3 +1,4 @@
+#include "api/extension_handle.h"
 #include "builtin_types/bigint.h"
 #include "builtin_types/dict.h"
 #include "builtin_types/float.h"
@@ -563,17 +564,27 @@ TEST(Interpreter, wide_dispatch_rejects_compact_only_handlers)
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
     CodeObject *code = context.compile_file(L"pass\n");
-    code->code = {uint8_t(Bytecode::Enter),
-                  0,
-                  0,
-                  uint8_t(Bytecode::Wide16),
-                  uint8_t(Bytecode::LdaTrue),
-                  uint8_t(Bytecode::Return)};
-    code->source_offsets.resize(code->code.size());
-    EXPECT_TRUE(
-        context.thread()->run_clovervm_code_object(code).is_exception_marker());
-    expect_thread_python_error(context.thread(), L"SystemError",
-                               L"Unknown opcode");
+    for(Bytecode prefix: {Bytecode::Wide16, Bytecode::Wide32})
+        for(Bytecode opcode:
+            {Bytecode::LdaTrue, Bytecode::CallRuntimeIntrinsic0})
+        {
+            SCOPED_TRACE(bytecode_name(prefix));
+            SCOPED_TRACE(bytecode_name(opcode));
+            code->code = {uint8_t(Bytecode::Enter),
+                          0,
+                          0,
+                          uint8_t(prefix),
+                          uint8_t(opcode),
+                          uint8_t(RuntimeIntrinsic0::Globals),
+                          uint8_t(Bytecode::Return)};
+            code->source_offsets.resize(code->code.size());
+            EXPECT_TRUE(context.thread()
+                            ->run_clovervm_code_object(code)
+                            .is_exception_marker());
+            expect_thread_python_error(context.thread(), L"SystemError",
+                                       L"Unknown opcode");
+            context.thread()->clear_pending_exception();
+        }
 }
 
 static Value run_wide_known_class(test::VmTestContext &context, Bytecode prefix,
@@ -7640,6 +7651,108 @@ TEST(Interpreter, call_non_callable_unwinds_nested_frames)
                         L"    return 99\n"
                         L"fail()\n",
                         L"TypeError", L"object is not callable");
+}
+
+static void widen_native_test_thunk(TValue<Function> function, Bytecode prefix)
+{
+    CodeObject *code = function.extract()->code_object.extract();
+    size_t start = bytecode_length(Bytecode::Enter);
+    Bytecode opcode = Bytecode(code->code.at(start));
+    ASSERT_EQ(BytecodeFormat::NativeTarget, bytecode_info(opcode).format);
+    ASSERT_EQ(1u, code->native_function_targets.size());
+    int32_t index = prefix == Bytecode::Wide16 ? 256 : 65536;
+    NativeFunctionTarget target = code->native_function_targets.front();
+    code->native_function_targets.assign(index, NativeFunctionTarget{});
+    code->native_function_targets.push_back(target);
+    code->code.resize(start);
+    append_wide(code, prefix, opcode, {index});
+    code->code.push_back(uint8_t(Bytecode::ReturnOrRaiseException));
+    code->source_offsets.resize(code->code.size());
+}
+
+template <typename... Args>
+static Value native_digits(ThreadState *thread, Args... args)
+{
+    expect_native_frame_chain_reaches_sentinel(thread);
+    int64_t result = 0;
+    ((result = result * 10 + args.get_smi()), ...);
+    return Value::from_smi(result);
+}
+
+template <typename... Args>
+static clover_handle extension_digits(clover_context *ctx, Args... args)
+{
+    return allocate_handle(ctx,
+                           native_digits(ctx->thread, resolve_handle(args)...));
+}
+
+TEST(Interpreter, wide_native_targets_preserve_argument_order)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    TValue<String> name = interned_string(thread, L"digits");
+    auto check = [&](auto intrinsic, auto extension, int expected,
+                     auto... args) {
+        SCOPED_TRACE(sizeof...(args));
+        for(Bytecode prefix: {Bytecode::Wide16, Bytecode::Wide32})
+        {
+            SCOPED_TRACE(bytecode_name(prefix));
+            TValue<Function> native =
+                make_intrinsic_function(&context.vm(), intrinsic).value();
+            TValue<Function> ext =
+                make_extension_function(&context.vm(), name, extension,
+                                        Optional<TValue<String>>::none())
+                    .value();
+            for(TValue<Function> function: {native, ext})
+            {
+                widen_native_test_thunk(function, prefix);
+                EXPECT_EQ(Value::from_smi(expected),
+                          thread->call_clovervm_function(
+                              function, Value::from_smi(args)...));
+            }
+        }
+    };
+    check(static_cast<IntrinsicFunction0>(native_digits),
+          static_cast<clover_extension_fn_0>(extension_digits), 0);
+    check(static_cast<IntrinsicFunction1>(native_digits),
+          static_cast<clover_extension_fn_1>(extension_digits), 1, 1);
+    check(static_cast<IntrinsicFunction2>(native_digits),
+          static_cast<clover_extension_fn_2>(extension_digits), 12, 1, 2);
+    check(static_cast<IntrinsicFunction3>(native_digits),
+          static_cast<clover_extension_fn_3>(extension_digits), 123, 1, 2, 3);
+    check(static_cast<IntrinsicFunction4>(native_digits),
+          static_cast<clover_extension_fn_4>(extension_digits), 1234, 1, 2, 3,
+          4);
+    check(static_cast<IntrinsicFunction5>(native_digits),
+          static_cast<clover_extension_fn_5>(extension_digits), 12345, 1, 2, 3,
+          4, 5);
+    check(static_cast<IntrinsicFunction6>(native_digits),
+          static_cast<clover_extension_fn_6>(extension_digits), 123456, 1, 2, 3,
+          4, 5, 6);
+    check(static_cast<IntrinsicFunction7>(native_digits),
+          static_cast<clover_extension_fn_7>(extension_digits), 1234567, 1, 2,
+          3, 4, 5, 6, 7);
+}
+
+TEST(Interpreter, wide_native_target_propagates_pending_exception)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    for(Bytecode prefix: {Bytecode::Wide16, Bytecode::Wide32})
+    {
+        TValue<Function> native =
+            make_intrinsic_function(&context.vm(),
+                                    native_stop_iteration_with_value)
+                .value();
+        widen_native_test_thunk(native, prefix);
+        ASSERT_TRUE(
+            thread->call_clovervm_function(native).is_exception_marker());
+        EXPECT_EQ(L"StopIteration: 123",
+                  format_pending_python_exception(thread));
+        thread->clear_pending_exception();
+    }
 }
 
 TEST(Interpreter, call_intrinsic_zero_arg_function)

@@ -262,22 +262,38 @@ CL_BYTECODE(CallMethodKeyword, MethodKeywordPairCall, Sequential, None,
 CL_BYTECODE(CallExpanded, ExpandedCall, Sequential, None, op_call_expanded)
 CL_BYTECODE(CallMethodExpanded, ExpandedCall, Sequential, None,
             op_call_expanded)
-CL_BYTECODE(CallIntrinsic0, NativeTarget, Sequential, None, op_call_intrinsic0)
-CL_BYTECODE(CallIntrinsic1, NativeTarget, Sequential, None, op_call_intrinsic1)
-CL_BYTECODE(CallIntrinsic2, NativeTarget, Sequential, None, op_call_intrinsic2)
-CL_BYTECODE(CallIntrinsic3, NativeTarget, Sequential, None, op_call_intrinsic3)
-CL_BYTECODE(CallIntrinsic4, NativeTarget, Sequential, None, op_call_intrinsic4)
-CL_BYTECODE(CallIntrinsic5, NativeTarget, Sequential, None, op_call_intrinsic5)
-CL_BYTECODE(CallIntrinsic6, NativeTarget, Sequential, None, op_call_intrinsic6)
-CL_BYTECODE(CallIntrinsic7, NativeTarget, Sequential, None, op_call_intrinsic7)
-CL_BYTECODE(CallExtension0, NativeTarget, Sequential, None, op_call_extension0)
-CL_BYTECODE(CallExtension1, NativeTarget, Sequential, None, op_call_extension1)
-CL_BYTECODE(CallExtension2, NativeTarget, Sequential, None, op_call_extension2)
-CL_BYTECODE(CallExtension3, NativeTarget, Sequential, None, op_call_extension3)
-CL_BYTECODE(CallExtension4, NativeTarget, Sequential, None, op_call_extension4)
-CL_BYTECODE(CallExtension5, NativeTarget, Sequential, None, op_call_extension5)
-CL_BYTECODE(CallExtension6, NativeTarget, Sequential, None, op_call_extension6)
-CL_BYTECODE(CallExtension7, NativeTarget, Sequential, None, op_call_extension7)
+CL_SCALED_BYTECODE(CallIntrinsic0, NativeTarget, Sequential, None,
+                   op_call_intrinsic0)
+CL_SCALED_BYTECODE(CallIntrinsic1, NativeTarget, Sequential, None,
+                   op_call_intrinsic1)
+CL_SCALED_BYTECODE(CallIntrinsic2, NativeTarget, Sequential, None,
+                   op_call_intrinsic2)
+CL_SCALED_BYTECODE(CallIntrinsic3, NativeTarget, Sequential, None,
+                   op_call_intrinsic3)
+CL_SCALED_BYTECODE(CallIntrinsic4, NativeTarget, Sequential, None,
+                   op_call_intrinsic4)
+CL_SCALED_BYTECODE(CallIntrinsic5, NativeTarget, Sequential, None,
+                   op_call_intrinsic5)
+CL_SCALED_BYTECODE(CallIntrinsic6, NativeTarget, Sequential, None,
+                   op_call_intrinsic6)
+CL_SCALED_BYTECODE(CallIntrinsic7, NativeTarget, Sequential, None,
+                   op_call_intrinsic7)
+CL_SCALED_BYTECODE(CallExtension0, NativeTarget, Sequential, None,
+                   op_call_extension0)
+CL_SCALED_BYTECODE(CallExtension1, NativeTarget, Sequential, None,
+                   op_call_extension1)
+CL_SCALED_BYTECODE(CallExtension2, NativeTarget, Sequential, None,
+                   op_call_extension2)
+CL_SCALED_BYTECODE(CallExtension3, NativeTarget, Sequential, None,
+                   op_call_extension3)
+CL_SCALED_BYTECODE(CallExtension4, NativeTarget, Sequential, None,
+                   op_call_extension4)
+CL_SCALED_BYTECODE(CallExtension5, NativeTarget, Sequential, None,
+                   op_call_extension5)
+CL_SCALED_BYTECODE(CallExtension6, NativeTarget, Sequential, None,
+                   op_call_extension6)
+CL_SCALED_BYTECODE(CallExtension7, NativeTarget, Sequential, None,
+                   op_call_extension7)
 CL_BYTECODE(CallRuntimeIntrinsic0, RuntimeIntrinsic, Sequential, None,
             op_call_runtime_intrinsic0)
 CL_SCALED_BYTECODE(CallCodeObject, CodeObjectCall, Sequential, None,

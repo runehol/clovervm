@@ -168,13 +168,14 @@ namespace cl
     constexpr bool is_scalable_operand(BytecodeOperandKind kind)
     {
         using K = BytecodeOperandKind;
-        return kind != K::RelativeJumpI16 && kind != K::SlotCountU16;
+        return kind != K::RelativeJumpI16 && kind != K::SlotCountU16 &&
+               kind != K::RuntimeIntrinsic;
     }
 
     constexpr uint8_t operand_size(BytecodeOperandKind kind, OperandWidth width)
     {
         if(!is_scalable_operand(kind))
-            return 2;
+            return kind == BytecodeOperandKind::RuntimeIntrinsic ? 1 : 2;
         return uint8_t(1u << uint8_t(width));
     }
 

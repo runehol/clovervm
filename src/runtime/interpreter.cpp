@@ -6996,30 +6996,33 @@ namespace cl
         return *get_native_arg_slot(fp, code_object, arg_idx);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_intrinsic0(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         accumulator =
             code_object->native_function_targets[target_idx].fixed0(thread);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_intrinsic1(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed1(
             thread, get_native_arg(fp, code_object, 0));
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_intrinsic2(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed2(
             thread, get_native_arg(fp, code_object, 0),
@@ -7027,10 +7030,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_intrinsic3(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed3(
             thread, get_native_arg(fp, code_object, 0),
@@ -7039,10 +7043,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_intrinsic4(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed4(
             thread, get_native_arg(fp, code_object, 0),
@@ -7052,10 +7057,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_intrinsic5(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed5(
             thread, get_native_arg(fp, code_object, 0),
@@ -7066,10 +7072,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_intrinsic6(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed6(
             thread, get_native_arg(fp, code_object, 0),
@@ -7081,10 +7088,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_intrinsic7(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed7(
             thread, get_native_arg(fp, code_object, 0),
@@ -7097,10 +7105,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_extension0(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
@@ -7108,10 +7117,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_extension1(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
@@ -7121,10 +7131,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_extension2(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
@@ -7137,10 +7148,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_extension3(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
@@ -7155,10 +7167,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_extension4(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
@@ -7175,10 +7188,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_extension5(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
@@ -7197,10 +7211,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_extension6(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
@@ -7221,10 +7236,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_extension7(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(

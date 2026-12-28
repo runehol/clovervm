@@ -182,6 +182,10 @@ TEST(BytecodeFormat, scalable_fields_and_fixed_displacements)
             bytecode_format_info(BytecodeFormat::SlotCountU16, width);
         EXPECT_EQ(2, slots.operand_width(0));
         EXPECT_FALSE(slots.operand(0).is_signed());
+        const auto &intrinsic =
+            bytecode_info(Bytecode::CallRuntimeIntrinsic0).format_info(width);
+        EXPECT_EQ(1, intrinsic.operand_width(0));
+        EXPECT_FALSE(intrinsic.operand(0).is_signed());
     }
 }
 
@@ -319,14 +323,16 @@ TEST(BytecodeHeader, supported_widths_follow_the_bundle_operands)
         for(Bytecode opcode:
             {Bytecode::Invalid, Bytecode::Wide16, Bytecode::Wide32,
              Bytecode::Nop, Bytecode::Ldar0, Bytecode::Star15, Bytecode::Enter,
-             Bytecode::Jump, Bytecode::LoopJump})
+             Bytecode::Jump, Bytecode::LoopJump,
+             Bytecode::CallRuntimeIntrinsic0})
         {
             EXPECT_FALSE(supports_operand_width(opcode, width))
                 << bytecode_name(opcode);
         }
 
         for(Bytecode opcode:
-            {Bytecode::MovSmi, Bytecode::JumpIfEqualSmi, Bytecode::BinaryPow,
+            {Bytecode::CallIntrinsic0, Bytecode::CallExtension7,
+             Bytecode::MovSmi, Bytecode::JumpIfEqualSmi, Bytecode::BinaryPow,
              Bytecode::CheckOperatorNotImplemented, Bytecode::TernaryPow,
              Bytecode::CheckTernaryOperatorNotImplemented, Bytecode::ToBool,
              Bytecode::FinishTruthiness, Bytecode::FinishTruthinessNot,
