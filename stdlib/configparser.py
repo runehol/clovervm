@@ -841,9 +841,25 @@ class RawConfigParser:
 
 
 class ConfigParser(RawConfigParser):
-    """Read, edit, and write INI values with basic interpolation."""
+    """Read, edit, and write INI values with optional basic interpolation."""
 
     _interpolation_enabled = True
+
+    def __init__(
+        self, defaults=None, dict_type=dict, allow_no_value=False, *,
+        delimiters=("=", ":"), comment_prefixes=("#", ";"),
+        inline_comment_prefixes=None, strict=True, empty_lines_in_values=True,
+        default_section=DEFAULTSECT, interpolation=_UNSET,
+    ):
+        if interpolation is not _UNSET and interpolation is not None:
+            raise TypeError("interpolation must be None when supplied")
+        self._interpolation_enabled = interpolation is _UNSET
+        RawConfigParser.__init__(
+            self, defaults, dict_type, allow_no_value, delimiters=delimiters,
+            comment_prefixes=comment_prefixes, inline_comment_prefixes=inline_comment_prefixes,
+            strict=strict, empty_lines_in_values=empty_lines_in_values,
+            default_section=default_section,
+        )
 
     def _read_defaults(self, defaults):
         # Constructor defaults use read_dict's coercion but defer syntax

@@ -409,6 +409,76 @@ def check_section_proxy_assignment():
     assert parser["S"]["flag"] is None
 
 
+def check_disabled_interpolation():
+    parser = ConfigParser(
+        {"N": 42, "bare_default": "80%"}, dict, True,
+        default_section="Base", interpolation=None,
+    )
+    parser.read_dict({"s": {
+        "count": "%(n)s", "rate": "%(ratio)s", "flag": "%(switch)s",
+        "ratio": 1.25, "switch": "yes", "valueless": None, "dict_percent": "75%",
+    }})
+    parser.set("s", "set_percent", "76%")
+    view = parser["s"]
+    parser["Base"]["shared"] = "%%"
+    view["view_percent"] = "77%"
+    assert view["count"] == "%(n)s"
+    assert view["shared"] == "%%"
+    assert view["view_percent"] == "77%"
+    assert parser.get("s", "bare_default") == "80%"
+    assert parser.get("s", "set_percent") == "76%"
+    assert parser.get("s", "dict_percent") == "75%"
+    assert parser.get("s", "count", raw=True) == "%(n)s"
+    assert parser.get("s", "count", vars={"N": 99}) == "%(n)s"
+    assert parser.items("s", vars={"COUNT": "%%", "extra": "unused"}) == [
+        ("n", "42"), ("bare_default", "80%"), ("shared", "%%"),
+        ("count", "%%"), ("rate", "%(ratio)s"), ("flag", "%(switch)s"),
+        ("ratio", "1.25"), ("switch", "yes"), ("valueless", None),
+        ("dict_percent", "75%"), ("set_percent", "76%"), ("view_percent", "77%"),
+    ]
+    assert parser.getint("s", "n") == 42
+    assert parser.getfloat("s", "ratio") == 1.25
+    assert parser.getboolean("s", "switch") is True
+    assert parser.getint("s", "missing", fallback=0) == 0
+    for case in (
+        (parser.getint, "count"), (parser.getfloat, "rate"), (parser.getboolean, "flag"),
+    ):
+        getter = case[0]
+        option = case[1]
+        try:
+            getter("s", option, fallback=0)
+        except ValueError:
+            pass
+        else:
+            assert False
+    try:
+        parser.set("s", "invalid", 7)
+    except TypeError:
+        pass
+    else:
+        assert False
+
+
+def check_interpolation_constructor_errors():
+    class StrategyLike:
+        def before_get(self, parser, section, option, value, defaults):
+            return value
+
+    for selector in (False, True, 0, "", object(), StrategyLike()):
+        try:
+            ConfigParser(interpolation=selector)
+        except TypeError:
+            pass
+        else:
+            assert False
+    try:
+        ConfigParser(None, dict, False, None)
+    except TypeError:
+        pass
+    else:
+        assert False
+
+
 def check_real_file():
     directory = mkdtemp(prefix="clover-configparser-interpolation-")
     path = directory + "/values.ini"
@@ -419,6 +489,9 @@ def check_real_file():
         assert parser.read([path + ".missing", path], encoding="utf-8") == [path]
         assert parser.get("s", "value") == "caf\u00e9/%"
         assert parser.get("s", "value", raw=True) == "%(ROOT)s/%%"
+        literal = ConfigParser(interpolation=None)
+        assert literal.read(path, encoding="utf-8") == [path]
+        assert literal["s"]["value"] == "%(ROOT)s/%%"
     finally:
         if os.path.exists(path):
             os.unlink(path)
@@ -436,4 +509,6 @@ check_valueless_options()
 check_live_section_proxy()
 check_section_proxy_uses_stored_name()
 check_section_proxy_assignment()
+check_disabled_interpolation()
+check_interpolation_constructor_errors()
 check_real_file()
