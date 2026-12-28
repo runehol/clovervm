@@ -152,6 +152,16 @@ no consequential choices, say so in one sentence. Omit routine choices.
 Call out any choice that repeats policy or machinery already owned
 elsewhere. Keep the notes in the thread or scratch files.
 
+For a coordinated wave, leave a compact handoff in the worker chat after local
+review and fixes. Include the final decision table (or the one-sentence note
+that there were no consequential choices), the current delivery state, a link
+to the worker chat or PR, and any reusable gap with a probe or regression.
+The user grants standing authorization to send this handoff once to the
+coordinator named in the launch instructions. Proceed without asking the
+user again unless they explicitly suspend report-back. If the messaging tool
+requires its own approval or delivery is unavailable, flag that in the worker
+chat and leave the complete handoff there for retrieval.
+
 ## When a dependency ends this attempt
 
 For wave-based work, a blocked chat can finish discovery successfully while its
@@ -164,11 +174,12 @@ goal remains unfinished. Give the user/coordinator a short restart brief:
 - what prerequisite would unblock it, and what remains uncertain;
 - links to the old chat, evidence and any preserved draft, plus working-tree state.
 
-Report only through authorized communication routes; if messaging the coordinator
-is not authorized, leave the brief in this chat for retrieval. Do not create a
-prerequisite chat or close/archive anything on your own. Never discard partial
-work to make a blocked chat look complete. Keep essential evidence retrievable
-through the next wave; a temporary-file path alone is not a durable handoff.
+Use the restart brief as the coordinator handoff when the attempt is blocked.
+Use the same authorization and worker-chat fallback as for a completed handoff.
+Do not create a prerequisite chat or close/archive anything on your own.
+Never discard partial work to make a blocked chat look complete. Keep essential
+evidence retrievable through the next wave; a temporary-file path alone is not
+a durable handoff.
 
 A future attempt starts from current main with this brief and access to the old
 reasoning. Redo the compact intent review: the previous sketch and its approval
