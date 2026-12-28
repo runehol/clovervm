@@ -97,6 +97,8 @@ os.makedirs(".", exist_ok=True)
 assert glob.glob(missing + "/*") == []
 assert glob.glob("CMakeLists.txt/*") == []
 assert not os.access(missing, os.F_OK)
+assert not os.path.exists(".\x00suffix")
+assert not os.path.lexists(".\x00suffix")
 for path in (missing, not_directory):
     assert not os._isdir(path)
     assert not os.path.exists(path)

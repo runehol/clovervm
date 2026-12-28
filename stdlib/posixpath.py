@@ -175,7 +175,10 @@ def commonpath(paths):
 
 
 def exists(path):
-    return os.access(path, os.F_OK)
+    try:
+        return os.access(path, os.F_OK)
+    except ValueError:
+        return False
 
 
 def lexists(path):
@@ -264,9 +267,6 @@ def _realpath(path, strict):
         if part == pardir:
             resolved = dirname(resolved)
             continue
-        if "\x00" in part:
-            raise ValueError("embedded null character")
-
         candidate = join(resolved, part)
         try:
             mode = os.lstat(candidate)[stat.ST_MODE]
