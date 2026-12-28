@@ -6613,7 +6613,7 @@ namespace cl
     template <uint32_t NUserArgs>
     static ALWAYSINLINE bool
     special_method_cache_matches(const OperatorInlineCache &cache, Value *fp,
-                                 int32_t receiver_reg, Value receiver)
+                                 RegisterIndex receiver_reg, Value receiver)
     {
         static_assert(NUserArgs <= 3);
         if(cache.trusted_handler.is_null())
@@ -6639,7 +6639,7 @@ namespace cl
     template <uint32_t NUserArgs>
     static ALWAYSINLINE Value invoke_special_method_trusted_handler(
         ThreadState *thread, const OperatorInlineCache &cache, Value *fp,
-        int32_t receiver_reg, Value receiver)
+        RegisterIndex receiver_reg, Value receiver)
     {
         static_assert(NUserArgs <= 2);
         if constexpr(NUserArgs == 0)
@@ -6660,7 +6660,8 @@ namespace cl
     call_special_method_with_reentry(ThreadState *thread, Value *fp,
                                      const uint8_t *&pc,
                                      CodeObject *&code_object,
-                                     Value &accumulator, int32_t receiver_reg,
+                                     Value &accumulator,
+                                     RegisterIndex receiver_reg,
                                      const AttributeReadDescriptor &descriptor)
     {
         return with_interpreter_reentry(
@@ -6678,16 +6679,13 @@ namespace cl
             });
     }
 
-    template <uint32_t NUserArgs>
+    template <const BytecodeFormatInfo &Layout, uint32_t NUserArgs>
     NOINLINE static INTERP_CC Value op_call_special_method_slow(PARAMS)
     {
         static_assert(NUserArgs <= 3);
-        static constexpr uint32_t call_instr_len = 6;
-        int32_t receiver_reg = int8_t(pc[1]);
-        uint8_t const_offset = pc[2];
-        uint8_t cache_idx = pc[3];
-        uint8_t missing_exception_type_idx = pc[4];
-        uint8_t missing_exception_message_idx = pc[5];
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        uint32_t const_offset = read_operand<Layout, 1>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[receiver_reg];
         TValue<String> method_name = TValue<String>::from_value_assumed(
             code_object->constant_table[const_offset].value());
@@ -6702,6 +6700,9 @@ namespace cl
                                                        callable, self);
         if(unlikely(target_status == MethodCallTargetStatus::Missing))
         {
+            uint32_t missing_exception_type_idx = read_operand<Layout, 3>(pc);
+            uint32_t missing_exception_message_idx =
+                read_operand<Layout, 4>(pc);
             TValue<ClassObject> exception_type =
                 TValue<ClassObject>::from_value_assumed(
                     code_object->constant_table[missing_exception_type_idx]
@@ -6731,7 +6732,7 @@ namespace cl
                 MUSTTAIL return propagate_pending_exception(ARGS);
             }
             accumulator = call.value;
-            pc += call_instr_len;
+            pc += Layout.length();
             START(0);
             COMPLETE();
         }
@@ -6803,7 +6804,7 @@ namespace cl
                     START(0);
                     COMPLETE();
                 }
-                pc += call_instr_len;
+                pc += Layout.length();
                 START(0);
                 COMPLETE();
             }
@@ -6824,7 +6825,7 @@ namespace cl
         DispatchTableEntry jit_entry =
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object, function,
-                {fp + receiver_reg - 1, NUserArgs, self}, call_instr_len,
+                {fp + receiver_reg - 1, NUserArgs, self}, Layout.length(),
                 adaptation);
         if(jit_entry != nullptr)
         {
@@ -6836,13 +6837,12 @@ namespace cl
         }
     }
 
-    template <uint32_t NUserArgs>
+    template <const BytecodeFormatInfo &Layout, uint32_t NUserArgs>
     NOINLINE static INTERP_CC Value op_call_special_method_trusted(PARAMS)
     {
         static_assert(NUserArgs <= 2);
-        static constexpr uint32_t call_instr_len = 6;
-        int32_t receiver_reg = int8_t(pc[1]);
-        uint8_t cache_idx = pc[3];
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[receiver_reg];
         OperatorInlineCache &cache =
             code_object->inline_caches.operator_caches[cache_idx];
@@ -6861,18 +6861,17 @@ namespace cl
             START(0);
             COMPLETE();
         }
-        pc += call_instr_len;
+        pc += Layout.length();
         START(0);
         COMPLETE();
     }
 
-    template <uint32_t NUserArgs>
+    template <const BytecodeFormatInfo &Layout, uint32_t NUserArgs>
     NOINLINE static INTERP_CC Value op_call_special_method_adapted(PARAMS)
     {
         static_assert(NUserArgs <= 3);
-        static constexpr uint32_t call_instr_len = 6;
-        int32_t receiver_reg = int8_t(pc[1]);
-        uint8_t cache_idx = pc[3];
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[receiver_reg];
         OperatorInlineCache &cache =
             code_object->inline_caches.operator_caches[cache_idx];
@@ -6885,7 +6884,7 @@ namespace cl
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
                 TValue<Function>::from_oop(cache.function),
-                {fp + receiver_reg - 1, NUserArgs, self}, call_instr_len,
+                {fp + receiver_reg - 1, NUserArgs, self}, Layout.length(),
                 cache.adaptation);
         if(jit_entry != nullptr)
         {
@@ -6895,76 +6894,39 @@ namespace cl
         COMPLETE();
     }
 
-#define DEFINE_CALL_SPECIAL_METHOD_HANDLER(NUserArgs)                          \
-    static INTERP_CC Value op_call_special_method##NUserArgs(PARAMS)           \
-    {                                                                          \
-        static constexpr uint32_t call_instr_len = 6;                          \
-        int32_t receiver_reg = int8_t(pc[1]);                                  \
-        uint8_t cache_idx = pc[3];                                             \
-        Value receiver = fp[receiver_reg];                                     \
-        OperatorInlineCache &cache =                                           \
-            code_object->inline_caches.operator_caches[cache_idx];             \
-        if(unlikely(!special_method_cache_matches<NUserArgs>(                  \
-               cache, fp, receiver_reg, receiver)))                            \
-        {                                                                      \
-            MUSTTAIL return op_call_special_method_slow<NUserArgs>(ARGS);      \
-        }                                                                      \
-                                                                               \
-        if(!cache.trusted_handler.is_null())                                   \
-        {                                                                      \
-            MUSTTAIL return op_call_special_method_trusted<NUserArgs>(ARGS);   \
-        }                                                                      \
-                                                                               \
-        if(unlikely(cache.function == nullptr))                                \
-        {                                                                      \
-            MUSTTAIL return op_call_special_method_slow<NUserArgs>(ARGS);      \
-        }                                                                      \
-                                                                               \
-        if(unlikely(cache.adaptation != FunctionCallAdaptation::FixedArity))   \
-        {                                                                      \
-            MUSTTAIL return op_call_special_method_adapted<NUserArgs>(ARGS);   \
-        }                                                                      \
-                                                                               \
-        Value self = cache.has_self ? receiver : Value::not_present();         \
-        DispatchTableEntry jit_entry =                                         \
-            enter_function_frame_from_positional_args(                         \
-                accumulator, thread, fp, pc, dispatch, code_object,            \
-                TValue<Function>::from_oop(cache.function),                    \
-                {fp + receiver_reg - 1, NUserArgs, self}, call_instr_len,      \
-                FunctionCallAdaptation::FixedArity);                           \
-        if(jit_entry != nullptr)                                               \
-        {                                                                      \
-            MUSTTAIL return jit_entry(ARGS);                                   \
-        }                                                                      \
-        START(0);                                                              \
-        COMPLETE();                                                            \
-    }
-
-    DEFINE_CALL_SPECIAL_METHOD_HANDLER(0)
-    DEFINE_CALL_SPECIAL_METHOD_HANDLER(1)
-    DEFINE_CALL_SPECIAL_METHOD_HANDLER(2)
-
-#undef DEFINE_CALL_SPECIAL_METHOD_HANDLER
-
-    static INTERP_CC Value op_call_special_method3(PARAMS)
+    template <const BytecodeFormatInfo &Layout, uint32_t NUserArgs>
+    static INTERP_CC Value op_call_special_method(PARAMS)
     {
-        static constexpr uint32_t call_instr_len = 6;
-        int32_t receiver_reg = int8_t(pc[1]);
-        uint8_t cache_idx = pc[3];
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[receiver_reg];
         OperatorInlineCache &cache =
             code_object->inline_caches.operator_caches[cache_idx];
-        if(unlikely(!special_method_cache_matches<3>(cache, fp, receiver_reg,
-                                                     receiver) ||
-                    cache.function == nullptr))
+        if(unlikely(!special_method_cache_matches<NUserArgs>(
+               cache, fp, receiver_reg, receiver)))
         {
-            MUSTTAIL return op_call_special_method_slow<3>(ARGS);
+            MUSTTAIL return op_call_special_method_slow<Layout, NUserArgs>(
+                ARGS);
+        }
+        if constexpr(NUserArgs < 3)
+        {
+            if(!cache.trusted_handler.is_null())
+            {
+                MUSTTAIL return op_call_special_method_trusted<Layout,
+                                                               NUserArgs>(ARGS);
+            }
+        }
+        if(unlikely(cache.function == nullptr))
+        {
+            MUSTTAIL return op_call_special_method_slow<Layout, NUserArgs>(
+                ARGS);
         }
         assert(cache.trusted_handler.is_null());
 
         if(unlikely(cache.adaptation != FunctionCallAdaptation::FixedArity))
         {
-            MUSTTAIL return op_call_special_method_adapted<3>(ARGS);
+            MUSTTAIL return op_call_special_method_adapted<Layout, NUserArgs>(
+                ARGS);
         }
 
         Value self = cache.has_self ? receiver : Value::not_present();
@@ -6972,7 +6934,7 @@ namespace cl
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
                 TValue<Function>::from_oop(cache.function),
-                {fp + receiver_reg - 1, 3, self}, call_instr_len,
+                {fp + receiver_reg - 1, NUserArgs, self}, Layout.length(),
                 FunctionCallAdaptation::FixedArity);
         if(jit_entry != nullptr)
         {

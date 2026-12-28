@@ -15682,6 +15682,27 @@ namespace
             append_wide(code, GetParam(), opcode, operands);
         }
 
+        void emit_special_method(Bytecode opcode, const wchar_t *name)
+        {
+            ThreadState *thread = context.thread();
+            auto &constants = code->constant_table;
+            auto &caches = code->inline_caches.operator_caches;
+            if(caches.empty())
+            {
+                caches.resize(index);
+                constants.resize(index, Member<Value>(Value::None()));
+                constants.emplace_back(Value::from_oop(
+                    thread->class_for_builtin_name(L"IndexError")));
+                constants.emplace_back(
+                    interned_string(thread, L"missing hook").raw_value());
+            }
+            int32_t method = int32_t(constants.size());
+            constants.emplace_back(interned_string(thread, name).raw_value());
+            int32_t cache = int32_t(caches.size());
+            caches.emplace_back();
+            emit(opcode, {first, method, cache, index, index + 1});
+        }
+
         void finish()
         {
             code->code.push_back(uint8_t(Bytecode::Return));
@@ -15968,6 +15989,107 @@ TEST_P(WideOperands, jump_if_equal_smi_scales_only_the_immediate)
     emit(Bytecode::JumpIfEqualSmi, {low, -length - 1});
     code->code.push_back(uint8_t(Bytecode::LdaNone));
     EXPECT_EQ(Value::from_smi(low), run());
+}
+
+TEST_P(WideOperands, special_method_arguments_and_reentry)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> receiver(thread, context.run_file(LR"(
+class Hook:
+    def __get__(self, obj, owner):
+        return obj.three
+
+class Receiver:
+    indirect = Hook()
+    def zero(self):
+        return 7
+    def one(self, a):
+        return a
+    def two(self, a, b):
+        return a * 10 + b
+    def three(self, a, b, c):
+        return a * 100 + b * 10 + c
+    def adapted(self, a, b, c, d=4):
+        return a * 1000 + b * 100 + c * 10 + d
+Receiver()
+)"));
+    ASSERT_FALSE(receiver.value().is_exception_marker());
+    code->constant_table.emplace_back(receiver.value());
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    for(int i = 1; i <= 3; ++i)
+        emit(Bytecode::MovSmi, {first - i, i});
+    emit_special_method(Bytecode::CallSpecialMethod0, L"zero");
+    emit(Bytecode::Star, {-1});
+    emit_special_method(Bytecode::CallSpecialMethod1, L"one");
+    emit(Bytecode::Star, {-2});
+    emit_special_method(Bytecode::CallSpecialMethod2, L"two");
+    emit(Bytecode::Star, {-3});
+    emit_special_method(Bytecode::CallSpecialMethod3, L"three");
+    emit(Bytecode::Star, {-4});
+    emit_special_method(Bytecode::CallSpecialMethod3, L"adapted");
+    emit(Bytecode::Star, {-5});
+    emit_special_method(Bytecode::CallSpecialMethod3, L"indirect");
+    emit(Bytecode::Star, {-6});
+    emit(Bytecode::CreateTuple, {-1, 6});
+    finish();
+    for(int pass = 0; pass < 2; ++pass)
+    {
+        Value result = thread->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        ASSERT_EQ(6u, values->size());
+        int i = 0;
+        for(int expected: {7, 1, 12, 123, 1234, 123})
+            EXPECT_EQ(Value::from_smi(expected), values->item_unchecked(i++));
+        auto &caches = code->inline_caches.operator_caches;
+        for(int j = 0; j < 5; ++j)
+            EXPECT_NE(nullptr, caches[index + j].function);
+        EXPECT_EQ(FunctionCallAdaptation::Defaultable,
+                  caches[index + 4].adaptation);
+    }
+}
+
+TEST_P(WideOperands, special_method_trusted_handlers)
+{
+    code->constant_table.emplace_back(
+        context.thread()->make_object_value<Float>(7.5).raw_value());
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    emit_special_method(Bytecode::CallSpecialMethod0, L"__neg__");
+    emit(Bytecode::Star, {-1});
+    emit(Bytecode::MovSmi, {first - 1, 0});
+    emit(Bytecode::CreateList, {first - 1, 1});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::MovSmi, {first - 2, 42});
+    emit_special_method(Bytecode::CallSpecialMethod2, L"__setitem__");
+    emit_special_method(Bytecode::CallSpecialMethod1, L"__getitem__");
+    emit(Bytecode::Star, {-2});
+    emit(Bytecode::CreateTuple, {-1, 2});
+    finish();
+    for(int pass = 0; pass < 2; ++pass)
+    {
+        Value result = context.thread()->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        ASSERT_EQ(2u, values->size());
+        ASSERT_TRUE(has_native_layout<Float>(values->item_unchecked(0)));
+        EXPECT_DOUBLE_EQ(-7.5,
+                         values->item_unchecked(0).get_ptr<Float>()->value());
+        EXPECT_EQ(Value::from_smi(42), values->item_unchecked(1));
+        auto &caches = code->inline_caches.operator_caches;
+        for(int i = 0; i < 3; ++i)
+            EXPECT_FALSE(caches[index + i].trusted_handler.is_null()) << i;
+    }
+}
+
+TEST_P(WideOperands, special_method_missing_exception)
+{
+    emit(Bytecode::MovSmi, {first, 7});
+    emit_special_method(Bytecode::CallSpecialMethod0, L"absent");
+    ASSERT_TRUE(run().is_exception_marker());
+    expect_thread_python_error(context.thread(), L"IndexError",
+                               L"missing hook");
 }
 
 TEST_P(WideOperands, unary_smi_fast_paths_and_negation_overflow)

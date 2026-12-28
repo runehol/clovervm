@@ -68,14 +68,14 @@ CL_SCALED_BYTECODE(SetItem, RegisterRegisterOperatorCache, Sequential, None,
                    op_set_item)
 CL_SCALED_BYTECODE(DelItem, RegisterOperatorCache, Sequential, None,
                    op_del_item)
-CL_BYTECODE(CallSpecialMethod0, SpecialMethodCall, Sequential, None,
-            op_call_special_method0)
-CL_BYTECODE(CallSpecialMethod1, SpecialMethodCall, Sequential, None,
-            op_call_special_method1)
-CL_BYTECODE(CallSpecialMethod2, SpecialMethodCall, Sequential, None,
-            op_call_special_method2)
-CL_BYTECODE(CallSpecialMethod3, SpecialMethodCall, Sequential, None,
-            op_call_special_method3)
+CL_SCALED_BYTECODE(CallSpecialMethod0, SpecialMethodCall, Sequential, None,
+                   op_call_special_method, 0)
+CL_SCALED_BYTECODE(CallSpecialMethod1, SpecialMethodCall, Sequential, None,
+                   op_call_special_method, 1)
+CL_SCALED_BYTECODE(CallSpecialMethod2, SpecialMethodCall, Sequential, None,
+                   op_call_special_method, 2)
+CL_SCALED_BYTECODE(CallSpecialMethod3, SpecialMethodCall, Sequential, None,
+                   op_call_special_method, 3)
 
 // Keep the paired arithmetic blocks even-aligned.
 CL_BYTECODE(Add, RegisterOperatorCacheWithContinuation, Sequential,
