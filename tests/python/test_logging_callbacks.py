@@ -139,3 +139,119 @@ try:
     test_supplied_handlers()
 finally:
     logging.basicConfig(force=True, handlers=[], level=logging.WARNING)
+
+
+def test_record_filters():
+    calls = []
+    parent = logging.Logger("filter_test", logging.INFO)
+    child = logging.Logger("filter_test.child")
+    child.parent = parent
+    first = logging.StreamHandler(StringIO())
+    second = logging.StreamHandler(StringIO())
+    below_threshold = logging.StreamHandler(StringIO())
+    below_threshold.setLevel(logging.ERROR)
+    inherited = logging.StreamHandler(StringIO())
+
+    class EditRecord:
+        def __init__(self, calls, records):
+            self.calls = calls
+            self.records = records
+
+        @property
+        def filter(self):
+            self.calls.append("lookup")
+            return self.edit
+
+        def edit(self, record):
+            self.calls.append("edit")
+            self.records.append(record)
+            record.msg = "edited %s"
+            return 42
+
+        def __call__(self, record):
+            raise AssertionError("filter attribute takes precedence")
+
+    class Veto:
+        def __init__(self, calls, records):
+            self.calls = calls
+            self.records = records
+
+        def __call__(self, record):
+            self.calls.append("veto")
+            assert record is self.records[0]
+            return []
+
+    def observe(record):
+        calls.append("observe")
+        assert record is records[0]
+        return True
+
+    def unexpected(record):
+        raise AssertionError("filter should have been skipped")
+
+    records = []
+    edit = EditRecord(calls, records)
+    veto = Veto(calls, records)
+    assert child.addFilter(filter=edit) is None
+    child.addFilter(edit)
+    assert child.removeFilter(filter=unexpected) is None
+    first.addFilter(veto)
+    first.addFilter(unexpected)
+    second.addFilter(observe)
+    below_threshold.addFilter(unexpected)
+    parent.addFilter(unexpected)
+    inherited.addFilter(observe)
+    child.addHandler(first)
+    child.addHandler(second)
+    child.addHandler(below_threshold)
+    parent.addHandler(inherited)
+
+    child.info("original %s", "message")
+    assert calls == ["lookup", "lookup", "edit", "veto", "observe", "observe"]
+    assert first.stream.getvalue() == below_threshold.stream.getvalue() == ""
+    assert second.stream.getvalue() == inherited.stream.getvalue() == "edited message\n"
+
+    record = records[0]
+    assert logging.Filter().filter(record=object()) is True
+    assert logging.Filter(name="filter_test").filter(record=record) is True
+    assert logging.Filter("filter_test.child").filter(record) is True
+    assert logging.Filter("filter_test.chil").filter(record) is False
+    assert logging.Filter("another").filter(record) is False
+    assert second.filter(record=record) is record
+    assert second.handle(record=record) is record
+    assert first.handle(record) is False
+
+    child.removeFilter(edit)
+    child.addFilter(veto)
+    child.addFilter(unexpected)
+    calls.clear()
+    assert child.handle(record=record) is None
+    assert calls == ["veto"]
+    child.disabled = True
+    child.handle(record)
+    assert calls == ["veto"]
+
+
+def test_filter_failure():
+    logger = logging.Logger("filter_failure", logging.INFO)
+    handler = logging.StreamHandler(StringIO())
+    logger.addHandler(handler)
+    failure = RuntimeError("filter failed")
+
+    def fail(record):
+        raise failure
+
+    for target in (logger, handler):
+        target.addFilter(fail)
+        try:
+            logger.info("message")
+        except RuntimeError as error:
+            assert error is failure
+        else:
+            raise AssertionError("filter failure should propagate")
+        assert handler.stream.getvalue() == ""
+        target.removeFilter(fail)
+
+
+test_record_filters()
+test_filter_failure()
