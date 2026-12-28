@@ -95,7 +95,7 @@ namespace cl
 
     static Expected<std::wstring_view>
     string_literal_body(ThreadState *thread, std::wstring_view token,
-                        size_t prefix_len)
+                        size_t prefix_len, std::wstring &normalized_body)
     {
         if(prefix_len >= token.size())
         {
@@ -128,16 +128,34 @@ namespace cl
                     thread, L"SyntaxError", L"Invalid string literal");
             }
         }
-        return Expected<std::wstring_view>::ok(token.substr(
-            prefix_len + quote_len, token.size() - prefix_len - quote_len * 2));
+        std::wstring_view body = token.substr(
+            prefix_len + quote_len, token.size() - prefix_len - quote_len * 2);
+        // Preserve the source spelling for token offsets and diagnostics.
+        if(quote_len == 1 && body.find(L'\r') != std::wstring_view::npos)
+        {
+            normalized_body.reserve(body.size());
+            for(size_t i = 0; i < body.size(); ++i)
+            {
+                wchar_t c = body[i];
+                if(c == L'\r')
+                {
+                    c = L'\n';
+                    if(i + 1 < body.size() && body[i + 1] == L'\n')
+                    {
+                        ++i;
+                    }
+                }
+                normalized_body.push_back(c);
+            }
+            body = normalized_body;
+        }
+        return Expected<std::wstring_view>::ok(body);
     }
 
     [[nodiscard]] static Expected<void>
-    append_python_string_literal(ThreadState *thread, std::wstring_view token,
+    append_python_string_literal(ThreadState *thread, std::wstring_view body,
                                  LiteralPrefix prefix, std::wstring &out)
     {
-        std::wstring_view body =
-            CL_TRY(string_literal_body(thread, token, prefix.length));
         if(prefix.is_raw)
         {
             out.append(body);
@@ -267,11 +285,9 @@ namespace cl
     }
 
     [[nodiscard]] static Expected<void>
-    append_python_bytes_literal(ThreadState *thread, std::wstring_view token,
+    append_python_bytes_literal(ThreadState *thread, std::wstring_view body,
                                 LiteralPrefix prefix, std::vector<uint8_t> &out)
     {
-        std::wstring_view body =
-            CL_TRY(string_literal_body(thread, token, prefix.length));
         if(out.empty())
         {
             out.reserve(body.size());
@@ -515,7 +531,9 @@ namespace cl
                    token == Token::ERRORTOKEN_UNTERMINATED_TRIPLE_STRING ||
                    token == Token::ERRORTOKEN_OPEN_BRACKET_EOF ||
                    token == Token::ERRORTOKEN_INVALID_LINE_JOIN ||
-                   token == Token::ERRORTOKEN_LINE_JOIN_EOF;
+                   token == Token::ERRORTOKEN_LINE_JOIN_EOF ||
+                   token == Token::ERRORTOKEN_STRING_LINE_JOIN_EOF ||
+                   token == Token::ERRORTOKEN_INVALID_STRING_PREFIX;
         }
 
         std::wstring expected_token_message(Token expected, Token actual,
@@ -568,6 +586,14 @@ namespace cl
                             format_error_context(source_pos)};
                 case Token::ERRORTOKEN_UNTERMINATED_STRING:
                     return {L"unterminated string literal" +
+                            format_error_context(source_pos)};
+                case Token::ERRORTOKEN_STRING_LINE_JOIN_EOF:
+                    return {L"unterminated string literal" +
+                                format_error_context(source_pos),
+                            start_rule == StartRule::Interactive,
+                            error_indentation_level};
+                case Token::ERRORTOKEN_INVALID_STRING_PREFIX:
+                    return {L"'u' and 'r' prefixes are incompatible" +
                             format_error_context(source_pos)};
                 case Token::ERRORTOKEN_UNTERMINATED_TRIPLE_STRING:
                     return {L"unterminated triple-quoted string "
@@ -1326,16 +1352,19 @@ namespace cl
                 std::wstring_view token = string_for_string_token(
                     *ast.compilation_unit, source_pos_for_token());
                 LiteralPrefix prefix = parse_literal_prefix(token);
+                std::wstring normalized_body;
+                std::wstring_view body = CL_TRY(string_literal_body(
+                    thread, token, prefix.length, normalized_body));
                 if(prefix.is_bytes)
                 {
                     has_bytes = true;
-                    CL_TRY(append_python_bytes_literal(thread, token, prefix,
+                    CL_TRY(append_python_bytes_literal(thread, body, prefix,
                                                        bytes));
                 }
                 else
                 {
                     has_text = true;
-                    CL_TRY(append_python_string_literal(thread, token, prefix,
+                    CL_TRY(append_python_string_literal(thread, body, prefix,
                                                         text));
                 }
                 advance();

@@ -243,6 +243,70 @@ TEST(Parser, unterminated_single_string_is_not_incomplete_input)
     EXPECT_FALSE(compile_continuation_info.incomplete_input);
 }
 
+TEST(Parser, short_string_line_join_at_eof_continues_in_interactive_mode)
+{
+    for(std::wstring_view newline: {L"\n", L"\r\n", L"\r"})
+    {
+        std::wstring source = L"if True:\n    x = rb'a\\";
+        source += newline;
+
+        CompileContinuationInfo interactive;
+        EXPECT_TRUE(parse_ast_with_start_rule(
+                        source.c_str(), StartRule::Interactive, &interactive)
+                        .has_exception());
+        EXPECT_TRUE(interactive.incomplete_input);
+        EXPECT_EQ(1u, interactive.next_indentation_level);
+
+        CompileContinuationInfo file;
+        EXPECT_TRUE(
+            parse_ast_with_start_rule(source.c_str(), StartRule::File, &file)
+                .has_exception());
+        EXPECT_FALSE(file.incomplete_input);
+    }
+}
+
+TEST(Parser, short_string_unescaped_newline_stops_continuation)
+{
+    for(const wchar_t *source:
+        {L"x = 'a\\\\\n", L"x = 'a\\\nb\n", L"x = 'a\\\n\n"})
+    {
+        CompileContinuationInfo continuation;
+        EXPECT_TRUE(parse_ast_with_start_rule(source, StartRule::Interactive,
+                                              &continuation)
+                        .has_exception());
+        EXPECT_FALSE(continuation.incomplete_input);
+    }
+}
+
+TEST(Parser, unicode_raw_prefixes_fail_without_requesting_continuation)
+{
+    for(const wchar_t *prefix:
+        {L"ur", L"uR", L"Ur", L"UR", L"ru", L"rU", L"Ru", L"RU"})
+    {
+        std::wstring identifier = std::wstring(prefix) + L" = 1\n";
+        EXPECT_TRUE(
+            parse_ast_with_start_rule(identifier.c_str(), StartRule::File)
+                .has_value());
+
+        for(const std::wstring &source:
+            {std::wstring(prefix) + L"'text'\n",
+             L"'adjacent' " + std::wstring(prefix) + L"'''unfinished\n",
+             std::wstring(prefix) + L"'joined\\\n"})
+        {
+            CompileContinuationInfo continuation;
+            EXPECT_TRUE(parse_ast_with_start_rule(source.c_str(),
+                                                  StartRule::Interactive,
+                                                  &continuation)
+                            .has_exception());
+            EXPECT_FALSE(continuation.incomplete_input);
+        }
+    }
+    expect_parse_error(
+        L"Ru'abc'\n",
+        "SyntaxError: 'u' and 'r' prefixes are incompatible at offset 0 "
+        "(line 1, column 1), near \"Ru'abc'\"");
+}
+
 TEST(Parser, invalid_character_reports_code_point)
 {
     expect_parse_error(L"\u2764\ufe0f\n",
