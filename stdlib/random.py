@@ -9,10 +9,11 @@ import _random
 from _io import FileIO as _FileIO
 from bisect import bisect_right as _bisect_right
 from itertools import accumulate as _accumulate, repeat as _repeat
-from math import floor as _floor, isfinite as _isfinite, sqrt as _sqrt
+from math import cos as _cos, floor as _floor, isfinite as _isfinite, log as _log
+from math import sin as _sin, sqrt as _sqrt, tau as _tau
 
 __all__ = (
-    "Random", "choice", "choices", "getrandbits", "getstate", "randint",
+    "Random", "choice", "choices", "gauss", "getrandbits", "getstate", "randint",
     "random", "randrange", "sample", "seed", "setstate", "shuffle",
     "triangular", "uniform",
 )
@@ -232,6 +233,24 @@ class Random:
             high = previous_low
         return low + (high - low) * _sqrt(draw * fraction)
 
+    # Adapted from CPython's Lib/random.py at v3.14.10.
+    # Copyright (c) Python Software Foundation. Licensed under the PSF License Agreement.
+    def gauss(self, mu=0.0, sigma=1.0):
+        """Return a Gaussian draw with mean mu and standard deviation sigma."""
+        draw = self.random
+        state = self._state
+        z = state[1]
+        if z is None:
+            angle = draw() * _tau
+            radius = _sqrt(-2.0 * _log(1.0 - draw()))
+            z = _cos(angle) * radius
+            cached = _sin(angle) * radius
+            # A draw callback can replace the engine by reseeding or restoring.
+            self._state = (self._state[0], cached)
+        else:
+            self._state = (state[0], None)
+        return mu + z * sigma
+
     def getstate(self):
         """Return a portable snapshot of the generator."""
         state = self._state
@@ -253,6 +272,7 @@ class Random:
 _inst = Random()
 choice = _inst.choice
 choices = _inst.choices
+gauss = _inst.gauss
 getrandbits = _inst.getrandbits
 getstate = _inst.getstate
 randint = _inst.randint
