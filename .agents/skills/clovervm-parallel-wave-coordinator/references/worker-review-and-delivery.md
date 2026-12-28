@@ -47,14 +47,16 @@ below are met. Honor explicit instructions to stop before publication or merge.
 
 ### Verify review on GitHub before merging
 
-Read the review on the GitHub PR itself, including its findings, inline
-discussions, and applicable PR comments. Require positive evidence that the
-applicable GitHub review passed for the exact head SHA. A designated automated
-review must explicitly report success or no outstanding findings for that SHA.
-If human approval is required, confirm that GitHub records the applicable
-approval. Local reviews and green CI are separate requirements. A completed
-review with no verdict, a comment without a passing verdict, or an empty review
-list leaves the review gate pending.
+The default CloverVM review gate is the Codex GitHub bot's thumbs-up on the
+PR. Confirm on GitHub that the bot's review summary reports a completed code
+review for the exact current head SHA with no unresolved findings. Read the
+findings and inline discussions before merging. A thumbs-up from an earlier
+head does not clear the current head.
+
+Codex can report through a PR comment and reaction while GitHub's formal
+review list and `reviewDecision` remain empty. A human GitHub approval is
+required only when the user or branch rules explicitly require it. Local
+reviews and green CI remain separate requirements.
 
 Monitor GitHub review and required CI. Address actionable in-scope findings
 and recoverable failures, then rerun relevant local checks. Verify review and
