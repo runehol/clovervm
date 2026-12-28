@@ -1420,8 +1420,16 @@ namespace cl
                     {
                         std::wstring_view token = string_for_int_number_token(
                             *ast.compilation_unit, source_pos_for_token());
-                        Value v = CL_TRY(parse_int_string_view(
-                            vm.get_default_thread(), token));
+                        bool has_radix_prefix =
+                            token.size() >= 2 && token.front() == L'0' &&
+                            std::wstring_view(L"xXoObB").find(token[1]) !=
+                                std::wstring_view::npos;
+                        ThreadState *default_thread = vm.get_default_thread();
+                        Value v = CL_TRY(
+                            has_radix_prefix
+                                ? parse_int_string_view(default_thread, token,
+                                                        0)
+                                : parse_int_string_view(default_thread, token));
                         return Expected<int32_t>::ok(ast.emplace_back(
                             AstKind(AstNodeKind::EXPRESSION_LITERAL,
                                     AstOperatorKind::NUMBER),
