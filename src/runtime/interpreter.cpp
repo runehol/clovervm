@@ -2587,7 +2587,7 @@ namespace cl
     dispatch_cached_direct_binary_operator(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
         CodeObject *&code_object, Value &accumulator,
-        OperatorDispatchTableId table_id, uint8_t cache_idx, Value operand0,
+        OperatorDispatchTableId table_id, uint32_t cache_idx, Value operand0,
         Value operand1, const uint8_t *next_pc)
     {
         OperatorInlineCache &cache =
@@ -2631,7 +2631,7 @@ namespace cl
     dispatch_cached_direct_ternary_operator(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
         CodeObject *&code_object, Value &accumulator,
-        OperatorDispatchTableId table_id, uint8_t cache_idx, Value operand0,
+        OperatorDispatchTableId table_id, uint32_t cache_idx, Value operand0,
         Value operand1, Value operand2, const uint8_t *next_pc)
     {
         OperatorInlineCache &cache =
@@ -2716,9 +2716,10 @@ namespace cl
 
     static ALWAYSINLINE DispatchTableEntry dispatch_cached_membership_operator(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
-        CodeObject *&code_object, Value &accumulator, uint8_t cache_idx,
-        Value container, Value needle, const uint8_t *next_pc)
+        CodeObject *&code_object, Value &accumulator, uint32_t cache_idx,
+        Value container, RegisterIndex needle_reg, const uint8_t *next_pc)
     {
+        Value needle = fp[needle_reg];
         OperatorInlineCache &cache =
             code_object->inline_caches.operator_caches[cache_idx];
         if(likely(cache.matches_binary(container, needle)))
@@ -2753,7 +2754,7 @@ namespace cl
                 Value::not_present(), {fp, pc, code_object, accumulator});
         return dispatch_membership_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, accumulator,
-            fp[int8_t(pc[1])], descriptor, pc + next_offset, &cache);
+            fp[needle_reg], descriptor, pc + next_offset, &cache);
     }
 
     static constexpr OperatorDispatchTableId
@@ -3950,38 +3951,43 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_get_item(PARAMS)
     {
-        int32_t receiver_reg = int8_t(pc[1]);
-        uint8_t cache_idx = pc[2];
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 1>(pc);
         Value receiver = fp[receiver_reg];
         Value key = accumulator;
         DispatchTableEntry next_dispatch_fun =
             dispatch_cached_direct_binary_operator(
                 thread, fp, pc, dispatch, code_object, accumulator,
                 OperatorDispatchTableId::GetItem, cache_idx, receiver, key,
-                pc + 3);
+                pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_get_item_from(PARAMS)
     {
-        Value receiver = fp[int8_t(pc[1])];
-        Value key = fp[int8_t(pc[2])];
-        uint8_t cache_idx = pc[3];
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex key_reg = read_operand<Layout, 1>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
+        Value receiver = fp[receiver_reg];
+        Value key = fp[key_reg];
         DispatchTableEntry next_dispatch_fun =
             dispatch_cached_direct_binary_operator(
                 thread, fp, pc, dispatch, code_object, accumulator,
                 OperatorDispatchTableId::GetItem, cache_idx, receiver, key,
-                pc + bytecode_length(Bytecode::GetItemFrom));
+                pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_set_item(PARAMS)
     {
-        int32_t receiver_reg = int8_t(pc[1]);
-        int32_t value_reg = int8_t(pc[2]);
-        uint8_t cache_idx = pc[3];
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex value_reg = read_operand<Layout, 1>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[receiver_reg];
         Value key = accumulator;
         Value value = fp[value_reg];
@@ -3989,21 +3995,22 @@ namespace cl
             dispatch_cached_direct_ternary_operator(
                 thread, fp, pc, dispatch, code_object, accumulator,
                 OperatorDispatchTableId::SetItem, cache_idx, receiver, key,
-                value, pc + 4);
+                value, pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_del_item(PARAMS)
     {
-        int32_t receiver_reg = int8_t(pc[1]);
-        uint8_t cache_idx = pc[2];
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 1>(pc);
         Value receiver = fp[receiver_reg];
         Value key = accumulator;
         DispatchTableEntry next_dispatch_fun =
             dispatch_cached_direct_binary_operator(
                 thread, fp, pc, dispatch, code_object, accumulator,
                 OperatorDispatchTableId::DelItem, cache_idx, receiver, key,
-                pc + 3);
+                pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
@@ -4433,17 +4440,16 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_contains(PARAMS)
     {
-        static constexpr uint32_t instr_len = 3;
-        int32_t needle_reg = int8_t(pc[1]);
-        uint8_t cache_idx = pc[2];
+        RegisterIndex needle_reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 1>(pc);
         Value container = accumulator;
-        Value needle = fp[needle_reg];
         DispatchTableEntry next_dispatch_fun =
             dispatch_cached_membership_operator(
                 thread, fp, pc, dispatch, code_object, accumulator, cache_idx,
-                container, needle, pc + instr_len);
+                container, needle_reg, pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 

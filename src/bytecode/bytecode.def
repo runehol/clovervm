@@ -61,10 +61,12 @@ CL_SCALED_BYTECODE(StoreAttr, RegisterConstantAttributeMutationCache,
                    Sequential, None, op_store_attr)
 CL_SCALED_BYTECODE(DelAttr, RegisterConstantAttributeMutationCache, Sequential,
                    None, op_del_attr)
-CL_BYTECODE(GetItem, RegisterOperatorCache, Sequential, None, op_get_item)
-CL_BYTECODE(SetItem, RegisterRegisterOperatorCache, Sequential, None,
-            op_set_item)
-CL_BYTECODE(DelItem, RegisterOperatorCache, Sequential, None, op_del_item)
+CL_SCALED_BYTECODE(GetItem, RegisterOperatorCache, Sequential, None,
+                   op_get_item)
+CL_SCALED_BYTECODE(SetItem, RegisterRegisterOperatorCache, Sequential, None,
+                   op_set_item)
+CL_SCALED_BYTECODE(DelItem, RegisterOperatorCache, Sequential, None,
+                   op_del_item)
 CL_BYTECODE(CallSpecialMethod0, SpecialMethodCall, Sequential, None,
             op_call_special_method0)
 CL_BYTECODE(CallSpecialMethod1, SpecialMethodCall, Sequential, None,
@@ -190,7 +192,8 @@ CL_BYTECODE(TestGreaterEqual, RegisterOperatorCacheWithContinuation, Sequential,
             BinaryOperator, op_ge)
 CL_SCALED_BYTECODE(TestIs, Register, Sequential, None, op_is)
 CL_SCALED_BYTECODE(TestIsNot, Register, Sequential, None, op_is_not)
-CL_BYTECODE(Contains, RegisterOperatorCache, Sequential, None, op_contains)
+CL_SCALED_BYTECODE(Contains, RegisterOperatorCache, Sequential, None,
+                   op_contains)
 CL_BYTECODE(CheckOperatorNotImplemented, NoOperands, Sequential,
             BinaryOperatorContinuation, op_check_operator_not_implemented)
 CL_BYTECODE(CheckTernaryOperatorNotImplemented, NoOperands, Sequential,
@@ -390,7 +393,7 @@ CL_SCALED_BYTECODE(CreateFunctionWithDefaultsAndClosure,
 CL_SCALED_BYTECODE(MovSmi, RegisterSmi, Sequential, None, op_mov_smi)
 CL_SCALED_BYTECODE(LdaGlobalTo, ConstantModuleGlobalReadCacheRegister,
                    Sequential, None, op_lda_global_to)
-CL_BYTECODE(GetItemFrom, RegisterRegisterOperatorCache, Sequential, None,
-            op_get_item_from)
+CL_SCALED_BYTECODE(GetItemFrom, RegisterRegisterOperatorCache, Sequential, None,
+                   op_get_item_from)
 
 CL_BYTECODE(Invalid, Invalid, Invalid, None, raise_unknown_opcode_exception)

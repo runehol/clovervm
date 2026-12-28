@@ -15558,6 +15558,125 @@ TEST_P(WideOperands, general_dict_probes_and_mutations)
     EXPECT_EQ(19u, native_cast<Dict>(values->item_unchecked(6))->size());
 }
 
+TEST_P(WideOperands, item_and_membership_sites_use_wide_operator_caches)
+{
+    RegisterIndex receiver = first, key = first - 1, value = first - 2;
+    auto &caches = code->inline_caches.operator_caches;
+    caches.resize(index + 5);
+    emit(Bytecode::MovSmi, {first - 3, 1});
+    emit(Bytecode::MovSmi, {first - 4, 7});
+    emit(Bytecode::CreateList, {first - 3, 2});
+    emit(Bytecode::Star, {receiver});
+    emit(Bytecode::MovSmi, {key, 0});
+    emit(Bytecode::MovSmi, {value, 42});
+    emit(Bytecode::Ldar, {key});
+    emit(Bytecode::SetItem, {receiver, value, index});
+    emit(Bytecode::Ldar, {key});
+    emit(Bytecode::GetItem, {receiver, index + 1});
+    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Ldar, {receiver});
+    emit(Bytecode::Contains, {value, index + 2});
+    emit(Bytecode::Star, {-2});
+    emit(Bytecode::Ldar, {key});
+    emit(Bytecode::DelItem, {receiver, index + 3});
+    emit(Bytecode::GetItemFrom, {receiver, key, index + 4});
+    emit(Bytecode::Star, {-3});
+    emit(Bytecode::CreateTuple, {-1, 3});
+    finish();
+    for(int i = 0; i < 2; ++i)
+    {
+        Value result = context.thread()->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        EXPECT_EQ(Value::from_smi(42), values->item_unchecked(0));
+        EXPECT_EQ(Value::True(), values->item_unchecked(1));
+        EXPECT_EQ(Value::from_smi(7), values->item_unchecked(2));
+        for(int32_t site = 0; site < 5; ++site)
+        {
+            SCOPED_TRACE(site);
+            EXPECT_NE(nullptr,
+                      caches[index + site].operand_lookup_validity_cells[0]);
+            EXPECT_EQ(nullptr, caches[site].operand_lookup_validity_cells[0]);
+        }
+    }
+}
+
+TEST_P(WideOperands, item_and_membership_calls_resume_after_wide_operands)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> bag(thread, context.run_file(LR"(
+class Bag:
+    def __setitem__(self, key, value):
+        self.saved = key + value
+    def __getitem__(self, key):
+        return self.saved + key
+    def __contains__(self, needle):
+        return self.saved == needle
+    def __delitem__(self, key):
+        self.saved = -key
+Bag()
+)"));
+    ASSERT_FALSE(bag.value().is_exception_marker());
+    code->constant_table.emplace_back(bag.value());
+    auto &caches = code->inline_caches.operator_caches;
+    caches.resize(index + 5);
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::MovSmi, {first - 1, 9});
+    emit(Bytecode::LdaSmi, {3});
+    emit(Bytecode::SetItem, {first, first - 1, index});
+    emit(Bytecode::MovSmi, {first - 2, 12});
+    emit(Bytecode::Ldar, {first});
+    emit(Bytecode::Contains, {first - 2, index + 1});
+    emit(Bytecode::Star, {-1});
+    emit(Bytecode::GetItemFrom, {first, first - 1, index + 2});
+    emit(Bytecode::Star, {-2});
+    emit(Bytecode::LdaSmi, {4});
+    emit(Bytecode::DelItem, {first, index + 3});
+    emit(Bytecode::LdaSmi, {5});
+    emit(Bytecode::GetItem, {first, index + 4});
+    emit(Bytecode::Star, {-3});
+    emit(Bytecode::CreateTuple, {-1, 3});
+    finish();
+    for(int i = 0; i < 2; ++i)
+    {
+        Value result = thread->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        EXPECT_EQ(Value::True(), values->item_unchecked(0));
+        EXPECT_EQ(Value::from_smi(21), values->item_unchecked(1));
+        EXPECT_EQ(Value::from_smi(1), values->item_unchecked(2));
+        for(int32_t site = 0; site < 5; ++site)
+        {
+            SCOPED_TRACE(site);
+            EXPECT_NE(nullptr, caches[index + site].function);
+        }
+    }
+}
+
+TEST_P(WideOperands, item_exception_dispatches_from_the_prefix)
+{
+    code->inline_caches.operator_caches.resize(index + 1);
+    emit(Bytecode::CreateList, {first, 0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::MovSmi, {first - 1, 0});
+    uint32_t start = uint32_t(code->code.size());
+    emit(Bytecode::GetItemFrom, {first, first - 1, index});
+    code->code.push_back(uint8_t(Bytecode::Return));
+    code->exception_table.push_back(
+        {start, start + 1, uint32_t(code->code.size())});
+    emit(Bytecode::DrainActiveExceptionInto, {first - 2});
+    emit(Bytecode::Ldar, {first - 2});
+    finish();
+    for(int i = 0; i < 2; ++i)
+    {
+        Value error = context.thread()->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<ExceptionObject>(error));
+        EXPECT_EQ(context.thread()->class_for_builtin_name(L"IndexError"),
+                  context.thread()->class_of_value(error));
+    }
+}
+
 TEST_P(WideOperands, attribute_store_load_and_delete_replay_cached_plans)
 {
     ThreadState *thread = context.thread();
