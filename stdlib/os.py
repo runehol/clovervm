@@ -72,7 +72,12 @@ def makedirs(name, mode=511, exist_ok=False):
         parts = path.split(parts[0])
     head = parts[0]
     if head and parts[1] and not _exists(head):
-        makedirs(head, exist_ok=exist_ok)
+        try:
+            makedirs(head, exist_ok=exist_ok)
+        except FileExistsError:
+            # The leaf mkdir checks for a non-directory, except for a final ".".
+            if parts[1] == curdir and not _isdir(head):
+                raise
         if parts[1] == curdir:
             return
     try:
