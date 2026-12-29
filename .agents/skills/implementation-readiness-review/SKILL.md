@@ -21,9 +21,10 @@ design report.
    path concrete.
 4. Use a representative awkward case only when it exposes whether the sketch
    actually supports the accepted design.
-5. If questions remain, ask only those that block implementation. If none
-   remain, state the first implementation boundary and its verification
-   concisely.
+5. If questions remain, ask only those that block implementation. State what
+   approval would cover, how to verify it, and where work will stop. Distinguish
+   permission to implement from permission to commit. A plan may describe
+   several steps beyond the proposed stopping point.
 
 ## Investigate the existing design
 
@@ -71,10 +72,34 @@ Include only what is needed to confirm direction:
 - intended type and method names;
 - fields that express important identity, ownership, or lifetime relationships;
 - the main construction or call path;
-- what the first slice implements and what it only prepares for later.
+- what the proposed slice implements and what it only prepares for later.
+
+When a choice changes how a consumer must use the result, show one concrete
+use in the sketch. Say what state the operation reads or changes and whether
+correctness depends on call order, lifetime or a particular phase.
+
+Call out new state, special cases or execution paths that materially shape
+the design. Show the simplest alternative using existing machinery and why
+it falls short. If the choice is still open, make a recommendation before
+editing.
 
 Omit ordinary method bodies, boilerplate, exhaustive accessors, and speculative
 future APIs.
+
+## Combine review with the next sketch
+
+When a slice is ready for review and the next step is known, report the
+result, verification and any deviations alongside a compact sketch of the
+next step. Prepare it read-only against the current diff. Keep the diff
+uncommitted unless the user has authorized a commit.
+
+Let the user approve the current patch and the proposed next step in one
+reply or decide them separately. Apply only the approvals given. If review
+changes the assumptions behind the next sketch, revise it before proceeding.
+
+If the next step repeats an agreed pattern, name the pattern, the affected
+cases and the stopping point. If a pending decision determines the next
+step, surface that decision and defer the sketch.
 
 ## Guardrails
 
