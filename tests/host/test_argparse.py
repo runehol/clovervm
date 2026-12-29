@@ -89,11 +89,16 @@ parser = argparse.ArgumentParser(
     description="\tRead one well-tested record.\n\nThen write the result out.",
     epilog="More examples for %(prog)s: 123456789012345678901234567890.")
 sys.stdout.write(parser.format_help())
+grouped = argparse.ArgumentParser("wire", add_help=False)
+grouped.add_argument_group(
+    "Details", "For %(prog)s, describe the next well-tested record.")
+sys.stdout.write(grouped.format_help())
 if hasattr(os, "environ"):
     os.environ["COLUMNS"] = "18"
 else:
     os.putenv("COLUMNS", "18")
 sys.stdout.write(parser.format_help())
+sys.stdout.write(grouped.format_help())
 """)
     widths = (None, "", "bad", b"\xff", "0", "-3", "1", "18", "38", "80")
     for columns in widths:
