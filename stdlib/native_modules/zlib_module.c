@@ -66,7 +66,7 @@ static void run_codec(const uint8_t *input, size_t input_size, void *state)
         if(stream.avail_in == 0 && remaining)
         {
             stream.avail_in = window_size(remaining);
-            stream.next_in = (Bytef *)input;
+            stream.next_in = input;
             input += stream.avail_in;
             remaining -= stream.avail_in;
         }

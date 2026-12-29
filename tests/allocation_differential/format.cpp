@@ -209,8 +209,9 @@ namespace cl::jit::regalloc::differential
             if(stack)
                 name.remove_prefix(5);
             uint64_t index;
-            const char *end = name.data() + name.size();
-            const auto [ptr, ec] = std::from_chars(name.data(), end, index);
+            const char *begin = name.data();
+            const char *end = begin + name.size();
+            const auto [ptr, ec] = std::from_chars(begin, end, index);
             if(ec != std::errc{} || ptr != end ||
                (name.size() > 1 && name.front() == '0'))
                 throw FormatError("invalid location index");
