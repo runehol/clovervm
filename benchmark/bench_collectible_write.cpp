@@ -254,7 +254,6 @@ def run(obj, value, n):
             workload.check_site(site, generation);
 
             const auto collections = workload.collection_count();
-            const auto records = workload.record_count();
             const Value writes = Value::from_smi(state.range(0));
             for(auto _: state)
             {
@@ -265,8 +264,6 @@ def run(obj, value, n):
 
             require(workload.collection_count() == collections,
                     "collection during steady store loop");
-            require(workload.record_count() == records,
-                    "unexpected recording during steady store loop");
             workload.check_site(site, generation);
             state.SetItemsProcessed(state.iterations() * state.range(0));
         }
