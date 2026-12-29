@@ -111,13 +111,21 @@ namespace
         [] {
             for(OperandWidth width: widths)
             {
-                if(bytecode_info(Bytecode::BinaryPow)
-                       .format_info(width)
-                       .continuation_offset !=
-                   bytecode_info(Bytecode::BinaryPowSmi)
-                       .format_info(width)
-                       .continuation_offset)
-                    return false;
+                // binary_operator_pc_for_retry subtracts this length from
+                // the continuation PC before it knows the head opcode.
+                uint8_t head_length =
+                    bytecode_format_info(
+                        BytecodeFormat::RegisterOperatorCacheWithContinuation,
+                        width)
+                        .entry_length();
+                for(const BytecodeInfo &info: BytecodeInfoTable)
+                {
+                    if(info.compound_role ==
+                           BytecodeCompoundRole::BinaryOperator &&
+                       info.format_info(width).continuation_offset !=
+                           head_length)
+                        return false;
+                }
             }
             return true;
         }(),
