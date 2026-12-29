@@ -883,6 +883,121 @@ TEST(BytecodeBuilder, wide_operator_immediate_preserves_signed_value)
               context.thread()->run_clovervm_code_object(code));
 }
 
+TEST(BytecodeBuilder, iterator_branches_scale_only_the_register)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<iterators>"));
+    constexpr Bytecode opcodes[] = {
+        Bytecode::ForIter,       Bytecode::ForPrepRange1,
+        Bytecode::ForPrepRange2, Bytecode::ForPrepRange3,
+        Bytecode::ForIterRange1, Bytecode::ForIterRangeStep};
+    JumpTarget exit(&builder);
+    uint32_t pc = builder.size();
+    {
+        CodeObjectBuilder::TemporaryReg regs(builder, 32772);
+        for(uint32_t index: {128u, 32768u})
+        {
+            RegisterIndex reg = regs[index];
+            builder.emit_for_iter(0, reg, exit).value();
+            for(Bytecode op: {Bytecode::ForPrepRange1, Bytecode::ForPrepRange2,
+                              Bytecode::ForPrepRange3})
+                builder.emit_for_prep_range(0, op, reg, exit).value();
+            for(Bytecode op:
+                {Bytecode::ForIterRange1, Bytecode::ForIterRangeStep})
+                builder.emit_for_iter_range(0, op, reg, exit).value();
+        }
+    }
+    uint32_t end = builder.emit_lda_none(0).value();
+    exit.resolve().value();
+    uint32_t dest = builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    for(int offset: {-129, -32769})
+    {
+        for(Bytecode opcode: opcodes)
+        {
+            BytecodeInstruction jump = decode_instruction(*code, pc);
+            EXPECT_EQ(opcode, jump.encoded_opcode());
+            EXPECT_EQ(offset == -129 ? OperandWidth::Wide16
+                                     : OperandWidth::Wide32,
+                      jump.width());
+            EXPECT_EQ(pc + (offset == -129 ? 6 : 8), jump.next_pc_offset());
+            ASSERT_EQ(2u, jump.operands().size());
+            EXPECT_EQ(offset, code->frame_offset_for_register(
+                                  jump.operands()[0].register_index()));
+            EXPECT_EQ(dest, jump.jump_target_pc_offset());
+            pc = jump.next_pc_offset();
+        }
+    }
+    EXPECT_EQ(end, pc);
+}
+
+TEST(BytecodeBuilder, wide_smi_branch_displacement_limits)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    for(int displacement: {-32769, -32768, 32767, 32768})
+    {
+        SCOPED_TRACE(displacement);
+        CodeObjectBuilder builder(
+            &context.vm(), nullptr, context.vm().global_builtins_module(),
+            nullptr,
+            context.vm().get_or_create_interned_string_value(L"<branch>"));
+        bool backward = displacement < 0;
+        int32_t immediate = backward ? -129 : 32768;
+        uint32_t length = backward ? 6 : 8;
+        builder.emit_lda_smi(0, immediate).value();
+        uint32_t pc;
+        uint32_t dest;
+        {
+            JumpTarget target(&builder);
+            if(backward)
+            {
+                target.resolve().value();
+                dest = builder.size();
+                for(int i = int(length); i < -displacement; ++i)
+                    builder.emit_lda_none(0).value();
+                pc = builder.size();
+                Expected<uint32_t> branch =
+                    builder.emit_jump_if_equal_smi(0, immediate, target);
+                EXPECT_EQ(displacement < INT16_MIN, branch.has_exception());
+            }
+            else
+            {
+                pc = builder.emit_jump_if_equal_smi(0, immediate, target)
+                         .value();
+                for(int i = 0; i < displacement; ++i)
+                    builder.emit_lda_none(0).value();
+                dest = builder.size();
+                Expected<void> resolved = target.resolve();
+                EXPECT_EQ(displacement > INT16_MAX, resolved.has_exception());
+            }
+        }
+        if(displacement < INT16_MIN || displacement > INT16_MAX)
+        {
+            ASSERT_TRUE(thread->has_pending_exception());
+            EXPECT_EQ(thread->class_for_builtin_name(L"SystemError"),
+                      thread->class_of_value(
+                          thread->pending_exception_object().raw_value()));
+            thread->clear_pending_exception();
+            continue;
+        }
+        builder.emit_return(0).value();
+        CodeObject *code = builder.finalize().value();
+        BytecodeInstruction jump = decode_instruction(*code, pc);
+        EXPECT_EQ(pc + length, jump.next_pc_offset());
+        ASSERT_EQ(2u, jump.operands().size());
+        EXPECT_EQ(immediate, jump.operands()[0].value);
+        EXPECT_EQ(displacement, jump.operands()[1].value);
+        EXPECT_EQ(dest, jump.jump_target_pc_offset());
+        EXPECT_EQ(backward ? Value::None() : Value::from_smi(immediate),
+                  thread->run_clovervm_code_object(code));
+    }
+}
+
 TEST(BytecodeBuilder, wide_conditional_jumps_relocate_from_the_end_of_the_tail)
 {
     test::VmTestContext context;

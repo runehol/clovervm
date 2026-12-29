@@ -493,7 +493,7 @@ namespace cl
         Expected<uint32_t> emit_loop_jump_if_true(uint32_t source_offset,
                                                   JumpTarget &target);
         Expected<uint32_t> emit_jump_if_equal_smi(uint32_t source_offset,
-                                                  int8_t expected,
+                                                  int64_t expected,
                                                   JumpTarget &target);
         Expected<uint32_t> emit_for_iter(uint32_t source_offset,
                                          RegisterIndex iterator_reg,
@@ -677,11 +677,10 @@ namespace cl
                                               RegisterIndex target_reg,
                                               RegisterIndex containers_reg,
                                               RegisterIndex first_arg_reg);
-        Expected<uint32_t> emit_opcode_reg_jump(uint32_t source_offset,
-                                                Bytecode c, RegisterIndex reg,
-                                                JumpTarget &target);
-        Expected<uint32_t> emit_jump(uint32_t source_offset, Bytecode c,
-                                     JumpTarget &target);
+        template <typename... Operands>
+        Expected<uint32_t> emit_branch(uint32_t source_offset, Bytecode op,
+                                       JumpTarget &target,
+                                       Operands... operands);
         void set_int16(uint32_t pos, int16_t v);
         void set_uint16(uint32_t pos, uint16_t v);
         [[nodiscard]] Expected<uint8_t>

@@ -920,28 +920,42 @@ namespace cl
         return emit_operator(source_offset, Bytecode::DelItem, receiver_reg);
     }
 
+    template <typename... Operands>
+    Expected<uint32_t>
+    CodeObjectBuilder::emit_branch(uint32_t source_offset, Bytecode op,
+                                   JumpTarget &target, Operands... operands)
+    {
+        uint32_t start =
+            CL_TRY(emit_instruction(source_offset, op, {operands..., 0}));
+        const auto &layout =
+            read_bytecode_header(code_obj->code.data() + start).layout();
+        int8_t offset = layout.relative_jump_operand_offset();
+        assert(offset >= 0 && offset + 2 == layout.length());
+        CL_TRY(target.add_relocation(start + offset));
+        return Expected<uint32_t>::ok(start);
+    }
+
     Expected<uint32_t> CodeObjectBuilder::emit_jump(uint32_t source_offset,
                                                     JumpTarget &target,
                                                     JumpKind kind)
     {
-        return emit_jump(source_offset,
-                         kind == JumpKind::Loop ? Bytecode::LoopJump
-                                                : Bytecode::Jump,
-                         target);
+        Bytecode op =
+            kind == JumpKind::Loop ? Bytecode::LoopJump : Bytecode::Jump;
+        return emit_branch(source_offset, op, target);
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_conditional_jump(
         uint32_t source_offset, JumpTarget &target, JumpOn when, JumpKind kind)
     {
+        Bytecode op;
         if(kind == JumpKind::Loop)
-            return emit_jump(source_offset,
-                             when == JumpOn::True ? Bytecode::LoopJumpIfTrue
-                                                  : Bytecode::LoopJumpIfFalse,
-                             target);
-        return emit_jump(source_offset,
-                         when == JumpOn::True ? Bytecode::JumpIfTrue
-                                              : Bytecode::JumpIfFalse,
-                         target);
+            op = when == JumpOn::True ? Bytecode::LoopJumpIfTrue
+                                      : Bytecode::LoopJumpIfFalse;
+        else
+            op = when == JumpOn::True ? Bytecode::JumpIfTrue
+                                      : Bytecode::JumpIfFalse;
+        uint32_t cache_idx = CL_TRY(allocate_operator_cache());
+        return emit_branch(source_offset, op, target, cache_idx);
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_jump(uint32_t source_offset,
@@ -989,23 +1003,17 @@ namespace cl
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_jump_if_equal_smi(
-        uint32_t source_offset, int8_t expected, JumpTarget &target)
+        uint32_t source_offset, int64_t expected, JumpTarget &target)
     {
-        uint32_t result =
-            emplace_back(source_offset, uint8_t(Bytecode::JumpIfEqualSmi));
-        emplace_back(source_offset, uint8_t(expected));
-        uint32_t relocation_pos = code_obj->code.size();
-        emplace_back(source_offset, 0);
-        emplace_back(source_offset, 0);
-        CL_TRY(target.add_relocation(relocation_pos));
-        return Expected<uint32_t>::ok(result);
+        return emit_branch(source_offset, Bytecode::JumpIfEqualSmi, target,
+                           expected);
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_for_iter(
         uint32_t source_offset, RegisterIndex iterator_reg, JumpTarget &target)
     {
-        return emit_opcode_reg_jump(source_offset, Bytecode::ForIter,
-                                    iterator_reg, target);
+        return emit_branch(source_offset, Bytecode::ForIter, target,
+                           iterator_reg);
     }
 
     Expected<uint32_t>
@@ -1015,7 +1023,7 @@ namespace cl
     {
         assert(op == Bytecode::ForPrepRange1 || op == Bytecode::ForPrepRange2 ||
                op == Bytecode::ForPrepRange3);
-        return emit_opcode_reg_jump(source_offset, op, range_regs, target);
+        return emit_branch(source_offset, op, target, range_regs);
     }
 
     Expected<uint32_t>
@@ -1025,7 +1033,7 @@ namespace cl
     {
         assert(op == Bytecode::ForIterRange1 ||
                op == Bytecode::ForIterRangeStep);
-        return emit_opcode_reg_jump(source_offset, op, range_regs, target);
+        return emit_branch(source_offset, op, target, range_regs);
     }
 
     Expected<uint32_t>
@@ -1704,45 +1712,6 @@ namespace cl
         emplace_back(source_offset, CL_TRY(encode_register_operand(reg)));
         emplace_back(source_offset, constant_idx);
         emplace_back(source_offset, cache_idx);
-        return Expected<uint32_t>::ok(result);
-    }
-
-    Expected<uint32_t>
-    CodeObjectBuilder::emit_opcode_reg_jump(uint32_t source_offset, Bytecode c,
-                                            RegisterIndex reg,
-                                            JumpTarget &target)
-    {
-        assert(c != Bytecode::Invalid);
-        uint32_t result = emplace_back(source_offset, uint8_t(c));
-        emplace_back(source_offset, CL_TRY(encode_register_operand(reg)));
-        uint32_t pos = code_obj->code.size();
-        emplace_back(source_offset, 0);
-        emplace_back(source_offset, 0);
-        CL_TRY(target.add_relocation(pos));
-
-        return Expected<uint32_t>::ok(result);
-    }
-
-    Expected<uint32_t> CodeObjectBuilder::emit_jump(uint32_t source_offset,
-                                                    Bytecode c,
-                                                    JumpTarget &target)
-    {
-        uint32_t result;
-        if(bytecode_info(c).compound_role ==
-           BytecodeCompoundRole::ConditionalTruthiness)
-        {
-            uint32_t cache_idx = CL_TRY(allocate_operator_cache());
-            result = CL_TRY(emit_instruction(source_offset, c, {cache_idx, 0}));
-        }
-        else
-        {
-            result = CL_TRY(emit_instruction(source_offset, c, {0}));
-        }
-        const auto &layout =
-            read_bytecode_header(code_obj->code.data() + result).layout();
-        int8_t offset = layout.relative_jump_operand_offset();
-        assert(offset >= 0);
-        CL_TRY(target.add_relocation(result + offset));
         return Expected<uint32_t>::ok(result);
     }
 
