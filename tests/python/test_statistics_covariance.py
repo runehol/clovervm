@@ -12,6 +12,40 @@ def raises(error, function, *args):
 
 
 covariance = s.covariance
+
+
+class IntDelta(float):
+    def __sub__(self, mean):
+        return int(self)
+
+
+class FloatDelta(float):
+    def __sub__(self, mean):
+        return float(self)
+
+
+class TrueDelta(float):
+    def __sub__(self, mean):
+        return True
+
+
+offset = 2**53
+integer_deltas = [IntDelta(offset), IntDelta(1), IntDelta(-offset)]
+float_deltas = [FloatDelta(offset), FloatDelta(1), FloatDelta(-offset)]
+int_ones = [IntDelta(1), IntDelta(1), IntDelta(1)]
+bool_ones = [TrueDelta(1), TrueDelta(1), TrueDelta(1)]
+assert covariance(integer_deltas, int_ones) == 0.5
+assert covariance(float_deltas, int_ones) == 0.5
+assert covariance(int_ones, float_deltas) == 0.5
+assert covariance(float_deltas, bool_ones) == 0.5
+assert covariance(integer_deltas + [FloatDelta(1)], int_ones + [IntDelta(1)]) == 2 / 3
+
+# The first mixed product rounds to 2**52 + 2. Its residual survives
+# cancellation with the second product.
+unit = math.ldexp(1.0, -52)
+assert covariance([FloatDelta(1 + unit), FloatDelta(-1)],
+                  [IntDelta(2**52 + 1), IntDelta(2**52 + 2)]) == unit
+
 assert "covariance" in s.__all__
 result = covariance([False, True, 2], (0.0, 2.0, 4.0))
 assert result.__class__ is float and result == 2.0
@@ -21,7 +55,6 @@ assert covariance([1e12 + 1, 1e12 + 2, 1e12 + 3],
                   [-1e12 + 2, -1e12 + 4, -1e12 + 6]) == 2.0
 # The means themselves round. The sample covariance of these original
 # integers is 2, but centering about the binary64 means gives 4.
-offset = 2**53
 assert covariance([offset, offset + 2], [offset, offset + 2]) == 4.0
 assert covariance([1, -1, 1, -1, 1, -1],
                   [1e16, -1e16, 1, -1, -1e16, 1e16]) == 0.4
@@ -143,3 +176,73 @@ events.clear()
 assert covariance(Samples("x", 2, (1, 2), (1,)),
                   Samples("y", 2, (1, 2), (1,))) == 0.25
 assert events == both_passes + pair + pair
+
+
+class Product:
+    def __radd__(self, subtotal):
+        events.append(("add", subtotal, subtotal.__class__ is int))
+        return subtotal + 7
+
+
+class Factor:
+    def __mul__(self, other):
+        events.append(("multiply", other))
+        return Product()
+
+
+class CallbackDelta(float):
+    def __sub__(self, mean):
+        events.append(("center", float(self)))
+        return Factor()
+
+
+class LoggedIntDelta(float):
+    def __sub__(self, mean):
+        value = int(self)
+        events.append(("center right", value))
+        return value
+
+
+events.clear()
+assert covariance([CallbackDelta(1), IntDelta(1)], [LoggedIntDelta(2), IntDelta(3)]) == 10.0
+assert events == [
+    ("center", 1.0), ("center right", 2), ("multiply", 2), ("add", 0, True),
+]
+
+events.clear()
+assert covariance([IntDelta(2), FloatDelta(0.5), CallbackDelta(3)],
+                  [IntDelta(3), IntDelta(5), IntDelta(1)]) == 7.75
+assert events == [("center", 3.0), ("multiply", 1), ("add", 8.5, False)]
+
+
+class OverflowingPrefixDelta(float):
+    def __sub__(self, mean):
+        if float(self) == 0.0:
+            return 10**400
+        raise failure
+
+
+events.clear()
+raises(OverflowError, covariance,
+       [OverflowingPrefixDelta(0), FloatDelta(1), OverflowingPrefixDelta(2)],
+       [LoggedIntDelta(1), LoggedIntDelta(1), LoggedIntDelta(1)])
+assert events == [("center right", 1), ("center right", 1)]
+
+
+class StoppingDelta(float):
+    def __sub__(self, mean):
+        events.append(("stop centering", float(self)))
+        raise StopIteration
+
+
+events.clear()
+assert raises(RuntimeError, covariance,
+              [StoppingDelta(1), IntDelta(2)],
+              [LoggedIntDelta(1), LoggedIntDelta(2)]).args == ("generator raised StopIteration",)
+assert events == [("stop centering", 1.0)]
+
+events.clear()
+assert raises(RuntimeError, covariance,
+              [LoggedIntDelta(1), LoggedIntDelta(2)],
+              [StoppingDelta(1), IntDelta(2)]).args == ("generator raised StopIteration",)
+assert events == [("center right", 1), ("stop centering", 1.0)]
