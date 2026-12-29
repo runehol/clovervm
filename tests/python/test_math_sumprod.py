@@ -68,6 +68,15 @@ class FailingFactor:
         raise failure
 
 
+class FloatFactor(float):
+    def __mul__(self, other):
+        return 3
+
+
+subclass_result = sumprod([FloatFactor(10.0)], [2.0])
+assert subclass_result.__class__ is int and subclass_result == 3
+
+
 iter_events = [("iter", "left"), ("iter", "right")]
 next_events = [("next", "left"), ("next", "right")]
 assert sumprod(Cursor("left", [2.0, Factor()]), Cursor("right", [2, 1])) == 7.0

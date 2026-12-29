@@ -1,4 +1,5 @@
 import _math
+from builtins import __clover_runtime_type__ as _runtime_type
 
 
 e = 2.718281828459045
@@ -456,8 +457,8 @@ def sumprod(p, q):
 
         product = left * right
         if compensated:
-            left_type = left.__class__
-            right_type = right.__class__
+            left_type = _runtime_type(left)
+            right_type = _runtime_type(right)
             if ((left_type is float
                  and (right_type is float or right_type is int or right_type is bool))
                     or (right_type is float and (left_type is int or left_type is bool))):
