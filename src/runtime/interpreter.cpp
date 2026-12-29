@@ -1894,8 +1894,35 @@ namespace cl
         Temporary,
     };
 
+    // Keep plan construction out of the width-specialized call handlers.
     template <ExpandedCallCacheUse CacheUse>
-    static Expected<void> enter_function_frame_from_expanded_args(
+    [[nodiscard]] NOINLINE static Expected<void>
+    bind_expanded_call_on_miss(ThreadState *thread, CodeObject *code_object,
+                               ExpandedCallInlineCache &cache,
+                               const StackRoot<TValue<Function>> &function,
+                               ExpandedCallPositionalArguments positional,
+                               TValue<Dict> keywords, Value *new_fp)
+    {
+        ExpandedCallBindingPlan plan = CL_TRY(build_expanded_call_binding_plan(
+            thread, function.value(), uint32_t(positional.size()), keywords));
+        const ExpandedCallBindingPlan *binding_plan = &plan;
+        if constexpr(CacheUse == ExpandedCallCacheUse::CallSite)
+        {
+            assert(cache.guard.kind != CallTargetGuardKind::Empty);
+            install_expanded_call_binding_plan(
+                thread, code_object, cache,
+                make_expanded_call_cache_entry(thread,
+                                               uint32_t(positional.size()),
+                                               keywords, std::move(plan)));
+            binding_plan = &cache.binding_plan->plan;
+        }
+        apply_expanded_call_binding_plan(thread, function.value(), positional,
+                                         keywords, *binding_plan, new_fp);
+        return Expected<void>::ok();
+    }
+
+    template <ExpandedCallCacheUse CacheUse>
+    static ALWAYSINLINE Expected<void> enter_function_frame_from_expanded_args(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object,
         ExpandedCallInlineCache &cache,
@@ -1936,24 +1963,9 @@ namespace cl
         }
         else
         {
-            ExpandedCallBindingPlan plan =
-                CL_TRY(build_expanded_call_binding_plan(
-                    thread, function.value(), uint32_t(positional.size()),
-                    keywords));
-            const ExpandedCallBindingPlan *binding_plan = &plan;
-            if constexpr(CacheUse == ExpandedCallCacheUse::CallSite)
-            {
-                assert(cache.guard.kind != CallTargetGuardKind::Empty);
-                install_expanded_call_binding_plan(
-                    thread, code_object, cache,
-                    make_expanded_call_cache_entry(thread,
-                                                   uint32_t(positional.size()),
-                                                   keywords, std::move(plan)));
-                binding_plan = &cache.binding_plan->plan;
-            }
-            apply_expanded_call_binding_plan(thread, function.value(),
-                                             positional, keywords,
-                                             *binding_plan, new_fp);
+            CL_TRY(bind_expanded_call_on_miss<CacheUse>(
+                thread, code_object, cache, function, positional, keywords,
+                new_fp));
         }
         jit_entry = invoke_function_at_new_fp(
             accumulator, thread, fp, pc, dispatch, code_object,
@@ -6111,7 +6123,7 @@ namespace cl
     }
 
     template <const BytecodeFormatInfo &Layout, ExpandedCallCacheUse CacheUse>
-    [[nodiscard]] static Expected<DispatchTableEntry>
+    [[nodiscard]] ALWAYSINLINE static Expected<DispatchTableEntry>
     enter_resolved_expanded_call(Value &accumulator, ThreadState *thread,
                                  Value *&fp, const uint8_t *&pc,
                                  void *&dispatch, CodeObject *&code_object,
