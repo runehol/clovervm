@@ -1,5 +1,6 @@
 # Lifecycle and assertion behavior adapted from CPython Lib/unittest/case.py
-# at v3.14.5 and v3.14.10. Copyright (c) Python Software Foundation.
+# at v3.14.5 and v3.14.10, and Lib/unittest/util.py at v3.14.10.
+# Copyright (c) Python Software Foundation.
 # Adapted portions are licensed under the PSF License Agreement.
 
 """Explicitly runnable unittest subset for CloverVM.
@@ -50,6 +51,54 @@ def _assert_tail_match(case, s, candidate, method_name, negative, msg):
         raise
     if matched == negative:
         case.fail(msg)
+
+
+def _count_hashable_elements(sequence):
+    counts = {}
+    for item in sequence:
+        # Update the count through the cell returned by a single dict lookup.
+        count = counts.setdefault(item, [0])
+        count[0] += 1
+    return counts
+
+
+def _hashable_counts_equal(first_counts, second_counts):
+    for counts in (first_counts, second_counts):
+        for item in counts:
+            if first_counts.get(item) != second_counts.get(item):
+                return False
+    return True
+
+
+def _consume_equal_elements(sequence, start, item, consumed):
+    count = 0
+    for index in range(start, len(sequence)):
+        if sequence[index] == item:
+            sequence[index] = consumed
+            count += 1
+    return count
+
+
+def _unhashable_counts_equal(first, second):
+    consumed = object()
+    counts_equal = True
+    # Finish grouping both lists even after a mismatch. Later comparisons can
+    # raise, and those exceptions take precedence over the assertion failure.
+    for index in range(len(first)):
+        item = first[index]
+        if item is consumed:
+            continue
+        first_count = _consume_equal_elements(first, index, item, consumed)
+        second_count = _consume_equal_elements(second, 0, item, consumed)
+        if first_count != second_count:
+            counts_equal = False
+    for index in range(len(second)):
+        item = second[index]
+        if item is consumed:
+            continue
+        _consume_equal_elements(second, index, item, consumed)
+        counts_equal = False
+    return counts_equal
 
 
 class TestResult:
@@ -257,6 +306,22 @@ class TestCase:
         if not isinstance(d2, dict):
             self.fail(msg)
         if d1 != d2:
+            self.fail(msg)
+
+    def assertCountEqual(self, first, second, msg=None):
+        """Assert that two iterables contain each element equally often."""
+        first_sequence = list(first)
+        second_sequence = list(second)
+        try:
+            first_counts = _count_hashable_elements(first_sequence)
+            second_counts = _count_hashable_elements(second_sequence)
+        except TypeError:
+            counts_equal = _unhashable_counts_equal(
+                first_sequence, second_sequence
+            )
+        else:
+            counts_equal = _hashable_counts_equal(first_counts, second_counts)
+        if not counts_equal:
             self.fail(msg)
 
     def assertIs(self, first, second, msg=None):
