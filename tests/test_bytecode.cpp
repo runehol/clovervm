@@ -677,6 +677,86 @@ TEST(BytecodeBuilder, unrepresentable_smi_leaves_instruction_stream_unchanged)
     EXPECT_EQ(Value::from_smi(42), thread->run_clovervm_code_object(code));
 }
 
+TEST(BytecodeBuilder, register_transfers_select_compact_and_wide_encodings)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<transfers>"));
+    struct Case
+    {
+        uint32_t index;
+        Bytecode store;
+        Bytecode load;
+        OperandWidth width;
+    };
+    constexpr Case cases[] = {
+        {0, Bytecode::Star0, Bytecode::Ldar0, OperandWidth::Default},
+        {15, Bytecode::Star15, Bytecode::Ldar15, OperandWidth::Default},
+        {16, Bytecode::Star, Bytecode::Ldar, OperandWidth::Default},
+        {127, Bytecode::Star, Bytecode::Ldar, OperandWidth::Default},
+        {128, Bytecode::Star, Bytecode::Ldar, OperandWidth::Wide16},
+        {32767, Bytecode::Star, Bytecode::Ldar, OperandWidth::Wide16},
+        {32768, Bytecode::Star, Bytecode::Ldar, OperandWidth::Wide32},
+    };
+    builder.emit_lda_smi(0, 42).value();
+    uint32_t pc = builder.size();
+    {
+        CodeObjectBuilder::TemporaryReg regs(builder, 32769);
+        for(const auto &ex: cases)
+        {
+            builder.emit_star(0, regs[ex.index]).value();
+            builder.emit_ldar(0, regs[ex.index]).value();
+        }
+    }
+    builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    for(const auto &ex: cases)
+    {
+        for(Bytecode expected: {ex.store, ex.load})
+        {
+            BytecodeInstruction op = decode_instruction(*code, pc);
+            EXPECT_EQ(expected, op.encoded_opcode());
+            EXPECT_EQ(ex.width, op.width());
+            ASSERT_EQ(1u, op.operands().size());
+            EXPECT_EQ(-1 - int32_t(ex.index),
+                      code->frame_offset_for_register(
+                          op.operands()[0].register_index()));
+            pc = op.next_pc_offset();
+        }
+    }
+    EXPECT_EQ(Value::from_smi(42),
+              context.thread()->run_clovervm_code_object(code));
+}
+
+TEST(BytecodeBuilder, last_register_widens_all_six_operands)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<dict insert>"));
+    uint32_t pc;
+    {
+        CodeObjectBuilder::TemporaryReg regs(builder, 32769);
+        pc = builder
+                 .emit_dict_insert_new(0, regs[0], regs[1], regs[2], regs[3],
+                                       regs[4], regs[32768])
+                 .value();
+    }
+    builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    BytecodeInstruction op = decode_instruction(*code, pc);
+    ASSERT_EQ(Bytecode::DictInsertNew, op.encoded_opcode());
+    EXPECT_EQ(OperandWidth::Wide32, op.width());
+    EXPECT_EQ(pc + 26, op.next_pc_offset());
+    ASSERT_EQ(6u, op.sources().size());
+    for(int i = 0; i < 5; ++i)
+        EXPECT_EQ(-1 - i, op.sources()[i].frame_offset);
+    EXPECT_EQ(-32769, op.sources()[5].frame_offset);
+}
+
 TEST(BytecodeBuilder, operator_cache_width_scales_the_whole_bundle)
 {
     test::VmTestContext context;

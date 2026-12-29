@@ -663,8 +663,9 @@ namespace cl
         emit_opcode_constant_idx_reg_argc(uint32_t source_offset, Bytecode c,
                                           uint8_t constant_idx,
                                           RegisterIndex reg, uint8_t argc);
-        Expected<uint32_t> emit_opcode_reg(uint32_t source_offset, Bytecode c,
-                                           RegisterIndex reg);
+        Expected<uint32_t> emit_register_transfer(uint32_t source_offset,
+                                                  Bytecode op,
+                                                  RegisterIndex reg);
         Expected<uint32_t> emit_opcode_reg_range(uint32_t source_offset,
                                                  Bytecode c, RegisterIndex reg,
                                                  uint8_t n_regs);
@@ -679,10 +680,6 @@ namespace cl
                                               RegisterIndex target_reg,
                                               RegisterIndex containers_reg,
                                               RegisterIndex first_arg_reg);
-        Expected<uint32_t> emit_opcode_reg_reg(uint32_t source_offset,
-                                               Bytecode c,
-                                               RegisterIndex first_reg,
-                                               RegisterIndex second_reg);
         Expected<uint32_t> emit_opcode_reg_jump(uint32_t source_offset,
                                                 Bytecode c, RegisterIndex reg,
                                                 JumpTarget &target);

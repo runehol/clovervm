@@ -318,28 +318,6 @@ TEST(Codegen, mov_smi_widens_for_distant_local)
     EXPECT_NE(std::string::npos, bytecode.find("Wide16 MovSmi r128, 1"));
 }
 
-TEST(Codegen, register_operand_overflow_propagates_from_nested_function)
-{
-    // None uses Star, which still has a narrow register operand.
-    std::wstring source = L"def f():\n";
-    for(int32_t idx = 0; idx < 129; ++idx)
-        source += L"    local" + std::to_wstring(idx) + L" = None\n";
-    test::VmTestContext context;
-    test::expect_compile_python_error(context, source.c_str(), L"SystemError",
-                                      L"Register operand out of range");
-}
-
-TEST(Codegen, parameter_operand_overflow_throws)
-{
-    std::wstring source = L"def f(p0";
-    for(int32_t idx = 1; idx < 125; ++idx)
-        source += L", p" + std::to_wstring(idx);
-    source += L"):\n    return p1\n";
-    test::VmTestContext context;
-    test::expect_compile_python_error(context, source.c_str(), L"SystemError",
-                                      L"Register operand out of range");
-}
-
 TEST(Codegen, bytecode_constant_index_overflow_throws)
 {
     std::wstring source;

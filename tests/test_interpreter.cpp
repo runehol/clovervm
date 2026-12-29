@@ -1535,6 +1535,26 @@ TEST(Interpreter, lexical_captures_across_class_bodies_are_rejected)
                         L"closures across class bodies are not supported");
 }
 
+TEST(Interpreter, distant_local_round_trips_through_star_and_ldar)
+{
+    std::wstring source = L"def f():\n";
+    for(int32_t idx = 0; idx < 129; ++idx)
+        source += L"    local" + std::to_wstring(idx) + L" = None\n";
+    source += L"    return local128\nf()\n";
+    test::VmTestContext context;
+    EXPECT_EQ(Value::None(), context.run_file(source.c_str()));
+}
+
+TEST(Interpreter, parameter_beyond_signed_byte_range)
+{
+    std::wstring source = L"def f(p0";
+    for(int32_t idx = 1; idx < 125; ++idx)
+        source += L", p" + std::to_wstring(idx);
+    source += L"):\n    return p1\nf(*range(125))\n";
+    test::VmTestContext context;
+    EXPECT_EQ(Value::from_smi(1), context.run_file(source.c_str()));
+}
+
 TEST(Interpreter, lexical_capture_can_use_last_encodable_temporary)
 {
     // 126 locals and the nested function leave fp[-128] for its closure tuple.
@@ -12861,6 +12881,59 @@ make_method_load_test_code(test::VmTestContext &context,
         builder.emit_return(0).value();
     }
     return {builder.finalize().value(), load_pc, pair_reg};
+}
+
+TEST(Interpreter, load_method_destination_alone_widens_both_entries)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    StackRoot<Value> base(thread, context.run_file(LR"(
+class C:
+    @property
+    def method(self):
+        return 42
+C()
+)"));
+    ASSERT_FALSE(base.value().is_exception_marker());
+    for(uint32_t index: {129u, 32769u})
+    {
+        CodeObjectBuilder builder(
+            &context.vm(), nullptr, context.vm().global_builtins_module(),
+            nullptr,
+            context.vm().get_or_create_interned_string_value(L"<method>"));
+        uint8_t receiver = builder.allocate_constant(base.value()).value();
+        uint8_t name =
+            builder.allocate_constant(interned_string(thread, L"method"))
+                .value();
+        uint32_t pc;
+        {
+            CodeObjectBuilder::TemporaryReg regs(builder, index + 2);
+            builder.emit_lda_constant(0, receiver).value();
+            builder.emit_star(0, regs[0]).value();
+            pc =
+                builder.emit_load_method(1, regs[0], name, regs[index]).value();
+            builder.emit_ldar(2, regs[index]).value();
+        }
+        builder.emit_return(2).value();
+        CodeObject *code = builder.finalize().value();
+        OperandWidth width =
+            index == 129 ? OperandWidth::Wide16 : OperandWidth::Wide32;
+        BytecodeInstruction head = decode_instruction(*code, pc);
+        ASSERT_EQ(Bytecode::LoadMethod, head.encoded_opcode());
+        EXPECT_EQ(width, head.width());
+        ASSERT_TRUE(head.continuation_pc_offset().has_value());
+        BytecodeInstruction tail =
+            decode_instruction(*code, *head.continuation_pc_offset());
+        ASSERT_EQ(Bytecode::FinishLoadMethod, tail.encoded_opcode());
+        EXPECT_EQ(width, tail.width());
+        EXPECT_EQ(head.next_pc_offset(), tail.next_pc_offset());
+        for(uint32_t i = pc; i < head.next_pc_offset(); ++i)
+            EXPECT_EQ(1u, code->source_offsets[i]);
+        for(int pass = 0; pass < 2; ++pass)
+            EXPECT_EQ(Value::from_smi(42),
+                      thread->run_clovervm_code_object(code));
+    }
 }
 
 TEST(Interpreter, load_method_pair_decodes_as_one_instruction)
