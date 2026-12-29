@@ -259,9 +259,10 @@ CL_BYTECODE(CallMethodPositional, MethodPositionalPairCall, Sequential, None,
             op_call_method_positional)
 CL_BYTECODE(CallMethodKeyword, MethodKeywordPairCall, Sequential, None,
             op_call_method_keyword)
-CL_BYTECODE(CallExpanded, ExpandedCall, Sequential, None, op_call_expanded)
-CL_BYTECODE(CallMethodExpanded, ExpandedCall, Sequential, None,
-            op_call_expanded)
+CL_SCALED_BYTECODE(CallExpanded, ExpandedCall, Sequential, None,
+                   op_call_expanded, Bytecode::CallExpanded)
+CL_SCALED_BYTECODE(CallMethodExpanded, ExpandedCall, Sequential, None,
+                   op_call_expanded, Bytecode::CallMethodExpanded)
 CL_SCALED_BYTECODE(CallIntrinsic0, NativeTarget, Sequential, None,
                    op_call_intrinsic0)
 CL_SCALED_BYTECODE(CallIntrinsic1, NativeTarget, Sequential, None,

@@ -6285,18 +6285,14 @@ namespace cl
         COMPLETE();
     }
 
-    template <ExpandedCallCacheUse CacheUse>
+    template <const BytecodeFormatInfo &Layout, ExpandedCallCacheUse CacheUse>
     [[nodiscard]] static Expected<DispatchTableEntry>
     enter_resolved_expanded_call(Value &accumulator, ThreadState *thread,
                                  Value *&fp, const uint8_t *&pc,
                                  void *&dispatch, CodeObject *&code_object,
                                  ExpandedCallInlineCache &cache, Value receiver)
     {
-        constexpr uint32_t call_instr_len =
-            bytecode_length(Bytecode::CallExpanded);
-        static_assert(call_instr_len ==
-                      bytecode_length(Bytecode::CallMethodExpanded));
-        int32_t containers_reg = int8_t(pc[2]);
+        RegisterIndex containers_reg = read_operand<Layout, 1>(pc);
         TValue<Tuple> positional =
             TValue<Tuple>::from_value_assumed(fp[containers_reg]);
         TValue<Dict> keywords =
@@ -6312,10 +6308,11 @@ namespace cl
         CL_TRY(enter_function_frame_from_expanded_args<CacheUse>(
             accumulator, thread, fp, pc, dispatch, code_object, cache,
             ExpandedCallPositionalArguments{positional, receiver}, keywords,
-            call_instr_len, jit_entry));
+            Layout.length(), jit_entry));
         return Expected<DispatchTableEntry>::ok(jit_entry);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     [[nodiscard]] NOINLINE static Expected<DispatchTableEntry>
     enter_uncached_expanded_call(Value &accumulator, ThreadState *thread,
                                  Value *&fp, const uint8_t *&pc,
@@ -6328,48 +6325,53 @@ namespace cl
         populate_expanded_call_cache(
             thread, nullptr, uncached,
             CallTargetDescriptor{resolved.function, {}});
-        return enter_resolved_expanded_call<ExpandedCallCacheUse::Temporary>(
+        return enter_resolved_expanded_call<Layout,
+                                            ExpandedCallCacheUse::Temporary>(
             accumulator, thread, fp, pc, dispatch, code_object, uncached,
             resolved.receiver);
     }
 
+    template <const BytecodeFormatInfo &Layout, Bytecode Op>
     [[nodiscard]] static Expected<DispatchTableEntry>
     enter_expanded_call(Value &accumulator, ThreadState *thread, Value *&fp,
                         const uint8_t *&pc, void *&dispatch,
                         CodeObject *&code_object)
     {
-        int32_t target_reg = int8_t(pc[1]);
+        RegisterIndex target_reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 3>(pc);
         Value callable = fp[target_reg];
-        Value receiver = Bytecode(pc[0]) == Bytecode::CallMethodExpanded
+        Value receiver = Op == Bytecode::CallMethodExpanded
                              ? fp[target_reg - 1]
                              : Value::not_present();
         ExpandedCallInlineCache &cache =
-            code_object->inline_caches.expanded_call_caches[pc[4]];
+            code_object->inline_caches.expanded_call_caches[cache_idx];
         if(!cache.guard.matches(callable))
         {
             auto target = CL_TRY(resolve_call_target(thread, callable));
             if(!target)
             {
                 assert(receiver.is_not_present());
-                return enter_uncached_expanded_call(accumulator, thread, fp, pc,
-                                                    dispatch, code_object,
-                                                    callable);
+                return enter_uncached_expanded_call<Layout>(
+                    accumulator, thread, fp, pc, dispatch, code_object,
+                    callable);
             }
             populate_expanded_call_cache(thread, code_object, cache, *target);
         }
 
         receiver = call_receiver(callable, cache.receiver_binding, receiver);
-        return enter_resolved_expanded_call<ExpandedCallCacheUse::CallSite>(
+        return enter_resolved_expanded_call<Layout,
+                                            ExpandedCallCacheUse::CallSite>(
             accumulator, thread, fp, pc, dispatch, code_object, cache,
             receiver);
     }
 
+    template <const BytecodeFormatInfo &Layout, Bytecode Op>
     NOINLINE static INTERP_CC Value op_call_expanded(PARAMS)
     {
         DispatchTableEntry jit_entry;
         INTERP_TRY(assign_dispatch_entry(
-            enter_expanded_call(accumulator, thread, fp, pc, dispatch,
-                                code_object),
+            enter_expanded_call<Layout, Op>(accumulator, thread, fp, pc,
+                                            dispatch, code_object),
             jit_entry));
         if(jit_entry != nullptr)
         {

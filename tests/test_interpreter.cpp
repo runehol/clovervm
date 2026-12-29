@@ -15991,6 +15991,88 @@ TEST_P(WideOperands, jump_if_equal_smi_scales_only_the_immediate)
     EXPECT_EQ(Value::from_smi(low), run());
 }
 
+TEST_P(WideOperands, expanded_calls_and_descriptor_reentry)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> inputs(thread, context.run_file(LR"(
+def plain(a, *, b):
+    return a * 10 + b
+
+def method(self, a, *, b):
+    return self * 100 + plain(a, b=b)
+
+class Hook:
+    def __get__(self, obj, owner):
+        return plain
+
+class Callable:
+    __call__ = Hook()
+
+(plain, method, Callable(), (4,), {"b": 2})
+)"));
+    ASSERT_TRUE(has_native_layout<Tuple>(inputs.value()));
+    Tuple *values = native_cast<Tuple>(inputs.value());
+    for(int i = 0; i < 5; ++i)
+        code->constant_table.emplace_back(values->item_unchecked(i));
+    auto &caches = code->inline_caches.expanded_call_caches;
+    caches.resize(index + 3);
+    auto load = [&](int32_t constant, RegisterIndex reg) {
+        emit(Bytecode::LdaConstant, {constant});
+        emit(Bytecode::Star, {reg});
+    };
+    load(3, first - 2);
+    load(4, first - 3);
+    emit(Bytecode::MovSmi, {first - 1, 7});
+    load(0, first);
+    emit(Bytecode::CallExpanded, {first, first - 2, first - 4, index});
+    emit(Bytecode::Star, {-1});
+    load(1, first);
+    emit(Bytecode::CallMethodExpanded,
+         {first, first - 2, first - 4, index + 1});
+    emit(Bytecode::Star, {-2});
+    load(2, first);
+    emit(Bytecode::CallExpanded, {first, first - 2, first - 4, index + 2});
+    emit(Bytecode::Star, {-3});
+    emit(Bytecode::CreateTuple, {-1, 3});
+    finish();
+    for(int pass = 0; pass < 2; ++pass)
+    {
+        Value result = thread->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *results = native_cast<Tuple>(result);
+        ASSERT_EQ(3u, results->size());
+        EXPECT_EQ(Value::from_smi(42), results->item_unchecked(0));
+        EXPECT_EQ(Value::from_smi(742), results->item_unchecked(1));
+        EXPECT_EQ(Value::from_smi(42), results->item_unchecked(2));
+        EXPECT_NE(nullptr, caches[index].binding_plan);
+        EXPECT_NE(nullptr, caches[index + 1].binding_plan);
+        EXPECT_EQ(CallTargetGuardKind::Empty, caches[index + 2].guard.kind);
+    }
+}
+
+TEST_P(WideOperands, expanded_call_rejects_non_string_keywords)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> inputs(thread, context.run_file(LR"(
+def target(**kwargs):
+    return kwargs
+(target, (), {1: 2})
+)"));
+    ASSERT_TRUE(has_native_layout<Tuple>(inputs.value()));
+    Tuple *values = native_cast<Tuple>(inputs.value());
+    for(int i = 0; i < 3; ++i)
+    {
+        code->constant_table.emplace_back(values->item_unchecked(i));
+        emit(Bytecode::LdaConstant, {i});
+        emit(Bytecode::Star, {first - i});
+    }
+    code->inline_caches.expanded_call_caches.resize(index + 1);
+    emit(Bytecode::CallExpanded, {first, first - 1, first - 3, index});
+    ASSERT_TRUE(run().is_exception_marker());
+    expect_thread_python_error(thread, L"TypeError",
+                               L"keywords must be strings");
+}
+
 TEST_P(WideOperands, special_method_arguments_and_reentry)
 {
     ThreadState *thread = context.thread();
