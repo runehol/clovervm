@@ -16781,6 +16781,110 @@ Left()
     expect_thread_python_error(thread, L"ValueError", L"wide retry");
 }
 
+namespace
+{
+    class WideTernaryPow : public WideOperands
+    {
+    protected:
+        void SetUp() override
+        {
+            auto builder = make_cell_test_builder(context, 0);
+            uint32_t start;
+            {
+                CodeObjectBuilder::TemporaryReg slots(builder,
+                                                      uint32_t(-first) + 1);
+                // Reserve the scanned resume and modulus slots before replacing
+                // the compact bundle with its wide counterpart.
+                start = builder
+                            .emit_ternary_operator(0, Bytecode::TernaryPow,
+                                                   slots[0], slots[1])
+                            .value();
+            }
+            code = builder.finalize().value();
+            code->code.resize(start);
+            code->inline_caches.operator_caches.resize(index + 1);
+        }
+    };
+}  // namespace
+
+INSTANTIATE_TEST_SUITE_P(Interpreter, WideTernaryPow,
+                         testing::Values(Bytecode::Wide16, Bytecode::Wide32));
+
+TEST_P(WideTernaryPow, modular_power_and_cached_error_in_operator_head)
+{
+    ThreadState *thread = context.thread();
+    emit(Bytecode::MovSmi, {first, 2});
+    emit(Bytecode::MovSmi, {first - 1, 10});
+    code->constant_table.emplace_back(Value::from_smi(17));
+    emit(Bytecode::LdaConstant, {0});
+    uint32_t start = uint32_t(code->code.size());
+    emit(Bytecode::TernaryPow, {first, first - 1, index});
+    // int.__pow__ uses a call frame. Unwinding attributes its exception
+    // to the last byte before the saved continuation.
+    uint32_t continuation =
+        start +
+        read_bytecode_header(code->code.data() + start).layout().entry_length();
+    code->code.push_back(uint8_t(Bytecode::Return));
+    code->exception_table.push_back(
+        {start, continuation, uint32_t(code->code.size())});
+    emit(Bytecode::DrainActiveExceptionInto, {first});
+    emit(Bytecode::Ldar, {first});
+    finish();
+    for(int pass = 0; pass < 2; ++pass)
+        EXPECT_EQ(Value::from_smi(4), thread->run_clovervm_code_object(code));
+    code->constant_table[0] = Value::from_smi(0);
+    Value error = thread->run_clovervm_code_object(code);
+    ASSERT_TRUE(has_native_layout<ExceptionObject>(error));
+    EXPECT_EQ(thread->class_for_builtin_name(L"ValueError"),
+              thread->class_of_value(error));
+}
+
+TEST_P(WideTernaryPow, reflected_descriptor_preserves_operands_on_retry)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> inputs(thread, context.run_file(LR"(
+class Mod: pass
+class Left:
+    def __pow__(self, other, mod):
+        mod.base = self
+        mod.exponent = other
+        return NotImplemented
+class Hook:
+    def __get__(self, obj, owner):
+        assert obj is exponent
+        return reflected
+def reflected(other, mod):
+    assert mod is modulus
+    assert other is mod.base is base
+    assert mod.exponent is exponent
+    return 73
+class Right:
+    __rpow__ = Hook()
+base = Left()
+exponent = Right()
+modulus = Mod()
+(base, exponent, modulus)
+)"));
+    ASSERT_TRUE(has_native_layout<Tuple>(inputs.value()));
+    for(int i = 0; i < 3; ++i)
+        code->constant_table.emplace_back(
+            native_cast<Tuple>(inputs.value())->item_unchecked(i));
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::LdaConstant, {1});
+    emit(Bytecode::Star, {first - 1});
+    emit(Bytecode::LdaConstant, {2});
+    emit(Bytecode::TernaryPow, {first, first - 1, index});
+    finish();
+    for(int pass = 0; pass < 2; ++pass)
+    {
+        EXPECT_EQ(Value::from_smi(73), thread->run_clovervm_code_object(code));
+        const auto &caches = code->inline_caches.operator_caches;
+        EXPECT_NE(nullptr, caches[index].function);
+        EXPECT_EQ(nullptr, caches[0].function);
+    }
+}
+
 TEST_P(WideOperands, unary_smi_fast_paths_and_negation_overflow)
 {
     auto &caches = code->inline_caches.operator_caches;

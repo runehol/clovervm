@@ -2027,19 +2027,6 @@ namespace cl
         }
     }
 
-    static ALWAYSINLINE void
-    save_ternary_operator_continuation(Value *fp, CodeObject *code_object,
-                                       const uint8_t *continuation_pc,
-                                       uint32_t resume_index, Value operand2)
-    {
-        if(Bytecode(continuation_pc[0]) ==
-           Bytecode::CheckTernaryOperatorNotImplemented)
-        {
-            setup_operator_continuation_prefix(
-                continuation_slots(fp, code_object), resume_index, operand2);
-        }
-    }
-
     static ALWAYSINLINE DispatchTableEntry
     enter_binary_operator_untrusted_function(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
@@ -2125,6 +2112,7 @@ namespace cl
                                     : dispatch_entry_for_pc(dispatch, pc);
     }
 
+    template <NotImplementedPolicy Policy>
     static ALWAYSINLINE DispatchTableEntry
     enter_ternary_operator_untrusted_function(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
@@ -2136,8 +2124,10 @@ namespace cl
         assert(entry.function != nullptr);
         assert(entry.n_args == 2 || entry.n_args == 3);
 
-        save_ternary_operator_continuation(fp, code_object, continuation_pc,
-                                           descriptor.resume_index, operand2);
+        if constexpr(Policy == NotImplementedPolicy::ContinueWalk)
+            setup_operator_continuation_prefix(
+                continuation_slots(fp, code_object), descriptor.resume_index,
+                operand2);
         bool reflected = operator_step_action_is_reflected(descriptor.action);
         Value other = reflected ? operand0 : operand1;
         Value self = entry.has_self ? (reflected ? operand1 : operand0)
@@ -2155,6 +2145,7 @@ namespace cl
                                     : dispatch_entry_for_pc(dispatch, pc);
     }
 
+    template <NotImplementedPolicy Policy>
     static ALWAYSINLINE DispatchTableEntry
     enter_cached_ternary_operator_untrusted_function(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
@@ -2166,8 +2157,10 @@ namespace cl
         assert(entry.n_args == 2 || entry.n_args == 3);
         assert(entry.resume_index != UINT32_MAX);
 
-        save_ternary_operator_continuation(fp, code_object, continuation_pc,
-                                           entry.resume_index, operand2);
+        if constexpr(Policy == NotImplementedPolicy::ContinueWalk)
+            setup_operator_continuation_prefix(
+                continuation_slots(fp, code_object), entry.resume_index,
+                operand2);
         bool reflected = entry.reflected_untrusted_call;
         Value other = reflected ? operand0 : operand1;
         Value self = entry.has_self ? (reflected ? operand1 : operand0)
@@ -2270,6 +2263,7 @@ namespace cl
         __builtin_unreachable();
     }
 
+    template <NotImplementedPolicy Policy>
     static ALWAYSINLINE DispatchTableEntry
     dispatch_ternary_operator_walk_result(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
@@ -2284,7 +2278,7 @@ namespace cl
             case OperatorWalkStatus::CallUntrustedFunction:
                 install_operator_cache_if_cacheable(thread, code_object, cache,
                                                     descriptor);
-                return enter_ternary_operator_untrusted_function(
+                return enter_ternary_operator_untrusted_function<Policy>(
                     accumulator, thread, fp, pc, dispatch, code_object,
                     descriptor, operand0, operand1, operand2, continuation_pc);
 
@@ -2580,14 +2574,15 @@ namespace cl
             descriptor, pc + continuation_offset, pc + next_offset, &cache);
     }
 
-    static ALWAYSINLINE DispatchTableEntry
-    dispatch_cached_reflectable_ternary_operator(
+    static ALWAYSINLINE DispatchTableEntry dispatch_cached_ternary_pow(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
-        CodeObject *&code_object, Value &accumulator,
-        OperatorDispatchTableId table_id, uint8_t cache_idx, Value operand0,
-        Value operand1, Value operand2, const uint8_t *continuation_pc,
-        const uint8_t *next_pc)
+        CodeObject *&code_object, Value &accumulator, uint32_t cache_idx,
+        RegisterIndex base_reg, RegisterIndex exponent_reg,
+        const uint8_t *continuation_pc, const uint8_t *next_pc)
     {
+        Value operand0 = fp[base_reg];
+        Value operand1 = fp[exponent_reg];
+        Value operand2 = accumulator;
         OperatorInlineCache &cache =
             code_object->inline_caches.operator_caches[cache_idx];
         if(likely(cache.matches_reflectable_ternary(operand0, operand1)))
@@ -2609,7 +2604,8 @@ namespace cl
             }
             if(likely(cache.function != nullptr))
             {
-                return enter_cached_ternary_operator_untrusted_function(
+                return enter_cached_ternary_operator_untrusted_function<
+                    NotImplementedPolicy::ContinueWalk>(
                     accumulator, thread, fp, pc, dispatch, code_object, cache,
                     operand0, operand1, operand2, continuation_pc);
             }
@@ -2619,13 +2615,14 @@ namespace cl
         const auto next_offset = next_pc - pc;
         OperatorWalkDescriptor descriptor =
             walk_operator_table<NotImplementedPolicy::ContinueWalk>(
-                thread, table_id, 0,
+                thread, OperatorDispatchTableId::TernaryPow, 0,
                 OperatorCacheability::CacheableMaybeReflected, operand0,
                 operand1, operand2, {fp, pc, code_object, accumulator});
-        return dispatch_ternary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator,
-            fp[int8_t(pc[1])], fp[int8_t(pc[2])], accumulator, descriptor,
-            pc + continuation_offset, pc + next_offset, &cache);
+        return dispatch_ternary_operator_walk_result<
+            NotImplementedPolicy::ContinueWalk>(
+            thread, fp, pc, dispatch, code_object, accumulator, fp[base_reg],
+            fp[exponent_reg], accumulator, descriptor, pc + continuation_offset,
+            pc + next_offset, &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -2699,7 +2696,8 @@ namespace cl
             }
             if(likely(cache.function != nullptr))
             {
-                return enter_cached_ternary_operator_untrusted_function(
+                return enter_cached_ternary_operator_untrusted_function<
+                    NotImplementedPolicy::ReturnValue>(
                     accumulator, thread, fp, pc, dispatch, code_object, cache,
                     operand0, operand1, operand2, next_pc);
             }
@@ -2711,7 +2709,8 @@ namespace cl
                 thread, table_id, 0, OperatorCacheability::CacheableDirectOnly,
                 operand0, operand1, operand2,
                 {fp, pc, code_object, accumulator});
-        return dispatch_ternary_operator_walk_result(
+        return dispatch_ternary_operator_walk_result<
+            NotImplementedPolicy::ReturnValue>(
             thread, fp, pc, dispatch, code_object, accumulator, operand0,
             operand1, operand2, descriptor, pc + next_offset, pc + next_offset,
             &cache);
@@ -2826,14 +2825,6 @@ namespace cl
             fp[needle_reg], descriptor, pc + next_offset, &cache);
     }
 
-    static ALWAYSINLINE std::array<Value, 3>
-    read_ternary_operator_retry_operands(Value *fp, CodeObject *code_object,
-                                         const uint8_t *operator_pc)
-    {
-        return {fp[int8_t(operator_pc[1])], fp[int8_t(operator_pc[2])],
-                continuation_slots(fp, code_object)[-1]};
-    }
-
     NOINLINE static INTERP_CC Value op_retry_binary_operator(PARAMS)
     {
         BytecodeHeader continuation = read_bytecode_header(pc);
@@ -2863,39 +2854,34 @@ namespace cl
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
-    static ALWAYSINLINE DispatchTableEntry
-    dispatch_ternary_operator_from_continuation(
-        ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
-        CodeObject *&code_object, Value &accumulator,
-        const uint8_t *continuation_pc, const uint8_t *next_pc)
+    NOINLINE static INTERP_CC Value op_retry_ternary_pow(PARAMS)
     {
-        constexpr auto distance =
-            bytecode_format_info(
-                BytecodeFormat::RegisterRegisterOperatorCacheWithContinuation)
-                .continuation_offset;
-        const uint8_t *operator_pc = continuation_pc - distance;
-        assert(Bytecode(operator_pc[0]) == Bytecode::TernaryPow);
-        constexpr auto table_id = OperatorDispatchTableId::TernaryPow;
+        BytecodeHeader continuation = read_bytecode_header(pc);
+        const BytecodeFormatInfo &layout =
+            bytecode_info(Bytecode::TernaryPow).format_info(continuation.width);
+        const uint8_t *operator_pc = pc - layout.entry_length();
+        assert(read_bytecode_header(operator_pc).opcode ==
+               Bytecode::TernaryPow);
+        assert(read_bytecode_header(operator_pc).width == continuation.width);
+        RegisterIndex base_reg =
+            RegisterIndex(read_operand(operator_pc, layout.operand(0)));
+        RegisterIndex exponent_reg =
+            RegisterIndex(read_operand(operator_pc, layout.operand(1)));
         Value *prefix = continuation_slots(fp, code_object);
         uint32_t resume_index = read_operator_continuation_resume_index(prefix);
-
-        const auto [operand0, operand1, operand2] =
-            read_ternary_operator_retry_operands(fp, code_object, operator_pc);
-        const auto operator_offset = operator_pc - pc;
-        const auto continuation_offset = continuation_pc - pc;
-        const auto next_offset = next_pc - pc;
         OperatorWalkDescriptor descriptor =
             walk_operator_table<NotImplementedPolicy::ContinueWalk>(
-                thread, table_id, resume_index,
-                OperatorCacheability::Uncacheable, operand0, operand1, operand2,
+                thread, OperatorDispatchTableId::TernaryPow, resume_index,
+                OperatorCacheability::Uncacheable, fp[base_reg],
+                fp[exponent_reg], prefix[-1],
                 {fp, pc, code_object, accumulator});
-        const auto [left, right, modulus] =
-            read_ternary_operator_retry_operands(fp, code_object,
-                                                 pc + operator_offset);
-        return dispatch_ternary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, left, right,
-            modulus, descriptor, pc + continuation_offset, pc + next_offset,
-            nullptr);
+        // Descriptor binding can re-enter the VM and move all three operands.
+        DispatchTableEntry target = dispatch_ternary_operator_walk_result<
+            NotImplementedPolicy::ContinueWalk>(
+            thread, fp, pc, dispatch, code_object, accumulator, fp[base_reg],
+            fp[exponent_reg], continuation_slots(fp, code_object)[-1],
+            descriptor, pc, pc + continuation.layout().length(), nullptr);
+        MUSTTAIL return target(ARGS);
     }
 
     enum class AttributeLoadPlanStatus : uint8_t
@@ -4036,19 +4022,16 @@ namespace cl
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_ternary_pow(PARAMS)
     {
-        int32_t operand0_reg = int8_t(pc[1]);
-        int32_t operand1_reg = int8_t(pc[2]);
-        uint8_t cache_idx = pc[3];
-        Value operand0 = fp[operand0_reg];
-        Value operand1 = fp[operand1_reg];
-        Value operand2 = accumulator;
-        DispatchTableEntry next_dispatch_fun =
-            dispatch_cached_reflectable_ternary_operator(
-                thread, fp, pc, dispatch, code_object, accumulator,
-                OperatorDispatchTableId::TernaryPow, cache_idx, operand0,
-                operand1, operand2, pc + 4, pc + 5);
+        RegisterIndex base_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex exponent_reg = read_operand<Layout, 1>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
+        DispatchTableEntry next_dispatch_fun = dispatch_cached_ternary_pow(
+            thread, fp, pc, dispatch, code_object, accumulator, cache_idx,
+            base_reg, exponent_reg, pc + Layout.entry_length(),
+            pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
@@ -4511,19 +4494,17 @@ namespace cl
         MUSTTAIL return op_retry_binary_operator(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value
     op_check_ternary_operator_not_implemented(PARAMS)
     {
         if(!accumulator.is_not_implemented_singleton())
         {
-            START(1);
+            START(Layout.length());
             COMPLETE();
         }
 
-        DispatchTableEntry next_dispatch_fun =
-            dispatch_ternary_operator_from_continuation(
-                thread, fp, pc, dispatch, code_object, accumulator, pc, pc + 1);
-        MUSTTAIL return next_dispatch_fun(ARGS);
+        MUSTTAIL return op_retry_ternary_pow(ARGS);
     }
 
     template <const BytecodeFormatInfo &Layout>

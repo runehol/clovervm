@@ -178,8 +178,8 @@ CL_SCALED_BYTECODE(XorSmi, SmiOperatorCacheWithContinuation, Sequential,
 CL_SCALED_BYTECODE(InPlaceXorSmi, SmiOperatorCacheWithContinuation, Sequential,
                    BinaryOperator, op_bitwise, OperatorDispatchTableId::Xor)
 
-CL_BYTECODE(TernaryPow, RegisterRegisterOperatorCacheWithContinuation,
-            Sequential, TernaryOperator, op_ternary_pow)
+CL_SCALED_BYTECODE(TernaryPow, RegisterRegisterOperatorCacheWithContinuation,
+                   Sequential, TernaryOperator, op_ternary_pow)
 
 CL_SCALED_BYTECODE(TestEqual, RegisterOperatorCacheWithContinuation, Sequential,
                    BinaryOperator, op_eq)
@@ -200,9 +200,9 @@ CL_SCALED_BYTECODE(Contains, RegisterOperatorCache, Sequential, None,
 CL_SCALED_BYTECODE(CheckOperatorNotImplemented, NoOperands, Sequential,
                    BinaryOperatorContinuation,
                    op_check_operator_not_implemented)
-CL_BYTECODE(CheckTernaryOperatorNotImplemented, NoOperands, Sequential,
-            TernaryOperatorContinuation,
-            op_check_ternary_operator_not_implemented)
+CL_SCALED_BYTECODE(CheckTernaryOperatorNotImplemented, NoOperands, Sequential,
+                   TernaryOperatorContinuation,
+                   op_check_ternary_operator_not_implemented)
 
 CL_SCALED_BYTECODE(ToBool, OperatorCacheWithContinuation, Sequential,
                    Truthiness, op_to_bool)
