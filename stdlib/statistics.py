@@ -10,7 +10,7 @@ binary64 arithmetic; weighted float operations can overflow or yield NaNs.
 The number of intervals inherits the existing range/index conversion limits.
 Geometric mean streams logarithms with compensated summation and inherits
 platform log/exp accuracy and builtin numeric payload conversion limits.
-Unweighted fmean uses the builtin numeric conversions of math.fsum.
+fmean uses math.fsum and delegates weighted products to math.sumprod.
 Covariance makes two passes over sized inputs and streams centered pairs to math.sumprod.
 Pearson correlation uses math.sumprod on materialized centered samples.
 Variance and standard deviation stream builtin numeric payloads with exact
@@ -54,16 +54,27 @@ class _CountedSamples:
         return sample
 
 
-# Unweighted fmean policy adapted from CPython Lib/statistics.py at v3.14.10.
+# fmean policy adapted from CPython Lib/statistics.py at v3.14.10.
 # Copyright (c) Python Software Foundation.
 # The derived portions are licensed under the PSF License Agreement.
 def fmean(data, weights=None):
     """Return the floating-point arithmetic mean of an iterable.
 
-    Empty data raises StatisticsError. The supported weights argument is None.
+    Optional weights must match the data in length and have a nonzero sum.
+    Empty data raises StatisticsError.
     """
     if weights is not None:
-        raise NotImplementedError("weighted fmean is not supported")
+        if not isinstance(weights, (list, tuple)):
+            weights = list(weights)
+        try:
+            weighted_total = _sumprod(data, weights)
+        except ValueError:
+            raise StatisticsError("data and weights must be the same length")
+        weight_total = _fsum(weights)
+        if weight_total == 0.0:
+            raise StatisticsError("sum of weights must be non-zero")
+        return weighted_total / weight_total
+
     try:
         count = len(data)
     except TypeError:
