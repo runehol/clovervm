@@ -95,7 +95,7 @@ instead of obscuring that crossing as “uses a shared helper.” Do not bury th
 boundary in a long list of semantics or tests. No mandatory full report template,
 exhaustive file inventory, or ceremonial questions when the sketch is clear.
 
-## Core changes require a separate, explicit gate
+## Core and native runtime changes require explicit approval
 
 Parallel implementation does not include core bytecode operations, interpreter
 execution machinery, or core code generation changes. New/changed opcodes and
@@ -104,13 +104,18 @@ gate to the behavior affected, including existing-opcode helpers, continuation
 handling and lowering; moving code into a helper does not avoid the gate.
 Reading, tests and authorized diagnostic scaffolding in these areas are permitted.
 
-If the task requires crossing it, lead with that fact, state why and what remains
-possible without it, and stop before implementation. The user may explicitly
-approve the concrete core change. General launch approval or agreement to an
-ordinary task sketch does not supply that exception. Do not infer permission
-from the fact that such changes appeared among other technical details. Approval
-of a proposal that prominently makes the concrete core change its subject is
-sufficient; do not demand another ceremonial approval after that decision.
+Apply the same gate to new VM-native types, new or changed native layouts, and
+VM bootstrap changes, including built-in class or module registration. Name the
+concrete additions or changes up front in the readiness sketch. For a native
+type or layout, summarize the relevant ownership, tracing, and destruction
+behavior.
+
+When crossing one of these boundaries, lead with the change, explain why it is
+needed and what remains possible without it, and wait for explicit approval
+before implementing it. General launch approval or agreement to an ordinary
+task sketch does not supply that exception. Approval of a sketch that prominently
+proposes the concrete boundary crossing is sufficient. If the need surfaces
+during implementation, stop and bring back a revised sketch for approval.
 
 Also flag material object-model, layout, descriptor or dispatch-policy changes
 under project instructions; a local helper is not a reason to hide them.
