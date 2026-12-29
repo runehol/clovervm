@@ -1,10 +1,12 @@
 #include "bytecode/code_object_builder.h"
 
+#include "bytecode/bytecode_operands.h"
 #include "object_model/function.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
 
 #include <algorithm>
+#include <array>
 #include <exception>
 #include <stdexcept>
 #include <string>
@@ -445,20 +447,17 @@ namespace cl
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_lda_smi(uint32_t source_offset,
-                                                       int8_t smi)
+                                                       int64_t smi)
     {
-        return emit_opcode_smi(source_offset, Bytecode::LdaSmi, smi);
+        return emit_instruction(source_offset, Bytecode::LdaSmi, {smi});
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_mov_smi(uint32_t source_offset,
                                                        RegisterIndex dst_reg,
-                                                       int8_t smi)
+                                                       int64_t smi)
     {
-        uint32_t result =
-            emplace_back(source_offset, uint8_t(Bytecode::MovSmi));
-        emplace_back(source_offset, CL_TRY(encode_register_operand(dst_reg)));
-        emplace_back(source_offset, uint8_t(smi));
-        return Expected<uint32_t>::ok(result);
+        return emit_instruction(source_offset, Bytecode::MovSmi,
+                                {dst_reg, smi});
     }
 
     Expected<uint32_t>
@@ -1678,11 +1677,9 @@ namespace cl
         return offset;
     }
 
-    Expected<uint32_t> CodeObjectBuilder::emit_opcode(uint32_t source_offset,
-                                                      Bytecode c)
+    void CodeObjectBuilder::record_continuation_slots(Bytecode opcode)
     {
-        assert(c != Bytecode::Invalid);
-        switch(bytecode_info(c).compound_role)
+        switch(bytecode_info(opcode).compound_role)
         {
             case BytecodeCompoundRole::BinaryOperatorContinuation:
             case BytecodeCompoundRole::TernaryOperatorContinuation:
@@ -1693,17 +1690,67 @@ namespace cl
             default:
                 break;
         }
+    }
+
+    Expected<uint32_t> CodeObjectBuilder::emit_opcode(uint32_t source_offset,
+                                                      Bytecode c)
+    {
+        assert(c != Bytecode::Invalid);
+        record_continuation_slots(c);
         return Expected<uint32_t>::ok(emplace_back(source_offset, uint8_t(c)));
     }
 
     Expected<uint32_t>
-    CodeObjectBuilder::emit_opcode_smi(uint32_t source_offset, Bytecode c,
-                                       int8_t smi)
+    CodeObjectBuilder::emit_instruction(uint32_t source_offset, Bytecode opcode,
+                                        std::initializer_list<int64_t> operands)
     {
-        assert(c != Bytecode::Invalid);
-        uint32_t result = emplace_back(source_offset, uint8_t(c));
-        emplace_back(source_offset, smi);
-        return Expected<uint32_t>::ok(result);
+        assert_not_finalized();
+        assert(is_valid_bytecode(opcode));
+        const BytecodeInfo &info = bytecode_info(opcode);
+        assert(operands.size() == info.format_info().operand_count);
+
+        // The whole bundle shares one width, including operands on the tail.
+        std::array<int64_t, BytecodeOperandLimit> values;
+        OperandWidth width = OperandWidth::Default;
+        size_t index = 0;
+        for(int64_t value: operands)
+        {
+            BytecodeOperandKind kind = info.format_info().operand(index).kind;
+            if(kind == BytecodeOperandKind::Register)
+            {
+                assert(value >= 0 && std::in_range<RegisterIndex>(value));
+                value = frame_offset_for_register(RegisterIndex(value));
+            }
+            while(!info.format_info(width).operand(index).fits(value))
+            {
+                if(!is_scalable_operand(kind) || width == OperandWidth::Wide32)
+                    return Expected<uint32_t>::raise_exception(
+                        thread, L"SystemError",
+                        L"Bytecode operand out of range");
+                width = width == OperandWidth::Default ? OperandWidth::Wide16
+                                                       : OperandWidth::Wide32;
+            }
+            values[index++] = value;
+        }
+
+        const BytecodeFormatInfo &layout = info.format_info(width);
+        if(code_obj->code.size() > UINT32_MAX - layout.length())
+            return Expected<uint32_t>::raise_exception(
+                thread, L"SystemError", L"Bytecode size out of range");
+        uint32_t start = uint32_t(code_obj->code.size());
+        code_obj->code.resize(start + layout.length());
+        code_obj->source_offsets.resize(start + layout.length(), source_offset);
+        uint8_t *pc = code_obj->code.data() + start;
+        write_bytecode_header(pc, opcode, width);
+        if(layout.continuation_offset)
+        {
+            Bytecode tail = continuation_opcode(opcode);
+            write_bytecode_header(pc + layout.continuation_offset, tail, width);
+            record_continuation_slots(tail);
+        }
+        for(size_t i = 0; i < layout.operand_count; ++i)
+            write_operand(pc, layout.operand(i), values[i]);
+        return Expected<uint32_t>::ok(start);
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_opcode_constant_idx(

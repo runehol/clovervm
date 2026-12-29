@@ -185,6 +185,12 @@ namespace cl
         uint8_t size;
 
         constexpr bool is_signed() const { return is_signed_operand(kind); }
+
+        constexpr bool fits(int64_t value) const
+        {
+            const int64_t limit = int64_t{1} << (8 * size - is_signed());
+            return value >= (is_signed() ? -limit : 0) && value < limit;
+        }
     };
 
     // All offsets include prefixes and are relative to the start of the bundle.

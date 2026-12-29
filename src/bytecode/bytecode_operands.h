@@ -59,6 +59,16 @@ namespace cl
         return {opcode, width};
     }
 
+    inline void write_bytecode_header(uint8_t *pc, Bytecode opcode,
+                                      OperandWidth width)
+    {
+        assert(supports_operand_width(opcode, width));
+        if(width != OperandWidth::Default)
+            *pc++ = uint8_t(width == OperandWidth::Wide16 ? Bytecode::Wide16
+                                                          : Bytecode::Wide32);
+        *pc = uint8_t(opcode);
+    }
+
     template <typename T> ALWAYSINLINE T read_unaligned(const uint8_t *p)
     {
         static_assert(std::is_integral_v<T> && !std::is_same_v<T, bool>);
@@ -106,11 +116,7 @@ namespace cl
                               int64_t value)
     {
         assert(field.size == 1 || field.size == 2 || field.size == 4);
-#ifndef NDEBUG
-        const int64_t limit = int64_t{1}
-                              << (8 * field.size - field.is_signed());
-        assert(value >= (field.is_signed() ? -limit : 0) && value < limit);
-#endif
+        assert(field.fits(value));
         uint32_t bits = uint32_t(value);
         std::memcpy(pc + field.offset, &bits, field.size);
     }

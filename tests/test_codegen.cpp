@@ -309,11 +309,21 @@ TEST(Codegen, register_operands_round_trip_at_signed_byte_limits)
     EXPECT_EQ(-128, mov.destinations()[0].frame_offset);
 }
 
-TEST(Codegen, register_operand_overflow_propagates_from_nested_function)
+TEST(Codegen, mov_smi_widens_for_distant_local)
 {
     std::wstring source = L"def f():\n";
     for(int32_t idx = 0; idx < 129; ++idx)
         source += L"    local" + std::to_wstring(idx) + L" = 1\n";
+    std::string bytecode = bytecode_str_from_file(source.c_str());
+    EXPECT_NE(std::string::npos, bytecode.find("Wide16 MovSmi r128, 1"));
+}
+
+TEST(Codegen, register_operand_overflow_propagates_from_nested_function)
+{
+    // None uses Star, which still has a narrow register operand.
+    std::wstring source = L"def f():\n";
+    for(int32_t idx = 0; idx < 129; ++idx)
+        source += L"    local" + std::to_wstring(idx) + L" = None\n";
     test::VmTestContext context;
     test::expect_compile_python_error(context, source.c_str(), L"SystemError",
                                       L"Register operand out of range");

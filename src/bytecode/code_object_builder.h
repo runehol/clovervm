@@ -8,6 +8,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -340,9 +341,9 @@ namespace cl
         Expected<uint32_t> emit_lda_none(uint32_t source_offset);
         Expected<uint32_t> emit_lda_true(uint32_t source_offset);
         Expected<uint32_t> emit_lda_false(uint32_t source_offset);
-        Expected<uint32_t> emit_lda_smi(uint32_t source_offset, int8_t smi);
+        Expected<uint32_t> emit_lda_smi(uint32_t source_offset, int64_t smi);
         Expected<uint32_t> emit_mov_smi(uint32_t source_offset,
-                                        RegisterIndex dst_reg, int8_t smi);
+                                        RegisterIndex dst_reg, int64_t smi);
         Expected<uint32_t> emit_lda_constant(uint32_t source_offset,
                                              uint8_t constant_idx);
         Expected<uint32_t> emit_return(uint32_t source_offset);
@@ -642,8 +643,10 @@ namespace cl
                                                   Bytecode op);
         uint32_t emplace_back(uint32_t source_offset, uint8_t c);
         Expected<uint32_t> emit_opcode(uint32_t source_offset, Bytecode c);
-        Expected<uint32_t> emit_opcode_smi(uint32_t source_offset, Bytecode c,
-                                           int8_t smi);
+        void record_continuation_slots(Bytecode opcode);
+        Expected<uint32_t>
+        emit_instruction(uint32_t source_offset, Bytecode opcode,
+                         std::initializer_list<int64_t> operands);
         Expected<uint32_t> emit_opcode_constant_idx(uint32_t source_offset,
                                                     Bytecode c,
                                                     uint8_t constant_idx);

@@ -245,6 +245,10 @@ namespace
         static_assert(
             std::is_same_v<decltype(read_operand<layout, 1>(pc)), uint32_t>);
 
+        EXPECT_FALSE(layout.operand(0).fits(int64_t(minimum) - 1));
+        EXPECT_FALSE(layout.operand(0).fits(int64_t(maximum) + 1));
+        EXPECT_FALSE(layout.operand(1).fits(-1));
+        EXPECT_FALSE(layout.operand(1).fits(int64_t(max_cache) + 1));
         for(int32_t value: {minimum, -1, 0, maximum})
         {
             write_operand(pc, layout.operand(0), value);
@@ -548,20 +552,129 @@ TEST(BytecodeFormat, compact_register_opcodes_remain_contiguous)
     EXPECT_EQ(int32_t(Bytecode::Ldar15) + 1, int32_t(Bytecode::Star0));
 }
 
-TEST(BytecodeInstruction, negative_smi_is_sign_extended)
+TEST(BytecodeBuilder, lda_smi_uses_smallest_signed_width_and_tracks_source)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
     CodeObjectBuilder builder(
         &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
         context.vm().get_or_create_interned_string_value(L"<smi>"));
-    uint32_t pc = builder.emit_lda_smi(0, -128).value();
+    struct Case
+    {
+        int32_t value;
+        OperandWidth width;
+        uint32_t length;
+    };
+    constexpr Case cases[] = {
+        {INT32_MIN, OperandWidth::Wide32, 6},
+        {-32769, OperandWidth::Wide32, 6},
+        {-32768, OperandWidth::Wide16, 4},
+        {-129, OperandWidth::Wide16, 4},
+        {-128, OperandWidth::Default, 2},
+        {127, OperandWidth::Default, 2},
+        {128, OperandWidth::Wide16, 4},
+        {32767, OperandWidth::Wide16, 4},
+        {32768, OperandWidth::Wide32, 6},
+        {INT32_MAX, OperandWidth::Wide32, 6},
+    };
+    uint32_t start = builder.size();
+    uint32_t pc = start;
+    uint32_t source = 1;
+    for(const auto &ex: cases)
+    {
+        EXPECT_EQ(pc, builder.emit_lda_smi(source++, ex.value).value());
+        pc += ex.length;
+    }
+    EXPECT_EQ(pc, builder.emit_return(source).value());
+    CodeObject *code = builder.finalize().value();
+    ASSERT_EQ(code->code.size(), code->source_offsets.size());
+    source = 1;
+    pc = start;
+    for(const auto &ex: cases)
+    {
+        BytecodeInstruction instruction = decode_instruction(*code, pc);
+        EXPECT_EQ(Bytecode::LdaSmi, instruction.encoded_opcode());
+        EXPECT_EQ(ex.width, instruction.width());
+        ASSERT_EQ(1u, instruction.operands().size());
+        EXPECT_EQ(BytecodeOperandKind::Smi, instruction.operands()[0].kind);
+        EXPECT_EQ(ex.value, instruction.operands()[0].value);
+        ASSERT_EQ(pc + ex.length, instruction.next_pc_offset());
+        for(uint32_t i = 0; i < ex.length; ++i)
+            EXPECT_EQ(source, code->source_offsets[pc + i]);
+        pc += ex.length;
+        ++source;
+    }
+    EXPECT_EQ(Value::from_smi(INT32_MAX),
+              context.thread()->run_clovervm_code_object(code));
+}
+
+TEST(BytecodeBuilder, mov_smi_uses_widest_of_frame_offset_and_immediate)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<mov>"));
+    struct Case
+    {
+        RegisterIndex offset;
+        int32_t value;
+        OperandWidth width;
+    };
+    constexpr Case cases[] = {
+        {-128, 127, OperandWidth::Default},
+        {-129, 1, OperandWidth::Wide16},
+        {-32768, -128, OperandWidth::Wide16},
+        {-32769, 128, OperandWidth::Wide32},
+        {-1, -129, OperandWidth::Wide16},
+        {-129, 32768, OperandWidth::Wide32},
+        {-1, INT32_MIN, OperandWidth::Wide32},
+    };
+    uint32_t pc = builder.size();
+    {
+        CodeObjectBuilder::TemporaryReg regs(builder, 32769);
+        for(const auto &ex: cases)
+            builder.emit_mov_smi(0, regs[-ex.offset - 1], ex.value).value();
+        builder.emit_ldar(0, regs[0]).value();
+    }
     builder.emit_return(0).value();
     CodeObject *code = builder.finalize().value();
-    BytecodeInstruction instruction = decode_instruction(*code, pc);
-    ASSERT_EQ(1u, instruction.operands().size());
-    EXPECT_EQ(BytecodeOperandKind::Smi, instruction.operands()[0].kind);
-    EXPECT_EQ(-128, instruction.operands()[0].value);
+    for(const auto &ex: cases)
+    {
+        BytecodeInstruction instruction = decode_instruction(*code, pc);
+        EXPECT_EQ(Bytecode::MovSmi, instruction.encoded_opcode());
+        EXPECT_EQ(ex.width, instruction.width());
+        ASSERT_EQ(1u, instruction.destinations().size());
+        EXPECT_EQ(ex.offset, instruction.destinations()[0].frame_offset);
+        ASSERT_EQ(2u, instruction.operands().size());
+        EXPECT_EQ(ex.value, instruction.operands()[1].value);
+        pc = instruction.next_pc_offset();
+    }
+    EXPECT_EQ(Value::from_smi(INT32_MIN),
+              context.thread()->run_clovervm_code_object(code));
+}
+
+TEST(BytecodeBuilder, unrepresentable_smi_leaves_instruction_stream_unchanged)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<overflow>"));
+    size_t start = builder.size();
+    for(int64_t value: {int64_t(INT32_MIN) - 1, int64_t(INT32_MAX) + 1})
+    {
+        EXPECT_TRUE(builder.emit_lda_smi(1, value).has_exception());
+        ASSERT_TRUE(thread->has_pending_exception());
+        thread->clear_pending_exception();
+        EXPECT_EQ(start, builder.size());
+    }
+    EXPECT_EQ(start, builder.emit_lda_smi(2, 42).value());
+    builder.emit_return(2).value();
+    CodeObject *code = builder.finalize().value();
+    EXPECT_EQ(2u, code->source_offsets[start]);
+    EXPECT_EQ(Value::from_smi(42), thread->run_clovervm_code_object(code));
 }
 
 TEST(BytecodeInstruction, compact_register_forms_are_normalized)
