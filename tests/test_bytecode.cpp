@@ -757,6 +757,57 @@ TEST(BytecodeBuilder, last_register_widens_all_six_operands)
     EXPECT_EQ(-32769, op.sources()[5].frame_offset);
 }
 
+TEST(BytecodeBuilder, collection_width_and_source_span_follow_base_and_count)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<collections>"));
+    struct Case
+    {
+        uint32_t base;
+        uint32_t count;
+        OperandWidth width;
+    };
+    constexpr Case cases[] = {
+        {0, 0, OperandWidth::Default},    {0, 255, OperandWidth::Default},
+        {0, 256, OperandWidth::Wide16},   {128, 2, OperandWidth::Wide16},
+        {32768, 2, OperandWidth::Wide32},
+    };
+    uint32_t pc = builder.size();
+    {
+        CodeObjectBuilder::TemporaryReg regs(builder, 32772);
+        for(const auto &ex: cases)
+        {
+            builder.emit_create_list(0, regs[ex.base], ex.count).value();
+            builder.emit_create_tuple(0, regs[ex.base], ex.count).value();
+            builder.emit_create_dict(0, regs[ex.base], ex.count).value();
+        }
+    }
+    builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    for(const auto &ex: cases)
+    {
+        for(Bytecode opcode:
+            {Bytecode::CreateList, Bytecode::CreateTuple, Bytecode::CreateDict})
+        {
+            BytecodeInstruction op = decode_instruction(*code, pc);
+            ASSERT_EQ(opcode, op.encoded_opcode());
+            EXPECT_EQ(ex.width, op.width());
+            ASSERT_EQ(2u, op.operands().size());
+            EXPECT_EQ(ex.count, op.operands()[1].value);
+            uint32_t slots =
+                opcode == Bytecode::CreateDict ? 2 * ex.count : ex.count;
+            ASSERT_EQ(slots, op.sources().size());
+            for(uint32_t i = 0; i < slots; ++i)
+                EXPECT_EQ(-1 - int32_t(ex.base + i),
+                          op.sources()[i].frame_offset);
+            pc = op.next_pc_offset();
+        }
+    }
+}
+
 TEST(BytecodeBuilder, operator_cache_width_scales_the_whole_bundle)
 {
     test::VmTestContext context;

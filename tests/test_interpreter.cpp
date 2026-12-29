@@ -4386,6 +4386,36 @@ TEST(Interpreter, subscript_store_cache_ignores_value_shape)
     EXPECT_EQ(3u, cache.n_args);
 }
 
+TEST(Interpreter, collection_literals_preserve_counts_across_byte_boundary)
+{
+    test::VmTestContext context;
+    for(int count: {255, 256, 257})
+    {
+        SCOPED_TRACE(count);
+        std::wstring items;
+        std::wstring entries;
+        for(int i = 0; i < count; ++i)
+        {
+            items += std::to_wstring(i) + L",";
+            entries += std::to_wstring(i) + L":" +
+                       std::to_wstring(count - 1 - i) + L",";
+        }
+        std::wstring source = L"n = " + std::to_wstring(count) + L"\na = [" +
+                              items + L"]\nb = (" + items + L")\nd = {" +
+                              entries + LR"(}
+assert len(a) == n
+assert len(b) == n
+assert len(d) == n
+for i in range(n):
+    assert a[i] == i
+    assert b[i] == i
+    assert d[i] == n - 1 - i
+True
+)";
+        EXPECT_EQ(Value::True(), context.run_file(source.c_str()));
+    }
+}
+
 TEST(Interpreter, dict_literal_returns_dict_object)
 {
     test::VmTestContext test_context;

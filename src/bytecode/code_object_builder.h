@@ -404,10 +404,10 @@ namespace cl
             RegisterIndex defaults_reg, RegisterIndex closure_reg);
         Expected<uint32_t> emit_create_tuple(uint32_t source_offset,
                                              RegisterIndex first_reg,
-                                             uint8_t n_regs);
+                                             uint32_t n_items);
         Expected<uint32_t> emit_create_list(uint32_t source_offset,
                                             RegisterIndex first_reg,
-                                            uint8_t n_regs);
+                                            uint32_t n_items);
         Expected<uint32_t> emit_list_append(uint32_t source_offset,
                                             RegisterIndex builder_reg);
         Expected<uint32_t> emit_build_call_keywords(uint32_t source_offset,
@@ -439,7 +439,7 @@ namespace cl
                                               RegisterIndex source_reg);
         Expected<uint32_t> emit_create_dict(uint32_t source_offset,
                                             RegisterIndex first_reg,
-                                            uint8_t n_entries);
+                                            uint32_t n_entries);
         Expected<uint32_t> emit_create_binary_slice(uint32_t source_offset,
                                                     RegisterIndex start_reg);
         Expected<uint32_t> emit_create_ternary_slice(uint32_t source_offset,
@@ -666,9 +666,6 @@ namespace cl
         Expected<uint32_t> emit_register_transfer(uint32_t source_offset,
                                                   Bytecode op,
                                                   RegisterIndex reg);
-        Expected<uint32_t> emit_opcode_reg_range(uint32_t source_offset,
-                                                 Bytecode c, RegisterIndex reg,
-                                                 uint8_t n_regs);
         Expected<uint32_t> emit_opcode_native_target_idx(uint32_t source_offset,
                                                          Bytecode c,
                                                          uint8_t target_idx);

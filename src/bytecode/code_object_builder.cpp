@@ -669,18 +669,17 @@ namespace cl
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_create_tuple(
-        uint32_t source_offset, RegisterIndex first_reg, uint8_t n_regs)
+        uint32_t source_offset, RegisterIndex first_reg, uint32_t n_items)
     {
-        return emit_opcode_reg_range(source_offset, Bytecode::CreateTuple,
-                                     first_reg, n_regs);
+        return emit_instruction(source_offset, Bytecode::CreateTuple,
+                                {first_reg, n_items});
     }
 
-    Expected<uint32_t>
-    CodeObjectBuilder::emit_create_list(uint32_t source_offset,
-                                        RegisterIndex first_reg, uint8_t n_regs)
+    Expected<uint32_t> CodeObjectBuilder::emit_create_list(
+        uint32_t source_offset, RegisterIndex first_reg, uint32_t n_items)
     {
-        return emit_opcode_reg_range(source_offset, Bytecode::CreateList,
-                                     first_reg, n_regs);
+        return emit_instruction(source_offset, Bytecode::CreateList,
+                                {first_reg, n_items});
     }
 
     Expected<uint32_t>
@@ -772,10 +771,10 @@ namespace cl
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_create_dict(
-        uint32_t source_offset, RegisterIndex first_reg, uint8_t n_entries)
+        uint32_t source_offset, RegisterIndex first_reg, uint32_t n_entries)
     {
-        return emit_opcode_reg_range(source_offset, Bytecode::CreateDict,
-                                     first_reg, n_entries);
+        return emit_instruction(source_offset, Bytecode::CreateDict,
+                                {first_reg, n_entries});
     }
 
     Expected<uint32_t>
@@ -1684,17 +1683,6 @@ namespace cl
             return emit_opcode(source_offset, Bytecode(uint8_t(first) + index));
         }
         return emit_instruction(source_offset, op, {reg});
-    }
-
-    Expected<uint32_t>
-    CodeObjectBuilder::emit_opcode_reg_range(uint32_t source_offset, Bytecode c,
-                                             RegisterIndex reg, uint8_t n_regs)
-    {
-        assert(c != Bytecode::Invalid);
-        uint32_t result = emplace_back(source_offset, uint8_t(c));
-        emplace_back(source_offset, CL_TRY(encode_register_operand(reg)));
-        emplace_back(source_offset, n_regs);
-        return Expected<uint32_t>::ok(result);
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_opcode_native_target_idx(
