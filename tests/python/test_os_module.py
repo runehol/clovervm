@@ -176,6 +176,45 @@ assert os.path.expanduser("~") == "/tmp/clover-home"
 assert os.path.expanduser("~/work") == "/tmp/clover-home/work"
 os.putenv(home_key, "/tmp/clover-home")
 
+def check_makedirs_race(base, tail, parent_is_file, exist_ok):
+    parent = os.path.join(base, "race")
+    target = os.path.join(parent, tail)
+    mkdir = os.mkdir
+
+    def competing_mkdir(path, mode=511):
+        if path == parent:
+            if parent_is_file:
+                with FileIO(path, "w"):
+                    pass
+            else:
+                mkdir(path, 456)  # 0o710
+        return mkdir(path, mode)
+
+    os.mkdir = competing_mkdir
+    try:
+        if parent_is_file:
+            expected_error = FileExistsError if tail == "." else NotADirectoryError
+            try:
+                os.makedirs(target, 448, exist_ok=exist_ok)
+                assert False
+            except expected_error as error:
+                assert error.filename == (parent if tail == "." else target)
+            assert os.path.isfile(parent)
+        else:
+            assert os.makedirs(target, 448, exist_ok=exist_ok) is None
+            assert stat.S_IMODE(os.stat(parent)[0]) == 456
+            if tail != ".":
+                assert stat.S_IMODE(os.stat(target)[0]) == 448
+    finally:
+        os.mkdir = mkdir
+        if os.path.isfile(parent):
+            os.unlink(parent)
+        elif os.path.isdir(parent):
+            if tail != "." and os.path.isdir(target):
+                os.rmdir(target)
+            os.rmdir(parent)
+
+
 def check_makedirs():
     leaf_mode = 448  # 0o700
     ancestor_mode = 488  # 0o750
@@ -233,6 +272,13 @@ def check_makedirs():
                 assert False
             except NotADirectoryError as error:
                 assert error.filename == missing
+
+            for exist_ok in (False, True):
+                check_makedirs_race(base, "leaf", False, exist_ok)
+                check_makedirs_race(base, "leaf", True, exist_ok)
+                check_makedirs_race(base, ".", False, exist_ok)
+                # A terminal dot still requires the competing entry to be a directory.
+                check_makedirs_race(base, ".", True, exist_ok)
         finally:
             if os.path.isfile(blocked):
                 os.unlink(blocked)
