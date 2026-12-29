@@ -620,13 +620,11 @@ namespace cl
             CL_TRY(code.emit_dict_entry_key(0, 1));
             CL_TRY(code.emit_star(0, candidate_key));
             CL_TRY(code.emit_ldar(0, entry));
-            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, candidate_key,
-                                          OperatorBytecodeFormat::Plain));
+            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, candidate_key));
             CL_TRY(code.emit_jump_if_true(0, hit));
             CL_TRY(code.emit_ldar(0, entry));
-            CL_TRY(code.emit_operator_reg(
-                0, Bytecode::TestEqual, candidate_key,
-                OperatorBytecodeFormat::WithCacheAndNotImplementedCheck));
+            CL_TRY(
+                code.emit_operator_reg(0, Bytecode::TestEqual, candidate_key));
             CL_TRY(code.emit_to_bool(0));
             CL_TRY(code.emit_star(0, equal));
             CL_TRY(code.emit_dict_entry_still_matches(
@@ -645,13 +643,10 @@ namespace cl
             CL_TRY(code.emit_ldar(0, probe_result));
             CL_TRY(code.emit_dict_entry_value(0, 1));
             CL_TRY(code.emit_star(0, right_value));
-            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, value,
-                                          OperatorBytecodeFormat::Plain));
+            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, value));
             CL_TRY(code.emit_loop_jump_if_true(0, loop));
             CL_TRY(code.emit_ldar(0, right_value));
-            CL_TRY(code.emit_operator_reg(
-                0, Bytecode::TestEqual, value,
-                OperatorBytecodeFormat::WithCacheAndNotImplementedCheck));
+            CL_TRY(code.emit_operator_reg(0, Bytecode::TestEqual, value));
             CL_TRY(code.emit_to_bool(0));
             CL_TRY(code.emit_jump_if_false(0, false_result));
             CL_TRY(code.emit_loop_jump(0, loop));
@@ -710,8 +705,7 @@ namespace cl
             CodeObjectBuilder::TemporaryReg result(code);
             CL_TRY(code.emit_star(0, result[0]));
             CL_TRY(code.emit_lda_constant(0, not_implemented));
-            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, result[0],
-                                          OperatorBytecodeFormat::Plain));
+            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, result[0]));
             JumpTarget invert(&code);
             CL_TRY(code.emit_jump_if_false(0, invert));
             CL_TRY(code.emit_ldar(0, result[0]));
@@ -809,8 +803,7 @@ namespace cl
                     0, call_args[0], hash_name_idx, 0, type_error_idx,
                     unhashable_idx));
             }
-            CL_TRY(code.emit_unary_op(0, Bytecode::CanonicalizeHash,
-                                      OperatorBytecodeFormat::Plain));
+            CL_TRY(code.emit_unary_op(0, Bytecode::CanonicalizeHash));
             CL_TRY(code.emit_star(0, hash_reg));
 
             CL_TRY(restart_probe.resolve());
@@ -830,15 +823,13 @@ namespace cl
             CL_TRY(code.emit_dict_entry_key(0, 0));
             CL_TRY(code.emit_star(0, candidate_key_reg));
             CL_TRY(code.emit_ldar(0, 1));
-            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs,
-                                          candidate_key_reg,
-                                          OperatorBytecodeFormat::Plain));
+            CL_TRY(
+                code.emit_operator_reg(0, Bytecode::TestIs, candidate_key_reg));
             CL_TRY(code.emit_jump_if_true(0, general_hit));
 
             CL_TRY(code.emit_ldar(0, 1));
-            CL_TRY(code.emit_operator_reg(
-                0, Bytecode::TestEqual, candidate_key_reg,
-                OperatorBytecodeFormat::WithCacheAndNotImplementedCheck));
+            CL_TRY(code.emit_operator_reg(0, Bytecode::TestEqual,
+                                          candidate_key_reg));
             CL_TRY(code.emit_to_bool(0));
             CL_TRY(code.emit_star(0, equality_reg));
             CL_TRY(code.emit_dict_entry_still_matches(
@@ -934,14 +925,12 @@ namespace cl
         CL_TRY(code.emit_dict_entry_key(0, receiver_reg));
         CL_TRY(code.emit_star(0, candidate_key_reg));
         CL_TRY(code.emit_ldar(0, key_reg));
-        CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, candidate_key_reg,
-                                      OperatorBytecodeFormat::Plain));
+        CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, candidate_key_reg));
         CL_TRY(code.emit_jump_if_true(0, hit));
 
         CL_TRY(code.emit_ldar(0, key_reg));
-        CL_TRY(code.emit_operator_reg(
-            0, Bytecode::TestEqual, candidate_key_reg,
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck));
+        CL_TRY(
+            code.emit_operator_reg(0, Bytecode::TestEqual, candidate_key_reg));
         CL_TRY(code.emit_to_bool(0));
         CL_TRY(code.emit_star(0, equality_reg));
         CL_TRY(code.emit_dict_entry_still_matches(
@@ -979,8 +968,7 @@ namespace cl
         CL_TRY(code.emit_dict_probe_start(0, receiver_reg, generation_reg,
                                           hash_idx_reg));
         CL_TRY(code.emit_ldar(0, generation_reg));
-        CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, equality_reg,
-                                      OperatorBytecodeFormat::Plain));
+        CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, equality_reg));
         CL_TRY(code.emit_jump_if_false(0, rehashed));
         CL_TRY(code.emit_ldar(0, candidate_key_reg));
         CL_TRY(code.emit_star(0, hash_idx_reg));
@@ -1089,8 +1077,7 @@ namespace cl
                     0, call_args[0], hash_name_idx, 0, type_error_idx,
                     unhashable_idx));
             }
-            CL_TRY(code.emit_unary_op(0, Bytecode::CanonicalizeHash,
-                                      OperatorBytecodeFormat::Plain));
+            CL_TRY(code.emit_unary_op(0, Bytecode::CanonicalizeHash));
             CL_TRY(code.emit_star(0, hash_reg));
 
             CL_TRY(emit_dict_insert_probe(code, 0, 1, hash_reg, temporaries[1],
@@ -1226,8 +1213,7 @@ namespace cl
                     0, call_args[0], hash_name_idx, 0, type_error_idx,
                     unhashable_idx));
             }
-            CL_TRY(code.emit_unary_op(0, Bytecode::CanonicalizeHash,
-                                      OperatorBytecodeFormat::Plain));
+            CL_TRY(code.emit_unary_op(0, Bytecode::CanonicalizeHash));
             CL_TRY(code.emit_star(0, hash_reg));
 
             CL_TRY(restart_probe.resolve());
@@ -1247,15 +1233,13 @@ namespace cl
             CL_TRY(code.emit_dict_entry_key(0, 0));
             CL_TRY(code.emit_star(0, candidate_key_reg));
             CL_TRY(code.emit_ldar(0, 1));
-            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs,
-                                          candidate_key_reg,
-                                          OperatorBytecodeFormat::Plain));
+            CL_TRY(
+                code.emit_operator_reg(0, Bytecode::TestIs, candidate_key_reg));
             CL_TRY(code.emit_jump_if_true(0, hit));
 
             CL_TRY(code.emit_ldar(0, 1));
-            CL_TRY(code.emit_operator_reg(
-                0, Bytecode::TestEqual, candidate_key_reg,
-                OperatorBytecodeFormat::WithCacheAndNotImplementedCheck));
+            CL_TRY(code.emit_operator_reg(0, Bytecode::TestEqual,
+                                          candidate_key_reg));
             CL_TRY(code.emit_to_bool(0));
             CL_TRY(code.emit_star(0, equality_reg));
             CL_TRY(code.emit_dict_entry_still_matches(
@@ -1300,8 +1284,7 @@ namespace cl
                 CL_TRY(code.emit_star(0, pop_missing_reg));
                 CL_TRY(code.emit_ldar(0, 2));
                 CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs,
-                                              pop_missing_reg,
-                                              OperatorBytecodeFormat::Plain));
+                                              pop_missing_reg));
                 CL_TRY(code.emit_jump_if_true(0, key_error));
                 CL_TRY(code.emit_ldar(0, 2));
                 CL_TRY(code.emit_return(0));
@@ -1373,8 +1356,7 @@ namespace cl
             CL_TRY(code.emit_call_intrinsic(0, Bytecode::CallIntrinsic2,
                                             normalize_idx));
             CL_TRY(code.emit_star(0, string_result));
-            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, 1,
-                                          OperatorBytecodeFormat::Plain));
+            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, 1));
             CL_TRY(code.emit_jump_if_true(0, insert));
             CL_TRY(code.emit_mov(0, 1, string_result));
             CL_TRY(code.emit_call_intrinsic(0, Bytecode::CallIntrinsic2,
@@ -1578,8 +1560,7 @@ namespace cl
             CL_TRY(code.emit_jump_if_false(0, duplicate));
             CL_TRY(code.emit_call_intrinsic(0, Bytecode::CallIntrinsic3,
                                             size_idx));
-            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, initial_size,
-                                          OperatorBytecodeFormat::Plain));
+            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, initial_size));
             CL_TRY(code.emit_jump_if_false(0, mutated));
             CL_TRY(code.emit_loop_jump(0, loop));
             CL_TRY(duplicate.resolve());

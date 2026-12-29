@@ -11154,11 +11154,7 @@ TEST(Interpreter, negative_immediate_arithmetic_promotes_on_smi_overflow)
         uint8_t constant = static_cast<uint8_t>(
             builder.allocate_constant(Value::from_smi(test_case.lhs)).value());
         builder.emit_lda_constant(0, constant).value();
-        builder
-            .emit_operator_smi(
-                0, test_case.opcode, test_case.rhs,
-                OperatorBytecodeFormat::WithCacheAndNotImplementedCheck)
-            .value();
+        builder.emit_operator_smi(0, test_case.opcode, test_case.rhs).value();
         builder.emit_return(0).value();
         Value result = context.thread()->run_clovervm_code_object(
             builder.finalize().value());
@@ -16386,11 +16382,7 @@ namespace
             // Reserve scanned continuation slots before installing wide
             // bundles.
             uint32_t start =
-                builder
-                    .emit_operator_smi(
-                        0, Bytecode::AddSmi, 1,
-                        OperatorBytecodeFormat::WithCacheAndNotImplementedCheck)
-                    .value();
+                builder.emit_operator_smi(0, Bytecode::AddSmi, 1).value();
             code = builder.finalize().value();
             code->code.resize(start);
             code->inline_caches.operator_caches.resize(index + 10);

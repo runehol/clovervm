@@ -1059,25 +1059,23 @@ namespace cl
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_operator_reg(uint32_t source_offset, Bytecode op,
-                                         RegisterIndex lhs_reg,
-                                         OperatorBytecodeFormat format)
+                                         RegisterIndex lhs_reg)
     {
         assert(op != Bytecode::Invalid);
         uint32_t result = emplace_back(source_offset, uint8_t(op));
         emplace_back(source_offset, CL_TRY(encode_register_operand(lhs_reg)));
-        CL_TRY(emit_operator_cache_suffix(source_offset, format));
+        CL_TRY(emit_operator_cache_suffix(source_offset, op));
         return Expected<uint32_t>::ok(result);
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_operator_smi(uint32_t source_offset, Bytecode op,
-                                         int8_t rhs,
-                                         OperatorBytecodeFormat format)
+                                         int8_t rhs)
     {
         assert(op != Bytecode::Invalid);
         uint32_t result = emplace_back(source_offset, uint8_t(op));
         emplace_back(source_offset, rhs);
-        CL_TRY(emit_operator_cache_suffix(source_offset, format));
+        CL_TRY(emit_operator_cache_suffix(source_offset, op));
         return Expected<uint32_t>::ok(result);
     }
 
@@ -1091,19 +1089,15 @@ namespace cl
                      CL_TRY(encode_register_operand(operand0_reg)));
         emplace_back(source_offset,
                      CL_TRY(encode_register_operand(operand1_reg)));
-        uint8_t cache_idx = CL_TRY(allocate_operator_cache());
-        emplace_back(source_offset, cache_idx);
-        CL_TRY(emit_opcode(source_offset,
-                           Bytecode::CheckTernaryOperatorNotImplemented));
+        CL_TRY(emit_operator_cache_suffix(source_offset, op));
         return Expected<uint32_t>::ok(result);
     }
 
-    Expected<uint32_t>
-    CodeObjectBuilder::emit_unary_op(uint32_t source_offset, Bytecode op,
-                                     OperatorBytecodeFormat format)
+    Expected<uint32_t> CodeObjectBuilder::emit_unary_op(uint32_t source_offset,
+                                                        Bytecode op)
     {
         uint32_t result = CL_TRY(emit_opcode(source_offset, op));
-        CL_TRY(emit_operator_cache_suffix(source_offset, format));
+        CL_TRY(emit_operator_cache_suffix(source_offset, op));
         return Expected<uint32_t>::ok(result);
     }
 
@@ -1642,31 +1636,19 @@ namespace cl
 
     Expected<void>
     CodeObjectBuilder::emit_operator_cache_suffix(uint32_t source_offset,
-                                                  OperatorBytecodeFormat format)
+                                                  Bytecode op)
     {
-        switch(format)
+        const BytecodeInfo &info = bytecode_info(op);
+        if(info.cache_operand_index >= 0)
         {
-            case OperatorBytecodeFormat::Plain:
-                return Expected<void>::ok();
-
-            case OperatorBytecodeFormat::WithCache:
-                {
-                    uint8_t cache_idx = CL_TRY(allocate_operator_cache());
-                    emplace_back(source_offset, cache_idx);
-                }
-                return Expected<void>::ok();
-
-            case OperatorBytecodeFormat::WithCacheAndNotImplementedCheck:
-                {
-                    uint8_t cache_idx = CL_TRY(allocate_operator_cache());
-                    emplace_back(source_offset, cache_idx);
-                    CL_TRY(emit_opcode(source_offset,
-                                       Bytecode::CheckOperatorNotImplemented));
-                }
-                return Expected<void>::ok();
+            assert(info.format_info().operand(info.cache_operand_index).kind ==
+                   BytecodeOperandKind::OperatorCache);
+            uint8_t cache_idx = CL_TRY(allocate_operator_cache());
+            emplace_back(source_offset, cache_idx);
         }
-
-        __builtin_unreachable();
+        if(info.format_info().continuation_offset)
+            CL_TRY(emit_opcode(source_offset, continuation_opcode(op)));
+        return Expected<void>::ok();
     }
 
     Expected<uint8_t> CodeObjectBuilder::allocate_expanded_call_cache()

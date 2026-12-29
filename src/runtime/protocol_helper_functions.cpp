@@ -134,8 +134,7 @@ namespace cl
                                                  0, type_error_idx,
                                                  unhashable_idx));
         }
-        CL_TRY(code.emit_unary_op(0, Bytecode::CanonicalizeHash,
-                                  OperatorBytecodeFormat::Plain));
+        CL_TRY(code.emit_unary_op(0, Bytecode::CanonicalizeHash));
         CL_TRY(code.emit_return(0));
 
         return code.finalize_immortal_function(vm);
@@ -153,9 +152,7 @@ namespace cl
         code.configure_positional_function(2);
 
         CL_TRY(code.emit_ldar(0, 1));
-        CL_TRY(code.emit_operator_reg(
-            0, Bytecode::TestEqual, 0,
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck));
+        CL_TRY(code.emit_operator_reg(0, Bytecode::TestEqual, 0));
         CL_TRY(code.emit_to_bool(0));
         CL_TRY(code.emit_return(0));
 
@@ -190,9 +187,7 @@ namespace cl
             vm->get_or_create_interned_string_value(L"<ordering_helper>"));
         code.configure_positional_function(2);
         CL_TRY(code.emit_ldar(0, 1));
-        CL_TRY(code.emit_operator_reg(
-            0, bytecode, 0,
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck));
+        CL_TRY(code.emit_operator_reg(0, bytecode, 0));
         // Preserve arbitrary rich-comparison results without truth conversion.
         CL_TRY(code.emit_return(0));
         return code.finalize_immortal_function(vm);

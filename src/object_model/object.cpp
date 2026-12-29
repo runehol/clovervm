@@ -242,8 +242,7 @@ namespace cl
             CodeObjectBuilder::TemporaryReg result(code);
             CL_TRY(code.emit_star(0, result[0]));
             CL_TRY(code.emit_lda_constant(0, not_implemented));
-            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, result[0],
-                                          OperatorBytecodeFormat::Plain));
+            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, result[0]));
             JumpTarget invert(&code);
             CL_TRY(code.emit_jump_if_false(0, invert));
             CL_TRY(code.emit_ldar(0, result[0]));

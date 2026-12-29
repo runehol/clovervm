@@ -27,23 +27,8 @@ namespace cl
 
     struct OpTableEntry
     {
-        constexpr OpTableEntry()
-            : standard(Bytecode::Invalid), binary_acc_smi(Bytecode::Invalid),
-              bytecode_format(OperatorBytecodeFormat::Plain)
-        {
-        }
-
-        constexpr OpTableEntry(OperatorBytecodeFormat _bytecode_format,
-                               Bytecode _standard,
-                               Bytecode _binary_acc_smi = Bytecode::Invalid)
-            : standard(_standard), binary_acc_smi(_binary_acc_smi),
-              bytecode_format(_bytecode_format)
-        {
-        }
-
-        Bytecode standard;
-        Bytecode binary_acc_smi;
-        OperatorBytecodeFormat bytecode_format;
+        Bytecode standard = Bytecode::Invalid;
+        Bytecode binary_acc_smi = Bytecode::Invalid;
     };
 
     struct OpTable
@@ -55,79 +40,47 @@ namespace cl
     {
         OpTable t;
 
-        t.table[size_t(AstOperatorKind::ADD)] = OpTableEntry(
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck,
-            Bytecode::Add, Bytecode::AddSmi);
-        t.table[size_t(AstOperatorKind::SUBTRACT)] = OpTableEntry(
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck,
-            Bytecode::Sub, Bytecode::SubSmi);
-        t.table[size_t(AstOperatorKind::MULTIPLY)] = OpTableEntry(
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck,
-            Bytecode::Mul, Bytecode::MulSmi);
-        t.table[size_t(AstOperatorKind::MATMULT)] = OpTableEntry(
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck,
-            Bytecode::MatMul);
-        t.table[size_t(AstOperatorKind::DIVIDE)] = OpTableEntry(
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck,
-            Bytecode::TrueDiv);
-        t.table[size_t(AstOperatorKind::INT_DIVIDE)] = OpTableEntry(
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck,
-            Bytecode::FloorDiv, Bytecode::FloorDivSmi);
-        t.table[size_t(AstOperatorKind::POWER)] = OpTableEntry(
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck,
-            Bytecode::BinaryPow, Bytecode::BinaryPowSmi);
-        t.table[size_t(AstOperatorKind::LEFTSHIFT)] = OpTableEntry(
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck,
-            Bytecode::LShift, Bytecode::LShiftSmi);
-        t.table[size_t(AstOperatorKind::RIGHTSHIFT)] = OpTableEntry(
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck,
-            Bytecode::RShift, Bytecode::RShiftSmi);
-        t.table[size_t(AstOperatorKind::MODULO)] = OpTableEntry(
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck,
-            Bytecode::Mod, Bytecode::ModSmi);
-        t.table[size_t(AstOperatorKind::BITWISE_OR)] = OpTableEntry(
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck,
-            Bytecode::Or, Bytecode::OrSmi);
-        t.table[size_t(AstOperatorKind::BITWISE_AND)] = OpTableEntry(
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck,
-            Bytecode::And, Bytecode::AndSmi);
-        t.table[size_t(AstOperatorKind::BITWISE_XOR)] = OpTableEntry(
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck,
-            Bytecode::Xor, Bytecode::XorSmi);
+        t.table[size_t(AstOperatorKind::ADD)] = {Bytecode::Add,
+                                                 Bytecode::AddSmi};
+        t.table[size_t(AstOperatorKind::SUBTRACT)] = {Bytecode::Sub,
+                                                      Bytecode::SubSmi};
+        t.table[size_t(AstOperatorKind::MULTIPLY)] = {Bytecode::Mul,
+                                                      Bytecode::MulSmi};
+        t.table[size_t(AstOperatorKind::MATMULT)] = {Bytecode::MatMul};
+        t.table[size_t(AstOperatorKind::DIVIDE)] = {Bytecode::TrueDiv};
+        t.table[size_t(AstOperatorKind::INT_DIVIDE)] = {Bytecode::FloorDiv,
+                                                        Bytecode::FloorDivSmi};
+        t.table[size_t(AstOperatorKind::POWER)] = {Bytecode::BinaryPow,
+                                                   Bytecode::BinaryPowSmi};
+        t.table[size_t(AstOperatorKind::LEFTSHIFT)] = {Bytecode::LShift,
+                                                       Bytecode::LShiftSmi};
+        t.table[size_t(AstOperatorKind::RIGHTSHIFT)] = {Bytecode::RShift,
+                                                        Bytecode::RShiftSmi};
+        t.table[size_t(AstOperatorKind::MODULO)] = {Bytecode::Mod,
+                                                    Bytecode::ModSmi};
+        t.table[size_t(AstOperatorKind::BITWISE_OR)] = {Bytecode::Or,
+                                                        Bytecode::OrSmi};
+        t.table[size_t(AstOperatorKind::BITWISE_AND)] = {Bytecode::And,
+                                                         Bytecode::AndSmi};
+        t.table[size_t(AstOperatorKind::BITWISE_XOR)] = {Bytecode::Xor,
+                                                         Bytecode::XorSmi};
 
-        t.table[size_t(AstOperatorKind::EQUAL)] = OpTableEntry(
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck,
-            Bytecode::TestEqual);
-        t.table[size_t(AstOperatorKind::NOT_EQUAL)] = OpTableEntry(
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck,
-            Bytecode::TestNotEqual);
-        t.table[size_t(AstOperatorKind::LESS)] = OpTableEntry(
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck,
-            Bytecode::TestLess);
-        t.table[size_t(AstOperatorKind::LESS_EQUAL)] = OpTableEntry(
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck,
-            Bytecode::TestLessEqual);
-        t.table[size_t(AstOperatorKind::GREATER)] = OpTableEntry(
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck,
-            Bytecode::TestGreater);
-        t.table[size_t(AstOperatorKind::GREATER_EQUAL)] = OpTableEntry(
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck,
-            Bytecode::TestGreaterEqual);
-        t.table[size_t(AstOperatorKind::IS)] =
-            OpTableEntry(OperatorBytecodeFormat::Plain, Bytecode::TestIs);
-        t.table[size_t(AstOperatorKind::IS_NOT)] =
-            OpTableEntry(OperatorBytecodeFormat::Plain, Bytecode::TestIsNot);
-        t.table[size_t(AstOperatorKind::IN)] =
-            OpTableEntry(OperatorBytecodeFormat::WithCache, Bytecode::Contains);
-        t.table[size_t(AstOperatorKind::NOT_IN)] =
-            OpTableEntry(OperatorBytecodeFormat::WithCache, Bytecode::Contains);
+        t.table[size_t(AstOperatorKind::EQUAL)] = {Bytecode::TestEqual};
+        t.table[size_t(AstOperatorKind::NOT_EQUAL)] = {Bytecode::TestNotEqual};
+        t.table[size_t(AstOperatorKind::LESS)] = {Bytecode::TestLess};
+        t.table[size_t(AstOperatorKind::LESS_EQUAL)] = {
+            Bytecode::TestLessEqual};
+        t.table[size_t(AstOperatorKind::GREATER)] = {Bytecode::TestGreater};
+        t.table[size_t(AstOperatorKind::GREATER_EQUAL)] = {
+            Bytecode::TestGreaterEqual};
+        t.table[size_t(AstOperatorKind::IS)] = {Bytecode::TestIs};
+        t.table[size_t(AstOperatorKind::IS_NOT)] = {Bytecode::TestIsNot};
+        t.table[size_t(AstOperatorKind::IN)] = {Bytecode::Contains};
+        t.table[size_t(AstOperatorKind::NOT_IN)] = {Bytecode::Contains};
 
-        t.table[size_t(AstOperatorKind::NEGATE)] =
-            OpTableEntry(OperatorBytecodeFormat::WithCache, Bytecode::Neg);
-        t.table[size_t(AstOperatorKind::PLUS)] =
-            OpTableEntry(OperatorBytecodeFormat::WithCache, Bytecode::Pos);
-        t.table[size_t(AstOperatorKind::BITWISE_NOT)] =
-            OpTableEntry(OperatorBytecodeFormat::WithCache, Bytecode::Invert);
+        t.table[size_t(AstOperatorKind::NEGATE)] = {Bytecode::Neg};
+        t.table[size_t(AstOperatorKind::PLUS)] = {Bytecode::Pos};
+        t.table[size_t(AstOperatorKind::BITWISE_NOT)] = {Bytecode::Invert};
 
         return t;
     }
@@ -313,8 +266,8 @@ namespace cl
             OpTableEntry entry = operator_table.table[size_t(ok)];
             if(mode == ArithmeticMode::Augmented)
             {
-                assert(entry.bytecode_format ==
-                       OperatorBytecodeFormat::WithCacheAndNotImplementedCheck);
+                assert(bytecode_info(entry.standard).compound_role ==
+                       BytecodeCompoundRole::BinaryOperator);
                 entry.standard = Bytecode(uint8_t(entry.standard) + 1);
                 if(entry.binary_acc_smi != Bytecode::Invalid)
                     entry.binary_acc_smi =
@@ -650,8 +603,7 @@ namespace cl
                     CL_TRY(codegen_node_into_a_register(children[0]));
                 CL_TRY(codegen_node(children[1]));
                 CL_TRY(code_obj->emit_operator_reg(
-                    source_offset, Bytecode::Contains, lhs_reg.reg,
-                    entry.bytecode_format));
+                    source_offset, entry.standard, lhs_reg.reg));
                 if(kind.operator_kind == AstOperatorKind::NOT_IN)
                 {
                     CL_TRY(code_obj->emit_to_bool_not(source_offset));
@@ -670,17 +622,15 @@ namespace cl
             {
                 CL_TRY(codegen_node(children[0]));
                 CL_TRY(code_obj->emit_operator_smi(
-                    source_offset, entry.binary_acc_smi, *immediate,
-                    entry.bytecode_format));
+                    source_offset, entry.binary_acc_smi, *immediate));
             }
             else
             {
                 ScopedRegister lhs_reg =
                     CL_TRY(codegen_node_into_a_register(children[0]));
                 CL_TRY(codegen_node(children[1]));
-                CL_TRY(code_obj->emit_operator_reg(source_offset,
-                                                   entry.standard, lhs_reg.reg,
-                                                   entry.bytecode_format));
+                CL_TRY(code_obj->emit_operator_reg(
+                    source_offset, entry.standard, lhs_reg.reg));
             }
             return Expected<void>::ok();
         }
@@ -702,7 +652,7 @@ namespace cl
                 CL_TRY(code_obj->emit_star(source_offset, prod));
             }
             CL_TRY(code_obj->emit_operator_reg(source_offset, entry.standard,
-                                               recv, entry.bytecode_format));
+                                               recv));
             if(is_membership_operator(kind.operator_kind))
             {
                 if(kind.operator_kind == AstOperatorKind::NOT_IN)
@@ -1308,8 +1258,7 @@ namespace cl
             }
 
             CL_TRY(codegen_node(call_argument_value(args[0])));
-            CL_TRY(code_obj->emit_unary_op(source_offset, Bytecode::Sqrt,
-                                           OperatorBytecodeFormat::Plain));
+            CL_TRY(code_obj->emit_unary_op(source_offset, Bytecode::Sqrt));
             return Expected<void>::ok();
         }
 
@@ -1353,8 +1302,7 @@ namespace cl
 
             CL_TRY(codegen_node(call_argument_value(args[0])));
             CL_TRY(code_obj->emit_unary_op(source_offset,
-                                           Bytecode::CanonicalizeHash,
-                                           OperatorBytecodeFormat::Plain));
+                                           Bytecode::CanonicalizeHash));
             return Expected<void>::ok();
         }
 
@@ -2082,8 +2030,7 @@ namespace cl
             if(immediate.has_value())
             {
                 CL_TRY(code_obj->emit_operator_smi(
-                    source_offset, entry.binary_acc_smi, *immediate,
-                    entry.bytecode_format));
+                    source_offset, entry.binary_acc_smi, *immediate));
             }
             else
             {
@@ -2091,8 +2038,7 @@ namespace cl
                 CL_TRY(code_obj->emit_star(source_offset, lhs_value_reg[0]));
                 CL_TRY(codegen_node(children[1]));
                 CL_TRY(code_obj->emit_operator_reg(
-                    source_offset, entry.standard, lhs_value_reg[0],
-                    entry.bytecode_format));
+                    source_offset, entry.standard, lhs_value_reg[0]));
             }
 
             TemporaryReg value_reg(*code_obj);
@@ -2159,8 +2105,7 @@ namespace cl
             if(immediate.has_value())
             {
                 CL_TRY(code_obj->emit_operator_smi(
-                    source_offset, entry.binary_acc_smi, *immediate,
-                    entry.bytecode_format));
+                    source_offset, entry.binary_acc_smi, *immediate));
             }
             else
             {
@@ -2168,8 +2113,7 @@ namespace cl
                 CL_TRY(code_obj->emit_star(source_offset, lhs_value_reg[0]));
                 CL_TRY(codegen_node(children[1]));
                 CL_TRY(code_obj->emit_operator_reg(
-                    source_offset, entry.standard, lhs_value_reg[0],
-                    entry.bytecode_format));
+                    source_offset, entry.standard, lhs_value_reg[0]));
             }
 
             CL_TRY(code_obj->emit_store_attr(source_offset, receiver_reg.reg,
@@ -3484,9 +3428,8 @@ namespace cl
                         {
                             OpTableEntry entry =
                                 get_operator_entry(kind.operator_kind);
-                            CL_TRY(code_obj->emit_unary_op(
-                                source_offset, entry.standard,
-                                entry.bytecode_format));
+                            CL_TRY(code_obj->emit_unary_op(source_offset,
+                                                           entry.standard));
                         }
                         break;
                     }

@@ -52,13 +52,6 @@ namespace cl
         MethodCallFrame,  // Align the receiver slot at the second register.
     };
 
-    enum class OperatorBytecodeFormat
-    {
-        Plain,
-        WithCache,
-        WithCacheAndNotImplementedCheck,
-    };
-
     class JumpTarget
     {
     public:
@@ -513,17 +506,15 @@ namespace cl
                                                RegisterIndex range_regs,
                                                JumpTarget &target);
         Expected<uint32_t> emit_operator_reg(uint32_t source_offset,
-                                             Bytecode op, RegisterIndex lhs_reg,
-                                             OperatorBytecodeFormat format);
+                                             Bytecode op,
+                                             RegisterIndex lhs_reg);
         Expected<uint32_t> emit_operator_smi(uint32_t source_offset,
-                                             Bytecode op, int8_t rhs,
-                                             OperatorBytecodeFormat format);
+                                             Bytecode op, int8_t rhs);
         Expected<uint32_t> emit_ternary_operator(uint32_t source_offset,
                                                  Bytecode op,
                                                  RegisterIndex operand0_reg,
                                                  RegisterIndex operand1_reg);
-        Expected<uint32_t> emit_unary_op(uint32_t source_offset, Bytecode op,
-                                         OperatorBytecodeFormat format);
+        Expected<uint32_t> emit_unary_op(uint32_t source_offset, Bytecode op);
         Expected<uint32_t>
         emit_dict_promote_string_keyed(uint32_t source_offset,
                                        RegisterIndex receiver_reg);
@@ -647,9 +638,8 @@ namespace cl
         Expected<uint8_t> allocate_operator_cache();
         Expected<uint8_t> allocate_keyword_call_cache();
         Expected<uint8_t> allocate_expanded_call_cache();
-        Expected<void>
-        emit_operator_cache_suffix(uint32_t source_offset,
-                                   OperatorBytecodeFormat format);
+        Expected<void> emit_operator_cache_suffix(uint32_t source_offset,
+                                                  Bytecode op);
         uint32_t emplace_back(uint32_t source_offset, uint8_t c);
         Expected<uint32_t> emit_opcode(uint32_t source_offset, Bytecode c);
         Expected<uint32_t> emit_opcode_smi(uint32_t source_offset, Bytecode c,
