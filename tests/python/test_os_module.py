@@ -188,6 +188,8 @@ def check_makedirs():
         child = os.path.join(parent, "child")
         leaf = os.path.join(child, "leaf")
         slashed = os.path.join(child, "slashed") + "/"
+        dot_parent = os.path.join(base, "dot-parent")
+        dot_path = os.path.join(dot_parent, ".")
         blocked = os.path.join(base, "blocked")
         try:
             os.mkdir(existing, existing_mode)
@@ -207,6 +209,16 @@ def check_makedirs():
             except FileExistsError as error:
                 assert error.filename == leaf
 
+            assert os.makedirs(dot_path, leaf_mode) is None
+            assert stat.S_IMODE(os.stat(dot_parent)[0]) == ancestor_mode
+            try:
+                os.makedirs(dot_path)
+                assert False
+            except FileExistsError as error:
+                assert error.filename == dot_path
+            assert os.makedirs(dot_path, leaf_mode, exist_ok=True) is None
+            assert stat.S_IMODE(os.stat(dot_parent)[0]) == ancestor_mode
+
             with FileIO(blocked, "w"):
                 pass
             try:
@@ -224,7 +236,7 @@ def check_makedirs():
         finally:
             if os.path.isfile(blocked):
                 os.unlink(blocked)
-            for directory in (slashed, leaf, child, parent, existing, base):
+            for directory in (slashed, leaf, child, parent, existing, dot_parent, base):
                 if os.path.isdir(directory):
                     os.rmdir(directory)
     finally:

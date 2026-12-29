@@ -73,6 +73,8 @@ def makedirs(name, mode=511, exist_ok=False):
     head = parts[0]
     if head and parts[1] and not _exists(head):
         makedirs(head, exist_ok=exist_ok)
+        if parts[1] == curdir:
+            return
     try:
         mkdir(name, mode)
     except OSError:
