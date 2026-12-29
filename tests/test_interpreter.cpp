@@ -16401,6 +16401,242 @@ namespace
 INSTANTIATE_TEST_SUITE_P(Interpreter, WideBinaryOperators,
                          testing::Values(Bytecode::Wide16, Bytecode::Wide32));
 
+TEST_P(WideBinaryOperators,
+       arithmetic_dispatch_selects_ordinary_and_inplace_methods)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> receiver(thread, context.run_file(LR"(
+class Probe:
+    def __sub__(self, x): return x + 1
+    def __isub__(self, x): return x + 2
+    def __mul__(self, x): return x + 3
+    def __imul__(self, x): return x + 4
+    def __matmul__(self, x): return x + 5
+    def __imatmul__(self, x): return x + 6
+    def __truediv__(self, x): return x + 7
+    def __itruediv__(self, x): return x + 8
+    def __floordiv__(self, x): return x + 9
+    def __ifloordiv__(self, x): return x + 10
+    def __pow__(self, x): return x + 11
+    def __ipow__(self, x): return x + 12
+    def __lshift__(self, x): return x + 13
+    def __ilshift__(self, x): return x + 14
+    def __rshift__(self, x): return x + 15
+    def __irshift__(self, x): return x + 16
+    def __mod__(self, x): return x + 17
+    def __imod__(self, x): return x + 18
+    def __or__(self, x): return x + 19
+    def __ior__(self, x): return x + 20
+    def __and__(self, x): return x + 21
+    def __iand__(self, x): return x + 22
+    def __xor__(self, x): return x + 23
+    def __ixor__(self, x): return x + 24
+Probe()
+)"));
+    ASSERT_FALSE(receiver.value().is_exception_marker());
+    code->constant_table.emplace_back(receiver.value());
+    auto &caches = code->inline_caches.operator_caches;
+    caches.resize(index + 44);
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    struct Family
+    {
+        Bytecode reg;
+        Bytecode smi;
+    };
+    constexpr Family families[] = {
+        {Bytecode::Sub, Bytecode::SubSmi},
+        {Bytecode::Mul, Bytecode::MulSmi},
+        {Bytecode::MatMul, Bytecode::Invalid},
+        {Bytecode::TrueDiv, Bytecode::Invalid},
+        {Bytecode::FloorDiv, Bytecode::FloorDivSmi},
+        {Bytecode::BinaryPow, Bytecode::BinaryPowSmi},
+        {Bytecode::LShift, Bytecode::LShiftSmi},
+        {Bytecode::RShift, Bytecode::RShiftSmi},
+        {Bytecode::Mod, Bytecode::ModSmi},
+        {Bytecode::Or, Bytecode::OrSmi},
+        {Bytecode::And, Bytecode::AndSmi},
+        {Bytecode::Xor, Bytecode::XorSmi},
+    };
+    std::vector<int32_t> expected;
+    int32_t method = 0;
+    for(auto [reg, smi]: families)
+    {
+        // Each in-place opcode immediately follows its ordinary partner.
+        for(int variant = 0; variant < 2; ++variant)
+        {
+            ++method;
+            int32_t site = int32_t(expected.size());
+            emit(Bytecode::LdaSmi, {first});
+            emit(Bytecode(uint8_t(reg) + variant), {first, index + site});
+            emit(Bytecode::Star, {-1 - site});
+            expected.push_back(first + method);
+            if(smi == Bytecode::Invalid)
+                continue;
+            int32_t rhs = smi == Bytecode::LShiftSmi ? 63 : first;
+            ++site;
+            emit(Bytecode::Ldar, {first});
+            emit(Bytecode(uint8_t(smi) + variant), {rhs, index + site});
+            emit(Bytecode::Star, {-1 - site});
+            expected.push_back(rhs + method);
+        }
+    }
+    ASSERT_EQ(44u, expected.size());
+    emit(Bytecode::CreateTuple, {-1, int32_t(expected.size())});
+    finish();
+    for(int pass = 0; pass < 2; ++pass)
+    {
+        Value result = thread->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        ASSERT_EQ(expected.size(), values->size());
+        for(size_t i = 0; i < expected.size(); ++i)
+        {
+            EXPECT_EQ(Value::from_smi(expected[i]), values->item_unchecked(i))
+                << i;
+            EXPECT_NE(nullptr, caches[index + i].function) << i;
+        }
+    }
+}
+
+TEST_P(WideBinaryOperators, arithmetic_smi_boundaries_and_promotion)
+{
+    int32_t low = GetParam() == Bytecode::Wide16 ? INT16_MIN : INT32_MIN;
+    int32_t high = GetParam() == Bytecode::Wide16 ? INT16_MAX : INT32_MAX;
+    struct Case
+    {
+        Bytecode reg;
+        Bytecode smi;
+        int64_t left;
+        int32_t right;
+        int64_t expected;
+    };
+    const Case cases[] = {
+        {Bytecode::Sub, Bytecode::SubSmi, 1, low, 1 - int64_t(low)},
+        {Bytecode::Sub, Bytecode::SubSmi, kMinSmi, high, kMinSmi - high},
+        {Bytecode::Mul, Bytecode::MulSmi, 3, low, 3 * int64_t(low)},
+        {Bytecode::Mul, Bytecode::MulSmi, kMinSmi, 2, kMinSmi * 2},
+        {Bytecode::FloorDiv, Bytecode::FloorDivSmi, 7, low, -1},
+        {Bytecode::FloorDiv, Bytecode::FloorDivSmi, kMinSmi, -1, -kMinSmi},
+        {Bytecode::Mod, Bytecode::ModSmi, 7, low, low + 7},
+        {Bytecode::LShift, Bytecode::LShiftSmi, 0, 63, 0},
+        {Bytecode::LShift, Bytecode::LShiftSmi, 1, 62, int64_t{1} << 62},
+        {Bytecode::RShift, Bytecode::RShiftSmi, -3, high, -1},
+        {Bytecode::RShift, Bytecode::RShiftSmi, 7, 64, 0},
+        {Bytecode::And, Bytecode::AndSmi, -1, low, low},
+        {Bytecode::Or, Bytecode::OrSmi, 3, low, low + 3},
+        {Bytecode::Xor, Bytecode::XorSmi, -1, high, low},
+        {Bytecode::BinaryPow, Bytecode::BinaryPowSmi, 2, 10, 1024},
+    };
+    constexpr int32_t count = 2 * std::size(cases);
+    code->inline_caches.operator_caches.resize(index + count);
+    int32_t site = 0;
+    for(auto [reg, smi, left, right, expected]: cases)
+    {
+        int32_t constant = int32_t(code->constant_table.size());
+        code->constant_table.emplace_back(Value::from_smi(left));
+        emit(Bytecode::LdaConstant, {constant});
+        emit(Bytecode::Star, {first});
+        emit(Bytecode::LdaSmi, {right});
+        emit(reg, {first, index + site});
+        emit(Bytecode::Star, {-1 - site});
+        ++site;
+        emit(Bytecode::Ldar, {first});
+        emit(smi, {right, index + site});
+        emit(Bytecode::Star, {-1 - site});
+        ++site;
+    }
+    emit(Bytecode::CreateTuple, {-1, count});
+    finish();
+    for(int pass = 0; pass < 2; ++pass)
+    {
+        Value result = context.thread()->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        ASSERT_EQ(count, values->size());
+        for(int32_t i = 0; i < count; ++i)
+        {
+            SCOPED_TRACE(i);
+            Value value = values->item_unchecked(i);
+            int64_t expected = cases[i / 2].expected;
+            if(expected >= kMinSmi && expected < -kMinSmi)
+                EXPECT_EQ(Value::from_smi(expected), value);
+            else
+            {
+                ASSERT_TRUE(has_native_layout<BigInt>(value));
+                EXPECT_EQ(expected,
+                          bigint_to_int64(context.thread(),
+                                          value.get_ptr<BigInt>()->view())
+                              .value());
+            }
+        }
+    }
+}
+
+TEST_P(WideBinaryOperators, arithmetic_errors)
+{
+    ThreadState *thread = context.thread();
+    size_t start = code->code.size();
+    for(Bytecode opcode:
+        {Bytecode::FloorDiv, Bytecode::FloorDivSmi, Bytecode::Mod,
+         Bytecode::ModSmi, Bytecode::TrueDiv, Bytecode::LShift,
+         Bytecode::RShift, Bytecode::RShiftSmi})
+    {
+        SCOPED_TRACE(bytecode_name(opcode));
+        bool shift = opcode == Bytecode::LShift || opcode == Bytecode::RShift ||
+                     opcode == Bytecode::RShiftSmi;
+        int32_t rhs = shift ? first : 0;
+        code->code.resize(start);
+        if(bytecode_info(opcode).format ==
+           BytecodeFormat::SmiOperatorCacheWithContinuation)
+        {
+            emit(Bytecode::LdaSmi, {7});
+            emit(opcode, {rhs, index});
+        }
+        else
+        {
+            emit(Bytecode::MovSmi, {first, 7});
+            emit(Bytecode::LdaSmi, {rhs});
+            emit(opcode, {first, index});
+        }
+        ASSERT_TRUE(run().is_exception_marker());
+        expect_thread_python_error(
+            thread, shift ? L"ValueError" : L"ZeroDivisionError",
+            shift ? L"negative shift count" : L"division by zero");
+        thread->clear_pending_exception();
+    }
+}
+
+TEST_P(WideBinaryOperators, matrix_multiply_retries_reflected_method)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> inputs(thread, context.run_file(LR"(
+class Left:
+    def __imatmul__(self, other):
+        self.tried = other
+        return NotImplemented
+    def __matmul__(self, other):
+        assert self.tried is other
+        return NotImplemented
+class Right:
+    def __rmatmul__(self, other):
+        assert other.tried is self
+        return 42
+(Left(), Right())
+)"));
+    ASSERT_TRUE(has_native_layout<Tuple>(inputs.value()));
+    for(int i = 0; i < 2; ++i)
+        code->constant_table.emplace_back(
+            native_cast<Tuple>(inputs.value())->item_unchecked(i));
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::LdaConstant, {1});
+    emit(Bytecode::InPlaceMatMul, {first, index});
+    finish();
+    for(int pass = 0; pass < 2; ++pass)
+        EXPECT_EQ(Value::from_smi(42), thread->run_clovervm_code_object(code));
+}
+
 TEST_P(WideBinaryOperators, fast_paths_skip_the_prefixed_continuation)
 {
     int32_t immediate = GetParam() == Bytecode::Wide16 ? INT16_MIN : INT32_MIN;

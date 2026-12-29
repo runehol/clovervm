@@ -82,99 +82,109 @@ CL_SCALED_BYTECODE(Add, RegisterOperatorCacheWithContinuation, Sequential,
                    BinaryOperator, op_add)
 CL_SCALED_BYTECODE(InPlaceAdd, RegisterOperatorCacheWithContinuation,
                    Sequential, BinaryOperator, op_add)
-CL_BYTECODE(Sub, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_sub)
-CL_BYTECODE(InPlaceSub, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_sub)
-CL_BYTECODE(Mul, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_mul)
-CL_BYTECODE(InPlaceMul, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_mul)
-CL_BYTECODE(MatMul, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_matmul)
-CL_BYTECODE(InPlaceMatMul, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_matmul)
-CL_BYTECODE(TrueDiv, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_truediv_dispatch)
-CL_BYTECODE(InPlaceTrueDiv, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_truediv_dispatch)
-CL_BYTECODE(FloorDiv, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_floordiv)
-CL_BYTECODE(InPlaceFloorDiv, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_floordiv)
-CL_BYTECODE(BinaryPow, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_binary_pow)
-CL_BYTECODE(InPlaceBinaryPow, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_binary_pow)
-CL_BYTECODE(LShift, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_lshift)
-CL_BYTECODE(InPlaceLShift, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_lshift)
-CL_BYTECODE(RShift, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_rshift)
-CL_BYTECODE(InPlaceRShift, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_rshift)
-CL_BYTECODE(Mod, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_mod)
-CL_BYTECODE(InPlaceMod, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_mod)
-CL_BYTECODE(Or, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_or)
-CL_BYTECODE(InPlaceOr, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_or)
-CL_BYTECODE(And, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_and)
-CL_BYTECODE(InPlaceAnd, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_and)
-CL_BYTECODE(Xor, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_xor)
-CL_BYTECODE(InPlaceXor, RegisterOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_xor)
+CL_SCALED_BYTECODE(Sub, RegisterOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_sub)
+CL_SCALED_BYTECODE(InPlaceSub, RegisterOperatorCacheWithContinuation,
+                   Sequential, BinaryOperator, op_sub)
+CL_SCALED_BYTECODE(Mul, RegisterOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_mul)
+CL_SCALED_BYTECODE(InPlaceMul, RegisterOperatorCacheWithContinuation,
+                   Sequential, BinaryOperator, op_mul)
+CL_SCALED_BYTECODE(MatMul, RegisterOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_binary_dispatch,
+                   OperatorDispatchTableId::MatMul)
+CL_SCALED_BYTECODE(InPlaceMatMul, RegisterOperatorCacheWithContinuation,
+                   Sequential, BinaryOperator, op_binary_dispatch,
+                   OperatorDispatchTableId::MatMul)
+CL_SCALED_BYTECODE(TrueDiv, RegisterOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_binary_dispatch,
+                   OperatorDispatchTableId::TrueDiv)
+CL_SCALED_BYTECODE(InPlaceTrueDiv, RegisterOperatorCacheWithContinuation,
+                   Sequential, BinaryOperator, op_binary_dispatch,
+                   OperatorDispatchTableId::TrueDiv)
+CL_SCALED_BYTECODE(FloorDiv, RegisterOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_floordiv)
+CL_SCALED_BYTECODE(InPlaceFloorDiv, RegisterOperatorCacheWithContinuation,
+                   Sequential, BinaryOperator, op_floordiv)
+CL_SCALED_BYTECODE(BinaryPow, RegisterOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_binary_dispatch,
+                   OperatorDispatchTableId::BinaryPow)
+CL_SCALED_BYTECODE(InPlaceBinaryPow, RegisterOperatorCacheWithContinuation,
+                   Sequential, BinaryOperator, op_binary_dispatch,
+                   OperatorDispatchTableId::BinaryPow)
+CL_SCALED_BYTECODE(LShift, RegisterOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_lshift)
+CL_SCALED_BYTECODE(InPlaceLShift, RegisterOperatorCacheWithContinuation,
+                   Sequential, BinaryOperator, op_lshift)
+CL_SCALED_BYTECODE(RShift, RegisterOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_rshift)
+CL_SCALED_BYTECODE(InPlaceRShift, RegisterOperatorCacheWithContinuation,
+                   Sequential, BinaryOperator, op_rshift)
+CL_SCALED_BYTECODE(Mod, RegisterOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_mod)
+CL_SCALED_BYTECODE(InPlaceMod, RegisterOperatorCacheWithContinuation,
+                   Sequential, BinaryOperator, op_mod)
+CL_SCALED_BYTECODE(Or, RegisterOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_bitwise, OperatorDispatchTableId::Or)
+CL_SCALED_BYTECODE(InPlaceOr, RegisterOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_bitwise, OperatorDispatchTableId::Or)
+CL_SCALED_BYTECODE(And, RegisterOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_bitwise, OperatorDispatchTableId::And)
+CL_SCALED_BYTECODE(InPlaceAnd, RegisterOperatorCacheWithContinuation,
+                   Sequential, BinaryOperator, op_bitwise,
+                   OperatorDispatchTableId::And)
+CL_SCALED_BYTECODE(Xor, RegisterOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_bitwise, OperatorDispatchTableId::Xor)
+CL_SCALED_BYTECODE(InPlaceXor, RegisterOperatorCacheWithContinuation,
+                   Sequential, BinaryOperator, op_bitwise,
+                   OperatorDispatchTableId::Xor)
 
 CL_SCALED_BYTECODE(AddSmi, SmiOperatorCacheWithContinuation, Sequential,
                    BinaryOperator, op_add_smi)
 CL_SCALED_BYTECODE(InPlaceAddSmi, SmiOperatorCacheWithContinuation, Sequential,
                    BinaryOperator, op_add_smi)
-CL_BYTECODE(SubSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_sub_smi)
-CL_BYTECODE(InPlaceSubSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_sub_smi)
-CL_BYTECODE(MulSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_mul_smi)
-CL_BYTECODE(InPlaceMulSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_mul_smi)
-CL_BYTECODE(FloorDivSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_floordiv_smi)
-CL_BYTECODE(InPlaceFloorDivSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_floordiv_smi)
-CL_BYTECODE(BinaryPowSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_binary_pow_smi)
-CL_BYTECODE(InPlaceBinaryPowSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_binary_pow_smi)
-CL_BYTECODE(LShiftSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_lshift_smi)
-CL_BYTECODE(InPlaceLShiftSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_lshift_smi)
-CL_BYTECODE(RShiftSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_rshift_smi)
-CL_BYTECODE(InPlaceRShiftSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_rshift_smi)
-CL_BYTECODE(ModSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_mod_smi)
-CL_BYTECODE(InPlaceModSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_mod_smi)
-CL_BYTECODE(OrSmi, SmiOperatorCacheWithContinuation, Sequential, BinaryOperator,
-            op_or_smi)
-CL_BYTECODE(InPlaceOrSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_or_smi)
-CL_BYTECODE(AndSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_and_smi)
-CL_BYTECODE(InPlaceAndSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_and_smi)
-CL_BYTECODE(XorSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_xor_smi)
-CL_BYTECODE(InPlaceXorSmi, SmiOperatorCacheWithContinuation, Sequential,
-            BinaryOperator, op_xor_smi)
+CL_SCALED_BYTECODE(SubSmi, SmiOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_sub_smi)
+CL_SCALED_BYTECODE(InPlaceSubSmi, SmiOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_sub_smi)
+CL_SCALED_BYTECODE(MulSmi, SmiOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_mul_smi)
+CL_SCALED_BYTECODE(InPlaceMulSmi, SmiOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_mul_smi)
+CL_SCALED_BYTECODE(FloorDivSmi, SmiOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_floordiv_smi)
+CL_SCALED_BYTECODE(InPlaceFloorDivSmi, SmiOperatorCacheWithContinuation,
+                   Sequential, BinaryOperator, op_floordiv_smi)
+CL_SCALED_BYTECODE(BinaryPowSmi, SmiOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_binary_dispatch,
+                   OperatorDispatchTableId::BinaryPow)
+CL_SCALED_BYTECODE(InPlaceBinaryPowSmi, SmiOperatorCacheWithContinuation,
+                   Sequential, BinaryOperator, op_binary_dispatch,
+                   OperatorDispatchTableId::BinaryPow)
+CL_SCALED_BYTECODE(LShiftSmi, SmiOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_lshift_smi)
+CL_SCALED_BYTECODE(InPlaceLShiftSmi, SmiOperatorCacheWithContinuation,
+                   Sequential, BinaryOperator, op_lshift_smi)
+CL_SCALED_BYTECODE(RShiftSmi, SmiOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_rshift_smi)
+CL_SCALED_BYTECODE(InPlaceRShiftSmi, SmiOperatorCacheWithContinuation,
+                   Sequential, BinaryOperator, op_rshift_smi)
+CL_SCALED_BYTECODE(ModSmi, SmiOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_mod_smi)
+CL_SCALED_BYTECODE(InPlaceModSmi, SmiOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_mod_smi)
+CL_SCALED_BYTECODE(OrSmi, SmiOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_bitwise, OperatorDispatchTableId::Or)
+CL_SCALED_BYTECODE(InPlaceOrSmi, SmiOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_bitwise, OperatorDispatchTableId::Or)
+CL_SCALED_BYTECODE(AndSmi, SmiOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_bitwise, OperatorDispatchTableId::And)
+CL_SCALED_BYTECODE(InPlaceAndSmi, SmiOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_bitwise, OperatorDispatchTableId::And)
+CL_SCALED_BYTECODE(XorSmi, SmiOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_bitwise, OperatorDispatchTableId::Xor)
+CL_SCALED_BYTECODE(InPlaceXorSmi, SmiOperatorCacheWithContinuation, Sequential,
+                   BinaryOperator, op_bitwise, OperatorDispatchTableId::Xor)
 
 CL_BYTECODE(TernaryPow, RegisterRegisterOperatorCacheWithContinuation,
             Sequential, TernaryOperator, op_ternary_pow)
