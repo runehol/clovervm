@@ -456,7 +456,7 @@ TEST_F(WeakReferenceProcessing, FullCacheClearIncludesKeywordAndExpandedEntries)
     EXPECT_EQ(nullptr, keyword.code_object);
     EXPECT_EQ(nullptr, keyword.guard.validity_cell);
     EXPECT_EQ(nullptr, keyword.keyword_dest_regs);
-    EXPECT_EQ(UINT8_MAX, keyword.n_pos_args);
+    EXPECT_EQ(UINT16_MAX, keyword.n_pos_args);
     EXPECT_EQ(ReceiverBinding::None, keyword.receiver_binding);
     EXPECT_EQ(CallTargetGuardKind::Empty, keyword.guard.kind);
     EXPECT_EQ(nullptr, caches.expanded_call_caches[0].binding_plan);

@@ -252,13 +252,13 @@ CL_SCALED_BYTECODE(DictDeleteEntry, RegisterRegister, Sequential, None,
 
 CL_BYTECODE(Nop, NoOperands, Sequential, None, op_nop)
 
-CL_BYTECODE(CallPositional, PositionalCall, Sequential, None,
-            op_call_positional)
-CL_BYTECODE(CallKeyword, KeywordCall, Sequential, None, op_call_keyword)
-CL_BYTECODE(CallMethodPositional, MethodPositionalPairCall, Sequential, None,
-            op_call_method_positional)
-CL_BYTECODE(CallMethodKeyword, MethodKeywordPairCall, Sequential, None,
-            op_call_method_keyword)
+CL_SCALED_BYTECODE(CallPositional, PositionalCall, Sequential, None,
+                   op_call_positional)
+CL_SCALED_BYTECODE(CallKeyword, KeywordCall, Sequential, None, op_call_keyword)
+CL_SCALED_BYTECODE(CallMethodPositional, MethodPositionalPairCall, Sequential,
+                   None, op_call_method_positional)
+CL_SCALED_BYTECODE(CallMethodKeyword, MethodKeywordPairCall, Sequential, None,
+                   op_call_method_keyword)
 CL_SCALED_BYTECODE(CallExpanded, ExpandedCall, Sequential, None,
                    op_call_expanded, Bytecode::CallExpanded)
 CL_SCALED_BYTECODE(CallMethodExpanded, ExpandedCall, Sequential, None,

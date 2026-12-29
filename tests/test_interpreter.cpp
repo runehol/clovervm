@@ -15682,6 +15682,73 @@ namespace
             append_wide(code, GetParam(), opcode, operands);
         }
 
+        void emit_ordinary_calls(int32_t count)
+        {
+            code->inline_caches.function_call_caches.resize(index + 2);
+            code->inline_caches.keyword_call_caches.resize(index + 2);
+            RegisterIndex args = first - 2;
+            RegisterIndex keywords = args - count;
+            emit(Bytecode::CallPositional, {first, args, count, index});
+            emit(Bytecode::Star, {-1});
+            emit(Bytecode::CallMethodPositional, {first, count, index + 1});
+            emit(Bytecode::Star, {-2});
+            emit(Bytecode::CallKeyword,
+                 {first, args, count, keywords, count, index, index});
+            emit(Bytecode::Star, {-3});
+            emit(Bytecode::CallMethodKeyword,
+                 {first, count, keywords, count, index, index + 1});
+            emit(Bytecode::Star, {-4});
+            emit(Bytecode::CreateTuple, {-1, 4});
+            finish();
+        }
+
+        void prepare_callable_instance(const wchar_t *source)
+        {
+            ThreadState *thread = context.thread();
+            StackRoot<Value> target(thread, context.run_file(source));
+            ASSERT_FALSE(target.value().is_exception_marker());
+            StackRoot<TValue<Tuple>> names(thread,
+                                           thread->make_object_value<Tuple>(1));
+            names.extract()->initialize_item_unchecked(
+                thread, 0, interned_string(thread, L"k0").raw_value());
+            code->constant_table.emplace_back(target.value());
+            code->constant_table.emplace_back(Value::not_present());
+            code->constant_table.resize(index, Member<Value>(Value::None()));
+            code->constant_table.emplace_back(names.value().raw_value());
+            emit(Bytecode::LdaConstant, {0});
+            emit(Bytecode::Star, {first});
+            emit(Bytecode::LdaConstant, {1});
+            emit(Bytecode::Star, {first - 1});
+            emit(Bytecode::MovSmi, {first - 2, 4});
+            emit(Bytecode::MovSmi, {first - 3, 2});
+            emit_ordinary_calls(1);
+        }
+
+        void check_ordinary_calls(std::initializer_list<int32_t> expected,
+                                  CallTargetGuardKind guard)
+        {
+            for(int pass = 0; pass < 2; ++pass)
+            {
+                Value result = context.thread()->run_clovervm_code_object(code);
+                ASSERT_TRUE(has_native_layout<Tuple>(result));
+                Tuple *values = native_cast<Tuple>(result);
+                ASSERT_EQ(expected.size(), values->size());
+                int i = 0;
+                for(int32_t value: expected)
+                    EXPECT_EQ(Value::from_smi(value),
+                              values->item_unchecked(i++));
+                auto &caches = code->inline_caches;
+                for(int j = 0; j < 2; ++j)
+                {
+                    EXPECT_EQ(
+                        guard,
+                        caches.function_call_caches[index + j].guard.kind);
+                    EXPECT_EQ(guard,
+                              caches.keyword_call_caches[index + j].guard.kind);
+                }
+            }
+        }
+
         void emit_special_method(Bytecode opcode, const wchar_t *name)
         {
             ThreadState *thread = context.thread();
@@ -15989,6 +16056,136 @@ TEST_P(WideOperands, jump_if_equal_smi_scales_only_the_immediate)
     emit(Bytecode::JumpIfEqualSmi, {low, -length - 1});
     code->code.push_back(uint8_t(Bytecode::LdaNone));
     EXPECT_EQ(Value::from_smi(low), run());
+}
+
+TEST_P(WideOperands, ordinary_calls_with_large_argument_windows)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> target(thread, context.run_file(LR"(
+def collect(*args, **kwargs):
+    assert args[-256] == 1 and args[-1] == 256
+    if len(args) == 257:
+        assert args[0] == 77
+    if kwargs:
+        assert kwargs["k0"] == 257 and kwargs["k255"] == 512
+    return len(args) * 1000 + len(kwargs)
+collect
+)"));
+    ASSERT_FALSE(target.value().is_exception_marker());
+    constexpr int32_t count = 256;
+    StackRoot<TValue<Tuple>> names(thread,
+                                   thread->make_object_value<Tuple>(count));
+    for(int32_t i = 0; i < count; ++i)
+    {
+        TValue<String> name =
+            interned_string(thread, (L"k" + std::to_wstring(i)).c_str());
+        names.extract()->initialize_item_unchecked(thread, i, name.raw_value());
+    }
+    code->constant_table.emplace_back(target.value());
+    code->constant_table.resize(index, Member<Value>(Value::None()));
+    code->constant_table.emplace_back(names.value().raw_value());
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::MovSmi, {first - 1, 77});
+    for(int32_t i = 0; i < 2 * count; ++i)
+        emit(Bytecode::MovSmi, {first - 2 - i, i + 1});
+    emit_ordinary_calls(count);
+    check_ordinary_calls({256000, 257000, 256256, 257256},
+                         CallTargetGuardKind::ExactCallable);
+    auto &positional = code->inline_caches.function_call_caches;
+    auto &keyword = code->inline_caches.keyword_call_caches;
+    for(int i = 0; i < 2; ++i)
+    {
+        EXPECT_EQ(count + i, positional[index + i].n_args);
+        EXPECT_EQ(count + i, keyword[index + i].n_pos_args);
+        EXPECT_EQ(count, keyword[index + i].n_kw_args);
+    }
+}
+
+TEST_P(WideOperands, ordinary_calls_with_callable_instance)
+{
+    ASSERT_NO_FATAL_FAILURE(prepare_callable_instance(LR"(
+class Callable:
+    def __call__(self, x, k0=0):
+        return x * 10 + k0
+Callable()
+)"));
+    check_ordinary_calls({40, 40, 42, 42}, CallTargetGuardKind::ReceiverShape);
+}
+
+TEST_P(WideOperands, ordinary_calls_with_descriptor_reentry)
+{
+    ASSERT_NO_FATAL_FAILURE(prepare_callable_instance(LR"(
+def target(x, k0=0):
+    return x * 10 + k0
+class Hook:
+    def __get__(self, obj, owner):
+        return target
+class Callable:
+    __call__ = Hook()
+Callable()
+)"));
+    check_ordinary_calls({40, 40, 42, 42}, CallTargetGuardKind::Empty);
+}
+
+TEST_P(WideOperands, ordinary_calls_with_fixed_arity)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> target(thread, context.run_file(LR"(
+def pair(a, b):
+    return a * 10 + b
+pair
+)"));
+    ASSERT_FALSE(target.value().is_exception_marker());
+    code->constant_table.emplace_back(target.value());
+    auto &caches = code->inline_caches.function_call_caches;
+    caches.resize(index + 2);
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::MovSmi, {first - 1, 7});
+    emit(Bytecode::MovSmi, {first - 2, 4});
+    emit(Bytecode::MovSmi, {first - 3, 2});
+    emit(Bytecode::CallPositional, {first, first - 2, 2, index});
+    emit(Bytecode::Star, {-1});
+    emit(Bytecode::CallMethodPositional, {first, 1, index + 1});
+    emit(Bytecode::Star, {-2});
+    emit(Bytecode::CreateTuple, {-1, 2});
+    finish();
+    for(int pass = 0; pass < 2; ++pass)
+    {
+        Value result = thread->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        ASSERT_EQ(2u, values->size());
+        EXPECT_EQ(Value::from_smi(42), values->item_unchecked(0));
+        EXPECT_EQ(Value::from_smi(74), values->item_unchecked(1));
+        for(int i = 0; i < 2; ++i)
+        {
+            EXPECT_EQ(CallTargetGuardKind::ExactCallable,
+                      caches[index + i].guard.kind);
+            EXPECT_EQ(FunctionCallAdaptation::FixedArity,
+                      caches[index + i].adaptation);
+        }
+    }
+}
+
+TEST_P(WideOperands, ordinary_call_binding_error)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> target(thread, context.run_file(LR"(
+def target():
+    return 0
+target
+)"));
+    ASSERT_FALSE(target.value().is_exception_marker());
+    code->constant_table.emplace_back(target.value());
+    code->inline_caches.function_call_caches.resize(index + 1);
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::CallPositional, {first, first - 1, 256, index});
+    ASSERT_TRUE(run().is_exception_marker());
+    expect_thread_python_error(thread, L"TypeError",
+                               L"wrong number of arguments");
 }
 
 TEST_P(WideOperands, expanded_calls_and_descriptor_reentry)
