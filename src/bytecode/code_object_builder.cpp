@@ -713,14 +713,9 @@ namespace cl
         uint32_t source_offset, RegisterIndex callable_reg,
         RegisterIndex dict_reg, uint8_t name_const, RegisterIndex value_reg)
     {
-        uint32_t result =
-            emplace_back(source_offset, uint8_t(Bytecode::AddCallKeyword));
-        emplace_back(source_offset,
-                     CL_TRY(encode_register_operand(callable_reg)));
-        emplace_back(source_offset, CL_TRY(encode_register_operand(dict_reg)));
-        emplace_back(source_offset, name_const);
-        emplace_back(source_offset, CL_TRY(encode_register_operand(value_reg)));
-        return Expected<uint32_t>::ok(result);
+        return emit_instruction(
+            source_offset, Bytecode::AddCallKeyword,
+            {callable_reg, dict_reg, name_const, value_reg});
     }
     Expected<uint32_t> CodeObjectBuilder::emit_dict_next_entry(
         uint32_t source_offset, RegisterIndex source_reg,
@@ -1289,91 +1284,63 @@ namespace cl
     {
         assert_call_args_are_topmost(first_arg_reg, 1);
         assert(containers_reg + 1 < first_arg_reg);
-        uint8_t cache_idx = CL_TRY(allocate_expanded_call_cache());
-        uint32_t result = emplace_back(source_offset, uint8_t(opcode));
-        emplace_back(source_offset,
-                     CL_TRY(encode_register_operand(target_reg)));
-        emplace_back(source_offset,
-                     CL_TRY(encode_register_operand(containers_reg)));
-        emplace_back(source_offset,
-                     CL_TRY(encode_register_operand(first_arg_reg)));
-        emplace_back(source_offset, cache_idx);
-        return Expected<uint32_t>::ok(result);
+        uint32_t cache_idx = CL_TRY(
+            allocate_cache(code_obj->inline_caches.expanded_call_caches));
+        return emit_instruction(
+            source_offset, opcode,
+            {target_reg, containers_reg, first_arg_reg, cache_idx});
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_call_positional(
         uint32_t source_offset, RegisterIndex callable_reg,
-        RegisterIndex first_arg_reg, uint8_t argc)
+        RegisterIndex first_arg_reg, uint32_t argc)
     {
         assert_call_args_are_topmost(first_arg_reg,
                                      std::max<uint32_t>(argc, 1));
-        uint32_t result =
-            emplace_back(source_offset, uint8_t(Bytecode::CallPositional));
-        uint8_t cache_idx = CL_TRY(allocate_function_call_cache());
-        emplace_back(source_offset,
-                     CL_TRY(encode_register_operand(callable_reg)));
-        emplace_back(source_offset,
-                     CL_TRY(encode_register_operand(first_arg_reg)));
-        emplace_back(source_offset, argc);
-        emplace_back(source_offset, cache_idx);
-        return Expected<uint32_t>::ok(result);
+        uint32_t cache_idx = CL_TRY(
+            allocate_cache(code_obj->inline_caches.function_call_caches));
+        return emit_instruction(source_offset, Bytecode::CallPositional,
+                                {callable_reg, first_arg_reg, argc, cache_idx});
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_call_keyword(
         uint32_t source_offset, RegisterIndex callable_reg,
-        RegisterIndex first_arg_reg, uint8_t n_pos_args,
-        RegisterIndex first_kw_value_reg, uint8_t n_kw_args,
+        RegisterIndex first_arg_reg, uint32_t n_pos_args,
+        RegisterIndex first_kw_value_reg, uint32_t n_kw_args,
         uint8_t keyword_names_idx)
     {
         assert_call_args_are_topmost(first_arg_reg,
                                      std::max<uint32_t>(n_pos_args, 1));
-        uint32_t result =
-            emplace_back(source_offset, uint8_t(Bytecode::CallKeyword));
-        uint8_t cache_idx = CL_TRY(allocate_keyword_call_cache());
-        emplace_back(source_offset,
-                     CL_TRY(encode_register_operand(callable_reg)));
-        emplace_back(source_offset,
-                     CL_TRY(encode_register_operand(first_arg_reg)));
-        emplace_back(source_offset, n_pos_args);
-        emplace_back(source_offset,
-                     CL_TRY(encode_register_operand(first_kw_value_reg)));
-        emplace_back(source_offset, n_kw_args);
-        emplace_back(source_offset, keyword_names_idx);
-        emplace_back(source_offset, cache_idx);
-        return Expected<uint32_t>::ok(result);
+        uint32_t cache_idx =
+            CL_TRY(allocate_cache(code_obj->inline_caches.keyword_call_caches));
+        return emit_instruction(source_offset, Bytecode::CallKeyword,
+                                {callable_reg, first_arg_reg, n_pos_args,
+                                 first_kw_value_reg, n_kw_args,
+                                 keyword_names_idx, cache_idx});
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_call_method_positional(
-        uint32_t source_offset, RegisterIndex pair_reg, uint8_t n_pos_args)
+        uint32_t source_offset, RegisterIndex pair_reg, uint32_t n_pos_args)
     {
-        assert_call_args_are_topmost(pair_reg + 1, uint32_t(n_pos_args) + 1);
-        uint8_t cache_idx = CL_TRY(allocate_function_call_cache());
-        uint32_t result = emplace_back(source_offset,
-                                       uint8_t(Bytecode::CallMethodPositional));
-        emplace_back(source_offset, CL_TRY(encode_register_operand(pair_reg)));
-        emplace_back(source_offset, n_pos_args);
-        emplace_back(source_offset, cache_idx);
-        return Expected<uint32_t>::ok(result);
+        assert_call_args_are_topmost(pair_reg + 1, n_pos_args + 1);
+        uint32_t cache_idx = CL_TRY(
+            allocate_cache(code_obj->inline_caches.function_call_caches));
+        return emit_instruction(source_offset, Bytecode::CallMethodPositional,
+                                {pair_reg, n_pos_args, cache_idx});
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_call_method_keyword(
-        uint32_t source_offset, RegisterIndex pair_reg, uint8_t n_pos_args,
-        RegisterIndex first_kw_value_reg, uint8_t n_kw_args,
+        uint32_t source_offset, RegisterIndex pair_reg, uint32_t n_pos_args,
+        RegisterIndex first_kw_value_reg, uint32_t n_kw_args,
         uint8_t keyword_names_idx)
     {
-        assert_call_args_are_topmost(pair_reg + 1, uint32_t(n_pos_args) + 1);
+        assert_call_args_are_topmost(pair_reg + 1, n_pos_args + 1);
         assert(n_kw_args == 0 || first_kw_value_reg + n_kw_args <= pair_reg);
-        uint8_t cache_idx = CL_TRY(allocate_keyword_call_cache());
-        uint32_t result =
-            emplace_back(source_offset, uint8_t(Bytecode::CallMethodKeyword));
-        emplace_back(source_offset, CL_TRY(encode_register_operand(pair_reg)));
-        emplace_back(source_offset, n_pos_args);
-        emplace_back(source_offset,
-                     CL_TRY(encode_register_operand(first_kw_value_reg)));
-        emplace_back(source_offset, n_kw_args);
-        emplace_back(source_offset, keyword_names_idx);
-        emplace_back(source_offset, cache_idx);
-        return Expected<uint32_t>::ok(result);
+        uint32_t cache_idx =
+            CL_TRY(allocate_cache(code_obj->inline_caches.keyword_call_caches));
+        return emit_instruction(source_offset, Bytecode::CallMethodKeyword,
+                                {pair_reg, n_pos_args, first_kw_value_reg,
+                                 n_kw_args, keyword_names_idx, cache_idx});
     }
 
     Expected<uint8_t> CodeObjectBuilder::allocate_constant(Value val)
@@ -1489,33 +1456,6 @@ namespace cl
         uint32_t idx = uint32_t(caches.size());
         caches.emplace_back();
         return Expected<uint32_t>::ok(idx);
-    }
-
-    Expected<uint8_t> CodeObjectBuilder::allocate_function_call_cache()
-    {
-        uint32_t idx = code_obj->inline_caches.function_call_caches.size();
-        uint8_t encoded_idx = CL_TRY(
-            check_u8_operand_index(thread, idx, L"function call cache table"));
-        code_obj->inline_caches.function_call_caches.emplace_back();
-        return Expected<uint8_t>::ok(encoded_idx);
-    }
-
-    Expected<uint8_t> CodeObjectBuilder::allocate_expanded_call_cache()
-    {
-        uint32_t idx = code_obj->inline_caches.expanded_call_caches.size();
-        uint8_t encoded_idx = CL_TRY(
-            check_u8_operand_index(thread, idx, L"expanded call cache table"));
-        code_obj->inline_caches.expanded_call_caches.emplace_back();
-        return Expected<uint8_t>::ok(encoded_idx);
-    }
-
-    Expected<uint8_t> CodeObjectBuilder::allocate_keyword_call_cache()
-    {
-        uint32_t idx = code_obj->inline_caches.keyword_call_caches.size();
-        uint8_t encoded_idx = CL_TRY(
-            check_u8_operand_index(thread, idx, L"keyword call cache table"));
-        code_obj->inline_caches.keyword_call_caches.emplace_back();
-        return Expected<uint8_t>::ok(encoded_idx);
     }
 
     uint32_t CodeObjectBuilder::emplace_back(uint32_t source_offset, uint8_t c)

@@ -1,6 +1,7 @@
 #include "builtin_types/dict.h"
 #include "builtin_types/list.h"
 #include "builtin_types/str.h"
+#include "builtin_types/tuple.h"
 #include "bytecode/bytecode.h"
 #include "bytecode/bytecode_decoder.h"
 #include "bytecode/bytecode_instruction.h"
@@ -872,6 +873,67 @@ TEST(BytecodeBuilder, global_and_attribute_cache_indices_select_bundle_width)
                                           *code, *op.continuation_pc_offset())
                                           .width());
             }
+            pc = op.next_pc_offset();
+        }
+    }
+}
+
+TEST(BytecodeBuilder, call_cache_indices_select_instruction_width)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<call sites>"));
+    uint8_t names =
+        builder
+            .allocate_constant(
+                context.thread()->make_object_value<Tuple>(0).raw_value())
+            .value();
+    struct Site
+    {
+        uint32_t index;
+        OperandWidth width;
+        uint32_t pc = 0;
+    };
+    Site sites[] = {{255, OperandWidth::Default},
+                    {256, OperandWidth::Wide16},
+                    {65535, OperandWidth::Wide16},
+                    {65536, OperandWidth::Wide32}};
+    {
+        CodeObjectBuilder::TemporaryReg regs(builder, 3);
+        CodeObjectBuilder::TemporaryReg args(builder, 1,
+                                             RegisterAlignment::CallFrame);
+        uint32_t next = 0;
+        for(auto &site: sites)
+        {
+            for(; next <= site.index; ++next)
+            {
+                site.pc = builder.emit_call_positional(0, regs[0], args[0], 1)
+                              .value();
+                builder
+                    .emit_call_keyword(0, regs[0], args[0], 1, regs[1], 0,
+                                       names)
+                    .value();
+                builder.emit_call_expanded(0, regs[0], regs[1], args[0])
+                    .value();
+            }
+        }
+    }
+    builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    for(const auto &site: sites)
+    {
+        uint32_t pc = site.pc;
+        for(Bytecode opcode: {Bytecode::CallPositional, Bytecode::CallKeyword,
+                              Bytecode::CallExpanded})
+        {
+            BytecodeInstruction op = decode_instruction(*code, pc);
+            ASSERT_EQ(opcode, op.encoded_opcode());
+            EXPECT_EQ(site.width, op.width());
+            EXPECT_EQ(
+                site.index,
+                op.operands()[bytecode_info(opcode).cache_operand_index].value);
             pc = op.next_pc_offset();
         }
     }

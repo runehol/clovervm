@@ -590,20 +590,20 @@ namespace cl
         Expected<uint32_t> emit_call_positional(uint32_t source_offset,
                                                 RegisterIndex callable_reg,
                                                 RegisterIndex first_arg_reg,
-                                                uint8_t argc);
+                                                uint32_t argc);
         Expected<uint32_t>
         emit_call_keyword(uint32_t source_offset, RegisterIndex callable_reg,
-                          RegisterIndex first_arg_reg, uint8_t n_pos_args,
-                          RegisterIndex first_kw_value_reg, uint8_t n_kw_args,
+                          RegisterIndex first_arg_reg, uint32_t n_pos_args,
+                          RegisterIndex first_kw_value_reg, uint32_t n_kw_args,
                           uint8_t keyword_names_idx);
         Expected<uint32_t> emit_call_method_positional(uint32_t source_offset,
                                                        RegisterIndex pair_reg,
-                                                       uint8_t n_pos_args);
+                                                       uint32_t n_pos_args);
         Expected<uint32_t>
         emit_call_method_keyword(uint32_t source_offset, RegisterIndex pair_reg,
-                                 uint8_t n_pos_args,
+                                 uint32_t n_pos_args,
                                  RegisterIndex first_kw_value_reg,
-                                 uint8_t n_kw_args, uint8_t keyword_names_idx);
+                                 uint32_t n_kw_args, uint8_t keyword_names_idx);
         uint32_t add_exception_table_entry(JumpTarget &start, JumpTarget &end,
                                            JumpTarget &handler);
         uint32_t add_exception_table_entry(uint32_t start_pc, uint32_t end_pc,
@@ -633,9 +633,6 @@ namespace cl
 
         template <typename Cache>
         Expected<uint32_t> allocate_cache(std::vector<Cache> &caches);
-        Expected<uint8_t> allocate_function_call_cache();
-        Expected<uint8_t> allocate_keyword_call_cache();
-        Expected<uint8_t> allocate_expanded_call_cache();
         template <typename... Operands>
         Expected<uint32_t> emit_operator(uint32_t source_offset, Bytecode op,
                                          Operands... operands);

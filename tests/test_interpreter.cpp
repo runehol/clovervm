@@ -16223,6 +16223,70 @@ TEST_P(WideOperands, jump_if_equal_smi_scales_only_the_immediate)
     EXPECT_EQ(Value::from_smi(low), run());
 }
 
+TEST(Interpreter, generated_calls_preserve_argument_counts_across_256)
+{
+    for(int count: {255, 256, 257})
+    {
+        SCOPED_TRACE(count);
+        test::VmTestContext context;
+        std::wstring positional = L"7";
+        std::wstring keywords = L"k0=8";
+        for(int i = 1; i < count; ++i)
+        {
+            positional += L", 9";
+            keywords += L", k" + std::to_wstring(i) + L"=10";
+        }
+        std::wstring source = LR"(
+def collect(*args, **kwargs):
+    assert args[0] == 7 and args[-1] == 9
+    if kwargs:
+        assert kwargs["k0"] == 8 and kwargs["k" + str(len(kwargs) - 1)] == 10
+    return len(args), len(kwargs)
+class C:
+    def collect(self, *args, **kwargs):
+        assert self is obj
+        return collect(*args, **kwargs)
+obj = C()
+def run():
+)";
+        std::wstring n = std::to_wstring(count);
+        for(std::wstring target: {L"collect", L"obj.collect"})
+        {
+            std::wstring call = L"    assert " + target + L"(" + positional;
+            source += call + L") == (" + n + L", 0)\n";
+            source +=
+                call + L", " + keywords + L") == (" + n + L", " + n + L")\n";
+        }
+        source += L"    return 42\nrun()\nrun()\n";
+        EXPECT_EQ(Value::from_smi(42), context.run_file(source.c_str()));
+    }
+}
+
+TEST(Interpreter, generated_expanded_calls_with_distant_registers)
+{
+    test::VmTestContext context;
+    std::wstring source = LR"(
+def f(a, b, c):
+    return a + b + c
+class C:
+    def f(self, a, b, c):
+        return self.x + a + b + c
+obj = C()
+obj.x = 1
+def run():
+    values = [)";
+    for(int i = 0; i < 130; ++i)
+        source += L"0, ";
+    source +=
+        LR"(f(*(10,), b=20, **{"c": 12}), obj.f(*(10,), b=20, **{"c": 12})]
+    assert values[-2] == 42
+    return values[-1]
+run()
+run()
+)";
+    EXPECT_EQ(Value::from_smi(43), context.run_file(source.c_str()));
+}
+
 TEST_P(WideOperands, ordinary_calls_with_large_argument_windows)
 {
     ThreadState *thread = context.thread();

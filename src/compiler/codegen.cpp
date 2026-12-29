@@ -1809,9 +1809,8 @@ namespace cl
                     uint8_t keyword_names_idx = CL_TRY(
                         code_obj->allocate_constant(keyword_names.raw_value()));
                     CL_TRY(code_obj->emit_call_method_keyword(
-                        source_offset, call_args[0], uint8_t(n_pos_args),
-                        keyword_value_regs[0], uint8_t(n_kw_args),
-                        keyword_names_idx));
+                        source_offset, call_args[0], n_pos_args,
+                        keyword_value_regs[0], n_kw_args, keyword_names_idx));
                     return Expected<void>::ok();
                 }
 
@@ -1879,9 +1878,8 @@ namespace cl
                 uint8_t keyword_names_idx = CL_TRY(
                     code_obj->allocate_constant(keyword_names.raw_value()));
                 CL_TRY(code_obj->emit_call_keyword(
-                    source_offset, callable_reg[0], call_args[0],
-                    uint8_t(n_pos_args), keyword_value_regs[0],
-                    uint8_t(n_kw_args), keyword_names_idx));
+                    source_offset, callable_reg[0], call_args[0], n_pos_args,
+                    keyword_value_regs[0], n_kw_args, keyword_names_idx));
                 return Expected<void>::ok();
             }
 
