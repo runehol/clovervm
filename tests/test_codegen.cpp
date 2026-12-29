@@ -235,6 +235,23 @@ TEST(Codegen, continue_outside_loop_is_compile_error)
                                       L"'continue' not properly in loop");
 }
 
+TEST(Codegen, function_parameter_count_respects_keyword_binding_limit)
+{
+    std::wstring parameters;
+    for(uint32_t i = 0; i < 65534; ++i)
+        parameters += L"p" + std::to_wstring(i) + L", ";
+    parameters += L"*, last";
+    test::VmTestContext context;
+    std::wstring source = L"def f(" + parameters + L"):\n    return last\n";
+    ASSERT_TRUE(
+        context.thread()->compile(source.c_str(), StartRule::File).has_value());
+
+    source = L"def f(" + parameters + L", **kwargs):\n    return last\n";
+    test::expect_compile_python_error(
+        context, source.c_str(), L"OverflowError",
+        L"functions support at most 65535 parameters");
+}
+
 TEST(Codegen, default_parameter_span_limit_is_compile_error)
 {
     std::wstring source = L"def f(";
@@ -309,58 +326,24 @@ TEST(Codegen, register_operands_round_trip_at_signed_byte_limits)
     EXPECT_EQ(-128, mov.destinations()[0].frame_offset);
 }
 
-TEST(Codegen, register_operand_overflow_propagates_from_nested_function)
+TEST(Codegen, mov_smi_widens_for_distant_local)
 {
     std::wstring source = L"def f():\n";
     for(int32_t idx = 0; idx < 129; ++idx)
         source += L"    local" + std::to_wstring(idx) + L" = 1\n";
-    test::VmTestContext context;
-    test::expect_compile_python_error(context, source.c_str(), L"SystemError",
-                                      L"Register operand out of range");
-}
-
-TEST(Codegen, parameter_operand_overflow_throws)
-{
-    std::wstring source = L"def f(p0";
-    for(int32_t idx = 1; idx < 125; ++idx)
-        source += L", p" + std::to_wstring(idx);
-    source += L"):\n    return p1\n";
-    test::VmTestContext context;
-    test::expect_compile_python_error(context, source.c_str(), L"SystemError",
-                                      L"Register operand out of range");
-}
-
-TEST(Codegen, bytecode_constant_index_overflow_throws)
-{
-    std::wstring source;
-    for(uint32_t idx = 0; idx < 257; ++idx)
-    {
-        source += L"a";
-        source += std::to_wstring(idx);
-        source += L" = 0\n";
-    }
-
-    test::VmTestContext test_context;
-    test::expect_compile_python_error(test_context, source.c_str(),
-                                      L"SystemError",
-                                      L"constant table index out of range");
+    std::string bytecode = bytecode_str_from_file(source.c_str());
+    EXPECT_NE(std::string::npos, bytecode.find("Wide16 MovSmi r128, 1"));
 }
 
 TEST(Codegen, unresolved_jump_target_does_not_mask_codegen_error)
 {
-    std::wstring source;
-    for(uint32_t idx = 0; idx < 256; ++idx)
-    {
-        source += L"a";
-        source += std::to_wstring(idx);
-        source += L" = 0\n";
-    }
-    source += L"assert 1.5\n";
-
     test::VmTestContext test_context;
-    test::expect_compile_python_error(test_context, source.c_str(),
-                                      L"SystemError",
-                                      L"constant table index out of range");
+    test::expect_compile_python_error(
+        test_context,
+        L"if condition:\n"
+        L"    class C(metaclass=type):\n"
+        L"        pass\n",
+        L"SyntaxError", L"class keyword arguments are not implemented yet");
 }
 
 TEST(Codegen, code_object_builder_reuses_duplicate_constants)
@@ -386,44 +369,6 @@ TEST(Codegen, code_object_builder_reuses_duplicate_constants)
 
     CodeObject *code_obj = builder.finalize().value();
     EXPECT_EQ(size_t(2), code_obj->constant_table.size());
-}
-
-TEST(Codegen, bytecode_cache_index_overflow_throws)
-{
-    test::VmTestContext test_context;
-    ThreadState::ActivationScope activation_scope(test_context.thread());
-    TValue<String> module_name =
-        test_context.vm().get_or_create_interned_string_value(L"module");
-    ModuleObject *module = test_context.make_test_module_object(
-        module_name, test_context.vm().global_builtins_module().raw_value());
-    TValue<String> code_name =
-        test_context.vm().get_or_create_interned_string_value(L"code");
-    CodeObjectBuilder builder(&test_context.vm(), nullptr,
-                              TValue<ModuleObject>::from_oop(module), nullptr,
-                              code_name);
-    uint32_t name_idx =
-        builder
-            .allocate_constant(
-                test_context.vm().get_or_create_interned_string_value(L"name"))
-            .value();
-    ASSERT_EQ(0u, name_idx);
-
-    for(uint32_t idx = 0; idx < 256; ++idx)
-    {
-        builder.emit_lda_global(0, uint8_t(name_idx)).value();
-    }
-    EXPECT_TRUE(builder.emit_lda_global(0, uint8_t(name_idx)).has_exception());
-}
-
-TEST(Codegen, relative_import_level_overflow_throws)
-{
-    std::wstring source = L"from ";
-    source.append(256, L'.');
-    source += L"pkg import value\n";
-
-    test::VmTestContext test_context;
-    test::expect_compile_python_error(test_context, source.c_str(),
-                                      L"SyntaxError");
 }
 
 TEST(Codegen, import_statement_uses_import_name_and_normal_store)
@@ -2109,6 +2054,24 @@ TEST(Codegen, trusted_clover_call_special_rejects_too_few_arguments)
         L"    return __clover_call_special__(obj, \"__repr__\", TypeError)\n",
         L"SyntaxError",
         L"__clover_call_special__ expects at least 4 arguments");
+}
+
+TEST(Codegen,
+     trusted_clover_call_special_rejects_excess_arguments_before_narrowing)
+{
+    for(int count: {4, 256})
+    {
+        SCOPED_TRACE(count);
+        std::wstring source = L"def call(obj):\n"
+                              L"    return __clover_call_special__(obj, "
+                              L"\"method\", TypeError, \"missing\"";
+        for(int i = 0; i < count; ++i)
+            source += L", 1";
+        source += L")\n";
+        expect_trusted_builtin_compile_python_error(
+            source.c_str(), L"OverflowError",
+            L"special method calls support at most 3 arguments");
+    }
 }
 
 TEST(Codegen, trusted_clover_call_special_rejects_nonliteral_method_name)

@@ -1,4 +1,5 @@
 #include "bytecode/bytecode_instruction.h"
+#include "bytecode/bytecode_operands.h"
 #include "bytecode/code_object.h"
 #include <cassert>
 
@@ -6,7 +7,7 @@ namespace cl
 {
     const BytecodeOperand *BytecodeInstruction::cache_operand() const
     {
-        int8_t idx = bytecode_info(encoded_opcode_).cache_operand_index;
+        int8_t idx = header_.info().cache_operand_index;
         if(idx < 0)
             return nullptr;
 
@@ -86,12 +87,6 @@ namespace cl
                         &InlineCacheTables::operator_caches);
     }
 
-    static int16_t read_int16_le(const uint8_t *p)
-    {
-        uint16_t raw = uint16_t(p[0]) | (uint16_t(p[1]) << 8);
-        return int16_t(raw);
-    }
-
     static BytecodeValueLocation
     register_location(const CodeObject &code_object,
                       RegisterIndex register_index)
@@ -109,7 +104,7 @@ namespace cl
         {
         }
 
-        int32_t operand(size_t idx) const
+        int64_t operand(size_t idx) const
         {
             assert(idx < instruction.operands_.size());
             return instruction.operands_[idx].value;
@@ -127,14 +122,19 @@ namespace cl
                 BytecodeValueLocation::accumulator());
         }
 
-        void source_register(size_t operand_idx, uint32_t count = 1)
+        void source_register(size_t operand_idx, int64_t count = 1)
         {
-            add_registers(instruction.sources_, operand(operand_idx), count);
+            assert(operand_idx < instruction.operands_.size());
+            add_registers(instruction.sources_,
+                          instruction.operands_[operand_idx].register_index(),
+                          count);
         }
 
         void destination_register(size_t operand_idx, uint32_t count = 1)
         {
-            add_registers(instruction.destinations_, operand(operand_idx),
+            assert(operand_idx < instruction.operands_.size());
+            add_registers(instruction.destinations_,
+                          instruction.operands_[operand_idx].register_index(),
                           count);
         }
 
@@ -143,7 +143,7 @@ namespace cl
             add_registers(instruction.sources_, 0, count);
         }
 
-        void destination_ordinary_slots(uint32_t count)
+        void destination_ordinary_slots([[maybe_unused]] int64_t count)
         {
             // Padding and continuation storage have no logical registers.
             assert(count == code_object.get_interpreter_below_fp_slots());
@@ -171,12 +171,14 @@ namespace cl
 
     private:
         void add_registers(std::vector<BytecodeValueLocation> &locations,
-                           RegisterIndex first_register, uint32_t count)
+                           RegisterIndex first_register, int64_t count)
         {
-            for(uint32_t offset = 0; offset < count; ++offset)
+            assert(first_register >= 0 && count >= 0 &&
+                   count <= INT32_MAX - first_register);
+            for(RegisterIndex offset = 0; offset < count; ++offset)
             {
-                locations.push_back(register_location(
-                    code_object, first_register + int32_t(offset)));
+                locations.push_back(
+                    register_location(code_object, first_register + offset));
             }
         }
 
@@ -792,6 +794,8 @@ namespace cl
             case Bytecode::CallExtension5:
             case Bytecode::CallExtension6:
             case Bytecode::CallExtension7:
+            case Bytecode::Wide16:
+            case Bytecode::Wide32:
             case Bytecode::Invalid:
                 assert(false && "unreachable semantic opcode");
                 break;
@@ -801,116 +805,53 @@ namespace cl
     BytecodeInstruction decode_instruction(const CodeObject &code_object,
                                            uint32_t pc_offset)
     {
-        assert(pc_offset < code_object.size());
         BytecodeInstruction instruction;
         instruction.pc_offset_ = pc_offset;
-        instruction.encoded_opcode_ = Bytecode(code_object.code[pc_offset]);
-        assert(is_valid_bytecode(instruction.encoded_opcode_));
-        instruction.semantic_opcode_ = instruction.encoded_opcode_;
+        instruction.header_ =
+            read_instruction_header(code_object.code, pc_offset);
+        Bytecode opcode = instruction.encoded_opcode();
+        instruction.semantic_opcode_ = opcode;
 
-        const BytecodeInfo &info = bytecode_info(instruction.encoded_opcode_);
-        BytecodeFormatInfo format = info.format_info();
-        instruction.next_pc_offset_ = pc_offset + format.length();
-        assert(instruction.next_pc_offset_ <= code_object.size());
+        const auto &layout = instruction.header_.layout();
+        instruction.next_pc_offset_ = pc_offset + layout.length();
+        if(layout.continuation_offset)
+            instruction.continuation_pc_offset_ =
+                pc_offset + layout.continuation_offset;
 
-        for(size_t idx = 0; idx < format.operand_count; ++idx)
+        const uint8_t *pc = code_object.code.data() + pc_offset;
+        for(size_t idx = 0; idx < layout.operand_count; ++idx)
         {
-            BytecodeOperandKind kind = format.operands[idx];
-            uint32_t operand_offset = pc_offset + format.operand_offset(idx);
-            int32_t value;
-            if(kind == BytecodeOperandKind::Register)
+            const auto &field = layout.operand(idx);
+            int64_t value = read_operand(pc, field);
+            if(field.kind == BytecodeOperandKind::Register)
             {
-                value = code_object.register_for_frame_offset(
-                    int8_t(code_object.code[operand_offset]));
+                value = code_object.register_for_frame_offset(int32_t(value));
             }
-            else if(kind == BytecodeOperandKind::Smi8)
+            else if(field.kind == BytecodeOperandKind::RelativeJumpI16)
             {
-                value = int8_t(code_object.code[operand_offset]);
-            }
-            else if(kind == BytecodeOperandKind::SlotCountU16)
-            {
-                value = uint16_t(code_object.code[operand_offset]) |
-                        (uint16_t(code_object.code[operand_offset + 1]) << 8);
-            }
-            else if(kind == BytecodeOperandKind::RelativeJumpI16)
-            {
-                value = read_int16_le(&code_object.code[operand_offset]);
                 assert(!instruction.jump_target_pc_offset_.has_value());
-                instruction.jump_target_pc_offset_ =
-                    uint32_t(int32_t(operand_offset + 2) + value);
+                instruction.jump_target_pc_offset_ = jump_target_offset(
+                    instruction.next_pc_offset_, int32_t(value),
+                    uint32_t(code_object.size()));
             }
-            else
-            {
-                value = code_object.code[operand_offset];
-            }
-
-            instruction.operands_.push_back({kind, value});
+            instruction.operands_.push_back({field.kind, value});
         }
 
-        if(instruction.encoded_opcode_ >= Bytecode::Ldar0 &&
-           instruction.encoded_opcode_ <= Bytecode::Ldar15)
+        if(opcode >= Bytecode::Ldar0 && opcode <= Bytecode::Ldar15)
         {
-            int32_t fast_index =
-                int32_t(instruction.encoded_opcode_) - int32_t(Bytecode::Ldar0);
+            int32_t fast_index = int32_t(opcode) - int32_t(Bytecode::Ldar0);
             instruction.semantic_opcode_ = Bytecode::Ldar;
             instruction.operands_.push_back(
                 {BytecodeOperandKind::Register,
                  code_object.register_for_frame_offset(-fast_index - 1)});
         }
-        else if(instruction.encoded_opcode_ >= Bytecode::Star0 &&
-                instruction.encoded_opcode_ <= Bytecode::Star15)
+        else if(opcode >= Bytecode::Star0 && opcode <= Bytecode::Star15)
         {
-            int32_t fast_index =
-                int32_t(instruction.encoded_opcode_) - int32_t(Bytecode::Star0);
+            int32_t fast_index = int32_t(opcode) - int32_t(Bytecode::Star0);
             instruction.semantic_opcode_ = Bytecode::Star;
             instruction.operands_.push_back(
                 {BytecodeOperandKind::Register,
                  code_object.register_for_frame_offset(-fast_index - 1)});
-        }
-
-        if(info.compound_role == BytecodeCompoundRole::MethodLoad)
-        {
-            instruction.continuation_pc_offset_ =
-                pc_offset + format.continuation_offset;
-            assert(
-                Bytecode(
-                    code_object.code[*instruction.continuation_pc_offset_]) ==
-                Bytecode::FinishLoadMethod);
-        }
-
-        if(info.compound_role == BytecodeCompoundRole::ConditionalTruthiness)
-        {
-            instruction.continuation_pc_offset_ =
-                pc_offset + format.continuation_offset;
-            assert(
-                Bytecode(
-                    code_object.code[*instruction.continuation_pc_offset_]) ==
-                conditional_jump_continuation(instruction.encoded_opcode_));
-        }
-
-        if(info.compound_role == BytecodeCompoundRole::Truthiness)
-        {
-            instruction.continuation_pc_offset_ =
-                pc_offset + format.continuation_offset;
-            assert(
-                Bytecode(
-                    code_object.code[*instruction.continuation_pc_offset_]) ==
-                (instruction.encoded_opcode_ == Bytecode::ToBool
-                     ? Bytecode::FinishTruthiness
-                     : Bytecode::FinishTruthinessNot));
-        }
-
-        if(info.compound_role == BytecodeCompoundRole::BinaryOperator ||
-           info.compound_role == BytecodeCompoundRole::TernaryOperator)
-        {
-            instruction.continuation_pc_offset_ =
-                pc_offset + format.continuation_offset;
-            assert(
-                Bytecode(
-                    code_object.code[*instruction.continuation_pc_offset_]) ==
-                (info.compound_role == BytecodeCompoundRole::BinaryOperator
-                     ? Bytecode::CheckOperatorNotImplemented
-                     : Bytecode::CheckTernaryOperatorNotImplemented));
         }
 
         BytecodeInstruction::decode_value_effects(code_object, instruction);

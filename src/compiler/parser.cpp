@@ -1758,9 +1758,9 @@ namespace cl
             if(match(Token::FROM))
             {
                 int64_t level = 0;
-                while(match(Token::DOT))
+                while(peek() == Token::DOT || peek() == Token::ELLIPSIS)
                 {
-                    ++level;
+                    level += advance() == Token::ELLIPSIS ? 3 : 1;
                 }
 
                 std::wstring module_name;

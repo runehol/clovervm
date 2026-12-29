@@ -82,6 +82,7 @@ native machine stack for native calls.
 
 Detailed docs:
 
+- [Bytecode Encoding](bytecode-encoding.md)
 - [Bytecode Decoding and Block Structure](bytecode-decoding-and-blocks.md)
 - [CloverVM Function Calling Convention](function-calling-convention.md)
 - [Callee-Owned Frames and Calling Convention](callee-owned-frame-convention.md)

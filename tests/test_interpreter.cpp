@@ -1,3 +1,4 @@
+#include "api/extension_handle.h"
 #include "builtin_types/bigint.h"
 #include "builtin_types/dict.h"
 #include "builtin_types/float.h"
@@ -10,6 +11,7 @@
 #include "builtin_types/tuple.h"
 #include "builtin_types/tuple_iterator.h"
 #include "bytecode/bytecode_decoder.h"
+#include "bytecode/bytecode_operands.h"
 #include "bytecode/code_object_builder.h"
 #include "bytecode/code_object_print.h"
 #include "compiler/codegen.h"
@@ -52,10 +54,12 @@
 #include <cwchar>
 #include <fmt/xchar.h>
 #include <gtest/gtest.h>
+#include <initializer_list>
 #include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace cl;
@@ -314,7 +318,7 @@ static CodeObject *make_raise_unwind_code(test::VmTestContext &test_context,
             name, test_context.vm().global_builtins_module().raw_value())),
         nullptr, name);
     uint32_t constant_idx = builder.allocate_constant(raised).value();
-    builder.emit_lda_constant(0, uint8_t(constant_idx)).value();
+    builder.emit_lda_constant(0, constant_idx).value();
     builder.emit_raise_unwind(0).value();
     builder.emit_return(0).value();
     return builder.finalize().value();
@@ -335,7 +339,7 @@ make_truthiness_conversion_code(test::VmTestContext &test_context,
             name, test_context.vm().global_builtins_module().raw_value())),
         nullptr, name);
     uint32_t constant_idx = builder.allocate_constant(value).value();
-    builder.emit_lda_constant(0, uint8_t(constant_idx)).value();
+    builder.emit_lda_constant(0, constant_idx).value();
     if(truthiness_opcode == Bytecode::ToBool)
     {
         builder.emit_to_bool(0).value();
@@ -416,11 +420,249 @@ static Value run_is_instance_of_known_class(test::VmTestContext &test_context,
     uint32_t value_idx = builder.allocate_constant(value).value();
     uint32_t class_idx =
         builder.allocate_constant(Value::from_oop(cls)).value();
-    builder.emit_lda_constant(0, uint8_t(value_idx)).value();
-    builder.emit_is_instance_of_known_class(0, uint8_t(class_idx)).value();
+    builder.emit_lda_constant(0, value_idx).value();
+    builder.emit_is_instance_of_known_class(0, class_idx).value();
     builder.emit_return(0).value();
     CodeObject *code_obj = builder.finalize().value();
     return test_context.thread()->run_clovervm_code_object(code_obj);
+}
+
+TEST(Interpreter, nop_preserves_accumulator_and_falls_through)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObject *code = context.compile_file(L"42\n");
+    ASSERT_EQ(Bytecode::Return, Bytecode(code->code.back()));
+    code->code.insert(code->code.end() - 1, uint8_t(Bytecode::Nop));
+    code->source_offsets.insert(code->source_offsets.end() - 1, 0);
+
+    EXPECT_EQ(Value::from_smi(42),
+              context.thread()->run_clovervm_code_object(code));
+}
+
+TEST(Interpreter, lda_smi_sign_extends_each_width_and_resumes_compact_dispatch)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    auto run = [&](std::initializer_list<uint8_t> instruction) {
+        CodeObject *code = context.compile_file(L"pass\n");
+        code->code = {uint8_t(Bytecode::Enter), 0, 0};
+        code->code.insert(code->code.end(), instruction.begin(),
+                          instruction.end());
+        code->code.push_back(uint8_t(Bytecode::Nop));
+        code->code.push_back(uint8_t(Bytecode::Return));
+        code->source_offsets.resize(code->code.size());
+        return context.thread()->run_clovervm_code_object(code);
+    };
+
+    constexpr uint8_t load = uint8_t(Bytecode::LdaSmi);
+    EXPECT_EQ(Value::from_smi(-128), run({load, 0x80}));
+    EXPECT_EQ(Value::from_smi(-32768),
+              run({uint8_t(Bytecode::Wide16), load, 0, 0x80}));
+    EXPECT_EQ(Value::from_smi(INT32_MIN),
+              run({uint8_t(Bytecode::Wide32), load, 0, 0, 0, 0x80}));
+}
+
+static void append_wide(CodeObject *code, Bytecode prefix, Bytecode opcode,
+                        std::initializer_list<int32_t> operands)
+{
+    size_t start = code->code.size();
+    code->code.push_back(uint8_t(prefix));
+    code->code.push_back(uint8_t(opcode));
+    const auto &layout =
+        read_bytecode_header(code->code.data() + start).layout();
+    ASSERT_EQ(layout.operand_count, operands.size());
+    code->code.resize(start + layout.length());
+    if(layout.continuation_offset)
+    {
+        size_t tail = start + layout.continuation_offset;
+        code->code[tail] = uint8_t(prefix);
+        code->code[tail + 1] = uint8_t(
+            continuation_opcode(opcode, bytecode_info(opcode).compound_role));
+    }
+    size_t index = 0;
+    for(int32_t value: operands)
+        write_operand(code->code.data() + start, layout.operand(index++),
+                      value);
+}
+
+TEST(Interpreter, mixed_width_register_transfers_preserve_accumulator)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    constexpr Bytecode w16 = Bytecode::Wide16;
+    constexpr Bytecode w32 = Bytecode::Wide32;
+    auto run = [&](std::optional<RegisterIndex> result = std::nullopt) {
+        CodeObject *code = context.compile_file(L"pass\n");
+        code->n_temporaries = 32772;
+        code->interpreter_below_fp_slots = 32772;
+        code->code = {uint8_t(Bytecode::Enter), 4, 0x80,
+                      uint8_t(Bytecode::LdaSmi), 42};
+        append_wide(code, w16, Bytecode::Star, {-129});
+        append_wide(code, w32, Bytecode::Mov, {-32769, -129});
+        append_wide(code, w16, Bytecode::MovSmi, {-129, INT16_MIN});
+        append_wide(code, w16, Bytecode::Mov, {-130, -129});
+        append_wide(code, w32, Bytecode::MovSmi, {-32770, INT32_MIN});
+        append_wide(code, w32, Bytecode::Star, {-32771});
+        if(result.has_value())
+        {
+            code->code.push_back(uint8_t(Bytecode::LdaNone));
+            append_wide(code, *result < INT16_MIN ? w32 : w16, Bytecode::Ldar,
+                        {*result});
+        }
+        code->code.push_back(uint8_t(Bytecode::Return));
+        code->source_offsets.resize(code->code.size());
+        return context.thread()->run_clovervm_code_object(code);
+    };
+
+    EXPECT_EQ(Value::from_smi(42), run());
+    EXPECT_EQ(Value::from_smi(42), run(-32771));
+    EXPECT_EQ(Value::from_smi(42), run(-32769));
+    EXPECT_EQ(Value::from_smi(INT16_MIN), run(-130));
+    EXPECT_EQ(Value::from_smi(INT32_MIN), run(-32770));
+}
+
+TEST(Interpreter, trace_wide_instructions_once_at_prefix_pcs)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObject *code = context.compile_file(L"pass\n");
+    constexpr uint8_t load = uint8_t(Bytecode::LdaSmi);
+    code->code = {uint8_t(Bytecode::Enter),
+                  0,
+                  0,
+                  uint8_t(Bytecode::Wide16),
+                  load,
+                  0,
+                  1,
+                  uint8_t(Bytecode::Wide32),
+                  load,
+                  0,
+                  0,
+                  1,
+                  0,
+                  load,
+                  7,
+                  uint8_t(Bytecode::Return)};
+    code->source_offsets.resize(code->code.size());
+    context.thread()->set_trace_interpreter_instructions(true);
+    testing::internal::CaptureStderr();
+    Value actual = context.thread()->run_clovervm_code_object(code);
+    std::string trace = testing::internal::GetCapturedStderr();
+
+    EXPECT_EQ(Value::from_smi(7), actual);
+    EXPECT_NE(std::string::npos, trace.find("    0 Enter #0\n"
+                                            "    3 Wide16 LdaSmi 256\n"
+                                            "    7 Wide32 LdaSmi 65536\n"
+                                            "   13 LdaSmi 7\n"
+                                            "   15 Return\n"))
+        << trace;
+}
+
+TEST(Interpreter, wide_dispatch_rejects_compact_only_handlers)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObject *code = context.compile_file(L"pass\n");
+    for(Bytecode prefix: {Bytecode::Wide16, Bytecode::Wide32})
+        for(Bytecode opcode:
+            {Bytecode::LdaTrue, Bytecode::CallRuntimeIntrinsic0})
+        {
+            SCOPED_TRACE(bytecode_name(prefix));
+            SCOPED_TRACE(bytecode_name(opcode));
+            code->code = {uint8_t(Bytecode::Enter),
+                          0,
+                          0,
+                          uint8_t(prefix),
+                          uint8_t(opcode),
+                          uint8_t(RuntimeIntrinsic0::Globals),
+                          uint8_t(Bytecode::Return)};
+            code->source_offsets.resize(code->code.size());
+            EXPECT_TRUE(context.thread()
+                            ->run_clovervm_code_object(code)
+                            .is_exception_marker());
+            expect_thread_python_error(context.thread(), L"SystemError",
+                                       L"Unknown opcode");
+            context.thread()->clear_pending_exception();
+        }
+}
+
+static Value run_wide_known_class(test::VmTestContext &context, Bytecode prefix,
+                                  Bytecode opcode, ClassObject *cls)
+{
+    StackHeapRoot<ClassObject> target(context.thread(), cls);
+    CodeObject *code = context.compile_file(L"pass\n");
+    int32_t index = prefix == Bytecode::Wide16 ? 32768 : 65536;
+    code->constant_table.resize(index, Member<Value>(Value::None()));
+    code->constant_table.emplace_back(Value::from_oop(target.get()));
+    code->code = {uint8_t(Bytecode::Enter), 0, 0, uint8_t(Bytecode::LdaTrue)};
+    append_wide(code, prefix, opcode, {index});
+    code->code.push_back(uint8_t(Bytecode::Return));
+    code->source_offsets.resize(code->code.size());
+    return context.thread()->run_clovervm_code_object(code);
+}
+
+TEST(Interpreter, wide_known_class_allocations_check_native_layout)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    struct Case
+    {
+        Bytecode opcode;
+        const wchar_t *name;
+        NativeLayoutId layout;
+    };
+    constexpr Case cases[] = {
+        {Bytecode::CreateInstanceKnownClass, L"object",
+         NativeLayoutId::Instance},
+        {Bytecode::CreateListKnownClass, L"list", NativeLayoutId::List},
+        {Bytecode::CreateExceptionKnownClass, L"ValueError",
+         NativeLayoutId::Exception},
+        {Bytecode::CreateStopIterationKnownClass, L"StopIteration",
+         NativeLayoutId::StopIteration},
+    };
+    for(Bytecode prefix: {Bytecode::Wide16, Bytecode::Wide32})
+    {
+        SCOPED_TRACE(bytecode_name(prefix));
+        for(const Case &item: cases)
+        {
+            SCOPED_TRACE(bytecode_name(item.opcode));
+            StackHeapRoot<ClassObject> cls(
+                thread, thread->class_for_builtin_name(item.name));
+            Value result =
+                run_wide_known_class(context, prefix, item.opcode, cls.get());
+            ASSERT_TRUE(result.is_ptr());
+            EXPECT_EQ(item.layout,
+                      result.get_ptr<Object>()->native_layout_id());
+            EXPECT_EQ(cls.get(), thread->class_of_value(result));
+
+            Value error = run_wide_known_class(context, prefix, item.opcode,
+                                               context.vm().tuple_class());
+            ASSERT_TRUE(error.is_exception_marker());
+            expect_thread_python_error(
+                thread, L"TypeError",
+                L"native instance layout requires a builtin allocator");
+            thread->clear_pending_exception();
+        }
+    }
+}
+
+TEST(Interpreter, wide_known_class_checks_exact_inherited_and_unrelated_types)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    for(Bytecode prefix: {Bytecode::Wide16, Bytecode::Wide32})
+    {
+        SCOPED_TRACE(bytecode_name(prefix));
+        auto check = [&](ClassObject *cls) {
+            return run_wide_known_class(context, prefix,
+                                        Bytecode::IsInstanceOfKnownClass, cls);
+        };
+        EXPECT_EQ(Value::True(), check(context.vm().bool_class()));
+        EXPECT_EQ(Value::True(), check(context.vm().int_class()));
+        EXPECT_EQ(Value::False(), check(context.vm().str_class()));
+    }
 }
 
 TEST(Interpreter, is_instance_of_known_class_handles_inline_values)
@@ -1293,27 +1535,63 @@ TEST(Interpreter, lexical_captures_across_class_bodies_are_rejected)
                         L"closures across class bodies are not supported");
 }
 
-TEST(Interpreter, lexical_capture_can_use_last_encodable_temporary)
+// Fill the short local slots so subsequent locals and temporaries need a
+// prefix.
+static std::wstring wide_local_padding(int count = 128)
 {
-    // 126 locals and the nested function leave fp[-128] for its closure tuple.
-    std::wstring source = L"def outer():\n";
-    for(int index = 0; index < 126; ++index)
-        source += L"    v" + std::to_wstring(index) + L" = 1\n";
-    source += L"    def read(): return v125\n    return read\nouter()()\n";
+    std::wstring source;
+    for(int i = 0; i < count; ++i)
+        source += L"    pad" + std::to_wstring(i) + L" = None\n";
+    return source;
+}
+
+static void expect_wide_instructions(Value function,
+                                     std::initializer_list<Bytecode> opcodes,
+                                     OperandWidth width = OperandWidth::Wide16)
+{
+    ASSERT_TRUE(has_native_layout<Function>(function));
+    CodeObject *code = native_cast<Function>(function)->code_object.extract();
+    std::array<bool, BytecodeInfoTableSize> seen{};
+    BytecodeDecoder decoder(*code);
+    for(const auto &block: decoder.blocks())
+        for(const auto &op: block.instructions())
+            if(op.width() == width)
+                seen[size_t(op.encoded_opcode())] = true;
+    for(Bytecode opcode: opcodes)
+        EXPECT_TRUE(seen[size_t(opcode)]) << bytecode_name(opcode);
+}
+
+TEST(Interpreter, distant_local_round_trips_through_star_and_ldar)
+{
+    std::wstring source = L"def f():\n" + wide_local_padding() +
+                          L"    x = 42\n    return x\nf()\n";
+    test::VmTestContext context;
+    EXPECT_EQ(Value::from_smi(42), context.run_file(source.c_str()));
+}
+
+TEST(Interpreter, parameter_beyond_signed_byte_range)
+{
+    std::wstring source = L"def f(p0";
+    for(int32_t idx = 1; idx < 125; ++idx)
+        source += L", p" + std::to_wstring(idx);
+    source += L"):\n    return p1\nf(*range(125))\n";
     test::VmTestContext context;
     EXPECT_EQ(Value::from_smi(1), context.run_file(source.c_str()));
 }
 
-TEST(Interpreter, lexical_captures_respect_bytecode_register_range)
+TEST(Interpreter, lexical_capture_crosses_narrow_register_boundary)
 {
-    std::wstring source = L"def outer():\n";
-    for(int index = 0; index < 130; ++index)
+    // The nested function and closure tuple put the temporary at fp[-128] or
+    // fp[-129].
+    for(int locals: {126, 127})
     {
-        source += L"    v" + std::to_wstring(index) + L" = 1\n";
+        std::wstring source = L"def outer():\n";
+        for(int index = 0; index < locals; ++index)
+            source += L"    v" + std::to_wstring(index) + L" = 1\n";
+        source += L"    def read(): return v125\n    return read\nouter()()\n";
+        test::VmTestContext context;
+        EXPECT_EQ(Value::from_smi(1), context.run_file(source.c_str()));
     }
-    source += L"    def read(): return v129\n    return read\n";
-    expect_python_error(source.c_str(), L"SystemError",
-                        L"Register operand out of range");
 }
 
 TEST(Interpreter, copy_free_vars_is_emitted_only_for_incoming_captures)
@@ -1735,6 +2013,123 @@ assert 2 ** -3 ** 2 == 0.001953125
 assert 2 ** -2 * 4 + 1 == 2.0
 True
 )"));
+}
+
+TEST(Interpreter, global_reads_and_writes_widen_with_one_name)
+{
+    test::VmTestContext context;
+    std::wstring source;
+    for(int i = 0; i < 256; ++i)
+        source += L"value = 1\nvalue\n";
+    source += L"value = 42\nvalue\n";
+    EXPECT_EQ(Value::from_smi(42), context.run_file(source.c_str()));
+}
+
+TEST(Interpreter, wide_attribute_sites_replay_after_method_replacement)
+{
+    test::VmTestContext context;
+    std::wstring source = LR"(
+class C:
+    def method(self, value): return value + 1
+
+def f(obj, value):
+)";
+    for(int i = 0; i < 257; ++i)
+        source += L"    obj.x = value\n    result = obj.x\n";
+    source += LR"(
+    del obj.x
+    return obj.method(result)
+
+obj = C()
+assert f(obj, 11) == 12
+assert f(obj, 19) == 20
+def replacement(self, value): return value + 2
+C.method = replacement
+assert f(obj, 40) == 42
+assert not hasattr(obj, "x")
+True
+)";
+    EXPECT_EQ(Value::True(), context.run_file(source.c_str()));
+}
+
+TEST(Interpreter, wide_constants_in_module_names_functions_classes_and_calls)
+{
+    test::VmTestContext context;
+    std::wstring source;
+    for(int i = 0; i < 257; ++i)
+        source += L"a" + std::to_wstring(i) + L" = 0\n";
+    source += LR"(
+a256 = "wide"
+def identity(value):
+    return value
+class C:
+    def read(self, value):
+        return value
+obj = C()
+obj.field = identity(value=a256)
+assert a0 == 0 and obj.field == "wide"
+del a256
+try:
+    a256
+    assert False
+except NameError:
+    pass
+obj.read(value=obj.field) == "wide"
+)";
+    EXPECT_EQ(Value::True(), context.run_file(source.c_str()));
+}
+
+TEST(Interpreter, closure_captures_more_than_255_free_variables)
+{
+    test::VmTestContext context;
+    std::wstring source = L"def outer():\n";
+    std::wstring captured;
+    for(int i = 0; i < 257; ++i)
+    {
+        std::wstring name = L"x" + std::to_wstring(i);
+        source += L"    " + name + L" = " + std::to_wstring(1000 + i) + L"\n";
+        captured += name + L", ";
+    }
+    source += L"    def inner(extra=42):\n"
+              L"        return (" +
+              captured +
+              L"extra)\n"
+              L"    return inner\n"
+              L"values = outer()()\n"
+              L"assert len(values) == 258 and values[-1] == 42\n"
+              L"for i in range(257):\n"
+              L"    assert values[i] == 1000 + i\n"
+              L"values[256]\n";
+    EXPECT_EQ(Value::from_smi(1256), context.run_file(source.c_str()));
+}
+
+TEST(Interpreter, operator_cache_widens_after_256_sites)
+{
+    test::VmTestContext context;
+    std::wstring source;
+    for(int i = 0; i < 257; ++i)
+        source += L"2 ** 3\n";
+    EXPECT_EQ(Value::from_smi(8), context.run_file(source.c_str()));
+}
+
+TEST(Interpreter, generated_wide_operator_retries_reflected_method)
+{
+    test::VmTestContext context;
+    std::wstring source = LR"(
+class Left:
+    def __add__(self, other):
+        other.left = self
+        return NotImplemented
+class Right:
+    def __radd__(self, other):
+        assert other is self.left
+        return 42
+def f(a, b):
+)";
+    for(int i = 0; i < 256; ++i)
+        source += L"    2 ** 3\n";
+    source += L"    return a + b\nf(Left(), Right())\nf(Left(), Right())\n";
+    EXPECT_EQ(Value::from_smi(42), context.run_file(source.c_str()));
 }
 
 TEST(Interpreter, integer_power_errors)
@@ -4114,6 +4509,37 @@ TEST(Interpreter, subscript_store_cache_ignores_value_shape)
               cache.operand_shape_keys[1]);
     ASSERT_NE(nullptr, cache.function);
     EXPECT_EQ(3u, cache.n_args);
+}
+
+TEST(Interpreter, collection_literals_preserve_counts_across_byte_boundary)
+{
+    test::VmTestContext context;
+    for(int count: {255, 256, 257})
+    {
+        SCOPED_TRACE(count);
+        std::wstring items;
+        std::wstring entries;
+        for(int i = 0; i < count; ++i)
+        {
+            items += std::to_wstring(i) + L",";
+            entries += std::to_wstring(i) + L":" +
+                       std::to_wstring(count - 1 - i) + L",";
+        }
+        std::wstring source = L"n = " + std::to_wstring(count) + L"\na = [" +
+                              items + L"]\nb = (" + items + L")\nd = {" +
+                              entries + LR"(}
+assert len(a) == n
+assert len(b) == n
+assert len(d) == n
+assert list(d) == a
+for i in range(n):
+    assert a[i] == i
+    assert b[i] == i
+    assert d[i] == n - 1 - i
+True
+)";
+        EXPECT_EQ(Value::True(), context.run_file(source.c_str()));
+    }
 }
 
 TEST(Interpreter, dict_literal_returns_dict_object)
@@ -7432,6 +7858,134 @@ TEST(Interpreter, call_non_callable_unwinds_nested_frames)
                         L"TypeError", L"object is not callable");
 }
 
+static TValue<Function> make_native_test_thunk(VirtualMachine *vm,
+                                               TValue<Function> original,
+                                               uint32_t index,
+                                               OperandWidth width)
+{
+    CodeObject *source = original.extract()->code_object.extract();
+    Bytecode opcode =
+        decode_instruction(*source, bytecode_length(Bytecode::Enter))
+            .encoded_opcode();
+    CodeObjectBuilder builder(
+        vm, nullptr, vm->global_builtins_module(), nullptr,
+        vm->get_or_create_interned_string_value(L"<native test>"));
+    builder.function_signature() = source->function_signature;
+    for(uint32_t i = 0; i < index; ++i)
+        builder.add_native_function_target({}).value();
+    uint32_t target =
+        builder
+            .add_native_function_target(source->native_function_targets.at(0))
+            .value();
+    EXPECT_EQ(index, target);
+    uint32_t pc;
+    if(opcode >= Bytecode::CallExtension0 && opcode <= Bytecode::CallExtension7)
+    {
+        CodeObjectBuilder::TemporaryReg handles(
+            builder, native_handle_detail::frame_handle_cell_count);
+        pc = builder.emit_call_extension(0, opcode, target).value();
+    }
+    else
+        pc = builder.emit_call_intrinsic(0, opcode, target).value();
+    builder.emit_return_or_raise_exception(0).value();
+    TValue<Function> function = builder.finalize_immortal_function(vm).value();
+    BytecodeInstruction call =
+        decode_instruction(*function.extract()->code_object.extract(), pc);
+    EXPECT_EQ(width, call.width());
+    EXPECT_EQ(index, call.operands()[0].value);
+    return function;
+}
+
+template <typename... Args>
+static Value native_digits(ThreadState *thread, Args... args)
+{
+    expect_native_frame_chain_reaches_sentinel(thread);
+    int64_t result = 0;
+    ((result = result * 10 + args.get_smi()), ...);
+    return Value::from_smi(result);
+}
+
+template <typename... Args>
+static clover_handle extension_digits(clover_context *ctx, Args... args)
+{
+    return allocate_handle(ctx,
+                           native_digits(ctx->thread, resolve_handle(args)...));
+}
+
+TEST(Interpreter, wide_native_targets_preserve_argument_order)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    TValue<String> name = interned_string(thread, L"digits");
+    auto check = [&](auto intrinsic, auto extension, int expected,
+                     auto... args) {
+        SCOPED_TRACE(sizeof...(args));
+        TValue<Function> native =
+            make_intrinsic_function(&context.vm(), intrinsic).value();
+        TValue<Function> ext =
+            make_extension_function(&context.vm(), name, extension,
+                                    Optional<TValue<String>>::none())
+                .value();
+        for(TValue<Function> original: {native, ext})
+        {
+            for(auto [index, width]: {std::pair{255u, OperandWidth::Default},
+                                      std::pair{256u, OperandWidth::Wide16},
+                                      std::pair{65535u, OperandWidth::Wide16},
+                                      std::pair{65536u, OperandWidth::Wide32}})
+            {
+                SCOPED_TRACE(index);
+                TValue<Function> function = make_native_test_thunk(
+                    &context.vm(), original, index, width);
+                EXPECT_EQ(Value::from_smi(expected),
+                          thread->call_clovervm_function(
+                              function, Value::from_smi(args)...));
+            }
+        }
+    };
+    check(static_cast<IntrinsicFunction0>(native_digits),
+          static_cast<clover_extension_fn_0>(extension_digits), 0);
+    check(static_cast<IntrinsicFunction1>(native_digits),
+          static_cast<clover_extension_fn_1>(extension_digits), 1, 1);
+    check(static_cast<IntrinsicFunction2>(native_digits),
+          static_cast<clover_extension_fn_2>(extension_digits), 12, 1, 2);
+    check(static_cast<IntrinsicFunction3>(native_digits),
+          static_cast<clover_extension_fn_3>(extension_digits), 123, 1, 2, 3);
+    check(static_cast<IntrinsicFunction4>(native_digits),
+          static_cast<clover_extension_fn_4>(extension_digits), 1234, 1, 2, 3,
+          4);
+    check(static_cast<IntrinsicFunction5>(native_digits),
+          static_cast<clover_extension_fn_5>(extension_digits), 12345, 1, 2, 3,
+          4, 5);
+    check(static_cast<IntrinsicFunction6>(native_digits),
+          static_cast<clover_extension_fn_6>(extension_digits), 123456, 1, 2, 3,
+          4, 5, 6);
+    check(static_cast<IntrinsicFunction7>(native_digits),
+          static_cast<clover_extension_fn_7>(extension_digits), 1234567, 1, 2,
+          3, 4, 5, 6, 7);
+}
+
+TEST(Interpreter, wide_native_target_propagates_pending_exception)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    TValue<Function> original =
+        make_intrinsic_function(&context.vm(), native_stop_iteration_with_value)
+            .value();
+    for(auto [index, width]: {std::pair{256u, OperandWidth::Wide16},
+                              std::pair{65536u, OperandWidth::Wide32}})
+    {
+        TValue<Function> native =
+            make_native_test_thunk(&context.vm(), original, index, width);
+        ASSERT_TRUE(
+            thread->call_clovervm_function(native).is_exception_marker());
+        EXPECT_EQ(L"StopIteration: 123",
+                  format_pending_python_exception(thread));
+        thread->clear_pending_exception();
+    }
+}
+
 TEST(Interpreter, call_intrinsic_zero_arg_function)
 {
     test::VmTestContext test_context;
@@ -10731,7 +11285,7 @@ TEST(Interpreter, float_string_methods_format_special_values)
 }
 
 static Value run_exhausted_for_iter(test::VmTestContext &test_context,
-                                    Bytecode opcode)
+                                    Bytecode opcode, uint32_t padding)
 {
     TValue<String> name = test_context.vm().get_or_create_interned_string_value(
         L"<exhausted-for-iter-test>");
@@ -10744,35 +11298,47 @@ static Value run_exhausted_for_iter(test::VmTestContext &test_context,
 
     if(opcode == Bytecode::ForIter)
     {
-        CodeObjectBuilder::TemporaryReg iterator_reg(builder);
+        CodeObjectBuilder::TemporaryReg iterator_reg(builder, padding + 1);
         RangeIterator *iterator =
             test_context.thread()->make_object_raw<RangeIterator>(
-                TValue<SMI>::from_smi(0), TValue<SMI>::from_smi(0),
+                TValue<SMI>::from_smi(8), TValue<SMI>::from_smi(9),
                 TValue<SMI>::from_smi(1));
-        uint8_t iterator_idx = uint8_t(
-            builder.allocate_constant(Value::from_oop(iterator)).value());
+        uint32_t iterator_idx =
+            builder.allocate_constant(Value::from_oop(iterator)).value();
         builder.emit_lda_constant(0, iterator_idx).value();
-        builder.emit_star(0, iterator_reg[0]).value();
+        builder.emit_star(0, iterator_reg[padding]).value();
+        JumpTarget premature(&builder);
+        JumpTarget yielded(&builder);
+        builder.emit_for_iter(0, iterator_reg[padding], premature).value();
+        builder.emit_jump_if_equal_smi(0, 8, yielded).value();
+        premature.resolve().value();
+        builder.emit_lda_false(0).value();
+        builder.emit_return(0).value();
+        yielded.resolve().value();
         builder.emit_lda_smi(0, 42).value();
-        builder.emit_for_iter(0, iterator_reg[0], exhausted_target).value();
+        builder.emit_for_iter(0, iterator_reg[padding], exhausted_target)
+            .value();
     }
     else
     {
         assert(opcode == Bytecode::ForIterRange1 ||
                opcode == Bytecode::ForIterRangeStep);
         uint32_t n_range_regs = opcode == Bytecode::ForIterRange1 ? 2u : 3u;
-        CodeObjectBuilder::TemporaryReg range_regs(builder, n_range_regs);
+        CodeObjectBuilder::TemporaryReg range_regs(builder,
+                                                   padding + n_range_regs);
         builder.emit_lda_smi(0, 0).value();
-        builder.emit_star(0, range_regs[0]).value();
+        builder.emit_star(0, range_regs[padding + 0]).value();
         builder.emit_lda_smi(0, 0).value();
-        builder.emit_star(0, range_regs[1]).value();
+        builder.emit_star(0, range_regs[padding + 1]).value();
         if(opcode == Bytecode::ForIterRangeStep)
         {
             builder.emit_lda_smi(0, 1).value();
-            builder.emit_star(0, range_regs[2]).value();
+            builder.emit_star(0, range_regs[padding + 2]).value();
         }
         builder.emit_lda_smi(0, 42).value();
-        builder.emit_for_iter_range(0, opcode, range_regs[0], exhausted_target)
+        builder
+            .emit_for_iter_range(0, opcode, range_regs[padding + 0],
+                                 exhausted_target)
             .value();
     }
 
@@ -10787,12 +11353,15 @@ TEST(Interpreter, exhausted_for_iter_opcodes_set_accumulator_to_none)
     test::VmTestContext test_context;
     ThreadState::ActivationScope activation_scope(test_context.thread());
 
-    EXPECT_EQ(Value::None(),
-              run_exhausted_for_iter(test_context, Bytecode::ForIter));
-    EXPECT_EQ(Value::None(),
-              run_exhausted_for_iter(test_context, Bytecode::ForIterRange1));
-    EXPECT_EQ(Value::None(),
-              run_exhausted_for_iter(test_context, Bytecode::ForIterRangeStep));
+    for(Bytecode opcode: {Bytecode::ForIter, Bytecode::ForIterRange1,
+                          Bytecode::ForIterRangeStep})
+        for(uint32_t padding: {0u, 128u, 32768u})
+        {
+            SCOPED_TRACE(bytecode_name(opcode));
+            SCOPED_TRACE(padding);
+            EXPECT_EQ(Value::None(),
+                      run_exhausted_for_iter(test_context, opcode, padding));
+        }
 }
 
 TEST(Interpreter, negative_immediate_arithmetic_promotes_on_smi_overflow)
@@ -10828,14 +11397,10 @@ TEST(Interpreter, negative_immediate_arithmetic_promotes_on_smi_overflow)
         SCOPED_TRACE(static_cast<int>(test_case.opcode));
         CodeObjectBuilder builder(&context.vm(), nullptr, module.value(),
                                   nullptr, name);
-        uint8_t constant = static_cast<uint8_t>(
-            builder.allocate_constant(Value::from_smi(test_case.lhs)).value());
+        uint32_t constant =
+            builder.allocate_constant(Value::from_smi(test_case.lhs)).value();
         builder.emit_lda_constant(0, constant).value();
-        builder
-            .emit_operator_smi(
-                0, test_case.opcode, test_case.rhs,
-                OperatorBytecodeFormat::WithCacheAndNotImplementedCheck)
-            .value();
+        builder.emit_operator_smi(0, test_case.opcode, test_case.rhs).value();
         builder.emit_return(0).value();
         Value result = context.thread()->run_clovervm_code_object(
             builder.finalize().value());
@@ -10874,8 +11439,8 @@ TEST(Interpreter, for_iter_exhausts_when_step_overshoots_smi_range)
             auto *iterator = context.thread()->make_object_raw<RangeIterator>(
                 TValue<SMI>::from_smi(start), TValue<SMI>::from_smi(stop),
                 TValue<SMI>::from_smi(step));
-            uint8_t constant = static_cast<uint8_t>(
-                builder.allocate_constant(Value::from_oop(iterator)).value());
+            uint32_t constant =
+                builder.allocate_constant(Value::from_oop(iterator)).value();
             builder.emit_lda_constant(0, constant).value();
             builder.emit_star(0, reg[0]).value();
             builder.emit_for_iter(0, reg[0], premature).value();
@@ -12487,7 +13052,7 @@ make_method_load_test_code(test::VmTestContext &context,
     {
         CodeObjectBuilder::TemporaryReg pair(builder, 2);
         pair_reg = pair[0];
-        uint8_t attr =
+        uint32_t attr =
             builder
                 .allocate_constant(interned_string(context.thread(), attribute))
                 .value();
@@ -12513,6 +13078,59 @@ make_method_load_test_code(test::VmTestContext &context,
         builder.emit_return(0).value();
     }
     return {builder.finalize().value(), load_pc, pair_reg};
+}
+
+TEST(Interpreter, load_method_destination_alone_widens_both_entries)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    StackRoot<Value> base(thread, context.run_file(LR"(
+class C:
+    @property
+    def method(self):
+        return 42
+C()
+)"));
+    ASSERT_FALSE(base.value().is_exception_marker());
+    for(uint32_t index: {129u, 32769u})
+    {
+        CodeObjectBuilder builder(
+            &context.vm(), nullptr, context.vm().global_builtins_module(),
+            nullptr,
+            context.vm().get_or_create_interned_string_value(L"<method>"));
+        uint32_t receiver = builder.allocate_constant(base.value()).value();
+        uint32_t name =
+            builder.allocate_constant(interned_string(thread, L"method"))
+                .value();
+        uint32_t pc;
+        {
+            CodeObjectBuilder::TemporaryReg regs(builder, index + 2);
+            builder.emit_lda_constant(0, receiver).value();
+            builder.emit_star(0, regs[0]).value();
+            pc =
+                builder.emit_load_method(1, regs[0], name, regs[index]).value();
+            builder.emit_ldar(2, regs[index]).value();
+        }
+        builder.emit_return(2).value();
+        CodeObject *code = builder.finalize().value();
+        OperandWidth width =
+            index == 129 ? OperandWidth::Wide16 : OperandWidth::Wide32;
+        BytecodeInstruction head = decode_instruction(*code, pc);
+        ASSERT_EQ(Bytecode::LoadMethod, head.encoded_opcode());
+        EXPECT_EQ(width, head.width());
+        ASSERT_TRUE(head.continuation_pc_offset().has_value());
+        BytecodeInstruction tail =
+            decode_instruction(*code, *head.continuation_pc_offset());
+        ASSERT_EQ(Bytecode::FinishLoadMethod, tail.encoded_opcode());
+        EXPECT_EQ(width, tail.width());
+        EXPECT_EQ(head.next_pc_offset(), tail.next_pc_offset());
+        for(uint32_t i = pc; i < head.next_pc_offset(); ++i)
+            EXPECT_EQ(1u, code->source_offsets[i]);
+        for(int pass = 0; pass < 2; ++pass)
+            EXPECT_EQ(Value::from_smi(42),
+                      thread->run_clovervm_code_object(code));
+    }
 }
 
 TEST(Interpreter, load_method_pair_decodes_as_one_instruction)
@@ -12697,7 +13315,7 @@ with_property = WithProperty()
         &context.vm(), nullptr, context.vm().global_builtins_module(),
         thread->make_internal_raw<Scope>(thread, nullptr), name);
     attr_builder.configure_positional_function(1);
-    uint8_t attr_name =
+    uint32_t attr_name =
         attr_builder.allocate_constant(interned_string(thread, L"method"))
             .value();
     attr_builder.emit_load_attr(0, 0, attr_name).value();
@@ -12765,7 +13383,8 @@ static void check_method_load_return_safepoint(
         return;
     }
     ++check.observations;
-    EXPECT_EQ(Bytecode::FinishLoadMethod, Bytecode(code->code[pc_offset]));
+    EXPECT_EQ(Bytecode::FinishLoadMethod,
+              read_bytecode_header(code->code.data() + pc_offset).opcode);
     EXPECT_EQ(code->interpreted_pc_for_offset(pc_offset), record.resume_pc);
     EXPECT_EQ(accumulator, record.accumulator_or_not_present);
     ASSERT_TRUE(accumulator.is_collectible_ptr());
@@ -12907,7 +13526,7 @@ make_method_call_test_code(test::VmTestContext &context, Bytecode opcode,
         pair_reg = pair[0];
         if(attribute.has_value())
         {
-            uint8_t attr =
+            uint32_t attr =
                 builder.allocate_constant(interned_string(thread, *attribute))
                     .value();
             builder.emit_load_method(0, 0, attr, pair[0]).value();
@@ -12928,7 +13547,7 @@ make_method_call_test_code(test::VmTestContext &context, Bytecode opcode,
                                            thread->make_object_value<Tuple>(1));
             names.extract()->initialize_item_unchecked(
                 thread, 0, interned_string(thread, L"flag").raw_value());
-            uint8_t names_idx =
+            uint32_t names_idx =
                 builder.allocate_constant(names.value().raw_value()).value();
             builder.emit_lda_smi(0, 13).value();
             builder.emit_star(0, keyword[0]).value();
@@ -13951,7 +14570,8 @@ static void check_truthiness_callback_roots(void *opaque, ThreadState *thread,
     EXPECT_EQ(code->interpreted_pc_for_offset(pc_offset), record.resume_pc);
     if(code == check.caller)
     {
-        Bytecode opcode = Bytecode(code->code[pc_offset]);
+        Bytecode opcode =
+            read_bytecode_header(code->code.data() + pc_offset).opcode;
         if(opcode == Bytecode::LoopJumpIfTrue ||
            opcode == Bytecode::LoopJumpIfFalse)
         {
@@ -14245,7 +14865,7 @@ make_conditional_truthiness_code(test::VmTestContext &context, Bytecode opcode,
         TValue<ModuleObject>::from_oop(context.make_test_module_object(
             name, context.vm().global_builtins_module().raw_value())),
         nullptr, name);
-    uint8_t constant = builder.allocate_constant(value).value();
+    uint32_t constant = builder.allocate_constant(value).value();
     builder.emit_lda_constant(0, constant).value();
     JumpTarget taken(&builder);
     if(opcode == Bytecode::JumpIfTrue)
@@ -14866,7 +15486,8 @@ TEST(HeavyInterpreter,
         test::ReclamationMode::EverySafepoint);
 }
 
-static CodeObjectBuilder make_cell_test_builder(test::VmTestContext &context)
+static CodeObjectBuilder make_cell_test_builder(test::VmTestContext &context,
+                                                uint32_t parameters = 1)
 {
     auto name =
         context.vm().get_or_create_interned_string_value(L"<cell-test>");
@@ -14874,8 +15495,305 @@ static CodeObjectBuilder make_cell_test_builder(test::VmTestContext &context)
         &context.vm(), nullptr, context.vm().global_builtins_module(),
         context.thread()->make_internal_raw<Scope>(context.thread(), nullptr),
         name);
-    builder.configure_positional_function(1);
+    builder.configure_positional_function(parameters);
     return builder;
+}
+
+static CodeObject *make_wide_truthiness_caller(test::VmTestContext &context,
+                                               Bytecode prefix, Bytecode opcode,
+                                               int32_t cache)
+{
+    auto builder = make_cell_test_builder(context);
+    {
+        CodeObjectBuilder::TemporaryReg error(builder, 1);
+    }
+    // Let the builder reserve the scanned continuation slots, then replace
+    // the compact conversion with the wide bundle under test.
+    uint32_t start = builder.emit_to_bool(0).value();
+    CodeObject *code = builder.finalize().value();
+    code->code.resize(start);
+    code->inline_caches.operator_caches.resize(cache + 1);
+    bool loop = opcode == Bytecode::LoopJumpIfTrue ||
+                opcode == Bytecode::LoopJumpIfFalse;
+    if(loop)
+    {
+        // Skip a return that the loop branch can target backwards.
+        code->code.insert(code->code.end(), {uint8_t(Bytecode::Jump), 1, 0,
+                                             uint8_t(Bytecode::Return)});
+    }
+    append_wide(code, prefix, Bytecode::Ldar,
+                {code->frame_offset_for_register(0)});
+    uint32_t head = uint32_t(code->code.size());
+    if(opcode == Bytecode::ToBool || opcode == Bytecode::ToBoolNot)
+        append_wide(code, prefix, opcode, {cache});
+    else
+    {
+        // A taken branch returns the original receiver, fallthrough returns
+        // None.
+        int32_t delta = 1;
+        if(loop)
+        {
+            OperandWidth width = prefix == Bytecode::Wide16
+                                     ? OperandWidth::Wide16
+                                     : OperandWidth::Wide32;
+            uint32_t end =
+                head + bytecode_info(opcode).format_info(width).length();
+            delta =
+                int32_t(start + bytecode_length(Bytecode::Jump)) - int32_t(end);
+        }
+        append_wide(code, prefix, opcode, {cache, delta});
+        code->code.push_back(uint8_t(Bytecode::LdaNone));
+    }
+    code->code.push_back(uint8_t(Bytecode::Return));
+    // Only the head prefix is protected. A bad callback result must be
+    // attributed here even when validation runs in the continuation.
+    code->exception_table.push_back(
+        {head, head + 1, uint32_t(code->code.size())});
+    append_wide(code, prefix, Bytecode::DrainActiveExceptionInto, {-1});
+    append_wide(code, prefix, Bytecode::Ldar, {-1});
+    code->code.push_back(uint8_t(Bytecode::Return));
+    code->source_offsets.resize(code->code.size());
+    return code;
+}
+
+TEST(Interpreter, wide_truthiness_conversions_and_conditional_branches)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    StackRoot<Value> truthy(
+        thread, context.run_file(
+                    L"class C:\n    def __bool__(self): return True\nC()\n"));
+    StackRoot<Value> falsy(
+        thread,
+        context.run_file(L"class C:\n    def __len__(self): return 0\nC()\n"));
+    StackRoot<Value> bad_bool(
+        thread,
+        context.run_file(L"class C:\n    def __bool__(self): return 1\nC()\n"));
+    StackRoot<Value> bad_len(
+        thread,
+        context.run_file(L"class C:\n    def __len__(self): return -1\nC()\n"));
+    StackRoot<Value> zero_float(thread, context.run_file(L"0.0\n"));
+    for(Bytecode prefix: {Bytecode::Wide16, Bytecode::Wide32})
+        for(Bytecode opcode:
+            {Bytecode::ToBool, Bytecode::ToBoolNot, Bytecode::JumpIfTrue,
+             Bytecode::JumpIfFalse, Bytecode::LoopJumpIfTrue,
+             Bytecode::LoopJumpIfFalse})
+        {
+            SCOPED_TRACE(bytecode_name(prefix));
+            SCOPED_TRACE(bytecode_name(opcode));
+            int32_t index = prefix == Bytecode::Wide16 ? 256 : 65536;
+            CodeObject *caller =
+                make_wide_truthiness_caller(context, prefix, opcode, index);
+            StackRoot<TValue<Function>> fun(
+                thread, thread->make_object_value<Function>(
+                            TValue<CodeObject>::from_oop(caller),
+                            Optional<TValue<String>>::none()));
+            auto call = [&](Value arg) {
+                return thread->call_clovervm_function(fun.value(), arg);
+            };
+            auto check = [&](Value value, bool truth) {
+                Value expected = Value::None();
+                if(opcode == Bytecode::ToBool || opcode == Bytecode::ToBoolNot)
+                    expected = truth == (opcode == Bytecode::ToBool)
+                                   ? Value::True()
+                                   : Value::False();
+                else
+                {
+                    bool jump_true = opcode == Bytecode::JumpIfTrue ||
+                                     opcode == Bytecode::LoopJumpIfTrue;
+                    expected = truth == jump_true ? value : Value::None();
+                }
+                EXPECT_EQ(expected, call(value));
+            };
+            check(Value::from_smi(0), false);
+            check(Value::from_smi(7), true);
+            auto &caches = caller->inline_caches.operator_caches;
+            for(int i = 0; i < 2; ++i)
+                check(zero_float.value(), false);
+            EXPECT_FALSE(caches[index].trusted_handler.is_null());
+            TruthinessSafepointCheck polls{nullptr, caller, truthy.borrow(),
+                                           true};
+            context.vm().set_safepoint_callback_for_testing(
+                check_truthiness_callback_roots, &polls);
+            context.vm().start_forcing_safepoints(SafepointAction::TestPoll);
+            for(int i = 0; i < 2; ++i)
+                check(truthy.value(), true);
+            context.vm().stop_forcing_safepoints();
+            context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+            bool loop = opcode == Bytecode::LoopJumpIfTrue ||
+                        opcode == Bytecode::LoopJumpIfFalse;
+            EXPECT_EQ(loop ? 2u : 0u, polls.loop_polls);
+            EXPECT_TRUE(caches[index].matches_unary(truthy.value()));
+            for(int i = 0; i < 2; ++i)
+                check(falsy.value(), false);
+            EXPECT_TRUE(caches[index].matches_unary(falsy.value()));
+            EXPECT_EQ(nullptr, caches[0].operand_lookup_validity_cells[0]);
+            Value error = call(bad_bool.value());
+            ASSERT_TRUE(has_native_layout<ExceptionObject>(error));
+            EXPECT_EQ(thread->class_for_builtin_name(L"TypeError"),
+                      thread->class_of_value(error));
+            error = call(bad_len.value());
+            ASSERT_TRUE(has_native_layout<ExceptionObject>(error));
+            EXPECT_EQ(thread->class_for_builtin_name(L"ValueError"),
+                      thread->class_of_value(error));
+        }
+}
+
+TEST(Interpreter, range_prep_errors_dispatch_from_the_instruction_start)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    for(OperandWidth width:
+        {OperandWidth::Default, OperandWidth::Wide16, OperandWidth::Wide32})
+    {
+        SCOPED_TRACE(int(width));
+        RegisterIndex reg = width == OperandWidth::Default  ? -1
+                            : width == OperandWidth::Wide16 ? -129
+                                                            : -32769;
+        for(auto [opcode, bad_arg]: {std::pair{Bytecode::ForPrepRange1, 1},
+                                     std::pair{Bytecode::ForPrepRange2, 2},
+                                     std::pair{Bytecode::ForPrepRange3, 3},
+                                     std::pair{Bytecode::ForPrepRange3, 0}})
+        {
+            SCOPED_TRACE(bytecode_name(opcode));
+            SCOPED_TRACE(bad_arg);
+            auto builder = make_cell_test_builder(context, 0);
+            {
+                CodeObjectBuilder::TemporaryReg slots(builder,
+                                                      uint32_t(-reg) + 3);
+            }
+            CodeObject *code = builder.finalize().value();
+            code->constant_table.emplace_back(context.vm().get_range_builtin());
+            append_wide(code, Bytecode::Wide32, Bytecode::LdaConstant, {0});
+            append_wide(code, Bytecode::Wide32, Bytecode::Star, {reg});
+            for(int i = 1; i <= 3; ++i)
+            {
+                if(i == bad_arg)
+                {
+                    code->code.push_back(uint8_t(Bytecode::LdaNone));
+                    append_wide(code, Bytecode::Wide32, Bytecode::Star,
+                                {reg - i});
+                }
+                else
+                    append_wide(code, Bytecode::Wide32, Bytecode::MovSmi,
+                                {reg - i, 0});
+            }
+            uint32_t start = uint32_t(code->code.size());
+            if(width == OperandWidth::Default)
+                code->code.insert(code->code.end(),
+                                  {uint8_t(opcode), uint8_t(reg), 0, 0});
+            else
+                append_wide(code,
+                            width == OperandWidth::Wide16 ? Bytecode::Wide16
+                                                          : Bytecode::Wide32,
+                            opcode, {reg, 0});
+            code->code.push_back(uint8_t(Bytecode::Return));
+            // Only the opcode or prefix byte is protected, never the next PC.
+            code->exception_table.push_back(
+                {start, start + 1, uint32_t(code->code.size())});
+            append_wide(code, Bytecode::Wide32,
+                        Bytecode::DrainActiveExceptionInto, {-1});
+            append_wide(code, Bytecode::Wide32, Bytecode::Ldar, {-1});
+            code->code.push_back(uint8_t(Bytecode::Return));
+            code->source_offsets.resize(code->code.size());
+            Value error = thread->run_clovervm_code_object(code);
+            ASSERT_TRUE(has_native_layout<ExceptionObject>(error));
+            EXPECT_EQ(thread->class_for_builtin_name(bad_arg ? L"TypeError"
+                                                             : L"ValueError"),
+                      thread->class_of_value(error));
+        }
+    }
+}
+
+TEST(Interpreter, wide_local_and_cell_transfers)
+{
+    test::VmTestContext context;
+    std::wstring source = L"def run():\n" + wide_local_padding() + LR"(
+    local = 42
+    captured = local
+    def read():
+        return captured
+    assert read() == captured == 42
+    del local
+    del captured
+run()
+run
+)";
+    expect_wide_instructions(context.run_file(source.c_str()),
+                             {Bytecode::DelLocal, Bytecode::MakeCell,
+                              Bytecode::StoreCell, Bytecode::LoadCellChecked,
+                              Bytecode::DelCell});
+}
+
+TEST(Interpreter, wide_checked_locals_and_cells_report_the_deleted_name)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    for(Bytecode opcode: {Bytecode::LoadLocalChecked, Bytecode::DelLocal,
+                          Bytecode::LoadCellChecked, Bytecode::DelCell})
+    {
+        SCOPED_TRACE(bytecode_name(opcode));
+        // Reach Wide32 without compiling 32768 local assignments.
+        auto builder = make_cell_test_builder(context, 0);
+        Scope *scope = builder.get_local_scope_ptr();
+        scope->reserve_empty_slots(thread, 32768);
+        RegisterIndex slot = scope->register_slot_index_for_write(
+            thread, interned_string(thread, L"target"));
+        builder.emit_mov_smi(0, slot, 42).value();
+        if(opcode == Bytecode::LoadCellChecked || opcode == Bytecode::DelCell)
+        {
+            builder.emit_load_local_checked(0, slot).value();
+            builder.emit_del_local(0, slot).value();
+            builder.emit_make_cell(0, slot).value();
+            builder.emit_store_cell(0, slot).value();
+            builder.emit_load_cell_checked(0, slot).value();
+            builder.emit_del_cell(0, slot).value();
+            if(opcode == Bytecode::LoadCellChecked)
+                builder.emit_load_cell_checked(0, slot).value();
+            else
+                builder.emit_del_cell(0, slot).value();
+        }
+        else
+        {
+            builder.emit_del_local(0, slot).value();
+            if(opcode == Bytecode::LoadLocalChecked)
+                builder.emit_load_local_checked(0, slot).value();
+            else
+                builder.emit_del_local(0, slot).value();
+        }
+        builder.emit_return(0).value();
+        ASSERT_TRUE(thread->run_clovervm_code_object(builder.finalize().value())
+                        .is_exception_marker());
+        expect_thread_python_error(thread, L"UnboundLocalError",
+                                   L"cannot access local variable 'target' "
+                                   L"where it is not associated with a value");
+    }
+}
+
+TEST(Interpreter, wide_local_error_dispatches_from_the_prefix)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    auto builder = make_cell_test_builder(context, 0);
+    Scope *scope = builder.get_local_scope_ptr();
+    scope->reserve_empty_slots(context.thread(), 128);
+    RegisterIndex slot = scope->register_slot_index_for_write(
+        context.thread(), interned_string(context.thread(), L"target"));
+    uint32_t start = builder.emit_load_local_checked(0, slot).value();
+    builder.emit_return(0).value();
+    JumpTarget handler(&builder);
+    // Restrict lookup to the prefix byte to distinguish it from the opcode.
+    builder.add_exception_table_entry(start, start + 1, handler);
+    handler.resolve().value();
+    builder.emit_clear_active_exception(0).value();
+    builder.emit_lda_true(0).value();
+    builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    ASSERT_EQ(OperandWidth::Wide16, decode_instruction(*code, start).width());
+    EXPECT_EQ(Value::True(), context.thread()->run_clovervm_code_object(code));
 }
 
 TEST(Interpreter, cell_opcodes_box_and_update_slots)
@@ -14939,15 +15857,19 @@ TEST(Interpreter, checked_cell_opcodes_report_the_binding_scope)
     {
         OwnLocal,
         FreeVar,
+        WideFreeVar,
         OwnLocalAfterFreeVar,
     };
     for(Bytecode opcode: {Bytecode::LoadCellChecked, Bytecode::DelCell})
     {
         SCOPED_TRACE(bytecode_name(opcode));
-        for(Binding binding: {Binding::OwnLocal, Binding::FreeVar,
-                              Binding::OwnLocalAfterFreeVar})
+        for(Binding binding:
+            {Binding::OwnLocal, Binding::FreeVar, Binding::WideFreeVar,
+             Binding::OwnLocalAfterFreeVar})
         {
             SCOPED_TRACE(static_cast<int>(binding));
+            bool is_free =
+                binding == Binding::FreeVar || binding == Binding::WideFreeVar;
             test::VmTestContext context;
             ThreadState *thread = context.thread();
             ThreadState::ActivationScope activation(thread);
@@ -14959,7 +15881,10 @@ TEST(Interpreter, checked_cell_opcodes_report_the_binding_scope)
                     thread, context.vm().get_or_create_interned_string_value(
                                 L"unused_free"));
             }
-            uint32_t slot = scope->register_slot_index_for_write(
+            uint32_t n_free = binding == Binding::WideFreeVar ? 129 : 1;
+            if(is_free)
+                scope->reserve_empty_slots(thread, n_free - 1);
+            RegisterIndex slot = scope->register_slot_index_for_write(
                 thread, context.vm().get_or_create_interned_string_value(L"x"));
             StackRoot<TValue<Cell>> cell(
                 thread, thread->make_object_value<Cell>(Value::not_present()));
@@ -14967,33 +15892,24 @@ TEST(Interpreter, checked_cell_opcodes_report_the_binding_scope)
                 thread, Optional<TValue<Tuple>>::none());
             if(binding != Binding::OwnLocal)
             {
-                builder.set_n_freevars(1);
+                builder.set_n_freevars(n_free);
                 StackRoot<TValue<Tuple>> cells(
-                    thread, thread->make_object_value<Tuple>(1));
-                cells.extract()->initialize_item_unchecked(thread, 0,
-                                                           cell.raw_value());
+                    thread, thread->make_object_value<Tuple>(n_free));
+                for(uint32_t i = 0; i < n_free; ++i)
+                    cells.extract()->initialize_item_unchecked(
+                        thread, i, cell.raw_value());
                 closure = Optional<TValue<Tuple>>::some(cells.value());
             }
-            if(binding == Binding::FreeVar)
-            {
-                // Seed the slot explicitly until CopyFreeVars is available.
-                builder.emit_ldar(0, 0).value();
-                builder.emit_star(0, slot).value();
-            }
+            if(is_free)
+                builder.emit_copy_free_vars(0).value();
             else
-            {
                 builder.emit_make_cell(0, slot).value();
-            }
             if(opcode == Bytecode::LoadCellChecked)
-            {
                 builder.emit_load_cell_checked(0, slot).value();
-            }
             else
-            {
                 builder.emit_del_cell(0, slot).value();
-            }
             builder.emit_return(0).value();
-            auto code =
+            TValue<CodeObject> code =
                 TValue<CodeObject>::from_oop(builder.finalize().value());
             StackRoot<TValue<Function>> function(
                 thread, thread->make_object_value<Function>(
@@ -15003,7 +15919,7 @@ TEST(Interpreter, checked_cell_opcodes_report_the_binding_scope)
             EXPECT_EQ(Value::exception_marker(),
                       thread->call_clovervm_function(function.value(),
                                                      cell.raw_value()));
-            if(binding == Binding::FreeVar)
+            if(is_free)
             {
                 expect_thread_python_error(
                     thread, L"NameError",
@@ -15017,6 +15933,1859 @@ TEST(Interpreter, checked_cell_opcodes_report_the_binding_scope)
                     L"cannot access local variable 'x' where it is not "
                     L"associated with a value");
             }
+        }
+    }
+}
+
+namespace
+{
+    class WideOperands : public testing::TestWithParam<Bytecode>
+    {
+    protected:
+        test::VmTestContext context;
+        ThreadState::ActivationScope activation{context.thread()};
+        const RegisterIndex first =
+            GetParam() == Bytecode::Wide16 ? -129 : -32769;
+        const int32_t index = GetParam() == Bytecode::Wide16 ? 256 : 65536;
+        CodeObject *code = nullptr;
+
+        void SetUp() override
+        {
+            auto builder = make_cell_test_builder(context, 0);
+            {
+                // Reserve a method pair and two 256-argument windows.
+                CodeObjectBuilder::TemporaryReg slots(builder,
+                                                      uint32_t(-first) + 514);
+            }
+            code = builder.finalize().value();
+        }
+
+        void emit(Bytecode opcode, std::initializer_list<int32_t> operands)
+        {
+            append_wide(code, GetParam(), opcode, operands);
+        }
+
+        void emit_special_method(Bytecode opcode, const wchar_t *name)
+        {
+            ThreadState *thread = context.thread();
+            auto &constants = code->constant_table;
+            auto &caches = code->inline_caches.operator_caches;
+            if(caches.empty())
+            {
+                caches.resize(index);
+                constants.resize(index, Member<Value>(Value::None()));
+                constants.emplace_back(Value::from_oop(
+                    thread->class_for_builtin_name(L"IndexError")));
+                constants.emplace_back(
+                    interned_string(thread, L"missing hook").raw_value());
+            }
+            int32_t method = int32_t(constants.size());
+            constants.emplace_back(interned_string(thread, name).raw_value());
+            int32_t cache = int32_t(caches.size());
+            caches.emplace_back();
+            emit(opcode, {first, method, cache, index, index + 1});
+        }
+
+        void finish()
+        {
+            code->code.push_back(uint8_t(Bytecode::Return));
+            code->source_offsets.resize(code->code.size());
+        }
+
+        Value run()
+        {
+            finish();
+            return context.thread()->run_clovervm_code_object(code);
+        }
+    };
+}  // namespace
+
+INSTANTIATE_TEST_SUITE_P(Interpreter, WideOperands,
+                         testing::Values(Bytecode::Wide16, Bytecode::Wide32));
+
+TEST_P(WideOperands, conversions_resume_at_the_next_instruction)
+{
+    emit(Bytecode::CreateList, {first, 0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::LdaSmi, {17});
+    emit(Bytecode::ListAppend, {first});
+    emit(Bytecode::ToExactList, {first});
+    emit(Bytecode::Star, {first - 1});
+    emit(Bytecode::ToExactTuple, {first - 1});
+    emit(Bytecode::Star, {first - 2});
+    emit(Bytecode::ToExactTuple, {first - 2});
+    emit(Bytecode::ListExtend, {first});
+    emit(Bytecode::ToExactList, {first - 2});
+    emit(Bytecode::ListExtend, {first});
+    // A string takes the iterable helper rather than either direct copy path.
+    code->constant_table.emplace_back(
+        context.vm().get_or_create_interned_string_value(L"x").raw_value());
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::ListExtend, {first});
+    emit(Bytecode::ListToTuple, {first});
+    emit(Bytecode::Ldar, {first});
+    Value result = run();
+    ASSERT_TRUE(has_native_layout<Tuple>(result));
+    Tuple *tuple = native_cast<Tuple>(result);
+    ASSERT_EQ(4u, tuple->size());
+    for(size_t i = 0; i < 3; ++i)
+        EXPECT_EQ(Value::from_smi(17), tuple->item_unchecked(i));
+    EXPECT_EQ(L"x",
+              cl_test_string_to_wstring(TValue<String>::from_value_assumed(
+                  tuple->item_unchecked(3))));
+}
+
+TEST(Interpreter, wide_slice_operands_reach_getitem)
+{
+    test::VmTestContext context;
+    std::wstring source = LR"(
+class Bag:
+    def __getitem__(self, key):
+        return key.start, key.stop, key.step
+def read(bag):
+)" + wide_local_padding() +
+                          LR"(
+    return bag[3:5], bag[3:9:-2]
+assert read(Bag()) == ((3, 5, None), (3, 9, -2))
+read
+)";
+    expect_wide_instructions(
+        context.run_file(source.c_str()),
+        {Bytecode::CreateBinarySlice, Bytecode::CreateTernarySlice});
+}
+
+TEST_P(WideOperands, string_keyed_dict_operations)
+{
+    code->constant_table.emplace_back(
+        context.vm().get_or_create_interned_string_value(L"key").raw_value());
+    emit(Bytecode::CreateDict, {first, 0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first - 1});
+    emit(Bytecode::MovSmi, {first - 2, 91});
+    emit(Bytecode::DictTryStringKeyedInsertIfAbsent,
+         {first, first - 1, first - 2, first - 3});
+    emit(Bytecode::MovSmi, {first - 2, 72});
+    emit(Bytecode::DictTryStringKeyedSetDefault,
+         {first, first - 1, first - 2, first - 4});
+    emit(Bytecode::DictTryStringKeyedPop, {first, first - 1, first - 5});
+    emit(Bytecode::Star, {first - 6});
+    emit(Bytecode::CreateTuple, {first - 3, 4});
+    Value result = run();
+    ASSERT_TRUE(has_native_layout<Tuple>(result));
+    Tuple *values = native_cast<Tuple>(result);
+    ASSERT_EQ(4u, values->size());
+    EXPECT_EQ(Value::True(), values->item_unchecked(0));
+    EXPECT_EQ(Value::from_smi(91), values->item_unchecked(1));
+    EXPECT_EQ(Value::from_smi(91), values->item_unchecked(2));
+    EXPECT_EQ(Value::from_smi(TrustedDictBytecodeAccess::PopStringHit),
+              values->item_unchecked(3));
+}
+
+TEST_P(WideOperands, general_dict_probes_and_mutations)
+{
+    RegisterIndex dict = first, generation = first - 1, bucket = first - 2,
+                  tombstone = first - 3, hash = first - 4, key = first - 5,
+                  value = first - 6, entry = first - 7;
+    emit(Bytecode::CreateDict, {first, 0});
+    emit(Bytecode::Star, {dict});
+    emit(Bytecode::DictPromoteStringKeyed, {dict});
+    emit(Bytecode::MovSmi, {tombstone, -1});
+    // Consecutive small integer keys hash to distinct buckets across growth.
+    for(int32_t i = 0; i < 20; ++i)
+    {
+        emit(Bytecode::DictResizeForInsert, {dict});
+        emit(Bytecode::MovSmi, {key, i});
+        emit(Bytecode::MovSmi, {value, i + 100});
+        emit(Bytecode::MovSmi, {hash, i});
+        emit(Bytecode::Ldar, {hash});
+        emit(Bytecode::DictProbeStart, {dict, generation, bucket});
+        emit(Bytecode::DictProbeForInsert, {dict, bucket});
+        emit(Bytecode::Star, {-1});
+        emit(Bytecode::DictInsertNew,
+             {dict, bucket, tombstone, hash, key, value});
+    }
+    emit(Bytecode::Ldar, {hash});
+    emit(Bytecode::DictProbeStart, {dict, generation, bucket});
+    emit(Bytecode::DictProbeForLookup, {dict, bucket});
+    emit(Bytecode::Star, {entry});
+    emit(Bytecode::DictEntryKey, {dict});
+    emit(Bytecode::Star, {-2});
+    emit(Bytecode::DictEntryStillMatches,
+         {dict, generation, bucket, entry, key});
+    emit(Bytecode::Star, {-3});
+    emit(Bytecode::MovSmi, {value, 777});
+    emit(Bytecode::DictOverwriteEntry, {dict, entry, value});
+    emit(Bytecode::Ldar, {entry});
+    emit(Bytecode::DictEntryValue, {dict});
+    emit(Bytecode::Star, {-4});
+    emit(Bytecode::DictDeleteEntry, {dict, bucket});
+    emit(Bytecode::Ldar, {bucket});
+    emit(Bytecode::DictProbeAdvance, {dict});
+    emit(Bytecode::Star, {-5});
+    emit(Bytecode::MovSmi, {entry, 0});
+    emit(Bytecode::DictNextEntry, {dict, entry, first - 8});
+    emit(Bytecode::Mov, {-6, first - 9});
+    emit(Bytecode::Mov, {-7, dict});
+    emit(Bytecode::CreateTuple, {-1, 7});
+    Value result = run();
+    ASSERT_TRUE(has_native_layout<Tuple>(result));
+    Tuple *values = native_cast<Tuple>(result);
+    ASSERT_EQ(7u, values->size());
+    EXPECT_EQ(Value::from_smi(TrustedDictBytecodeAccess::InsertProbeEmpty),
+              values->item_unchecked(0));
+    EXPECT_EQ(Value::from_smi(19), values->item_unchecked(1));
+    EXPECT_EQ(Value::True(), values->item_unchecked(2));
+    EXPECT_EQ(Value::from_smi(777), values->item_unchecked(3));
+    EXPECT_EQ(Value::from_smi(20), values->item_unchecked(4));
+    EXPECT_EQ(Value::from_smi(100), values->item_unchecked(5));
+    EXPECT_EQ(19u, native_cast<Dict>(values->item_unchecked(6))->size());
+}
+
+TEST(Interpreter, wide_range_loops_preserve_arguments_on_fallback)
+{
+    test::VmTestContext context;
+    std::wstring source = L"def loops(values):\n" + wide_local_padding() + LR"(
+    seen = []
+    for i in range(1):
+        seen.append(i)
+    for i in range(5, 6):
+        seen.append(i)
+    for i in range(5, 3, -2):
+        seen.append(i)
+    for i in values:
+        seen.append(i)
+    return seen
+assert loops(range(8, 9)) == [0, 5, 5, 8]
+def range(*args):
+    return [args]
+assert loops([]) == [(1,), (5, 6), (5, 3, -2)]
+loops
+)";
+    expect_wide_instructions(context.run_file(source.c_str()),
+                             {Bytecode::ForPrepRange1, Bytecode::ForPrepRange2,
+                              Bytecode::ForPrepRange3, Bytecode::ForIterRange1,
+                              Bytecode::ForIterRangeStep});
+}
+
+TEST_P(WideOperands, jump_if_equal_smi_scales_only_the_immediate)
+{
+    int32_t low = GetParam() == Bytecode::Wide16 ? INT16_MIN : INT32_MIN;
+    int32_t high = GetParam() == Bytecode::Wide16 ? INT16_MAX : INT32_MAX;
+    emit(Bytecode::LdaSmi, {high});
+    emit(Bytecode::JumpIfEqualSmi, {high, 1});
+    code->code.push_back(uint8_t(Bytecode::Return));
+    // A truncated comparison would confuse the maximum with -1.
+    emit(Bytecode::LdaSmi, {-1});
+    emit(Bytecode::JumpIfEqualSmi, {high, 3});
+    code->code.insert(code->code.end(), {uint8_t(Bytecode::Jump), 1, 0,
+                                         uint8_t(Bytecode::Return)});
+    emit(Bytecode::LdaSmi, {low});
+    // Jump past a return, then branch backwards to it on an exact match.
+    code->code.insert(code->code.end(), {uint8_t(Bytecode::Jump), 1, 0,
+                                         uint8_t(Bytecode::Return)});
+    int32_t length = GetParam() == Bytecode::Wide16 ? 6 : 8;
+    emit(Bytecode::JumpIfEqualSmi, {low, -length - 1});
+    code->code.push_back(uint8_t(Bytecode::LdaNone));
+    EXPECT_EQ(Value::from_smi(low), run());
+}
+
+TEST(Interpreter, generated_calls_preserve_argument_counts_across_256)
+{
+    for(int count: {255, 256, 257})
+    {
+        SCOPED_TRACE(count);
+        test::VmTestContext context;
+        std::wstring positional = L"7";
+        std::wstring keywords = L"k0=8";
+        for(int i = 1; i < count; ++i)
+        {
+            positional += L", 9";
+            keywords += L", k" + std::to_wstring(i) + L"=10";
+        }
+        std::wstring source = LR"(
+def collect(*args, **kwargs):
+    assert args[0] == 7 and args[-1] == 9
+    if kwargs:
+        assert kwargs["k0"] == 8 and kwargs["k" + str(len(kwargs) - 1)] == 10
+    return len(args), len(kwargs)
+class C:
+    def collect(self, *args, **kwargs):
+        assert self is obj
+        return collect(*args, **kwargs)
+obj = C()
+def run():
+)";
+        std::wstring n = std::to_wstring(count);
+        for(std::wstring target: {L"collect", L"obj.collect"})
+        {
+            std::wstring call = L"    assert " + target + L"(" + positional;
+            source += call + L") == (" + n + L", 0)\n";
+            source +=
+                call + L", " + keywords + L") == (" + n + L", " + n + L")\n";
+        }
+        source += L"    return 42\nrun()\nrun()\n";
+        EXPECT_EQ(Value::from_smi(42), context.run_file(source.c_str()));
+    }
+}
+
+TEST(Interpreter, generated_expanded_calls_with_distant_registers)
+{
+    for(int padding: {128, 32768})
+    {
+        SCOPED_TRACE(padding);
+        test::VmTestContext context;
+        std::wstring source = LR"(
+def f(a, *, b, c):
+    return a + b + c
+class C:
+    def f(self, a, *, b, c):
+        return self.x + a + b + c
+class Hook:
+    def __get__(self, obj, owner):
+        return f
+class Callable:
+    __call__ = Hook()
+obj = C()
+obj.x = 1
+indirect = Callable()
+def run():
+    args = (10,)
+    kw = {"c": 12}
+    values = [)";
+        // Keep earlier list elements live so the calls need distant
+        // temporaries.
+        for(int i = 0; i < padding; ++i)
+            source += L"0,";
+        source +=
+            LR"((f(*args, b=20, **kw), obj.f(*args, b=20, **kw), indirect(*args, b=20, **kw))]
+    return values[-1]
+assert run() == (42, 43, 42)
+assert run() == (42, 43, 42)
+run
+)";
+        Value function = context.run_file(source.c_str());
+        ASSERT_NO_FATAL_FAILURE(expect_wide_instructions(
+            function,
+            {Bytecode::CallExpanded, Bytecode::CallMethodExpanded,
+             Bytecode::AddCallKeyword},
+            padding == 128 ? OperandWidth::Wide16 : OperandWidth::Wide32));
+        const auto &caches = native_cast<Function>(function)
+                                 ->code_object.extract()
+                                 ->inline_caches.expanded_call_caches;
+        ASSERT_EQ(3u, caches.size());
+        EXPECT_NE(nullptr, caches[0].binding_plan);
+        EXPECT_NE(nullptr, caches[1].binding_plan);
+        EXPECT_EQ(CallTargetGuardKind::Empty, caches[2].guard.kind);
+    }
+}
+
+TEST_P(WideOperands, ordinary_calls_with_large_argument_windows)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> target(thread, context.run_file(LR"(
+def collect(*args, **kwargs):
+    assert args[-256] == 1 and args[-1] == 256
+    if len(args) == 257:
+        assert args[0] == 77
+    if kwargs:
+        assert kwargs["k0"] == 257 and kwargs["k255"] == 512
+    return len(args) * 1000 + len(kwargs)
+collect
+)"));
+    ASSERT_FALSE(target.value().is_exception_marker());
+    constexpr int32_t count = 256;
+    StackRoot<TValue<Tuple>> names(thread,
+                                   thread->make_object_value<Tuple>(count));
+    for(int32_t i = 0; i < count; ++i)
+    {
+        TValue<String> name =
+            interned_string(thread, (L"k" + std::to_wstring(i)).c_str());
+        names.extract()->initialize_item_unchecked(thread, i, name.raw_value());
+    }
+    code->constant_table.emplace_back(target.value());
+    code->constant_table.resize(index, Member<Value>(Value::None()));
+    code->constant_table.emplace_back(names.value().raw_value());
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::MovSmi, {first - 1, 77});
+    for(int32_t i = 0; i < 2 * count; ++i)
+        emit(Bytecode::MovSmi, {first - 2 - i, i + 1});
+    auto &positional = code->inline_caches.function_call_caches;
+    auto &keyword = code->inline_caches.keyword_call_caches;
+    positional.resize(index + 2);
+    keyword.resize(index + 2);
+    RegisterIndex args = first - 2;
+    RegisterIndex keywords = args - count;
+    emit(Bytecode::CallPositional, {first, args, count, index});
+    emit(Bytecode::Star, {-1});
+    emit(Bytecode::CallMethodPositional, {first, count, index + 1});
+    emit(Bytecode::Star, {-2});
+    emit(Bytecode::CallKeyword,
+         {first, args, count, keywords, count, index, index});
+    emit(Bytecode::Star, {-3});
+    emit(Bytecode::CallMethodKeyword,
+         {first, count, keywords, count, index, index + 1});
+    emit(Bytecode::Star, {-4});
+    emit(Bytecode::CreateTuple, {-1, 4});
+    finish();
+    for(int pass = 0; pass < 2; ++pass)
+    {
+        Value result = thread->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        ASSERT_EQ(4u, values->size());
+        int i = 0;
+        for(int value: {256000, 257000, 256256, 257256})
+            EXPECT_EQ(Value::from_smi(value), values->item_unchecked(i++));
+    }
+    for(int i = 0; i < 2; ++i)
+    {
+        EXPECT_EQ(CallTargetGuardKind::ExactCallable,
+                  positional[index + i].guard.kind);
+        EXPECT_EQ(CallTargetGuardKind::ExactCallable,
+                  keyword[index + i].guard.kind);
+        EXPECT_EQ(count + i, positional[index + i].n_args);
+        EXPECT_EQ(count + i, keyword[index + i].n_pos_args);
+        EXPECT_EQ(count, keyword[index + i].n_kw_args);
+    }
+}
+
+TEST(Interpreter, wide_calls_with_callable_instances_and_descriptor_reentry)
+{
+    test::VmTestContext context;
+    std::wstring source = LR"(
+class Callable:
+    def __call__(self, x, k=0):
+        return x * 10 + k
+def target(x, k=0):
+    return x * 10 + k
+class Hook:
+    def __get__(self, obj, owner):
+        return target
+class Indirect:
+    __call__ = Hook()
+class Holder: pass
+def run(fn, obj):
+)" + wide_local_padding() +
+                          LR"(
+    return fn(4), obj.fn(4), fn(4, k=2), obj.fn(4, k=2)
+obj = Holder()
+)";
+    for(auto [name, guard]:
+        {std::pair{L"Callable", CallTargetGuardKind::ReceiverShape},
+         std::pair{L"Indirect", CallTargetGuardKind::Empty}})
+    {
+        SCOPED_TRACE(int(guard));
+        std::wstring program = source + L"fn = " + name + LR"(()
+obj.fn = fn
+assert run(fn, obj) == (40, 40, 42, 42)
+assert run(fn, obj) == (40, 40, 42, 42)
+run
+)";
+        Value function = context.run_file(program.c_str());
+        ASSERT_NO_FATAL_FAILURE(expect_wide_instructions(
+            function, {Bytecode::CallPositional, Bytecode::CallMethodPositional,
+                       Bytecode::CallKeyword, Bytecode::CallMethodKeyword}));
+        const auto &caches = native_cast<Function>(function)
+                                 ->code_object.extract()
+                                 ->inline_caches;
+        ASSERT_EQ(2u, caches.function_call_caches.size());
+        ASSERT_EQ(2u, caches.keyword_call_caches.size());
+        for(const auto &cache: caches.function_call_caches)
+            EXPECT_EQ(guard, cache.guard.kind);
+        for(const auto &cache: caches.keyword_call_caches)
+            EXPECT_EQ(guard, cache.guard.kind);
+    }
+}
+
+TEST_P(WideOperands, ordinary_calls_with_fixed_arity)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> target(thread, context.run_file(LR"(
+def pair(a, b):
+    return a * 10 + b
+pair
+)"));
+    ASSERT_FALSE(target.value().is_exception_marker());
+    code->constant_table.emplace_back(target.value());
+    auto &caches = code->inline_caches.function_call_caches;
+    caches.resize(index + 2);
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::MovSmi, {first - 1, 7});
+    emit(Bytecode::MovSmi, {first - 2, 4});
+    emit(Bytecode::MovSmi, {first - 3, 2});
+    emit(Bytecode::CallPositional, {first, first - 2, 2, index});
+    emit(Bytecode::Star, {-1});
+    emit(Bytecode::CallMethodPositional, {first, 1, index + 1});
+    emit(Bytecode::Star, {-2});
+    emit(Bytecode::CreateTuple, {-1, 2});
+    finish();
+    for(int pass = 0; pass < 2; ++pass)
+    {
+        Value result = thread->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        ASSERT_EQ(2u, values->size());
+        EXPECT_EQ(Value::from_smi(42), values->item_unchecked(0));
+        EXPECT_EQ(Value::from_smi(74), values->item_unchecked(1));
+        for(int i = 0; i < 2; ++i)
+        {
+            EXPECT_EQ(CallTargetGuardKind::ExactCallable,
+                      caches[index + i].guard.kind);
+            EXPECT_EQ(FunctionCallAdaptation::FixedArity,
+                      caches[index + i].adaptation);
+        }
+    }
+}
+
+TEST(Interpreter, wide_positional_count_is_checked_during_binding)
+{
+    std::wstring source = L"def target(): return 0\ntarget(";
+    for(int i = 0; i < 256; ++i)
+        source += L"1,";
+    source += L")\n";
+    expect_python_error(source.c_str(), L"TypeError",
+                        L"wrong number of arguments");
+}
+
+TEST(Interpreter, wide_expanded_call_rejects_non_string_keywords)
+{
+    std::wstring source = L"def target(**kwargs): return kwargs\ndef run():\n" +
+                          wide_local_padding() +
+                          L"    return target(**{1: 2})\nrun()\n";
+    expect_python_error(source.c_str(), L"TypeError",
+                        L"keywords must be strings");
+}
+
+TEST_P(WideOperands, special_method_arguments_and_reentry)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> receiver(thread, context.run_file(LR"(
+class Hook:
+    def __get__(self, obj, owner):
+        return obj.three
+
+class Receiver:
+    indirect = Hook()
+    def zero(self):
+        return 7
+    def one(self, a):
+        return a
+    def two(self, a, b):
+        return a * 10 + b
+    def three(self, a, b, c):
+        return a * 100 + b * 10 + c
+    def adapted(self, a, b, c, d=4):
+        return a * 1000 + b * 100 + c * 10 + d
+Receiver()
+)"));
+    ASSERT_FALSE(receiver.value().is_exception_marker());
+    code->constant_table.emplace_back(receiver.value());
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    for(int i = 1; i <= 3; ++i)
+        emit(Bytecode::MovSmi, {first - i, i});
+    emit_special_method(Bytecode::CallSpecialMethod0, L"zero");
+    emit(Bytecode::Star, {-1});
+    emit_special_method(Bytecode::CallSpecialMethod1, L"one");
+    emit(Bytecode::Star, {-2});
+    emit_special_method(Bytecode::CallSpecialMethod2, L"two");
+    emit(Bytecode::Star, {-3});
+    emit_special_method(Bytecode::CallSpecialMethod3, L"three");
+    emit(Bytecode::Star, {-4});
+    emit_special_method(Bytecode::CallSpecialMethod3, L"adapted");
+    emit(Bytecode::Star, {-5});
+    emit_special_method(Bytecode::CallSpecialMethod3, L"indirect");
+    emit(Bytecode::Star, {-6});
+    emit(Bytecode::CreateTuple, {-1, 6});
+    finish();
+    for(int pass = 0; pass < 2; ++pass)
+    {
+        Value result = thread->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        ASSERT_EQ(6u, values->size());
+        int i = 0;
+        for(int expected: {7, 1, 12, 123, 1234, 123})
+            EXPECT_EQ(Value::from_smi(expected), values->item_unchecked(i++));
+        auto &caches = code->inline_caches.operator_caches;
+        for(int j = 0; j < 5; ++j)
+            EXPECT_NE(nullptr, caches[index + j].function);
+        EXPECT_EQ(FunctionCallAdaptation::Defaultable,
+                  caches[index + 4].adaptation);
+    }
+}
+
+TEST_P(WideOperands, special_method_trusted_handlers)
+{
+    code->constant_table.emplace_back(
+        context.thread()->make_object_value<Float>(7.5).raw_value());
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    emit_special_method(Bytecode::CallSpecialMethod0, L"__neg__");
+    emit(Bytecode::Star, {-1});
+    emit(Bytecode::MovSmi, {first - 1, 0});
+    emit(Bytecode::CreateList, {first - 1, 1});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::MovSmi, {first - 2, 42});
+    emit_special_method(Bytecode::CallSpecialMethod2, L"__setitem__");
+    emit_special_method(Bytecode::CallSpecialMethod1, L"__getitem__");
+    emit(Bytecode::Star, {-2});
+    emit(Bytecode::CreateTuple, {-1, 2});
+    finish();
+    for(int pass = 0; pass < 2; ++pass)
+    {
+        Value result = context.thread()->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        ASSERT_EQ(2u, values->size());
+        ASSERT_TRUE(has_native_layout<Float>(values->item_unchecked(0)));
+        EXPECT_DOUBLE_EQ(-7.5,
+                         values->item_unchecked(0).get_ptr<Float>()->value());
+        EXPECT_EQ(Value::from_smi(42), values->item_unchecked(1));
+        auto &caches = code->inline_caches.operator_caches;
+        for(int i = 0; i < 3; ++i)
+            EXPECT_FALSE(caches[index + i].trusted_handler.is_null()) << i;
+    }
+}
+
+TEST_P(WideOperands, special_method_missing_exception)
+{
+    emit(Bytecode::MovSmi, {first, 7});
+    emit_special_method(Bytecode::CallSpecialMethod0, L"absent");
+    ASSERT_TRUE(run().is_exception_marker());
+    expect_thread_python_error(context.thread(), L"IndexError",
+                               L"missing hook");
+}
+
+namespace
+{
+    class WideBinaryOperators : public WideOperands
+    {
+    protected:
+        void SetUp() override
+        {
+            auto builder = make_cell_test_builder(context, 0);
+            {
+                CodeObjectBuilder::TemporaryReg slots(builder,
+                                                      uint32_t(-first));
+            }
+            // Reserve scanned continuation slots before installing wide
+            // bundles.
+            uint32_t start =
+                builder.emit_operator_smi(0, Bytecode::AddSmi, 1).value();
+            code = builder.finalize().value();
+            code->code.resize(start);
+            code->inline_caches.operator_caches.resize(index + 10);
+        }
+    };
+}  // namespace
+
+INSTANTIATE_TEST_SUITE_P(Interpreter, WideBinaryOperators,
+                         testing::Values(Bytecode::Wide16, Bytecode::Wide32));
+
+TEST_P(WideBinaryOperators,
+       arithmetic_dispatch_selects_ordinary_and_inplace_methods)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> receiver(thread, context.run_file(LR"(
+class Probe:
+    def __sub__(self, x): return x + 1
+    def __isub__(self, x): return x + 2
+    def __mul__(self, x): return x + 3
+    def __imul__(self, x): return x + 4
+    def __matmul__(self, x): return x + 5
+    def __imatmul__(self, x): return x + 6
+    def __truediv__(self, x): return x + 7
+    def __itruediv__(self, x): return x + 8
+    def __floordiv__(self, x): return x + 9
+    def __ifloordiv__(self, x): return x + 10
+    def __pow__(self, x): return x + 11
+    def __ipow__(self, x): return x + 12
+    def __lshift__(self, x): return x + 13
+    def __ilshift__(self, x): return x + 14
+    def __rshift__(self, x): return x + 15
+    def __irshift__(self, x): return x + 16
+    def __mod__(self, x): return x + 17
+    def __imod__(self, x): return x + 18
+    def __or__(self, x): return x + 19
+    def __ior__(self, x): return x + 20
+    def __and__(self, x): return x + 21
+    def __iand__(self, x): return x + 22
+    def __xor__(self, x): return x + 23
+    def __ixor__(self, x): return x + 24
+Probe()
+)"));
+    ASSERT_FALSE(receiver.value().is_exception_marker());
+    code->constant_table.emplace_back(receiver.value());
+    auto &caches = code->inline_caches.operator_caches;
+    caches.resize(index + 44);
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    struct Family
+    {
+        Bytecode reg;
+        Bytecode smi;
+    };
+    constexpr Family families[] = {
+        {Bytecode::Sub, Bytecode::SubSmi},
+        {Bytecode::Mul, Bytecode::MulSmi},
+        {Bytecode::MatMul, Bytecode::Invalid},
+        {Bytecode::TrueDiv, Bytecode::Invalid},
+        {Bytecode::FloorDiv, Bytecode::FloorDivSmi},
+        {Bytecode::BinaryPow, Bytecode::BinaryPowSmi},
+        {Bytecode::LShift, Bytecode::LShiftSmi},
+        {Bytecode::RShift, Bytecode::RShiftSmi},
+        {Bytecode::Mod, Bytecode::ModSmi},
+        {Bytecode::Or, Bytecode::OrSmi},
+        {Bytecode::And, Bytecode::AndSmi},
+        {Bytecode::Xor, Bytecode::XorSmi},
+    };
+    std::vector<int32_t> expected;
+    int32_t method = 0;
+    for(auto [reg, smi]: families)
+    {
+        // Each in-place opcode immediately follows its ordinary partner.
+        for(int variant = 0; variant < 2; ++variant)
+        {
+            ++method;
+            int32_t site = int32_t(expected.size());
+            emit(Bytecode::LdaSmi, {first});
+            emit(Bytecode(uint8_t(reg) + variant), {first, index + site});
+            emit(Bytecode::Star, {-1 - site});
+            expected.push_back(first + method);
+            if(smi == Bytecode::Invalid)
+                continue;
+            int32_t rhs = smi == Bytecode::LShiftSmi ? 63 : first;
+            ++site;
+            emit(Bytecode::Ldar, {first});
+            emit(Bytecode(uint8_t(smi) + variant), {rhs, index + site});
+            emit(Bytecode::Star, {-1 - site});
+            expected.push_back(rhs + method);
+        }
+    }
+    ASSERT_EQ(44u, expected.size());
+    emit(Bytecode::CreateTuple, {-1, int32_t(expected.size())});
+    finish();
+    for(int pass = 0; pass < 2; ++pass)
+    {
+        Value result = thread->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        ASSERT_EQ(expected.size(), values->size());
+        for(size_t i = 0; i < expected.size(); ++i)
+        {
+            EXPECT_EQ(Value::from_smi(expected[i]), values->item_unchecked(i))
+                << i;
+            EXPECT_NE(nullptr, caches[index + i].function) << i;
+        }
+    }
+}
+
+TEST_P(WideBinaryOperators, arithmetic_smi_boundaries_and_promotion)
+{
+    int32_t low = GetParam() == Bytecode::Wide16 ? INT16_MIN : INT32_MIN;
+    int32_t high = GetParam() == Bytecode::Wide16 ? INT16_MAX : INT32_MAX;
+    struct Case
+    {
+        Bytecode reg;
+        Bytecode smi;
+        int64_t left;
+        int32_t right;
+        int64_t expected;
+    };
+    const Case cases[] = {
+        {Bytecode::Sub, Bytecode::SubSmi, 1, low, 1 - int64_t(low)},
+        {Bytecode::Sub, Bytecode::SubSmi, kMinSmi, high, kMinSmi - high},
+        {Bytecode::Mul, Bytecode::MulSmi, 3, low, 3 * int64_t(low)},
+        {Bytecode::Mul, Bytecode::MulSmi, kMinSmi, 2, kMinSmi * 2},
+        {Bytecode::FloorDiv, Bytecode::FloorDivSmi, 7, low, -1},
+        {Bytecode::FloorDiv, Bytecode::FloorDivSmi, kMinSmi, -1, -kMinSmi},
+        {Bytecode::Mod, Bytecode::ModSmi, 7, low, low + 7},
+        {Bytecode::LShift, Bytecode::LShiftSmi, 0, 63, 0},
+        {Bytecode::LShift, Bytecode::LShiftSmi, 1, 62, int64_t{1} << 62},
+        {Bytecode::RShift, Bytecode::RShiftSmi, -3, high, -1},
+        {Bytecode::RShift, Bytecode::RShiftSmi, 7, 64, 0},
+        {Bytecode::And, Bytecode::AndSmi, -1, low, low},
+        {Bytecode::Or, Bytecode::OrSmi, 3, low, low + 3},
+        {Bytecode::Xor, Bytecode::XorSmi, -1, high, low},
+        {Bytecode::BinaryPow, Bytecode::BinaryPowSmi, 2, 10, 1024},
+    };
+    constexpr int32_t count = 2 * std::size(cases);
+    code->inline_caches.operator_caches.resize(index + count);
+    int32_t site = 0;
+    for(auto [reg, smi, left, right, expected]: cases)
+    {
+        int32_t constant = int32_t(code->constant_table.size());
+        code->constant_table.emplace_back(Value::from_smi(left));
+        emit(Bytecode::LdaConstant, {constant});
+        emit(Bytecode::Star, {first});
+        emit(Bytecode::LdaSmi, {right});
+        emit(reg, {first, index + site});
+        emit(Bytecode::Star, {-1 - site});
+        ++site;
+        emit(Bytecode::Ldar, {first});
+        emit(smi, {right, index + site});
+        emit(Bytecode::Star, {-1 - site});
+        ++site;
+    }
+    emit(Bytecode::CreateTuple, {-1, count});
+    finish();
+    for(int pass = 0; pass < 2; ++pass)
+    {
+        Value result = context.thread()->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        ASSERT_EQ(count, values->size());
+        for(int32_t i = 0; i < count; ++i)
+        {
+            SCOPED_TRACE(i);
+            Value value = values->item_unchecked(i);
+            int64_t expected = cases[i / 2].expected;
+            if(expected >= kMinSmi && expected < -kMinSmi)
+                EXPECT_EQ(Value::from_smi(expected), value);
+            else
+            {
+                ASSERT_TRUE(has_native_layout<BigInt>(value));
+                EXPECT_EQ(expected,
+                          bigint_to_int64(context.thread(),
+                                          value.get_ptr<BigInt>()->view())
+                              .value());
+            }
+        }
+    }
+}
+
+TEST_P(WideBinaryOperators, arithmetic_errors)
+{
+    ThreadState *thread = context.thread();
+    size_t start = code->code.size();
+    for(Bytecode opcode:
+        {Bytecode::FloorDiv, Bytecode::FloorDivSmi, Bytecode::Mod,
+         Bytecode::ModSmi, Bytecode::TrueDiv, Bytecode::LShift,
+         Bytecode::RShift, Bytecode::RShiftSmi})
+    {
+        SCOPED_TRACE(bytecode_name(opcode));
+        bool shift = opcode == Bytecode::LShift || opcode == Bytecode::RShift ||
+                     opcode == Bytecode::RShiftSmi;
+        int32_t rhs = shift ? first : 0;
+        code->code.resize(start);
+        if(bytecode_info(opcode).format ==
+           BytecodeFormat::SmiOperatorCacheWithContinuation)
+        {
+            emit(Bytecode::LdaSmi, {7});
+            emit(opcode, {rhs, index});
+        }
+        else
+        {
+            emit(Bytecode::MovSmi, {first, 7});
+            emit(Bytecode::LdaSmi, {rhs});
+            emit(opcode, {first, index});
+        }
+        ASSERT_TRUE(run().is_exception_marker());
+        expect_thread_python_error(
+            thread, shift ? L"ValueError" : L"ZeroDivisionError",
+            shift ? L"negative shift count" : L"division by zero");
+        thread->clear_pending_exception();
+    }
+}
+
+TEST(Interpreter, wide_matrix_multiply_retries_reflected_method)
+{
+    test::VmTestContext context;
+    std::wstring source = LR"(
+class Left:
+    def __imatmul__(self, other):
+        self.tried = other
+        return NotImplemented
+    def __matmul__(self, other):
+        assert self.tried is other
+        return NotImplemented
+class Right:
+    def __rmatmul__(self, other):
+        assert other.tried is self
+        return 42
+def multiply(left, right):
+)" + wide_local_padding() +
+                          LR"(
+    result = left
+    result @= right
+    return result
+assert multiply(Left(), Right()) == 42
+assert multiply(Left(), Right()) == 42
+multiply
+)";
+    expect_wide_instructions(context.run_file(source.c_str()),
+                             {Bytecode::InPlaceMatMul});
+}
+
+TEST_P(WideBinaryOperators, fast_paths_skip_the_prefixed_continuation)
+{
+    int32_t immediate = GetParam() == Bytecode::Wide16 ? INT16_MIN : INT32_MIN;
+    emit(Bytecode::MovSmi, {first, 7});
+    emit(Bytecode::LdaSmi, {1});
+    emit(Bytecode::Add, {first, index});
+    emit(Bytecode::InPlaceAdd, {first, index + 1});
+    emit(Bytecode::AddSmi, {immediate, index + 2});
+    emit(Bytecode::InPlaceAddSmi, {42, index + 3});
+    emit(Bytecode::Star, {-1});
+    int32_t i = 0;
+    for(Bytecode opcode: {Bytecode::TestEqual, Bytecode::TestNotEqual,
+                          Bytecode::TestLess, Bytecode::TestLessEqual,
+                          Bytecode::TestGreater, Bytecode::TestGreaterEqual})
+    {
+        emit(Bytecode::LdaSmi, {8});
+        emit(opcode, {first, index + 4 + i});
+        emit(Bytecode::Star, {-2 - i});
+        ++i;
+    }
+    emit(Bytecode::CreateTuple, {-1, 7});
+    Value result = run();
+    ASSERT_TRUE(has_native_layout<Tuple>(result));
+    Tuple *values = native_cast<Tuple>(result);
+    ASSERT_EQ(7u, values->size());
+    EXPECT_EQ(Value::from_smi(immediate + 57), values->item_unchecked(0));
+    i = 1;
+    for(bool expected: {false, true, true, true, false, false})
+        EXPECT_EQ(expected ? Value::True() : Value::False(),
+                  values->item_unchecked(i++));
+}
+
+TEST_P(WideBinaryOperators, overflow_restores_accumulator_and_uses_wide_cache)
+{
+    code->constant_table.emplace_back(Value::from_smi(kMinSmi));
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::AddSmi, {first, index});
+    emit(Bytecode::Star, {-1});
+    emit(Bytecode::MovSmi, {first, first});
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Add, {first, index + 1});
+    emit(Bytecode::Star, {-2});
+    emit(Bytecode::CreateTuple, {-1, 2});
+    finish();
+    for(int pass = 0; pass < 2; ++pass)
+    {
+        Value result = context.thread()->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        ASSERT_EQ(2u, values->size());
+        for(int i = 0; i < 2; ++i)
+        {
+            Value promoted = values->item_unchecked(i);
+            ASSERT_TRUE(has_native_layout<BigInt>(promoted));
+            EXPECT_EQ(kMinSmi + first,
+                      bigint_to_int64(context.thread(),
+                                      promoted.get_ptr<BigInt>()->view())
+                          .value());
+            EXPECT_FALSE(code->inline_caches.operator_caches[index + i]
+                             .trusted_handler.is_null());
+        }
+    }
+}
+
+TEST_P(WideBinaryOperators, retry_preserves_immediate_and_reflected_operands)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> inputs(thread, context.run_file(LR"(
+class Left:
+    def __iadd__(self, other):
+        self.tried = other
+        return NotImplemented
+    def __add__(self, other):
+        assert self.tried == other
+        if isinstance(other, int):
+            return other
+        return NotImplemented
+    def __lt__(self, other):
+        return NotImplemented
+
+class Right:
+    def __radd__(self, other):
+        assert other.tried is self
+        return 42
+    def __gt__(self, other):
+        assert other.tried is self
+        return 73
+
+(Left(), Right())
+)"));
+    ASSERT_TRUE(has_native_layout<Tuple>(inputs.value()));
+    for(int i = 0; i < 2; ++i)
+        code->constant_table.emplace_back(
+            native_cast<Tuple>(inputs.value())->item_unchecked(i));
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::InPlaceAddSmi, {first, index});
+    emit(Bytecode::Star, {-1});
+    emit(Bytecode::LdaConstant, {1});
+    emit(Bytecode::InPlaceAdd, {first, index + 1});
+    emit(Bytecode::Star, {-2});
+    emit(Bytecode::LdaConstant, {1});
+    emit(Bytecode::TestLess, {first, index + 2});
+    emit(Bytecode::Star, {-3});
+    emit(Bytecode::CreateTuple, {-1, 3});
+    finish();
+    for(int pass = 0; pass < 2; ++pass)
+    {
+        Value result = thread->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        ASSERT_EQ(3u, values->size());
+        EXPECT_EQ(Value::from_smi(first), values->item_unchecked(0));
+        EXPECT_EQ(Value::from_smi(42), values->item_unchecked(1));
+        EXPECT_EQ(Value::from_smi(73), values->item_unchecked(2));
+    }
+}
+
+TEST_P(WideBinaryOperators, exception_from_retry_after_descriptor_reentry)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> left(thread, context.run_file(LR"(
+def fail(other):
+    if other < -128:
+        raise ValueError("wide retry")
+
+class Hook:
+    def __get__(self, obj, owner):
+        return fail
+
+class Left:
+    def __iadd__(self, other):
+        return NotImplemented
+    __add__ = Hook()
+Left()
+)"));
+    ASSERT_FALSE(left.value().is_exception_marker());
+    code->constant_table.emplace_back(left.value());
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::InPlaceAddSmi, {first, index});
+    ASSERT_TRUE(run().is_exception_marker());
+    expect_thread_python_error(thread, L"ValueError", L"wide retry");
+}
+
+namespace
+{
+    class WideTernaryPow : public WideOperands
+    {
+    protected:
+        void SetUp() override
+        {
+            auto builder = make_cell_test_builder(context, 0);
+            uint32_t start;
+            {
+                CodeObjectBuilder::TemporaryReg slots(builder,
+                                                      uint32_t(-first) + 1);
+                // Reserve the scanned resume and modulus slots before replacing
+                // the compact bundle with its wide counterpart.
+                start = builder
+                            .emit_ternary_operator(0, Bytecode::TernaryPow,
+                                                   slots[0], slots[1])
+                            .value();
+            }
+            code = builder.finalize().value();
+            code->code.resize(start);
+            code->inline_caches.operator_caches.resize(index + 1);
+        }
+    };
+}  // namespace
+
+INSTANTIATE_TEST_SUITE_P(Interpreter, WideTernaryPow,
+                         testing::Values(Bytecode::Wide16, Bytecode::Wide32));
+
+TEST_P(WideTernaryPow, modular_power_and_cached_error_in_operator_head)
+{
+    ThreadState *thread = context.thread();
+    emit(Bytecode::MovSmi, {first, 2});
+    emit(Bytecode::MovSmi, {first - 1, 10});
+    code->constant_table.emplace_back(Value::from_smi(17));
+    emit(Bytecode::LdaConstant, {0});
+    uint32_t start = uint32_t(code->code.size());
+    emit(Bytecode::TernaryPow, {first, first - 1, index});
+    // int.__pow__ uses a call frame. Unwinding attributes its exception
+    // to the last byte before the saved continuation.
+    uint32_t continuation =
+        start +
+        read_bytecode_header(code->code.data() + start).layout().entry_length();
+    code->code.push_back(uint8_t(Bytecode::Return));
+    code->exception_table.push_back(
+        {start, continuation, uint32_t(code->code.size())});
+    emit(Bytecode::DrainActiveExceptionInto, {first});
+    emit(Bytecode::Ldar, {first});
+    finish();
+    for(int pass = 0; pass < 2; ++pass)
+        EXPECT_EQ(Value::from_smi(4), thread->run_clovervm_code_object(code));
+    code->constant_table[0] = Value::from_smi(0);
+    Value error = thread->run_clovervm_code_object(code);
+    ASSERT_TRUE(has_native_layout<ExceptionObject>(error));
+    EXPECT_EQ(thread->class_for_builtin_name(L"ValueError"),
+              thread->class_of_value(error));
+}
+
+TEST_P(WideTernaryPow, reflected_descriptor_preserves_operands_on_retry)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> inputs(thread, context.run_file(LR"(
+class Mod: pass
+class Left:
+    def __pow__(self, other, mod):
+        mod.base = self
+        mod.exponent = other
+        return NotImplemented
+class Hook:
+    def __get__(self, obj, owner):
+        assert obj is exponent
+        return reflected
+def reflected(other, mod):
+    assert mod is modulus
+    assert other is mod.base is base
+    assert mod.exponent is exponent
+    return 73
+class Right:
+    __rpow__ = Hook()
+base = Left()
+exponent = Right()
+modulus = Mod()
+(base, exponent, modulus)
+)"));
+    ASSERT_TRUE(has_native_layout<Tuple>(inputs.value()));
+    for(int i = 0; i < 3; ++i)
+        code->constant_table.emplace_back(
+            native_cast<Tuple>(inputs.value())->item_unchecked(i));
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::LdaConstant, {1});
+    emit(Bytecode::Star, {first - 1});
+    emit(Bytecode::LdaConstant, {2});
+    emit(Bytecode::TernaryPow, {first, first - 1, index});
+    finish();
+    for(int pass = 0; pass < 2; ++pass)
+    {
+        EXPECT_EQ(Value::from_smi(73), thread->run_clovervm_code_object(code));
+        const auto &caches = code->inline_caches.operator_caches;
+        EXPECT_NE(nullptr, caches[index].function);
+        EXPECT_EQ(nullptr, caches[0].function);
+    }
+}
+
+TEST_P(WideOperands, unary_smi_fast_paths_and_negation_overflow)
+{
+    auto &caches = code->inline_caches.operator_caches;
+    caches.resize(index + 4);
+    code->constant_table.emplace_back(Value::from_smi(kMinSmi));
+    emit(Bytecode::LdaSmi, {13});
+    emit(Bytecode::Neg, {index});
+    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Pos, {index + 1});
+    emit(Bytecode::Star, {-2});
+    emit(Bytecode::Invert, {index + 2});
+    emit(Bytecode::Star, {-3});
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Neg, {index + 3});
+    emit(Bytecode::Star, {-4});
+    emit(Bytecode::CreateTuple, {-1, 4});
+    finish();
+    for(int i = 0; i < 2; ++i)
+    {
+        Value result = context.thread()->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        EXPECT_EQ(Value::from_smi(-13), values->item_unchecked(0));
+        EXPECT_EQ(Value::from_smi(-13), values->item_unchecked(1));
+        EXPECT_EQ(Value::from_smi(12), values->item_unchecked(2));
+        Value promoted = values->item_unchecked(3);
+        ASSERT_TRUE(has_native_layout<BigInt>(promoted));
+        EXPECT_EQ(-kMinSmi, bigint_to_int64(context.thread(),
+                                            promoted.get_ptr<BigInt>()->view())
+                                .value());
+        for(int32_t site = 0; site < 3; ++site)
+            EXPECT_TRUE(caches[index + site].trusted_handler.is_null());
+        EXPECT_FALSE(caches[index + 3].trusted_handler.is_null());
+    }
+}
+
+TEST(Interpreter, wide_unary_calls_resume_after_wide_cache_indices)
+{
+    test::VmTestContext context;
+    std::wstring source = LR"(
+class Operand:
+    def __neg__(self): return 11
+    def __pos__(self): return 22
+    def __invert__(self): return 33
+def run(obj):
+)";
+    for(int i = 0; i < 256; ++i)
+        source += L"    -1\n";
+    source += LR"(
+    return -obj, +obj, ~obj
+obj = Operand()
+assert run(obj) == (11, 22, 33)
+assert run(obj) == (11, 22, 33)
+run
+)";
+    Value function = context.run_file(source.c_str());
+    ASSERT_NO_FATAL_FAILURE(expect_wide_instructions(
+        function, {Bytecode::Neg, Bytecode::Pos, Bytecode::Invert}));
+    const auto &caches = native_cast<Function>(function)
+                             ->code_object.extract()
+                             ->inline_caches.operator_caches;
+    ASSERT_EQ(259u, caches.size());
+    for(int i = 0; i < 3; ++i)
+    {
+        EXPECT_NE(nullptr, caches[256 + i].function);
+        EXPECT_EQ(nullptr, caches[i].function);
+    }
+}
+
+TEST_P(WideOperands, unary_error_dispatches_from_the_prefix)
+{
+    code->inline_caches.operator_caches.resize(index + 1);
+    code->code.push_back(uint8_t(Bytecode::LdaNone));
+    uint32_t start = uint32_t(code->code.size());
+    emit(Bytecode::Invert, {index});
+    code->code.push_back(uint8_t(Bytecode::Return));
+    code->exception_table.push_back(
+        {start, start + 1, uint32_t(code->code.size())});
+    emit(Bytecode::DrainActiveExceptionInto, {first});
+    emit(Bytecode::Ldar, {first});
+    Value error = run();
+    ASSERT_TRUE(has_native_layout<ExceptionObject>(error));
+    EXPECT_EQ(context.thread()->class_for_builtin_name(L"TypeError"),
+              context.thread()->class_of_value(error));
+}
+
+TEST_P(WideOperands, item_and_membership_sites_use_wide_operator_caches)
+{
+    RegisterIndex receiver = first, key = first - 1, value = first - 2;
+    auto &caches = code->inline_caches.operator_caches;
+    caches.resize(index + 5);
+    emit(Bytecode::MovSmi, {first - 3, 1});
+    emit(Bytecode::MovSmi, {first - 4, 7});
+    emit(Bytecode::CreateList, {first - 3, 2});
+    emit(Bytecode::Star, {receiver});
+    emit(Bytecode::MovSmi, {key, 0});
+    emit(Bytecode::MovSmi, {value, 42});
+    emit(Bytecode::Ldar, {key});
+    emit(Bytecode::SetItem, {receiver, value, index});
+    emit(Bytecode::Ldar, {key});
+    emit(Bytecode::GetItem, {receiver, index + 1});
+    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Ldar, {receiver});
+    emit(Bytecode::Contains, {value, index + 2});
+    emit(Bytecode::Star, {-2});
+    emit(Bytecode::Ldar, {key});
+    emit(Bytecode::DelItem, {receiver, index + 3});
+    emit(Bytecode::GetItemFrom, {receiver, key, index + 4});
+    emit(Bytecode::Star, {-3});
+    emit(Bytecode::CreateTuple, {-1, 3});
+    finish();
+    for(int i = 0; i < 2; ++i)
+    {
+        Value result = context.thread()->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        EXPECT_EQ(Value::from_smi(42), values->item_unchecked(0));
+        EXPECT_EQ(Value::True(), values->item_unchecked(1));
+        EXPECT_EQ(Value::from_smi(7), values->item_unchecked(2));
+        for(int32_t site = 0; site < 5; ++site)
+        {
+            SCOPED_TRACE(site);
+            EXPECT_NE(nullptr,
+                      caches[index + site].operand_lookup_validity_cells[0]);
+            EXPECT_EQ(nullptr, caches[site].operand_lookup_validity_cells[0]);
+        }
+    }
+}
+
+TEST(Interpreter, wide_item_and_membership_calls_resume_after_reentry)
+{
+    test::VmTestContext context;
+    std::wstring source = LR"(
+class Bag:
+    def __setitem__(self, key, value):
+        self.saved = key + value
+    def __getitem__(self, key):
+        return self.saved + key
+    def __contains__(self, needle):
+        return self.saved == needle
+    def __delitem__(self, key):
+        self.saved = -key
+def run(obj):
+)" + wide_local_padding() +
+                          LR"(
+    bag = obj
+    key = 9
+    bag[key] = 3
+    found = 12 in bag
+    before = bag[key]
+    del bag[4]
+    return found, before, bag[5]
+bag = Bag()
+assert run(bag) == (True, 21, 1)
+assert run(bag) == (True, 21, 1)
+run
+)";
+    Value function = context.run_file(source.c_str());
+    ASSERT_NO_FATAL_FAILURE(expect_wide_instructions(
+        function, {Bytecode::SetItem, Bytecode::Contains, Bytecode::GetItemFrom,
+                   Bytecode::DelItem, Bytecode::GetItem}));
+    const auto &caches = native_cast<Function>(function)
+                             ->code_object.extract()
+                             ->inline_caches.operator_caches;
+    // The membership result can also have a truth conversion site.
+    size_t cached_calls = 0;
+    for(const auto &cache: caches)
+        cached_calls += cache.function != nullptr;
+    EXPECT_EQ(5u, cached_calls);
+}
+
+TEST_P(WideOperands, item_exception_dispatches_from_the_prefix)
+{
+    code->inline_caches.operator_caches.resize(index + 1);
+    emit(Bytecode::CreateList, {first, 0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::MovSmi, {first - 1, 0});
+    uint32_t start = uint32_t(code->code.size());
+    emit(Bytecode::GetItemFrom, {first, first - 1, index});
+    code->code.push_back(uint8_t(Bytecode::Return));
+    code->exception_table.push_back(
+        {start, start + 1, uint32_t(code->code.size())});
+    emit(Bytecode::DrainActiveExceptionInto, {first - 2});
+    emit(Bytecode::Ldar, {first - 2});
+    finish();
+    for(int i = 0; i < 2; ++i)
+    {
+        Value error = context.thread()->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<ExceptionObject>(error));
+        EXPECT_EQ(context.thread()->class_for_builtin_name(L"IndexError"),
+                  context.thread()->class_of_value(error));
+    }
+}
+
+TEST_P(WideOperands, attribute_store_load_and_delete_replay_cached_plans)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> base(thread, context.run_file(L"class C: pass\nC()\n"));
+    ASSERT_TRUE(has_native_layout<Instance>(base.value()));
+    code->constant_table.emplace_back(base.value());
+    code->constant_table.resize(index, Member<Value>(Value::None()));
+    code->constant_table.emplace_back(
+        interned_string(thread, L"x").raw_value());
+    auto &reads = code->inline_caches.attribute_read_caches;
+    auto &writes = code->inline_caches.attribute_mutation_caches;
+    reads.resize(index + 1);
+    writes.resize(index + 2);
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::LdaSmi, {42});
+    emit(Bytecode::StoreAttr, {first, index, index});
+    emit(Bytecode::LoadAttr, {first, index, index});
+    emit(Bytecode::Star, {first - 1});
+    emit(Bytecode::DelAttr, {first, index, index + 1});
+    emit(Bytecode::Ldar, {first - 1});
+    finish();
+    for(int i = 0; i < 2; ++i)
+    {
+        EXPECT_EQ(Value::from_smi(42), thread->run_clovervm_code_object(code));
+        EXPECT_TRUE(
+            load_attr(thread, base.value(), interned_string(thread, L"x"))
+                .is_not_present());
+        EXPECT_TRUE(writes[index].matches(base.value()));
+        EXPECT_NE(nullptr, reads[index].receiver_shape);
+        EXPECT_NE(nullptr, writes[index + 1].receiver_shape);
+        EXPECT_EQ(nullptr, reads[0].receiver_shape);
+        EXPECT_EQ(nullptr, writes[0].receiver_shape);
+        EXPECT_EQ(nullptr, writes[1].receiver_shape);
+    }
+}
+
+TEST(Interpreter, wide_attribute_descriptor_mutations_and_getter_returns)
+{
+    test::VmTestContext context;
+    std::wstring source = LR"(
+class Descriptor:
+    def __get__(self, obj, owner):
+        return obj.saved
+    def __set__(self, obj, value):
+        obj.saved = value + 1
+    def __delete__(self, obj):
+        obj.saved = 0
+class C:
+    x = Descriptor()
+def update(receiver):
+)" + wide_local_padding() +
+                          LR"(
+    obj = receiver
+    obj.x = 41
+    result = obj.x
+    del obj.x
+    return result, obj.saved
+obj = C()
+assert update(obj) == (42, 0)
+assert update(obj) == (42, 0)
+update
+)";
+    expect_wide_instructions(
+        context.run_file(source.c_str()),
+        {Bytecode::StoreAttr, Bytecode::LoadAttr, Bytecode::DelAttr});
+}
+
+TEST_P(WideOperands, load_method_splits_binding_and_invalidates_on_replacement)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> base(thread, context.run_file(LR"(
+class C:
+    def method(self):
+        return 1
+C()
+)"));
+    ASSERT_FALSE(base.value().is_exception_marker());
+    TValue<String> name = interned_string(thread, L"method");
+    code->constant_table.emplace_back(base.value());
+    code->constant_table.resize(index, Member<Value>(Value::None()));
+    code->constant_table.emplace_back(name.raw_value());
+    auto &reads = code->inline_caches.attribute_read_caches;
+    reads.resize(index + 1);
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::LoadMethod, {first, index, index, first - 1});
+    emit(Bytecode::Ldar, {first - 2});
+    emit(Bytecode::TestIs, {first});
+    emit(Bytecode::Star, {first - 2});
+    emit(Bytecode::CreateTuple, {first - 1, 2});
+    finish();
+    auto check_pair = [&](Value callable, Value bound) {
+        Value result = thread->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *pair = native_cast<Tuple>(result);
+        EXPECT_EQ(callable, pair->item_unchecked(0));
+        EXPECT_EQ(bound, pair->item_unchecked(1));
+    };
+    ClassObject *cls = thread->class_of_value(base.value());
+    StackRoot<Value> function(thread, cls->get_own_property(name));
+    check_pair(function.value(), Value::True());
+    ASSERT_TRUE(reads[index].matches(base.value()));
+    check_pair(function.value(), Value::True());
+    ASSERT_TRUE(thread->class_of_value(base.value())
+                    ->set_own_property(thread, name, Value::from_smi(17))
+                    .value());
+    EXPECT_FALSE(reads[index].matches(base.value()));
+    check_pair(Value::from_smi(17), Value::False());
+}
+
+TEST_P(WideOperands, property_returns_to_prefixed_finish_load_method)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> base(thread, context.run_file(LR"(
+class C:
+    @property
+    def method(self):
+        return [42]
+C()
+)"));
+    ASSERT_FALSE(base.value().is_exception_marker());
+    code->constant_table.emplace_back(base.value());
+    code->constant_table.emplace_back(
+        interned_string(thread, L"method").raw_value());
+    code->inline_caches.attribute_read_caches.resize(index + 1);
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    uint32_t start = uint32_t(code->code.size());
+    emit(Bytecode::LoadMethod, {first, 1, index, first - 1});
+    emit(Bytecode::Ldar, {first - 1});
+    finish();
+    MethodLoadReturnCheck check{
+        code, start + (GetParam() == Bytecode::Wide16 ? 8u : 14u)};
+    ASSERT_EQ(uint8_t(GetParam()), code->code[check.continuation_pc]);
+    context.vm().set_safepoint_callback_for_testing(
+        check_method_load_return_safepoint, &check);
+    context.vm().start_forcing_safepoints(SafepointAction::TestPoll);
+    for(int i = 0; i < 2; ++i)
+    {
+        Value result = thread->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<List>(result));
+        EXPECT_EQ(Value::from_smi(42),
+                  native_cast<List>(result)->item_unchecked(0));
+    }
+    context.vm().stop_forcing_safepoints();
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    EXPECT_EQ(2u, check.observations);
+}
+
+TEST(Interpreter, wide_method_getter_exception_reaches_caller)
+{
+    test::VmTestContext context;
+    std::wstring source = LR"(
+class C:
+    @property
+    def method(self):
+        raise ValueError("getter failed")
+def call(obj):
+)" + wide_local_padding() +
+                          LR"(
+    try:
+        obj.method()
+    except ValueError as error:
+        return str(error)
+assert call(C()) == "getter failed"
+call
+)";
+    expect_wide_instructions(
+        context.run_file(source.c_str()),
+        {Bytecode::LoadMethod, Bytecode::DrainActiveExceptionInto});
+}
+
+TEST_P(WideOperands, global_cache_indices_expand_independently_of_the_name)
+{
+    TValue<String> name =
+        context.vm().get_or_create_interned_string_value(L"wide_global");
+    code->constant_table.emplace_back(name.raw_value());
+    auto &reads = code->inline_caches.module_global_read_caches;
+    auto &writes = code->inline_caches.module_global_mutation_caches;
+    reads.resize(index + 2);
+    writes.resize(index + 1);
+    ThreadState *thread = context.thread();
+
+    emit(Bytecode::LdaGlobal, {0, index});
+    emit(Bytecode::Star, {-1});
+    emit(Bytecode::LdaSmi, {42});
+    emit(Bytecode::StaGlobal, {0, index});
+    emit(Bytecode::LdaSmi, {73});
+    emit(Bytecode::LdaGlobalTo, {0, index + 1, first});
+    emit(Bytecode::Star, {-2});
+    emit(Bytecode::Mov, {-3, first});
+    emit(Bytecode::CreateTuple, {-1, 3});
+
+    finish();
+
+    // Exercise each site cold and warm, with a rebind in between.
+    for(int32_t initial: {11, 19})
+    {
+        ASSERT_TRUE(
+            code->get_defining_module()
+                .extract()
+                ->set_own_property(thread, name, Value::from_smi(initial))
+                .value());
+        Value result = thread->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        EXPECT_EQ(Value::from_smi(initial), values->item_unchecked(0));
+        EXPECT_EQ(Value::from_smi(73), values->item_unchecked(1));
+        EXPECT_EQ(Value::from_smi(42), values->item_unchecked(2));
+        EXPECT_TRUE(reads[index].matches());
+        EXPECT_TRUE(reads[index + 1].matches());
+        EXPECT_TRUE(writes[index].matches());
+        EXPECT_FALSE(reads[0].matches());
+        EXPECT_FALSE(reads[1].matches());
+        EXPECT_FALSE(writes[0].matches());
+    }
+}
+
+TEST_P(WideOperands, delete_invalidates_cached_global_and_reports_wide_name)
+{
+    code->constant_table.resize(index, Member<Value>(Value::None()));
+    code->constant_table.emplace_back(
+        context.vm()
+            .get_or_create_interned_string_value(L"deleted_global")
+            .raw_value());
+    auto &reads = code->inline_caches.module_global_read_caches;
+    auto &writes = code->inline_caches.module_global_mutation_caches;
+    reads.resize(1);
+    writes.resize(1);
+    emit(Bytecode::LdaSmi, {42});
+    emit(Bytecode::StaGlobal, {index, 0});
+    emit(Bytecode::StaGlobal, {index, 0});
+    emit(Bytecode::LdaGlobalTo, {index, 0, first});
+    emit(Bytecode::DelGlobal, {index});
+    emit(Bytecode::LdaGlobalTo, {index, 0, first});
+    ASSERT_TRUE(run().is_exception_marker());
+    expect_thread_python_error(context.thread(), L"NameError",
+                               L"name 'deleted_global' is not defined");
+    EXPECT_NE(nullptr, reads[0].lookup_validity_cell);
+    EXPECT_NE(nullptr, writes[0].lookup_validity_cell);
+    EXPECT_FALSE(reads[0].matches());
+    EXPECT_FALSE(writes[0].matches());
+}
+
+TEST(Interpreter, identity_reads_the_wide_register)
+{
+    test::VmTestContext context;
+    std::wstring source = L"def compare(x, y):\n" + wide_local_padding() + LR"(
+    local = x
+    return local is y, local is not y
+x = []
+assert compare(x, x) == (True, False)
+assert compare(x, []) == (False, True)
+compare
+)";
+    expect_wide_instructions(context.run_file(source.c_str()),
+                             {Bytecode::TestIs, Bytecode::TestIsNot});
+}
+
+TEST_P(WideOperands, keyword_preparation_resumes_after_each_helper)
+{
+    RegisterIndex callable = first, dest = first - 1, source = first - 2,
+                  key = first - 3, value = first - 4;
+    code->constant_table.resize(index, Member<Value>(Value::None()));
+    for(const wchar_t *name: {L"a", L"b", L"c"})
+        code->constant_table.emplace_back(
+            context.vm().get_or_create_interned_string_value(name).raw_value());
+    code->code.push_back(uint8_t(Bytecode::LdaNone));
+    emit(Bytecode::Star, {callable});
+    // Exercise direct string-keyed operations, then force the general dict
+    // helpers and check the result of both sequences.
+    for(int32_t i = 0; i < 2; ++i)
+    {
+        emit(Bytecode::LdaConstant, {index});
+        emit(Bytecode::Star, {key});
+        emit(Bytecode::MovSmi, {value, 11});
+        emit(Bytecode::CreateDict, {key, 1});
+        emit(Bytecode::Star, {source});
+        if(i == 1)
+            emit(Bytecode::DictPromoteStringKeyed, {source});
+        emit(Bytecode::Ldar, {source});
+        emit(Bytecode::BuildCallKeywords, {callable, dest});
+        if(i == 1)
+            emit(Bytecode::DictPromoteStringKeyed, {dest});
+        emit(Bytecode::LdaConstant, {index + 1});
+        emit(Bytecode::Star, {key});
+        emit(Bytecode::MovSmi, {value, 22});
+        emit(Bytecode::CreateDict, {key, 1});
+        emit(Bytecode::MergeCallKeywords, {callable, dest});
+        emit(Bytecode::MovSmi, {value, 33});
+        emit(Bytecode::AddCallKeyword, {callable, dest, index + 2, value});
+        emit(Bytecode::Mov, {-1 - i, dest});
+    }
+    emit(Bytecode::CreateTuple, {-1, 2});
+    Value result = run();
+    ASSERT_TRUE(has_native_layout<Tuple>(result));
+    for(size_t i = 0; i < 2; ++i)
+    {
+        Dict *dict =
+            native_cast<Dict>(native_cast<Tuple>(result)->item_unchecked(i));
+        ASSERT_EQ(3u, dict->size());
+        int32_t j = 0;
+        for(Dict::EntryView entry: *dict)
+        {
+            EXPECT_EQ(code->constant_table[index + j].value(), entry.key);
+            EXPECT_EQ(Value::from_smi(11 * (j + 1)), entry.value);
+            ++j;
+        }
+    }
+}
+
+TEST(Interpreter, imports_read_wide_name_indices)
+{
+    test::VmTestContext context;
+    std::wstring source = L"def load():\n";
+    for(int i = 0; i < 256; ++i)
+        source += L"    x = " + std::to_wstring(1000 + i) + L"\n";
+    source += L"    from sys import __name__\n    return __name__\n"
+              L"assert load() == 'sys'\nload\n";
+    expect_wide_instructions(context.run_file(source.c_str()),
+                             {Bytecode::ImportName, Bytecode::ImportFrom});
+}
+
+TEST_P(WideOperands, prepared_frames_resume_after_each_call)
+{
+    auto builder = make_cell_test_builder(context, ClassBodyParameterCount);
+    builder.emit_ldar(0, 1).value();
+    builder.emit_return(0).value();
+    code->constant_table.resize(index, Member<Value>(Value::None()));
+    code->constant_table.emplace_back(
+        Value::from_oop(builder.finalize().value()));
+    emit(Bytecode::MovSmi, {first, 10});
+    emit(Bytecode::MovSmi, {first - 1, 42});
+    emit(Bytecode::CreateClass, {index, first});
+    emit(Bytecode::Star, {-1});
+    emit(Bytecode::MovSmi, {first - 1, 73});
+    emit(Bytecode::CallCodeObject, {index, first, 2});
+    emit(Bytecode::Star, {-2});
+    emit(Bytecode::CreateTuple, {-1, 2});
+    Value result = run();
+    ASSERT_TRUE(has_native_layout<Tuple>(result));
+    EXPECT_EQ(Value::from_smi(42),
+              native_cast<Tuple>(result)->item_unchecked(0));
+    EXPECT_EQ(Value::from_smi(73),
+              native_cast<Tuple>(result)->item_unchecked(1));
+}
+
+TEST_P(WideOperands, unwind_and_drain_preserve_context_at_the_prefix)
+{
+    ThreadState *thread = context.thread();
+    for(const wchar_t *name: {L"TypeError", L"ValueError"})
+        code->constant_table.emplace_back(
+            make_exception_object_with_string(
+                thread,
+                TValue<ClassObject>::from_oop(
+                    thread->class_for_builtin_name(name)),
+                L"boom")
+                .raw_value());
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::LdaConstant, {1});
+    uint32_t start = uint32_t(code->code.size());
+    emit(Bytecode::RaiseUnwindWithContext, {first});
+    code->exception_table.push_back(
+        {start, start + 1, uint32_t(code->code.size())});
+    emit(Bytecode::DrainActiveExceptionInto, {first - 1});
+    emit(Bytecode::Ldar, {first - 1});
+    Value result = run();
+    ASSERT_FALSE(thread->has_pending_exception());
+    ASSERT_EQ(code->constant_table[1].value(), result);
+    EXPECT_EQ(
+        code->constant_table[0].value(),
+        load_attr(thread, result, interned_string(thread, L"__context__")));
+}
+
+TEST(Interpreter, wide_create_os_error_uses_the_dynamic_class_register)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    for(uint32_t padding: {128u, 32768u})
+    {
+        SCOPED_TRACE(padding);
+        auto builder = make_cell_test_builder(context);
+        {
+            CodeObjectBuilder::TemporaryReg slots(builder, padding + 1);
+            builder.emit_ldar(0, 0).value();
+            builder.emit_star(0, slots[padding]).value();
+            builder.emit_lda_none(0).value();
+            builder.emit_create_os_error(0, slots[padding]).value();
+        }
+        builder.emit_return(0).value();
+        TValue<Function> factory =
+            builder.finalize_immortal_function(&context.vm()).value();
+
+        for(const wchar_t *name: {L"OSError", L"FileNotFoundError"})
+        {
+            ClassObject *cls = thread->class_for_builtin_name(name);
+            Value result =
+                thread->call_clovervm_function(factory, Value::from_oop(cls));
+            ASSERT_TRUE(has_native_layout<OSErrorObject>(result));
+            EXPECT_EQ(cls, thread->class_of_value(result));
+        }
+
+        for(Value invalid:
+            {Value::from_oop(context.vm().list_class()), Value::from_smi(42)})
+        {
+            Value result = thread->call_clovervm_function(factory, invalid);
+            ASSERT_TRUE(result.is_exception_marker());
+            expect_thread_python_error(
+                thread, L"TypeError",
+                L"native instance layout requires a builtin allocator");
+            thread->clear_pending_exception();
+        }
+    }
+}
+
+TEST(Interpreter, wide_constant_loads_and_function_creation)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    StackRoot<TValue<Tuple>> defaults(thread,
+                                      thread->make_object_value<Tuple>(1));
+    defaults.extract()->initialize_item_unchecked(thread, 0,
+                                                  Value::from_smi(91));
+    StackRoot<TValue<Tuple>> closure(thread,
+                                     thread->make_object_value<Tuple>(1));
+    closure.extract()->initialize_item_unchecked(
+        thread, 0,
+        thread->make_object_value<Cell>(Value::from_smi(42)).raw_value());
+
+    for(Bytecode opcode:
+        {Bytecode::CreateFunction, Bytecode::CreateFunctionWithDefaults,
+         Bytecode::CreateFunctionWithClosure,
+         Bytecode::CreateFunctionWithDefaultsAndClosure})
+    {
+        SCOPED_TRACE(bytecode_name(opcode));
+        bool has_defaults =
+            opcode == Bytecode::CreateFunctionWithDefaults ||
+            opcode == Bytecode::CreateFunctionWithDefaultsAndClosure;
+        bool has_closure =
+            opcode == Bytecode::CreateFunctionWithClosure ||
+            opcode == Bytecode::CreateFunctionWithDefaultsAndClosure;
+        auto builder = make_cell_test_builder(context);
+        if(has_defaults)
+        {
+            builder.function_signature().first_default_slot = 0;
+            builder.function_signature().default_presence_mask = 1;
+        }
+        if(has_closure)
+        {
+            builder.get_local_scope_ptr()->register_slot_index_for_write(
+                thread,
+                context.vm().get_or_create_interned_string_value(L"captured"));
+            builder.set_n_freevars(1);
+            builder.emit_copy_free_vars(0).value();
+        }
+        builder.emit_ldar(0, 0).value();
+        builder.emit_return(0).value();
+        CodeObject *target = builder.finalize().value();
+
+        // Exercise the unsigned high bit and the first Wide32 constant.
+        for(uint32_t index: {32768u, 65536u})
+        {
+            SCOPED_TRACE(index);
+            auto factory = make_cell_test_builder(context, 0);
+            for(uint32_t i = 0; i < index; ++i)
+                factory.allocate_constant(Value::from_smi(i)).value();
+            uint32_t body =
+                factory.allocate_constant(Value::from_oop(target)).value();
+            ASSERT_EQ(index, body);
+            {
+                uint32_t base = index == 32768 ? 128 : 32768;
+                CodeObjectBuilder::TemporaryReg slots(factory, base + 2);
+                RegisterIndex defaults_reg = slots[base];
+                RegisterIndex closure_reg = slots[base + 1];
+                auto load = [&](Value value, RegisterIndex reg) {
+                    uint32_t constant =
+                        factory.allocate_constant(value).value();
+                    factory.emit_lda_constant(0, constant).value();
+                    factory.emit_star(0, reg).value();
+                };
+                if(has_defaults)
+                    load(defaults.raw_value(), defaults_reg);
+                if(has_closure)
+                    load(closure.raw_value(), closure_reg);
+                if(has_defaults && has_closure)
+                    factory
+                        .emit_create_function_with_defaults_and_closure(
+                            0, body, defaults_reg, closure_reg)
+                        .value();
+                else if(has_defaults)
+                    factory
+                        .emit_create_function_with_defaults(0, body,
+                                                            defaults_reg)
+                        .value();
+                else if(has_closure)
+                    factory
+                        .emit_create_function_with_closure(0, body, closure_reg)
+                        .value();
+                else
+                    factory.emit_create_function(0, body).value();
+            }
+            factory.emit_return(0).value();
+            Value created =
+                thread->run_clovervm_code_object(factory.finalize().value());
+            ASSERT_TRUE(has_native_layout<Function>(created));
+            StackRoot<TValue<Function>> function(
+                thread, TValue<Function>::from_value_assumed(created));
+            EXPECT_EQ(target, function.extract()->code_object.extract());
+            ASSERT_EQ(has_closure, function.extract()->closure().has_value());
+            if(has_closure)
+            {
+                EXPECT_EQ(closure.value(),
+                          function.extract()->closure().value());
+            }
+            Value result =
+                has_defaults ? thread->call_clovervm_function(function.value())
+                             : thread->call_clovervm_function(
+                                   function.value(), Value::from_smi(73));
+            EXPECT_EQ(Value::from_smi(has_defaults ? 91 : 73), result);
         }
     }
 }
@@ -15070,9 +17839,9 @@ TEST(Interpreter, closure_creation_opcodes_share_code_and_keep_distinct_cells)
         CodeObjectBuilder factory(&context.vm(), nullptr,
                                   code->get_defining_module(), nullptr,
                                   code->name.value());
-        uint8_t target =
+        uint32_t target =
             factory.allocate_constant(Value::from_oop(code)).value();
-        uint8_t capture =
+        uint32_t capture =
             factory.allocate_constant(closure.raw_value()).value();
         {
             CodeObjectBuilder::TemporaryReg closure_reg(factory);
@@ -15088,7 +17857,7 @@ TEST(Interpreter, closure_creation_opcodes_share_code_and_keep_distinct_cells)
             else
             {
                 CodeObjectBuilder::TemporaryReg defaults_reg(factory);
-                uint8_t values =
+                uint32_t values =
                     factory.allocate_constant(defaults.raw_value()).value();
                 factory.emit_lda_constant(0, values).value();
                 factory.emit_star(0, defaults_reg[0]).value();
@@ -15231,7 +18000,7 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
         }
         if(is_init)
         {
-            uint8_t name =
+            uint32_t name =
                 builder.allocate_constant(captured_name.raw_value()).value();
             builder.emit_store_attr(0, 0, name).value();
             builder.emit_lda_none(0).value();

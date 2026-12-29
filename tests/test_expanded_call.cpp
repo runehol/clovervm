@@ -370,7 +370,7 @@ namespace
                                    context.vm().global_builtins_module(), scope,
                                    name);
             code.configure_positional_function(3);
-            uint8_t method =
+            uint32_t method =
                 code.allocate_constant(
                         interned_string(context.thread(), L"method"))
                     .value();

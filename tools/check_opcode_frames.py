@@ -7,9 +7,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+# Layout references can demangle with nested angle brackets in the template argument.
 OPCODE_SYMBOL_RE = re.compile(
     r"^(?P<address>[0-9a-fA-F]+)\s+\S+\s+"
-    r"(?P<demangled>cl::(?P<name>op_[A-Za-z0-9_]+)\(.*\))$"
+    r"(?P<demangled>(?:cl::Value )?cl::(?P<name>op_[A-Za-z0-9_]+)(?:<.+>)?\(.*\))$"
 )
 INSTRUCTION_RE = re.compile(
     r"^\s*(?:[0-9a-fA-F]+:)?\s*(?:[0-9a-fA-F]{8,16}\s+)?"

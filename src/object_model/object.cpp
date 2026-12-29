@@ -205,20 +205,20 @@ namespace cl
                                name);
         code.configure_positional_function(2);
         code.function_signature().n_pos_or_kw_parameters = 0;
-        uint8_t object_class =
+        uint32_t object_class =
             CL_TRY(code.allocate_constant(Value::from_oop(vm->object_class())));
-        uint8_t eq_name = CL_TRY(code.allocate_constant(
+        uint32_t eq_name = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"__eq__").raw_value()));
-        uint8_t type_error = CL_TRY(code.allocate_constant(Value::from_oop(
+        uint32_t type_error = CL_TRY(code.allocate_constant(Value::from_oop(
             vm->get_default_thread()->class_for_builtin_name(L"TypeError"))));
-        uint8_t missing_eq = CL_TRY(code.allocate_constant(
+        uint32_t missing_eq = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"object has no __eq__")
                 .raw_value()));
-        uint8_t not_implemented =
+        uint32_t not_implemented =
             CL_TRY(code.allocate_constant(Value::NotImplemented()));
         NativeFunctionTarget receiver_error;
         receiver_error.fixed0 = object_not_equal_receiver_error;
-        uint8_t receiver_error_idx =
+        uint32_t receiver_error_idx =
             CL_TRY(code.add_native_function_target(receiver_error));
         JumpTarget receiver_ok(&code);
         CL_TRY(code.emit_ldar(0, 0));
@@ -242,8 +242,7 @@ namespace cl
             CodeObjectBuilder::TemporaryReg result(code);
             CL_TRY(code.emit_star(0, result[0]));
             CL_TRY(code.emit_lda_constant(0, not_implemented));
-            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, result[0],
-                                          OperatorBytecodeFormat::Plain));
+            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, result[0]));
             JumpTarget invert(&code);
             CL_TRY(code.emit_jump_if_false(0, invert));
             CL_TRY(code.emit_ldar(0, result[0]));

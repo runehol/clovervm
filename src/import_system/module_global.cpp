@@ -196,7 +196,7 @@ namespace cl
                 {
                     assert(module != nullptr);
                     assert(plan.next_shape != nullptr);
-                    assert(plan.storage_location.kind == StorageKind::Inline);
+                    assert(plan.storage_location.is_found());
                     module->set_shape(thread, plan.next_shape);
                     module->write_empty_storage_location(
                         thread, plan.storage_location, value);

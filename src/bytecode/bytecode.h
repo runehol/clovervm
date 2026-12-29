@@ -9,6 +9,9 @@
 namespace cl
 {
 
+    // Logical bytecode register index. Frame-relative offsets use int32_t.
+    using RegisterIndex = int32_t;
+
     inline constexpr int32_t n_fastpath_ldar_star = 16;
 
     enum class RuntimeIntrinsic0 : uint8_t
@@ -22,7 +25,7 @@ namespace cl
     {
         Register,
         Constant,
-        Smi8,
+        Smi,
         Count,
         ArgumentCount,
         KeywordCount,
@@ -64,9 +67,9 @@ namespace cl
         NoOperands,
         SlotCountU16,
         Constant,
-        Smi8,
+        Smi,
         Register,
-        RegisterSmi8,
+        RegisterSmi,
         RegisterRegister,
         ConstantRegister,
         ConstantRegisterRegister,
@@ -84,8 +87,8 @@ namespace cl
         RegisterRegisterOperatorCache,
         RegisterRegisterOperatorCacheWithContinuation,
         SpecialMethodCall,
-        Smi8OperatorCache,
-        Smi8OperatorCacheWithContinuation,
+        SmiOperatorCache,
+        SmiOperatorCacheWithContinuation,
         OperatorCache,
         ThreeRegisters,
         FourRegisters,
@@ -103,7 +106,7 @@ namespace cl
         ImportName,
         RegisterRelativeJump,
         RelativeJump,
-        Smi8RelativeJump,
+        SmiRelativeJump,
         Invalid,
     };
 
@@ -133,51 +136,109 @@ namespace cl
 
     enum class Bytecode : uint8_t
     {
-#define CL_BYTECODE(name, format, control_flow, compound_role) name,
+#define CL_BYTECODE(name, format, control_flow, compound_role, ...) name,
 #include "bytecode/bytecode.def"
 #undef CL_BYTECODE
+        Invalid,
+        // Prefixes have dispatch slots but no standalone instruction metadata.
+        Wide16 = 255,
+        Wide32 = 254,
     };
 
-    static constexpr size_t BytecodeTableSize = size_t(Bytecode::Invalid) + 1;
+    static constexpr size_t BytecodeInfoTableSize =
+        size_t(Bytecode::Invalid) + 1;
+    static constexpr size_t BytecodeTableSize = 256;
     static constexpr size_t BytecodeOperandLimit = 8;
 
+    enum class OperandWidth : uint8_t
+    {
+        Default,
+        Wide16,
+        Wide32,
+    };
+
+    constexpr bool is_signed_operand(BytecodeOperandKind kind)
+    {
+        using K = BytecodeOperandKind;
+        return kind == K::Register || kind == K::Smi ||
+               kind == K::RelativeJumpI16;
+    }
+
+    constexpr bool is_scalable_operand(BytecodeOperandKind kind)
+    {
+        using K = BytecodeOperandKind;
+        return kind != K::RelativeJumpI16 && kind != K::SlotCountU16 &&
+               kind != K::RuntimeIntrinsic;
+    }
+
+    constexpr uint8_t operand_size(BytecodeOperandKind kind, OperandWidth width)
+    {
+        if(!is_scalable_operand(kind))
+            return kind == BytecodeOperandKind::RuntimeIntrinsic ? 1 : 2;
+        return uint8_t(1u << uint8_t(width));
+    }
+
+    struct BytecodeOperandInfo
+    {
+        BytecodeOperandKind kind;
+        uint8_t offset;
+        uint8_t size;
+
+        constexpr bool is_signed() const { return is_signed_operand(kind); }
+
+        constexpr bool fits(int64_t value) const
+        {
+            const int64_t limit = int64_t{1} << (8 * size - is_signed());
+            return value >= (is_signed() ? -limit : 0) && value < limit;
+        }
+    };
+
+    // All offsets include prefixes and are relative to the start of the bundle.
     struct BytecodeFormatInfo
     {
-        std::array<BytecodeOperandKind, BytecodeOperandLimit> operands{};
+        std::array<BytecodeOperandInfo, BytecodeOperandLimit> operands{};
         uint8_t operand_count = 0;
         uint8_t byte_length = 0;
-        bool valid = false;
         uint8_t continuation_offset = 0;
+
+        constexpr uint8_t length() const { return byte_length; }
+
+        constexpr uint8_t entry_length() const
+        {
+            return continuation_offset ? continuation_offset : byte_length;
+        }
+
+        constexpr const BytecodeOperandInfo &operand(size_t idx) const
+        {
+            assert(idx < operand_count);
+            return operands[idx];
+        }
 
         constexpr uint8_t operand_width(size_t idx) const
         {
-            assert(idx < operand_count);
-            return operands[idx] == BytecodeOperandKind::RelativeJumpI16 ||
-                           operands[idx] == BytecodeOperandKind::SlotCountU16
-                       ? 2
-                       : 1;
+            return operand(idx).size;
         }
 
         constexpr uint8_t operand_offset(size_t idx) const
         {
-            assert(idx < operand_count);
-            uint8_t offset = 1;
-            for(size_t operand_idx = 0; operand_idx < idx; ++operand_idx)
-            {
-                offset += operand_width(operand_idx);
-            }
-            if(continuation_offset != 0 && offset >= continuation_offset)
-                ++offset;
-            return offset;
+            return operand(idx).offset;
         }
 
-        constexpr uint8_t length() const { return byte_length; }
+        constexpr bool has_scalable_operand() const
+        {
+            for(size_t idx = 0; idx < operand_count; ++idx)
+            {
+                if(is_scalable_operand(operand(idx).kind))
+                    return true;
+            }
+            return false;
+        }
 
         constexpr int8_t cache_operand_index() const
         {
             for(size_t idx = 0; idx < operand_count; ++idx)
             {
-                if(is_cache_operand(operands[idx]))
+                if(is_cache_operand(operand(idx).kind))
                     return int8_t(idx);
             }
             return -1;
@@ -187,7 +248,7 @@ namespace cl
         {
             for(size_t idx = 0; idx < operand_count; ++idx)
             {
-                if(operands[idx] == BytecodeOperandKind::RelativeJumpI16)
+                if(operand(idx).kind == BytecodeOperandKind::RelativeJumpI16)
                 {
                     return int8_t(idx);
                 }
@@ -202,199 +263,169 @@ namespace cl
         }
     };
 
-    template <typename... Operands>
-    constexpr BytecodeFormatInfo make_bytecode_format_info(Operands... operands)
+    constexpr BytecodeFormatInfo
+    make_bytecode_format_info(BytecodeFormat format, OperandWidth width)
     {
-        static_assert(sizeof...(operands) <= BytecodeOperandLimit);
-        BytecodeFormatInfo info = {
-            {{operands...}}, uint8_t(sizeof...(operands)), 1, true};
-        for(size_t idx = 0; idx < info.operand_count; ++idx)
-        {
-            info.byte_length += info.operand_width(idx);
-        }
-        return info;
-    }
+        using K = BytecodeOperandKind;
+        auto entry = [width](auto... kinds) {
+            static_assert(sizeof...(kinds) <= BytecodeOperandLimit);
+            BytecodeFormatInfo info;
+            info.byte_length = width == OperandWidth::Default ? 1 : 2;
+            for(K kind: std::array<K, sizeof...(kinds)>{kinds...})
+            {
+                uint8_t size = operand_size(kind, width);
+                info.operands[info.operand_count++] = {kind, info.byte_length,
+                                                       size};
+                info.byte_length += size;
+            }
+            return info;
+        };
 
-    constexpr BytecodeFormatInfo bytecode_format_info(BytecodeFormat format)
-    {
-        using Operand = BytecodeOperandKind;
+        auto compound = [](BytecodeFormatInfo head,
+                           const BytecodeFormatInfo &tail) {
+            assert(head.operand_count + tail.operand_count <=
+                   BytecodeOperandLimit);
+            head.continuation_offset = head.byte_length;
+            for(size_t i = 0; i < tail.operand_count; ++i)
+            {
+                BytecodeOperandInfo field = tail.operand(i);
+                field.offset += head.continuation_offset;
+                head.operands[head.operand_count++] = field;
+            }
+            head.byte_length += tail.length();
+            return head;
+        };
+
         switch(format)
         {
             case BytecodeFormat::NoOperands:
-                return make_bytecode_format_info();
+                return entry();
             case BytecodeFormat::SlotCountU16:
-                return make_bytecode_format_info(Operand::SlotCountU16);
+                return entry(K::SlotCountU16);
             case BytecodeFormat::Constant:
-                return make_bytecode_format_info(Operand::Constant);
-            case BytecodeFormat::Smi8:
-                return make_bytecode_format_info(Operand::Smi8);
+                return entry(K::Constant);
+            case BytecodeFormat::Smi:
+                return entry(K::Smi);
             case BytecodeFormat::Register:
-                return make_bytecode_format_info(Operand::Register);
-            case BytecodeFormat::RegisterSmi8:
-                return make_bytecode_format_info(Operand::Register,
-                                                 Operand::Smi8);
+                return entry(K::Register);
+            case BytecodeFormat::RegisterSmi:
+                return entry(K::Register, K::Smi);
             case BytecodeFormat::RegisterRegister:
-                return make_bytecode_format_info(Operand::Register,
-                                                 Operand::Register);
+                return entry(K::Register, K::Register);
             case BytecodeFormat::RegisterRegisterConstantRegister:
-                return make_bytecode_format_info(
-                    Operand::Register, Operand::Register, Operand::Constant,
-                    Operand::Register);
+                return entry(K::Register, K::Register, K::Constant,
+                             K::Register);
             case BytecodeFormat::ConstantRegister:
-                return make_bytecode_format_info(Operand::Constant,
-                                                 Operand::Register);
+                return entry(K::Constant, K::Register);
             case BytecodeFormat::ConstantRegisterRegister:
-                return make_bytecode_format_info(
-                    Operand::Constant, Operand::Register, Operand::Register);
+                return entry(K::Constant, K::Register, K::Register);
             case BytecodeFormat::RegisterCount:
-                return make_bytecode_format_info(Operand::Register,
-                                                 Operand::Count);
+                return entry(K::Register, K::Count);
             case BytecodeFormat::ConstantModuleGlobalReadCache:
-                return make_bytecode_format_info(
-                    Operand::Constant, Operand::ModuleGlobalReadCache);
+                return entry(K::Constant, K::ModuleGlobalReadCache);
             case BytecodeFormat::ConstantModuleGlobalReadCacheRegister:
-                return make_bytecode_format_info(Operand::Constant,
-                                                 Operand::ModuleGlobalReadCache,
-                                                 Operand::Register);
+                return entry(K::Constant, K::ModuleGlobalReadCache,
+                             K::Register);
             case BytecodeFormat::ConstantModuleGlobalMutationCache:
-                return make_bytecode_format_info(
-                    Operand::Constant, Operand::ModuleGlobalMutationCache);
+                return entry(K::Constant, K::ModuleGlobalMutationCache);
             case BytecodeFormat::RegisterConstantAttributeReadCache:
-                return make_bytecode_format_info(Operand::Register,
-                                                 Operand::Constant,
-                                                 Operand::AttributeReadCache);
+                return entry(K::Register, K::Constant, K::AttributeReadCache);
             case BytecodeFormat::MethodLoad:
-                {
-                    BytecodeFormatInfo info = make_bytecode_format_info(
-                        Operand::Register, Operand::Constant,
-                        Operand::AttributeReadCache, Operand::Register);
-                    info.continuation_offset = info.operand_offset(3);
-                    ++info.byte_length;
-                    return info;
-                }
+                return compound(
+                    entry(K::Register, K::Constant, K::AttributeReadCache),
+                    entry(K::Register));
             case BytecodeFormat::RegisterConstantAttributeMutationCache:
-                return make_bytecode_format_info(
-                    Operand::Register, Operand::Constant,
-                    Operand::AttributeMutationCache);
+                return entry(K::Register, K::Constant,
+                             K::AttributeMutationCache);
             case BytecodeFormat::OperatorCacheContinuationRelativeJump:
-                {
-                    BytecodeFormatInfo info = make_bytecode_format_info(
-                        Operand::OperatorCache, Operand::RelativeJumpI16);
-                    info.continuation_offset = 2;
-                    ++info.byte_length;
-                    return info;
-                }
+                return compound(entry(K::OperatorCache),
+                                entry(K::RelativeJumpI16));
             case BytecodeFormat::OperatorCacheWithContinuation:
-                {
-                    BytecodeFormatInfo info =
-                        make_bytecode_format_info(Operand::OperatorCache);
-                    info.continuation_offset = info.byte_length;
-                    ++info.byte_length;
-                    return info;
-                }
+                return compound(entry(K::OperatorCache), entry());
             case BytecodeFormat::RegisterOperatorCache:
-                return make_bytecode_format_info(Operand::Register,
-                                                 Operand::OperatorCache);
+                return entry(K::Register, K::OperatorCache);
             case BytecodeFormat::RegisterOperatorCacheWithContinuation:
-                {
-                    BytecodeFormatInfo info = make_bytecode_format_info(
-                        Operand::Register, Operand::OperatorCache);
-                    info.continuation_offset = info.byte_length;
-                    ++info.byte_length;
-                    return info;
-                }
+                return compound(entry(K::Register, K::OperatorCache), entry());
             case BytecodeFormat::RegisterRegisterOperatorCache:
-                return make_bytecode_format_info(Operand::Register,
-                                                 Operand::Register,
-                                                 Operand::OperatorCache);
+                return entry(K::Register, K::Register, K::OperatorCache);
             case BytecodeFormat::RegisterRegisterOperatorCacheWithContinuation:
-                {
-                    BytecodeFormatInfo info = make_bytecode_format_info(
-                        Operand::Register, Operand::Register,
-                        Operand::OperatorCache);
-                    info.continuation_offset = info.byte_length;
-                    ++info.byte_length;
-                    return info;
-                }
+                return compound(
+                    entry(K::Register, K::Register, K::OperatorCache), entry());
             case BytecodeFormat::SpecialMethodCall:
-                return make_bytecode_format_info(
-                    Operand::Register, Operand::Constant,
-                    Operand::OperatorCache, Operand::Constant,
-                    Operand::Constant);
-            case BytecodeFormat::Smi8OperatorCache:
-                return make_bytecode_format_info(Operand::Smi8,
-                                                 Operand::OperatorCache);
-            case BytecodeFormat::Smi8OperatorCacheWithContinuation:
-                {
-                    BytecodeFormatInfo info = make_bytecode_format_info(
-                        Operand::Smi8, Operand::OperatorCache);
-                    info.continuation_offset = info.byte_length;
-                    ++info.byte_length;
-                    return info;
-                }
+                return entry(K::Register, K::Constant, K::OperatorCache,
+                             K::Constant, K::Constant);
+            case BytecodeFormat::SmiOperatorCache:
+                return entry(K::Smi, K::OperatorCache);
+            case BytecodeFormat::SmiOperatorCacheWithContinuation:
+                return compound(entry(K::Smi, K::OperatorCache), entry());
             case BytecodeFormat::OperatorCache:
-                return make_bytecode_format_info(Operand::OperatorCache);
+                return entry(K::OperatorCache);
             case BytecodeFormat::ThreeRegisters:
-                return make_bytecode_format_info(
-                    Operand::Register, Operand::Register, Operand::Register);
+                return entry(K::Register, K::Register, K::Register);
             case BytecodeFormat::FourRegisters:
-                return make_bytecode_format_info(
-                    Operand::Register, Operand::Register, Operand::Register,
-                    Operand::Register);
+                return entry(K::Register, K::Register, K::Register,
+                             K::Register);
             case BytecodeFormat::FiveRegisters:
-                return make_bytecode_format_info(
-                    Operand::Register, Operand::Register, Operand::Register,
-                    Operand::Register, Operand::Register);
+                return entry(K::Register, K::Register, K::Register, K::Register,
+                             K::Register);
             case BytecodeFormat::SixRegisters:
-                return make_bytecode_format_info(
-                    Operand::Register, Operand::Register, Operand::Register,
-                    Operand::Register, Operand::Register, Operand::Register);
+                return entry(K::Register, K::Register, K::Register, K::Register,
+                             K::Register, K::Register);
             case BytecodeFormat::PositionalCall:
-                return make_bytecode_format_info(
-                    Operand::Register, Operand::Register,
-                    Operand::ArgumentCount, Operand::FunctionCallCache);
+                return entry(K::Register, K::Register, K::ArgumentCount,
+                             K::FunctionCallCache);
             case BytecodeFormat::ExpandedCall:
-                return make_bytecode_format_info(
-                    Operand::Register, Operand::Register, Operand::Register,
-                    Operand::ExpandedCallCache);
+                return entry(K::Register, K::Register, K::Register,
+                             K::ExpandedCallCache);
             case BytecodeFormat::KeywordCall:
-                return make_bytecode_format_info(
-                    Operand::Register, Operand::Register,
-                    Operand::ArgumentCount, Operand::Register,
-                    Operand::KeywordCount, Operand::Constant,
-                    Operand::KeywordCallCache);
+                return entry(K::Register, K::Register, K::ArgumentCount,
+                             K::Register, K::KeywordCount, K::Constant,
+                             K::KeywordCallCache);
             case BytecodeFormat::MethodPositionalPairCall:
-                return make_bytecode_format_info(Operand::Register,
-                                                 Operand::ArgumentCount,
-                                                 Operand::FunctionCallCache);
+                return entry(K::Register, K::ArgumentCount,
+                             K::FunctionCallCache);
             case BytecodeFormat::MethodKeywordPairCall:
-                return make_bytecode_format_info(
-                    Operand::Register, Operand::ArgumentCount,
-                    Operand::Register, Operand::KeywordCount, Operand::Constant,
-                    Operand::KeywordCallCache);
+                return entry(K::Register, K::ArgumentCount, K::Register,
+                             K::KeywordCount, K::Constant, K::KeywordCallCache);
             case BytecodeFormat::NativeTarget:
-                return make_bytecode_format_info(Operand::NativeTarget);
+                return entry(K::NativeTarget);
             case BytecodeFormat::RuntimeIntrinsic:
-                return make_bytecode_format_info(Operand::RuntimeIntrinsic);
+                return entry(K::RuntimeIntrinsic);
             case BytecodeFormat::CodeObjectCall:
-                return make_bytecode_format_info(Operand::Constant,
-                                                 Operand::Register,
-                                                 Operand::ArgumentCount);
+                return entry(K::Constant, K::Register, K::ArgumentCount);
             case BytecodeFormat::ImportName:
-                return make_bytecode_format_info(Operand::Constant,
-                                                 Operand::ImportLevel);
+                return entry(K::Constant, K::ImportLevel);
             case BytecodeFormat::RegisterRelativeJump:
-                return make_bytecode_format_info(Operand::Register,
-                                                 Operand::RelativeJumpI16);
+                return entry(K::Register, K::RelativeJumpI16);
             case BytecodeFormat::RelativeJump:
-                return make_bytecode_format_info(Operand::RelativeJumpI16);
-            case BytecodeFormat::Smi8RelativeJump:
-                return make_bytecode_format_info(Operand::Smi8,
-                                                 Operand::RelativeJumpI16);
+                return entry(K::RelativeJumpI16);
+            case BytecodeFormat::SmiRelativeJump:
+                return entry(K::Smi, K::RelativeJumpI16);
             case BytecodeFormat::Invalid:
                 return BytecodeFormatInfo{};
         }
         return BytecodeFormatInfo{};
+    }
+
+    // Layout is independent of whether dispatch supports a particular width.
+    inline constexpr auto BytecodeFormatTable = [] {
+        constexpr size_t formats = size_t(BytecodeFormat::Invalid) + 1;
+        constexpr size_t widths = size_t(OperandWidth::Wide32) + 1;
+        std::array<std::array<BytecodeFormatInfo, widths>, formats> table{};
+        for(size_t format = 0; format < formats; ++format)
+        {
+            for(size_t width = 0; width < widths; ++width)
+                table[format][width] = make_bytecode_format_info(
+                    BytecodeFormat(format), OperandWidth(width));
+        }
+        return table;
+    }();
+
+    constexpr const BytecodeFormatInfo &
+    bytecode_format_info(BytecodeFormat format,
+                         OperandWidth width = OperandWidth::Default)
+    {
+        return BytecodeFormatTable[size_t(format)][size_t(width)];
     }
 
     struct BytecodeInfo
@@ -406,10 +437,13 @@ namespace cl
         // Position in the decoded operand list, independent of operand widths.
         int8_t cache_operand_index =
             bytecode_format_info(format).cache_operand_index();
+        bool supports_wide =
+            bytecode_format_info(format).has_scalable_operand();
 
-        constexpr BytecodeFormatInfo format_info() const
+        constexpr const BytecodeFormatInfo &
+        format_info(OperandWidth width = OperandWidth::Default) const
         {
-            return bytecode_format_info(format);
+            return bytecode_format_info(format, width);
         }
 
         constexpr uint8_t length() const { return format_info().length(); }
@@ -420,44 +454,90 @@ namespace cl
         }
     };
 
-    inline constexpr std::array<BytecodeInfo, BytecodeTableSize>
-        BytecodeInfoTable{{
-#define CL_BYTECODE(name, format, control_flow, compound_role)                 \
+    constexpr Bytecode continuation_opcode(Bytecode opcode,
+                                           BytecodeCompoundRole role)
+    {
+        switch(role)
+        {
+            case BytecodeCompoundRole::MethodLoad:
+                return Bytecode::FinishLoadMethod;
+            case BytecodeCompoundRole::ConditionalTruthiness:
+                return opcode == Bytecode::JumpIfTrue ||
+                               opcode == Bytecode::LoopJumpIfTrue
+                           ? Bytecode::FinishJumpIfTrue
+                           : Bytecode::FinishJumpIfFalse;
+            case BytecodeCompoundRole::Truthiness:
+                return opcode == Bytecode::ToBool
+                           ? Bytecode::FinishTruthiness
+                           : Bytecode::FinishTruthinessNot;
+            case BytecodeCompoundRole::BinaryOperator:
+                return Bytecode::CheckOperatorNotImplemented;
+            case BytecodeCompoundRole::TernaryOperator:
+                return Bytecode::CheckTernaryOperatorNotImplemented;
+            default:
+                assert(false && "Expected a compound bytecode head");
+                return Bytecode::Invalid;
+        }
+    }
+
+    inline constexpr auto BytecodeInfoTable = [] {
+        std::array<BytecodeInfo, BytecodeInfoTableSize> table{{
+#define CL_BYTECODE(name, format, control_flow, compound_role, ...)            \
     {#name, BytecodeFormat::format, BytecodeControlFlow::control_flow,         \
      BytecodeCompoundRole::compound_role},
 #include "bytecode/bytecode.def"
 #undef CL_BYTECODE
+            {"Invalid", BytecodeFormat::Invalid, BytecodeControlFlow::Invalid,
+             BytecodeCompoundRole::None},
         }};
+
+        // A continuation inherits the width of its bundle even when it has
+        // only a fixed displacement or no operands of its own.
+        for(size_t i = 0; i < size_t(Bytecode::Invalid); ++i)
+        {
+            const BytecodeInfo &info = table[i];
+            if(info.supports_wide && info.format_info().continuation_offset)
+            {
+                Bytecode tail =
+                    continuation_opcode(Bytecode(i), info.compound_role);
+                table[size_t(tail)].supports_wide = true;
+            }
+        }
+        return table;
+    }();
 
     static_assert(
         [] {
-            for(const BytecodeInfo &info: BytecodeInfoTable)
+            for(const auto &layouts: BytecodeFormatTable)
             {
-                const auto format = info.format_info();
-                for(size_t idx = 0; idx < format.operand_count; ++idx)
+                int8_t cache_index = layouts[size_t(OperandWidth::Default)]
+                                         .cache_operand_index();
+                for(const BytecodeFormatInfo &layout: layouts)
                 {
-                    if(is_cache_operand(format.operands[idx]) &&
-                       info.cache_operand_index != int8_t(idx))
+                    if(layout.cache_operand_index() != cache_index)
                         return false;
+                    for(size_t idx = 0; idx < layout.operand_count; ++idx)
+                    {
+                        if(is_cache_operand(layout.operand(idx).kind) &&
+                           cache_index != int8_t(idx))
+                            return false;
+                    }
                 }
             }
             return true;
         }(),
-        "An instruction can have at most one inline-cache operand");
+        "An instruction has at most one cache operand at a width-independent "
+        "index");
 
     constexpr const BytecodeInfo &bytecode_info(Bytecode bytecode)
     {
+        assert(size_t(bytecode) < BytecodeInfoTable.size());
         return BytecodeInfoTable[size_t(bytecode)];
     }
 
-    constexpr Bytecode conditional_jump_continuation(Bytecode opcode)
+    constexpr Bytecode continuation_opcode(Bytecode opcode)
     {
-        assert(bytecode_info(opcode).compound_role ==
-               BytecodeCompoundRole::ConditionalTruthiness);
-        return opcode == Bytecode::JumpIfTrue ||
-                       opcode == Bytecode::LoopJumpIfTrue
-                   ? Bytecode::FinishJumpIfTrue
-                   : Bytecode::FinishJumpIfFalse;
+        return continuation_opcode(opcode, bytecode_info(opcode).compound_role);
     }
 
     constexpr uint8_t bytecode_length(Bytecode bytecode)
@@ -465,13 +545,28 @@ namespace cl
         return bytecode_info(bytecode).length();
     }
 
+    // Only base opcodes can identify an instruction.
     constexpr bool is_valid_bytecode(Bytecode bytecode)
     {
         return size_t(bytecode) < size_t(Bytecode::Invalid);
     }
 
+    constexpr bool supports_operand_width(Bytecode opcode, OperandWidth width)
+    {
+        if(!is_valid_bytecode(opcode))
+            return false;
+        return width == OperandWidth::Default ||
+               ((width == OperandWidth::Wide16 ||
+                 width == OperandWidth::Wide32) &&
+                bytecode_info(opcode).supports_wide);
+    }
+
     inline const char *bytecode_name(Bytecode bytecode)
     {
+        if(bytecode == Bytecode::Wide16)
+            return "Wide16";
+        if(bytecode == Bytecode::Wide32)
+            return "Wide32";
         size_t idx = size_t(bytecode);
         return idx < BytecodeInfoTable.size() ? BytecodeInfoTable[idx].name
                                               : "<unknown>";
@@ -523,7 +618,8 @@ namespace cl
         return true;
     }());
 
-    static_assert(BytecodeTableSize <= 256);
+    static_assert(BytecodeInfoTableSize <= size_t(Bytecode::Wide32),
+                  "Base opcodes must not overlap the width prefixes");
     static_assert(size_t(Bytecode::Ldar15) - size_t(Bytecode::Ldar0) + 1 ==
                   size_t(n_fastpath_ldar_star));
     static_assert(size_t(Bytecode::Star15) - size_t(Bytecode::Star0) + 1 ==

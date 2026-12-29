@@ -131,8 +131,7 @@ namespace cl::jit
             fixture.code_builder.emit_lda_smi(0, 37).value();
             fixture.code_builder.emit_star(0, temporaries[0]).value();
             fixture.code_builder.emit_lda_none(0).value();
-            fixture.code_builder.emit_lda_constant(0, uint8_t(constant_index))
-                .value();
+            fixture.code_builder.emit_lda_constant(0, constant_index).value();
             fixture.code_builder.emit_mov(0, temporaries[1], temporaries[0])
                 .value();
             fixture.code_builder.emit_ldar(0, temporaries[1]).value();
@@ -163,39 +162,47 @@ namespace cl::jit
 
     TEST(JitCoreBytecodeTranslator, MovSmiPreservesAccumulatorInSideExit)
     {
-        TranslatorFixture fixture;
-        uint32_t resume_pc;
+        for(int32_t value: {127, 32767, 65536})
         {
-            CodeObjectBuilder::TemporaryReg dst(fixture.code_builder);
-            fixture.code_builder.emit_lda_smi(0, 127).value();
-            fixture.code_builder.emit_mov_smi(0, dst[0], -128).value();
-            resume_pc = fixture.code_builder.emit_to_bool(0).value();
-            fixture.code_builder.emit_ldar(0, dst[0]).value();
-            fixture.code_builder.emit_return(0).value();
-        }
+            SCOPED_TRACE(value);
+            TranslatorFixture fixture;
+            uint32_t resume_pc;
+            {
+                CodeObjectBuilder::TemporaryReg dst(fixture.code_builder);
+                fixture.code_builder.emit_lda_smi(0, value).value();
+                fixture.code_builder.emit_mov_smi(0, dst[0], -value - 1)
+                    .value();
+                resume_pc = fixture.code_builder.emit_to_bool(0).value();
+                fixture.code_builder.emit_ldar(0, dst[0]).value();
+                fixture.code_builder.emit_return(0).value();
+            }
 
-        ControlFlowGraph *graph = fixture.translate();
-        Block *entry = graph->normal_entry_block();
-        auto constants = instructions_of_kind(entry, InstructionKind::Const);
-        auto snapshots = instructions_of_kind(entry, InstructionKind::Snapshot);
-        ASSERT_EQ(2u, constants.size());
-        ASSERT_EQ(1u, snapshots.size());
-        EXPECT_EQ(Value::from_smi(127),
-                  constants[0].as<ConstInstruction>().constant());
-        EXPECT_EQ(Value::from_smi(-128),
-                  constants[1].as<ConstInstruction>().constant());
-        SnapshotInstruction snapshot =
-            snapshots.front().as<SnapshotInstruction>();
-        EXPECT_EQ(resume_pc, snapshot.resume_pc_offset());
-        const BytecodeStateOrder &order = graph->bytecode_state_order().value();
-        ProgramValueRefRange captured = snapshot.captured_values();
-        ASSERT_EQ(order.size(), captured.size());
-        EXPECT_EQ(
-            constants[0].id(),
-            captured[BytecodeStateOrder::AccumulatorPosition].instruction_id());
-        EXPECT_EQ(
-            constants[1].id(),
-            captured[order.position_for_frame_offset(-1)].instruction_id());
+            ControlFlowGraph *graph = fixture.translate();
+            Block *entry = graph->normal_entry_block();
+            auto constants =
+                instructions_of_kind(entry, InstructionKind::Const);
+            auto snapshots =
+                instructions_of_kind(entry, InstructionKind::Snapshot);
+            ASSERT_EQ(2u, constants.size());
+            ASSERT_EQ(1u, snapshots.size());
+            EXPECT_EQ(Value::from_smi(value),
+                      constants[0].as<ConstInstruction>().constant());
+            EXPECT_EQ(Value::from_smi(-value - 1),
+                      constants[1].as<ConstInstruction>().constant());
+            SnapshotInstruction snapshot =
+                snapshots.front().as<SnapshotInstruction>();
+            EXPECT_EQ(resume_pc, snapshot.resume_pc_offset());
+            const BytecodeStateOrder &order =
+                graph->bytecode_state_order().value();
+            ProgramValueRefRange captured = snapshot.captured_values();
+            ASSERT_EQ(order.size(), captured.size());
+            EXPECT_EQ(constants[0].id(),
+                      captured[BytecodeStateOrder::AccumulatorPosition]
+                          .instruction_id());
+            EXPECT_EQ(
+                constants[1].id(),
+                captured[order.position_for_frame_offset(-1)].instruction_id());
+        }
     }
 
     TEST(JitCoreBytecodeTranslator, DeadTemporarySinksDespiteOutgoingStateEdge)
@@ -207,10 +214,7 @@ namespace cl::jit
             CodeObjectBuilder::TemporaryReg t(code, 2);
             code.emit_mov_smi(0, t[0], 1).value();
             code.emit_lda_smi(0, 2).value();
-            code.emit_operator_reg(
-                    0, Bytecode::Add, t[0],
-                    OperatorBytecodeFormat::WithCacheAndNotImplementedCheck)
-                .value();
+            code.emit_operator_reg(0, Bytecode::Add, t[0]).value();
             code.emit_jump_if_false(0, done).value();
             code.emit_to_bool(0).value();
             done.resolve().value();
@@ -362,13 +366,11 @@ namespace cl::jit
             fixture.code_builder.emit_lda_false(0).value();
             fixture.code_builder.emit_star(0, temporaries[1]).value();
             fixture.code_builder
-                .emit_operator_reg(0, Bytecode::TestIs, temporaries[0],
-                                   OperatorBytecodeFormat::Plain)
+                .emit_operator_reg(0, Bytecode::TestIs, temporaries[0])
                 .value();
             fixture.code_builder.emit_ldar(0, temporaries[1]).value();
             fixture.code_builder
-                .emit_operator_reg(0, Bytecode::TestIsNot, temporaries[0],
-                                   OperatorBytecodeFormat::Plain)
+                .emit_operator_reg(0, Bytecode::TestIsNot, temporaries[0])
                 .value();
             fixture.code_builder.emit_return(0).value();
         }
@@ -431,11 +433,7 @@ namespace cl::jit
                     if(opcode == test.immediate)
                     {
                         operator_pc =
-                            fixture.code_builder
-                                .emit_operator_smi(
-                                    0, opcode, 3,
-                                    OperatorBytecodeFormat::
-                                        WithCacheAndNotImplementedCheck)
+                            fixture.code_builder.emit_operator_smi(0, opcode, 3)
                                 .value();
                     }
                     else
@@ -443,10 +441,7 @@ namespace cl::jit
                         fixture.code_builder.emit_lda_smi(0, 3).value();
                         operator_pc =
                             fixture.code_builder
-                                .emit_operator_reg(
-                                    0, opcode, temporary[0],
-                                    OperatorBytecodeFormat::
-                                        WithCacheAndNotImplementedCheck)
+                                .emit_operator_reg(0, opcode, temporary[0])
                                 .value();
                     }
                     fixture.code_builder.emit_return(0).value();
@@ -496,22 +491,17 @@ namespace cl::jit
                 fixture.code_builder.emit_lda_smi(0, 19).value();
                 fixture.code_builder.emit_star(0, temporary[0]).value();
                 if(bytecode_info(opcode).format ==
-                   BytecodeFormat::Smi8OperatorCacheWithContinuation)
-                    operator_pc = fixture.code_builder
-                                      .emit_operator_smi(
-                                          0, opcode, 3,
-                                          OperatorBytecodeFormat::
-                                              WithCacheAndNotImplementedCheck)
-                                      .value();
+                   BytecodeFormat::SmiOperatorCacheWithContinuation)
+                    operator_pc =
+                        fixture.code_builder.emit_operator_smi(0, opcode, 3)
+                            .value();
                 else
                 {
                     fixture.code_builder.emit_lda_smi(0, 3).value();
-                    operator_pc = fixture.code_builder
-                                      .emit_operator_reg(
-                                          0, opcode, temporary[0],
-                                          OperatorBytecodeFormat::
-                                              WithCacheAndNotImplementedCheck)
-                                      .value();
+                    operator_pc =
+                        fixture.code_builder
+                            .emit_operator_reg(0, opcode, temporary[0])
+                            .value();
                 }
                 fixture.code_builder.emit_return(0).value();
             }
@@ -547,12 +537,9 @@ namespace cl::jit
             fixture.code_builder.emit_lda_smi(0, 19).value();
             fixture.code_builder.emit_star(0, temporaries[0]).value();
             fixture.code_builder.emit_lda_smi(0, 23).value();
-            add_pc =
-                fixture.code_builder
-                    .emit_operator_reg(
-                        0, Bytecode::Add, temporaries[0],
-                        OperatorBytecodeFormat::WithCacheAndNotImplementedCheck)
-                    .value();
+            add_pc = fixture.code_builder
+                         .emit_operator_reg(0, Bytecode::Add, temporaries[0])
+                         .value();
             fixture.code_builder.emit_return(0).value();
         }
 
@@ -605,12 +592,9 @@ namespace cl::jit
             fixture.code_builder.emit_lda_smi(0, 19).value();
             fixture.code_builder.emit_star(0, temporaries[0]).value();
             fixture.code_builder.emit_lda_smi(0, 23).value();
-            add_pc =
-                fixture.code_builder
-                    .emit_operator_reg(
-                        0, Bytecode::Add, temporaries[0],
-                        OperatorBytecodeFormat::WithCacheAndNotImplementedCheck)
-                    .value();
+            add_pc = fixture.code_builder
+                         .emit_operator_reg(0, Bytecode::Add, temporaries[0])
+                         .value();
             fixture.code_builder.emit_return(0).value();
         }
         CodeObject *code_object = fixture.code_builder.finalize().value();
@@ -651,12 +635,9 @@ namespace cl::jit
             fixture.code_builder.emit_lda_smi(0, 19).value();
             fixture.code_builder.emit_star(0, temporaries[0]).value();
             fixture.code_builder.emit_lda_smi(0, 23).value();
-            add_pc =
-                fixture.code_builder
-                    .emit_operator_reg(
-                        0, Bytecode::Add, temporaries[0],
-                        OperatorBytecodeFormat::WithCacheAndNotImplementedCheck)
-                    .value();
+            add_pc = fixture.code_builder
+                         .emit_operator_reg(0, Bytecode::Add, temporaries[0])
+                         .value();
             fixture.code_builder.emit_return(0).value();
         }
         CodeObject *code_object = fixture.code_builder.finalize().value();
@@ -741,9 +722,7 @@ namespace cl::jit
             fixture.code_builder.emit_star(0, temporaries[0]).value();
             fixture.code_builder.emit_lda_smi(0, 23).value();
             fixture.code_builder
-                .emit_operator_reg(
-                    0, Bytecode::Add, temporaries[0],
-                    OperatorBytecodeFormat::WithCacheAndNotImplementedCheck)
+                .emit_operator_reg(0, Bytecode::Add, temporaries[0])
                 .value();
             fixture.code_builder.emit_return(0).value();
         }
@@ -831,9 +810,7 @@ namespace cl::jit
                 fixture.code_builder.emit_star(0, temporaries[0]).value();
                 fixture.code_builder.emit_lda_smi(0, 23).value();
                 fixture.code_builder
-                    .emit_operator_reg(
-                        0, Bytecode::Add, temporaries[0],
-                        OperatorBytecodeFormat::WithCacheAndNotImplementedCheck)
+                    .emit_operator_reg(0, Bytecode::Add, temporaries[0])
                     .value();
                 fixture.code_builder.emit_return(0).value();
             }
@@ -905,13 +882,11 @@ namespace cl::jit
                         fixture.code_builder.emit_lda_smi(0, 0).value();
                         fixture.code_builder.emit_star(0, temporary[0]).value();
                         fixture.code_builder
-                            .emit_operator_reg(
-                                0,
-                                not_equal ? Bytecode::TestNotEqual
-                                          : Bytecode::TestEqual,
-                                temporary[0],
-                                OperatorBytecodeFormat::
-                                    WithCacheAndNotImplementedCheck)
+                            .emit_operator_reg(0,
+                                               not_equal
+                                                   ? Bytecode::TestNotEqual
+                                                   : Bytecode::TestEqual,
+                                               temporary[0])
                             .value();
                         fixture.code_builder.emit_return(0).value();
                     }
@@ -991,10 +966,7 @@ namespace cl::jit
                         fixture.code_builder.emit_lda_smi(0, 0).value();
                         fixture.code_builder.emit_star(0, temporary[0]).value();
                         fixture.code_builder
-                            .emit_operator_reg(
-                                0, method.opcode, temporary[0],
-                                OperatorBytecodeFormat::
-                                    WithCacheAndNotImplementedCheck)
+                            .emit_operator_reg(0, method.opcode, temporary[0])
                             .value();
                         fixture.code_builder.emit_return(0).value();
                     }
@@ -1061,9 +1033,7 @@ namespace cl::jit
     {
         TranslatorFixture fixture;
         fixture.code_builder.emit_lda_smi(0, 19).value();
-        fixture.code_builder
-            .emit_unary_op(0, Bytecode::Neg, OperatorBytecodeFormat::WithCache)
-            .value();
+        fixture.code_builder.emit_unary_op(0, Bytecode::Neg).value();
         fixture.code_builder.emit_return(0).value();
 
         CodeObject *code_object = fixture.code_builder.finalize().value();
@@ -1121,9 +1091,7 @@ namespace cl::jit
     {
         TranslatorFixture fixture;
         fixture.code_builder.emit_lda_smi(0, 19).value();
-        fixture.code_builder
-            .emit_unary_op(0, Bytecode::Pos, OperatorBytecodeFormat::WithCache)
-            .value();
+        fixture.code_builder.emit_unary_op(0, Bytecode::Pos).value();
         fixture.code_builder.emit_return(0).value();
 
         CodeObject *code_object = fixture.code_builder.finalize().value();
@@ -1170,9 +1138,7 @@ namespace cl::jit
             TranslatorFixture fixture;
             fixture.code_builder.emit_lda_smi(0, 19).value();
             uint32_t operator_pc =
-                fixture.code_builder
-                    .emit_unary_op(0, opcode, OperatorBytecodeFormat::WithCache)
-                    .value();
+                fixture.code_builder.emit_unary_op(0, opcode).value();
             fixture.code_builder.emit_return(0).value();
 
             ControlFlowGraph *graph = fixture.translate();
@@ -1280,10 +1246,7 @@ namespace cl::jit
         TranslatorFixture fixture;
         fixture.code_builder.emit_lda_smi(0, 2).value();
         const uint32_t pc =
-            fixture.code_builder
-                .emit_unary_op(0, Bytecode::Neg,
-                               OperatorBytecodeFormat::WithCache)
-                .value();
+            fixture.code_builder.emit_unary_op(0, Bytecode::Neg).value();
         fixture.code_builder.emit_return(0).value();
         CodeObject *code = fixture.code_builder.finalize().value();
         fixture.context.vm().register_trusted_handler(
@@ -1325,10 +1288,7 @@ namespace cl::jit
             CodeObjectBuilder::TemporaryReg temporaries(fixture.code_builder,
                                                         2);
             fixture.code_builder.emit_lda_smi(0, 2).value();
-            fixture.code_builder
-                .emit_unary_op(0, Bytecode::Neg,
-                               OperatorBytecodeFormat::WithCache)
-                .value();
+            fixture.code_builder.emit_unary_op(0, Bytecode::Neg).value();
             fixture.code_builder.emit_lda_smi(0, 3).value();
             fixture.code_builder.emit_star(0, temporaries[0]).value();
             fixture.code_builder.emit_lda_smi(0, 4).value();
@@ -1393,10 +1353,7 @@ namespace cl::jit
         TranslatorFixture fixture;
         fixture.code_builder.emit_lda_smi(0, 19).value();
         uint32_t add_pc =
-            fixture.code_builder
-                .emit_operator_smi(
-                    0, Bytecode::AddSmi, -23,
-                    OperatorBytecodeFormat::WithCacheAndNotImplementedCheck)
+            fixture.code_builder.emit_operator_smi(0, Bytecode::AddSmi, -23)
                 .value();
         fixture.code_builder.emit_return(0).value();
 
@@ -1443,11 +1400,7 @@ namespace cl::jit
         fixture.code_builder.n_parameters() = 1;
         fixture.code_builder.n_positional_parameters() = 1;
         fixture.code_builder.emit_ldar(0, 0).value();
-        fixture.code_builder
-            .emit_operator_reg(
-                0, Bytecode::Add, 0,
-                OperatorBytecodeFormat::WithCacheAndNotImplementedCheck)
-            .value();
+        fixture.code_builder.emit_operator_reg(0, Bytecode::Add, 0).value();
         fixture.code_builder.emit_return(0).value();
 
         ControlFlowGraph *graph = fixture.translate();
@@ -1479,24 +1432,14 @@ namespace cl::jit
             fixture.code_builder.emit_star(0, temporary[0]).value();
             fixture.code_builder.emit_lda_smi(0, 23).value();
             fixture.code_builder
-                .emit_operator_reg(
-                    0, Bytecode::Sub, temporary[0],
-                    OperatorBytecodeFormat::WithCacheAndNotImplementedCheck)
+                .emit_operator_reg(0, Bytecode::Sub, temporary[0])
+                .value();
+            fixture.code_builder.emit_operator_smi(0, Bytecode::SubSmi, -3)
                 .value();
             fixture.code_builder
-                .emit_operator_smi(
-                    0, Bytecode::SubSmi, -3,
-                    OperatorBytecodeFormat::WithCacheAndNotImplementedCheck)
+                .emit_operator_reg(0, Bytecode::Mul, temporary[0])
                 .value();
-            fixture.code_builder
-                .emit_operator_reg(
-                    0, Bytecode::Mul, temporary[0],
-                    OperatorBytecodeFormat::WithCacheAndNotImplementedCheck)
-                .value();
-            fixture.code_builder
-                .emit_operator_smi(
-                    0, Bytecode::MulSmi, -3,
-                    OperatorBytecodeFormat::WithCacheAndNotImplementedCheck)
+            fixture.code_builder.emit_operator_smi(0, Bytecode::MulSmi, -3)
                 .value();
             fixture.code_builder.emit_return(0).value();
         }
@@ -1543,20 +1486,13 @@ namespace cl::jit
             fixture.code_builder.emit_lda_smi(0, 7).value();
             for(Bytecode opcode: {Bytecode::And, Bytecode::Or, Bytecode::Xor})
             {
-                fixture.code_builder
-                    .emit_operator_reg(
-                        0, opcode, temporary[0],
-                        OperatorBytecodeFormat::WithCacheAndNotImplementedCheck)
+                fixture.code_builder.emit_operator_reg(0, opcode, temporary[0])
                     .value();
             }
             for(Bytecode opcode:
                 {Bytecode::AndSmi, Bytecode::OrSmi, Bytecode::XorSmi})
             {
-                fixture.code_builder
-                    .emit_operator_smi(
-                        0, opcode, 3,
-                        OperatorBytecodeFormat::WithCacheAndNotImplementedCheck)
-                    .value();
+                fixture.code_builder.emit_operator_smi(0, opcode, 3).value();
             }
             fixture.code_builder.emit_return(0).value();
         }
@@ -1589,12 +1525,9 @@ namespace cl::jit
             fixture.code_builder.emit_lda_smi(0, 13).value();
             fixture.code_builder.emit_star(0, temporary[0]).value();
             fixture.code_builder.emit_lda_smi(0, 7).value();
-            operator_pc =
-                fixture.code_builder
-                    .emit_operator_reg(
-                        0, Bytecode::And, temporary[0],
-                        OperatorBytecodeFormat::WithCacheAndNotImplementedCheck)
-                    .value();
+            operator_pc = fixture.code_builder
+                              .emit_operator_reg(0, Bytecode::And, temporary[0])
+                              .value();
             fixture.code_builder.emit_return(0).value();
         }
         CodeObject *code_object = fixture.code_builder.finalize().value();
@@ -1648,10 +1581,7 @@ namespace cl::jit
             fixture.code_builder.emit_lda_smi(0, 7).value();
             for(Bytecode opcode: bytecodes)
             {
-                fixture.code_builder
-                    .emit_operator_reg(
-                        0, opcode, temporary[0],
-                        OperatorBytecodeFormat::WithCacheAndNotImplementedCheck)
+                fixture.code_builder.emit_operator_reg(0, opcode, temporary[0])
                     .value();
             }
             fixture.code_builder.emit_return(0).value();
@@ -1899,7 +1829,7 @@ namespace cl::jit
         TranslatorFixture fixture;
         StackRoot<Value> value(fixture.context.thread(),
                                fixture.context.run_file(L"1.0"));
-        uint8_t constant =
+        uint32_t constant =
             fixture.code_builder.allocate_constant(value.value()).value();
         fixture.code_builder.emit_lda_constant(0, constant).value();
         uint32_t conversion_pc = fixture.code_builder.emit_to_bool(0).value();

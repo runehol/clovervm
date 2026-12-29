@@ -28,9 +28,6 @@
 
 namespace cl
 {
-    // Logical bytecode register index. Frame-relative offsets use int32_t.
-    using RegisterIndex = int32_t;
-
     class ThreadState;
     class VirtualMachine;
     namespace jit
@@ -473,8 +470,8 @@ namespace cl
         CodeObject *code_object = nullptr;
         std::unique_ptr<int32_t[]> keyword_dest_regs;
         uint16_t default_fill_start_slot = 0;
-        uint8_t n_pos_args = UINT8_MAX;
-        uint8_t n_kw_args = 0;
+        uint16_t n_pos_args = UINT16_MAX;
+        uint16_t n_kw_args = 0;
         FunctionCallAdaptation adaptation = FunctionCallAdaptation::FixedArity;
         ReceiverBinding receiver_binding = ReceiverBinding::None;
     };

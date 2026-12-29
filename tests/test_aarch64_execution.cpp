@@ -2694,6 +2694,52 @@ contains_impl(container, 7)
                                    MembershipCalleeMode::Interpreted);
     }
 
+    TEST(AArch64Execution, WideAddResumesAtPrefixWithLiveTemporary)
+    {
+        PythonJitExecutionFixture fixture;
+        // Reuse one value across the locals to force a distant temporary
+        // without also forcing a large number of distinct spills.
+        std::wstring source = L"def add(x, y):\n";
+        for(int i = 0; i < 128; ++i)
+            source += L"    pad" + std::to_wstring(i) + L" = x\n";
+        source += LR"(
+    if x is None:
+        return 7
+    return (y + 1) + x
+def invoke(x):
+    return add(x, 1)
+)";
+        source += L"for i in range(" +
+                  std::to_wstring(InitialJitTieringBudget) +
+                  L"):\n    assert add(40, 1) == 42\n";
+        fixture.execute_module(source.c_str());
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ASSERT_EQ(JitTieringEnabled, fixture.is_jit_compiled(L"add"));
+        if constexpr(!JitTieringEnabled)
+            ASSERT_TRUE(fixture.jit_compile(L"add"));
+        EXPECT_EQ(Value::from_smi(7), fixture.call(L"invoke", Value::None()));
+
+        ThreadState *thread = fixture.thread();
+        thread->get_machine()->clear_safepoint_request();
+        thread->set_trace_interpreter_instructions(true);
+        testing::internal::CaptureStderr();
+        Value fast = fixture.call(L"invoke", Value::from_smi(40));
+        std::string fast_trace = testing::internal::GetCapturedStderr();
+        testing::internal::CaptureStderr();
+        // A bool fails the SMI guard on the second addition.
+        Value slow = fixture.call(L"invoke", Value::True());
+        std::string slow_trace = testing::internal::GetCapturedStderr();
+        thread->set_trace_interpreter_instructions(false);
+        EXPECT_EQ(Value::from_smi(42), fast);
+        EXPECT_EQ(Value::from_smi(3), slow);
+        EXPECT_NE(std::string::npos, fast_trace.find(">>> enter invoke\n"))
+            << fast_trace;
+        EXPECT_EQ(std::string::npos, fast_trace.find(">>> enter add\n"))
+            << fast_trace;
+        EXPECT_NE(std::string::npos, slow_trace.find("Wide16 Add "))
+            << slow_trace;
+    }
+
     TEST(AArch64Execution, PublishedCodeHandlesEmptyUnaryCaches)
     {
         PythonJitExecutionFixture fixture;

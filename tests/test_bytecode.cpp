@@ -1,19 +1,26 @@
 #include "builtin_types/dict.h"
 #include "builtin_types/list.h"
 #include "builtin_types/str.h"
+#include "builtin_types/tuple.h"
 #include "bytecode/bytecode.h"
 #include "bytecode/bytecode_decoder.h"
 #include "bytecode/bytecode_instruction.h"
+#include "bytecode/bytecode_operands.h"
 #include "bytecode/code_object.h"
 #include "bytecode/code_object_builder.h"
+#include "bytecode/code_object_print.h"
 #include "memory/root.h"
 #include "test_helpers.h"
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <gtest/gtest.h>
+#include <iterator>
 #include <memory>
 #include <ranges>
 #include <span>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 using namespace cl;
@@ -67,7 +74,402 @@ namespace
         ADD_FAILURE() << "block not found at offset " << start_pc_offset;
         return decoder.blocks().front();
     }
+
+    constexpr OperandWidth widths[] = {
+        OperandWidth::Default, OperandWidth::Wide16, OperandWidth::Wide32};
+
+    static_assert(
+        [] {
+            for(size_t i = 0; i < size_t(BytecodeFormat::Invalid); ++i)
+            {
+                for(OperandWidth width: widths)
+                {
+                    const auto &layout =
+                        bytecode_format_info(BytecodeFormat(i), width);
+                    uint8_t header = width == OperandWidth::Default ? 1 : 2;
+                    size_t cursor = header;
+                    for(size_t idx = 0; idx < layout.operand_count; ++idx)
+                    {
+                        if(cursor == layout.continuation_offset)
+                            cursor += header;
+                        if(layout.operand_offset(idx) != cursor)
+                            return false;
+                        cursor += layout.operand_width(idx);
+                    }
+                    // A continuation may have no operands.
+                    if(cursor == layout.continuation_offset)
+                        cursor += header;
+                    if(cursor != layout.length())
+                        return false;
+                }
+            }
+            return true;
+        }(),
+        "Operands and entry headers must fill the bundle without gaps");
+
+    static_assert(
+        [] {
+            for(OperandWidth width: widths)
+            {
+                // binary_operator_pc_for_retry subtracts this length from
+                // the continuation PC before it knows the head opcode.
+                uint8_t head_length =
+                    bytecode_format_info(
+                        BytecodeFormat::RegisterOperatorCacheWithContinuation,
+                        width)
+                        .entry_length();
+                for(const BytecodeInfo &info: BytecodeInfoTable)
+                {
+                    if(info.compound_role ==
+                           BytecodeCompoundRole::BinaryOperator &&
+                       info.format_info(width).continuation_offset !=
+                           head_length)
+                        return false;
+                }
+            }
+            return true;
+        }(),
+        "Binary operator retry needs a single head length per width");
+
+    constexpr bool matches_continuation(Bytecode head, Bytecode tail)
+    {
+        for(OperandWidth width: widths)
+        {
+            const auto &bundle = bytecode_info(head).format_info(width);
+            const auto &entry = bytecode_info(tail).format_info(width);
+            if(!bundle.continuation_offset ||
+               bundle.entry_length() + entry.length() != bundle.length() ||
+               bundle.operand_count < entry.operand_count)
+                return false;
+            size_t first = bundle.operand_count - entry.operand_count;
+            for(size_t i = 0; i < entry.operand_count; ++i)
+            {
+                const auto &field = bundle.operand(first + i);
+                if(field.kind != entry.operand(i).kind ||
+                   field.size != entry.operand_width(i) ||
+                   field.offset !=
+                       bundle.entry_length() + entry.operand_offset(i))
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    static_assert(matches_continuation(Bytecode::LoadMethod,
+                                       Bytecode::FinishLoadMethod));
+    static_assert(matches_continuation(Bytecode::JumpIfTrue,
+                                       Bytecode::FinishJumpIfTrue));
+    static_assert(matches_continuation(Bytecode::JumpIfFalse,
+                                       Bytecode::FinishJumpIfFalse));
+    static_assert(matches_continuation(Bytecode::ToBool,
+                                       Bytecode::FinishTruthiness));
+    static_assert(matches_continuation(Bytecode::ToBoolNot,
+                                       Bytecode::FinishTruthinessNot));
+    static_assert(matches_continuation(Bytecode::BinaryPow,
+                                       Bytecode::CheckOperatorNotImplemented));
+    static_assert(matches_continuation(Bytecode::BinaryPowSmi,
+                                       Bytecode::CheckOperatorNotImplemented));
+    static_assert(matches_continuation(
+        Bytecode::TernaryPow, Bytecode::CheckTernaryOperatorNotImplemented));
 }  // namespace
+
+TEST(BytecodeFormat, scalable_fields_and_fixed_displacements)
+{
+    constexpr const auto &mov =
+        bytecode_info(Bytecode::MovSmi).format_info(OperandWidth::Wide32);
+    static_assert(mov.operand(0).is_signed() && mov.operand(1).is_signed());
+    static_assert(mov.operand_offset(1) == 6 && mov.length() == 10);
+
+    for(OperandWidth width: widths)
+    {
+        const auto &jump =
+            bytecode_info(Bytecode::JumpIfEqualSmi).format_info(width);
+        EXPECT_EQ(2, jump.operand_width(1));
+        EXPECT_TRUE(jump.operand(1).is_signed());
+        EXPECT_EQ(jump.length() - 2, jump.relative_jump_operand_offset());
+        const auto &slots =
+            bytecode_format_info(BytecodeFormat::SlotCountU16, width);
+        EXPECT_EQ(2, slots.operand_width(0));
+        EXPECT_FALSE(slots.operand(0).is_signed());
+        const auto &intrinsic =
+            bytecode_info(Bytecode::CallRuntimeIntrinsic0).format_info(width);
+        EXPECT_EQ(1, intrinsic.operand_width(0));
+        EXPECT_FALSE(intrinsic.operand(0).is_signed());
+    }
+}
+
+TEST(BytecodeFormat, compound_layouts_include_both_entry_headers)
+{
+    struct Example
+    {
+        OperandWidth width;
+        int binary_head;
+        int pair_offset;
+        int method_length;
+        int jump_head;
+        int jump_length;
+    };
+    constexpr Example examples[] = {
+        {OperandWidth::Default, 3, 5, 6, 2, 5},
+        {OperandWidth::Wide16, 6, 10, 12, 4, 8},
+        {OperandWidth::Wide32, 10, 16, 20, 6, 10},
+    };
+    for(const auto &ex: examples)
+    {
+        const auto &binary =
+            bytecode_info(Bytecode::BinaryPow).format_info(ex.width);
+        const auto &smi =
+            bytecode_info(Bytecode::BinaryPowSmi).format_info(ex.width);
+        EXPECT_EQ(ex.binary_head, binary.continuation_offset);
+
+        EXPECT_TRUE(smi.operand(0).is_signed());
+        EXPECT_FALSE(smi.operand(1).is_signed());
+
+        const auto &method =
+            bytecode_info(Bytecode::LoadMethod).format_info(ex.width);
+        EXPECT_EQ(ex.pair_offset, method.operand_offset(3));
+        EXPECT_EQ(ex.method_length, method.length());
+
+        const auto &jump =
+            bytecode_info(Bytecode::JumpIfTrue).format_info(ex.width);
+        EXPECT_EQ(ex.jump_head, jump.entry_length());
+        EXPECT_EQ(ex.jump_length - 2, jump.relative_jump_operand_offset());
+        EXPECT_EQ(ex.jump_length, jump.length());
+    }
+}
+
+namespace
+{
+    template <OperandWidth Width>
+    void check_binary_operands(int32_t minimum, int32_t maximum,
+                               uint32_t max_cache)
+    {
+        constexpr const auto &layout =
+            bytecode_info(Bytecode::BinaryPowSmi).format_info(Width);
+        // Both wide operands start at odd addresses.
+        alignas(4) uint8_t storage[layout.length() + 1]{};
+        uint8_t *pc = storage + 1;
+        static_assert(
+            std::is_same_v<decltype(read_operand<layout, 0>(pc)), int32_t>);
+        static_assert(
+            std::is_same_v<decltype(read_operand<layout, 1>(pc)), uint32_t>);
+
+        EXPECT_FALSE(layout.operand(0).fits(int64_t(minimum) - 1));
+        EXPECT_FALSE(layout.operand(0).fits(int64_t(maximum) + 1));
+        EXPECT_FALSE(layout.operand(1).fits(-1));
+        EXPECT_FALSE(layout.operand(1).fits(int64_t(max_cache) + 1));
+        for(int32_t value: {minimum, -1, 0, maximum})
+        {
+            write_operand(pc, layout.operand(0), value);
+            EXPECT_EQ(value, read_operand(pc, layout.operand(0)));
+            EXPECT_EQ(value, (read_operand<layout, 0>(pc)));
+        }
+        for(uint32_t value: {0u, max_cache})
+        {
+            write_operand(pc, layout.operand(1), value);
+            EXPECT_EQ(value, read_operand(pc, layout.operand(1)));
+            EXPECT_EQ(value, (read_operand<layout, 1>(pc)));
+        }
+    }
+}  // namespace
+
+TEST(BytecodeHeader, resolves_compact_and_prefixed_entries)
+{
+    const uint8_t compact[] = {uint8_t(Bytecode::Return)};
+    BytecodeHeader ret = read_bytecode_header(compact);
+    EXPECT_EQ(Bytecode::Return, ret.opcode);
+    EXPECT_EQ(OperandWidth::Default, ret.width);
+    EXPECT_EQ(1, ret.layout().length());
+
+    const uint8_t bytes[] = {uint8_t(Bytecode::Wide16),
+                             uint8_t(Bytecode::MovSmi),
+                             0,
+                             0,
+                             0,
+                             0,
+                             uint8_t(Bytecode::Wide32),
+                             uint8_t(Bytecode::MovSmi),
+                             0,
+                             0,
+                             0,
+                             0,
+                             0,
+                             0,
+                             0,
+                             0};
+    BytecodeHeader first = read_bytecode_header(bytes);
+    EXPECT_EQ(Bytecode::MovSmi, first.opcode);
+    EXPECT_EQ(OperandWidth::Wide16, first.width);
+    ASSERT_EQ(6, first.layout().length());
+    BytecodeHeader second =
+        read_bytecode_header(bytes + first.layout().length());
+    EXPECT_EQ(Bytecode::MovSmi, second.opcode);
+    EXPECT_EQ(OperandWidth::Wide32, second.width);
+    EXPECT_EQ(10, second.layout().length());
+    EXPECT_EQ(&first.info(), &second.info());
+}
+
+TEST(BytecodeHeader, prefixes_have_dispatch_slots_only)
+{
+    static_assert(uint8_t(Bytecode::Wide16) == 255);
+    static_assert(uint8_t(Bytecode::Wide32) == 254);
+    static_assert(BytecodeTableSize == 256);
+    for(Bytecode prefix: {Bytecode::Wide16, Bytecode::Wide32})
+    {
+        EXPECT_FALSE(is_valid_bytecode(prefix));
+        EXPECT_GE(size_t(prefix), BytecodeInfoTable.size());
+        EXPECT_LT(size_t(prefix), BytecodeTableSize);
+    }
+}
+
+TEST(BytecodeHeader, supported_widths_follow_the_bundle_operands)
+{
+    for(size_t i = 0; i < BytecodeTableSize; ++i)
+    {
+        Bytecode opcode = Bytecode(i);
+        EXPECT_EQ(is_valid_bytecode(opcode),
+                  supports_operand_width(opcode, OperandWidth::Default));
+    }
+
+    for(OperandWidth width: {OperandWidth::Wide16, OperandWidth::Wide32})
+    {
+        for(Bytecode opcode:
+            {Bytecode::Invalid, Bytecode::Wide16, Bytecode::Wide32,
+             Bytecode::Nop, Bytecode::Ldar0, Bytecode::Star15, Bytecode::Enter,
+             Bytecode::Jump, Bytecode::LoopJump,
+             Bytecode::CallRuntimeIntrinsic0})
+        {
+            EXPECT_FALSE(supports_operand_width(opcode, width))
+                << bytecode_name(opcode);
+        }
+
+        for(Bytecode opcode:
+            {Bytecode::CallIntrinsic0, Bytecode::CallExtension7,
+             Bytecode::MovSmi, Bytecode::JumpIfEqualSmi, Bytecode::BinaryPow,
+             Bytecode::CheckOperatorNotImplemented, Bytecode::TernaryPow,
+             Bytecode::CheckTernaryOperatorNotImplemented, Bytecode::ToBool,
+             Bytecode::FinishTruthiness, Bytecode::FinishTruthinessNot,
+             Bytecode::JumpIfTrue, Bytecode::FinishJumpIfTrue,
+             Bytecode::FinishJumpIfFalse, Bytecode::LoadMethod,
+             Bytecode::FinishLoadMethod})
+        {
+            EXPECT_TRUE(supports_operand_width(opcode, width))
+                << bytecode_name(opcode);
+        }
+    }
+}
+
+#ifndef NDEBUG
+TEST(BytecodeHeaderDeathTest, rejects_invalid_and_nested_prefixes)
+{
+    const uint8_t invalid[] = {uint8_t(Bytecode::Invalid)};
+    if constexpr(BytecodeInfoTableSize < size_t(Bytecode::Wide32))
+    {
+        const uint8_t unused[] = {uint8_t(BytecodeInfoTableSize)};
+        EXPECT_DEATH((void)read_bytecode_header(unused),
+                     "supports_operand_width");
+    }
+    const uint8_t bad_opcode[] = {uint8_t(Bytecode::Wide16),
+                                  uint8_t(Bytecode::Invalid)};
+    const uint8_t nested[] = {uint8_t(Bytecode::Wide32),
+                              uint8_t(Bytecode::Wide16)};
+    EXPECT_DEATH((void)read_bytecode_header(invalid), "supports_operand_width");
+    EXPECT_DEATH((void)read_bytecode_header(bad_opcode),
+                 "supports_operand_width");
+    EXPECT_DEATH((void)read_bytecode_header(nested), "supports_operand_width");
+}
+
+TEST(BytecodeHeaderDeathTest, rejects_prefix_on_fixed_width_entries)
+{
+    const uint8_t nop[] = {uint8_t(Bytecode::Wide16), uint8_t(Bytecode::Nop)};
+    const uint8_t enter[] = {uint8_t(Bytecode::Wide32),
+                             uint8_t(Bytecode::Enter), 0, 0};
+    EXPECT_DEATH((void)read_bytecode_header(nop), "supports_operand_width");
+    EXPECT_DEATH((void)read_bytecode_header(enter), "supports_operand_width");
+}
+#endif
+
+TEST(BytecodeOperands, signed_and_unsigned_boundaries)
+{
+    check_binary_operands<OperandWidth::Default>(INT8_MIN, INT8_MAX, UINT8_MAX);
+    check_binary_operands<OperandWidth::Wide16>(INT16_MIN, INT16_MAX,
+                                                UINT16_MAX);
+    check_binary_operands<OperandWidth::Wide32>(INT32_MIN, INT32_MAX,
+                                                UINT32_MAX);
+}
+
+TEST(BytecodeOperands, method_pair_is_addressable_from_both_entries)
+{
+    constexpr auto width = OperandWidth::Wide32;
+    constexpr const auto &method =
+        bytecode_info(Bytecode::LoadMethod).format_info(width);
+    constexpr const auto &finish =
+        bytecode_info(Bytecode::FinishLoadMethod).format_info(width);
+    constexpr uint8_t prefix = uint8_t(Bytecode::Wide32);
+    std::array<uint8_t, 20> bytes = {
+        prefix, uint8_t(Bytecode::LoadMethod),
+        0,      0,
+        0,      0,
+        0,      0,
+        0,      0,
+        0,      0,
+        0,      0,
+        prefix, uint8_t(Bytecode::FinishLoadMethod),
+        0,      0,
+        0,      0};
+    uint8_t *pc = bytes.data();
+    uint8_t *tail = pc + method.continuation_offset;
+    BytecodeHeader head = read_bytecode_header(pc);
+    BytecodeHeader continuation = read_bytecode_header(tail);
+    EXPECT_EQ(Bytecode::LoadMethod, head.opcode);
+    EXPECT_EQ(width, head.width);
+    EXPECT_EQ(Bytecode::FinishLoadMethod, continuation.opcode);
+    EXPECT_EQ(width, continuation.width);
+    EXPECT_EQ(head.layout().length(),
+              head.layout().entry_length() + continuation.layout().length());
+    EXPECT_EQ(Bytecode::LoadMethod, read_opcode<width>(pc));
+    EXPECT_EQ(Bytecode::FinishLoadMethod, read_opcode<width>(tail));
+    write_operand(pc, method.operand(1), 0xfedcba98u);
+    write_operand(tail, finish.operand(0), -180);
+    const std::array<uint8_t, 20> expected = {
+        prefix, uint8_t(Bytecode::LoadMethod),
+        0,      0,
+        0,      0,
+        0x98,   0xba,
+        0xdc,   0xfe,
+        0,      0,
+        0,      0,
+        prefix, uint8_t(Bytecode::FinishLoadMethod),
+        0x4c,   0xff,
+        0xff,   0xff};
+    EXPECT_EQ(expected, bytes);
+    EXPECT_EQ(0xfedcba98u, (read_operand<method, 1>(pc)));
+    EXPECT_EQ(-180, (read_operand<method, 3>(pc)));
+    EXPECT_EQ(-180, (read_operand<finish, 0>(tail)));
+}
+
+TEST(BytecodeOperands, branch_displacement_stays_signed_and_two_bytes)
+{
+    constexpr const auto &jump =
+        bytecode_info(Bytecode::JumpIfTrue).format_info(OperandWidth::Wide32);
+    uint8_t bytes[] = {uint8_t(Bytecode::Wide32),
+                       uint8_t(Bytecode::JumpIfTrue),
+                       0,
+                       0,
+                       0,
+                       0,
+                       uint8_t(Bytecode::Wide32),
+                       uint8_t(Bytecode::FinishJumpIfTrue),
+                       0x34,
+                       0x80,
+                       uint8_t(Bytecode::Return)};
+    EXPECT_EQ(-32716, (read_operand<jump, 1>(bytes)));
+    write_operand(bytes, jump.operand(1), -2);
+    EXPECT_EQ(0xfe, bytes[8]);
+    EXPECT_EQ(0xff, bytes[9]);
+    EXPECT_EQ(Bytecode::Return,
+              read_opcode<OperandWidth::Default>(bytes + jump.length()));
+}
 
 TEST(BytecodeFormat, every_opcode_has_authoritative_metadata)
 {
@@ -159,20 +561,775 @@ TEST(BytecodeFormat, compact_register_opcodes_remain_contiguous)
     EXPECT_EQ(int32_t(Bytecode::Ldar15) + 1, int32_t(Bytecode::Star0));
 }
 
-TEST(BytecodeInstruction, negative_smi_is_sign_extended)
+TEST(BytecodeBuilder, lda_smi_uses_smallest_signed_width_and_tracks_source)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
     CodeObjectBuilder builder(
         &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
         context.vm().get_or_create_interned_string_value(L"<smi>"));
-    uint32_t pc = builder.emit_lda_smi(0, -128).value();
+    struct Case
+    {
+        int32_t value;
+        OperandWidth width;
+        uint32_t length;
+    };
+    constexpr Case cases[] = {
+        {INT32_MIN, OperandWidth::Wide32, 6},
+        {-32769, OperandWidth::Wide32, 6},
+        {-32768, OperandWidth::Wide16, 4},
+        {-129, OperandWidth::Wide16, 4},
+        {-128, OperandWidth::Default, 2},
+        {127, OperandWidth::Default, 2},
+        {128, OperandWidth::Wide16, 4},
+        {32767, OperandWidth::Wide16, 4},
+        {32768, OperandWidth::Wide32, 6},
+        {INT32_MAX, OperandWidth::Wide32, 6},
+    };
+    uint32_t start = builder.size();
+    uint32_t pc = start;
+    uint32_t source = 1;
+    for(const auto &ex: cases)
+    {
+        EXPECT_EQ(pc, builder.emit_lda_smi(source++, ex.value).value());
+        pc += ex.length;
+    }
+    EXPECT_EQ(pc, builder.emit_return(source).value());
+    CodeObject *code = builder.finalize().value();
+    ASSERT_EQ(code->code.size(), code->source_offsets.size());
+    source = 1;
+    pc = start;
+    for(const auto &ex: cases)
+    {
+        BytecodeInstruction instruction = decode_instruction(*code, pc);
+        EXPECT_EQ(Bytecode::LdaSmi, instruction.encoded_opcode());
+        EXPECT_EQ(ex.width, instruction.width());
+        ASSERT_EQ(1u, instruction.operands().size());
+        EXPECT_EQ(BytecodeOperandKind::Smi, instruction.operands()[0].kind);
+        EXPECT_EQ(ex.value, instruction.operands()[0].value);
+        ASSERT_EQ(pc + ex.length, instruction.next_pc_offset());
+        for(uint32_t i = 0; i < ex.length; ++i)
+            EXPECT_EQ(source, code->source_offsets[pc + i]);
+        pc += ex.length;
+        ++source;
+    }
+    EXPECT_EQ(Value::from_smi(INT32_MAX),
+              context.thread()->run_clovervm_code_object(code));
+}
+
+TEST(BytecodeBuilder, mov_smi_uses_widest_of_frame_offset_and_immediate)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<mov>"));
+    struct Case
+    {
+        RegisterIndex offset;
+        int32_t value;
+        OperandWidth width;
+    };
+    constexpr Case cases[] = {
+        {-128, 127, OperandWidth::Default},
+        {-129, 1, OperandWidth::Wide16},
+        {-32768, -128, OperandWidth::Wide16},
+        {-32769, 128, OperandWidth::Wide32},
+        {-1, -129, OperandWidth::Wide16},
+        {-129, 32768, OperandWidth::Wide32},
+        {-1, INT32_MIN, OperandWidth::Wide32},
+    };
+    uint32_t pc = builder.size();
+    {
+        CodeObjectBuilder::TemporaryReg regs(builder, 32769);
+        for(const auto &ex: cases)
+            builder.emit_mov_smi(0, regs[-ex.offset - 1], ex.value).value();
+        builder.emit_ldar(0, regs[0]).value();
+    }
     builder.emit_return(0).value();
     CodeObject *code = builder.finalize().value();
-    BytecodeInstruction instruction = decode_instruction(*code, pc);
-    ASSERT_EQ(1u, instruction.operands().size());
-    EXPECT_EQ(BytecodeOperandKind::Smi8, instruction.operands()[0].kind);
-    EXPECT_EQ(-128, instruction.operands()[0].value);
+    for(const auto &ex: cases)
+    {
+        BytecodeInstruction instruction = decode_instruction(*code, pc);
+        EXPECT_EQ(Bytecode::MovSmi, instruction.encoded_opcode());
+        EXPECT_EQ(ex.width, instruction.width());
+        ASSERT_EQ(1u, instruction.destinations().size());
+        EXPECT_EQ(ex.offset, instruction.destinations()[0].frame_offset);
+        ASSERT_EQ(2u, instruction.operands().size());
+        EXPECT_EQ(ex.value, instruction.operands()[1].value);
+        pc = instruction.next_pc_offset();
+    }
+    EXPECT_EQ(Value::from_smi(INT32_MIN),
+              context.thread()->run_clovervm_code_object(code));
+}
+
+TEST(BytecodeBuilder, unrepresentable_smi_leaves_instruction_stream_unchanged)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<overflow>"));
+    size_t start = builder.size();
+    for(int64_t value: {int64_t(INT32_MIN) - 1, int64_t(INT32_MAX) + 1})
+    {
+        EXPECT_TRUE(builder.emit_lda_smi(1, value).has_exception());
+        ASSERT_TRUE(thread->has_pending_exception());
+        thread->clear_pending_exception();
+        EXPECT_EQ(start, builder.size());
+    }
+    EXPECT_EQ(start, builder.emit_lda_smi(2, 42).value());
+    builder.emit_return(2).value();
+    CodeObject *code = builder.finalize().value();
+    EXPECT_EQ(2u, code->source_offsets[start]);
+    EXPECT_EQ(Value::from_smi(42), thread->run_clovervm_code_object(code));
+}
+
+TEST(BytecodeBuilder, register_transfers_select_compact_and_wide_encodings)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<transfers>"));
+    struct Case
+    {
+        uint32_t index;
+        Bytecode store;
+        Bytecode load;
+        OperandWidth width;
+    };
+    constexpr Case cases[] = {
+        {0, Bytecode::Star0, Bytecode::Ldar0, OperandWidth::Default},
+        {15, Bytecode::Star15, Bytecode::Ldar15, OperandWidth::Default},
+        {16, Bytecode::Star, Bytecode::Ldar, OperandWidth::Default},
+        {127, Bytecode::Star, Bytecode::Ldar, OperandWidth::Default},
+        {128, Bytecode::Star, Bytecode::Ldar, OperandWidth::Wide16},
+        {32767, Bytecode::Star, Bytecode::Ldar, OperandWidth::Wide16},
+        {32768, Bytecode::Star, Bytecode::Ldar, OperandWidth::Wide32},
+    };
+    builder.emit_lda_smi(0, 42).value();
+    uint32_t pc = builder.size();
+    {
+        CodeObjectBuilder::TemporaryReg regs(builder, 32769);
+        for(const auto &ex: cases)
+        {
+            builder.emit_star(0, regs[ex.index]).value();
+            builder.emit_ldar(0, regs[ex.index]).value();
+        }
+    }
+    builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    for(const auto &ex: cases)
+    {
+        for(Bytecode expected: {ex.store, ex.load})
+        {
+            BytecodeInstruction op = decode_instruction(*code, pc);
+            EXPECT_EQ(expected, op.encoded_opcode());
+            EXPECT_EQ(ex.width, op.width());
+            ASSERT_EQ(1u, op.operands().size());
+            EXPECT_EQ(-1 - int32_t(ex.index),
+                      code->frame_offset_for_register(
+                          op.operands()[0].register_index()));
+            pc = op.next_pc_offset();
+        }
+    }
+    EXPECT_EQ(Value::from_smi(42),
+              context.thread()->run_clovervm_code_object(code));
+}
+
+TEST(BytecodeBuilder, last_register_widens_all_six_operands)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<dict insert>"));
+    uint32_t pc;
+    {
+        CodeObjectBuilder::TemporaryReg regs(builder, 32769);
+        pc = builder
+                 .emit_dict_insert_new(0, regs[0], regs[1], regs[2], regs[3],
+                                       regs[4], regs[32768])
+                 .value();
+    }
+    builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    BytecodeInstruction op = decode_instruction(*code, pc);
+    ASSERT_EQ(Bytecode::DictInsertNew, op.encoded_opcode());
+    EXPECT_EQ(OperandWidth::Wide32, op.width());
+    EXPECT_EQ(pc + 26, op.next_pc_offset());
+    ASSERT_EQ(6u, op.sources().size());
+    for(int i = 0; i < 5; ++i)
+        EXPECT_EQ(-1 - i, op.sources()[i].frame_offset);
+    EXPECT_EQ(-32769, op.sources()[5].frame_offset);
+}
+
+TEST(BytecodeBuilder, collection_width_and_source_span_follow_base_and_count)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<collections>"));
+    struct Case
+    {
+        uint32_t base;
+        uint32_t count;
+        OperandWidth width;
+    };
+    constexpr Case cases[] = {
+        {0, 0, OperandWidth::Default},    {0, 255, OperandWidth::Default},
+        {0, 256, OperandWidth::Wide16},   {128, 2, OperandWidth::Wide16},
+        {32768, 2, OperandWidth::Wide32},
+    };
+    uint32_t pc = builder.size();
+    {
+        CodeObjectBuilder::TemporaryReg regs(builder, 32772);
+        for(const auto &ex: cases)
+        {
+            builder.emit_create_list(0, regs[ex.base], ex.count).value();
+            builder.emit_create_tuple(0, regs[ex.base], ex.count).value();
+            builder.emit_create_dict(0, regs[ex.base], ex.count).value();
+        }
+    }
+    builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    for(const auto &ex: cases)
+    {
+        for(Bytecode opcode:
+            {Bytecode::CreateList, Bytecode::CreateTuple, Bytecode::CreateDict})
+        {
+            BytecodeInstruction op = decode_instruction(*code, pc);
+            ASSERT_EQ(opcode, op.encoded_opcode());
+            EXPECT_EQ(ex.width, op.width());
+            ASSERT_EQ(2u, op.operands().size());
+            EXPECT_EQ(ex.count, op.operands()[1].value);
+            uint32_t slots =
+                opcode == Bytecode::CreateDict ? 2 * ex.count : ex.count;
+            ASSERT_EQ(slots, op.sources().size());
+            for(uint32_t i = 0; i < slots; ++i)
+                EXPECT_EQ(-1 - int32_t(ex.base + i),
+                          op.sources()[i].frame_offset);
+            pc = op.next_pc_offset();
+        }
+    }
+}
+
+TEST(BytecodeBuilder, constant_indices_select_width_and_survive_deduplication)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<constants>"));
+    for(uint32_t i = 0; i <= 65536; ++i)
+        ASSERT_EQ(i, builder.allocate_constant(Value::from_smi(i)).value());
+    uint32_t pc = builder.size();
+    struct Site
+    {
+        uint32_t index;
+        OperandWidth width;
+    };
+    constexpr Site sites[] = {{255, OperandWidth::Default},
+                              {256, OperandWidth::Wide16},
+                              {65535, OperandWidth::Wide16},
+                              {65536, OperandWidth::Wide32}};
+    for(const auto &site: sites)
+    {
+        uint32_t index =
+            builder.allocate_constant(Value::from_smi(site.index)).value();
+        EXPECT_EQ(site.index, index);
+        builder.emit_lda_constant(0, index).value();
+    }
+    builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    EXPECT_EQ(65537u, code->constant_table.size());
+    for(const auto &site: sites)
+    {
+        BytecodeInstruction op = decode_instruction(*code, pc);
+        ASSERT_EQ(Bytecode::LdaConstant, op.encoded_opcode());
+        EXPECT_EQ(site.width, op.width());
+        EXPECT_EQ(site.index, op.operands()[0].value);
+        pc = op.next_pc_offset();
+    }
+}
+
+TEST(BytecodeBuilder, global_and_attribute_cache_indices_select_bundle_width)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<cache sites>"));
+    uint32_t name =
+        builder
+            .allocate_constant(context.vm()
+                                   .get_or_create_interned_string_value(L"x")
+                                   .raw_value())
+            .value();
+    struct Site
+    {
+        uint32_t index;
+        OperandWidth width;
+        uint32_t pc = 0;
+    };
+    Site sites[] = {{255, OperandWidth::Default},
+                    {256, OperandWidth::Wide16},
+                    {65535, OperandWidth::Wide16},
+                    {65536, OperandWidth::Wide32}};
+    {
+        CodeObjectBuilder::TemporaryReg regs(builder, 3);
+        uint32_t next = 0;
+        for(auto &site: sites)
+        {
+            while(next < site.index)
+            {
+                builder.emit_lda_global(0, name).value();
+                builder.emit_sta_global(0, name).value();
+                builder.emit_load_attr(0, regs[0], name).value();
+                builder.emit_store_attr(0, regs[0], name).value();
+                ++next;
+            }
+            site.pc = builder.emit_lda_global_to(0, name, regs[0]).value();
+            builder.emit_sta_global(0, name).value();
+            builder.emit_load_method(0, regs[0], name, regs[1]).value();
+            builder.emit_del_attr(0, regs[0], name).value();
+            ++next;
+        }
+    }
+    builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    for(const auto &site: sites)
+    {
+        uint32_t pc = site.pc;
+        for(Bytecode opcode: {Bytecode::LdaGlobalTo, Bytecode::StaGlobal,
+                              Bytecode::LoadMethod, Bytecode::DelAttr})
+        {
+            BytecodeInstruction op = decode_instruction(*code, pc);
+            ASSERT_EQ(opcode, op.encoded_opcode());
+            EXPECT_EQ(site.width, op.width());
+            EXPECT_EQ(
+                site.index,
+                op.operands()[bytecode_info(opcode).cache_operand_index].value);
+            if(opcode == Bytecode::LoadMethod)
+            {
+                ASSERT_TRUE(op.continuation_pc_offset().has_value());
+                EXPECT_EQ(site.width, decode_instruction(
+                                          *code, *op.continuation_pc_offset())
+                                          .width());
+            }
+            pc = op.next_pc_offset();
+        }
+    }
+}
+
+TEST(BytecodeBuilder, call_cache_indices_select_instruction_width)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<call sites>"));
+    uint32_t names =
+        builder
+            .allocate_constant(
+                context.thread()->make_object_value<Tuple>(0).raw_value())
+            .value();
+    struct Site
+    {
+        uint32_t index;
+        OperandWidth width;
+        uint32_t pc = 0;
+    };
+    Site sites[] = {{255, OperandWidth::Default},
+                    {256, OperandWidth::Wide16},
+                    {65535, OperandWidth::Wide16},
+                    {65536, OperandWidth::Wide32}};
+    {
+        CodeObjectBuilder::TemporaryReg regs(builder, 3);
+        CodeObjectBuilder::TemporaryReg args(builder, 1,
+                                             RegisterAlignment::CallFrame);
+        uint32_t next = 0;
+        for(auto &site: sites)
+        {
+            for(; next <= site.index; ++next)
+            {
+                site.pc = builder.emit_call_positional(0, regs[0], args[0], 1)
+                              .value();
+                builder
+                    .emit_call_keyword(0, regs[0], args[0], 1, regs[1], 0,
+                                       names)
+                    .value();
+                builder.emit_call_expanded(0, regs[0], regs[1], args[0])
+                    .value();
+            }
+        }
+    }
+    builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    for(const auto &site: sites)
+    {
+        uint32_t pc = site.pc;
+        for(Bytecode opcode: {Bytecode::CallPositional, Bytecode::CallKeyword,
+                              Bytecode::CallExpanded})
+        {
+            BytecodeInstruction op = decode_instruction(*code, pc);
+            ASSERT_EQ(opcode, op.encoded_opcode());
+            EXPECT_EQ(site.width, op.width());
+            EXPECT_EQ(
+                site.index,
+                op.operands()[bytecode_info(opcode).cache_operand_index].value);
+            pc = op.next_pc_offset();
+        }
+    }
+}
+
+TEST(BytecodeBuilder, distant_registers_widen_small_global_and_attribute_sites)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(&context.vm(), nullptr,
+                              context.vm().global_builtins_module(), nullptr,
+                              context.vm().get_or_create_interned_string_value(
+                                  L"<distant receiver>"));
+    uint32_t name =
+        builder
+            .allocate_constant(context.vm()
+                                   .get_or_create_interned_string_value(L"x")
+                                   .raw_value())
+            .value();
+    uint32_t pc = builder.size();
+    {
+        CodeObjectBuilder::TemporaryReg regs(builder, 32769);
+        builder.emit_lda_global_to(0, name, regs[128]).value();
+        builder.emit_store_attr(0, regs[32768], name).value();
+        builder.emit_load_attr(0, regs[128], name).value();
+        builder.emit_del_attr(0, regs[32768], name).value();
+    }
+    builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    for(int offset: {-129, -32769, -129, -32769})
+    {
+        BytecodeInstruction op = decode_instruction(*code, pc);
+        EXPECT_EQ(offset == -129 ? OperandWidth::Wide16 : OperandWidth::Wide32,
+                  op.width());
+        size_t reg = op.encoded_opcode() == Bytecode::LdaGlobalTo ? 2 : 0;
+        EXPECT_EQ(offset, code->frame_offset_for_register(
+                              op.operands()[reg].register_index()));
+        pc = op.next_pc_offset();
+    }
+}
+
+TEST(BytecodeBuilder, operator_cache_width_scales_the_whole_bundle)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<operator sites>"));
+    builder.emit_lda_smi(0, 0).value();
+    struct Site
+    {
+        uint32_t index;
+        OperandWidth width;
+        uint32_t head;
+        uint32_t length;
+        uint32_t pc = 0;
+    };
+    Site sites[] = {{255, OperandWidth::Default, 3, 4},
+                    {256, OperandWidth::Wide16, 6, 8},
+                    {65535, OperandWidth::Wide16, 6, 8},
+                    {65536, OperandWidth::Wide32, 10, 12}};
+    uint32_t next = 0;
+    for(auto &site: sites)
+    {
+        while(next < site.index)
+        {
+            builder.emit_operator_smi(next, Bytecode::AddSmi, 1).value();
+            ++next;
+        }
+        site.pc =
+            builder.emit_operator_smi(next++, Bytecode::AddSmi, 1).value();
+    }
+    builder.emit_return(next).value();
+    CodeObject *code = builder.finalize().value();
+    ASSERT_EQ(next, code->inline_caches.operator_caches.size());
+    EXPECT_TRUE(code->has_continuation_slots());
+    for(const auto &site: sites)
+    {
+        BytecodeInstruction op = decode_instruction(*code, site.pc);
+        EXPECT_EQ(site.width, op.width());
+        ASSERT_EQ(2u, op.operands().size());
+        EXPECT_EQ(BytecodeOperandKind::OperatorCache, op.operands()[1].kind);
+        EXPECT_EQ(site.index, op.operands()[1].value);
+        ASSERT_EQ(site.pc + site.head, op.continuation_pc_offset());
+        EXPECT_EQ(site.pc + site.length, op.next_pc_offset());
+        BytecodeInstruction tail =
+            decode_instruction(*code, site.pc + site.head);
+        EXPECT_EQ(Bytecode::CheckOperatorNotImplemented, tail.encoded_opcode());
+        EXPECT_EQ(site.width, tail.width());
+        EXPECT_EQ(op.next_pc_offset(), tail.next_pc_offset());
+        for(uint32_t i = 0; i < site.length; ++i)
+            EXPECT_EQ(site.index, code->source_offsets[site.pc + i]);
+    }
+    EXPECT_EQ(Value::from_smi(65537),
+              context.thread()->run_clovervm_code_object(code));
+}
+
+TEST(BytecodeBuilder, wide_operator_immediate_preserves_signed_value)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<operator smi>"));
+    builder.emit_lda_smi(0, 1).value();
+    uint32_t add = builder.emit_operator_smi(0, Bytecode::AddSmi, -129).value();
+    uint32_t sub =
+        builder.emit_operator_smi(0, Bytecode::SubSmi, 32768).value();
+    builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    EXPECT_EQ(OperandWidth::Wide16, decode_instruction(*code, add).width());
+    EXPECT_EQ(OperandWidth::Wide32, decode_instruction(*code, sub).width());
+    EXPECT_EQ(Value::from_smi(-32896),
+              context.thread()->run_clovervm_code_object(code));
+}
+
+TEST(BytecodeBuilder, iterator_branches_scale_only_the_register)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<iterators>"));
+    constexpr Bytecode opcodes[] = {
+        Bytecode::ForIter,       Bytecode::ForPrepRange1,
+        Bytecode::ForPrepRange2, Bytecode::ForPrepRange3,
+        Bytecode::ForIterRange1, Bytecode::ForIterRangeStep};
+    JumpTarget exit(&builder);
+    uint32_t pc = builder.size();
+    {
+        CodeObjectBuilder::TemporaryReg regs(builder, 32772);
+        for(uint32_t index: {128u, 32768u})
+        {
+            RegisterIndex reg = regs[index];
+            builder.emit_for_iter(0, reg, exit).value();
+            for(Bytecode op: {Bytecode::ForPrepRange1, Bytecode::ForPrepRange2,
+                              Bytecode::ForPrepRange3})
+                builder.emit_for_prep_range(0, op, reg, exit).value();
+            for(Bytecode op:
+                {Bytecode::ForIterRange1, Bytecode::ForIterRangeStep})
+                builder.emit_for_iter_range(0, op, reg, exit).value();
+        }
+    }
+    uint32_t end = builder.emit_lda_none(0).value();
+    exit.resolve().value();
+    uint32_t dest = builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    for(int offset: {-129, -32769})
+    {
+        for(Bytecode opcode: opcodes)
+        {
+            BytecodeInstruction jump = decode_instruction(*code, pc);
+            EXPECT_EQ(opcode, jump.encoded_opcode());
+            EXPECT_EQ(offset == -129 ? OperandWidth::Wide16
+                                     : OperandWidth::Wide32,
+                      jump.width());
+            EXPECT_EQ(pc + (offset == -129 ? 6 : 8), jump.next_pc_offset());
+            ASSERT_EQ(2u, jump.operands().size());
+            EXPECT_EQ(offset, code->frame_offset_for_register(
+                                  jump.operands()[0].register_index()));
+            EXPECT_EQ(dest, jump.jump_target_pc_offset());
+            pc = jump.next_pc_offset();
+        }
+    }
+    EXPECT_EQ(end, pc);
+}
+
+TEST(BytecodeBuilder, enter_checks_the_aligned_slot_count_before_patching)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    for(uint32_t slots: {65534u, 65535u})
+    {
+        CodeObjectBuilder builder(
+            &context.vm(), nullptr, context.vm().global_builtins_module(),
+            nullptr,
+            context.vm().get_or_create_interned_string_value(L"<frame>"));
+        {
+            CodeObjectBuilder::TemporaryReg temps(builder, slots);
+        }
+        builder.emit_return(0).value();
+        Expected<CodeObject *> result = builder.finalize();
+        if(slots == 65535)
+        {
+            // Alignment adds one slot, exceeding Enter's fixed unsigned field.
+            ASSERT_TRUE(result.has_exception());
+            EXPECT_EQ(thread->class_for_builtin_name(L"SystemError"),
+                      thread->class_of_value(
+                          thread->pending_exception_object().raw_value()));
+            thread->clear_pending_exception();
+            continue;
+        }
+        ASSERT_TRUE(result.has_value());
+        BytecodeInstruction enter = decode_instruction(*result.value(), 0);
+        EXPECT_EQ(Bytecode::Enter, enter.encoded_opcode());
+        EXPECT_EQ(3u, enter.next_pc_offset());
+        EXPECT_EQ(slots, enter.operands()[0].value);
+    }
+}
+
+TEST(BytecodeBuilder, wide_smi_branch_displacement_limits)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    for(int displacement: {-32769, -32768, 32767, 32768})
+    {
+        SCOPED_TRACE(displacement);
+        CodeObjectBuilder builder(
+            &context.vm(), nullptr, context.vm().global_builtins_module(),
+            nullptr,
+            context.vm().get_or_create_interned_string_value(L"<branch>"));
+        bool backward = displacement < 0;
+        int32_t immediate = backward ? -129 : 32768;
+        uint32_t length = backward ? 6 : 8;
+        builder.emit_lda_smi(0, immediate).value();
+        uint32_t pc;
+        uint32_t dest;
+        {
+            JumpTarget target(&builder);
+            if(backward)
+            {
+                target.resolve().value();
+                dest = builder.size();
+                for(int i = int(length); i < -displacement; ++i)
+                    builder.emit_lda_none(0).value();
+                pc = builder.size();
+                Expected<uint32_t> branch =
+                    builder.emit_jump_if_equal_smi(0, immediate, target);
+                EXPECT_EQ(displacement < INT16_MIN, branch.has_exception());
+            }
+            else
+            {
+                pc = builder.emit_jump_if_equal_smi(0, immediate, target)
+                         .value();
+                for(int i = 0; i < displacement; ++i)
+                    builder.emit_lda_none(0).value();
+                dest = builder.size();
+                Expected<void> resolved = target.resolve();
+                EXPECT_EQ(displacement > INT16_MAX, resolved.has_exception());
+            }
+        }
+        if(displacement < INT16_MIN || displacement > INT16_MAX)
+        {
+            ASSERT_TRUE(thread->has_pending_exception());
+            EXPECT_EQ(thread->class_for_builtin_name(L"SystemError"),
+                      thread->class_of_value(
+                          thread->pending_exception_object().raw_value()));
+            thread->clear_pending_exception();
+            continue;
+        }
+        builder.emit_return(0).value();
+        CodeObject *code = builder.finalize().value();
+        BytecodeInstruction jump = decode_instruction(*code, pc);
+        EXPECT_EQ(pc + length, jump.next_pc_offset());
+        ASSERT_EQ(2u, jump.operands().size());
+        EXPECT_EQ(immediate, jump.operands()[0].value);
+        EXPECT_EQ(displacement, jump.operands()[1].value);
+        EXPECT_EQ(dest, jump.jump_target_pc_offset());
+        EXPECT_EQ(backward ? Value::None() : Value::from_smi(immediate),
+                  thread->run_clovervm_code_object(code));
+    }
+}
+
+TEST(BytecodeBuilder, wide_conditional_jumps_relocate_from_the_end_of_the_tail)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<jumps>"));
+    builder.emit_lda_smi(0, 1).value();
+    for(int i = 0; i < 256; ++i)
+        builder.emit_unary_op(0, Bytecode::Pos).value();
+    JumpTarget forward(&builder);
+    JumpTarget back(&builder);
+    uint32_t first = builder.emit_jump_if_true(0, forward).value();
+    back.resolve().value();
+    uint32_t dest = builder.emit_lda_smi(0, 42).value();
+    builder.emit_return(0).value();
+    forward.resolve().value();
+    uint32_t loop = builder.emit_lda_false(0).value();
+    uint32_t second = builder.emit_loop_jump_if_false(0, back).value();
+    builder.emit_lda_none(0).value();
+    builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    for(uint32_t pc: {first, second})
+    {
+        BytecodeInstruction jump = decode_instruction(*code, pc);
+        EXPECT_EQ(OperandWidth::Wide16, jump.width());
+        EXPECT_EQ(pc + 4, jump.continuation_pc_offset());
+        EXPECT_EQ(pc + 8, jump.next_pc_offset());
+        EXPECT_EQ(pc == first ? loop : dest, jump.jump_target_pc_offset());
+        EXPECT_EQ(jump.jump_target_pc_offset(),
+                  decode_instruction(*code, pc + 4).jump_target_pc_offset());
+    }
+    EXPECT_EQ(Value::from_smi(42),
+              context.thread()->run_clovervm_code_object(code));
+}
+
+TEST(BytecodeBuilder, wide_special_method_cache_precedes_error_constants)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<special>"));
+    builder.emit_lda_smi(0, 1).value();
+    for(int i = 0; i < 256; ++i)
+        builder.emit_unary_op(0, Bytecode::Pos).value();
+    uint32_t name =
+        builder
+            .allocate_constant(
+                context.vm()
+                    .get_or_create_interned_string_value(L"__hash__")
+                    .raw_value())
+            .value();
+    uint32_t type =
+        builder
+            .allocate_constant(Value::from_oop(
+                context.thread()->class_for_builtin_name(L"TypeError")))
+            .value();
+    uint32_t message =
+        builder
+            .allocate_constant(
+                context.vm()
+                    .get_or_create_interned_string_value(L"unhashable")
+                    .raw_value())
+            .value();
+    uint32_t pc;
+    {
+        CodeObjectBuilder::TemporaryReg args(builder, 1,
+                                             RegisterAlignment::CallFrame);
+        builder.emit_mov_smi(0, args[0], 42).value();
+        pc =
+            builder.emit_call_special_method(0, args[0], name, 0, type, message)
+                .value();
+    }
+    builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    BytecodeInstruction call = decode_instruction(*code, pc);
+    EXPECT_EQ(OperandWidth::Wide16, call.width());
+    ASSERT_EQ(5u, call.operands().size());
+    EXPECT_EQ(256, call.operands()[2].value);
+    EXPECT_EQ(type, call.operands()[3].value);
+    EXPECT_EQ(message, call.operands()[4].value);
+    EXPECT_EQ(Value::from_smi(42),
+              context.thread()->run_clovervm_code_object(code));
 }
 
 TEST(BytecodeInstruction, compact_register_forms_are_normalized)
@@ -352,6 +1509,194 @@ TEST(KeywordCallInlineCache, copy_clones_keyword_destination_registers)
     live.keyword_dest_regs[1] = -4;
     EXPECT_EQ(-2, snapshot.keyword_dest_regs[1]);
 }
+
+TEST(BytecodeDecoder, mixed_width_blocks_use_prefix_pcs)
+{
+    test::VmTestContext context;
+    CodeObject *code = context.compile_file(L"pass\n");
+    constexpr uint8_t w16 = uint8_t(Bytecode::Wide16);
+    constexpr uint8_t w32 = uint8_t(Bytecode::Wide32);
+    code->code = {/*  0 */ uint8_t(Bytecode::Enter),
+                  0,
+                  0,
+                  /*  3 */ w16,
+                  uint8_t(Bytecode::JumpIfTrue),
+                  0,
+                  1,
+                  /*  7 */ w16,
+                  uint8_t(Bytecode::FinishJumpIfTrue),
+                  9,
+                  0,
+                  /* 11 */ w32,
+                  uint8_t(Bytecode::LdaSmi),
+                  0,
+                  0,
+                  0,
+                  0x80,
+                  /* 17 */ uint8_t(Bytecode::LoopJump),
+                  0xef,
+                  0xff,
+                  /* 20 */ w32,
+                  uint8_t(Bytecode::LdaConstant),
+                  0xff,
+                  0xff,
+                  0xff,
+                  0xff,
+                  /* 26 */ uint8_t(Bytecode::Return),
+                  /* 27 */ w16,
+                  uint8_t(Bytecode::LdaSmi),
+                  0,
+                  0x80,
+                  /* 31 */ uint8_t(Bytecode::Return)};
+    code->source_offsets.resize(code->code.size());
+    code->exception_table.push_back({3, 11, 27});
+    code->inline_caches.operator_caches.resize(257);
+    BytecodeDecoder decoder(*code);
+    ASSERT_EQ(5u, decoder.blocks().size());
+    const auto &branch = find_block(decoder, 3);
+    const auto &body = find_block(decoder, 11);
+    const auto &exit = find_block(decoder, 20);
+    const auto &handler = find_block(decoder, 27);
+    ASSERT_EQ(1u, branch.instructions().size());
+    BytecodeInstruction jump = *branch.instructions().begin();
+    EXPECT_EQ(3u, jump.pc_offset());
+    EXPECT_EQ(OperandWidth::Wide16, jump.width());
+    EXPECT_EQ(Bytecode::JumpIfTrue, jump.encoded_opcode());
+    EXPECT_EQ(Bytecode::JumpIfTrue, jump.semantic_opcode());
+    EXPECT_EQ(7u, jump.continuation_pc_offset());
+    EXPECT_EQ(11u, jump.next_pc_offset());
+    EXPECT_EQ(20u, jump.jump_target_pc_offset());
+    EXPECT_EQ(256, jump.operands()[0].value);
+    EXPECT_NE(nullptr, jump.operator_cache());
+    EXPECT_EQ((std::vector<BytecodeBlockId>{body.id(), exit.id()}),
+              branch.successors());
+    ASSERT_EQ(1u, branch.protected_spans().size());
+    EXPECT_EQ(handler.id(), branch.protected_spans()[0].handler_block_id);
+    EXPECT_EQ(1u, branch.protected_spans()[0].end_instruction);
+
+    BytecodeInstruction tail = decode_instruction(*code, 7);
+    EXPECT_EQ(Bytecode::FinishJumpIfTrue, tail.encoded_opcode());
+    EXPECT_EQ(OperandWidth::Wide16, tail.width());
+    EXPECT_FALSE(tail.continuation_pc_offset());
+    EXPECT_EQ(jump.next_pc_offset(), tail.next_pc_offset());
+    EXPECT_EQ(jump.jump_target_pc_offset(), tail.jump_target_pc_offset());
+
+    BytecodeInstruction back = *body.instructions().rbegin();
+    EXPECT_EQ(OperandWidth::Default, back.width());
+    EXPECT_EQ(-17, back.operands()[0].value);
+    EXPECT_EQ(3u, back.jump_target_pc_offset());
+    EXPECT_EQ((std::vector<BytecodeBlockId>{branch.id()}), body.successors());
+    EXPECT_EQ(INT32_MIN, (*body.instructions().begin()).operands()[0].value);
+    EXPECT_EQ(UINT32_MAX, (*exit.instructions().begin()).operands()[0].value);
+    EXPECT_EQ(INT16_MIN, (*handler.instructions().begin()).operands()[0].value);
+
+    EXPECT_EQ("Code object:\n"
+              "    0 Enter #0\n"
+              "    3 Wide16 JumpIfTrue operator_ic[256], 20\n"
+              "   11 Wide32 LdaSmi -2147483648\n"
+              "   17 LoopJump 3\n"
+              "   20 Wide32 LdaConstant c[4294967295]\n"
+              "   26 Return\n"
+              "   27 Wide16 LdaSmi -32768\n"
+              "   31 Return\n"
+              "Exception table:\n"
+              "    3..11 -> 27\n",
+              fmt::to_string(*code));
+}
+
+TEST(BytecodeDecoder, wide_method_registers_and_continuation_effects)
+{
+    test::VmTestContext context;
+    CodeObject *code = context.compile_file(L"pass\n");
+    code->n_temporaries = 40002;
+    code->interpreter_below_fp_slots = 40002;
+    constexpr uint8_t wide = uint8_t(Bytecode::Wide32);
+    code->code = {wide, uint8_t(Bytecode::LoadMethod),
+                  0x7f, 0xff,
+                  0xff, 0xff,  // receiver -129
+                  0,    0,
+                  0,    0x80,  // name index 2^31
+                  0,    0,
+                  1,    0,  // cache index 65536
+                  wide, uint8_t(Bytecode::FinishLoadMethod),
+                  0xc0, 0x63,
+                  0xff, 0xff};  // pair -40000
+    code->source_offsets.resize(code->code.size());
+
+    BytecodeInstruction method = decode_instruction(*code, 0);
+    EXPECT_EQ(OperandWidth::Wide32, method.width());
+    EXPECT_EQ(14u, method.continuation_pc_offset());
+    EXPECT_EQ(20u, method.next_pc_offset());
+    ASSERT_EQ(4u, method.operands().size());
+    EXPECT_EQ(code->register_for_frame_offset(-129),
+              method.operands()[0].value);
+    EXPECT_EQ(0x80000000u, method.operands()[1].value);
+    EXPECT_EQ(65536, method.operands()[2].value);
+    EXPECT_EQ(code->register_for_frame_offset(-40000),
+              method.operands()[3].value);
+    EXPECT_EQ(-129, method.sources().front().frame_offset);
+    EXPECT_EQ(-40000, method.destinations()[0].frame_offset);
+    EXPECT_EQ(-40001, method.destinations()[1].frame_offset);
+
+    BytecodeInstruction finish = decode_instruction(*code, 14);
+    EXPECT_EQ(method.next_pc_offset(), finish.next_pc_offset());
+    EXPECT_EQ(method.operands()[3].value, finish.operands()[0].value);
+    EXPECT_TRUE(finish.sources().front().is_accumulator());
+    EXPECT_EQ(-40001, finish.destinations()[1].frame_offset);
+
+    EXPECT_EQ(
+        "Code object:\n"
+        "    0 Wide32 LoadMethod r128, c[2147483648], read_ic[65536], r39999\n",
+        fmt::to_string(*code));
+    fmt::memory_buffer buffer;
+    auto out = std::back_inserter(buffer);
+    fmt::formatter<CodeObject> formatter;
+    EXPECT_EQ(20u, formatter.disassemble_instruction(*code, out, finish));
+    EXPECT_EQ("   14 Wide32 FinishLoadMethod r39999\n", fmt::to_string(buffer));
+}
+
+TEST(BytecodeDisassembly, wide_register_spans)
+{
+    test::VmTestContext context;
+    CodeObject *code = context.compile_file(L"pass\n");
+    code->n_temporaries = 600;
+    code->interpreter_below_fp_slots = 600;
+    constexpr uint8_t wide = uint8_t(Bytecode::Wide16);
+    code->code = {wide, uint8_t(Bytecode::CreateDict),
+                  0x7f, 0xff,
+                  0x80, 0,
+                  wide, uint8_t(Bytecode::CallPositional),
+                  0xff, 0xff,
+                  0x7f, 0xff,
+                  0,    1,
+                  1,    1,
+                  wide, uint8_t(Bytecode::CallMethodPositional),
+                  0x7f, 0xff,
+                  0,    1,
+                  2,    1};
+    code->source_offsets.resize(code->code.size());
+    EXPECT_EQ("Code object:\n"
+              "    0 Wide16 CreateDict {r128..r383}\n"
+              "    6 Wide16 CallPositional r0, {r128..r383}, call_ic[257]\n"
+              "   16 Wide16 CallMethodPositional {r128..r385}, call_ic[258]\n",
+              fmt::to_string(*code));
+}
+
+#ifndef NDEBUG
+TEST(BytecodeDecoderDeathTest, rejects_mismatched_continuations)
+{
+    test::VmTestContext context;
+    CodeObject *code = context.compile_file(L"pass\n");
+    code->code = {
+        uint8_t(Bytecode::Wide16), uint8_t(Bytecode::ToBool),          0, 0,
+        uint8_t(Bytecode::Wide32), uint8_t(Bytecode::FinishTruthiness)};
+    code->source_offsets.resize(code->code.size());
+    EXPECT_DEATH((void)decode_instruction(*code, 0), "continuation.width");
+    code->code[4] = uint8_t(Bytecode::Wide16);
+    code->code[5] = uint8_t(Bytecode::FinishTruthinessNot);
+    EXPECT_DEATH((void)BytecodeDecoder(*code), "continuation.opcode");
+}
+#endif
 
 TEST(BytecodeDecoder, exposes_entry_and_exception_handler_blocks)
 {
@@ -1012,9 +2357,9 @@ TEST(BytecodeInstruction, call_keyword_builders_and_traversal_effects)
         TValue<ModuleObject>::from_oop(context.make_test_module_object(
             name, context.vm().global_builtins_module().raw_value())),
         nullptr, name);
-    uint8_t source_idx = builder.allocate_constant(source.raw_value()).value();
-    uint8_t empty_idx = builder.allocate_constant(empty.raw_value()).value();
-    uint8_t new_key =
+    uint32_t source_idx = builder.allocate_constant(source.raw_value()).value();
+    uint32_t empty_idx = builder.allocate_constant(empty.raw_value()).value();
+    uint32_t new_key =
         builder
             .allocate_constant(
                 context.vm().get_or_create_interned_string_value(L"added"))

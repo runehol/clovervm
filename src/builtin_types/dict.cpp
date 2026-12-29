@@ -499,7 +499,7 @@ namespace cl
     }
 
     static Expected<void> emit_native_error(CodeObjectBuilder &code,
-                                            uint8_t target_idx)
+                                            uint32_t target_idx)
     {
         CL_TRY(
             code.emit_call_intrinsic(0, Bytecode::CallIntrinsic0, target_idx));
@@ -514,7 +514,7 @@ namespace cl
     }
 
     static Expected<void> emit_missing_key_error(CodeObjectBuilder &code,
-                                                 uint8_t target_idx)
+                                                 uint32_t target_idx)
     {
         CL_TRY(
             code.emit_call_intrinsic(0, Bytecode::CallIntrinsic2, target_idx));
@@ -562,17 +562,18 @@ namespace cl
                                name);
         code.configure_positional_function(2);
         code.function_signature().n_pos_or_kw_parameters = 0;
-        uint8_t dict_class =
+        uint32_t dict_class =
             CL_TRY(code.allocate_constant(Value::from_oop(vm->dict_class())));
-        uint8_t not_implemented =
+        uint32_t not_implemented =
             CL_TRY(code.allocate_constant(Value::NotImplemented()));
         NativeFunctionTarget receiver_error;
         receiver_error.fixed0 = dict_equal_receiver_error;
-        uint8_t receiver_error_idx =
+        uint32_t receiver_error_idx =
             CL_TRY(code.add_native_function_target(receiver_error));
         NativeFunctionTarget size_target;
         size_target.fixed2 = dict_sizes_match;
-        uint8_t size_idx = CL_TRY(code.add_native_function_target(size_target));
+        uint32_t size_idx =
+            CL_TRY(code.add_native_function_target(size_target));
         {
             CodeObjectBuilder::TemporaryReg temps(code, 10);
             RegisterIndex index = temps[0];
@@ -620,13 +621,11 @@ namespace cl
             CL_TRY(code.emit_dict_entry_key(0, 1));
             CL_TRY(code.emit_star(0, candidate_key));
             CL_TRY(code.emit_ldar(0, entry));
-            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, candidate_key,
-                                          OperatorBytecodeFormat::Plain));
+            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, candidate_key));
             CL_TRY(code.emit_jump_if_true(0, hit));
             CL_TRY(code.emit_ldar(0, entry));
-            CL_TRY(code.emit_operator_reg(
-                0, Bytecode::TestEqual, candidate_key,
-                OperatorBytecodeFormat::WithCacheAndNotImplementedCheck));
+            CL_TRY(
+                code.emit_operator_reg(0, Bytecode::TestEqual, candidate_key));
             CL_TRY(code.emit_to_bool(0));
             CL_TRY(code.emit_star(0, equal));
             CL_TRY(code.emit_dict_entry_still_matches(
@@ -645,13 +644,10 @@ namespace cl
             CL_TRY(code.emit_ldar(0, probe_result));
             CL_TRY(code.emit_dict_entry_value(0, 1));
             CL_TRY(code.emit_star(0, right_value));
-            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, value,
-                                          OperatorBytecodeFormat::Plain));
+            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, value));
             CL_TRY(code.emit_loop_jump_if_true(0, loop));
             CL_TRY(code.emit_ldar(0, right_value));
-            CL_TRY(code.emit_operator_reg(
-                0, Bytecode::TestEqual, value,
-                OperatorBytecodeFormat::WithCacheAndNotImplementedCheck));
+            CL_TRY(code.emit_operator_reg(0, Bytecode::TestEqual, value));
             CL_TRY(code.emit_to_bool(0));
             CL_TRY(code.emit_jump_if_false(0, false_result));
             CL_TRY(code.emit_loop_jump(0, loop));
@@ -681,15 +677,15 @@ namespace cl
                                name);
         code.configure_positional_function(2);
         code.function_signature().n_pos_or_kw_parameters = 0;
-        uint8_t dict_class =
+        uint32_t dict_class =
             CL_TRY(code.allocate_constant(Value::from_oop(vm->dict_class())));
-        uint8_t equal_code = CL_TRY(
+        uint32_t equal_code = CL_TRY(
             code.allocate_constant(equal.extract()->code_object.raw_value()));
-        uint8_t not_implemented =
+        uint32_t not_implemented =
             CL_TRY(code.allocate_constant(Value::NotImplemented()));
         NativeFunctionTarget receiver_error;
         receiver_error.fixed0 = dict_not_equal_receiver_error;
-        uint8_t receiver_error_idx =
+        uint32_t receiver_error_idx =
             CL_TRY(code.add_native_function_target(receiver_error));
         JumpTarget receiver_ok(&code);
         CL_TRY(code.emit_ldar(0, 0));
@@ -710,8 +706,7 @@ namespace cl
             CodeObjectBuilder::TemporaryReg result(code);
             CL_TRY(code.emit_star(0, result[0]));
             CL_TRY(code.emit_lda_constant(0, not_implemented));
-            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, result[0],
-                                          OperatorBytecodeFormat::Plain));
+            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, result[0]));
             JumpTarget invert(&code);
             CL_TRY(code.emit_jump_if_false(0, invert));
             CL_TRY(code.emit_ldar(0, result[0]));
@@ -761,21 +756,21 @@ namespace cl
             code.function_signature().default_presence_mask = 1;
         }
 
-        uint8_t dict_class_idx =
+        uint32_t dict_class_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(vm->dict_class())));
-        uint8_t hash_name_idx = CL_TRY(code.allocate_constant(
+        uint32_t hash_name_idx = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"__hash__")));
-        uint8_t type_error_idx =
+        uint32_t type_error_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(type_error_class)));
-        uint8_t unhashable_idx = CL_TRY(code.allocate_constant(
+        uint32_t unhashable_idx = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"object is unhashable")));
         NativeFunctionTarget receiver_error_target;
         receiver_error_target.fixed0 = receiver_error_function;
-        uint8_t receiver_error_target_idx =
+        uint32_t receiver_error_target_idx =
             CL_TRY(code.add_native_function_target(receiver_error_target));
         NativeFunctionTarget key_error_target;
         key_error_target.fixed2 = dict_method_missing_key_error;
-        uint8_t key_error_target_idx =
+        uint32_t key_error_target_idx =
             CL_TRY(code.add_native_function_target(key_error_target));
 
         {
@@ -809,8 +804,7 @@ namespace cl
                     0, call_args[0], hash_name_idx, 0, type_error_idx,
                     unhashable_idx));
             }
-            CL_TRY(code.emit_unary_op(0, Bytecode::CanonicalizeHash,
-                                      OperatorBytecodeFormat::Plain));
+            CL_TRY(code.emit_unary_op(0, Bytecode::CanonicalizeHash));
             CL_TRY(code.emit_star(0, hash_reg));
 
             CL_TRY(restart_probe.resolve());
@@ -830,15 +824,13 @@ namespace cl
             CL_TRY(code.emit_dict_entry_key(0, 0));
             CL_TRY(code.emit_star(0, candidate_key_reg));
             CL_TRY(code.emit_ldar(0, 1));
-            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs,
-                                          candidate_key_reg,
-                                          OperatorBytecodeFormat::Plain));
+            CL_TRY(
+                code.emit_operator_reg(0, Bytecode::TestIs, candidate_key_reg));
             CL_TRY(code.emit_jump_if_true(0, general_hit));
 
             CL_TRY(code.emit_ldar(0, 1));
-            CL_TRY(code.emit_operator_reg(
-                0, Bytecode::TestEqual, candidate_key_reg,
-                OperatorBytecodeFormat::WithCacheAndNotImplementedCheck));
+            CL_TRY(code.emit_operator_reg(0, Bytecode::TestEqual,
+                                          candidate_key_reg));
             CL_TRY(code.emit_to_bool(0));
             CL_TRY(code.emit_star(0, equality_reg));
             CL_TRY(code.emit_dict_entry_still_matches(
@@ -934,14 +926,12 @@ namespace cl
         CL_TRY(code.emit_dict_entry_key(0, receiver_reg));
         CL_TRY(code.emit_star(0, candidate_key_reg));
         CL_TRY(code.emit_ldar(0, key_reg));
-        CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, candidate_key_reg,
-                                      OperatorBytecodeFormat::Plain));
+        CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, candidate_key_reg));
         CL_TRY(code.emit_jump_if_true(0, hit));
 
         CL_TRY(code.emit_ldar(0, key_reg));
-        CL_TRY(code.emit_operator_reg(
-            0, Bytecode::TestEqual, candidate_key_reg,
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck));
+        CL_TRY(
+            code.emit_operator_reg(0, Bytecode::TestEqual, candidate_key_reg));
         CL_TRY(code.emit_to_bool(0));
         CL_TRY(code.emit_star(0, equality_reg));
         CL_TRY(code.emit_dict_entry_still_matches(
@@ -979,8 +969,7 @@ namespace cl
         CL_TRY(code.emit_dict_probe_start(0, receiver_reg, generation_reg,
                                           hash_idx_reg));
         CL_TRY(code.emit_ldar(0, generation_reg));
-        CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, equality_reg,
-                                      OperatorBytecodeFormat::Plain));
+        CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, equality_reg));
         CL_TRY(code.emit_jump_if_false(0, rehashed));
         CL_TRY(code.emit_ldar(0, candidate_key_reg));
         CL_TRY(code.emit_star(0, hash_idx_reg));
@@ -1031,17 +1020,17 @@ namespace cl
             code.function_signature().default_presence_mask = 1;
         }
 
-        uint8_t dict_class_idx =
+        uint32_t dict_class_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(vm->dict_class())));
-        uint8_t hash_name_idx = CL_TRY(code.allocate_constant(
+        uint32_t hash_name_idx = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"__hash__")));
-        uint8_t type_error_idx =
+        uint32_t type_error_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(type_error_class)));
-        uint8_t unhashable_idx = CL_TRY(code.allocate_constant(
+        uint32_t unhashable_idx = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"object is unhashable")));
         NativeFunctionTarget receiver_error_target;
         receiver_error_target.fixed0 = receiver_error_function;
-        uint8_t receiver_error_target_idx =
+        uint32_t receiver_error_target_idx =
             CL_TRY(code.add_native_function_target(receiver_error_target));
 
         {
@@ -1089,8 +1078,7 @@ namespace cl
                     0, call_args[0], hash_name_idx, 0, type_error_idx,
                     unhashable_idx));
             }
-            CL_TRY(code.emit_unary_op(0, Bytecode::CanonicalizeHash,
-                                      OperatorBytecodeFormat::Plain));
+            CL_TRY(code.emit_unary_op(0, Bytecode::CanonicalizeHash));
             CL_TRY(code.emit_star(0, hash_reg));
 
             CL_TRY(emit_dict_insert_probe(code, 0, 1, hash_reg, temporaries[1],
@@ -1153,15 +1141,15 @@ namespace cl
             code.function_signature().default_presence_mask = 1;
         }
 
-        uint8_t dict_class_idx =
+        uint32_t dict_class_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(vm->dict_class())));
-        uint8_t hash_name_idx = CL_TRY(code.allocate_constant(
+        uint32_t hash_name_idx = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"__hash__")));
-        uint8_t type_error_idx =
+        uint32_t type_error_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(type_error_class)));
-        uint8_t unhashable_idx = CL_TRY(code.allocate_constant(
+        uint32_t unhashable_idx = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"object is unhashable")));
-        uint8_t pop_missing_idx = 0;
+        uint32_t pop_missing_idx = 0;
         if(kind == DictDeleteKind::Pop)
         {
             pop_missing_idx =
@@ -1169,11 +1157,11 @@ namespace cl
         }
         NativeFunctionTarget receiver_error_target;
         receiver_error_target.fixed0 = receiver_error_function;
-        uint8_t receiver_error_target_idx =
+        uint32_t receiver_error_target_idx =
             CL_TRY(code.add_native_function_target(receiver_error_target));
         NativeFunctionTarget key_error_target;
         key_error_target.fixed2 = dict_method_missing_key_error;
-        uint8_t key_error_target_idx =
+        uint32_t key_error_target_idx =
             CL_TRY(code.add_native_function_target(key_error_target));
 
         {
@@ -1226,8 +1214,7 @@ namespace cl
                     0, call_args[0], hash_name_idx, 0, type_error_idx,
                     unhashable_idx));
             }
-            CL_TRY(code.emit_unary_op(0, Bytecode::CanonicalizeHash,
-                                      OperatorBytecodeFormat::Plain));
+            CL_TRY(code.emit_unary_op(0, Bytecode::CanonicalizeHash));
             CL_TRY(code.emit_star(0, hash_reg));
 
             CL_TRY(restart_probe.resolve());
@@ -1247,15 +1234,13 @@ namespace cl
             CL_TRY(code.emit_dict_entry_key(0, 0));
             CL_TRY(code.emit_star(0, candidate_key_reg));
             CL_TRY(code.emit_ldar(0, 1));
-            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs,
-                                          candidate_key_reg,
-                                          OperatorBytecodeFormat::Plain));
+            CL_TRY(
+                code.emit_operator_reg(0, Bytecode::TestIs, candidate_key_reg));
             CL_TRY(code.emit_jump_if_true(0, hit));
 
             CL_TRY(code.emit_ldar(0, 1));
-            CL_TRY(code.emit_operator_reg(
-                0, Bytecode::TestEqual, candidate_key_reg,
-                OperatorBytecodeFormat::WithCacheAndNotImplementedCheck));
+            CL_TRY(code.emit_operator_reg(0, Bytecode::TestEqual,
+                                          candidate_key_reg));
             CL_TRY(code.emit_to_bool(0));
             CL_TRY(code.emit_star(0, equality_reg));
             CL_TRY(code.emit_dict_entry_still_matches(
@@ -1300,8 +1285,7 @@ namespace cl
                 CL_TRY(code.emit_star(0, pop_missing_reg));
                 CL_TRY(code.emit_ldar(0, 2));
                 CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs,
-                                              pop_missing_reg,
-                                              OperatorBytecodeFormat::Plain));
+                                              pop_missing_reg));
                 CL_TRY(code.emit_jump_if_true(0, key_error));
                 CL_TRY(code.emit_ldar(0, 2));
                 CL_TRY(code.emit_return(0));
@@ -1357,11 +1341,11 @@ namespace cl
         code.configure_positional_function(4);
         NativeFunctionTarget normalize_target;
         normalize_target.fixed2 = normalize_call_keyword_key;
-        uint8_t normalize_idx =
+        uint32_t normalize_idx =
             CL_TRY(code.add_native_function_target(normalize_target));
         NativeFunctionTarget hash_target;
         hash_target.fixed2 = normalized_call_keyword_hash;
-        uint8_t hash_idx_target =
+        uint32_t hash_idx_target =
             CL_TRY(code.add_native_function_target(hash_target));
         {
             CodeObjectBuilder::TemporaryReg scratch(code, 7);
@@ -1373,8 +1357,7 @@ namespace cl
             CL_TRY(code.emit_call_intrinsic(0, Bytecode::CallIntrinsic2,
                                             normalize_idx));
             CL_TRY(code.emit_star(0, string_result));
-            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, 1,
-                                          OperatorBytecodeFormat::Plain));
+            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, 1));
             CL_TRY(code.emit_jump_if_true(0, insert));
             CL_TRY(code.emit_mov(0, 1, string_result));
             CL_TRY(code.emit_call_intrinsic(0, Bytecode::CallIntrinsic2,
@@ -1488,17 +1471,17 @@ namespace cl
                                vm->get_or_create_interned_string_value(
                                    L"<duplicate call keyword>"));
         code.configure_positional_function(2);
-        uint8_t str_class =
+        uint32_t str_class =
             CL_TRY(code.allocate_constant(Value::from_oop(vm->str_class())));
         NativeFunctionTarget target;
         target.fixed2 = call_keyword_duplicate_error;
-        uint8_t error_target = CL_TRY(code.add_native_function_target(target));
-        uint8_t str_name = CL_TRY(code.allocate_constant(
+        uint32_t error_target = CL_TRY(code.add_native_function_target(target));
+        uint32_t str_name = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"__str__")));
-        uint8_t type_error = CL_TRY(
+        uint32_t type_error = CL_TRY(
             code.allocate_constant(Value::from_oop(vm->builtin_class_by_name(
                 vm->get_or_create_interned_string_value(L"TypeError")))));
-        uint8_t missing_str = CL_TRY(code.allocate_constant(
+        uint32_t missing_str = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"object has no __str__")));
         JumpTarget format(&code);
         CL_TRY(code.emit_ldar(0, 1));
@@ -1533,16 +1516,17 @@ namespace cl
                                vm->get_or_create_interned_string_value(
                                    L"<merge exact call keywords>"));
         code.configure_positional_function(3);  // callable, destination, source
-        uint8_t insert = CL_TRY(code.allocate_constant(
+        uint32_t insert = CL_TRY(code.allocate_constant(
             vm->dict_insert_if_absent_known_hash_function().raw_value()));
-        uint8_t error = CL_TRY(code.allocate_constant(
+        uint32_t error = CL_TRY(code.allocate_constant(
             vm->call_keyword_error_function().raw_value()));
         NativeFunctionTarget size_target;
         size_target.fixed3 = call_keyword_source_size;
-        uint8_t size_idx = CL_TRY(code.add_native_function_target(size_target));
+        uint32_t size_idx =
+            CL_TRY(code.add_native_function_target(size_target));
         NativeFunctionTarget mutated_target;
         mutated_target.fixed0 = call_keyword_source_mutated;
-        uint8_t mutated_idx =
+        uint32_t mutated_idx =
             CL_TRY(code.add_native_function_target(mutated_target));
         {
             CodeObjectBuilder::TemporaryReg temps(code, 7);
@@ -1578,8 +1562,7 @@ namespace cl
             CL_TRY(code.emit_jump_if_false(0, duplicate));
             CL_TRY(code.emit_call_intrinsic(0, Bytecode::CallIntrinsic3,
                                             size_idx));
-            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, initial_size,
-                                          OperatorBytecodeFormat::Plain));
+            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, initial_size));
             CL_TRY(code.emit_jump_if_false(0, mutated));
             CL_TRY(code.emit_loop_jump(0, loop));
             CL_TRY(duplicate.resolve());
@@ -1616,13 +1599,14 @@ namespace cl
             vm->get_or_create_interned_string_value(L"<add call keyword>"));
         code.configure_positional_function(
             4);  // callable, destination, key, value
-        uint8_t insert = CL_TRY(code.allocate_constant(
+        uint32_t insert = CL_TRY(code.allocate_constant(
             vm->dict_insert_if_absent_known_hash_function().raw_value()));
-        uint8_t error = CL_TRY(code.allocate_constant(
+        uint32_t error = CL_TRY(code.allocate_constant(
             vm->call_keyword_error_function().raw_value()));
         NativeFunctionTarget hash_target;
         hash_target.fixed4 = call_keyword_add_hash;
-        uint8_t hash_idx = CL_TRY(code.add_native_function_target(hash_target));
+        uint32_t hash_idx =
+            CL_TRY(code.add_native_function_target(hash_target));
         {
             CodeObjectBuilder::TemporaryReg temps(code, 3);
             RegisterIndex hash = temps[0];
