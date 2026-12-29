@@ -67,9 +67,14 @@ def mkdir(path, mode=511):
 
 
 def makedirs(name, mode=511, exist_ok=False):
-    head = _dirname(name)
-    if head != "" and head != name and not _exists(head):
-        makedirs(head, mode, exist_ok)
+    parts = path.split(name)
+    if not parts[1]:
+        parts = path.split(parts[0])
+    head = parts[0]
+    if head and parts[1] and not _exists(head):
+        makedirs(head, exist_ok=exist_ok)
+        if parts[1] == curdir:
+            return
     try:
         mkdir(name, mode)
     except OSError:
@@ -89,7 +94,3 @@ def _isdir(path):
     except ValueError:
         return False
     return _stat.S_ISDIR(mode)
-
-
-def _dirname(name):
-    return path.dirname(name)

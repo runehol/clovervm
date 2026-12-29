@@ -287,7 +287,7 @@ source:
 | [~] | `functools` | Managed streaming `reduce` and `cmp_to_key` slices exist. `wraps`, `partial`, and cache helpers remain. |
 | [~] | `itertools` | Lazy `chain`, `repeat`, `islice`, `starmap`, `compress`, `filterfalse`, `takewhile`, `dropwhile`, `pairwise`, `cycle`, numeric `count`, `accumulate`, `batched`, `zip_longest`, `groupby`, `product`, `combinations`, `combinations_with_replacement`, `permutations`, and `tee` exist; remaining APIs and protocol/metadata limitations are recorded above. |
 | [~] | `contextlib` | Managed helpers include reentrant stdout and stderr redirection. Generator, decorator, async, and exit-stack helpers remain. |
-| [~] | `os` | Path/environment/filesystem basics exist; process-heavy, fd, symlink, stat-result, and full path APIs remain. POSIX syscall failures now use the OSError C API bridge. |
+| [~] | `os` | Path/environment/filesystem basics exist; process-heavy, fd, symlink, stat-result, and full path APIs remain. POSIX syscall failures now use the OSError C API bridge. `makedirs` uses the default mode subject to umask for new ancestors and the requested mode subject to umask for the leaf, including paths ending in separators. A terminal `/.` succeeds after creating its missing parent. |
 | [~] | `io` | Native IOBase/RawIOBase/BufferedIOBase and POSIX FileIO exist; BufferedReader and BufferedWriter exist. TextIOBase, sequential UTF-8 TextIOWrapper, and in-memory StringIO and BytesIO are available. Random/RW-pair streams and general line fallbacks remain. Native RawIOBase read/readall and FileIO.readall are available. |
 | [x] | `errno` | Complete for supported host platforms. |
 | [~] | `stat` | POSIX mode constants/helpers and `filemode` exist; platform flags and named stat integration remain. |

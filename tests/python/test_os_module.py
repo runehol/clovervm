@@ -8,6 +8,9 @@
 # The derived portions are licensed under the PSF License Agreement.
 
 import os
+import stat
+import tempfile
+from _io import FileIO
 
 
 def assert_pair(pair, first, second):
@@ -173,26 +176,71 @@ assert os.path.expanduser("~") == "/tmp/clover-home"
 assert os.path.expanduser("~/work") == "/tmp/clover-home/work"
 os.putenv(home_key, "/tmp/clover-home")
 
-base = "build-debug/clovervm-os-test"
-nested = base.__add__("/a/b")
-parent = base.__add__("/a")
-try:
-    os.rmdir(nested)
-except OSError:
-    pass
-try:
-    os.rmdir(parent)
-except OSError:
-    pass
-try:
-    os.rmdir(base)
-except OSError:
-    pass
+def check_makedirs():
+    leaf_mode = 448  # 0o700
+    ancestor_mode = 488  # 0o750
+    existing_mode = 456  # 0o710
+    saved_umask = os.umask(23)  # 0o027
+    try:
+        base = tempfile.mkdtemp(prefix="clover-makedirs-")
+        existing = os.path.join(base, "existing")
+        parent = os.path.join(existing, "parent")
+        child = os.path.join(parent, "child")
+        leaf = os.path.join(child, "leaf")
+        slashed = os.path.join(child, "slashed") + "/"
+        dot_parent = os.path.join(base, "dot-parent")
+        dot_path = os.path.join(dot_parent, ".")
+        blocked = os.path.join(base, "blocked")
+        try:
+            os.mkdir(existing, existing_mode)
+            os.makedirs(leaf, leaf_mode)
+            os.makedirs(slashed, leaf_mode)
+            assert stat.S_IMODE(os.stat(existing)[0]) == existing_mode
+            for ancestor in (parent, child):
+                assert stat.S_IMODE(os.stat(ancestor)[0]) == ancestor_mode
+            assert stat.S_IMODE(os.stat(leaf)[0]) == leaf_mode
+            assert stat.S_IMODE(os.stat(slashed)[0]) == leaf_mode
 
-os.makedirs(nested)
-assert os.access(nested, os.F_OK)
-assert os._isdir(nested)
-assert os.path.isdir(nested)
-os.rmdir(nested)
-os.rmdir(parent)
-os.rmdir(base)
+            os.makedirs(leaf, mode=511, exist_ok=True)
+            assert stat.S_IMODE(os.stat(leaf)[0]) == leaf_mode
+            try:
+                os.makedirs(leaf)
+                assert False
+            except FileExistsError as error:
+                assert error.filename == leaf
+
+            assert os.makedirs(dot_path, leaf_mode) is None
+            assert stat.S_IMODE(os.stat(dot_parent)[0]) == ancestor_mode
+            try:
+                os.makedirs(dot_path)
+                assert False
+            except FileExistsError as error:
+                assert error.filename == dot_path
+            assert os.makedirs(dot_path, leaf_mode, exist_ok=True) is None
+            assert stat.S_IMODE(os.stat(dot_parent)[0]) == ancestor_mode
+
+            with FileIO(blocked, "w"):
+                pass
+            try:
+                os.makedirs(blocked, exist_ok=True)
+                assert False
+            except FileExistsError as error:
+                assert error.filename == blocked
+
+            missing = os.path.join(blocked, "missing")
+            try:
+                os.makedirs(os.path.join(missing, "leaf"), exist_ok=True)
+                assert False
+            except NotADirectoryError as error:
+                assert error.filename == missing
+        finally:
+            if os.path.isfile(blocked):
+                os.unlink(blocked)
+            for directory in (slashed, leaf, child, parent, existing, dot_parent, base):
+                if os.path.isdir(directory):
+                    os.rmdir(directory)
+    finally:
+        os.umask(saved_umask)
+
+
+check_makedirs()
