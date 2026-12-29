@@ -2717,11 +2717,43 @@ namespace cl
             &cache);
     }
 
+    // Distinct miss targets keep the linker from folding the cached unary
+    // calls into one indirect branch. Only misses share the operator walk.
+    NOINLINE static DispatchTableEntry
+    dispatch_unary_miss(ThreadState *thread, Value *&fp, const uint8_t *&pc,
+                        void *&dispatch, CodeObject *&code_object,
+                        Value &accumulator, OperatorDispatchTableId table_id)
+    {
+        BytecodeHeader header = read_bytecode_header(pc);
+        const auto &layout = header.layout();
+        uint32_t cache_idx = uint32_t(read_operand(pc, layout.operand(0)));
+        Value operand0 = accumulator;
+        OperatorInlineCache &cache =
+            code_object->inline_caches.operator_caches[cache_idx];
+        const auto next_offset = layout.length();
+        OperatorWalkDescriptor descriptor =
+            walk_operator_table<NotImplementedPolicy::ReturnValue>(
+                thread, table_id, 0, OperatorCacheability::CacheableDirectOnly,
+                operand0, Value::not_present(), Value::not_present(),
+                {fp, pc, code_object, accumulator});
+        return dispatch_unary_operator_walk_result(
+            thread, fp, pc, dispatch, code_object, accumulator, operand0,
+            descriptor, pc + next_offset, &cache);
+    }
+
+    template <OperatorDispatchTableId Table>
+    NOINLINE static INTERP_CC Value op_unary_miss(PARAMS)
+    {
+        DispatchTableEntry target = dispatch_unary_miss(
+            thread, fp, pc, dispatch, code_object, accumulator, Table);
+        MUSTTAIL return target(ARGS);
+    }
+
+    template <OperatorDispatchTableId Table>
     static ALWAYSINLINE DispatchTableEntry dispatch_cached_unary_operator(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
-        CodeObject *&code_object, Value &accumulator,
-        OperatorDispatchTableId table_id, uint32_t cache_idx, Value operand0,
-        const uint8_t *next_pc)
+        CodeObject *&code_object, Value &accumulator, uint32_t cache_idx,
+        Value operand0, const uint8_t *next_pc)
     {
         OperatorInlineCache &cache =
             code_object->inline_caches.operator_caches[cache_idx];
@@ -2748,15 +2780,7 @@ namespace cl
             }
         }
 
-        const auto next_offset = next_pc - pc;
-        OperatorWalkDescriptor descriptor =
-            walk_operator_table<NotImplementedPolicy::ReturnValue>(
-                thread, table_id, 0, OperatorCacheability::CacheableDirectOnly,
-                operand0, Value::not_present(), Value::not_present(),
-                {fp, pc, code_object, accumulator});
-        return dispatch_unary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, operand0,
-            descriptor, pc + next_offset, &cache);
+        return op_unary_miss<Table>;
     }
 
     static ALWAYSINLINE DispatchTableEntry dispatch_cached_membership_operator(
@@ -4033,9 +4057,10 @@ namespace cl
     {
         uint32_t cache_idx = read_operand<Layout, 0>(pc);
         Value a = accumulator;
-        DispatchTableEntry next_dispatch_fun = dispatch_cached_unary_operator(
-            thread, fp, pc, dispatch, code_object, accumulator,
-            OperatorDispatchTableId::Neg, cache_idx, a, pc + Layout.length());
+        DispatchTableEntry next_dispatch_fun =
+            dispatch_cached_unary_operator<OperatorDispatchTableId::Neg>(
+                thread, fp, pc, dispatch, code_object, accumulator, cache_idx,
+                a, pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
@@ -4044,9 +4069,10 @@ namespace cl
     {
         uint32_t cache_idx = read_operand<Layout, 0>(pc);
         Value a = accumulator;
-        DispatchTableEntry next_dispatch_fun = dispatch_cached_unary_operator(
-            thread, fp, pc, dispatch, code_object, accumulator,
-            OperatorDispatchTableId::Pos, cache_idx, a, pc + Layout.length());
+        DispatchTableEntry next_dispatch_fun =
+            dispatch_cached_unary_operator<OperatorDispatchTableId::Pos>(
+                thread, fp, pc, dispatch, code_object, accumulator, cache_idx,
+                a, pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
@@ -4055,10 +4081,10 @@ namespace cl
     {
         uint32_t cache_idx = read_operand<Layout, 0>(pc);
         Value a = accumulator;
-        DispatchTableEntry next_dispatch_fun = dispatch_cached_unary_operator(
-            thread, fp, pc, dispatch, code_object, accumulator,
-            OperatorDispatchTableId::Invert, cache_idx, a,
-            pc + Layout.length());
+        DispatchTableEntry next_dispatch_fun =
+            dispatch_cached_unary_operator<OperatorDispatchTableId::Invert>(
+                thread, fp, pc, dispatch, code_object, accumulator, cache_idx,
+                a, pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 

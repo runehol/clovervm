@@ -69,6 +69,9 @@ op_mov_smi
 op_mul
 op_mul_smi
 op_negate
+op_negate_dispatch
+op_plus_dispatch
+op_invert_dispatch
 op_nop
 op_plus
 op_sqrt
