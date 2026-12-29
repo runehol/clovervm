@@ -82,7 +82,7 @@ namespace cl::jit
         CompilationSession *session_;
         CompilationStorage *storage_;
         absl::flat_hash_set<InstructionId> *allocated_instructions_;
-        IRLevel target_ir_level_;
+        [[maybe_unused]] IRLevel target_ir_level_;
         size_t reference_map_count_;
     };
 

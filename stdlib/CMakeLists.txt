@@ -1,5 +1,6 @@
-find_package(ZLIB REQUIRED)
+find_package(ZLIB 1.2.6 REQUIRED)
 clovervm_add_native_module(_zlib SOURCES native_modules/zlib_module.c)
+target_compile_definitions(clovervm_native_module__zlib PRIVATE ZLIB_CONST)
 target_link_libraries(clovervm_native_module__zlib PRIVATE ZLIB::ZLIB)
 
 clovervm_add_native_module(_time

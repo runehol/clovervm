@@ -272,10 +272,13 @@ namespace cl::jit
         for(auto &constraint: overrides)
         {
             if(constraint.instruction_id() == guard.id())
+            {
                 constraint = InstructionAllocationConstraints(
                     guard, constraint.input_overrides(),
                     constraint.result_override(), constraint.temporaries(),
                     std::move(clobbers));
+                break;
+            }
         }
         AllocationConstraints constraints(platform.target(),
                                           std::move(overrides));
