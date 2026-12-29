@@ -15,6 +15,26 @@ def raises(error, function, *args):
 
 
 correlation = s.correlation
+
+
+class IntDelta(float):
+    def __sub__(self, mean):
+        return int(self)
+
+
+class FloatDelta(float):
+    def __sub__(self, mean):
+        return float(self)
+
+
+offset = 2**53
+integer_deltas = [IntDelta(offset), IntDelta(1), IntDelta(-offset)]
+int_ones = [IntDelta(1), IntDelta(1), IntDelta(1)]
+float_ones = [FloatDelta(1), FloatDelta(1), FloatDelta(1)]
+expected = "0x1.a20bd700c2c3fp-55"
+assert correlation(integer_deltas, int_ones).hex() == expected
+assert correlation(integer_deltas, float_ones).hex() == expected
+
 assert "correlation" in s.__all__
 result = correlation((False, True, 2), [0.0, 2.0, 4.0], method="linear")
 assert result.__class__ is float and result == 1.0

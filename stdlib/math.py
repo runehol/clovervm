@@ -416,20 +416,73 @@ def dist(p, q, /):
     return _vector_norm(differences)
 
 
+# The float dot product is adapted from CPython's Modules/mathmodule.c at
+# 666c0840dcac9941fa41ec619fef8d45cd849a0b.
+# Copyright (c) Python Software Foundation.
+# The derived portions are licensed under the PSF License Agreement.
+def _two_sum(a, b):
+    """Split a binary64 sum into its rounded value and rounding error."""
+    high = a + b
+    b_part = high - a
+    return high, (a - (high - b_part)) + (b - b_part)
+
+
+def _finish_dot(high, low, tail):
+    result = _two_sum(low, high)
+    return tail + result[1] + result[0]
+
+
 def sumprod(p, q):
-    pit = iter(p)
-    qit = iter(q)
-    sentinel = []
+    """Return the sum of products of two equally long iterables."""
+    xs = iter(p)
+    ys = iter(q)
+    exhausted = []
+    high = 0.0
+    low = 0.0
+    tail = 0.0
     total = 0
+    compensated = True
+    has_float_subtotal = False
     while True:
-        px = next(pit, sentinel)
-        qx = next(qit, sentinel)
-        if px is sentinel:
-            if qx is sentinel:
-                return total
-            raise ValueError
-        if qx is sentinel:
-            if px is sentinel:
-                return total
-            raise ValueError
-        total = total + px * qx
+        left = next(xs, exhausted)
+        right = next(ys, exhausted)
+
+        if left is exhausted or right is exhausted:
+            if left is not right:
+                raise ValueError("Inputs are not the same length")
+            if has_float_subtotal:
+                return total + _finish_dot(high, low, tail)
+            return total
+
+        product = left * right
+        if compensated:
+            left_type = left.__class__
+            right_type = right.__class__
+            if ((left_type is float
+                 and (right_type is float or right_type is int or right_type is bool))
+                    or (right_type is float and (left_type is int or left_type is bool))):
+                pair = _two_sum(high, product)
+                if isfinite(pair[0]):
+                    if not has_float_subtotal:
+                        # Surface integer conversion overflow before reading another pair.
+                        if total != 0:
+                            total = float(total)
+                        has_float_subtotal = True
+                    # Accumulate both product and addition rounding errors.
+                    product_error = fma(left, right, -product)
+                    lower = _two_sum(low, product_error)
+                    carry = _two_sum(lower[0], pair[1])
+                    high = pair[0]
+                    low = carry[0]
+                    tail = tail + lower[1] + carry[1]
+                    continue
+            elif (not has_float_subtotal
+                  and left_type is int and right_type is int):
+                total = total + product
+                continue
+            # Finish the finite prefix before switching to ordinary arithmetic.
+            if has_float_subtotal:
+                total = total + _finish_dot(high, low, tail)
+                has_float_subtotal = False
+            compensated = False
+        total = total + product

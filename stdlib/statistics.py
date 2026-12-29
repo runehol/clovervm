@@ -11,8 +11,8 @@ The number of intervals inherits the existing range/index conversion limits.
 Geometric mean streams logarithms with compensated summation and inherits
 platform log/exp accuracy and builtin numeric payload conversion limits.
 Unweighted fmean uses the builtin numeric conversions of math.fsum.
-Covariance makes two passes over sized inputs and uses a compensated dot product.
-Pearson correlation uses the same dot product on materialized centered samples.
+Covariance makes two passes over sized inputs and streams centered pairs to math.sumprod.
+Pearson correlation uses math.sumprod on materialized centered samples.
 Variance and standard deviation stream builtin numeric payloads with exact
 integer accumulation. A supplied center uses ordinary subtraction and
 multiplication before accumulation.
@@ -24,7 +24,7 @@ multiplication before accumulation.
 
 import math as _math
 from bisect import bisect_left as _bisect_left, bisect_right as _bisect_right
-from math import exp as _exp, fsum as _fsum, log as _log
+from math import exp as _exp, fsum as _fsum, log as _log, sumprod as _sumprod
 
 __all__ = (
     "StatisticsError", "median", "median_low", "median_high", "median_grouped",
@@ -78,68 +78,26 @@ def fmean(data, weights=None):
 
 
 # The pass order is adapted from CPython's Lib/statistics.py at v3.14.10.
-# The float dot product is adapted from CPython's Modules/mathmodule.c at
-# 666c0840dcac9941fa41ec619fef8d45cd849a0b.
 # Copyright (c) Python Software Foundation.
 # The derived portions are licensed under the PSF License Agreement.
-def _two_sum(a, b):
-    """Split a binary64 sum into its rounded value and rounding error."""
-    high = a + b
-    b_part = high - a
-    return high, (a - (high - b_part)) + (b - b_part)
+class _CenteredSamples:
+    """Stream centered samples in the order of a generator expression."""
 
+    def __init__(self, data, mean):
+        self._source = iter(data)
+        self._mean = mean
 
-def _finish_dot(high, low, tail):
-    result = _two_sum(low, high)
-    return tail + result[1] + result[0]
+    def __iter__(self):
+        return self
 
-
-def _dot(x, y, x_mean=None, y_mean=None):
-    xs = iter(x)
-    ys = iter(y)
-    center = x_mean is not None
-    exhausted = []
-    high = 0.0
-    low = 0.0
-    tail = 0.0
-    compensated = True
-    while True:
-        # For covariance, center each sample before advancing the other input,
-        # as the two generators feeding CPython's sumprod do.
+    def __next__(self):
+        # Source exhaustion ends the iterator; StopIteration from subtraction
+        # escapes the generator body as RuntimeError.
+        sample = next(self._source)
         try:
-            left = next(xs, exhausted)
-            if center and left is not exhausted:
-                left = left - x_mean
-            right = next(ys, exhausted)
-            if center and right is not exhausted:
-                right = right - y_mean
+            return sample - self._mean
         except StopIteration:
             raise RuntimeError("generator raised StopIteration")
-
-        if left is exhausted or right is exhausted:
-            if left is not right:
-                raise ValueError("Inputs are not the same length")
-            if compensated:
-                return _finish_dot(high, low, tail)
-            return total
-
-        product = left * right
-        if compensated:
-            if left.__class__ is float and right.__class__ is float:
-                pair = _two_sum(high, product)
-                if _math.isfinite(pair[0]):
-                    # Accumulate both product and addition rounding errors.
-                    product_error = _math.fma(left, right, -product)
-                    lower = _two_sum(low, product_error)
-                    carry = _two_sum(lower[0], pair[1])
-                    high = pair[0]
-                    low = carry[0]
-                    tail = tail + lower[1] + carry[1]
-                    continue
-            # Finish the finite prefix before switching to ordinary arithmetic.
-            total = _finish_dot(high, low, tail)
-            compensated = False
-        total = total + product
 
 
 def covariance(x, y, /):
@@ -154,7 +112,8 @@ def covariance(x, y, /):
         raise StatisticsError("covariance requires at least two data points")
     x_mean = _fsum(x) / n
     y_mean = _fsum(y) / n
-    return _dot(x, y, x_mean, y_mean) / (n - 1)
+    cross = _sumprod(_CenteredSamples(x, x_mean), _CenteredSamples(y, y_mean))
+    return cross / (n - 1)
 
 
 # Pearson correlation and its denominator are adapted from CPython's
@@ -174,7 +133,7 @@ def _sqrtprod(x, y):
             return _sqrtprod(scale * x, scale * y) / scale
         return root
     # Recover the error in the squared root before applying the correction.
-    residual = _dot((x, root), (y, -root))
+    residual = _sumprod((x, root), (y, -root))
     return root + residual / (2.0 * root)
 
 
@@ -205,9 +164,9 @@ def correlation(x, y, /, *, method="linear"):
     y_mean = _fsum(y) / n
     x = _center_samples(x, x_mean)
     y = _center_samples(y, y_mean)
-    cross = _dot(x, y)
-    x_squares = _dot(x, x)
-    y_squares = _dot(y, y)
+    cross = _sumprod(x, y)
+    x_squares = _sumprod(x, x)
+    y_squares = _sumprod(y, y)
     try:
         return cross / _sqrtprod(x_squares, y_squares)
     except ZeroDivisionError:
