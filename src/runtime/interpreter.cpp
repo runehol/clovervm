@@ -1019,7 +1019,7 @@ namespace cl
         return remainder;
     }
 
-    template <const BytecodeFormatInfo &Layout, OperatorDispatchTableId Table>
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_binary_dispatch(PARAMS);
 
     template <const BytecodeFormatInfo &Layout>
@@ -1042,16 +1042,13 @@ namespace cl
             // The only out-of-range SMI quotient is value_smi_min / -1.
             if(unlikely(quotient == -value_smi_min))
             {
-                MUSTTAIL return op_binary_dispatch<
-                    Layout, OperatorDispatchTableId::FloorDiv>(ARGS);
+                MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
             }
             accumulator = Value::from_smi(quotient);
             COMPLETE();
         }
 
-        MUSTTAIL return op_binary_dispatch<Layout,
-                                           OperatorDispatchTableId::FloorDiv>(
-            ARGS);
+        MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -1073,16 +1070,13 @@ namespace cl
             // The only out-of-range SMI quotient is value_smi_min / -1.
             if(unlikely(quotient == -value_smi_min))
             {
-                MUSTTAIL return op_binary_dispatch<
-                    Layout, OperatorDispatchTableId::FloorDiv>(ARGS);
+                MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
             }
             accumulator = Value::from_smi(quotient);
             COMPLETE();
         }
 
-        MUSTTAIL return op_binary_dispatch<Layout,
-                                           OperatorDispatchTableId::FloorDiv>(
-            ARGS);
+        MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -1106,8 +1100,7 @@ namespace cl
             COMPLETE();
         }
 
-        MUSTTAIL return op_binary_dispatch<Layout,
-                                           OperatorDispatchTableId::Mod>(ARGS);
+        MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -1130,8 +1123,7 @@ namespace cl
             COMPLETE();
         }
 
-        MUSTTAIL return op_binary_dispatch<Layout,
-                                           OperatorDispatchTableId::Mod>(ARGS);
+        MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
     }
 
     NOINLINE static INTERP_CC Value op_sqrt_type_error(PARAMS)
@@ -2485,12 +2477,63 @@ namespace cl
         return value.as.integer & ~int64_t(value_boolean_tag);
     }
 
+    static constexpr OperatorDispatchTableId
+    binary_operator_table(Bytecode opcode)
+    {
+        switch(opcode)
+        {
+#define BINARY_OPERATOR_PAIR(name)                                             \
+    case Bytecode::name:                                                       \
+        return OperatorDispatchTableId::name;                                  \
+    case Bytecode::InPlace##name:                                              \
+        return OperatorDispatchTableId::InPlace##name
+#define BINARY_OPERATOR_PAIR_WITH_SMI(name)                                    \
+    case Bytecode::name##Smi:                                                  \
+        return OperatorDispatchTableId::name;                                  \
+    case Bytecode::InPlace##name##Smi:                                         \
+        return OperatorDispatchTableId::InPlace##name;                         \
+        BINARY_OPERATOR_PAIR(name)
+
+            BINARY_OPERATOR_PAIR_WITH_SMI(Add);
+            BINARY_OPERATOR_PAIR_WITH_SMI(Sub);
+            BINARY_OPERATOR_PAIR_WITH_SMI(Mul);
+            BINARY_OPERATOR_PAIR(MatMul);
+            BINARY_OPERATOR_PAIR(TrueDiv);
+            BINARY_OPERATOR_PAIR_WITH_SMI(FloorDiv);
+            BINARY_OPERATOR_PAIR_WITH_SMI(BinaryPow);
+            BINARY_OPERATOR_PAIR_WITH_SMI(LShift);
+            BINARY_OPERATOR_PAIR_WITH_SMI(RShift);
+            BINARY_OPERATOR_PAIR_WITH_SMI(Mod);
+            BINARY_OPERATOR_PAIR_WITH_SMI(Or);
+            BINARY_OPERATOR_PAIR_WITH_SMI(And);
+            BINARY_OPERATOR_PAIR_WITH_SMI(Xor);
+
+#undef BINARY_OPERATOR_PAIR_WITH_SMI
+#undef BINARY_OPERATOR_PAIR
+            case Bytecode::TestEqual:
+                return OperatorDispatchTableId::CompareEq;
+            case Bytecode::TestNotEqual:
+                return OperatorDispatchTableId::CompareNe;
+            case Bytecode::TestLess:
+                return OperatorDispatchTableId::CompareLt;
+            case Bytecode::TestLessEqual:
+                return OperatorDispatchTableId::CompareLe;
+            case Bytecode::TestGreater:
+                return OperatorDispatchTableId::CompareGt;
+            case Bytecode::TestGreaterEqual:
+                return OperatorDispatchTableId::CompareGe;
+            default:
+                assert(false && "expected a binary operator");
+                __builtin_unreachable();
+        }
+    }
+
     static ALWAYSINLINE DispatchTableEntry
     dispatch_cached_reflectable_binary_operator(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
-        CodeObject *&code_object, Value &accumulator,
-        OperatorDispatchTableId table_id, uint32_t cache_idx, Value operand0,
-        Value operand1, const uint8_t *continuation_pc, const uint8_t *next_pc)
+        CodeObject *&code_object, Value &accumulator, uint32_t cache_idx,
+        Value operand0, Value operand1, const uint8_t *continuation_pc,
+        const uint8_t *next_pc)
     {
         OperatorInlineCache &cache =
             code_object->inline_caches.operator_caches[cache_idx];
@@ -2519,6 +2562,8 @@ namespace cl
             }
         }
 
+        BytecodeHeader head = read_bytecode_header(pc);
+        OperatorDispatchTableId table_id = binary_operator_table(head.opcode);
         const auto continuation_offset = continuation_pc - pc;
         const auto next_offset = next_pc - pc;
         OperatorWalkDescriptor descriptor =
@@ -2528,8 +2573,8 @@ namespace cl
                 operand1, Value::not_present(),
                 {fp, pc, code_object, accumulator});
         // The walk can re-enter managed code and rewrite our operand sources.
-        const auto [left, right] = read_binary_operator_operands(
-            fp, pc, read_bytecode_header(pc), accumulator);
+        const auto [left, right] =
+            read_binary_operator_operands(fp, pc, head, accumulator);
         return dispatch_binary_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, left, right,
             descriptor, pc + continuation_offset, pc + next_offset, &cache);
@@ -2757,58 +2802,6 @@ namespace cl
             fp[needle_reg], descriptor, pc + next_offset, &cache);
     }
 
-    static constexpr OperatorDispatchTableId
-    binary_operator_table_for_retry(Bytecode opcode)
-    {
-        switch(opcode)
-        {
-#define OPERATOR_RETRY_PAIR(name)                                              \
-    case Bytecode::name:                                                       \
-        return OperatorDispatchTableId::name;                                  \
-    case Bytecode::InPlace##name:                                              \
-        return OperatorDispatchTableId::InPlace##name
-#define OPERATOR_RETRY_PAIR_WITH_SMI(name)                                     \
-    case Bytecode::name##Smi:                                                  \
-        return OperatorDispatchTableId::name;                                  \
-    case Bytecode::InPlace##name##Smi:                                         \
-        return OperatorDispatchTableId::InPlace##name;                         \
-        OPERATOR_RETRY_PAIR(name)
-
-            OPERATOR_RETRY_PAIR_WITH_SMI(Add);
-            OPERATOR_RETRY_PAIR_WITH_SMI(Sub);
-            OPERATOR_RETRY_PAIR_WITH_SMI(Mul);
-            OPERATOR_RETRY_PAIR(MatMul);
-            OPERATOR_RETRY_PAIR(TrueDiv);
-            OPERATOR_RETRY_PAIR_WITH_SMI(FloorDiv);
-            OPERATOR_RETRY_PAIR_WITH_SMI(BinaryPow);
-            OPERATOR_RETRY_PAIR_WITH_SMI(LShift);
-            OPERATOR_RETRY_PAIR_WITH_SMI(RShift);
-            OPERATOR_RETRY_PAIR_WITH_SMI(Mod);
-            OPERATOR_RETRY_PAIR_WITH_SMI(Or);
-            OPERATOR_RETRY_PAIR_WITH_SMI(And);
-            OPERATOR_RETRY_PAIR_WITH_SMI(Xor);
-
-#undef OPERATOR_RETRY_PAIR_WITH_SMI
-#undef OPERATOR_RETRY_PAIR
-            case Bytecode::TestEqual:
-                return OperatorDispatchTableId::CompareEq;
-            case Bytecode::TestNotEqual:
-                return OperatorDispatchTableId::CompareNe;
-            case Bytecode::TestLess:
-                return OperatorDispatchTableId::CompareLt;
-            case Bytecode::TestLessEqual:
-                return OperatorDispatchTableId::CompareLe;
-            case Bytecode::TestGreater:
-                return OperatorDispatchTableId::CompareGt;
-            case Bytecode::TestGreaterEqual:
-                return OperatorDispatchTableId::CompareGe;
-            default:
-                assert(false &&
-                       "expected a binary operator before its continuation");
-                __builtin_unreachable();
-        }
-    }
-
     static ALWAYSINLINE std::array<Value, 3>
     read_ternary_operator_retry_operands(Value *fp, CodeObject *code_object,
                                          const uint8_t *operator_pc)
@@ -2824,8 +2817,7 @@ namespace cl
             binary_operator_pc_for_retry(pc, continuation.width);
         BytecodeHeader head = read_bytecode_header(operator_pc);
         assert(head.width == continuation.width);
-        OperatorDispatchTableId table_id =
-            binary_operator_table_for_retry(head.opcode);
+        OperatorDispatchTableId table_id = binary_operator_table(head.opcode);
         Value *prefix = continuation_slots(fp, code_object);
         uint32_t resume_index = read_operator_continuation_resume_index(prefix);
 
@@ -4002,7 +3994,7 @@ namespace cl
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
-    template <const BytecodeFormatInfo &Layout, OperatorDispatchTableId Table>
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_binary_dispatch(PARAMS)
     {
         constexpr bool immediate =
@@ -4011,12 +4003,10 @@ namespace cl
         uint32_t cache_idx = read_operand<Layout, 1>(pc);
         Value a = immediate ? accumulator : fp[operand];
         Value b = immediate ? Value::from_smi(operand) : accumulator;
-        uint8_t opcode = pc[Layout.operand_offset(0) - 1];
         DispatchTableEntry next_dispatch_fun =
             dispatch_cached_reflectable_binary_operator(
                 thread, fp, pc, dispatch, code_object, accumulator,
-                static_cast<OperatorDispatchTableId>(uint32_t(Table) +
-                                                     (opcode & 1)),
+
                 cache_idx, a, b, pc + Layout.entry_length(),
                 pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
@@ -4080,9 +4070,7 @@ namespace cl
         Value b = Value::from_smi(read_operand<Layout, 0>(pc));
         if(unlikely(A_NOT_SMI()))
         {
-            MUSTTAIL return op_binary_dispatch<Layout,
-                                               OperatorDispatchTableId::Add>(
-                ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         if(unlikely(__builtin_add_overflow(a.as.integer, b.as.integer,
                                            &accumulator.as.integer)))
@@ -4090,9 +4078,7 @@ namespace cl
             accumulator.as.integer = static_cast<int64_t>(
                 static_cast<uint64_t>(accumulator.as.integer) -
                 static_cast<uint64_t>(b.as.integer));
-            MUSTTAIL return op_binary_dispatch<Layout,
-                                               OperatorDispatchTableId::Add>(
-                ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
 
         COMPLETE();
@@ -4107,9 +4093,7 @@ namespace cl
         Value b = accumulator;
         if(unlikely(A_OR_B_NOT_SMI()))
         {
-            MUSTTAIL return op_binary_dispatch<Layout,
-                                               OperatorDispatchTableId::Add>(
-                ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         if(unlikely(__builtin_add_overflow(a.as.integer, b.as.integer,
                                            &accumulator.as.integer)))
@@ -4117,9 +4101,7 @@ namespace cl
             accumulator.as.integer = static_cast<int64_t>(
                 static_cast<uint64_t>(accumulator.as.integer) -
                 static_cast<uint64_t>(a.as.integer));
-            MUSTTAIL return op_binary_dispatch<Layout,
-                                               OperatorDispatchTableId::Add>(
-                ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
 
         COMPLETE();
@@ -4133,9 +4115,7 @@ namespace cl
         Value b = Value::from_smi(read_operand<Layout, 0>(pc));
         if(unlikely(A_NOT_SMI()))
         {
-            MUSTTAIL return op_binary_dispatch<Layout,
-                                               OperatorDispatchTableId::Sub>(
-                ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         if(unlikely(__builtin_sub_overflow(a.as.integer, b.as.integer,
                                            &accumulator.as.integer)))
@@ -4143,9 +4123,7 @@ namespace cl
             accumulator.as.integer = static_cast<int64_t>(
                 static_cast<uint64_t>(accumulator.as.integer) +
                 static_cast<uint64_t>(b.as.integer));
-            MUSTTAIL return op_binary_dispatch<Layout,
-                                               OperatorDispatchTableId::Sub>(
-                ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
 
         COMPLETE();
@@ -4160,9 +4138,7 @@ namespace cl
         Value b = accumulator;
         if(unlikely(A_OR_B_NOT_SMI()))
         {
-            MUSTTAIL return op_binary_dispatch<Layout,
-                                               OperatorDispatchTableId::Sub>(
-                ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         if(unlikely(__builtin_sub_overflow(a.as.integer, b.as.integer,
                                            &accumulator.as.integer)))
@@ -4171,9 +4147,7 @@ namespace cl
             accumulator.as.integer = static_cast<int64_t>(
                 static_cast<uint64_t>(a.as.integer) -
                 static_cast<uint64_t>(accumulator.as.integer));
-            MUSTTAIL return op_binary_dispatch<Layout,
-                                               OperatorDispatchTableId::Sub>(
-                ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
 
         COMPLETE();
@@ -4188,17 +4162,13 @@ namespace cl
         Value b = accumulator;
         if(unlikely(A_OR_B_NOT_SMI()))
         {
-            MUSTTAIL return op_binary_dispatch<Layout,
-                                               OperatorDispatchTableId::Mul>(
-                ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         Value dest;
         if(unlikely(__builtin_smulll_overflow(a.as.integer, b.get_smi(),
                                               &dest.as.integer)))
         {
-            MUSTTAIL return op_binary_dispatch<Layout,
-                                               OperatorDispatchTableId::Mul>(
-                ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         accumulator = dest;
 
@@ -4213,17 +4183,13 @@ namespace cl
         Value b = Value::from_smi(read_operand<Layout, 0>(pc));
         if(unlikely(A_NOT_SMI()))
         {
-            MUSTTAIL return op_binary_dispatch<Layout,
-                                               OperatorDispatchTableId::Mul>(
-                ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         Value dest;
         if(unlikely(__builtin_smulll_overflow(a.as.integer, b.get_smi(),
                                               &dest.as.integer)))
         {
-            MUSTTAIL return op_binary_dispatch<Layout,
-                                               OperatorDispatchTableId::Mul>(
-                ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         accumulator = dest;
 
@@ -4239,9 +4205,7 @@ namespace cl
         Value b = accumulator;
         if(unlikely(A_OR_B_NOT_SMI()))
         {
-            MUSTTAIL return op_binary_dispatch<Layout,
-                                               OperatorDispatchTableId::LShift>(
-                ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         int64_t shift_count = b.get_smi();
         if(unlikely(shift_count < 0))
@@ -4252,9 +4216,7 @@ namespace cl
                     (value != 0 &&
                      shift_count + int64_t(value_tag_bits) > sign_bits)))
         {
-            MUSTTAIL return op_binary_dispatch<Layout,
-                                               OperatorDispatchTableId::LShift>(
-                ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         accumulator.as.integer =
             static_cast<int64_t>(uint64_t(a.as.integer) << shift_count);
@@ -4270,9 +4232,7 @@ namespace cl
         Value b = Value::from_smi(read_operand<Layout, 0>(pc));
         if(unlikely(A_NOT_SMI()))
         {
-            MUSTTAIL return op_binary_dispatch<Layout,
-                                               OperatorDispatchTableId::LShift>(
-                ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         int64_t shift_count = b.get_smi();
         // Bytecode invariant: codegen only emits LShiftSmi for shifts 0..63.
@@ -4282,9 +4242,7 @@ namespace cl
         if(unlikely(value != 0 &&
                     shift_count + int64_t(value_tag_bits) > sign_bits))
         {
-            MUSTTAIL return op_binary_dispatch<Layout,
-                                               OperatorDispatchTableId::LShift>(
-                ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         accumulator.as.integer =
             static_cast<int64_t>(uint64_t(a.as.integer) << shift_count);
@@ -4301,9 +4259,7 @@ namespace cl
         Value b = accumulator;
         if(unlikely(A_OR_B_NOT_SMI()))
         {
-            MUSTTAIL return op_binary_dispatch<Layout,
-                                               OperatorDispatchTableId::RShift>(
-                ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
 
         int64_t shift_count = b.get_smi();
@@ -4328,9 +4284,7 @@ namespace cl
         Value b = Value::from_smi(read_operand<Layout, 0>(pc));
         if(unlikely(A_NOT_SMI()))
         {
-            MUSTTAIL return op_binary_dispatch<Layout,
-                                               OperatorDispatchTableId::RShift>(
-                ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         int64_t shift_count = b.get_smi();
         if(unlikely(shift_count < 0))
@@ -4357,7 +4311,7 @@ namespace cl
         Value b = immediate ? Value::from_smi(operand) : accumulator;
         if(unlikely(immediate ? A_NOT_SMI() : A_OR_B_NOT_SMI()))
         {
-            MUSTTAIL return op_binary_dispatch<Layout, Table>(ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         if constexpr(Table == OperatorDispatchTableId::And)
             accumulator.as.integer = a.as.integer & b.as.integer;
@@ -4409,19 +4363,6 @@ namespace cl
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
-    template <const BytecodeFormatInfo &Layout, OperatorDispatchTableId Table>
-    NOINLINE static INTERP_CC Value op_compare_dispatch(PARAMS)
-    {
-        RegisterIndex reg = read_operand<Layout, 0>(pc);
-        uint32_t cache_idx = read_operand<Layout, 1>(pc);
-        DispatchTableEntry next_dispatch_fun =
-            dispatch_cached_reflectable_binary_operator(
-                thread, fp, pc, dispatch, code_object, accumulator, Table,
-                cache_idx, fp[reg], accumulator, pc + Layout.entry_length(),
-                pc + Layout.length());
-        MUSTTAIL return next_dispatch_fun(ARGS);
-    }
-
     template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_lt(PARAMS)
     {
@@ -4437,9 +4378,7 @@ namespace cl
                               : Value::False();
             COMPLETE();
         }
-        MUSTTAIL return op_compare_dispatch<Layout,
-                                            OperatorDispatchTableId::CompareLt>(
-            ARGS);
+        MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -4457,9 +4396,7 @@ namespace cl
                               : Value::False();
             COMPLETE();
         }
-        MUSTTAIL return op_compare_dispatch<Layout,
-                                            OperatorDispatchTableId::CompareLe>(
-            ARGS);
+        MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -4477,9 +4414,7 @@ namespace cl
                               : Value::False();
             COMPLETE();
         }
-        MUSTTAIL return op_compare_dispatch<Layout,
-                                            OperatorDispatchTableId::CompareGe>(
-            ARGS);
+        MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -4497,9 +4432,7 @@ namespace cl
                               : Value::False();
             COMPLETE();
         }
-        MUSTTAIL return op_compare_dispatch<Layout,
-                                            OperatorDispatchTableId::CompareGt>(
-            ARGS);
+        MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -4518,9 +4451,7 @@ namespace cl
             accumulator = (difference == 0) ? Value::True() : Value::False();
             COMPLETE();
         }
-        MUSTTAIL return op_compare_dispatch<Layout,
-                                            OperatorDispatchTableId::CompareEq>(
-            ARGS);
+        MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -4539,9 +4470,7 @@ namespace cl
             accumulator = (difference != 0) ? Value::True() : Value::False();
             COMPLETE();
         }
-        MUSTTAIL return op_compare_dispatch<Layout,
-                                            OperatorDispatchTableId::CompareNe>(
-            ARGS);
+        MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
     }
 
     template <const BytecodeFormatInfo &Layout>

@@ -3,6 +3,7 @@
 # that are not performance-sensitive enough to guard here.
 op_add
 op_add_smi
+op_binary_dispatch
 op_call_positional
 op_call_positional_shape
 op_call_keyword_shape
