@@ -294,3 +294,110 @@ def test_mutually_exclusive_groups():
 
 
 test_mutually_exclusive_groups()
+
+
+def test_argument_groups():
+    p = parser()
+    first = p.add_argument_group("First")
+    second = p.add_argument_group(title="Second", description="Defaults for %(prog)s.")
+    p.add_argument_group("Omit")
+    p.add_argument_group("Prose only", "Visible.")
+    count = second.add_argument("-n", type=int, default="3", help="Count.")
+    p.add_argument("before")
+    first.add_argument("inside")
+    first.add_argument("-q", action="store_true")
+    p.add_argument("after")
+    exclusive = p.add_mutually_exclusive_group(required=True)
+    exclusive.add_argument("-x", action="store_true")
+    exclusive.add_argument("-y", action="store_true")
+
+    usage = "usage: tool [-n N] [-q] (-x | -y) before inside after\n"
+    help_text = (usage
+                 + "\npositional arguments:\n  before\n  after\n"
+                 + "\noptions:\n  -x\n  -y\n"
+                 + "\nFirst:\n  inside\n  -q\n"
+                 + "\nSecond:\n  Defaults for tool.\n\n  -n N    Count.\n"
+                 + "\nProse only:\n  Visible.\n")
+    assert p.format_usage() == usage
+    assert p.format_help() == help_text
+    assert count.dest == "n" and count.default == "3"
+    actual = p.parse_known_args(["a", "b", "c", "-y", "--extra"])
+    assert actual[0] == argparse.Namespace(
+        n=3, before="a", inside="b", after="c", q=False, x=False, y=True)
+    assert actual[1] == ["--extra"]
+    assert p.parse_args(["a", "b", "c", "-n", "5", "-x", "-q"]) == argparse.Namespace(
+        n=5, before="a", inside="b", after="c", q=True, x=True, y=False)
+    assert error_message(p, ["a", "b", "c"]) == "one of the arguments -x -y is required"
+    assert error_message(p, ["a", "b", "c", "-x", "-y"]) == (
+        "argument -y: not allowed with argument -x")
+    assert error_message(p, ["a", "b", "-y"]) == "the following arguments are required: after"
+
+    for case in ((first, "-x"), (p, "-q"), (second, "-q")):
+        try:
+            case[0].add_argument(case[1])
+        except argparse.ArgumentError as error:
+            assert "conflicting option string: " + case[1] in str(error)
+        else:
+            raise AssertionError("expected a duplicate option error")
+    assert p.format_help() == help_text
+
+    for case in ((("a", "b", "c"), {}), (("a",), {"title": "b"}), ((), {"unknown": True})):
+        try:
+            p.add_argument_group(*case[0], **case[1])
+        except TypeError:
+            pass
+        else:
+            raise AssertionError("expected a group creation argument error")
+    try:
+        first.add_argument_group("Nested")
+    except ValueError as error:
+        assert str(error) == "argument groups cannot be nested"
+    else:
+        raise AssertionError("expected nested group rejection")
+    assert p.format_help() == help_text
+
+
+def test_argument_group_headings():
+    p = parser(epilog="End.")
+    p.add_argument_group()
+    p.add_argument_group(description=" \t ")
+    p.add_argument_group().add_argument("-u", action="store_true")
+    p.add_argument_group("").add_argument("-b", action="store_true")
+    p.add_argument_group("Repeat", "")
+    p.add_argument_group("Repeat").add_argument("-r", action="store_true")
+    numeric = p.add_argument_group(17)
+    expected = ("usage: tool [-u] [-b] [-r]\n\n  -u\n\n:\n  -b\n"
+                + "\nRepeat:\n\nRepeat:\n  -r\n")
+    assert p.format_help() == expected + "\nEnd.\n"
+
+    numeric.description = " \t "
+    assert p.format_help() == expected + "\n17:\n\nEnd.\n"
+    numeric.description = 0
+    try:
+        p.format_help()
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("expected non-string group description to fail during help")
+    assert p.parse_args([]) == argparse.Namespace(u=False, b=False, r=False)
+
+
+def test_argument_group_heading_callback():
+    class ChangingHeading:
+        def __str__(self):
+            self.later.title = "Changed"
+            self.later.description = "New description."
+            return "First"
+
+    p = parser()
+    heading = ChangingHeading()
+    p.add_argument_group(heading, "First description.")
+    heading.later = p.add_argument_group("Original", "Old description.")
+    start = "usage: tool\n\nFirst:\n  First description.\n"
+    assert p.format_help() == start + "\nOriginal:\n  Old description.\n"
+    assert p.format_help() == start + "\nChanged:\n  New description.\n"
+
+
+test_argument_groups()
+test_argument_group_headings()
+test_argument_group_heading_callback()

@@ -328,7 +328,7 @@ def _help_text_width():
     return 78
 
 
-def _format_help_text(text, prog, width):
+def _format_help_text(text, prog, width, indent=""):
     if text is None:
         return ""
     if not isinstance(text, str):
@@ -350,7 +350,43 @@ def _format_help_text(text, prog, width):
 
     import textwrap
 
-    return "\n" + textwrap.fill(text, width) + "\n"
+    return textwrap.fill(text, max(width - len(indent), 11),
+                         initial_indent=indent, subsequent_indent=indent)
+
+
+def _append_help_section(lines, title, rows, width, description=None):
+    if not (rows or description or (title is not None and description is not None)):
+        return
+    lines.append("\n")
+    if title is not None:
+        lines.append(str(title) + ":\n")
+    if description:
+        lines.append(description + "\n")
+    if rows and description is not None and (title is not None or description):
+        lines.append("\n")
+    for row in rows:
+        help_text = row[1]
+        line = "  " + row[0]
+        if help_text:
+            line = line.ljust(width + 2) + "  " + str(help_text)
+        lines.append(line + "\n")
+
+
+class _ArgumentGroup:
+    def __init__(self, parser, index, title, description):
+        self._parser = parser
+        self._index = index
+        self.title = title
+        self.description = description
+
+    def add_argument(self, *names, **kwargs):
+        """Register an argument under this group's heading in help."""
+        action = self._parser._build_action(names, kwargs)
+        self._parser._register_action(action, help_group=self._index)
+        return action
+
+    def add_argument_group(self, *args, **kwargs):
+        raise ValueError("argument groups cannot be nested")
 
 
 class _MutuallyExclusiveGroup:
@@ -386,6 +422,7 @@ class ArgumentParser:
         self.exit_on_error = exit_on_error
         self.allow_abbrev = allow_abbrev
         self._actions = []
+        self._argument_groups = []
         self._exclusive_groups = []
         self._positionals = []
         self._options = {}
@@ -424,6 +461,12 @@ class ArgumentParser:
         entry = self._build_action(names, kwargs)
         self._register_action(entry)
         return entry
+
+    def add_argument_group(self, title=None, description=None):
+        """Create a help section for related arguments."""
+        group = _ArgumentGroup(self, len(self._argument_groups), title, description)
+        self._argument_groups.append(group)
+        return group
 
     def add_mutually_exclusive_group(self, *, required=False):
         """Create a group that accepts at most one of its optional arguments."""
@@ -535,7 +578,7 @@ class ArgumentParser:
             entry._usage_metavar()
         return entry
 
-    def _register_action(self, entry):
+    def _register_action(self, entry, *, help_group=None):
         options = entry.option_strings
         negative_option = False
         if not self._has_negative_option:
@@ -555,6 +598,7 @@ class ArgumentParser:
             raise ValueError("only the final positional may have variable nargs")
 
         entry._index = len(self._actions)
+        entry._help_group = help_group
         self._actions.append(entry)
         if not options:
             self._positionals.append(entry)
@@ -610,6 +654,7 @@ class ArgumentParser:
         """Return plain usage, parser text, and argument descriptions."""
         option_rows = []
         positional_rows = []
+        group_rows = {}
         width = 0
         for action in self._actions:
             if action.option_strings:
@@ -623,6 +668,11 @@ class ArgumentParser:
             else:
                 label = action._usage_metavar()
                 rows = positional_rows
+            if action._help_group is not None:
+                rows = group_rows.get(action._help_group)
+                if rows is None:
+                    rows = []
+                    group_rows[action._help_group] = rows
             rows.append((label, action.help))
             width = max(width, len(label))
             if action is self._subparsers:
@@ -632,27 +682,29 @@ class ArgumentParser:
 
         # Keep a long label from widening every help row.
         width = min(width, 24)
+        # Rendering user-supplied text can mutate later sections.
+        groups = []
+        for group in self._argument_groups:
+            groups.append((group._index, group.title, group.description))
         lines = [self.format_usage()]
         description = self.description
         epilog = self.epilog
-        if description is not None or epilog is not None:
+        if description is not None or epilog is not None or groups:
             text_width = _help_text_width()
-            lines.append(_format_help_text(description, self.prog, text_width))
-        for section in (("positional arguments", positional_rows),
-                        ("options", option_rows)):
-            heading = section[0]
-            rows = section[1]
-            if rows:
-                lines.append("\n" + heading + ":\n")
-                for row in rows:
-                    label = row[0]
-                    help_text = row[1]
-                    line = "  " + label
-                    if help_text:
-                        line = line.ljust(width + 2) + "  " + str(help_text)
-                    lines.append(line + "\n")
+            text = _format_help_text(description, self.prog, text_width)
+            if text:
+                lines.append("\n" + text + "\n")
+        _append_help_section(lines, "positional arguments", positional_rows, width)
+        _append_help_section(lines, "options", option_rows, width)
+        for group in groups:
+            text = None
+            if group[2] is not None:
+                text = _format_help_text(group[2], self.prog, text_width, "  ")
+            _append_help_section(lines, group[1], group_rows.get(group[0], ()), width, text)
         if epilog is not None:
-            lines.append(_format_help_text(epilog, self.prog, text_width))
+            text = _format_help_text(epilog, self.prog, text_width)
+            if text:
+                lines.append("\n" + text + "\n")
         return "".join(lines)
 
     def _print_message(self, message, file):
