@@ -583,6 +583,90 @@ def check_path_removal():
     assert (root / "nested" / "dir").is_dir()
 
 
+class MovePath(Path):
+    reject_result = False
+
+    def __init__(self, path):
+        if MovePath.reject_result:
+            raise InjectedFailure("result construction")
+        Path.__init__(self, path)
+
+
+def check_path_move(name):
+    parent = root / "path-move"
+    nested = parent / "nested"
+    source = MovePath(str(nested / "source"))
+    destination = parent / "destination"
+    empty = parent / "empty"
+    link = parent / "link"
+    cwd = os.getcwd()
+    nested.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chdir(str(parent))
+        move = getattr(source, name)
+        source.write_bytes(b"new")
+        destination.write_bytes(b"old")
+
+        expect_error(TypeError, move)
+        expect_error(TypeError, move, "destination", "extra")
+        expect_error(TypeError, move, "destination", target="duplicate")
+        expect_error(TypeError, move, 123)
+        expect_error(TypeError, move, b"destination")
+        expect_error(ValueError, move, "destination\x00suffix")
+        expect_error(ValueError, getattr(MovePath(str(source) + "\x00"), name), destination)
+        raw_target = "missing/../destination"
+        error = expect_error(FileNotFoundError, move, raw_target)
+        assert error.errno == errno.ENOENT
+        assert error.filename == str(source) and error.filename2 == raw_target
+        assert source.read_bytes() == b"new" and destination.read_bytes() == b"old"
+
+        moved = move(target=TextPayload("./destination"))
+        assert moved.__class__ is MovePath and str(moved) == "destination"
+        assert not source.exists() and moved.read_bytes() == b"new"
+        error = expect_error(FileNotFoundError, move, destination)
+        assert error.errno == errno.ENOENT
+        assert error.filename == str(source) and error.filename2 == str(destination)
+
+        assert getattr(moved, name)(source) is source
+        pure_target = PurePosixPath("destination")
+        assert move(pure_target) is pure_target
+        assert not source.exists() and destination.read_bytes() == b"new"
+
+        source.write_bytes(b"constructor test")
+        MovePath.reject_result = True
+        try:
+            expect_error(InjectedFailure, move, "destination")
+        finally:
+            MovePath.reject_result = False
+        assert not source.exists() and destination.read_bytes() == b"constructor test"
+
+        empty.mkdir()
+        source.write_bytes(b"directory child")
+        error = expect_error(IsADirectoryError, move, empty)
+        assert error.errno == errno.EISDIR
+        assert getattr(nested, name)(empty) is empty
+        assert not nested.exists() and (empty / "source").read_bytes() == b"directory child"
+        nested.mkdir()
+        error = expect_error(OSError, getattr(nested, name), empty)
+        assert error.errno in (errno.ENOTEMPTY, errno.EEXIST)
+        assert nested.is_dir() and (empty / "source").is_file()
+
+        assert getattr(mutation_dangling, name)(link) is link
+        assert not mutation_dangling.exists(follow_symlinks=False)
+        assert not link.exists() and stat.S_ISLNK(os.lstat(str(link))[stat.ST_MODE])
+    finally:
+        os.chdir(cwd)
+        if link.exists(follow_symlinks=False):
+            os.rename(str(link), str(mutation_dangling))
+        for path in (source, destination, nested / "destination", empty / "source"):
+            path.unlink(missing_ok=True)
+        for directory in (empty, nested, parent):
+            if directory.is_dir():
+                directory.rmdir()
+
+
 check_mkdir()
 check_mkdir_error_precedence()
+for operation_name in ("rename", "replace"):
+    check_path_move(operation_name)
 check_path_removal()
