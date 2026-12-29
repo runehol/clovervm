@@ -137,10 +137,9 @@ namespace cl
     enum class Bytecode : uint8_t
     {
 #define CL_BYTECODE(name, format, control_flow, compound_role, ...) name,
-#define CL_SCALED_BYTECODE CL_BYTECODE
 #include "bytecode/bytecode.def"
-#undef CL_SCALED_BYTECODE
 #undef CL_BYTECODE
+        Invalid,
         // Prefixes have dispatch slots but no standalone instruction metadata.
         Wide16 = 255,
         Wide32 = 254,
@@ -480,10 +479,10 @@ namespace cl
 #define CL_BYTECODE(name, format, control_flow, compound_role, ...)            \
     {#name, BytecodeFormat::format, BytecodeControlFlow::control_flow,         \
      BytecodeCompoundRole::compound_role},
-#define CL_SCALED_BYTECODE CL_BYTECODE
 #include "bytecode/bytecode.def"
-#undef CL_SCALED_BYTECODE
 #undef CL_BYTECODE
+            {"Invalid", BytecodeFormat::Invalid, BytecodeControlFlow::Invalid,
+             BytecodeCompoundRole::None},
         }};
 
         // A continuation inherits the width of its bundle even when it has

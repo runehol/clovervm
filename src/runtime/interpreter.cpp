@@ -96,15 +96,6 @@ namespace cl
     pc += instr_len;                                                           \
     MUSTTAIL return dispatch_fun(ARGS)
 
-#define START_BINARY_ACC_SMI()                                                 \
-    START(2);                                                                  \
-    Value a = accumulator;                                                     \
-    Value b = Value::from_smi(int8_t(pc[1]))
-
-#define START_UNARY_ACC()                                                      \
-    START(1);                                                                  \
-    Value a = accumulator
-
 #define A_NOT_SMI() ((a.as.integer & value_not_smi_mask) != 0)
 #define A_OR_B_NOT_SMI()                                                       \
     (((a.as.integer | b.as.integer) & value_not_smi_mask) != 0)
@@ -798,6 +789,7 @@ namespace cl
             TValue<Exception>::from_value_assumed(exception.raw_value()));
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_lda_active_exception(PARAMS)
     {
         if(!thread->has_pending_exception())
@@ -816,10 +808,11 @@ namespace cl
         }
 
         accumulator = thread->pending_exception_object().raw_value();
-        START(1);
+        START(Layout.length());
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_active_exception_is_instance(PARAMS)
     {
         if(!thread->has_pending_exception())
@@ -853,7 +846,7 @@ namespace cl
                               is_subclass_of(exception_class, handler_class)
                           ? Value::True()
                           : Value::False();
-        START(1);
+        START(Layout.length());
         COMPLETE();
     }
 
@@ -882,13 +875,15 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_clear_active_exception(PARAMS)
     {
         thread->clear_pending_exception();
-        START(1);
+        START(Layout.length());
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &>
     static INTERP_CC Value op_reraise_active_exception(PARAMS)
     {
         if(!thread->has_pending_exception())
@@ -3371,9 +3366,10 @@ namespace cl
         MUSTTAIL return attribute_error(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_nop(PARAMS)
     {
-        START(bytecode_length(Bytecode::Nop));
+        START(Layout.length());
         COMPLETE();
     }
 
@@ -3395,23 +3391,26 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_lda_true(PARAMS)
     {
-        START(1);
+        START(Layout.length());
         accumulator = Value::True();
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_lda_false(PARAMS)
     {
-        START(1);
+        START(Layout.length());
         accumulator = Value::False();
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_lda_none(PARAMS)
     {
-        START(1);
+        START(Layout.length());
         accumulator = Value::None();
         COMPLETE();
     }
@@ -3485,10 +3484,11 @@ namespace cl
 
 // Prevent replacement of the slot stores with a fill helper.
 #pragma clang attribute push(__attribute__((no_builtin)), apply_to = function)
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_enter(PARAMS)
     {
-        START(3);
-        int32_t n_slots = read_unaligned<uint16_t>(&pc[1]);
+        START(Layout.length());
+        int32_t n_slots = read_operand<Layout, 0>(pc);
         assert((n_slots & 1) == 0);
         Value *slots = fp - n_slots;
         Value empty;
@@ -3509,9 +3509,10 @@ namespace cl
     }
 #pragma clang attribute pop
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_copy_free_vars(PARAMS)
     {
-        START(1);
+        START(Layout.length());
         Function *function = native_cast<Function>(accumulator);
         assert(function->code_object.extract() == code_object);
         const Tuple *closure = function->closure().value().extract();
@@ -3566,39 +3567,21 @@ namespace cl
         COMPLETE();
     }
 
-#define LDAR_STAR_FASTPATH(idx)                                                \
-    static INTERP_CC Value op_ldar##idx(PARAMS)                                \
-    {                                                                          \
-        START(1);                                                              \
-        int32_t reg = -idx - 1;                                                \
-        accumulator = fp[reg];                                                 \
-        COMPLETE();                                                            \
-    }                                                                          \
-    static INTERP_CC Value op_star##idx(PARAMS)                                \
-    {                                                                          \
-        START(1);                                                              \
-        int32_t reg = -idx - 1;                                                \
-        fp[reg] = accumulator;                                                 \
-        COMPLETE();                                                            \
+    template <const BytecodeFormatInfo &Layout, RegisterIndex Reg>
+    static INTERP_CC Value op_ldar_short(PARAMS)
+    {
+        START(Layout.length());
+        accumulator = fp[Reg];
+        COMPLETE();
     }
 
-    LDAR_STAR_FASTPATH(0);
-    LDAR_STAR_FASTPATH(1);
-    LDAR_STAR_FASTPATH(2);
-    LDAR_STAR_FASTPATH(3);
-    LDAR_STAR_FASTPATH(4);
-    LDAR_STAR_FASTPATH(5);
-    LDAR_STAR_FASTPATH(6);
-    LDAR_STAR_FASTPATH(7);
-    LDAR_STAR_FASTPATH(8);
-    LDAR_STAR_FASTPATH(9);
-    LDAR_STAR_FASTPATH(10);
-    LDAR_STAR_FASTPATH(11);
-    LDAR_STAR_FASTPATH(12);
-    LDAR_STAR_FASTPATH(13);
-    LDAR_STAR_FASTPATH(14);
-    LDAR_STAR_FASTPATH(15);
-#undef LDAR_STAR_FASTPATH
+    template <const BytecodeFormatInfo &Layout, RegisterIndex Reg>
+    static INTERP_CC Value op_star_short(PARAMS)
+    {
+        START(Layout.length());
+        fp[Reg] = accumulator;
+        COMPLETE();
+    }
 
     static ALWAYSINLINE Value
     load_module_global_slot_from_plan_inline(const ModuleGlobalSlotPlan &plan)
@@ -4557,9 +4540,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_sqrt(PARAMS)
     {
-        START_UNARY_ACC();
+        START(Layout.length());
+        Value a = accumulator;
 
         double value;
         if(a.is_smi())
@@ -4585,9 +4570,10 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_canonicalize_hash(PARAMS)
     {
-        START(1);
+        START(Layout.length());
         accumulator = INTERP_TRY(canonicalize_hash_result(thread, accumulator))
                           .raw_value();
         COMPLETE();
@@ -5803,6 +5789,7 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &>
     static INTERP_CC Value op_build_class(PARAMS)
     {
         Expected<Value> built_class =
@@ -5825,9 +5812,10 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_check_init_returned_none(PARAMS)
     {
-        START(1);
+        START(Layout.length());
         if(unlikely(accumulator != Value::None()))
         {
             MUSTTAIL return init_returned_non_none_error(ARGS);
@@ -5836,10 +5824,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static ALWAYSINLINE INTERP_CC Value op_jump(PARAMS)
     {
-        int16_t rel_target = read_unaligned<int16_t>(&pc[1]);
-        pc += 3;
+        int32_t rel_target = read_operand<Layout, 0>(pc);
+        pc += Layout.length();
         pc += rel_target;
 
         START(0);
@@ -5882,11 +5871,12 @@ namespace cl
         MUSTTAIL return Resume(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_loop_jump(PARAMS)
     {
         if(unlikely(thread->safepoint_requested()))
-            MUSTTAIL return op_loop_safepoint_slow<op_jump>(ARGS);
-        MUSTTAIL return op_jump(ARGS);
+            MUSTTAIL return op_loop_safepoint_slow<op_jump<Layout>>(ARGS);
+        MUSTTAIL return op_jump<Layout>(ARGS);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -5917,16 +5907,19 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &>
     static INTERP_CC Value op_raise_assertion_error(PARAMS)
     {
         MUSTTAIL return assertion_error(ARGS);
     }
 
+    template <const BytecodeFormatInfo &>
     static INTERP_CC Value op_raise_assertion_error_with_message(PARAMS)
     {
         MUSTTAIL return assertion_error_with_message(ARGS);
     }
 
+    template <const BytecodeFormatInfo &>
     static INTERP_CC Value op_raise_unwind(PARAMS)
     {
         MUSTTAIL return raise_unwind(ARGS);
@@ -5938,6 +5931,7 @@ namespace cl
         MUSTTAIL return raise_unwind_with_context<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &>
     static INTERP_CC Value op_raise_bare(PARAMS)
     {
         MUSTTAIL return raise_bare(ARGS);
@@ -7081,10 +7075,12 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_runtime_intrinsic0(PARAMS)
     {
-        START(2);
-        RuntimeIntrinsic0 intrinsic = RuntimeIntrinsic0(pc[1]);
+        START(Layout.length());
+        RuntimeIntrinsic0 intrinsic =
+            RuntimeIntrinsic0(read_operand<Layout, 0>(pc));
         switch(intrinsic)
         {
             case RuntimeIntrinsic0::Globals:
@@ -7370,6 +7366,7 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &>
     static INTERP_CC Value op_return(PARAMS)
     {
         restore_frame_header(fp, pc, code_object);
@@ -7411,6 +7408,7 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &>
     static INTERP_CC Value op_return_or_raise_exception(PARAMS)
     {
         if(unlikely(accumulator.is_exception_marker()))
@@ -7427,6 +7425,7 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &>
     static INTERP_CC Value op_return_to_native(PARAMS)
     {
         thread->restore_native_caller(fp);
@@ -7440,6 +7439,7 @@ namespace cl
             ARGS);
     }
 
+    template <const BytecodeFormatInfo &>
     static INTERP_CC Value op_return_exception_marker_to_native(PARAMS)
     {
         if(unlikely(!thread->has_pending_exception()))
@@ -7459,17 +7459,12 @@ namespace cl
         for(auto &entry: tbl.table)
             entry = raise_unknown_opcode_exception;
 
-#define CL_BYTECODE(name, format, control_flow, compound_role, handler)        \
-    if constexpr(Width == OperandWidth::Default)                               \
-        tbl.table[size_t(Bytecode::name)] = handler;
-#define CL_SCALED_BYTECODE(name, format, control_flow, compound_role, handler, \
-                           ...)                                                \
+#define CL_BYTECODE(name, format, control_flow, compound_role, handler, ...)   \
     if constexpr(supports_operand_width(Bytecode::name, Width))                \
         tbl.table[size_t(Bytecode::name)] =                                    \
             handler<bytecode_info(Bytecode::name)                              \
                         .format_info(Width) __VA_OPT__(, ) __VA_ARGS__>;
 #include "bytecode/bytecode.def"
-#undef CL_SCALED_BYTECODE
 #undef CL_BYTECODE
 
         if constexpr(Width == OperandWidth::Default)
