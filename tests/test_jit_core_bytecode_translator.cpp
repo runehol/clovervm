@@ -131,8 +131,7 @@ namespace cl::jit
             fixture.code_builder.emit_lda_smi(0, 37).value();
             fixture.code_builder.emit_star(0, temporaries[0]).value();
             fixture.code_builder.emit_lda_none(0).value();
-            fixture.code_builder.emit_lda_constant(0, uint8_t(constant_index))
-                .value();
+            fixture.code_builder.emit_lda_constant(0, constant_index).value();
             fixture.code_builder.emit_mov(0, temporaries[1], temporaries[0])
                 .value();
             fixture.code_builder.emit_ldar(0, temporaries[1]).value();
@@ -1822,7 +1821,7 @@ namespace cl::jit
         TranslatorFixture fixture;
         StackRoot<Value> value(fixture.context.thread(),
                                fixture.context.run_file(L"1.0"));
-        uint8_t constant =
+        uint32_t constant =
             fixture.code_builder.allocate_constant(value.value()).value();
         fixture.code_builder.emit_lda_constant(0, constant).value();
         uint32_t conversion_pc = fixture.code_builder.emit_to_bool(0).value();

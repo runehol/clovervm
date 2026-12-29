@@ -118,11 +118,11 @@ namespace cl
                                local_scope, name);
         code.configure_positional_function(1);
 
-        uint8_t hash_name_idx = CL_TRY(code.allocate_constant(
+        uint32_t hash_name_idx = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"__hash__").raw_value()));
-        uint8_t type_error_idx = CL_TRY(code.allocate_constant(Value::from_oop(
+        uint32_t type_error_idx = CL_TRY(code.allocate_constant(Value::from_oop(
             vm->get_default_thread()->class_for_builtin_name(L"TypeError"))));
-        uint8_t unhashable_idx = CL_TRY(code.allocate_constant(
+        uint32_t unhashable_idx = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"object is unhashable")
                 .raw_value()));
 

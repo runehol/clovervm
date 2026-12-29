@@ -97,7 +97,7 @@ make_lda_active_exception_handler_code(test::VmTestContext &test_context,
 
     {
         ExceptionTableRangeBuilder range(&builder, handler);
-        builder.emit_lda_constant(0, uint8_t(constant_idx)).value();
+        builder.emit_lda_constant(0, constant_idx).value();
         builder.emit_raise_unwind(0).value();
         range.close();
     }
@@ -124,7 +124,7 @@ make_clear_active_exception_handler_code(test::VmTestContext &test_context,
 
     {
         ExceptionTableRangeBuilder range(&builder, handler);
-        builder.emit_lda_constant(0, uint8_t(constant_idx)).value();
+        builder.emit_lda_constant(0, constant_idx).value();
         builder.emit_raise_unwind(0).value();
         range.close();
     }
@@ -152,7 +152,7 @@ make_drain_active_exception_handler_code(test::VmTestContext &test_context,
 
     {
         ExceptionTableRangeBuilder range(&builder, handler);
-        builder.emit_lda_constant(0, uint8_t(constant_idx)).value();
+        builder.emit_lda_constant(0, constant_idx).value();
         builder.emit_raise_unwind(0).value();
         range.close();
     }
@@ -186,7 +186,7 @@ make_reraise_active_exception_handler_code(test::VmTestContext &test_context,
         ExceptionTableRangeBuilder outer_range(&builder, outer_handler);
         {
             ExceptionTableRangeBuilder inner_range(&builder, inner_handler);
-            builder.emit_lda_constant(0, uint8_t(constant_idx)).value();
+            builder.emit_lda_constant(0, constant_idx).value();
             builder.emit_raise_unwind(0).value();
             inner_range.close();
         }
@@ -230,7 +230,7 @@ make_active_exception_is_instance_code(test::VmTestContext &test_context,
             name, test_context.vm().global_builtins_module().raw_value())),
         nullptr, name);
     uint32_t constant_idx = builder.allocate_constant(handler_class).value();
-    builder.emit_lda_constant(0, uint8_t(constant_idx)).value();
+    builder.emit_lda_constant(0, constant_idx).value();
     builder.emit_active_exception_is_instance(0).value();
     builder.emit_return(0).value();
     return builder.finalize().value();

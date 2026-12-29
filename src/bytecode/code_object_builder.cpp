@@ -294,16 +294,6 @@ namespace cl
         return get_local_scope_ptr()->size();
     }
 
-    Expected<uint8_t>
-    CodeObjectBuilder::encode_register_operand(RegisterIndex reg) const
-    {
-        int32_t offset = frame_offset_for_register(reg);
-        if(!std::in_range<int8_t>(offset))
-            return Expected<uint8_t>::raise_exception(
-                thread, L"SystemError", L"Register operand out of range");
-        return Expected<uint8_t>::ok(uint8_t(offset));
-    }
-
     bool CodeObjectBuilder::is_call_frame_aligned_register(
         RegisterIndex first_arg_reg) const
     {
@@ -354,7 +344,8 @@ namespace cl
     }
 
     Expected<uint32_t>
-    CodeObjectBuilder::emit_lda_global(uint32_t source_offset, uint8_t name_idx)
+    CodeObjectBuilder::emit_lda_global(uint32_t source_offset,
+                                       uint32_t name_idx)
     {
         uint32_t cache_idx = CL_TRY(
             allocate_cache(code_obj->inline_caches.module_global_read_caches));
@@ -363,7 +354,7 @@ namespace cl
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_lda_global_to(
-        uint32_t source_offset, uint8_t name_idx, RegisterIndex dst_reg)
+        uint32_t source_offset, uint32_t name_idx, RegisterIndex dst_reg)
     {
         uint32_t cache_idx = CL_TRY(
             allocate_cache(code_obj->inline_caches.module_global_read_caches));
@@ -386,7 +377,8 @@ namespace cl
     }
 
     Expected<uint32_t>
-    CodeObjectBuilder::emit_sta_global(uint32_t source_offset, uint8_t name_idx)
+    CodeObjectBuilder::emit_sta_global(uint32_t source_offset,
+                                       uint32_t name_idx)
     {
         uint32_t cache_idx = CL_TRY(allocate_cache(
             code_obj->inline_caches.module_global_mutation_caches));
@@ -428,10 +420,10 @@ namespace cl
     }
 
     Expected<uint32_t>
-    CodeObjectBuilder::emit_del_global(uint32_t source_offset, uint8_t name_idx)
+    CodeObjectBuilder::emit_del_global(uint32_t source_offset,
+                                       uint32_t name_idx)
     {
-        return emit_opcode_constant_idx(source_offset, Bytecode::DelGlobal,
-                                        name_idx);
+        return emit_instruction(source_offset, Bytecode::DelGlobal, {name_idx});
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_lda_none(uint32_t source_offset)
@@ -465,10 +457,10 @@ namespace cl
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_lda_constant(uint32_t source_offset,
-                                         uint8_t constant_idx)
+                                         uint32_t constant_idx)
     {
-        return emit_opcode_constant_idx(source_offset, Bytecode::LdaConstant,
-                                        constant_idx);
+        return emit_instruction(source_offset, Bytecode::LdaConstant,
+                                {constant_idx});
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_return(uint32_t source_offset)
@@ -584,58 +576,59 @@ namespace cl
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_create_instance_known_class(uint32_t source_offset,
-                                                        uint8_t class_idx)
+                                                        uint32_t class_idx)
     {
-        return emit_opcode_constant_idx(
-            source_offset, Bytecode::CreateInstanceKnownClass, class_idx);
+        return emit_instruction(
+            source_offset, Bytecode::CreateInstanceKnownClass, {class_idx});
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_create_list_known_class(uint32_t source_offset,
-                                                    uint8_t class_idx)
+                                                    uint32_t class_idx)
     {
-        return emit_opcode_constant_idx(
-            source_offset, Bytecode::CreateListKnownClass, class_idx);
+        return emit_instruction(source_offset, Bytecode::CreateListKnownClass,
+                                {class_idx});
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_create_exception_known_class(uint32_t source_offset,
-                                                         uint8_t class_idx)
+                                                         uint32_t class_idx)
     {
-        return emit_opcode_constant_idx(
-            source_offset, Bytecode::CreateExceptionKnownClass, class_idx);
+        return emit_instruction(
+            source_offset, Bytecode::CreateExceptionKnownClass, {class_idx});
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_create_stop_iteration_known_class(
-        uint32_t source_offset, uint8_t class_idx)
+        uint32_t source_offset, uint32_t class_idx)
     {
-        return emit_opcode_constant_idx(
-            source_offset, Bytecode::CreateStopIterationKnownClass, class_idx);
+        return emit_instruction(source_offset,
+                                Bytecode::CreateStopIterationKnownClass,
+                                {class_idx});
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_is_instance_of_known_class(uint32_t source_offset,
-                                                       uint8_t class_idx)
+                                                       uint32_t class_idx)
     {
-        return emit_opcode_constant_idx(
-            source_offset, Bytecode::IsInstanceOfKnownClass, class_idx);
+        return emit_instruction(source_offset, Bytecode::IsInstanceOfKnownClass,
+                                {class_idx});
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_create_function(uint32_t source_offset,
-                                            uint8_t code_idx)
+                                            uint32_t code_idx)
     {
-        return emit_opcode_constant_idx(source_offset, Bytecode::CreateFunction,
-                                        code_idx);
+        return emit_instruction(source_offset, Bytecode::CreateFunction,
+                                {code_idx});
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_create_function_with_defaults(
-        uint32_t source_offset, uint8_t code_idx, RegisterIndex defaults_reg)
+        uint32_t source_offset, uint32_t code_idx, RegisterIndex defaults_reg)
     {
-        return emit_opcode_constant_idx_reg(
-            source_offset, Bytecode::CreateFunctionWithDefaults, code_idx,
-            defaults_reg);
+        return emit_instruction(source_offset,
+                                Bytecode::CreateFunctionWithDefaults,
+                                {code_idx, defaults_reg});
     }
 
     Expected<uint32_t>
@@ -646,27 +639,21 @@ namespace cl
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_create_function_with_closure(
-        uint32_t source_offset, uint8_t code_idx, RegisterIndex closure_reg)
+        uint32_t source_offset, uint32_t code_idx, RegisterIndex closure_reg)
     {
-        return emit_opcode_constant_idx_reg(source_offset,
-                                            Bytecode::CreateFunctionWithClosure,
-                                            code_idx, closure_reg);
+        return emit_instruction(source_offset,
+                                Bytecode::CreateFunctionWithClosure,
+                                {code_idx, closure_reg});
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_create_function_with_defaults_and_closure(
-        uint32_t source_offset, uint8_t code_idx, RegisterIndex defaults_reg,
+        uint32_t source_offset, uint32_t code_idx, RegisterIndex defaults_reg,
         RegisterIndex closure_reg)
     {
-        uint32_t offset = emplace_back(
-            source_offset,
-            uint8_t(Bytecode::CreateFunctionWithDefaultsAndClosure));
-        emplace_back(source_offset, code_idx);
-        emplace_back(source_offset,
-                     CL_TRY(encode_register_operand(defaults_reg)));
-        emplace_back(source_offset,
-                     CL_TRY(encode_register_operand(closure_reg)));
-        return Expected<uint32_t>::ok(offset);
+        return emit_instruction(source_offset,
+                                Bytecode::CreateFunctionWithDefaultsAndClosure,
+                                {code_idx, defaults_reg, closure_reg});
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_create_tuple(
@@ -711,7 +698,7 @@ namespace cl
 
     Expected<uint32_t> CodeObjectBuilder::emit_add_call_keyword(
         uint32_t source_offset, RegisterIndex callable_reg,
-        RegisterIndex dict_reg, uint8_t name_const, RegisterIndex value_reg)
+        RegisterIndex dict_reg, uint32_t name_const, RegisterIndex value_reg)
     {
         return emit_instruction(
             source_offset, Bytecode::AddCallKeyword,
@@ -790,17 +777,16 @@ namespace cl
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_create_class(uint32_t source_offset,
-                                         uint8_t body_constant_idx,
+                                         uint32_t body_constant_idx,
                                          RegisterIndex first_arg_reg)
     {
         assert_call_args_are_topmost(first_arg_reg, ClassBodyParameterCount);
-        return emit_opcode_constant_idx_reg(source_offset,
-                                            Bytecode::CreateClass,
-                                            body_constant_idx, first_arg_reg);
+        return emit_instruction(source_offset, Bytecode::CreateClass,
+                                {body_constant_idx, first_arg_reg});
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_load_method(
-        uint32_t source_offset, RegisterIndex base_reg, uint8_t name_idx,
+        uint32_t source_offset, RegisterIndex base_reg, uint32_t name_idx,
         RegisterIndex pair_reg)
     {
         uint32_t cache_idx = CL_TRY(
@@ -810,7 +796,7 @@ namespace cl
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_load_attr(
-        uint32_t source_offset, RegisterIndex receiver_reg, uint8_t name_idx)
+        uint32_t source_offset, RegisterIndex receiver_reg, uint32_t name_idx)
     {
         uint32_t cache_idx = CL_TRY(
             allocate_cache(code_obj->inline_caches.attribute_read_caches));
@@ -819,7 +805,7 @@ namespace cl
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_store_attr(
-        uint32_t source_offset, RegisterIndex receiver_reg, uint8_t name_idx)
+        uint32_t source_offset, RegisterIndex receiver_reg, uint32_t name_idx)
     {
         uint32_t cache_idx = CL_TRY(
             allocate_cache(code_obj->inline_caches.attribute_mutation_caches));
@@ -828,7 +814,7 @@ namespace cl
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_del_attr(
-        uint32_t source_offset, RegisterIndex receiver_reg, uint8_t name_idx)
+        uint32_t source_offset, RegisterIndex receiver_reg, uint32_t name_idx)
     {
         uint32_t cache_idx = CL_TRY(
             allocate_cache(code_obj->inline_caches.attribute_mutation_caches));
@@ -837,9 +823,9 @@ namespace cl
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_call_special_method(
-        uint32_t source_offset, RegisterIndex first_arg_reg, uint8_t name_idx,
-        uint8_t argc, uint8_t missing_exception_type_idx,
-        uint8_t missing_exception_message_idx)
+        uint32_t source_offset, RegisterIndex first_arg_reg, uint32_t name_idx,
+        uint8_t argc, uint32_t missing_exception_type_idx,
+        uint32_t missing_exception_message_idx)
     {
         assert_call_args_are_topmost(first_arg_reg, uint32_t(argc) + 1);
         Bytecode opcode;
@@ -1197,32 +1183,29 @@ namespace cl
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_call_code_object(
-        uint32_t source_offset, uint8_t code_object_idx,
-        RegisterIndex first_arg_reg, uint8_t argc)
+        uint32_t source_offset, uint32_t code_object_idx,
+        RegisterIndex first_arg_reg, uint32_t argc)
     {
         assert_call_args_are_topmost(first_arg_reg,
                                      std::max<uint32_t>(argc, 1));
-        return emit_opcode_constant_idx_reg_argc(
-            source_offset, Bytecode::CallCodeObject, code_object_idx,
-            first_arg_reg, argc);
+        return emit_instruction(source_offset, Bytecode::CallCodeObject,
+                                {code_object_idx, first_arg_reg, argc});
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_import_name(uint32_t source_offset,
-                                        uint8_t name_idx, uint8_t level)
+                                        uint32_t name_idx, uint32_t level)
     {
-        uint32_t result = CL_TRY(emit_opcode_constant_idx(
-            source_offset, Bytecode::ImportName, name_idx));
-        emplace_back(source_offset, level);
-        return Expected<uint32_t>::ok(result);
+        return emit_instruction(source_offset, Bytecode::ImportName,
+                                {name_idx, level});
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_import_from(uint32_t source_offset,
-                                        uint8_t name_idx)
+                                        uint32_t name_idx)
     {
-        return emit_opcode_constant_idx(source_offset, Bytecode::ImportFrom,
-                                        name_idx);
+        return emit_instruction(source_offset, Bytecode::ImportFrom,
+                                {name_idx});
     }
 
     Expected<uint32_t>
@@ -1307,7 +1290,7 @@ namespace cl
         uint32_t source_offset, RegisterIndex callable_reg,
         RegisterIndex first_arg_reg, uint32_t n_pos_args,
         RegisterIndex first_kw_value_reg, uint32_t n_kw_args,
-        uint8_t keyword_names_idx)
+        uint32_t keyword_names_idx)
     {
         assert_call_args_are_topmost(first_arg_reg,
                                      std::max<uint32_t>(n_pos_args, 1));
@@ -1332,7 +1315,7 @@ namespace cl
     Expected<uint32_t> CodeObjectBuilder::emit_call_method_keyword(
         uint32_t source_offset, RegisterIndex pair_reg, uint32_t n_pos_args,
         RegisterIndex first_kw_value_reg, uint32_t n_kw_args,
-        uint8_t keyword_names_idx)
+        uint32_t keyword_names_idx)
     {
         assert_call_args_are_topmost(pair_reg + 1, n_pos_args + 1);
         assert(n_kw_args == 0 || first_kw_value_reg + n_kw_args <= pair_reg);
@@ -1343,21 +1326,22 @@ namespace cl
                                  n_kw_args, keyword_names_idx, cache_idx});
     }
 
-    Expected<uint8_t> CodeObjectBuilder::allocate_constant(Value val)
+    Expected<uint32_t> CodeObjectBuilder::allocate_constant(Value val)
     {
         uint64_t raw_value = uint64_t(val.as.integer);
         auto existing = constant_indices_by_raw_value.find(raw_value);
         if(existing != constant_indices_by_raw_value.end())
         {
-            return Expected<uint8_t>::ok(uint8_t(existing->second));
+            return Expected<uint32_t>::ok(existing->second);
         }
 
-        uint32_t idx = code_obj->constant_table.size();
-        uint8_t encoded_idx =
-            CL_TRY(check_u8_operand_index(thread, idx, L"constant table"));
+        if(code_obj->constant_table.size() > UINT32_MAX)
+            return Expected<uint32_t>::raise_exception(
+                thread, L"SystemError", L"constant table index out of range");
+        uint32_t idx = uint32_t(code_obj->constant_table.size());
         code_obj->constant_table.emplace_back(val);
         constant_indices_by_raw_value.emplace(raw_value, idx);
-        return Expected<uint8_t>::ok(encoded_idx);
+        return Expected<uint32_t>::ok(idx);
     }
 
     Expected<uint8_t>
@@ -1541,38 +1525,6 @@ namespace cl
         for(size_t i = 0; i < layout.operand_count; ++i)
             write_operand(pc, layout.operand(i), values[i]);
         return Expected<uint32_t>::ok(start);
-    }
-
-    Expected<uint32_t> CodeObjectBuilder::emit_opcode_constant_idx(
-        uint32_t source_offset, Bytecode c, uint8_t constant_idx)
-    {
-        assert(c != Bytecode::Invalid);
-        uint32_t result = emplace_back(source_offset, uint8_t(c));
-        emplace_back(source_offset, constant_idx);
-        return Expected<uint32_t>::ok(result);
-    }
-
-    Expected<uint32_t> CodeObjectBuilder::emit_opcode_constant_idx_reg(
-        uint32_t source_offset, Bytecode c, uint8_t constant_idx,
-        RegisterIndex reg)
-    {
-        assert(c != Bytecode::Invalid);
-        uint32_t result = emplace_back(source_offset, uint8_t(c));
-        emplace_back(source_offset, constant_idx);
-        emplace_back(source_offset, CL_TRY(encode_register_operand(reg)));
-        return Expected<uint32_t>::ok(result);
-    }
-
-    Expected<uint32_t> CodeObjectBuilder::emit_opcode_constant_idx_reg_argc(
-        uint32_t source_offset, Bytecode c, uint8_t constant_idx,
-        RegisterIndex reg, uint8_t argc)
-    {
-        assert(c != Bytecode::Invalid);
-        uint32_t result = emplace_back(source_offset, uint8_t(c));
-        emplace_back(source_offset, constant_idx);
-        emplace_back(source_offset, CL_TRY(encode_register_operand(reg)));
-        emplace_back(source_offset, argc);
-        return Expected<uint32_t>::ok(result);
     }
 
     Expected<uint32_t>

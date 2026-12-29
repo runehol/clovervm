@@ -318,7 +318,7 @@ static CodeObject *make_raise_unwind_code(test::VmTestContext &test_context,
             name, test_context.vm().global_builtins_module().raw_value())),
         nullptr, name);
     uint32_t constant_idx = builder.allocate_constant(raised).value();
-    builder.emit_lda_constant(0, uint8_t(constant_idx)).value();
+    builder.emit_lda_constant(0, constant_idx).value();
     builder.emit_raise_unwind(0).value();
     builder.emit_return(0).value();
     return builder.finalize().value();
@@ -339,7 +339,7 @@ make_truthiness_conversion_code(test::VmTestContext &test_context,
             name, test_context.vm().global_builtins_module().raw_value())),
         nullptr, name);
     uint32_t constant_idx = builder.allocate_constant(value).value();
-    builder.emit_lda_constant(0, uint8_t(constant_idx)).value();
+    builder.emit_lda_constant(0, constant_idx).value();
     if(truthiness_opcode == Bytecode::ToBool)
     {
         builder.emit_to_bool(0).value();
@@ -420,8 +420,8 @@ static Value run_is_instance_of_known_class(test::VmTestContext &test_context,
     uint32_t value_idx = builder.allocate_constant(value).value();
     uint32_t class_idx =
         builder.allocate_constant(Value::from_oop(cls)).value();
-    builder.emit_lda_constant(0, uint8_t(value_idx)).value();
-    builder.emit_is_instance_of_known_class(0, uint8_t(class_idx)).value();
+    builder.emit_lda_constant(0, value_idx).value();
+    builder.emit_is_instance_of_known_class(0, class_idx).value();
     builder.emit_return(0).value();
     CodeObject *code_obj = builder.finalize().value();
     return test_context.thread()->run_clovervm_code_object(code_obj);
@@ -1555,27 +1555,19 @@ TEST(Interpreter, parameter_beyond_signed_byte_range)
     EXPECT_EQ(Value::from_smi(1), context.run_file(source.c_str()));
 }
 
-TEST(Interpreter, lexical_capture_can_use_last_encodable_temporary)
+TEST(Interpreter, lexical_capture_crosses_narrow_register_boundary)
 {
-    // 126 locals and the nested function leave fp[-128] for its closure tuple.
-    std::wstring source = L"def outer():\n";
-    for(int index = 0; index < 126; ++index)
-        source += L"    v" + std::to_wstring(index) + L" = 1\n";
-    source += L"    def read(): return v125\n    return read\nouter()()\n";
-    test::VmTestContext context;
-    EXPECT_EQ(Value::from_smi(1), context.run_file(source.c_str()));
-}
-
-TEST(Interpreter, lexical_captures_respect_bytecode_register_range)
-{
-    std::wstring source = L"def outer():\n";
-    for(int index = 0; index < 130; ++index)
+    // The nested function and closure tuple put the temporary at fp[-128] or
+    // fp[-129].
+    for(int locals: {126, 127})
     {
-        source += L"    v" + std::to_wstring(index) + L" = 1\n";
+        std::wstring source = L"def outer():\n";
+        for(int index = 0; index < locals; ++index)
+            source += L"    v" + std::to_wstring(index) + L" = 1\n";
+        source += L"    def read(): return v125\n    return read\nouter()()\n";
+        test::VmTestContext context;
+        EXPECT_EQ(Value::from_smi(1), context.run_file(source.c_str()));
     }
-    source += L"    def read(): return v129\n    return read\n";
-    expect_python_error(source.c_str(), L"SystemError",
-                        L"Register operand out of range");
 }
 
 TEST(Interpreter, copy_free_vars_is_emitted_only_for_incoming_captures)
@@ -2013,6 +2005,57 @@ assert not hasattr(obj, "x")
 True
 )";
     EXPECT_EQ(Value::True(), context.run_file(source.c_str()));
+}
+
+TEST(Interpreter, wide_constants_in_module_names_functions_classes_and_calls)
+{
+    test::VmTestContext context;
+    std::wstring source;
+    for(int i = 0; i < 257; ++i)
+        source += L"a" + std::to_wstring(i) + L" = 0\n";
+    source += LR"(
+a256 = "wide"
+def identity(value):
+    return value
+class C:
+    def read(self, value):
+        return value
+obj = C()
+obj.field = identity(value=a256)
+assert a0 == 0 and obj.field == "wide"
+del a256
+try:
+    a256
+    assert False
+except NameError:
+    pass
+obj.read(value=obj.field) == "wide"
+)";
+    EXPECT_EQ(Value::True(), context.run_file(source.c_str()));
+}
+
+TEST(Interpreter, closure_captures_more_than_255_free_variables)
+{
+    test::VmTestContext context;
+    std::wstring source = L"def outer():\n";
+    std::wstring captured;
+    for(int i = 0; i < 257; ++i)
+    {
+        std::wstring name = L"x" + std::to_wstring(i);
+        source += L"    " + name + L" = " + std::to_wstring(1000 + i) + L"\n";
+        captured += name + L", ";
+    }
+    source += L"    def inner(extra=42):\n"
+              L"        return (" +
+              captured +
+              L"extra)\n"
+              L"    return inner\n"
+              L"values = outer()()\n"
+              L"assert len(values) == 258 and values[-1] == 42\n"
+              L"for i in range(257):\n"
+              L"    assert values[i] == 1000 + i\n"
+              L"values[256]\n";
+    EXPECT_EQ(Value::from_smi(1256), context.run_file(source.c_str()));
 }
 
 TEST(Interpreter, operator_cache_widens_after_256_sites)
@@ -11188,8 +11231,8 @@ static Value run_exhausted_for_iter(test::VmTestContext &test_context,
             test_context.thread()->make_object_raw<RangeIterator>(
                 TValue<SMI>::from_smi(0), TValue<SMI>::from_smi(0),
                 TValue<SMI>::from_smi(1));
-        uint8_t iterator_idx = uint8_t(
-            builder.allocate_constant(Value::from_oop(iterator)).value());
+        uint32_t iterator_idx =
+            builder.allocate_constant(Value::from_oop(iterator)).value();
         builder.emit_lda_constant(0, iterator_idx).value();
         builder.emit_star(0, iterator_reg[0]).value();
         builder.emit_lda_smi(0, 42).value();
@@ -11267,8 +11310,8 @@ TEST(Interpreter, negative_immediate_arithmetic_promotes_on_smi_overflow)
         SCOPED_TRACE(static_cast<int>(test_case.opcode));
         CodeObjectBuilder builder(&context.vm(), nullptr, module.value(),
                                   nullptr, name);
-        uint8_t constant = static_cast<uint8_t>(
-            builder.allocate_constant(Value::from_smi(test_case.lhs)).value());
+        uint32_t constant =
+            builder.allocate_constant(Value::from_smi(test_case.lhs)).value();
         builder.emit_lda_constant(0, constant).value();
         builder.emit_operator_smi(0, test_case.opcode, test_case.rhs).value();
         builder.emit_return(0).value();
@@ -11309,8 +11352,8 @@ TEST(Interpreter, for_iter_exhausts_when_step_overshoots_smi_range)
             auto *iterator = context.thread()->make_object_raw<RangeIterator>(
                 TValue<SMI>::from_smi(start), TValue<SMI>::from_smi(stop),
                 TValue<SMI>::from_smi(step));
-            uint8_t constant = static_cast<uint8_t>(
-                builder.allocate_constant(Value::from_oop(iterator)).value());
+            uint32_t constant =
+                builder.allocate_constant(Value::from_oop(iterator)).value();
             builder.emit_lda_constant(0, constant).value();
             builder.emit_star(0, reg[0]).value();
             builder.emit_for_iter(0, reg[0], premature).value();
@@ -12922,7 +12965,7 @@ make_method_load_test_code(test::VmTestContext &context,
     {
         CodeObjectBuilder::TemporaryReg pair(builder, 2);
         pair_reg = pair[0];
-        uint8_t attr =
+        uint32_t attr =
             builder
                 .allocate_constant(interned_string(context.thread(), attribute))
                 .value();
@@ -12969,8 +13012,8 @@ C()
             &context.vm(), nullptr, context.vm().global_builtins_module(),
             nullptr,
             context.vm().get_or_create_interned_string_value(L"<method>"));
-        uint8_t receiver = builder.allocate_constant(base.value()).value();
-        uint8_t name =
+        uint32_t receiver = builder.allocate_constant(base.value()).value();
+        uint32_t name =
             builder.allocate_constant(interned_string(thread, L"method"))
                 .value();
         uint32_t pc;
@@ -13185,7 +13228,7 @@ with_property = WithProperty()
         &context.vm(), nullptr, context.vm().global_builtins_module(),
         thread->make_internal_raw<Scope>(thread, nullptr), name);
     attr_builder.configure_positional_function(1);
-    uint8_t attr_name =
+    uint32_t attr_name =
         attr_builder.allocate_constant(interned_string(thread, L"method"))
             .value();
     attr_builder.emit_load_attr(0, 0, attr_name).value();
@@ -13396,7 +13439,7 @@ make_method_call_test_code(test::VmTestContext &context, Bytecode opcode,
         pair_reg = pair[0];
         if(attribute.has_value())
         {
-            uint8_t attr =
+            uint32_t attr =
                 builder.allocate_constant(interned_string(thread, *attribute))
                     .value();
             builder.emit_load_method(0, 0, attr, pair[0]).value();
@@ -13417,7 +13460,7 @@ make_method_call_test_code(test::VmTestContext &context, Bytecode opcode,
                                            thread->make_object_value<Tuple>(1));
             names.extract()->initialize_item_unchecked(
                 thread, 0, interned_string(thread, L"flag").raw_value());
-            uint8_t names_idx =
+            uint32_t names_idx =
                 builder.allocate_constant(names.value().raw_value()).value();
             builder.emit_lda_smi(0, 13).value();
             builder.emit_star(0, keyword[0]).value();
@@ -14735,7 +14778,7 @@ make_conditional_truthiness_code(test::VmTestContext &context, Bytecode opcode,
         TValue<ModuleObject>::from_oop(context.make_test_module_object(
             name, context.vm().global_builtins_module().raw_value())),
         nullptr, name);
-    uint8_t constant = builder.allocate_constant(value).value();
+    uint32_t constant = builder.allocate_constant(value).value();
     builder.emit_lda_constant(0, constant).value();
     JumpTarget taken(&builder);
     if(opcode == Bytecode::JumpIfTrue)
@@ -17918,9 +17961,9 @@ TEST(Interpreter, closure_creation_opcodes_share_code_and_keep_distinct_cells)
         CodeObjectBuilder factory(&context.vm(), nullptr,
                                   code->get_defining_module(), nullptr,
                                   code->name.value());
-        uint8_t target =
+        uint32_t target =
             factory.allocate_constant(Value::from_oop(code)).value();
-        uint8_t capture =
+        uint32_t capture =
             factory.allocate_constant(closure.raw_value()).value();
         {
             CodeObjectBuilder::TemporaryReg closure_reg(factory);
@@ -17936,7 +17979,7 @@ TEST(Interpreter, closure_creation_opcodes_share_code_and_keep_distinct_cells)
             else
             {
                 CodeObjectBuilder::TemporaryReg defaults_reg(factory);
-                uint8_t values =
+                uint32_t values =
                     factory.allocate_constant(defaults.raw_value()).value();
                 factory.emit_lda_constant(0, values).value();
                 factory.emit_star(0, defaults_reg[0]).value();
@@ -18079,7 +18122,7 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
         }
         if(is_init)
         {
-            uint8_t name =
+            uint32_t name =
                 builder.allocate_constant(captured_name.raw_value()).value();
             builder.emit_store_attr(0, 0, name).value();
             builder.emit_lda_none(0).value();

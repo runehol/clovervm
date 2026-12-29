@@ -118,7 +118,7 @@ namespace cl
     static Expected<uint32_t>
     emit_default_instance_allocation(ThreadState *thread,
                                      CodeObjectBuilder &code, ClassObject *cls,
-                                     uint8_t class_const_idx)
+                                     uint32_t class_const_idx)
     {
         switch(cls->instance_native_layout_id())
         {
@@ -155,11 +155,11 @@ namespace cl
                                                       RegisterIndex first_arg)
     {
         CodeObject *target_code = target.extract()->code_object.extract();
-        uint8_t code_idx =
+        uint32_t code_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(target_code)));
         if(target_code->n_freevars != 0)
         {
-            uint8_t function_idx =
+            uint32_t function_idx =
                 CL_TRY(code.allocate_constant(target.raw_value()));
             CL_TRY(code.emit_lda_constant(0, function_idx));
         }

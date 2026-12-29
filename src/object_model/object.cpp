@@ -205,16 +205,16 @@ namespace cl
                                name);
         code.configure_positional_function(2);
         code.function_signature().n_pos_or_kw_parameters = 0;
-        uint8_t object_class =
+        uint32_t object_class =
             CL_TRY(code.allocate_constant(Value::from_oop(vm->object_class())));
-        uint8_t eq_name = CL_TRY(code.allocate_constant(
+        uint32_t eq_name = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"__eq__").raw_value()));
-        uint8_t type_error = CL_TRY(code.allocate_constant(Value::from_oop(
+        uint32_t type_error = CL_TRY(code.allocate_constant(Value::from_oop(
             vm->get_default_thread()->class_for_builtin_name(L"TypeError"))));
-        uint8_t missing_eq = CL_TRY(code.allocate_constant(
+        uint32_t missing_eq = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"object has no __eq__")
                 .raw_value()));
-        uint8_t not_implemented =
+        uint32_t not_implemented =
             CL_TRY(code.allocate_constant(Value::NotImplemented()));
         NativeFunctionTarget receiver_error;
         receiver_error.fixed0 = object_not_equal_receiver_error;

@@ -357,7 +357,7 @@ namespace cl
 
         Expected<void> emit_global_load_to(int32_t node_idx, RegisterIndex dst)
         {
-            uint8_t name_idx =
+            uint32_t name_idx =
                 CL_TRY(code_obj->allocate_constant(av.constants[node_idx]));
             CL_TRY(code_obj->emit_lda_global_to(av.source_offsets[node_idx],
                                                 name_idx, dst));
@@ -389,7 +389,7 @@ namespace cl
                     break;
                 case BindingScope::Global:
                     {
-                        uint8_t name_idx = CL_TRY(code_obj->allocate_constant(
+                        uint32_t name_idx = CL_TRY(code_obj->allocate_constant(
                             av.constants[node_idx]));
                         CL_TRY(
                             code_obj->emit_lda_global(source_offset, name_idx));
@@ -415,7 +415,7 @@ namespace cl
                     break;
                 case BindingScope::Global:
                     {
-                        uint8_t name_idx = CL_TRY(code_obj->allocate_constant(
+                        uint32_t name_idx = CL_TRY(code_obj->allocate_constant(
                             av.constants[node_idx]));
                         CL_TRY(
                             code_obj->emit_sta_global(source_offset, name_idx));
@@ -442,7 +442,7 @@ namespace cl
                     break;
                 case BindingScope::Global:
                     {
-                        uint8_t name_idx = CL_TRY(code_obj->allocate_constant(
+                        uint32_t name_idx = CL_TRY(code_obj->allocate_constant(
                             av.constants[node_idx]));
                         CL_TRY(
                             code_obj->emit_del_global(source_offset, name_idx));
@@ -668,7 +668,7 @@ namespace cl
         }
 
         Expected<void>
-        emit_create_nested_function(uint32_t source_offset, uint8_t code_idx,
+        emit_create_nested_function(uint32_t source_offset, uint32_t code_idx,
                                     const ScopeAnalysis &child,
                                     std::optional<RegisterIndex> defaults_reg)
         {
@@ -687,11 +687,6 @@ namespace cl
                 }
                 return Expected<void>::ok();
             }
-            if(free_bindings.size() > UINT8_MAX)
-            {
-                return Expected<void>::raise_exception(
-                    thread, L"SyntaxError", L"too many free variables");
-            }
             TemporaryReg cells(*code_obj, free_bindings.size());
             for(size_t index = 0; index < free_bindings.size(); ++index)
             {
@@ -704,7 +699,7 @@ namespace cl
                                           source.local_slot_idx));
             }
             CL_TRY(code_obj->emit_create_tuple(source_offset, cells[0],
-                                               uint8_t(free_bindings.size())));
+                                               free_bindings.size()));
             CL_TRY(code_obj->emit_star(source_offset, cells[0]));
             if(defaults_reg.has_value())
             {
@@ -761,7 +756,7 @@ namespace cl
             CodeObject *fun_obj = CL_TRY(codegen_function(node_idx));
 
             const ScopeAnalysis &child = scopes.scopes_by_body.at(children[1]);
-            uint8_t constant_idx =
+            uint32_t constant_idx =
                 CL_TRY(code_obj->allocate_constant(Value::from_oop(fun_obj)));
 
             auto decorators = av.definition_decorators(node_idx);
@@ -775,7 +770,7 @@ namespace cl
 
         Expected<void> emit_function_value(uint32_t source_offset,
                                            CodeObject &function_code,
-                                           uint8_t constant_idx,
+                                           uint32_t constant_idx,
                                            const ScopeAnalysis &child,
                                            const AstChildren &param_children)
         {
@@ -1204,11 +1199,11 @@ namespace cl
                 call_argument_value(args[3]),
                 L"__clover_call_special__ missing-method message must be a "
                 L"string literal"));
-            uint8_t method_name_idx =
+            uint32_t method_name_idx =
                 CL_TRY(code_obj->allocate_constant(method_name));
-            uint8_t missing_exception_type_idx =
+            uint32_t missing_exception_type_idx =
                 CL_TRY(code_obj->allocate_constant(missing_exception_type));
-            uint8_t missing_exception_message_idx =
+            uint32_t missing_exception_message_idx =
                 CL_TRY(code_obj->allocate_constant(missing_exception_message));
 
             TemporaryReg call_args(*code_obj, args.size() - 3,
@@ -1390,7 +1385,7 @@ namespace cl
             Value name = CL_TRY(literal_string_constant(
                 call_argument_value(args[2]),
                 L"keyword name must be a string literal"));
-            uint8_t name_idx = CL_TRY(code_obj->allocate_constant(name));
+            uint32_t name_idx = CL_TRY(code_obj->allocate_constant(name));
             TemporaryReg regs(*code_obj, 3);
             RegisterIndex callable = regs[0], destination = regs[1],
                           value = regs[2];
@@ -1574,7 +1569,7 @@ namespace cl
         Expected<void> codegen_load_method(int32_t attr, RegisterIndex pair)
         {
             uint32_t source_offset = av.source_offsets[attr];
-            uint8_t name =
+            uint32_t name =
                 CL_TRY(code_obj->allocate_constant(av.constants[attr]));
             CL_TRY(codegen_node_into_specific_register(av.children[attr][0],
                                                        pair));
@@ -1709,7 +1704,7 @@ namespace cl
                 for(size_t value_idx = idx; value_idx < run_end; ++value_idx)
                 {
                     int32_t keyword = keyword_args[value_idx];
-                    uint8_t name = CL_TRY(code_obj->allocate_constant(
+                    uint32_t name = CL_TRY(code_obj->allocate_constant(
                         av.constants[keyword].value()));
                     CL_TRY(code_obj->emit_add_call_keyword(
                         av.source_offsets[keyword], callable[0], keywords, name,
@@ -1806,7 +1801,7 @@ namespace cl
                         }
                     }
                     assert(kw_arg_idx == n_kw_args);
-                    uint8_t keyword_names_idx = CL_TRY(
+                    uint32_t keyword_names_idx = CL_TRY(
                         code_obj->allocate_constant(keyword_names.raw_value()));
                     CL_TRY(code_obj->emit_call_method_keyword(
                         source_offset, call_args[0], n_pos_args,
@@ -1875,7 +1870,7 @@ namespace cl
                     }
                 }
                 assert(kw_arg_idx == n_kw_args);
-                uint8_t keyword_names_idx = CL_TRY(
+                uint32_t keyword_names_idx = CL_TRY(
                     code_obj->allocate_constant(keyword_names.raw_value()));
                 CL_TRY(code_obj->emit_call_keyword(
                     source_offset, callable_reg[0], call_args[0], n_pos_args,
@@ -2065,7 +2060,7 @@ namespace cl
             uint32_t source_offset = av.source_offsets[node_idx];
             int32_t lhs_idx = children[0];
             AstChildren lhs_children = av.children[lhs_idx];
-            uint8_t constant_idx =
+            uint32_t constant_idx =
                 CL_TRY(code_obj->allocate_constant(av.constants[lhs_idx]));
 
             if(kind.operator_kind == AstOperatorKind::NOP)
@@ -2123,7 +2118,7 @@ namespace cl
                                                        int32_t target_idx)
         {
             AstChildren target_children = av.children[target_idx];
-            uint8_t constant_idx =
+            uint32_t constant_idx =
                 CL_TRY(code_obj->allocate_constant(av.constants[target_idx]));
             ScopedRegister receiver_reg =
                 CL_TRY(codegen_node_into_a_register(target_children[0]));
@@ -2233,26 +2228,26 @@ namespace cl
             }
         }
 
-        Expected<uint8_t> context_manager_protocol_type_error_idx()
+        Expected<uint32_t> context_manager_protocol_type_error_idx()
         {
             return code_obj->allocate_constant(
                 Value::from_oop(thread->class_for_builtin_name(L"TypeError")));
         }
 
-        Expected<uint8_t> context_manager_protocol_message_idx()
+        Expected<uint32_t> context_manager_protocol_message_idx()
         {
             return code_obj->allocate_constant(
                 interned_string(thread, L"object does not support the context "
                                         L"manager protocol"));
         }
 
-        Expected<uint8_t> enter_method_name_idx()
+        Expected<uint32_t> enter_method_name_idx()
         {
             return code_obj->allocate_constant(
                 interned_string(thread, L"__enter__"));
         }
 
-        Expected<uint8_t> exit_method_name_idx()
+        Expected<uint32_t> exit_method_name_idx()
         {
             return code_obj->allocate_constant(
                 interned_string(thread, L"__exit__"));
@@ -2305,7 +2300,7 @@ namespace cl
                     break;
                 case BindingScope::Global:
                     {
-                        uint8_t constant_idx =
+                        uint32_t constant_idx =
                             CL_TRY(code_obj->allocate_constant(
                                 av.constants[name_idx]));
                         CL_TRY(code_obj->emit_del_global(source_offset,
@@ -2427,7 +2422,7 @@ namespace cl
             if(target_kind == AstNodeKind::EXPRESSION_ATTRIBUTE)
             {
                 AstChildren target_children = av.children[target_idx];
-                uint8_t constant_idx = CL_TRY(
+                uint32_t constant_idx = CL_TRY(
                     code_obj->allocate_constant(av.constants[target_idx]));
                 std::optional<RegisterIndex> attr_receiver_reg =
                     existing_register_location(target_children[0]);
@@ -2468,7 +2463,8 @@ namespace cl
                 L"variables, attributes, and subscripts yet");
         }
 
-        Expected<uint8_t> allocate_import_fromlist_constant(AstChildren aliases)
+        Expected<uint32_t>
+        allocate_import_fromlist_constant(AstChildren aliases)
         {
             TValue<Tuple> fromlist =
                 thread->make_object_value<Tuple>(aliases.size());
@@ -2480,7 +2476,7 @@ namespace cl
             return code_obj->allocate_constant(fromlist.raw_value());
         }
 
-        Expected<uint8_t> allocate_star_import_fromlist_constant()
+        Expected<uint32_t> allocate_star_import_fromlist_constant()
         {
             TValue<Tuple> fromlist = thread->make_object_value<Tuple>(1);
             fromlist.extract()->initialize_item_unchecked(
@@ -2580,7 +2576,7 @@ namespace cl
                 TemporaryReg saved_exception(*code_obj);
                 TemporaryReg call_args(*code_obj, 4,
                                        RegisterAlignment::CallFrame);
-                uint8_t class_name_idx = CL_TRY(code_obj->allocate_constant(
+                uint32_t class_name_idx = CL_TRY(code_obj->allocate_constant(
                     interned_string(thread, L"__class__")));
 
                 CL_TRY(code_obj->emit_drain_active_exception_into(
@@ -2837,15 +2833,15 @@ namespace cl
             JumpTarget continue_target(code_obj);
             JumpTarget stop_iteration_handler_target(code_obj);
             JumpTarget propagate_exception_target(code_obj);
-            uint8_t next_constant_idx = CL_TRY(code_obj->allocate_constant(
+            uint32_t next_constant_idx = CL_TRY(code_obj->allocate_constant(
                 interned_string(thread, L"__next__")));
-            uint8_t not_iterator_type_constant_idx =
+            uint32_t not_iterator_type_constant_idx =
                 CL_TRY(code_obj->allocate_constant(Value::from_oop(
                     thread->class_for_builtin_name(L"TypeError"))));
-            uint8_t not_iterator_message_constant_idx =
+            uint32_t not_iterator_message_constant_idx =
                 CL_TRY(code_obj->allocate_constant(
                     interned_string(thread, L"object is not an iterator")));
-            uint8_t stop_iteration_constant_idx =
+            uint32_t stop_iteration_constant_idx =
                 CL_TRY(code_obj->allocate_constant(Value::from_oop(
                     thread->class_for_builtin_name(L"StopIteration"))));
 
@@ -2958,12 +2954,12 @@ namespace cl
                 CL_TRY(code_obj->emit_call_positional(
                     source_offset, range_regs[0], call_args[0], n_args));
             }
-            uint8_t iter_constant_idx = CL_TRY(code_obj->allocate_constant(
+            uint32_t iter_constant_idx = CL_TRY(code_obj->allocate_constant(
                 interned_string(thread, L"__iter__")));
-            uint8_t not_iterable_type_constant_idx =
+            uint32_t not_iterable_type_constant_idx =
                 CL_TRY(code_obj->allocate_constant(Value::from_oop(
                     thread->class_for_builtin_name(L"TypeError"))));
-            uint8_t not_iterable_message_constant_idx =
+            uint32_t not_iterable_message_constant_idx =
                 CL_TRY(code_obj->allocate_constant(
                     interned_string(thread, L"object is not iterable")));
             {
@@ -3166,7 +3162,7 @@ namespace cl
                     for(int32_t alias_idx: children)
                     {
                         int32_t target_idx = av.children[alias_idx][0];
-                        uint8_t name_idx = CL_TRY(code_obj->allocate_constant(
+                        uint32_t name_idx = CL_TRY(code_obj->allocate_constant(
                             av.constants[alias_idx]));
                         CL_TRY(code_obj->emit_lda_none(source_offset));
                         CL_TRY(code_obj->emit_import_name(source_offset,
@@ -3179,7 +3175,7 @@ namespace cl
                                 component_idx < components.size();
                                 ++component_idx)
                             {
-                                uint8_t component_name_idx = CL_TRY(
+                                uint32_t component_name_idx = CL_TRY(
                                     code_obj->allocate_constant(interned_string(
                                         thread, components[component_idx])));
                                 CL_TRY(code_obj->emit_import_from(
@@ -3207,16 +3203,16 @@ namespace cl
                                 aliases.push_back(children[child_offset]);
                             }
                         }
-                        uint8_t fromlist_idx = CL_TRY(
+                        uint32_t fromlist_idx = CL_TRY(
                             is_star_import
                                 ? allocate_star_import_fromlist_constant()
                                 : allocate_import_fromlist_constant(aliases));
-                        uint8_t module_name_idx =
+                        uint32_t module_name_idx =
                             CL_TRY(code_obj->allocate_constant(
                                 av.constants[node_idx]));
                         int64_t level =
                             av.constants[children[0]].value().get_smi();
-                        if(level < 0 || level > 255)
+                        if(level < 0 || level > UINT32_MAX)
                         {
                             return Expected<void>::raise_exception(
                                 thread, L"SyntaxError",
@@ -3226,7 +3222,7 @@ namespace cl
                                                            fromlist_idx));
                         CL_TRY(code_obj->emit_import_name(
                             source_offset, module_name_idx,
-                            static_cast<uint8_t>(level)));
+                            static_cast<uint32_t>(level)));
                         if(is_star_import)
                         {
                             CL_TRY(code_obj->emit_call_runtime_intrinsic0(
@@ -3236,7 +3232,7 @@ namespace cl
                         if(aliases.size() == 1)
                         {
                             int32_t alias_idx = aliases[0];
-                            uint8_t name_idx =
+                            uint32_t name_idx =
                                 CL_TRY(code_obj->allocate_constant(
                                     av.constants[alias_idx]));
                             CL_TRY(code_obj->emit_import_from(source_offset,
@@ -3251,7 +3247,7 @@ namespace cl
                                                        module_reg[0]));
                             for(int32_t alias_idx: aliases)
                             {
-                                uint8_t name_idx =
+                                uint32_t name_idx =
                                     CL_TRY(code_obj->allocate_constant(
                                         av.constants[alias_idx]));
                                 CL_TRY(code_obj->emit_ldar(source_offset,
@@ -3520,7 +3516,7 @@ namespace cl
                             supported_runtime_parameter_order(av, children[0]));
                         CodeObject *function_code =
                             CL_TRY(codegen_function(node_idx));
-                        uint8_t constant_idx =
+                        uint32_t constant_idx =
                             CL_TRY(code_obj->allocate_constant(
                                 Value::from_oop(function_code)));
                         CL_TRY(emit_function_value(
@@ -3560,7 +3556,7 @@ namespace cl
                     {
                         ScopedRegister receiver_reg =
                             CL_TRY(codegen_node_into_a_register(children[0]));
-                        uint8_t constant_idx =
+                        uint32_t constant_idx =
                             CL_TRY(code_obj->allocate_constant(
                                 av.constants[node_idx]));
                         CL_TRY(code_obj->emit_load_attr(
@@ -3665,13 +3661,13 @@ namespace cl
                         JumpTarget else_target(code_obj);
                         JumpTarget break_target(code_obj);
 
-                        uint8_t iter_constant_idx =
+                        uint32_t iter_constant_idx =
                             CL_TRY(code_obj->allocate_constant(
                                 interned_string(thread, L"__iter__")));
-                        uint8_t not_iterable_type_constant_idx =
+                        uint32_t not_iterable_type_constant_idx =
                             CL_TRY(code_obj->allocate_constant(Value::from_oop(
                                 thread->class_for_builtin_name(L"TypeError"))));
-                        uint8_t not_iterable_message_constant_idx =
+                        uint32_t not_iterable_message_constant_idx =
                             CL_TRY(code_obj->allocate_constant(interned_string(
                                 thread, L"object is not iterable")));
                         {

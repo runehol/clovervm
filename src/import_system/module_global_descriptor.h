@@ -209,7 +209,7 @@ namespace cl
         static ModuleGlobalMutationPlan
         add_own_property(Shape *next_shape, StorageLocation location)
         {
-            assert(location.kind == StorageKind::Inline);
+            assert(location.is_found());
             return ModuleGlobalMutationPlan{
                 ModuleGlobalStoreExistingPlan::not_found(), next_shape,
                 location, ModuleGlobalMutationPlanKind::AddOwnProperty};

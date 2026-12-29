@@ -316,16 +316,16 @@ namespace cl
         Expected<uint32_t> emit_load_local_checked(uint32_t source_offset,
                                                    RegisterIndex reg);
         Expected<uint32_t> emit_lda_global(uint32_t source_offset,
-                                           uint8_t name_idx);
+                                           uint32_t name_idx);
         Expected<uint32_t> emit_lda_global_to(uint32_t source_offset,
-                                              uint8_t name_idx,
+                                              uint32_t name_idx,
                                               RegisterIndex dst_reg);
         Expected<uint32_t> emit_star(uint32_t source_offset, RegisterIndex reg);
         Expected<uint32_t> emit_mov(uint32_t source_offset,
                                     RegisterIndex dst_reg,
                                     RegisterIndex src_reg);
         Expected<uint32_t> emit_sta_global(uint32_t source_offset,
-                                           uint8_t name_idx);
+                                           uint32_t name_idx);
         Expected<uint32_t> emit_del_local(uint32_t source_offset,
                                           RegisterIndex reg);
         Expected<uint32_t> emit_make_cell(uint32_t source_offset,
@@ -337,7 +337,7 @@ namespace cl
         Expected<uint32_t> emit_del_cell(uint32_t source_offset,
                                          RegisterIndex reg);
         Expected<uint32_t> emit_del_global(uint32_t source_offset,
-                                           uint8_t name_idx);
+                                           uint32_t name_idx);
         Expected<uint32_t> emit_lda_none(uint32_t source_offset);
         Expected<uint32_t> emit_lda_true(uint32_t source_offset);
         Expected<uint32_t> emit_lda_false(uint32_t source_offset);
@@ -345,7 +345,7 @@ namespace cl
         Expected<uint32_t> emit_mov_smi(uint32_t source_offset,
                                         RegisterIndex dst_reg, int64_t smi);
         Expected<uint32_t> emit_lda_constant(uint32_t source_offset,
-                                             uint8_t constant_idx);
+                                             uint32_t constant_idx);
         Expected<uint32_t> emit_return(uint32_t source_offset);
         Expected<uint32_t>
         emit_return_or_raise_exception(uint32_t source_offset);
@@ -376,31 +376,31 @@ namespace cl
                                                 RegisterIndex class_reg);
         Expected<uint32_t>
         emit_create_instance_known_class(uint32_t source_offset,
-                                         uint8_t class_idx);
+                                         uint32_t class_idx);
         Expected<uint32_t> emit_create_list_known_class(uint32_t source_offset,
-                                                        uint8_t class_idx);
+                                                        uint32_t class_idx);
         Expected<uint32_t>
         emit_create_exception_known_class(uint32_t source_offset,
-                                          uint8_t class_idx);
+                                          uint32_t class_idx);
         Expected<uint32_t>
         emit_create_stop_iteration_known_class(uint32_t source_offset,
-                                               uint8_t class_idx);
+                                               uint32_t class_idx);
         Expected<uint32_t>
         emit_is_instance_of_known_class(uint32_t source_offset,
-                                        uint8_t class_idx);
+                                        uint32_t class_idx);
         Expected<uint32_t> emit_create_function(uint32_t source_offset,
-                                                uint8_t code_idx);
+                                                uint32_t code_idx);
         Expected<uint32_t>
         emit_create_function_with_defaults(uint32_t source_offset,
-                                           uint8_t code_idx,
+                                           uint32_t code_idx,
                                            RegisterIndex defaults_reg);
         Expected<uint32_t> emit_copy_free_vars(uint32_t source_offset);
         Expected<uint32_t>
         emit_create_function_with_closure(uint32_t source_offset,
-                                          uint8_t code_idx,
+                                          uint32_t code_idx,
                                           RegisterIndex closure_reg);
         Expected<uint32_t> emit_create_function_with_defaults_and_closure(
-            uint32_t source_offset, uint8_t code_idx,
+            uint32_t source_offset, uint32_t code_idx,
             RegisterIndex defaults_reg, RegisterIndex closure_reg);
         Expected<uint32_t> emit_create_tuple(uint32_t source_offset,
                                              RegisterIndex first_reg,
@@ -419,7 +419,7 @@ namespace cl
         Expected<uint32_t> emit_add_call_keyword(uint32_t source_offset,
                                                  RegisterIndex callable_reg,
                                                  RegisterIndex dict_reg,
-                                                 uint8_t name_const,
+                                                 uint32_t name_const,
                                                  RegisterIndex value_reg);
         Expected<uint32_t> emit_dict_next_entry(uint32_t source_offset,
                                                 RegisterIndex source_reg,
@@ -446,25 +446,27 @@ namespace cl
                                                      RegisterIndex start_reg,
                                                      RegisterIndex stop_reg);
         Expected<uint32_t> emit_create_class(uint32_t source_offset,
-                                             uint8_t body_constant_idx,
+                                             uint32_t body_constant_idx,
                                              RegisterIndex first_arg_reg);
         Expected<uint32_t> emit_load_method(uint32_t source_offset,
                                             RegisterIndex base_reg,
-                                            uint8_t name_idx,
+                                            uint32_t name_idx,
                                             RegisterIndex pair_reg);
         Expected<uint32_t> emit_load_attr(uint32_t source_offset,
                                           RegisterIndex receiver_reg,
-                                          uint8_t name_idx);
+                                          uint32_t name_idx);
         Expected<uint32_t> emit_store_attr(uint32_t source_offset,
                                            RegisterIndex receiver_reg,
-                                           uint8_t name_idx);
+                                           uint32_t name_idx);
         Expected<uint32_t> emit_del_attr(uint32_t source_offset,
                                          RegisterIndex receiver_reg,
-                                         uint8_t name_idx);
-        Expected<uint32_t> emit_call_special_method(
-            uint32_t source_offset, RegisterIndex first_arg_reg,
-            uint8_t name_idx, uint8_t argc, uint8_t missing_exception_type_idx,
-            uint8_t missing_exception_message_idx);
+                                         uint32_t name_idx);
+        Expected<uint32_t>
+        emit_call_special_method(uint32_t source_offset,
+                                 RegisterIndex first_arg_reg, uint32_t name_idx,
+                                 uint8_t argc,
+                                 uint32_t missing_exception_type_idx,
+                                 uint32_t missing_exception_message_idx);
         Expected<uint32_t> emit_get_item(uint32_t source_offset,
                                          RegisterIndex receiver_reg);
         Expected<uint32_t> emit_get_item_from(uint32_t source_offset,
@@ -566,13 +568,13 @@ namespace cl
         Expected<uint32_t> emit_to_bool(uint32_t source_offset);
         Expected<uint32_t> emit_to_bool_not(uint32_t source_offset);
         Expected<uint32_t> emit_call_code_object(uint32_t source_offset,
-                                                 uint8_t code_object_idx,
+                                                 uint32_t code_object_idx,
                                                  RegisterIndex first_arg_reg,
-                                                 uint8_t argc);
+                                                 uint32_t argc);
         Expected<uint32_t> emit_import_name(uint32_t source_offset,
-                                            uint8_t name_idx, uint8_t level);
+                                            uint32_t name_idx, uint32_t level);
         Expected<uint32_t> emit_import_from(uint32_t source_offset,
-                                            uint8_t name_idx);
+                                            uint32_t name_idx);
         Expected<uint32_t> emit_call_intrinsic(uint32_t source_offset,
                                                Bytecode op, uint8_t target_idx);
         Expected<uint32_t> emit_call_extension(uint32_t source_offset,
@@ -595,22 +597,21 @@ namespace cl
         emit_call_keyword(uint32_t source_offset, RegisterIndex callable_reg,
                           RegisterIndex first_arg_reg, uint32_t n_pos_args,
                           RegisterIndex first_kw_value_reg, uint32_t n_kw_args,
-                          uint8_t keyword_names_idx);
+                          uint32_t keyword_names_idx);
         Expected<uint32_t> emit_call_method_positional(uint32_t source_offset,
                                                        RegisterIndex pair_reg,
                                                        uint32_t n_pos_args);
-        Expected<uint32_t>
-        emit_call_method_keyword(uint32_t source_offset, RegisterIndex pair_reg,
-                                 uint32_t n_pos_args,
-                                 RegisterIndex first_kw_value_reg,
-                                 uint32_t n_kw_args, uint8_t keyword_names_idx);
+        Expected<uint32_t> emit_call_method_keyword(
+            uint32_t source_offset, RegisterIndex pair_reg, uint32_t n_pos_args,
+            RegisterIndex first_kw_value_reg, uint32_t n_kw_args,
+            uint32_t keyword_names_idx);
         uint32_t add_exception_table_entry(JumpTarget &start, JumpTarget &end,
                                            JumpTarget &handler);
         uint32_t add_exception_table_entry(uint32_t start_pc, uint32_t end_pc,
                                            JumpTarget &handler);
 
-        Expected<uint8_t> allocate_constant(Value val);
-        Expected<uint8_t> allocate_constant(TValue<String> val)
+        Expected<uint32_t> allocate_constant(Value val);
+        Expected<uint32_t> allocate_constant(TValue<String> val)
         {
             return allocate_constant(val.raw_value());
         }
@@ -642,17 +643,6 @@ namespace cl
         Expected<uint32_t>
         emit_instruction(uint32_t source_offset, Bytecode opcode,
                          std::initializer_list<int64_t> operands);
-        Expected<uint32_t> emit_opcode_constant_idx(uint32_t source_offset,
-                                                    Bytecode c,
-                                                    uint8_t constant_idx);
-        Expected<uint32_t> emit_opcode_constant_idx_reg(uint32_t source_offset,
-                                                        Bytecode c,
-                                                        uint8_t constant_idx,
-                                                        RegisterIndex reg);
-        Expected<uint32_t>
-        emit_opcode_constant_idx_reg_argc(uint32_t source_offset, Bytecode c,
-                                          uint8_t constant_idx,
-                                          RegisterIndex reg, uint8_t argc);
         Expected<uint32_t> emit_register_transfer(uint32_t source_offset,
                                                   Bytecode op,
                                                   RegisterIndex reg);
@@ -670,8 +660,6 @@ namespace cl
                                        Operands... operands);
         void set_int16(uint32_t pos, int16_t v);
         void set_uint16(uint32_t pos, uint16_t v);
-        [[nodiscard]] Expected<uint8_t>
-        encode_register_operand(RegisterIndex reg) const;
         void emit_enter(uint32_t source_offset);
         void set_exception_table_start_pc(uint32_t entry_idx, uint32_t pc);
         void set_exception_table_end_pc(uint32_t entry_idx, uint32_t pc);

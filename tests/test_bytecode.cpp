@@ -809,6 +809,45 @@ TEST(BytecodeBuilder, collection_width_and_source_span_follow_base_and_count)
     }
 }
 
+TEST(BytecodeBuilder, constant_indices_select_width_and_survive_deduplication)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<constants>"));
+    for(uint32_t i = 0; i <= 65536; ++i)
+        ASSERT_EQ(i, builder.allocate_constant(Value::from_smi(i)).value());
+    uint32_t pc = builder.size();
+    struct Site
+    {
+        uint32_t index;
+        OperandWidth width;
+    };
+    constexpr Site sites[] = {{255, OperandWidth::Default},
+                              {256, OperandWidth::Wide16},
+                              {65535, OperandWidth::Wide16},
+                              {65536, OperandWidth::Wide32}};
+    for(const auto &site: sites)
+    {
+        uint32_t index =
+            builder.allocate_constant(Value::from_smi(site.index)).value();
+        EXPECT_EQ(site.index, index);
+        builder.emit_lda_constant(0, index).value();
+    }
+    builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    EXPECT_EQ(65537u, code->constant_table.size());
+    for(const auto &site: sites)
+    {
+        BytecodeInstruction op = decode_instruction(*code, pc);
+        ASSERT_EQ(Bytecode::LdaConstant, op.encoded_opcode());
+        EXPECT_EQ(site.width, op.width());
+        EXPECT_EQ(site.index, op.operands()[0].value);
+        pc = op.next_pc_offset();
+    }
+}
+
 TEST(BytecodeBuilder, global_and_attribute_cache_indices_select_bundle_width)
 {
     test::VmTestContext context;
@@ -816,7 +855,7 @@ TEST(BytecodeBuilder, global_and_attribute_cache_indices_select_bundle_width)
     CodeObjectBuilder builder(
         &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
         context.vm().get_or_create_interned_string_value(L"<cache sites>"));
-    uint8_t name =
+    uint32_t name =
         builder
             .allocate_constant(context.vm()
                                    .get_or_create_interned_string_value(L"x")
@@ -885,7 +924,7 @@ TEST(BytecodeBuilder, call_cache_indices_select_instruction_width)
     CodeObjectBuilder builder(
         &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
         context.vm().get_or_create_interned_string_value(L"<call sites>"));
-    uint8_t names =
+    uint32_t names =
         builder
             .allocate_constant(
                 context.thread()->make_object_value<Tuple>(0).raw_value())
@@ -947,7 +986,7 @@ TEST(BytecodeBuilder, distant_registers_widen_small_global_and_attribute_sites)
                               context.vm().global_builtins_module(), nullptr,
                               context.vm().get_or_create_interned_string_value(
                                   L"<distant receiver>"));
-    uint8_t name =
+    uint32_t name =
         builder
             .allocate_constant(context.vm()
                                    .get_or_create_interned_string_value(L"x")
@@ -1211,18 +1250,19 @@ TEST(BytecodeBuilder, wide_special_method_cache_precedes_error_constants)
     builder.emit_lda_smi(0, 1).value();
     for(int i = 0; i < 256; ++i)
         builder.emit_unary_op(0, Bytecode::Pos).value();
-    uint8_t name = builder
-                       .allocate_constant(
-                           context.vm()
-                               .get_or_create_interned_string_value(L"__hash__")
-                               .raw_value())
-                       .value();
-    uint8_t type =
+    uint32_t name =
+        builder
+            .allocate_constant(
+                context.vm()
+                    .get_or_create_interned_string_value(L"__hash__")
+                    .raw_value())
+            .value();
+    uint32_t type =
         builder
             .allocate_constant(Value::from_oop(
                 context.thread()->class_for_builtin_name(L"TypeError")))
             .value();
-    uint8_t message =
+    uint32_t message =
         builder
             .allocate_constant(
                 context.vm()
@@ -2275,9 +2315,9 @@ TEST(BytecodeInstruction, call_keyword_builders_and_traversal_effects)
         TValue<ModuleObject>::from_oop(context.make_test_module_object(
             name, context.vm().global_builtins_module().raw_value())),
         nullptr, name);
-    uint8_t source_idx = builder.allocate_constant(source.raw_value()).value();
-    uint8_t empty_idx = builder.allocate_constant(empty.raw_value()).value();
-    uint8_t new_key =
+    uint32_t source_idx = builder.allocate_constant(source.raw_value()).value();
+    uint32_t empty_idx = builder.allocate_constant(empty.raw_value()).value();
+    uint32_t new_key =
         builder
             .allocate_constant(
                 context.vm().get_or_create_interned_string_value(L"added"))

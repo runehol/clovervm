@@ -562,9 +562,9 @@ namespace cl
                                name);
         code.configure_positional_function(2);
         code.function_signature().n_pos_or_kw_parameters = 0;
-        uint8_t dict_class =
+        uint32_t dict_class =
             CL_TRY(code.allocate_constant(Value::from_oop(vm->dict_class())));
-        uint8_t not_implemented =
+        uint32_t not_implemented =
             CL_TRY(code.allocate_constant(Value::NotImplemented()));
         NativeFunctionTarget receiver_error;
         receiver_error.fixed0 = dict_equal_receiver_error;
@@ -676,11 +676,11 @@ namespace cl
                                name);
         code.configure_positional_function(2);
         code.function_signature().n_pos_or_kw_parameters = 0;
-        uint8_t dict_class =
+        uint32_t dict_class =
             CL_TRY(code.allocate_constant(Value::from_oop(vm->dict_class())));
-        uint8_t equal_code = CL_TRY(
+        uint32_t equal_code = CL_TRY(
             code.allocate_constant(equal.extract()->code_object.raw_value()));
-        uint8_t not_implemented =
+        uint32_t not_implemented =
             CL_TRY(code.allocate_constant(Value::NotImplemented()));
         NativeFunctionTarget receiver_error;
         receiver_error.fixed0 = dict_not_equal_receiver_error;
@@ -755,13 +755,13 @@ namespace cl
             code.function_signature().default_presence_mask = 1;
         }
 
-        uint8_t dict_class_idx =
+        uint32_t dict_class_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(vm->dict_class())));
-        uint8_t hash_name_idx = CL_TRY(code.allocate_constant(
+        uint32_t hash_name_idx = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"__hash__")));
-        uint8_t type_error_idx =
+        uint32_t type_error_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(type_error_class)));
-        uint8_t unhashable_idx = CL_TRY(code.allocate_constant(
+        uint32_t unhashable_idx = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"object is unhashable")));
         NativeFunctionTarget receiver_error_target;
         receiver_error_target.fixed0 = receiver_error_function;
@@ -1019,13 +1019,13 @@ namespace cl
             code.function_signature().default_presence_mask = 1;
         }
 
-        uint8_t dict_class_idx =
+        uint32_t dict_class_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(vm->dict_class())));
-        uint8_t hash_name_idx = CL_TRY(code.allocate_constant(
+        uint32_t hash_name_idx = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"__hash__")));
-        uint8_t type_error_idx =
+        uint32_t type_error_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(type_error_class)));
-        uint8_t unhashable_idx = CL_TRY(code.allocate_constant(
+        uint32_t unhashable_idx = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"object is unhashable")));
         NativeFunctionTarget receiver_error_target;
         receiver_error_target.fixed0 = receiver_error_function;
@@ -1140,15 +1140,15 @@ namespace cl
             code.function_signature().default_presence_mask = 1;
         }
 
-        uint8_t dict_class_idx =
+        uint32_t dict_class_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(vm->dict_class())));
-        uint8_t hash_name_idx = CL_TRY(code.allocate_constant(
+        uint32_t hash_name_idx = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"__hash__")));
-        uint8_t type_error_idx =
+        uint32_t type_error_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(type_error_class)));
-        uint8_t unhashable_idx = CL_TRY(code.allocate_constant(
+        uint32_t unhashable_idx = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"object is unhashable")));
-        uint8_t pop_missing_idx = 0;
+        uint32_t pop_missing_idx = 0;
         if(kind == DictDeleteKind::Pop)
         {
             pop_missing_idx =
@@ -1470,17 +1470,17 @@ namespace cl
                                vm->get_or_create_interned_string_value(
                                    L"<duplicate call keyword>"));
         code.configure_positional_function(2);
-        uint8_t str_class =
+        uint32_t str_class =
             CL_TRY(code.allocate_constant(Value::from_oop(vm->str_class())));
         NativeFunctionTarget target;
         target.fixed2 = call_keyword_duplicate_error;
         uint8_t error_target = CL_TRY(code.add_native_function_target(target));
-        uint8_t str_name = CL_TRY(code.allocate_constant(
+        uint32_t str_name = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"__str__")));
-        uint8_t type_error = CL_TRY(
+        uint32_t type_error = CL_TRY(
             code.allocate_constant(Value::from_oop(vm->builtin_class_by_name(
                 vm->get_or_create_interned_string_value(L"TypeError")))));
-        uint8_t missing_str = CL_TRY(code.allocate_constant(
+        uint32_t missing_str = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"object has no __str__")));
         JumpTarget format(&code);
         CL_TRY(code.emit_ldar(0, 1));
@@ -1515,9 +1515,9 @@ namespace cl
                                vm->get_or_create_interned_string_value(
                                    L"<merge exact call keywords>"));
         code.configure_positional_function(3);  // callable, destination, source
-        uint8_t insert = CL_TRY(code.allocate_constant(
+        uint32_t insert = CL_TRY(code.allocate_constant(
             vm->dict_insert_if_absent_known_hash_function().raw_value()));
-        uint8_t error = CL_TRY(code.allocate_constant(
+        uint32_t error = CL_TRY(code.allocate_constant(
             vm->call_keyword_error_function().raw_value()));
         NativeFunctionTarget size_target;
         size_target.fixed3 = call_keyword_source_size;
@@ -1597,9 +1597,9 @@ namespace cl
             vm->get_or_create_interned_string_value(L"<add call keyword>"));
         code.configure_positional_function(
             4);  // callable, destination, key, value
-        uint8_t insert = CL_TRY(code.allocate_constant(
+        uint32_t insert = CL_TRY(code.allocate_constant(
             vm->dict_insert_if_absent_known_hash_function().raw_value()));
-        uint8_t error = CL_TRY(code.allocate_constant(
+        uint32_t error = CL_TRY(code.allocate_constant(
             vm->call_keyword_error_function().raw_value()));
         NativeFunctionTarget hash_target;
         hash_target.fixed4 = call_keyword_add_hash;

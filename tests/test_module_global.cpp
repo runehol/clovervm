@@ -51,12 +51,10 @@ make_module_global_test_code(test::VmTestContext &context, ModuleObject *module,
                                      builder.finalize().value());
 }
 
-static uint8_t allocate_name_constant(CodeObjectBuilder &builder,
-                                      TValue<String> name)
+static uint32_t allocate_name_constant(CodeObjectBuilder &builder,
+                                       TValue<String> name)
 {
-    uint32_t name_idx = builder.allocate_constant(name).value();
-    assert(name_idx <= UINT8_MAX);
-    return uint8_t(name_idx);
+    return builder.allocate_constant(name).value();
 }
 
 static ValidityCell *
@@ -420,7 +418,7 @@ TEST(ModuleGlobalBytecode, LoadModuleGlobalReadsModuleSlot)
     StackHeapRoot<CodeObject> code = make_module_global_test_code(
         context, module.get(), L"<module-global-load-test>",
         [&](CodeObjectBuilder &builder) {
-            uint8_t name_idx = allocate_name_constant(builder, global_name);
+            uint32_t name_idx = allocate_name_constant(builder, global_name);
             builder.emit_lda_global(0, name_idx).value();
             builder.emit_return(0).value();
         });
@@ -461,7 +459,7 @@ TEST(ModuleGlobalBytecode, LoadModuleGlobalReadsBuiltinsAfterModuleMiss)
     StackHeapRoot<CodeObject> code = make_module_global_test_code(
         context, module, L"<module-global-builtin-test>",
         [&](CodeObjectBuilder &builder) {
-            uint8_t name_idx = allocate_name_constant(builder, global_name);
+            uint32_t name_idx = allocate_name_constant(builder, global_name);
             builder.emit_lda_global(0, name_idx).value();
             builder.emit_return(0).value();
         });
@@ -490,7 +488,7 @@ TEST(ModuleGlobalBytecode, LoadModuleGlobalMissingNameRaisesNameError)
     StackHeapRoot<CodeObject> code = make_module_global_test_code(
         context, module, L"<module-global-missing-load-test>",
         [&](CodeObjectBuilder &builder) {
-            uint8_t name_idx = allocate_name_constant(builder, global_name);
+            uint32_t name_idx = allocate_name_constant(builder, global_name);
             builder.emit_lda_global(0, name_idx).value();
             builder.emit_return(0).value();
         });
@@ -547,7 +545,7 @@ TEST(ModuleGlobalBytecode, StoreModuleGlobalWritesModuleSlot)
     StackHeapRoot<CodeObject> code = make_module_global_test_code(
         context, module.get(), L"<module-global-store-test>",
         [&](CodeObjectBuilder &builder) {
-            uint8_t name_idx = allocate_name_constant(builder, global_name);
+            uint32_t name_idx = allocate_name_constant(builder, global_name);
             builder.emit_lda_smi(0, 11).value();
             builder.emit_sta_global(0, name_idx).value();
             builder.emit_lda_global(0, name_idx).value();
@@ -610,7 +608,7 @@ TEST(ModuleGlobalBytecode, DeleteModuleGlobalDeletesModuleSlot)
     StackHeapRoot<CodeObject> code = make_module_global_test_code(
         context, module.get(), L"<module-global-delete-test>",
         [&](CodeObjectBuilder &builder) {
-            uint8_t name_idx = allocate_name_constant(builder, global_name);
+            uint32_t name_idx = allocate_name_constant(builder, global_name);
             builder.emit_del_global(0, name_idx).value();
             builder.emit_lda_global(0, name_idx).value();
             builder.emit_return(0).value();
@@ -642,7 +640,7 @@ TEST(ModuleGlobalBytecode, DeleteModuleGlobalMissingNameRaisesNameError)
     StackHeapRoot<CodeObject> code = make_module_global_test_code(
         context, module, L"<module-global-missing-delete-test>",
         [&](CodeObjectBuilder &builder) {
-            uint8_t name_idx = allocate_name_constant(builder, global_name);
+            uint32_t name_idx = allocate_name_constant(builder, global_name);
             builder.emit_del_global(0, name_idx).value();
             builder.emit_return(0).value();
         });
@@ -676,7 +674,7 @@ TEST(ModuleGlobalBytecode, CachedLoadReadsReboundModuleValue)
     StackHeapRoot<CodeObject> code = make_module_global_test_code(
         context, module.get(), L"<module-global-cached-rebind-test>",
         [&](CodeObjectBuilder &builder) {
-            uint8_t name_idx = allocate_name_constant(builder, global_name);
+            uint32_t name_idx = allocate_name_constant(builder, global_name);
             builder.emit_lda_global(0, name_idx).value();
             builder.emit_return(0).value();
         });
@@ -726,7 +724,7 @@ TEST(ModuleGlobalBytecode, CachedModuleLoadInvalidatesAndRevealsBuiltin)
     StackHeapRoot<CodeObject> code = make_module_global_test_code(
         context, module.get(), L"<module-global-cached-delete-test>",
         [&](CodeObjectBuilder &builder) {
-            uint8_t name_idx = allocate_name_constant(builder, global_name);
+            uint32_t name_idx = allocate_name_constant(builder, global_name);
             builder.emit_lda_global(0, name_idx).value();
             builder.emit_return(0).value();
         });
@@ -774,7 +772,7 @@ TEST(ModuleGlobalBytecode, CachedBuiltinsLoadReadsReboundBuiltinsValue)
     StackHeapRoot<CodeObject> code = make_module_global_test_code(
         context, module, L"<module-global-cached-builtin-rebind-test>",
         [&](CodeObjectBuilder &builder) {
-            uint8_t name_idx = allocate_name_constant(builder, global_name);
+            uint32_t name_idx = allocate_name_constant(builder, global_name);
             builder.emit_lda_global(0, name_idx).value();
             builder.emit_return(0).value();
         });
@@ -830,7 +828,7 @@ TEST(ModuleGlobalBytecode, CachedBuiltinsLoadInvalidatesOnBuiltinsReassignment)
     StackHeapRoot<CodeObject> code = make_module_global_test_code(
         context, module.get(), L"<module-global-cached-builtin-reassign-test>",
         [&](CodeObjectBuilder &builder) {
-            uint8_t name_idx = allocate_name_constant(builder, global_name);
+            uint32_t name_idx = allocate_name_constant(builder, global_name);
             builder.emit_lda_global(0, name_idx).value();
             builder.emit_return(0).value();
         });

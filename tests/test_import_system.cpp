@@ -1561,6 +1561,20 @@ TEST(ImportSystem, FromImportPassesFullFromlistToImportHook)
     EXPECT_EQ(Value::True(), actual);
 }
 
+TEST(ImportSystem, RelativeImportPassesWideLevelToHook)
+{
+    test::VmTestContext context;
+    std::wstring source = LR"(
+def fake(name, globals, locals, fromlist, level):
+    global seen
+    seen = level
+    return __builtins__
+__builtins__.__import__ = fake
+from )";
+    source += std::wstring(256, L'.') + L"pkg import len\nseen\n";
+    EXPECT_EQ(Value::from_smi(256), context.run_file(source.c_str()));
+}
+
 TEST(ImportSystem, FromImportNonModuleHookReturnRaisesImportError)
 {
     test::VmTestContext context;

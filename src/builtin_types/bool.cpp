@@ -42,7 +42,7 @@ namespace cl
 
         TValue<Function> validator =
             CL_TRY(make_intrinsic_function(vm, validate_bool_new_class));
-        uint8_t validator_idx =
+        uint32_t validator_idx =
             CL_TRY(code.allocate_constant(validator.raw_value()));
         {
             CodeObjectBuilder::TemporaryReg callable(code);

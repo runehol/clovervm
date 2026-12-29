@@ -318,37 +318,15 @@ TEST(Codegen, mov_smi_widens_for_distant_local)
     EXPECT_NE(std::string::npos, bytecode.find("Wide16 MovSmi r128, 1"));
 }
 
-TEST(Codegen, bytecode_constant_index_overflow_throws)
-{
-    std::wstring source;
-    for(uint32_t idx = 0; idx < 257; ++idx)
-    {
-        source += L"a";
-        source += std::to_wstring(idx);
-        source += L" = 0\n";
-    }
-
-    test::VmTestContext test_context;
-    test::expect_compile_python_error(test_context, source.c_str(),
-                                      L"SystemError",
-                                      L"constant table index out of range");
-}
-
 TEST(Codegen, unresolved_jump_target_does_not_mask_codegen_error)
 {
-    std::wstring source;
-    for(uint32_t idx = 0; idx < 256; ++idx)
-    {
-        source += L"a";
-        source += std::to_wstring(idx);
-        source += L" = 0\n";
-    }
-    source += L"assert 1.5\n";
-
     test::VmTestContext test_context;
-    test::expect_compile_python_error(test_context, source.c_str(),
-                                      L"SystemError",
-                                      L"constant table index out of range");
+    test::expect_compile_python_error(
+        test_context,
+        L"if condition:\n"
+        L"    class C(metaclass=type):\n"
+        L"        pass\n",
+        L"SyntaxError", L"class keyword arguments are not implemented yet");
 }
 
 TEST(Codegen, code_object_builder_reuses_duplicate_constants)
@@ -374,17 +352,6 @@ TEST(Codegen, code_object_builder_reuses_duplicate_constants)
 
     CodeObject *code_obj = builder.finalize().value();
     EXPECT_EQ(size_t(2), code_obj->constant_table.size());
-}
-
-TEST(Codegen, relative_import_level_overflow_throws)
-{
-    std::wstring source = L"from ";
-    source.append(256, L'.');
-    source += L"pkg import value\n";
-
-    test::VmTestContext test_context;
-    test::expect_compile_python_error(test_context, source.c_str(),
-                                      L"SyntaxError");
 }
 
 TEST(Codegen, import_statement_uses_import_name_and_normal_store)
