@@ -3,6 +3,7 @@
 Run: python3.14 tests/host/test_math_log_isnan.py [path/to/clovervm]
 Custom conversion hooks and existing wrapper call conventions are excluded.
 """
+import builtins
 from decimal import Decimal, localcontext
 import importlib.util
 import math
@@ -11,6 +12,7 @@ import runpy
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -31,7 +33,8 @@ def main():
     previous = sys.modules.get('_math')
     sys.modules['_math'] = math
     try:
-        spec.loader.exec_module(managed)
+        with patch.object(builtins, '__clover_runtime_type__', type, create=True):
+            spec.loader.exec_module(managed)
     finally:
         if previous is None:
             del sys.modules['_math']
