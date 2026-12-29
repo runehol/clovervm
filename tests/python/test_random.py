@@ -5,7 +5,7 @@
 # the PSF License Agreement.
 
 import random as random_module
-from math import isclose
+from math import copysign, inf, isclose, isnan, nan
 from random import Random
 
 
@@ -696,6 +696,122 @@ check_gauss_stream_and_state()
 check_gauss_callbacks()
 
 
+def check_variate_stream_and_errors():
+    r = Random(2)
+    reference = Random(2)
+    cached = 2.5
+    r.setstate((3, r.getstate()[1], cached))
+    before = r.getstate()
+    raises(TypeError, r.normalvariate, 1, 2, 3)
+    raises(TypeError, r.normalvariate, 1, mu=2)
+    raises(TypeError, r.normalvariate, mean=1)
+    raises(TypeError, r.expovariate, 1, 2)
+    raises(TypeError, r.expovariate, 1, lambd=2)
+    raises(TypeError, r.expovariate, rate=1)
+    assert r.getstate() == before
+
+    # CPython 3.14.10, including two rejected pairs before the first result.
+    assert isclose(r.normalvariate(), 2.1798947785444143, rel_tol=1e-14)
+    for i in range(6):
+        reference.random()
+    assert r.getstate() == (3, reference.getstate()[1], cached)
+    assert r.gauss() == cached
+    assert r.getstate() == reference.getstate()
+
+    r.seed(17)
+    reference.seed(17)
+    r.getrandbits(623 * 32)
+    reference.getrandbits(623 * 32)
+    assert isclose(r.normalvariate(), -0.5934150010870809, rel_tol=1e-14)
+    reference.random()
+    reference.random()
+    assert r.getstate() == reference.getstate()
+    assert r.getstate()[1][-1] == 3
+
+    r.seed(17)
+    reference.seed(17)
+    assert isclose(r.expovariate(), 0.7381108853678783, rel_tol=1e-14)
+    reference.random()
+    assert r.getstate() == reference.getstate()
+    for rate in (0, -0.0, False):
+        raises(ZeroDivisionError, r.expovariate, lambd=rate)
+        reference.random()
+        assert r.getstate() == reference.getstate()
+    raises(TypeError, r.expovariate, None)
+    reference.random()
+    assert r.getstate() == reference.getstate()
+    raises(OverflowError, r.expovariate, 1 << 4000)
+    reference.random()
+    assert r.getstate() == reference.getstate()
+
+    for parameter in ("mu", "sigma"):
+        r.seed(17)
+        reference.seed(17)
+        raises(TypeError, r.normalvariate, **{parameter: None})
+        reference.random()
+        reference.random()
+        assert r.getstate() == reference.getstate()
+
+
+def check_variate_callbacks_and_edges():
+    class Scripted(Random):
+        def __init__(self, draws):
+            Random.__init__(self, 17)
+            self.draws = draws
+
+        def random(self):
+            self.random = lambda: 0.5
+            return self.draws.pop(0)
+
+    r = Scripted([0.0, 0.99, 0.75, 0.25])
+    result = Random.normalvariate(self=r, sigma=-2, mu=3)
+    assert isclose(result, 1.856314820052391, rel_tol=1e-14)
+    assert r.draws == []
+    assert r.getstate() == Random(17).getstate()
+    assert isclose(r.expovariate(lambd=-2), -0.34657359027997264, rel_tol=1e-14)
+
+    r = Scripted([0.5, 0.25])
+    assert r.normalvariate(10, 0) == 10.0 and r.draws == []
+    assert isnan(Scripted([0.5, 0.25]).normalvariate(sigma=inf))
+    assert isnan(Scripted([0.5, 0.25]).normalvariate(mu=nan))
+    assert Scripted([0, nan, 0.5, 0.25]).normalvariate() == 0.0
+    raises(ZeroDivisionError, Scripted([0.5, 1]).normalvariate)
+    raises(ValueError, Scripted([0.5, 1.1]).normalvariate)
+
+    assert copysign(1, Scripted([0]).expovariate()) == -1.0
+    assert copysign(1, Scripted([0]).expovariate(-1)) == 1.0
+    for rate in (inf, -inf):
+        result = Scripted([0.5]).expovariate(rate)
+        assert result == 0.0 and copysign(1, result) == copysign(1, rate)
+    assert isnan(Scripted([0.5]).expovariate(nan))
+    assert Scripted([0.5]).expovariate(5e-324) == inf
+    raises(ValueError, Scripted([1]).expovariate, 0)
+
+    class Reenter(Random):
+        def __init__(self):
+            Random.__init__(self, 17)
+            self.positions = []
+
+        def random(self):
+            self.positions.append(self.getstate()[1][-1])
+            if len(self.positions) == 1:
+                self.seed(31)
+                self.expovariate()
+            return Random.random(self)
+
+    r = Reenter()
+    r.setstate((3, r.getstate()[1], object()))
+    reference = Random(31)
+    reference.expovariate()
+    assert r.normalvariate() == reference.normalvariate()
+    assert r.positions == [624, 624, 4]
+    assert r.getstate() == reference.getstate()
+
+
+check_variate_stream_and_errors()
+check_variate_callbacks_and_edges()
+
+
 def check_randbytes():
     generator = Random(8675309)
     before = generator.getstate()
@@ -765,9 +881,10 @@ def mixed_module_draws(generator):
 
 
 def check_module_generator():
-    exports = ("Random", "choice", "choices", "gauss", "getrandbits", "getstate",
-               "randbytes", "randint", "random", "randrange", "sample", "seed",
-               "setstate", "shuffle", "triangular", "uniform")
+    exports = ("Random", "choice", "choices", "expovariate", "gauss", "getrandbits",
+               "getstate", "normalvariate", "randbytes", "randint", "random",
+               "randrange", "sample", "seed", "setstate", "shuffle", "triangular",
+               "uniform")
     assert random_module.__all__ == exports
     raises(NameError, lambda: _inst)
     raises(NameError, lambda: _random)
@@ -816,6 +933,9 @@ def check_module_generator():
     assert getstate() == reference.getstate()
     assert random() == reference.random()
     assert gauss(sigma=3) == reference.gauss(sigma=3)
+    assert getstate() == reference.getstate()
+    assert expovariate(lambd=-2) == reference.expovariate(lambd=-2)
+    assert normalvariate(sigma=2) == reference.normalvariate(sigma=2)
     assert getstate() == reference.getstate()
 
 

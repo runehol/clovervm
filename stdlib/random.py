@@ -9,14 +9,16 @@ import _random
 from _io import FileIO as _FileIO
 from bisect import bisect_right as _bisect_right
 from itertools import accumulate as _accumulate, repeat as _repeat
-from math import cos as _cos, floor as _floor, isfinite as _isfinite, log as _log
+from math import cos as _cos, exp as _exp, floor as _floor, isfinite as _isfinite
+from math import log as _log
 from math import sin as _sin, sqrt as _sqrt, tau as _tau
 
 __all__ = (
-    "Random", "choice", "choices", "gauss", "getrandbits", "getstate", "randbytes",
-    "randint", "random", "randrange", "sample", "seed", "setstate", "shuffle",
-    "triangular", "uniform",
+    "Random", "choice", "choices", "expovariate", "gauss", "getrandbits", "getstate",
+    "normalvariate", "randbytes", "randint", "random", "randrange", "sample", "seed",
+    "setstate", "shuffle", "triangular", "uniform",
 )
+_NV_MAGICCONST = 4 * _exp(-0.5) / _sqrt(2.0)
 _ONE = 1
 _ENTROPY_BYTES = 624 * 4
 _SSIZE_MAX = (1 << 63) - 1
@@ -255,6 +257,23 @@ class Random:
             self._state = (state[0], None)
         return mu + z * sigma
 
+    # Adapted from CPython's Lib/random.py at v3.14.10.
+    # Copyright (c) Python Software Foundation. Licensed under the PSF License Agreement.
+    def normalvariate(self, mu=0.0, sigma=1.0):
+        """Return a normal draw with mean mu and standard deviation sigma."""
+        draw = self.random
+        # Kinderman and Monahan's ratio-of-uniforms rejection method.
+        while True:
+            u1 = draw()
+            u2 = 1.0 - draw()
+            z = _NV_MAGICCONST * (u1 - 0.5) / u2
+            if z * z / 4.0 <= -_log(u2):
+                return mu + z * sigma
+
+    def expovariate(self, lambd=1.0):
+        """Return an exponential draw with rate lambd, the inverse mean."""
+        return -_log(1.0 - self.random()) / lambd
+
     def getstate(self):
         """Return a portable snapshot of the generator."""
         state = self._state
@@ -276,9 +295,11 @@ class Random:
 _inst = Random()
 choice = _inst.choice
 choices = _inst.choices
+expovariate = _inst.expovariate
 gauss = _inst.gauss
 getrandbits = _inst.getrandbits
 getstate = _inst.getstate
+normalvariate = _inst.normalvariate
 randbytes = _inst.randbytes
 randint = _inst.randint
 random = _inst.random
