@@ -14,6 +14,7 @@ DEBUG = 10
 NOTSET = 0
 
 BASIC_FORMAT = "%(levelname)s:%(name)s:%(message)s"
+_UNKNOWN_FILE = "(unknown file)"
 
 __all__ = [
     "BASIC_FORMAT", "CRITICAL", "DEBUG", "ERROR", "FATAL", "FileHandler", "Filter", "INFO",
@@ -103,7 +104,10 @@ class LogRecord:
         self.pathname = pathname
         filename = pathname
         module = "Unknown module"
-        if isinstance(pathname, str):
+        if pathname is _UNKNOWN_FILE:
+            filename = pathname[0:]
+            module = filename
+        elif isinstance(pathname, str):
             try:
                 basename = _os.path.basename(pathname)
                 module = _os.path.splitext(basename)[0]
@@ -409,7 +413,7 @@ class Logger(_Filterer):
             lastResort.handle(record)
 
     def _log(self, level, msg, args):
-        self.handle(LogRecord(self.name, level, "(unknown file)", 0, msg,
+        self.handle(LogRecord(self.name, level, _UNKNOWN_FILE, 0, msg,
                               args, None, "(unknown function)"))
 
     def log(self, level, msg, *args):

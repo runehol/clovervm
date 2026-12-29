@@ -299,7 +299,7 @@ def test_log_record_constructor():
         def rfind(self, sep):
             raise self.failure
 
-    path = FailingPath("filter.py")
+    path = FailingPath("(unknown file)")
     for error_type in (TypeError, ValueError, AttributeError):
         path.failure = error_type("path derivation failed")
         record = logging.LogRecord("source", logging.INFO, path, 1, "text", (), None)
