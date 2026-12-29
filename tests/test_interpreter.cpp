@@ -1958,6 +1958,35 @@ True
 )"));
 }
 
+TEST(Interpreter, operator_cache_widens_after_256_sites)
+{
+    test::VmTestContext context;
+    std::wstring source;
+    for(int i = 0; i < 257; ++i)
+        source += L"2 ** 3\n";
+    EXPECT_EQ(Value::from_smi(8), context.run_file(source.c_str()));
+}
+
+TEST(Interpreter, generated_wide_operator_retries_reflected_method)
+{
+    test::VmTestContext context;
+    std::wstring source = LR"(
+class Left:
+    def __add__(self, other):
+        other.left = self
+        return NotImplemented
+class Right:
+    def __radd__(self, other):
+        assert other is self.left
+        return 42
+def f(a, b):
+)";
+    for(int i = 0; i < 256; ++i)
+        source += L"    2 ** 3\n";
+    source += L"    return a + b\nf(Left(), Right())\nf(Left(), Right())\n";
+    EXPECT_EQ(Value::from_smi(42), context.run_file(source.c_str()));
+}
+
 TEST(Interpreter, integer_power_errors)
 {
     expect_python_error(L"e = -1\n"

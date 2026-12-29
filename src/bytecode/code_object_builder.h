@@ -510,7 +510,7 @@ namespace cl
                                              Bytecode op,
                                              RegisterIndex lhs_reg);
         Expected<uint32_t> emit_operator_smi(uint32_t source_offset,
-                                             Bytecode op, int8_t rhs);
+                                             Bytecode op, int64_t rhs);
         Expected<uint32_t> emit_ternary_operator(uint32_t source_offset,
                                                  Bytecode op,
                                                  RegisterIndex operand0_reg,
@@ -636,11 +636,12 @@ namespace cl
         Expected<uint8_t> allocate_module_global_read_cache();
         Expected<uint8_t> allocate_module_global_mutation_cache();
         Expected<uint8_t> allocate_function_call_cache();
-        Expected<uint8_t> allocate_operator_cache();
+        Expected<uint32_t> allocate_operator_cache();
         Expected<uint8_t> allocate_keyword_call_cache();
         Expected<uint8_t> allocate_expanded_call_cache();
-        Expected<void> emit_operator_cache_suffix(uint32_t source_offset,
-                                                  Bytecode op);
+        template <typename... Operands>
+        Expected<uint32_t> emit_operator(uint32_t source_offset, Bytecode op,
+                                         Operands... operands);
         uint32_t emplace_back(uint32_t source_offset, uint8_t c);
         Expected<uint32_t> emit_opcode(uint32_t source_offset, Bytecode c);
         void record_continuation_slots(Bytecode opcode);

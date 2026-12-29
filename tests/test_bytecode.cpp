@@ -677,6 +677,166 @@ TEST(BytecodeBuilder, unrepresentable_smi_leaves_instruction_stream_unchanged)
     EXPECT_EQ(Value::from_smi(42), thread->run_clovervm_code_object(code));
 }
 
+TEST(BytecodeBuilder, operator_cache_width_scales_the_whole_bundle)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<operator sites>"));
+    builder.emit_lda_smi(0, 0).value();
+    struct Site
+    {
+        uint32_t index;
+        OperandWidth width;
+        uint32_t head;
+        uint32_t length;
+        uint32_t pc = 0;
+    };
+    Site sites[] = {{255, OperandWidth::Default, 3, 4},
+                    {256, OperandWidth::Wide16, 6, 8},
+                    {65535, OperandWidth::Wide16, 6, 8},
+                    {65536, OperandWidth::Wide32, 10, 12}};
+    uint32_t next = 0;
+    for(auto &site: sites)
+    {
+        while(next < site.index)
+        {
+            builder.emit_operator_smi(next, Bytecode::AddSmi, 1).value();
+            ++next;
+        }
+        site.pc =
+            builder.emit_operator_smi(next++, Bytecode::AddSmi, 1).value();
+    }
+    builder.emit_return(next).value();
+    CodeObject *code = builder.finalize().value();
+    ASSERT_EQ(next, code->inline_caches.operator_caches.size());
+    EXPECT_TRUE(code->has_continuation_slots());
+    for(const auto &site: sites)
+    {
+        BytecodeInstruction op = decode_instruction(*code, site.pc);
+        EXPECT_EQ(site.width, op.width());
+        ASSERT_EQ(2u, op.operands().size());
+        EXPECT_EQ(BytecodeOperandKind::OperatorCache, op.operands()[1].kind);
+        EXPECT_EQ(site.index, op.operands()[1].value);
+        ASSERT_EQ(site.pc + site.head, op.continuation_pc_offset());
+        EXPECT_EQ(site.pc + site.length, op.next_pc_offset());
+        BytecodeInstruction tail =
+            decode_instruction(*code, site.pc + site.head);
+        EXPECT_EQ(Bytecode::CheckOperatorNotImplemented, tail.encoded_opcode());
+        EXPECT_EQ(site.width, tail.width());
+        EXPECT_EQ(op.next_pc_offset(), tail.next_pc_offset());
+        for(uint32_t i = 0; i < site.length; ++i)
+            EXPECT_EQ(site.index, code->source_offsets[site.pc + i]);
+    }
+    EXPECT_EQ(Value::from_smi(65537),
+              context.thread()->run_clovervm_code_object(code));
+}
+
+TEST(BytecodeBuilder, wide_operator_immediate_preserves_signed_value)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<operator smi>"));
+    builder.emit_lda_smi(0, 1).value();
+    uint32_t add = builder.emit_operator_smi(0, Bytecode::AddSmi, -129).value();
+    uint32_t sub =
+        builder.emit_operator_smi(0, Bytecode::SubSmi, 32768).value();
+    builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    EXPECT_EQ(OperandWidth::Wide16, decode_instruction(*code, add).width());
+    EXPECT_EQ(OperandWidth::Wide32, decode_instruction(*code, sub).width());
+    EXPECT_EQ(Value::from_smi(-32896),
+              context.thread()->run_clovervm_code_object(code));
+}
+
+TEST(BytecodeBuilder, wide_conditional_jumps_relocate_from_the_end_of_the_tail)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<jumps>"));
+    builder.emit_lda_smi(0, 1).value();
+    for(int i = 0; i < 256; ++i)
+        builder.emit_unary_op(0, Bytecode::Pos).value();
+    JumpTarget forward(&builder);
+    JumpTarget back(&builder);
+    uint32_t first = builder.emit_jump_if_true(0, forward).value();
+    back.resolve().value();
+    uint32_t dest = builder.emit_lda_smi(0, 42).value();
+    builder.emit_return(0).value();
+    forward.resolve().value();
+    uint32_t loop = builder.emit_lda_false(0).value();
+    uint32_t second = builder.emit_loop_jump_if_false(0, back).value();
+    builder.emit_lda_none(0).value();
+    builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    for(uint32_t pc: {first, second})
+    {
+        BytecodeInstruction jump = decode_instruction(*code, pc);
+        EXPECT_EQ(OperandWidth::Wide16, jump.width());
+        EXPECT_EQ(pc + 4, jump.continuation_pc_offset());
+        EXPECT_EQ(pc + 8, jump.next_pc_offset());
+        EXPECT_EQ(pc == first ? loop : dest, jump.jump_target_pc_offset());
+        EXPECT_EQ(jump.jump_target_pc_offset(),
+                  decode_instruction(*code, pc + 4).jump_target_pc_offset());
+    }
+    EXPECT_EQ(Value::from_smi(42),
+              context.thread()->run_clovervm_code_object(code));
+}
+
+TEST(BytecodeBuilder, wide_special_method_cache_precedes_error_constants)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<special>"));
+    builder.emit_lda_smi(0, 1).value();
+    for(int i = 0; i < 256; ++i)
+        builder.emit_unary_op(0, Bytecode::Pos).value();
+    uint8_t name = builder
+                       .allocate_constant(
+                           context.vm()
+                               .get_or_create_interned_string_value(L"__hash__")
+                               .raw_value())
+                       .value();
+    uint8_t type =
+        builder
+            .allocate_constant(Value::from_oop(
+                context.thread()->class_for_builtin_name(L"TypeError")))
+            .value();
+    uint8_t message =
+        builder
+            .allocate_constant(
+                context.vm()
+                    .get_or_create_interned_string_value(L"unhashable")
+                    .raw_value())
+            .value();
+    uint32_t pc;
+    {
+        CodeObjectBuilder::TemporaryReg args(builder, 1,
+                                             RegisterAlignment::CallFrame);
+        builder.emit_mov_smi(0, args[0], 42).value();
+        pc =
+            builder.emit_call_special_method(0, args[0], name, 0, type, message)
+                .value();
+    }
+    builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    BytecodeInstruction call = decode_instruction(*code, pc);
+    EXPECT_EQ(OperandWidth::Wide16, call.width());
+    ASSERT_EQ(5u, call.operands().size());
+    EXPECT_EQ(256, call.operands()[2].value);
+    EXPECT_EQ(type, call.operands()[3].value);
+    EXPECT_EQ(message, call.operands()[4].value);
+    EXPECT_EQ(Value::from_smi(42),
+              context.thread()->run_clovervm_code_object(code));
+}
+
 TEST(BytecodeInstruction, compact_register_forms_are_normalized)
 {
     test::VmTestContext context;

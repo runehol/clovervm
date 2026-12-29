@@ -881,28 +881,34 @@ namespace cl
                     thread, L"OverflowError",
                     L"special method calls support at most 3 arguments");
         }
-        uint8_t cache_idx = CL_TRY(allocate_operator_cache());
-        uint32_t result = emplace_back(source_offset, uint8_t(opcode));
-        emplace_back(source_offset,
-                     CL_TRY(encode_register_operand(first_arg_reg)));
-        emplace_back(source_offset, name_idx);
-        emplace_back(source_offset, cache_idx);
-        emplace_back(source_offset, missing_exception_type_idx);
-        emplace_back(source_offset, missing_exception_message_idx);
-        return Expected<uint32_t>::ok(result);
+        uint32_t cache_idx = CL_TRY(allocate_operator_cache());
+        return emit_instruction(source_offset, opcode,
+                                {first_arg_reg, name_idx, cache_idx,
+                                 missing_exception_type_idx,
+                                 missing_exception_message_idx});
+    }
+
+    template <typename... Operands>
+    Expected<uint32_t> CodeObjectBuilder::emit_operator(uint32_t source_offset,
+                                                        Bytecode op,
+                                                        Operands... operands)
+    {
+        const BytecodeInfo &info = bytecode_info(op);
+        if(info.cache_operand_index < 0)
+            return emit_instruction(source_offset, op, {operands...});
+
+        assert(size_t(info.cache_operand_index) == sizeof...(operands));
+        assert(info.format_info().operand(sizeof...(operands)).kind ==
+               BytecodeOperandKind::OperatorCache);
+        uint32_t cache_idx = CL_TRY(allocate_operator_cache());
+        return emit_instruction(source_offset, op, {operands..., cache_idx});
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_get_item(uint32_t source_offset,
                                      RegisterIndex receiver_reg)
     {
-        uint8_t cache_idx = CL_TRY(allocate_operator_cache());
-        uint32_t result =
-            emplace_back(source_offset, uint8_t(Bytecode::GetItem));
-        emplace_back(source_offset,
-                     CL_TRY(encode_register_operand(receiver_reg)));
-        emplace_back(source_offset, cache_idx);
-        return Expected<uint32_t>::ok(result);
+        return emit_operator(source_offset, Bytecode::GetItem, receiver_reg);
     }
 
     Expected<uint32_t>
@@ -910,14 +916,8 @@ namespace cl
                                           RegisterIndex receiver_reg,
                                           RegisterIndex key_reg)
     {
-        uint8_t cache_idx = CL_TRY(allocate_operator_cache());
-        uint32_t result =
-            emplace_back(source_offset, uint8_t(Bytecode::GetItemFrom));
-        emplace_back(source_offset,
-                     CL_TRY(encode_register_operand(receiver_reg)));
-        emplace_back(source_offset, CL_TRY(encode_register_operand(key_reg)));
-        emplace_back(source_offset, cache_idx);
-        return Expected<uint32_t>::ok(result);
+        return emit_operator(source_offset, Bytecode::GetItemFrom, receiver_reg,
+                             key_reg);
     }
 
     Expected<uint32_t>
@@ -925,27 +925,15 @@ namespace cl
                                      RegisterIndex receiver_reg,
                                      RegisterIndex value_reg)
     {
-        uint8_t cache_idx = CL_TRY(allocate_operator_cache());
-        uint32_t result =
-            emplace_back(source_offset, uint8_t(Bytecode::SetItem));
-        emplace_back(source_offset,
-                     CL_TRY(encode_register_operand(receiver_reg)));
-        emplace_back(source_offset, CL_TRY(encode_register_operand(value_reg)));
-        emplace_back(source_offset, cache_idx);
-        return Expected<uint32_t>::ok(result);
+        return emit_operator(source_offset, Bytecode::SetItem, receiver_reg,
+                             value_reg);
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_del_item(uint32_t source_offset,
                                      RegisterIndex receiver_reg)
     {
-        uint8_t cache_idx = CL_TRY(allocate_operator_cache());
-        uint32_t result =
-            emplace_back(source_offset, uint8_t(Bytecode::DelItem));
-        emplace_back(source_offset,
-                     CL_TRY(encode_register_operand(receiver_reg)));
-        emplace_back(source_offset, cache_idx);
-        return Expected<uint32_t>::ok(result);
+        return emit_operator(source_offset, Bytecode::DelItem, receiver_reg);
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_jump(uint32_t source_offset,
@@ -1060,22 +1048,14 @@ namespace cl
     CodeObjectBuilder::emit_operator_reg(uint32_t source_offset, Bytecode op,
                                          RegisterIndex lhs_reg)
     {
-        assert(op != Bytecode::Invalid);
-        uint32_t result = emplace_back(source_offset, uint8_t(op));
-        emplace_back(source_offset, CL_TRY(encode_register_operand(lhs_reg)));
-        CL_TRY(emit_operator_cache_suffix(source_offset, op));
-        return Expected<uint32_t>::ok(result);
+        return emit_operator(source_offset, op, lhs_reg);
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_operator_smi(uint32_t source_offset, Bytecode op,
-                                         int8_t rhs)
+                                         int64_t rhs)
     {
-        assert(op != Bytecode::Invalid);
-        uint32_t result = emplace_back(source_offset, uint8_t(op));
-        emplace_back(source_offset, rhs);
-        CL_TRY(emit_operator_cache_suffix(source_offset, op));
-        return Expected<uint32_t>::ok(result);
+        return emit_operator(source_offset, op, rhs);
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_ternary_operator(
@@ -1083,21 +1063,13 @@ namespace cl
         RegisterIndex operand1_reg)
     {
         assert(op == Bytecode::TernaryPow);
-        uint32_t result = emplace_back(source_offset, uint8_t(op));
-        emplace_back(source_offset,
-                     CL_TRY(encode_register_operand(operand0_reg)));
-        emplace_back(source_offset,
-                     CL_TRY(encode_register_operand(operand1_reg)));
-        CL_TRY(emit_operator_cache_suffix(source_offset, op));
-        return Expected<uint32_t>::ok(result);
+        return emit_operator(source_offset, op, operand0_reg, operand1_reg);
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_unary_op(uint32_t source_offset,
                                                         Bytecode op)
     {
-        uint32_t result = CL_TRY(emit_opcode(source_offset, op));
-        CL_TRY(emit_operator_cache_suffix(source_offset, op));
-        return Expected<uint32_t>::ok(result);
+        return emit_operator(source_offset, op);
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_dict_promote_string_keyed(
@@ -1282,22 +1254,13 @@ namespace cl
 
     Expected<uint32_t> CodeObjectBuilder::emit_to_bool(uint32_t source_offset)
     {
-        uint8_t cache_idx = CL_TRY(allocate_operator_cache());
-        uint32_t result = CL_TRY(emit_opcode(source_offset, Bytecode::ToBool));
-        emplace_back(source_offset, cache_idx);
-        CL_TRY(emit_opcode(source_offset, Bytecode::FinishTruthiness));
-        return Expected<uint32_t>::ok(result);
+        return emit_operator(source_offset, Bytecode::ToBool);
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_to_bool_not(uint32_t source_offset)
     {
-        uint8_t cache_idx = CL_TRY(allocate_operator_cache());
-        uint32_t result =
-            CL_TRY(emit_opcode(source_offset, Bytecode::ToBoolNot));
-        emplace_back(source_offset, cache_idx);
-        CL_TRY(emit_opcode(source_offset, Bytecode::FinishTruthinessNot));
-        return Expected<uint32_t>::ok(result);
+        return emit_operator(source_offset, Bytecode::ToBoolNot);
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_call_code_object(
@@ -1624,30 +1587,16 @@ namespace cl
         return Expected<uint8_t>::ok(encoded_idx);
     }
 
-    Expected<uint8_t> CodeObjectBuilder::allocate_operator_cache()
+    Expected<uint32_t> CodeObjectBuilder::allocate_operator_cache()
     {
-        uint32_t idx = code_obj->inline_caches.operator_caches.size();
-        uint8_t encoded_idx = CL_TRY(
-            check_u8_operand_index(thread, idx, L"operator cache table"));
-        code_obj->inline_caches.operator_caches.emplace_back();
-        return Expected<uint8_t>::ok(encoded_idx);
-    }
-
-    Expected<void>
-    CodeObjectBuilder::emit_operator_cache_suffix(uint32_t source_offset,
-                                                  Bytecode op)
-    {
-        const BytecodeInfo &info = bytecode_info(op);
-        if(info.cache_operand_index >= 0)
-        {
-            assert(info.format_info().operand(info.cache_operand_index).kind ==
-                   BytecodeOperandKind::OperatorCache);
-            uint8_t cache_idx = CL_TRY(allocate_operator_cache());
-            emplace_back(source_offset, cache_idx);
-        }
-        if(info.format_info().continuation_offset)
-            CL_TRY(emit_opcode(source_offset, continuation_opcode(op)));
-        return Expected<void>::ok();
+        auto &caches = code_obj->inline_caches.operator_caches;
+        if(caches.size() > UINT32_MAX)
+            return Expected<uint32_t>::raise_exception(
+                thread, L"SystemError",
+                L"operator cache table index out of range");
+        uint32_t idx = uint32_t(caches.size());
+        caches.emplace_back();
+        return Expected<uint32_t>::ok(idx);
     }
 
     Expected<uint8_t> CodeObjectBuilder::allocate_expanded_call_cache()
@@ -1886,20 +1835,22 @@ namespace cl
                                                     Bytecode c,
                                                     JumpTarget &target)
     {
-        assert(c != Bytecode::Invalid);
-        uint32_t result = emplace_back(source_offset, uint8_t(c));
+        uint32_t result;
         if(bytecode_info(c).compound_role ==
            BytecodeCompoundRole::ConditionalTruthiness)
         {
-            uint8_t cache_idx = CL_TRY(allocate_operator_cache());
-            emplace_back(source_offset, cache_idx);
-            CL_TRY(emit_opcode(source_offset, continuation_opcode(c)));
+            uint32_t cache_idx = CL_TRY(allocate_operator_cache());
+            result = CL_TRY(emit_instruction(source_offset, c, {cache_idx, 0}));
         }
-        uint32_t pos = code_obj->code.size();
-        emplace_back(source_offset, 0);
-        emplace_back(source_offset, 0);
-        CL_TRY(target.add_relocation(pos));
-
+        else
+        {
+            result = CL_TRY(emit_instruction(source_offset, c, {0}));
+        }
+        const auto &layout =
+            read_bytecode_header(code_obj->code.data() + result).layout();
+        int8_t offset = layout.relative_jump_operand_offset();
+        assert(offset >= 0);
+        CL_TRY(target.add_relocation(result + offset));
         return Expected<uint32_t>::ok(result);
     }
 
