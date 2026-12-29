@@ -78,12 +78,6 @@ namespace cl
 
     using DispatchTableEntry = Value(INTERP_CC *)(PARAMS);
 
-    static ALWAYSINLINE DispatchTableEntry
-    dispatch_binary_operator_from_continuation(
-        ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
-        CodeObject *&code_object, Value &accumulator,
-        const uint8_t *continuation_pc, const uint8_t *next_pc);
-
     [[maybe_unused]] static ALWAYSINLINE bool is_stack_frame_aligned(Value *fp)
     {
         return (reinterpret_cast<uintptr_t>(fp) % FrameAlignmentBytes) == 0;
@@ -1990,37 +1984,43 @@ namespace cl
     }
 
     static ALWAYSINLINE const uint8_t *
-    binary_operator_pc_for_retry(const uint8_t *continuation_pc)
+    binary_operator_pc_for_retry(const uint8_t *continuation_pc,
+                                 OperandWidth width)
     {
-        constexpr auto distance =
-            bytecode_format_info(
-                BytecodeFormat::RegisterOperatorCacheWithContinuation)
-                .continuation_offset;
-        static_assert(distance ==
-                      bytecode_format_info(
-                          BytecodeFormat::SmiOperatorCacheWithContinuation)
-                          .continuation_offset);
-        return continuation_pc - distance;
+        // Register and immediate binary operators have equal head lengths.
+        return continuation_pc -
+               bytecode_format_info(
+                   BytecodeFormat::RegisterOperatorCacheWithContinuation, width)
+                   .entry_length();
     }
 
-    static ALWAYSINLINE bool
-    binary_operator_uses_immediate(const uint8_t *operator_pc)
+    static ALWAYSINLINE std::array<Value, 2>
+    read_binary_operator_operands(Value *fp, const uint8_t *operator_pc,
+                                  BytecodeHeader header, Value saved_operand)
     {
-        return bytecode_info(Bytecode(operator_pc[0])).format ==
-               BytecodeFormat::SmiOperatorCacheWithContinuation;
+        BytecodeOperandInfo field = header.layout().operand(0);
+        int32_t operand = int32_t(read_operand(operator_pc, field));
+        if(field.kind == BytecodeOperandKind::Smi)
+            return {saved_operand, Value::from_smi(operand)};
+        assert(field.kind == BytecodeOperandKind::Register);
+        return {fp[operand], saved_operand};
     }
 
     static ALWAYSINLINE void save_binary_operator_continuation(
         Value *fp, CodeObject *code_object, const uint8_t *continuation_pc,
         uint32_t resume_index, Value operand0, Value operand1)
     {
-        if(Bytecode(continuation_pc[0]) ==
-           Bytecode::CheckOperatorNotImplemented)
+        BytecodeHeader continuation = read_bytecode_header(continuation_pc);
+        if(continuation.opcode == Bytecode::CheckOperatorNotImplemented)
         {
-            Value operand = binary_operator_uses_immediate(
-                                binary_operator_pc_for_retry(continuation_pc))
-                                ? operand0
-                                : operand1;
+            const uint8_t *operator_pc = binary_operator_pc_for_retry(
+                continuation_pc, continuation.width);
+            BytecodeHeader head = read_bytecode_header(operator_pc);
+            assert(head.width == continuation.width);
+            Value operand =
+                head.layout().operand(0).kind == BytecodeOperandKind::Smi
+                    ? operand0
+                    : operand1;
             setup_operator_continuation_prefix(
                 continuation_slots(fp, code_object), resume_index, operand);
         }
@@ -2480,7 +2480,7 @@ namespace cl
     dispatch_cached_reflectable_binary_operator(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
         CodeObject *&code_object, Value &accumulator,
-        OperatorDispatchTableId table_id, uint8_t cache_idx, Value operand0,
+        OperatorDispatchTableId table_id, uint32_t cache_idx, Value operand0,
         Value operand1, const uint8_t *continuation_pc, const uint8_t *next_pc)
     {
         OperatorInlineCache &cache =
@@ -2519,20 +2519,11 @@ namespace cl
                 operand1, Value::not_present(),
                 {fp, pc, code_object, accumulator});
         // The walk can re-enter managed code and rewrite our operand sources.
-        if(binary_operator_uses_immediate(pc))
-        {
-            operand0 = accumulator;
-            operand1 = Value::from_smi(int8_t(pc[1]));
-        }
-        else
-        {
-            operand0 = fp[int8_t(pc[1])];
-            operand1 = accumulator;
-        }
+        const auto [left, right] = read_binary_operator_operands(
+            fp, pc, read_bytecode_header(pc), accumulator);
         return dispatch_binary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, operand0,
-            operand1, descriptor, pc + continuation_offset, pc + next_offset,
-            &cache);
+            thread, fp, pc, dispatch, code_object, accumulator, left, right,
+            descriptor, pc + continuation_offset, pc + next_offset, &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -2809,18 +2800,6 @@ namespace cl
         }
     }
 
-    static ALWAYSINLINE std::array<Value, 2>
-    read_binary_operator_retry_operands(Value *fp, CodeObject *code_object,
-                                        const uint8_t *operator_pc)
-    {
-        Value saved_operand = continuation_slots(fp, code_object)[-1];
-        if(binary_operator_uses_immediate(operator_pc))
-        {
-            return {saved_operand, Value::from_smi(int8_t(operator_pc[1]))};
-        }
-        return {fp[int8_t(operator_pc[1])], saved_operand};
-    }
-
     static ALWAYSINLINE std::array<Value, 3>
     read_ternary_operator_retry_operands(Value *fp, CodeObject *code_object,
                                          const uint8_t *operator_pc)
@@ -2829,34 +2808,34 @@ namespace cl
                 continuation_slots(fp, code_object)[-1]};
     }
 
-    static ALWAYSINLINE DispatchTableEntry
-    dispatch_binary_operator_from_continuation(
-        ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
-        CodeObject *&code_object, Value &accumulator,
-        const uint8_t *continuation_pc, const uint8_t *next_pc)
+    NOINLINE static INTERP_CC Value op_retry_binary_operator(PARAMS)
     {
+        BytecodeHeader continuation = read_bytecode_header(pc);
         const uint8_t *operator_pc =
-            binary_operator_pc_for_retry(continuation_pc);
+            binary_operator_pc_for_retry(pc, continuation.width);
+        BytecodeHeader head = read_bytecode_header(operator_pc);
+        assert(head.width == continuation.width);
         OperatorDispatchTableId table_id =
-            binary_operator_table_for_retry(Bytecode(operator_pc[0]));
+            binary_operator_table_for_retry(head.opcode);
         Value *prefix = continuation_slots(fp, code_object);
         uint32_t resume_index = read_operator_continuation_resume_index(prefix);
 
         const auto [operand0, operand1] =
-            read_binary_operator_retry_operands(fp, code_object, operator_pc);
+            read_binary_operator_operands(fp, operator_pc, head, prefix[-1]);
         const auto operator_offset = operator_pc - pc;
-        const auto continuation_offset = continuation_pc - pc;
-        const auto next_offset = next_pc - pc;
         OperatorWalkDescriptor descriptor =
             walk_operator_table<NotImplementedPolicy::ContinueWalk>(
                 thread, table_id, resume_index,
                 OperatorCacheability::Uncacheable, operand0, operand1,
                 Value::not_present(), {fp, pc, code_object, accumulator});
-        const auto [left, right] = read_binary_operator_retry_operands(
-            fp, code_object, pc + operator_offset);
-        return dispatch_binary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, left, right,
-            descriptor, pc + continuation_offset, pc + next_offset, nullptr);
+        const auto [left, right] = read_binary_operator_operands(
+            fp, pc + operator_offset, head,
+            continuation_slots(fp, code_object)[-1]);
+        DispatchTableEntry next_dispatch_fun =
+            dispatch_binary_operator_walk_result(
+                thread, fp, pc, dispatch, code_object, accumulator, left, right,
+                descriptor, pc, pc + continuation.layout().length(), nullptr);
+        MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -4014,32 +3993,23 @@ namespace cl
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
-    NOINLINE static INTERP_CC Value op_add_smi_dispatch(PARAMS)
-    {
-        uint8_t cache_idx = pc[2];
-        Value a = accumulator;
-        Value b = Value::from_smi(int8_t(pc[1]));
-        DispatchTableEntry next_dispatch_fun =
-            dispatch_cached_reflectable_binary_operator(
-                thread, fp, pc, dispatch, code_object, accumulator,
-                static_cast<OperatorDispatchTableId>(
-                    uint32_t(OperatorDispatchTableId::Add) + (pc[0] & 1)),
-                cache_idx, a, b, pc + 3, pc + 4);
-        MUSTTAIL return next_dispatch_fun(ARGS);
-    }
-
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_add_dispatch(PARAMS)
     {
-        int32_t reg = int8_t(pc[1]);
-        uint8_t cache_idx = pc[2];
-        Value a = fp[reg];
-        Value b = accumulator;
+        constexpr bool immediate =
+            Layout.operand(0).kind == BytecodeOperandKind::Smi;
+        int32_t operand = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 1>(pc);
+        Value a = immediate ? accumulator : fp[operand];
+        Value b = immediate ? Value::from_smi(operand) : accumulator;
+        uint8_t opcode = pc[Layout.operand_offset(0) - 1];
         DispatchTableEntry next_dispatch_fun =
             dispatch_cached_reflectable_binary_operator(
                 thread, fp, pc, dispatch, code_object, accumulator,
                 static_cast<OperatorDispatchTableId>(
-                    uint32_t(OperatorDispatchTableId::Add) + (pc[0] & 1)),
-                cache_idx, a, b, pc + 3, pc + 4);
+                    uint32_t(OperatorDispatchTableId::Add) + (opcode & 1)),
+                cache_idx, a, b, pc + Layout.entry_length(),
+                pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
@@ -4150,14 +4120,15 @@ namespace cl
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_add_smi(PARAMS)
     {
-        START(4);
+        START(Layout.length());
         Value a = accumulator;
-        Value b = Value::from_smi(int8_t(pc[1]));
+        Value b = Value::from_smi(read_operand<Layout, 0>(pc));
         if(unlikely(A_NOT_SMI()))
         {
-            MUSTTAIL return op_add_smi_dispatch(ARGS);
+            MUSTTAIL return op_add_dispatch<Layout>(ARGS);
         }
         if(unlikely(__builtin_add_overflow(a.as.integer, b.as.integer,
                                            &accumulator.as.integer)))
@@ -4165,21 +4136,22 @@ namespace cl
             accumulator.as.integer = static_cast<int64_t>(
                 static_cast<uint64_t>(accumulator.as.integer) -
                 static_cast<uint64_t>(b.as.integer));
-            MUSTTAIL return op_add_smi_dispatch(ARGS);
+            MUSTTAIL return op_add_dispatch<Layout>(ARGS);
         }
 
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_add(PARAMS)
     {
-        START(4);
-        int32_t reg = int8_t(pc[1]);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value a = fp[reg];
         Value b = accumulator;
         if(unlikely(A_OR_B_NOT_SMI()))
         {
-            MUSTTAIL return op_add_dispatch(ARGS);
+            MUSTTAIL return op_add_dispatch<Layout>(ARGS);
         }
         if(unlikely(__builtin_add_overflow(a.as.integer, b.as.integer,
                                            &accumulator.as.integer)))
@@ -4187,7 +4159,7 @@ namespace cl
             accumulator.as.integer = static_cast<int64_t>(
                 static_cast<uint64_t>(accumulator.as.integer) -
                 static_cast<uint64_t>(a.as.integer));
-            MUSTTAIL return op_add_dispatch(ARGS);
+            MUSTTAIL return op_add_dispatch<Layout>(ARGS);
         }
 
         COMPLETE();
@@ -4457,94 +4429,24 @@ namespace cl
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
-    NOINLINE static INTERP_CC Value op_lt_dispatch(PARAMS)
+    template <const BytecodeFormatInfo &Layout, OperatorDispatchTableId Table>
+    NOINLINE static INTERP_CC Value op_compare_dispatch(PARAMS)
     {
-        int32_t reg = int8_t(pc[1]);
-        uint8_t cache_idx = pc[2];
-        Value a = fp[reg];
-        Value b = accumulator;
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 1>(pc);
         DispatchTableEntry next_dispatch_fun =
             dispatch_cached_reflectable_binary_operator(
-                thread, fp, pc, dispatch, code_object, accumulator,
-                OperatorDispatchTableId::CompareLt, cache_idx, a, b, pc + 3,
-                pc + 4);
+                thread, fp, pc, dispatch, code_object, accumulator, Table,
+                cache_idx, fp[reg], accumulator, pc + Layout.entry_length(),
+                pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
-    NOINLINE static INTERP_CC Value op_le_dispatch(PARAMS)
-    {
-        int32_t reg = int8_t(pc[1]);
-        uint8_t cache_idx = pc[2];
-        Value a = fp[reg];
-        Value b = accumulator;
-        DispatchTableEntry next_dispatch_fun =
-            dispatch_cached_reflectable_binary_operator(
-                thread, fp, pc, dispatch, code_object, accumulator,
-                OperatorDispatchTableId::CompareLe, cache_idx, a, b, pc + 3,
-                pc + 4);
-        MUSTTAIL return next_dispatch_fun(ARGS);
-    }
-
-    NOINLINE static INTERP_CC Value op_ge_dispatch(PARAMS)
-    {
-        int32_t reg = int8_t(pc[1]);
-        uint8_t cache_idx = pc[2];
-        Value a = fp[reg];
-        Value b = accumulator;
-        DispatchTableEntry next_dispatch_fun =
-            dispatch_cached_reflectable_binary_operator(
-                thread, fp, pc, dispatch, code_object, accumulator,
-                OperatorDispatchTableId::CompareGe, cache_idx, a, b, pc + 3,
-                pc + 4);
-        MUSTTAIL return next_dispatch_fun(ARGS);
-    }
-
-    NOINLINE static INTERP_CC Value op_gt_dispatch(PARAMS)
-    {
-        int32_t reg = int8_t(pc[1]);
-        uint8_t cache_idx = pc[2];
-        Value a = fp[reg];
-        Value b = accumulator;
-        DispatchTableEntry next_dispatch_fun =
-            dispatch_cached_reflectable_binary_operator(
-                thread, fp, pc, dispatch, code_object, accumulator,
-                OperatorDispatchTableId::CompareGt, cache_idx, a, b, pc + 3,
-                pc + 4);
-        MUSTTAIL return next_dispatch_fun(ARGS);
-    }
-
-    NOINLINE static INTERP_CC Value op_eq_dispatch(PARAMS)
-    {
-        int32_t reg = int8_t(pc[1]);
-        uint8_t cache_idx = pc[2];
-        Value a = fp[reg];
-        Value b = accumulator;
-        DispatchTableEntry next_dispatch_fun =
-            dispatch_cached_reflectable_binary_operator(
-                thread, fp, pc, dispatch, code_object, accumulator,
-                OperatorDispatchTableId::CompareEq, cache_idx, a, b, pc + 3,
-                pc + 4);
-        MUSTTAIL return next_dispatch_fun(ARGS);
-    }
-
-    NOINLINE static INTERP_CC Value op_ne_dispatch(PARAMS)
-    {
-        int32_t reg = int8_t(pc[1]);
-        uint8_t cache_idx = pc[2];
-        Value a = fp[reg];
-        Value b = accumulator;
-        DispatchTableEntry next_dispatch_fun =
-            dispatch_cached_reflectable_binary_operator(
-                thread, fp, pc, dispatch, code_object, accumulator,
-                OperatorDispatchTableId::CompareNe, cache_idx, a, b, pc + 3,
-                pc + 4);
-        MUSTTAIL return next_dispatch_fun(ARGS);
-    }
-
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_lt(PARAMS)
     {
-        START(4);
-        int32_t reg = int8_t(pc[1]);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value a = fp[reg];
         Value b = accumulator;
         if(likely(both_smi_or_bool(a, b)))
@@ -4555,13 +4457,16 @@ namespace cl
                               : Value::False();
             COMPLETE();
         }
-        MUSTTAIL return op_lt_dispatch(ARGS);
+        MUSTTAIL return op_compare_dispatch<Layout,
+                                            OperatorDispatchTableId::CompareLt>(
+            ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_le(PARAMS)
     {
-        START(4);
-        int32_t reg = int8_t(pc[1]);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value a = fp[reg];
         Value b = accumulator;
         if(likely(both_smi_or_bool(a, b)))
@@ -4572,13 +4477,16 @@ namespace cl
                               : Value::False();
             COMPLETE();
         }
-        MUSTTAIL return op_le_dispatch(ARGS);
+        MUSTTAIL return op_compare_dispatch<Layout,
+                                            OperatorDispatchTableId::CompareLe>(
+            ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_ge(PARAMS)
     {
-        START(4);
-        int32_t reg = int8_t(pc[1]);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value a = fp[reg];
         Value b = accumulator;
         if(likely(both_smi_or_bool(a, b)))
@@ -4589,13 +4497,16 @@ namespace cl
                               : Value::False();
             COMPLETE();
         }
-        MUSTTAIL return op_ge_dispatch(ARGS);
+        MUSTTAIL return op_compare_dispatch<Layout,
+                                            OperatorDispatchTableId::CompareGe>(
+            ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_gt(PARAMS)
     {
-        START(4);
-        int32_t reg = int8_t(pc[1]);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value a = fp[reg];
         Value b = accumulator;
         if(likely(both_smi_or_bool(a, b)))
@@ -4606,13 +4517,16 @@ namespace cl
                               : Value::False();
             COMPLETE();
         }
-        MUSTTAIL return op_gt_dispatch(ARGS);
+        MUSTTAIL return op_compare_dispatch<Layout,
+                                            OperatorDispatchTableId::CompareGt>(
+            ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_eq(PARAMS)
     {
-        START(4);
-        int32_t reg = int8_t(pc[1]);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value a = fp[reg];
         Value b = accumulator;
         if(likely(!a.is_ptr() && !b.is_ptr()))
@@ -4624,13 +4538,16 @@ namespace cl
             accumulator = (difference == 0) ? Value::True() : Value::False();
             COMPLETE();
         }
-        MUSTTAIL return op_eq_dispatch(ARGS);
+        MUSTTAIL return op_compare_dispatch<Layout,
+                                            OperatorDispatchTableId::CompareEq>(
+            ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_ne(PARAMS)
     {
-        START(4);
-        int32_t reg = int8_t(pc[1]);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value a = fp[reg];
         Value b = accumulator;
         if(likely(!a.is_ptr() && !b.is_ptr()))
@@ -4642,21 +4559,21 @@ namespace cl
             accumulator = (difference != 0) ? Value::True() : Value::False();
             COMPLETE();
         }
-        MUSTTAIL return op_ne_dispatch(ARGS);
+        MUSTTAIL return op_compare_dispatch<Layout,
+                                            OperatorDispatchTableId::CompareNe>(
+            ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_check_operator_not_implemented(PARAMS)
     {
         if(!accumulator.is_not_implemented_singleton())
         {
-            START(1);
+            START(Layout.length());
             COMPLETE();
         }
 
-        DispatchTableEntry next_dispatch_fun =
-            dispatch_binary_operator_from_continuation(
-                thread, fp, pc, dispatch, code_object, accumulator, pc, pc + 1);
-        MUSTTAIL return next_dispatch_fun(ARGS);
+        MUSTTAIL return op_retry_binary_operator(ARGS);
     }
 
     NOINLINE static INTERP_CC Value

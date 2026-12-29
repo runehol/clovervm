@@ -16371,6 +16371,180 @@ TEST_P(WideOperands, special_method_missing_exception)
                                L"missing hook");
 }
 
+namespace
+{
+    class WideBinaryOperators : public WideOperands
+    {
+    protected:
+        void SetUp() override
+        {
+            auto builder = make_cell_test_builder(context, 0);
+            {
+                CodeObjectBuilder::TemporaryReg slots(builder,
+                                                      uint32_t(-first));
+            }
+            // Reserve scanned continuation slots before installing wide
+            // bundles.
+            uint32_t start =
+                builder
+                    .emit_operator_smi(
+                        0, Bytecode::AddSmi, 1,
+                        OperatorBytecodeFormat::WithCacheAndNotImplementedCheck)
+                    .value();
+            code = builder.finalize().value();
+            code->code.resize(start);
+            code->inline_caches.operator_caches.resize(index + 10);
+        }
+    };
+}  // namespace
+
+INSTANTIATE_TEST_SUITE_P(Interpreter, WideBinaryOperators,
+                         testing::Values(Bytecode::Wide16, Bytecode::Wide32));
+
+TEST_P(WideBinaryOperators, fast_paths_skip_the_prefixed_continuation)
+{
+    int32_t immediate = GetParam() == Bytecode::Wide16 ? INT16_MIN : INT32_MIN;
+    emit(Bytecode::MovSmi, {first, 7});
+    emit(Bytecode::LdaSmi, {1});
+    emit(Bytecode::Add, {first, index});
+    emit(Bytecode::InPlaceAdd, {first, index + 1});
+    emit(Bytecode::AddSmi, {immediate, index + 2});
+    emit(Bytecode::InPlaceAddSmi, {42, index + 3});
+    emit(Bytecode::Star, {-1});
+    int32_t i = 0;
+    for(Bytecode opcode: {Bytecode::TestEqual, Bytecode::TestNotEqual,
+                          Bytecode::TestLess, Bytecode::TestLessEqual,
+                          Bytecode::TestGreater, Bytecode::TestGreaterEqual})
+    {
+        emit(Bytecode::LdaSmi, {8});
+        emit(opcode, {first, index + 4 + i});
+        emit(Bytecode::Star, {-2 - i});
+        ++i;
+    }
+    emit(Bytecode::CreateTuple, {-1, 7});
+    Value result = run();
+    ASSERT_TRUE(has_native_layout<Tuple>(result));
+    Tuple *values = native_cast<Tuple>(result);
+    ASSERT_EQ(7u, values->size());
+    EXPECT_EQ(Value::from_smi(immediate + 57), values->item_unchecked(0));
+    i = 1;
+    for(bool expected: {false, true, true, true, false, false})
+        EXPECT_EQ(expected ? Value::True() : Value::False(),
+                  values->item_unchecked(i++));
+}
+
+TEST_P(WideBinaryOperators, overflow_restores_accumulator_and_uses_wide_cache)
+{
+    code->constant_table.emplace_back(Value::from_smi(kMinSmi));
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::AddSmi, {first, index});
+    emit(Bytecode::Star, {-1});
+    emit(Bytecode::MovSmi, {first, first});
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Add, {first, index + 1});
+    emit(Bytecode::Star, {-2});
+    emit(Bytecode::CreateTuple, {-1, 2});
+    finish();
+    for(int pass = 0; pass < 2; ++pass)
+    {
+        Value result = context.thread()->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        ASSERT_EQ(2u, values->size());
+        for(int i = 0; i < 2; ++i)
+        {
+            Value promoted = values->item_unchecked(i);
+            ASSERT_TRUE(has_native_layout<BigInt>(promoted));
+            EXPECT_EQ(kMinSmi + first,
+                      bigint_to_int64(context.thread(),
+                                      promoted.get_ptr<BigInt>()->view())
+                          .value());
+            EXPECT_FALSE(code->inline_caches.operator_caches[index + i]
+                             .trusted_handler.is_null());
+        }
+    }
+}
+
+TEST_P(WideBinaryOperators, retry_preserves_immediate_and_reflected_operands)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> inputs(thread, context.run_file(LR"(
+class Left:
+    def __iadd__(self, other):
+        self.tried = other
+        return NotImplemented
+    def __add__(self, other):
+        assert self.tried == other
+        if isinstance(other, int):
+            return other
+        return NotImplemented
+    def __lt__(self, other):
+        return NotImplemented
+
+class Right:
+    def __radd__(self, other):
+        assert other.tried is self
+        return 42
+    def __gt__(self, other):
+        assert other.tried is self
+        return 73
+
+(Left(), Right())
+)"));
+    ASSERT_TRUE(has_native_layout<Tuple>(inputs.value()));
+    for(int i = 0; i < 2; ++i)
+        code->constant_table.emplace_back(
+            native_cast<Tuple>(inputs.value())->item_unchecked(i));
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::Star, {first});
+    emit(Bytecode::InPlaceAddSmi, {first, index});
+    emit(Bytecode::Star, {-1});
+    emit(Bytecode::LdaConstant, {1});
+    emit(Bytecode::InPlaceAdd, {first, index + 1});
+    emit(Bytecode::Star, {-2});
+    emit(Bytecode::LdaConstant, {1});
+    emit(Bytecode::TestLess, {first, index + 2});
+    emit(Bytecode::Star, {-3});
+    emit(Bytecode::CreateTuple, {-1, 3});
+    finish();
+    for(int pass = 0; pass < 2; ++pass)
+    {
+        Value result = thread->run_clovervm_code_object(code);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        ASSERT_EQ(3u, values->size());
+        EXPECT_EQ(Value::from_smi(first), values->item_unchecked(0));
+        EXPECT_EQ(Value::from_smi(42), values->item_unchecked(1));
+        EXPECT_EQ(Value::from_smi(73), values->item_unchecked(2));
+    }
+}
+
+TEST_P(WideBinaryOperators, exception_from_retry_after_descriptor_reentry)
+{
+    ThreadState *thread = context.thread();
+    StackRoot<Value> left(thread, context.run_file(LR"(
+def fail(other):
+    if other < -128:
+        raise ValueError("wide retry")
+
+class Hook:
+    def __get__(self, obj, owner):
+        return fail
+
+class Left:
+    def __iadd__(self, other):
+        return NotImplemented
+    __add__ = Hook()
+Left()
+)"));
+    ASSERT_FALSE(left.value().is_exception_marker());
+    code->constant_table.emplace_back(left.value());
+    emit(Bytecode::LdaConstant, {0});
+    emit(Bytecode::InPlaceAddSmi, {first, index});
+    ASSERT_TRUE(run().is_exception_marker());
+    expect_thread_python_error(thread, L"ValueError", L"wide retry");
+}
+
 TEST_P(WideOperands, unary_smi_fast_paths_and_negation_overflow)
 {
     auto &caches = code->inline_caches.operator_caches;
