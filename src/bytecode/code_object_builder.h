@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -56,9 +57,7 @@ namespace cl
     class JumpTarget
     {
     public:
-        JumpTarget(CodeObjectBuilder *_builder) : builder(_builder), target(-1)
-        {
-        }
+        JumpTarget(CodeObjectBuilder *_builder) : builder(_builder) {}
 
         JumpTarget(const JumpTarget &) = delete;
         JumpTarget &operator=(const JumpTarget &) = delete;
@@ -67,9 +66,7 @@ namespace cl
 
         Expected<void> resolve();
 
-        Expected<void> add_relocation(uint32_t pos);
-        Expected<void>
-        add_bytecode_relative_i16_relocation(uint32_t operand_offset);
+        Expected<void> add_bytecode_relative_i16_relocation(uint32_t branch_pc);
         Expected<void>
         add_exception_table_start_absolute_u32_relocation(uint32_t entry_idx);
         Expected<void>
@@ -82,7 +79,7 @@ namespace cl
         Expected<void> resolve_relocation(JumpRelocation relocation);
 
         CodeObjectBuilder *builder;
-        int32_t target;
+        std::optional<uint32_t> target;
         std::vector<JumpRelocation> unresolved_relocations;
     };
 
@@ -306,10 +303,11 @@ namespace cl
         void assert_call_args_are_topmost(RegisterIndex first_arg_reg,
                                           uint32_t n_call_arg_regs) const;
 
-        size_t size() const
+        uint32_t size() const
         {
             assert(code_obj != nullptr);
-            return code_obj->size();
+            assert(code_obj->size() <= UINT32_MAX);
+            return uint32_t(code_obj->size());
         }
 
         Expected<uint32_t> emit_ldar(uint32_t source_offset, RegisterIndex reg);
@@ -464,7 +462,7 @@ namespace cl
         Expected<uint32_t>
         emit_call_special_method(uint32_t source_offset,
                                  RegisterIndex first_arg_reg, uint32_t name_idx,
-                                 uint8_t argc,
+                                 uint32_t argc,
                                  uint32_t missing_exception_type_idx,
                                  uint32_t missing_exception_message_idx);
         Expected<uint32_t> emit_get_item(uint32_t source_offset,
@@ -639,12 +637,10 @@ namespace cl
         template <typename... Operands>
         Expected<uint32_t> emit_operator(uint32_t source_offset, Bytecode op,
                                          Operands... operands);
-        uint32_t emplace_back(uint32_t source_offset, uint8_t c);
-        Expected<uint32_t> emit_opcode(uint32_t source_offset, Bytecode c);
         void record_continuation_slots(Bytecode opcode);
         Expected<uint32_t>
         emit_instruction(uint32_t source_offset, Bytecode opcode,
-                         std::initializer_list<int64_t> operands);
+                         std::initializer_list<int64_t> operands = {});
         Expected<uint32_t> emit_register_transfer(uint32_t source_offset,
                                                   Bytecode op,
                                                   RegisterIndex reg);
@@ -657,8 +653,6 @@ namespace cl
         Expected<uint32_t> emit_branch(uint32_t source_offset, Bytecode op,
                                        JumpTarget &target,
                                        Operands... operands);
-        void set_int16(uint32_t pos, int16_t v);
-        void set_uint16(uint32_t pos, uint16_t v);
         void emit_enter(uint32_t source_offset);
         void set_exception_table_start_pc(uint32_t entry_idx, uint32_t pc);
         void set_exception_table_end_pc(uint32_t entry_idx, uint32_t pc);

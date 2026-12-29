@@ -1217,9 +1217,8 @@ namespace cl
             }
 
             CL_TRY(code_obj->emit_call_special_method(
-                source_offset, call_args[0], method_name_idx,
-                uint8_t(args.size() - 4), missing_exception_type_idx,
-                missing_exception_message_idx));
+                source_offset, call_args[0], method_name_idx, args.size() - 4,
+                missing_exception_type_idx, missing_exception_message_idx));
             return Expected<void>::ok();
         }
 
@@ -3960,6 +3959,12 @@ namespace cl
             av.kinds[node_idx].node_kind == AstNodeKind::EXPRESSION_LAMBDA;
         AstChildren param_children =
             CL_TRY(supported_runtime_parameter_order(av, children[0]));
+        // Keyword parameter indices and the cached default-fill slot are
+        // 16-bit.
+        if(param_children.size() > UINT16_MAX)
+            return Expected<CodeObject *>::raise_exception(
+                thread, L"OverflowError",
+                L"functions support at most 65535 parameters");
         Scope *local_scope =
             make_internal_raw<Scope>(thread, code_obj->local_scope());
         const ScopeAnalysis &scope = scopes.scopes_by_body.at(children[1]);
@@ -3989,8 +3994,6 @@ namespace cl
         fun_obj.function_signature().n_kwonly_parameters = kwonly.size();
         fun_obj.function_signature().has_required_keyword_only_parameters =
             parameter_sequence_has_required_parameter(av, kwonly);
-        assert(fun_obj.n_positional_parameters() <= UINT16_MAX);
-        assert(fun_obj.n_parameters() <= UINT16_MAX);
         for(uint32_t pos_or_kw_idx = 0; pos_or_kw_idx < pos_or_kw.size();
             ++pos_or_kw_idx)
         {

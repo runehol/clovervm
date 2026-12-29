@@ -235,6 +235,23 @@ TEST(Codegen, continue_outside_loop_is_compile_error)
                                       L"'continue' not properly in loop");
 }
 
+TEST(Codegen, function_parameter_count_respects_keyword_binding_limit)
+{
+    std::wstring parameters;
+    for(uint32_t i = 0; i < 65534; ++i)
+        parameters += L"p" + std::to_wstring(i) + L", ";
+    parameters += L"*, last";
+    test::VmTestContext context;
+    std::wstring source = L"def f(" + parameters + L"):\n    return last\n";
+    ASSERT_TRUE(
+        context.thread()->compile(source.c_str(), StartRule::File).has_value());
+
+    source = L"def f(" + parameters + L", **kwargs):\n    return last\n";
+    test::expect_compile_python_error(
+        context, source.c_str(), L"OverflowError",
+        L"functions support at most 65535 parameters");
+}
+
 TEST(Codegen, default_parameter_span_limit_is_compile_error)
 {
     std::wstring source = L"def f(";
@@ -2037,6 +2054,24 @@ TEST(Codegen, trusted_clover_call_special_rejects_too_few_arguments)
         L"    return __clover_call_special__(obj, \"__repr__\", TypeError)\n",
         L"SyntaxError",
         L"__clover_call_special__ expects at least 4 arguments");
+}
+
+TEST(Codegen,
+     trusted_clover_call_special_rejects_excess_arguments_before_narrowing)
+{
+    for(int count: {4, 256})
+    {
+        SCOPED_TRACE(count);
+        std::wstring source = L"def call(obj):\n"
+                              L"    return __clover_call_special__(obj, "
+                              L"\"method\", TypeError, \"missing\"";
+        for(int i = 0; i < count; ++i)
+            source += L", 1";
+        source += L")\n";
+        expect_trusted_builtin_compile_python_error(
+            source.c_str(), L"OverflowError",
+            L"special method calls support at most 3 arguments");
+    }
 }
 
 TEST(Codegen, trusted_clover_call_special_rejects_nonliteral_method_name)

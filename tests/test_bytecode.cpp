@@ -1140,6 +1140,40 @@ TEST(BytecodeBuilder, iterator_branches_scale_only_the_register)
     EXPECT_EQ(end, pc);
 }
 
+TEST(BytecodeBuilder, enter_checks_the_aligned_slot_count_before_patching)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    for(uint32_t slots: {65534u, 65535u})
+    {
+        CodeObjectBuilder builder(
+            &context.vm(), nullptr, context.vm().global_builtins_module(),
+            nullptr,
+            context.vm().get_or_create_interned_string_value(L"<frame>"));
+        {
+            CodeObjectBuilder::TemporaryReg temps(builder, slots);
+        }
+        builder.emit_return(0).value();
+        Expected<CodeObject *> result = builder.finalize();
+        if(slots == 65535)
+        {
+            // Alignment adds one slot, exceeding Enter's fixed unsigned field.
+            ASSERT_TRUE(result.has_exception());
+            EXPECT_EQ(thread->class_for_builtin_name(L"SystemError"),
+                      thread->class_of_value(
+                          thread->pending_exception_object().raw_value()));
+            thread->clear_pending_exception();
+            continue;
+        }
+        ASSERT_TRUE(result.has_value());
+        BytecodeInstruction enter = decode_instruction(*result.value(), 0);
+        EXPECT_EQ(Bytecode::Enter, enter.encoded_opcode());
+        EXPECT_EQ(3u, enter.next_pc_offset());
+        EXPECT_EQ(slots, enter.operands()[0].value);
+    }
+}
+
 TEST(BytecodeBuilder, wide_smi_branch_displacement_limits)
 {
     test::VmTestContext context;

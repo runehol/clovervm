@@ -20,20 +20,15 @@ namespace cl
         {
             return;
         }
-        assert(target != -1);
+        assert(target.has_value());
         assert(unresolved_relocations.empty());
     }
 
-    Expected<void> JumpTarget::add_relocation(uint32_t pos)
-    {
-        return add_bytecode_relative_i16_relocation(pos);
-    }
-
     Expected<void>
-    JumpTarget::add_bytecode_relative_i16_relocation(uint32_t operand_offset)
+    JumpTarget::add_bytecode_relative_i16_relocation(uint32_t branch_pc)
     {
-        return add_relocation(JumpRelocation{
-            JumpRelocationKind::BytecodeRelativeI16, operand_offset});
+        return add_relocation(
+            JumpRelocation{JumpRelocationKind::BytecodeRelativeI16, branch_pc});
     }
 
     Expected<void>
@@ -61,7 +56,7 @@ namespace cl
 
     Expected<void> JumpTarget::add_relocation(JumpRelocation relocation)
     {
-        if(target == -1)
+        if(!target.has_value())
         {
             unresolved_relocations.push_back(relocation);
             return Expected<void>::ok();
@@ -78,26 +73,31 @@ namespace cl
         {
             case JumpRelocationKind::BytecodeRelativeI16:
                 {
-                    uint32_t pos = relocation.index;
-                    int32_t rel_dest = target - (pos + 2);
-                    if(rel_dest != int16_t(rel_dest))
-                    {
+                    uint8_t *pc =
+                        builder->code_obj->code.data() + relocation.index;
+                    const auto &layout = read_bytecode_header(pc).layout();
+                    int index = layout.relative_jump_operand_index();
+                    assert(index >= 0);
+                    const auto &field = layout.operand(size_t(index));
+                    int64_t displacement =
+                        int64_t(*target) - relocation.index - layout.length();
+                    if(!field.fits(displacement))
                         return Expected<void>::raise_exception(
                             builder->thread, L"SystemError",
                             L"Relocation out of range");
-                    }
-                    builder->set_int16(pos, rel_dest);
+                    write_operand(pc, field, displacement);
                     break;
                 }
             case JumpRelocationKind::ExceptionTableStartAbsoluteU32:
-                builder->set_exception_table_start_pc(relocation.index, target);
+                builder->set_exception_table_start_pc(relocation.index,
+                                                      *target);
                 break;
             case JumpRelocationKind::ExceptionTableEndAbsoluteU32:
-                builder->set_exception_table_end_pc(relocation.index, target);
+                builder->set_exception_table_end_pc(relocation.index, *target);
                 break;
             case JumpRelocationKind::ExceptionTableHandlerAbsoluteU32:
                 builder->set_exception_table_handler_pc(relocation.index,
-                                                        target);
+                                                        *target);
                 break;
         }
         return Expected<void>::ok();
@@ -105,7 +105,7 @@ namespace cl
 
     Expected<void> JumpTarget::resolve()
     {
-        assert(target == -1);
+        assert(!target.has_value());
         target = builder->size();
         for(JumpRelocation relocation: unresolved_relocations)
         {
@@ -259,9 +259,8 @@ namespace cl
     void CodeObjectBuilder::emit_enter(uint32_t source_offset)
     {
         assert(code_obj->code.empty());
-        emplace_back(source_offset, uint8_t(Bytecode::Enter));
-        emplace_back(source_offset, 0);
-        emplace_back(source_offset, 0);
+        // The first instruction and its zero placeholder always fit.
+        emit_instruction(source_offset, Bytecode::Enter, {0}).value();
     }
 
     RegisterIndex CodeObjectBuilder::first_temporary_reg() const
@@ -287,7 +286,7 @@ namespace cl
     {
         assert(n_call_arg_regs > 0);
         assert(is_call_frame_aligned_register(first_arg_reg));
-        assert(first_arg_reg + int32_t(n_call_arg_regs) == temporary_reg);
+        assert(int64_t(first_arg_reg) + n_call_arg_regs == temporary_reg);
     }
 
     void CodeObjectBuilder::reserve_parameter_slots_and_frame_header()
@@ -408,17 +407,17 @@ namespace cl
 
     Expected<uint32_t> CodeObjectBuilder::emit_lda_none(uint32_t source_offset)
     {
-        return emit_opcode(source_offset, Bytecode::LdaNone);
+        return emit_instruction(source_offset, Bytecode::LdaNone);
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_lda_true(uint32_t source_offset)
     {
-        return emit_opcode(source_offset, Bytecode::LdaTrue);
+        return emit_instruction(source_offset, Bytecode::LdaTrue);
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_lda_false(uint32_t source_offset)
     {
-        return emit_opcode(source_offset, Bytecode::LdaFalse);
+        return emit_instruction(source_offset, Bytecode::LdaFalse);
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_lda_smi(uint32_t source_offset,
@@ -445,39 +444,41 @@ namespace cl
 
     Expected<uint32_t> CodeObjectBuilder::emit_return(uint32_t source_offset)
     {
-        return emit_opcode(source_offset, Bytecode::Return);
+        return emit_instruction(source_offset, Bytecode::Return);
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_return_or_raise_exception(uint32_t source_offset)
     {
-        return emit_opcode(source_offset, Bytecode::ReturnOrRaiseException);
+        return emit_instruction(source_offset,
+                                Bytecode::ReturnOrRaiseException);
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_return_to_native(uint32_t source_offset)
     {
-        return emit_opcode(source_offset, Bytecode::ReturnToNative);
+        return emit_instruction(source_offset, Bytecode::ReturnToNative);
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_return_exception_marker_to_native(
         uint32_t source_offset)
     {
-        return emit_opcode(source_offset,
-                           Bytecode::ReturnExceptionMarkerToNative);
+        return emit_instruction(source_offset,
+                                Bytecode::ReturnExceptionMarkerToNative);
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_lda_active_exception(uint32_t source_offset)
     {
-        return emit_opcode(source_offset, Bytecode::LdaActiveException);
+        return emit_instruction(source_offset, Bytecode::LdaActiveException);
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_active_exception_is_instance(uint32_t source_offset)
     {
-        return emit_opcode(source_offset, Bytecode::ActiveExceptionIsInstance);
+        return emit_instruction(source_offset,
+                                Bytecode::ActiveExceptionIsInstance);
     }
 
     Expected<uint32_t>
@@ -491,45 +492,46 @@ namespace cl
     Expected<uint32_t>
     CodeObjectBuilder::emit_clear_active_exception(uint32_t source_offset)
     {
-        return emit_opcode(source_offset, Bytecode::ClearActiveException);
+        return emit_instruction(source_offset, Bytecode::ClearActiveException);
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_reraise_active_exception(uint32_t source_offset)
     {
-        return emit_opcode(source_offset, Bytecode::ReraiseActiveException);
+        return emit_instruction(source_offset,
+                                Bytecode::ReraiseActiveException);
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_build_class(uint32_t source_offset)
     {
-        return emit_opcode(source_offset, Bytecode::BuildClass);
+        return emit_instruction(source_offset, Bytecode::BuildClass);
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_check_init_returned_none(uint32_t source_offset)
     {
-        return emit_opcode(source_offset, Bytecode::CheckInitReturnedNone);
+        return emit_instruction(source_offset, Bytecode::CheckInitReturnedNone);
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_raise_assertion_error(uint32_t source_offset)
     {
-        return emit_opcode(source_offset, Bytecode::RaiseAssertionError);
+        return emit_instruction(source_offset, Bytecode::RaiseAssertionError);
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_raise_assertion_error_with_message(
         uint32_t source_offset)
     {
-        return emit_opcode(source_offset,
-                           Bytecode::RaiseAssertionErrorWithMessage);
+        return emit_instruction(source_offset,
+                                Bytecode::RaiseAssertionErrorWithMessage);
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_raise_unwind(uint32_t source_offset)
     {
-        return emit_opcode(source_offset, Bytecode::RaiseUnwind);
+        return emit_instruction(source_offset, Bytecode::RaiseUnwind);
     }
 
     Expected<uint32_t>
@@ -543,7 +545,7 @@ namespace cl
     Expected<uint32_t>
     CodeObjectBuilder::emit_raise_bare(uint32_t source_offset)
     {
-        return emit_opcode(source_offset, Bytecode::RaiseBare);
+        return emit_instruction(source_offset, Bytecode::RaiseBare);
     }
 
     Expected<uint32_t>
@@ -614,8 +616,7 @@ namespace cl
     Expected<uint32_t>
     CodeObjectBuilder::emit_copy_free_vars(uint32_t source_offset)
     {
-        return Expected<uint32_t>::ok(
-            emplace_back(source_offset, uint8_t(Bytecode::CopyFreeVars)));
+        return emit_instruction(source_offset, Bytecode::CopyFreeVars);
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_create_function_with_closure(
@@ -804,10 +805,9 @@ namespace cl
 
     Expected<uint32_t> CodeObjectBuilder::emit_call_special_method(
         uint32_t source_offset, RegisterIndex first_arg_reg, uint32_t name_idx,
-        uint8_t argc, uint32_t missing_exception_type_idx,
+        uint32_t argc, uint32_t missing_exception_type_idx,
         uint32_t missing_exception_message_idx)
     {
-        assert_call_args_are_topmost(first_arg_reg, uint32_t(argc) + 1);
         Bytecode opcode;
         switch(argc)
         {
@@ -828,6 +828,7 @@ namespace cl
                     thread, L"OverflowError",
                     L"special method calls support at most 3 arguments");
         }
+        assert_call_args_are_topmost(first_arg_reg, argc + 1);
         uint32_t cache_idx =
             CL_TRY(allocate_cache(code_obj->inline_caches.operator_caches));
         return emit_instruction(source_offset, opcode,
@@ -892,11 +893,7 @@ namespace cl
     {
         uint32_t start =
             CL_TRY(emit_instruction(source_offset, op, {operands..., 0}));
-        const auto &layout =
-            read_bytecode_header(code_obj->code.data() + start).layout();
-        int8_t offset = layout.relative_jump_operand_offset();
-        assert(offset >= 0 && offset + 2 == layout.length());
-        CL_TRY(target.add_relocation(start + offset));
+        CL_TRY(target.add_bytecode_relative_i16_relocation(start));
         return Expected<uint32_t>::ok(start);
     }
 
@@ -1216,10 +1213,8 @@ namespace cl
     CodeObjectBuilder::emit_call_runtime_intrinsic0(uint32_t source_offset,
                                                     RuntimeIntrinsic0 intrinsic)
     {
-        uint32_t result = emplace_back(
-            source_offset, uint8_t(Bytecode::CallRuntimeIntrinsic0));
-        emplace_back(source_offset, uint8_t(intrinsic));
-        return Expected<uint32_t>::ok(result);
+        return emit_instruction(source_offset, Bytecode::CallRuntimeIntrinsic0,
+                                {uint8_t(intrinsic)});
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_call_expanded(
@@ -1298,7 +1293,8 @@ namespace cl
         uint32_t keyword_names_idx)
     {
         assert_call_args_are_topmost(pair_reg + 1, n_pos_args + 1);
-        assert(n_kw_args == 0 || first_kw_value_reg + n_kw_args <= pair_reg);
+        assert(n_kw_args == 0 ||
+               int64_t(first_kw_value_reg) + n_kw_args <= pair_reg);
         uint32_t cache_idx =
             CL_TRY(allocate_cache(code_obj->inline_caches.keyword_call_caches));
         return emit_instruction(source_offset, Bytecode::CallMethodKeyword,
@@ -1391,7 +1387,9 @@ namespace cl
         code_obj->interpreter_above_fp_slots =
             code_obj->get_padded_n_parameters() + FrameHeaderSize;
         code_obj->interpreter_below_fp_slots = uint16_t(n_slots);
-        set_uint16(1, code_obj->interpreter_below_fp_slots);
+        write_operand(code_obj->code.data(),
+                      bytecode_info(Bytecode::Enter).format_info().operand(0),
+                      n_slots);
         finalized = true;
         return Expected<CodeObject *>::ok(code_obj);
     }
@@ -1424,15 +1422,6 @@ namespace cl
         return Expected<uint32_t>::ok(idx);
     }
 
-    uint32_t CodeObjectBuilder::emplace_back(uint32_t source_offset, uint8_t c)
-    {
-        assert_not_finalized();
-        uint32_t offset = code_obj->code.size();
-        code_obj->code.push_back(c);
-        code_obj->source_offsets.push_back(source_offset);
-        return offset;
-    }
-
     void CodeObjectBuilder::record_continuation_slots(Bytecode opcode)
     {
         switch(bytecode_info(opcode).compound_role)
@@ -1446,14 +1435,6 @@ namespace cl
             default:
                 break;
         }
-    }
-
-    Expected<uint32_t> CodeObjectBuilder::emit_opcode(uint32_t source_offset,
-                                                      Bytecode c)
-    {
-        assert(c != Bytecode::Invalid);
-        record_continuation_slots(c);
-        return Expected<uint32_t>::ok(emplace_back(source_offset, uint8_t(c)));
     }
 
     Expected<uint32_t>
@@ -1519,23 +1500,10 @@ namespace cl
         {
             Bytecode first =
                 op == Bytecode::Ldar ? Bytecode::Ldar0 : Bytecode::Star0;
-            return emit_opcode(source_offset, Bytecode(uint8_t(first) + index));
+            return emit_instruction(source_offset,
+                                    Bytecode(uint8_t(first) + index));
         }
         return emit_instruction(source_offset, op, {reg});
-    }
-
-    void CodeObjectBuilder::set_int16(uint32_t pos, int16_t v)
-    {
-        set_uint16(pos, uint16_t(v));
-    }
-
-    void CodeObjectBuilder::set_uint16(uint32_t pos, uint16_t v)
-    {
-        assert_not_finalized();
-        assert(pos < code_obj->code.size());
-        assert(code_obj->code.size() - pos >= sizeof(v));
-        code_obj->code[pos + 0] = (v >> 0) & 0xff;
-        code_obj->code[pos + 1] = (v >> 8) & 0xff;
     }
 
     void CodeObjectBuilder::set_exception_table_start_pc(uint32_t entry_idx,
