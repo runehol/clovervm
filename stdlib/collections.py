@@ -403,6 +403,27 @@ class ChainMap:
     parents = property(_get_parents)
 
 
+def _deque_index_bound(value):
+    if not isinstance(value, int):
+        value = __clover_call_special__(
+            value, "__index__", TypeError,
+            "slice indices must be integers or have an __index__ method",
+        )
+        if not isinstance(value, int):
+            raise TypeError("__index__ returned non-int")
+    return int.__index__(value)
+
+
+def _deque_clip_bound(bound, size):
+    if bound < 0:
+        bound += size
+        if bound < 0:
+            return 0
+    elif bound > size:
+        return size
+    return bound
+
+
 class deque:
     """A double-ended queue with an optional length limit."""
 
@@ -466,6 +487,46 @@ class deque:
 
     def extendleft(self, iterable, /):
         _deque_type._extend(self, iterable, left=True)
+
+    def count(self, value, /):
+        """Return the number of occurrences of value."""
+        if not isinstance(self, _deque_type):
+            raise TypeError("count requires a deque instance")
+        slots = self._deque_slots
+        head = self._deque_head
+        capacity = len(slots)
+        version = self._deque_version
+        matches = 0
+        for offset in range(self._deque_size):
+            item = slots[(head + offset) % capacity]
+            if item is value or item == value:
+                matches += 1
+            if version != self._deque_version:
+                raise RuntimeError("deque mutated during iteration")
+        return matches
+
+    def index(self, value, start=0, stop=2**63 - 1, /):
+        """Return the first index of value between start and stop."""
+        if not isinstance(self, _deque_type):
+            raise TypeError("index requires a deque instance")
+        start = _deque_index_bound(start)
+        stop = _deque_index_bound(stop)
+        # Bound callbacks can change both the length and the ring.
+        size = self._deque_size
+        start = _deque_clip_bound(start, size)
+        stop = _deque_clip_bound(stop, size)
+        slots = self._deque_slots
+        head = self._deque_head
+        capacity = len(slots)
+        version = self._deque_version
+        for offset in range(start, stop):
+            item = slots[(head + offset) % capacity]
+            # A match takes precedence over mutation for index.
+            if item is value or item == value:
+                return offset
+            if version != self._deque_version:
+                raise RuntimeError("deque mutated during iteration")
+        raise ValueError("deque.index(x): x not in deque")
 
     def clear(self, /):
         """Remove all elements from the deque."""

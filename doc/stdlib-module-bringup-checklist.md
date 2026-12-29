@@ -247,8 +247,9 @@ semantics. Comparison does not normalize indices. See the
 
 - Managed construction and reinitialization, length and truth testing,
   read-only `maxlen`, forward iteration, `append`, `appendleft`, `pop`,
-  `popleft`, `extend`, `extendleft`, `clear`, `reverse`, `rotate`, and shallow
-  `copy` follow the supported CPython 3.14.10 behavior. The list-backed ring
+  `popleft`, `extend`, `extendleft`, `clear`, `reverse`, `rotate`, `count`,
+  `index`, and shallow `copy` follow the supported CPython 3.14.10 behavior.
+  The list-backed ring
   grows geometrically, clears vacated slots, and retains peak capacity during
   steady-state end operations. `reverse()` swaps references in place. Active
   iterators continue at their existing offset in the new order. Clearing a
@@ -264,7 +265,13 @@ semantics. Comparison does not normalize indices. See the
 - `rotate(n=1, /)` uses the same integer conversion as `maxlen` and accepts
   signed 64-bit counts. It invalidates iterators on deques with two or
   more items, including zero shifts.
-- Reverse iteration, indexing and item mutation, other methods and
+- `count` and `index` search in logical order, checking identity before
+  equality. `index` converts its bounds left to right through the existing
+  special-method dispatch before reading the ring, then clips them to its
+  length. A strict int subclass returned by `__index__` is normalized without
+  CPython's deprecation warning. After a comparison completes, `count`
+  checks for mutation and `index` gives a successful match precedence.
+- Reverse iteration, subscript access and item mutation, other methods and
   protocols (including `__copy__`, pickle, and iterator length hints), and
   CPython's weak-reference and finalizer semantics are outside this slice. Storage is
   initialized by the managed `__init__`; CPython's allocation-only behavior
