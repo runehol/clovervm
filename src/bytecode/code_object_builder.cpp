@@ -356,19 +356,19 @@ namespace cl
     Expected<uint32_t>
     CodeObjectBuilder::emit_lda_global(uint32_t source_offset, uint8_t name_idx)
     {
-        uint8_t cache_idx = CL_TRY(allocate_module_global_read_cache());
-        return emit_opcode_constant_idx_cache_idx(
-            source_offset, Bytecode::LdaGlobal, name_idx, cache_idx);
+        uint32_t cache_idx = CL_TRY(
+            allocate_cache(code_obj->inline_caches.module_global_read_caches));
+        return emit_instruction(source_offset, Bytecode::LdaGlobal,
+                                {name_idx, cache_idx});
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_lda_global_to(
         uint32_t source_offset, uint8_t name_idx, RegisterIndex dst_reg)
     {
-        uint8_t cache_idx = CL_TRY(allocate_module_global_read_cache());
-        uint32_t result = CL_TRY(emit_opcode_constant_idx_cache_idx(
-            source_offset, Bytecode::LdaGlobalTo, name_idx, cache_idx));
-        emplace_back(source_offset, CL_TRY(encode_register_operand(dst_reg)));
-        return Expected<uint32_t>::ok(result);
+        uint32_t cache_idx = CL_TRY(
+            allocate_cache(code_obj->inline_caches.module_global_read_caches));
+        return emit_instruction(source_offset, Bytecode::LdaGlobalTo,
+                                {name_idx, cache_idx, dst_reg});
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_star(uint32_t source_offset,
@@ -388,9 +388,10 @@ namespace cl
     Expected<uint32_t>
     CodeObjectBuilder::emit_sta_global(uint32_t source_offset, uint8_t name_idx)
     {
-        uint8_t cache_idx = CL_TRY(allocate_module_global_mutation_cache());
-        return emit_opcode_constant_idx_cache_idx(
-            source_offset, Bytecode::StaGlobal, name_idx, cache_idx);
+        uint32_t cache_idx = CL_TRY(allocate_cache(
+            code_obj->inline_caches.module_global_mutation_caches));
+        return emit_instruction(source_offset, Bytecode::StaGlobal,
+                                {name_idx, cache_idx});
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_del_local(uint32_t source_offset,
@@ -807,7 +808,8 @@ namespace cl
         uint32_t source_offset, RegisterIndex base_reg, uint8_t name_idx,
         RegisterIndex pair_reg)
     {
-        uint8_t cache_idx = CL_TRY(allocate_attribute_read_cache());
+        uint32_t cache_idx = CL_TRY(
+            allocate_cache(code_obj->inline_caches.attribute_read_caches));
         return emit_instruction(source_offset, Bytecode::LoadMethod,
                                 {base_reg, name_idx, cache_idx, pair_reg});
     }
@@ -815,28 +817,28 @@ namespace cl
     Expected<uint32_t> CodeObjectBuilder::emit_load_attr(
         uint32_t source_offset, RegisterIndex receiver_reg, uint8_t name_idx)
     {
-        uint8_t cache_idx = CL_TRY(allocate_attribute_read_cache());
-        return emit_opcode_reg_constant_idx_cache_idx(
-            source_offset, Bytecode::LoadAttr, receiver_reg, name_idx,
-            cache_idx);
+        uint32_t cache_idx = CL_TRY(
+            allocate_cache(code_obj->inline_caches.attribute_read_caches));
+        return emit_instruction(source_offset, Bytecode::LoadAttr,
+                                {receiver_reg, name_idx, cache_idx});
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_store_attr(
         uint32_t source_offset, RegisterIndex receiver_reg, uint8_t name_idx)
     {
-        uint8_t cache_idx = CL_TRY(allocate_attribute_mutation_cache());
-        return emit_opcode_reg_constant_idx_cache_idx(
-            source_offset, Bytecode::StoreAttr, receiver_reg, name_idx,
-            cache_idx);
+        uint32_t cache_idx = CL_TRY(
+            allocate_cache(code_obj->inline_caches.attribute_mutation_caches));
+        return emit_instruction(source_offset, Bytecode::StoreAttr,
+                                {receiver_reg, name_idx, cache_idx});
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_del_attr(
         uint32_t source_offset, RegisterIndex receiver_reg, uint8_t name_idx)
     {
-        uint8_t cache_idx = CL_TRY(allocate_attribute_mutation_cache());
-        return emit_opcode_reg_constant_idx_cache_idx(
-            source_offset, Bytecode::DelAttr, receiver_reg, name_idx,
-            cache_idx);
+        uint32_t cache_idx = CL_TRY(
+            allocate_cache(code_obj->inline_caches.attribute_mutation_caches));
+        return emit_instruction(source_offset, Bytecode::DelAttr,
+                                {receiver_reg, name_idx, cache_idx});
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_call_special_method(
@@ -865,7 +867,8 @@ namespace cl
                     thread, L"OverflowError",
                     L"special method calls support at most 3 arguments");
         }
-        uint32_t cache_idx = CL_TRY(allocate_operator_cache());
+        uint32_t cache_idx =
+            CL_TRY(allocate_cache(code_obj->inline_caches.operator_caches));
         return emit_instruction(source_offset, opcode,
                                 {first_arg_reg, name_idx, cache_idx,
                                  missing_exception_type_idx,
@@ -884,7 +887,8 @@ namespace cl
         assert(size_t(info.cache_operand_index) == sizeof...(operands));
         assert(info.format_info().operand(sizeof...(operands)).kind ==
                BytecodeOperandKind::OperatorCache);
-        uint32_t cache_idx = CL_TRY(allocate_operator_cache());
+        uint32_t cache_idx =
+            CL_TRY(allocate_cache(code_obj->inline_caches.operator_caches));
         return emit_instruction(source_offset, op, {operands..., cache_idx});
     }
 
@@ -954,7 +958,8 @@ namespace cl
         else
             op = when == JumpOn::True ? Bytecode::JumpIfTrue
                                       : Bytecode::JumpIfFalse;
-        uint32_t cache_idx = CL_TRY(allocate_operator_cache());
+        uint32_t cache_idx =
+            CL_TRY(allocate_cache(code_obj->inline_caches.operator_caches));
         return emit_branch(source_offset, op, target, cache_idx);
     }
 
@@ -1474,41 +1479,16 @@ namespace cl
             vm->make_immortal_object_value<Function>(code, docstring));
     }
 
-    Expected<uint8_t> CodeObjectBuilder::allocate_attribute_read_cache()
+    template <typename Cache>
+    Expected<uint32_t>
+    CodeObjectBuilder::allocate_cache(std::vector<Cache> &caches)
     {
-        uint32_t idx = code_obj->inline_caches.attribute_read_caches.size();
-        uint8_t encoded_idx = CL_TRY(
-            check_u8_operand_index(thread, idx, L"attribute read cache table"));
-        code_obj->inline_caches.attribute_read_caches.emplace_back();
-        return Expected<uint8_t>::ok(encoded_idx);
-    }
-
-    Expected<uint8_t> CodeObjectBuilder::allocate_attribute_mutation_cache()
-    {
-        uint32_t idx = code_obj->inline_caches.attribute_mutation_caches.size();
-        uint8_t encoded_idx = CL_TRY(check_u8_operand_index(
-            thread, idx, L"attribute mutation cache table"));
-        code_obj->inline_caches.attribute_mutation_caches.emplace_back();
-        return Expected<uint8_t>::ok(encoded_idx);
-    }
-
-    Expected<uint8_t> CodeObjectBuilder::allocate_module_global_read_cache()
-    {
-        uint32_t idx = code_obj->inline_caches.module_global_read_caches.size();
-        uint8_t encoded_idx = CL_TRY(check_u8_operand_index(
-            thread, idx, L"module global read cache table"));
-        code_obj->inline_caches.module_global_read_caches.emplace_back();
-        return Expected<uint8_t>::ok(encoded_idx);
-    }
-
-    Expected<uint8_t> CodeObjectBuilder::allocate_module_global_mutation_cache()
-    {
-        uint32_t idx =
-            code_obj->inline_caches.module_global_mutation_caches.size();
-        uint8_t encoded_idx = CL_TRY(check_u8_operand_index(
-            thread, idx, L"module global mutation cache table"));
-        code_obj->inline_caches.module_global_mutation_caches.emplace_back();
-        return Expected<uint8_t>::ok(encoded_idx);
+        if(caches.size() > UINT32_MAX)
+            return Expected<uint32_t>::raise_exception(
+                thread, L"SystemError", L"Inline cache index out of range");
+        uint32_t idx = uint32_t(caches.size());
+        caches.emplace_back();
+        return Expected<uint32_t>::ok(idx);
     }
 
     Expected<uint8_t> CodeObjectBuilder::allocate_function_call_cache()
@@ -1518,18 +1498,6 @@ namespace cl
             check_u8_operand_index(thread, idx, L"function call cache table"));
         code_obj->inline_caches.function_call_caches.emplace_back();
         return Expected<uint8_t>::ok(encoded_idx);
-    }
-
-    Expected<uint32_t> CodeObjectBuilder::allocate_operator_cache()
-    {
-        auto &caches = code_obj->inline_caches.operator_caches;
-        if(caches.size() > UINT32_MAX)
-            return Expected<uint32_t>::raise_exception(
-                thread, L"SystemError",
-                L"operator cache table index out of range");
-        uint32_t idx = uint32_t(caches.size());
-        caches.emplace_back();
-        return Expected<uint32_t>::ok(idx);
     }
 
     Expected<uint8_t> CodeObjectBuilder::allocate_expanded_call_cache()
@@ -1644,17 +1612,6 @@ namespace cl
         return Expected<uint32_t>::ok(result);
     }
 
-    Expected<uint32_t> CodeObjectBuilder::emit_opcode_constant_idx_cache_idx(
-        uint32_t source_offset, Bytecode c, uint8_t constant_idx,
-        uint8_t cache_idx)
-    {
-        assert(c != Bytecode::Invalid);
-        uint32_t result = emplace_back(source_offset, uint8_t(c));
-        emplace_back(source_offset, constant_idx);
-        emplace_back(source_offset, cache_idx);
-        return Expected<uint32_t>::ok(result);
-    }
-
     Expected<uint32_t> CodeObjectBuilder::emit_opcode_constant_idx_reg(
         uint32_t source_offset, Bytecode c, uint8_t constant_idx,
         RegisterIndex reg)
@@ -1699,19 +1656,6 @@ namespace cl
         assert(c != Bytecode::Invalid);
         uint32_t result = emplace_back(source_offset, uint8_t(c));
         emplace_back(source_offset, target_idx);
-        return Expected<uint32_t>::ok(result);
-    }
-
-    Expected<uint32_t>
-    CodeObjectBuilder::emit_opcode_reg_constant_idx_cache_idx(
-        uint32_t source_offset, Bytecode c, RegisterIndex reg,
-        uint8_t constant_idx, uint8_t cache_idx)
-    {
-        assert(c != Bytecode::Invalid);
-        uint32_t result = emplace_back(source_offset, uint8_t(c));
-        emplace_back(source_offset, CL_TRY(encode_register_operand(reg)));
-        emplace_back(source_offset, constant_idx);
-        emplace_back(source_offset, cache_idx);
         return Expected<uint32_t>::ok(result);
     }
 

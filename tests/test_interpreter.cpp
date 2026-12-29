@@ -1978,6 +1978,43 @@ True
 )"));
 }
 
+TEST(Interpreter, global_reads_and_writes_widen_with_one_name)
+{
+    test::VmTestContext context;
+    std::wstring source;
+    for(int i = 0; i < 256; ++i)
+        source += L"value = 1\nvalue\n";
+    source += L"value = 42\nvalue\n";
+    EXPECT_EQ(Value::from_smi(42), context.run_file(source.c_str()));
+}
+
+TEST(Interpreter, wide_attribute_sites_replay_after_method_replacement)
+{
+    test::VmTestContext context;
+    std::wstring source = LR"(
+class C:
+    def method(self, value): return value + 1
+
+def f(obj, value):
+)";
+    for(int i = 0; i < 257; ++i)
+        source += L"    obj.x = value\n    result = obj.x\n";
+    source += LR"(
+    del obj.x
+    return obj.method(result)
+
+obj = C()
+assert f(obj, 11) == 12
+assert f(obj, 19) == 20
+def replacement(self, value): return value + 2
+C.method = replacement
+assert f(obj, 40) == 42
+assert not hasattr(obj, "x")
+True
+)";
+    EXPECT_EQ(Value::True(), context.run_file(source.c_str()));
+}
+
 TEST(Interpreter, operator_cache_widens_after_256_sites)
 {
     test::VmTestContext context;

@@ -272,8 +272,6 @@ def check_mixed_receivers():
                 assert part.__class__ is bytearray
 
 
-
-# Keep each code object below the existing 256 global-read-cache-site limit.
 check_split_arguments()
 check_split_values()
 check_independence()

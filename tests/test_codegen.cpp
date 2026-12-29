@@ -376,33 +376,6 @@ TEST(Codegen, code_object_builder_reuses_duplicate_constants)
     EXPECT_EQ(size_t(2), code_obj->constant_table.size());
 }
 
-TEST(Codegen, bytecode_cache_index_overflow_throws)
-{
-    test::VmTestContext test_context;
-    ThreadState::ActivationScope activation_scope(test_context.thread());
-    TValue<String> module_name =
-        test_context.vm().get_or_create_interned_string_value(L"module");
-    ModuleObject *module = test_context.make_test_module_object(
-        module_name, test_context.vm().global_builtins_module().raw_value());
-    TValue<String> code_name =
-        test_context.vm().get_or_create_interned_string_value(L"code");
-    CodeObjectBuilder builder(&test_context.vm(), nullptr,
-                              TValue<ModuleObject>::from_oop(module), nullptr,
-                              code_name);
-    uint32_t name_idx =
-        builder
-            .allocate_constant(
-                test_context.vm().get_or_create_interned_string_value(L"name"))
-            .value();
-    ASSERT_EQ(0u, name_idx);
-
-    for(uint32_t idx = 0; idx < 256; ++idx)
-    {
-        builder.emit_lda_global(0, uint8_t(name_idx)).value();
-    }
-    EXPECT_TRUE(builder.emit_lda_global(0, uint8_t(name_idx)).has_exception());
-}
-
 TEST(Codegen, relative_import_level_overflow_throws)
 {
     std::wstring source = L"from ";

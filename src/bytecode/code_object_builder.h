@@ -631,12 +631,9 @@ namespace cl
         friend class JumpTarget;
         friend class ExceptionTableRangeBuilder;
 
-        Expected<uint8_t> allocate_attribute_read_cache();
-        Expected<uint8_t> allocate_attribute_mutation_cache();
-        Expected<uint8_t> allocate_module_global_read_cache();
-        Expected<uint8_t> allocate_module_global_mutation_cache();
+        template <typename Cache>
+        Expected<uint32_t> allocate_cache(std::vector<Cache> &caches);
         Expected<uint8_t> allocate_function_call_cache();
-        Expected<uint32_t> allocate_operator_cache();
         Expected<uint8_t> allocate_keyword_call_cache();
         Expected<uint8_t> allocate_expanded_call_cache();
         template <typename... Operands>
@@ -651,10 +648,6 @@ namespace cl
         Expected<uint32_t> emit_opcode_constant_idx(uint32_t source_offset,
                                                     Bytecode c,
                                                     uint8_t constant_idx);
-        Expected<uint32_t>
-        emit_opcode_constant_idx_cache_idx(uint32_t source_offset, Bytecode c,
-                                           uint8_t constant_idx,
-                                           uint8_t cache_idx);
         Expected<uint32_t> emit_opcode_constant_idx_reg(uint32_t source_offset,
                                                         Bytecode c,
                                                         uint8_t constant_idx,
@@ -669,9 +662,6 @@ namespace cl
         Expected<uint32_t> emit_opcode_native_target_idx(uint32_t source_offset,
                                                          Bytecode c,
                                                          uint8_t target_idx);
-        Expected<uint32_t> emit_opcode_reg_constant_idx_cache_idx(
-            uint32_t source_offset, Bytecode c, RegisterIndex reg,
-            uint8_t constant_idx, uint8_t cache_idx);
         Expected<uint32_t> emit_expanded_call(Bytecode opcode,
                                               uint32_t source_offset,
                                               RegisterIndex target_reg,

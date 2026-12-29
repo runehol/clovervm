@@ -808,6 +808,111 @@ TEST(BytecodeBuilder, collection_width_and_source_span_follow_base_and_count)
     }
 }
 
+TEST(BytecodeBuilder, global_and_attribute_cache_indices_select_bundle_width)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<cache sites>"));
+    uint8_t name =
+        builder
+            .allocate_constant(context.vm()
+                                   .get_or_create_interned_string_value(L"x")
+                                   .raw_value())
+            .value();
+    struct Site
+    {
+        uint32_t index;
+        OperandWidth width;
+        uint32_t pc = 0;
+    };
+    Site sites[] = {{255, OperandWidth::Default},
+                    {256, OperandWidth::Wide16},
+                    {65535, OperandWidth::Wide16},
+                    {65536, OperandWidth::Wide32}};
+    {
+        CodeObjectBuilder::TemporaryReg regs(builder, 3);
+        uint32_t next = 0;
+        for(auto &site: sites)
+        {
+            while(next < site.index)
+            {
+                builder.emit_lda_global(0, name).value();
+                builder.emit_sta_global(0, name).value();
+                builder.emit_load_attr(0, regs[0], name).value();
+                builder.emit_store_attr(0, regs[0], name).value();
+                ++next;
+            }
+            site.pc = builder.emit_lda_global_to(0, name, regs[0]).value();
+            builder.emit_sta_global(0, name).value();
+            builder.emit_load_method(0, regs[0], name, regs[1]).value();
+            builder.emit_del_attr(0, regs[0], name).value();
+            ++next;
+        }
+    }
+    builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    for(const auto &site: sites)
+    {
+        uint32_t pc = site.pc;
+        for(Bytecode opcode: {Bytecode::LdaGlobalTo, Bytecode::StaGlobal,
+                              Bytecode::LoadMethod, Bytecode::DelAttr})
+        {
+            BytecodeInstruction op = decode_instruction(*code, pc);
+            ASSERT_EQ(opcode, op.encoded_opcode());
+            EXPECT_EQ(site.width, op.width());
+            EXPECT_EQ(
+                site.index,
+                op.operands()[bytecode_info(opcode).cache_operand_index].value);
+            if(opcode == Bytecode::LoadMethod)
+            {
+                ASSERT_TRUE(op.continuation_pc_offset().has_value());
+                EXPECT_EQ(site.width, decode_instruction(
+                                          *code, *op.continuation_pc_offset())
+                                          .width());
+            }
+            pc = op.next_pc_offset();
+        }
+    }
+}
+
+TEST(BytecodeBuilder, distant_registers_widen_small_global_and_attribute_sites)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(&context.vm(), nullptr,
+                              context.vm().global_builtins_module(), nullptr,
+                              context.vm().get_or_create_interned_string_value(
+                                  L"<distant receiver>"));
+    uint8_t name =
+        builder
+            .allocate_constant(context.vm()
+                                   .get_or_create_interned_string_value(L"x")
+                                   .raw_value())
+            .value();
+    uint32_t pc = builder.size();
+    {
+        CodeObjectBuilder::TemporaryReg regs(builder, 32769);
+        builder.emit_lda_global_to(0, name, regs[128]).value();
+        builder.emit_store_attr(0, regs[32768], name).value();
+        builder.emit_load_attr(0, regs[128], name).value();
+        builder.emit_del_attr(0, regs[32768], name).value();
+    }
+    builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    for(int offset: {-129, -32769, -129, -32769})
+    {
+        BytecodeInstruction op = decode_instruction(*code, pc);
+        EXPECT_EQ(offset == -129 ? OperandWidth::Wide16 : OperandWidth::Wide32,
+                  op.width());
+        size_t reg = op.encoded_opcode() == Bytecode::LdaGlobalTo ? 2 : 0;
+        EXPECT_EQ(offset, code->frame_offset_for_register(
+                              op.operands()[reg].register_index()));
+        pc = op.next_pc_offset();
+    }
+}
+
 TEST(BytecodeBuilder, operator_cache_width_scales_the_whole_bundle)
 {
     test::VmTestContext context;
