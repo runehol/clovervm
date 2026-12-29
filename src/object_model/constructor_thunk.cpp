@@ -280,8 +280,8 @@ namespace cl
         NativeFunctionTarget target{};
         target.fixed2 = capture_constructor_exception_args;
         uint32_t target_idx = CL_TRY(code.add_native_function_target(target));
-        CL_TRY(code.emit_call_intrinsic(0, Bytecode::CallIntrinsic2,
-                                        uint8_t(target_idx)));
+        CL_TRY(
+            code.emit_call_intrinsic(0, Bytecode::CallIntrinsic2, target_idx));
         CL_TRY(code.emit_return_or_raise_exception(0));
         return code.finalize();
     }
@@ -361,8 +361,8 @@ namespace cl
         NativeFunctionTarget target{};
         target.fixed3 = prepare_os_error_new;
         uint32_t target_idx = CL_TRY(code.add_native_function_target(target));
-        CL_TRY(code.emit_call_intrinsic(0, Bytecode::CallIntrinsic3,
-                                        uint8_t(target_idx)));
+        CL_TRY(
+            code.emit_call_intrinsic(0, Bytecode::CallIntrinsic3, target_idx));
         CL_TRY(code.emit_return_or_raise_exception(0));
         return code.finalize();
     }
@@ -378,8 +378,8 @@ namespace cl
         NativeFunctionTarget target{};
         target.fixed2 = finish_os_error_new;
         uint32_t target_idx = CL_TRY(code.add_native_function_target(target));
-        CL_TRY(code.emit_call_intrinsic(0, Bytecode::CallIntrinsic2,
-                                        uint8_t(target_idx)));
+        CL_TRY(
+            code.emit_call_intrinsic(0, Bytecode::CallIntrinsic2, target_idx));
         CL_TRY(code.emit_return_or_raise_exception(0));
         return code.finalize();
     }
@@ -467,8 +467,7 @@ namespace cl
         NativeFunctionTarget target{};
         target.fixed1 = allocator;
         uint32_t idx = CL_TRY(code.add_native_function_target(target));
-        CL_TRY(code.emit_call_intrinsic(0, Bytecode::CallIntrinsic1,
-                                        uint8_t(idx)));
+        CL_TRY(code.emit_call_intrinsic(0, Bytecode::CallIntrinsic1, idx));
         CL_TRY(code.emit_return_or_raise_exception(0));
         return code.finalize();
     }

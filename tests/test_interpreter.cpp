@@ -7812,21 +7812,42 @@ TEST(Interpreter, call_non_callable_unwinds_nested_frames)
                         L"TypeError", L"object is not callable");
 }
 
-static void widen_native_test_thunk(TValue<Function> function, Bytecode prefix)
+static TValue<Function> make_native_test_thunk(VirtualMachine *vm,
+                                               TValue<Function> original,
+                                               uint32_t index,
+                                               OperandWidth width)
 {
-    CodeObject *code = function.extract()->code_object.extract();
-    size_t start = bytecode_length(Bytecode::Enter);
-    Bytecode opcode = Bytecode(code->code.at(start));
-    ASSERT_EQ(BytecodeFormat::NativeTarget, bytecode_info(opcode).format);
-    ASSERT_EQ(1u, code->native_function_targets.size());
-    int32_t index = prefix == Bytecode::Wide16 ? 256 : 65536;
-    NativeFunctionTarget target = code->native_function_targets.front();
-    code->native_function_targets.assign(index, NativeFunctionTarget{});
-    code->native_function_targets.push_back(target);
-    code->code.resize(start);
-    append_wide(code, prefix, opcode, {index});
-    code->code.push_back(uint8_t(Bytecode::ReturnOrRaiseException));
-    code->source_offsets.resize(code->code.size());
+    CodeObject *source = original.extract()->code_object.extract();
+    Bytecode opcode =
+        decode_instruction(*source, bytecode_length(Bytecode::Enter))
+            .encoded_opcode();
+    CodeObjectBuilder builder(
+        vm, nullptr, vm->global_builtins_module(), nullptr,
+        vm->get_or_create_interned_string_value(L"<native test>"));
+    builder.function_signature() = source->function_signature;
+    for(uint32_t i = 0; i < index; ++i)
+        builder.add_native_function_target({}).value();
+    uint32_t target =
+        builder
+            .add_native_function_target(source->native_function_targets.at(0))
+            .value();
+    EXPECT_EQ(index, target);
+    uint32_t pc;
+    if(opcode >= Bytecode::CallExtension0 && opcode <= Bytecode::CallExtension7)
+    {
+        CodeObjectBuilder::TemporaryReg handles(
+            builder, native_handle_detail::frame_handle_cell_count);
+        pc = builder.emit_call_extension(0, opcode, target).value();
+    }
+    else
+        pc = builder.emit_call_intrinsic(0, opcode, target).value();
+    builder.emit_return_or_raise_exception(0).value();
+    TValue<Function> function = builder.finalize_immortal_function(vm).value();
+    BytecodeInstruction call =
+        decode_instruction(*function.extract()->code_object.extract(), pc);
+    EXPECT_EQ(width, call.width());
+    EXPECT_EQ(index, call.operands()[0].value);
+    return function;
 }
 
 template <typename... Args>
@@ -7854,18 +7875,22 @@ TEST(Interpreter, wide_native_targets_preserve_argument_order)
     auto check = [&](auto intrinsic, auto extension, int expected,
                      auto... args) {
         SCOPED_TRACE(sizeof...(args));
-        for(Bytecode prefix: {Bytecode::Wide16, Bytecode::Wide32})
+        TValue<Function> native =
+            make_intrinsic_function(&context.vm(), intrinsic).value();
+        TValue<Function> ext =
+            make_extension_function(&context.vm(), name, extension,
+                                    Optional<TValue<String>>::none())
+                .value();
+        for(TValue<Function> original: {native, ext})
         {
-            SCOPED_TRACE(bytecode_name(prefix));
-            TValue<Function> native =
-                make_intrinsic_function(&context.vm(), intrinsic).value();
-            TValue<Function> ext =
-                make_extension_function(&context.vm(), name, extension,
-                                        Optional<TValue<String>>::none())
-                    .value();
-            for(TValue<Function> function: {native, ext})
+            for(auto [index, width]: {std::pair{255u, OperandWidth::Default},
+                                      std::pair{256u, OperandWidth::Wide16},
+                                      std::pair{65535u, OperandWidth::Wide16},
+                                      std::pair{65536u, OperandWidth::Wide32}})
             {
-                widen_native_test_thunk(function, prefix);
+                SCOPED_TRACE(index);
+                TValue<Function> function = make_native_test_thunk(
+                    &context.vm(), original, index, width);
                 EXPECT_EQ(Value::from_smi(expected),
                           thread->call_clovervm_function(
                               function, Value::from_smi(args)...));
@@ -7899,13 +7924,14 @@ TEST(Interpreter, wide_native_target_propagates_pending_exception)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    for(Bytecode prefix: {Bytecode::Wide16, Bytecode::Wide32})
+    TValue<Function> original =
+        make_intrinsic_function(&context.vm(), native_stop_iteration_with_value)
+            .value();
+    for(auto [index, width]: {std::pair{256u, OperandWidth::Wide16},
+                              std::pair{65536u, OperandWidth::Wide32}})
     {
         TValue<Function> native =
-            make_intrinsic_function(&context.vm(),
-                                    native_stop_iteration_with_value)
-                .value();
-        widen_native_test_thunk(native, prefix);
+            make_native_test_thunk(&context.vm(), original, index, width);
         ASSERT_TRUE(
             thread->call_clovervm_function(native).is_exception_marker());
         EXPECT_EQ(L"StopIteration: 123",

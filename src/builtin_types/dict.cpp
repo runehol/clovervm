@@ -499,7 +499,7 @@ namespace cl
     }
 
     static Expected<void> emit_native_error(CodeObjectBuilder &code,
-                                            uint8_t target_idx)
+                                            uint32_t target_idx)
     {
         CL_TRY(
             code.emit_call_intrinsic(0, Bytecode::CallIntrinsic0, target_idx));
@@ -514,7 +514,7 @@ namespace cl
     }
 
     static Expected<void> emit_missing_key_error(CodeObjectBuilder &code,
-                                                 uint8_t target_idx)
+                                                 uint32_t target_idx)
     {
         CL_TRY(
             code.emit_call_intrinsic(0, Bytecode::CallIntrinsic2, target_idx));
@@ -568,11 +568,12 @@ namespace cl
             CL_TRY(code.allocate_constant(Value::NotImplemented()));
         NativeFunctionTarget receiver_error;
         receiver_error.fixed0 = dict_equal_receiver_error;
-        uint8_t receiver_error_idx =
+        uint32_t receiver_error_idx =
             CL_TRY(code.add_native_function_target(receiver_error));
         NativeFunctionTarget size_target;
         size_target.fixed2 = dict_sizes_match;
-        uint8_t size_idx = CL_TRY(code.add_native_function_target(size_target));
+        uint32_t size_idx =
+            CL_TRY(code.add_native_function_target(size_target));
         {
             CodeObjectBuilder::TemporaryReg temps(code, 10);
             RegisterIndex index = temps[0];
@@ -684,7 +685,7 @@ namespace cl
             CL_TRY(code.allocate_constant(Value::NotImplemented()));
         NativeFunctionTarget receiver_error;
         receiver_error.fixed0 = dict_not_equal_receiver_error;
-        uint8_t receiver_error_idx =
+        uint32_t receiver_error_idx =
             CL_TRY(code.add_native_function_target(receiver_error));
         JumpTarget receiver_ok(&code);
         CL_TRY(code.emit_ldar(0, 0));
@@ -765,11 +766,11 @@ namespace cl
             vm->get_or_create_interned_string_value(L"object is unhashable")));
         NativeFunctionTarget receiver_error_target;
         receiver_error_target.fixed0 = receiver_error_function;
-        uint8_t receiver_error_target_idx =
+        uint32_t receiver_error_target_idx =
             CL_TRY(code.add_native_function_target(receiver_error_target));
         NativeFunctionTarget key_error_target;
         key_error_target.fixed2 = dict_method_missing_key_error;
-        uint8_t key_error_target_idx =
+        uint32_t key_error_target_idx =
             CL_TRY(code.add_native_function_target(key_error_target));
 
         {
@@ -1029,7 +1030,7 @@ namespace cl
             vm->get_or_create_interned_string_value(L"object is unhashable")));
         NativeFunctionTarget receiver_error_target;
         receiver_error_target.fixed0 = receiver_error_function;
-        uint8_t receiver_error_target_idx =
+        uint32_t receiver_error_target_idx =
             CL_TRY(code.add_native_function_target(receiver_error_target));
 
         {
@@ -1156,11 +1157,11 @@ namespace cl
         }
         NativeFunctionTarget receiver_error_target;
         receiver_error_target.fixed0 = receiver_error_function;
-        uint8_t receiver_error_target_idx =
+        uint32_t receiver_error_target_idx =
             CL_TRY(code.add_native_function_target(receiver_error_target));
         NativeFunctionTarget key_error_target;
         key_error_target.fixed2 = dict_method_missing_key_error;
-        uint8_t key_error_target_idx =
+        uint32_t key_error_target_idx =
             CL_TRY(code.add_native_function_target(key_error_target));
 
         {
@@ -1340,11 +1341,11 @@ namespace cl
         code.configure_positional_function(4);
         NativeFunctionTarget normalize_target;
         normalize_target.fixed2 = normalize_call_keyword_key;
-        uint8_t normalize_idx =
+        uint32_t normalize_idx =
             CL_TRY(code.add_native_function_target(normalize_target));
         NativeFunctionTarget hash_target;
         hash_target.fixed2 = normalized_call_keyword_hash;
-        uint8_t hash_idx_target =
+        uint32_t hash_idx_target =
             CL_TRY(code.add_native_function_target(hash_target));
         {
             CodeObjectBuilder::TemporaryReg scratch(code, 7);
@@ -1474,7 +1475,7 @@ namespace cl
             CL_TRY(code.allocate_constant(Value::from_oop(vm->str_class())));
         NativeFunctionTarget target;
         target.fixed2 = call_keyword_duplicate_error;
-        uint8_t error_target = CL_TRY(code.add_native_function_target(target));
+        uint32_t error_target = CL_TRY(code.add_native_function_target(target));
         uint32_t str_name = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"__str__")));
         uint32_t type_error = CL_TRY(
@@ -1521,10 +1522,11 @@ namespace cl
             vm->call_keyword_error_function().raw_value()));
         NativeFunctionTarget size_target;
         size_target.fixed3 = call_keyword_source_size;
-        uint8_t size_idx = CL_TRY(code.add_native_function_target(size_target));
+        uint32_t size_idx =
+            CL_TRY(code.add_native_function_target(size_target));
         NativeFunctionTarget mutated_target;
         mutated_target.fixed0 = call_keyword_source_mutated;
-        uint8_t mutated_idx =
+        uint32_t mutated_idx =
             CL_TRY(code.add_native_function_target(mutated_target));
         {
             CodeObjectBuilder::TemporaryReg temps(code, 7);
@@ -1603,7 +1605,8 @@ namespace cl
             vm->call_keyword_error_function().raw_value()));
         NativeFunctionTarget hash_target;
         hash_target.fixed4 = call_keyword_add_hash;
-        uint8_t hash_idx = CL_TRY(code.add_native_function_target(hash_target));
+        uint32_t hash_idx =
+            CL_TRY(code.add_native_function_target(hash_target));
         {
             CodeObjectBuilder::TemporaryReg temps(code, 3);
             RegisterIndex hash = temps[0];

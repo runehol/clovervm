@@ -576,9 +576,11 @@ namespace cl
         Expected<uint32_t> emit_import_from(uint32_t source_offset,
                                             uint32_t name_idx);
         Expected<uint32_t> emit_call_intrinsic(uint32_t source_offset,
-                                               Bytecode op, uint8_t target_idx);
+                                               Bytecode op,
+                                               uint32_t target_idx);
         Expected<uint32_t> emit_call_extension(uint32_t source_offset,
-                                               Bytecode op, uint8_t target_idx);
+                                               Bytecode op,
+                                               uint32_t target_idx);
         Expected<uint32_t>
         emit_call_runtime_intrinsic0(uint32_t source_offset,
                                      RuntimeIntrinsic0 intrinsic);
@@ -615,7 +617,7 @@ namespace cl
         {
             return allocate_constant(val.raw_value());
         }
-        Expected<uint8_t>
+        Expected<uint32_t>
         add_native_function_target(NativeFunctionTarget target);
 
         void reserve_parameter_slots_and_frame_header();
@@ -646,9 +648,6 @@ namespace cl
         Expected<uint32_t> emit_register_transfer(uint32_t source_offset,
                                                   Bytecode op,
                                                   RegisterIndex reg);
-        Expected<uint32_t> emit_opcode_native_target_idx(uint32_t source_offset,
-                                                         Bytecode c,
-                                                         uint8_t target_idx);
         Expected<uint32_t> emit_expanded_call(Bytecode opcode,
                                               uint32_t source_offset,
                                               RegisterIndex target_reg,

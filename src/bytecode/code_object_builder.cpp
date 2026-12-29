@@ -9,30 +9,10 @@
 #include <array>
 #include <exception>
 #include <stdexcept>
-#include <string>
 #include <utility>
 
 namespace cl
 {
-    namespace
-    {
-        static constexpr uint32_t kMaxU8Operand = 255;
-
-        Expected<uint8_t> check_u8_operand_index(ThreadState *thread,
-                                                 uint32_t idx,
-                                                 const wchar_t *table_name)
-        {
-            if(idx > kMaxU8Operand)
-            {
-                std::wstring message = table_name;
-                message += L" index out of range";
-                return Expected<uint8_t>::raise_exception(
-                    thread, L"SystemError", message.c_str());
-            }
-            return Expected<uint8_t>::ok(uint8_t(idx));
-        }
-    }  // namespace
-
     JumpTarget::~JumpTarget()
     {
         if(std::uncaught_exceptions() > 0 ||
@@ -1210,26 +1190,26 @@ namespace cl
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_call_intrinsic(uint32_t source_offset, Bytecode op,
-                                           uint8_t target_idx)
+                                           uint32_t target_idx)
     {
         assert(
             op == Bytecode::CallIntrinsic0 || op == Bytecode::CallIntrinsic1 ||
             op == Bytecode::CallIntrinsic2 || op == Bytecode::CallIntrinsic3 ||
             op == Bytecode::CallIntrinsic4 || op == Bytecode::CallIntrinsic5 ||
             op == Bytecode::CallIntrinsic6 || op == Bytecode::CallIntrinsic7);
-        return emit_opcode_native_target_idx(source_offset, op, target_idx);
+        return emit_instruction(source_offset, op, {target_idx});
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_call_extension(uint32_t source_offset, Bytecode op,
-                                           uint8_t target_idx)
+                                           uint32_t target_idx)
     {
         assert(
             op == Bytecode::CallExtension0 || op == Bytecode::CallExtension1 ||
             op == Bytecode::CallExtension2 || op == Bytecode::CallExtension3 ||
             op == Bytecode::CallExtension4 || op == Bytecode::CallExtension5 ||
             op == Bytecode::CallExtension6 || op == Bytecode::CallExtension7);
-        return emit_opcode_native_target_idx(source_offset, op, target_idx);
+        return emit_instruction(source_offset, op, {target_idx});
     }
 
     Expected<uint32_t>
@@ -1344,14 +1324,16 @@ namespace cl
         return Expected<uint32_t>::ok(idx);
     }
 
-    Expected<uint8_t>
+    Expected<uint32_t>
     CodeObjectBuilder::add_native_function_target(NativeFunctionTarget target)
     {
-        uint32_t idx = code_obj->native_function_targets.size();
-        uint8_t encoded_idx = CL_TRY(check_u8_operand_index(
-            thread, idx, L"native function target table"));
+        if(code_obj->native_function_targets.size() > UINT32_MAX)
+            return Expected<uint32_t>::raise_exception(
+                thread, L"SystemError",
+                L"native function target table index out of range");
+        uint32_t idx = uint32_t(code_obj->native_function_targets.size());
         code_obj->native_function_targets.push_back(target);
-        return Expected<uint8_t>::ok(encoded_idx);
+        return Expected<uint32_t>::ok(idx);
     }
 
     uint32_t CodeObjectBuilder::add_exception_table_entry(JumpTarget &start,
@@ -1540,15 +1522,6 @@ namespace cl
             return emit_opcode(source_offset, Bytecode(uint8_t(first) + index));
         }
         return emit_instruction(source_offset, op, {reg});
-    }
-
-    Expected<uint32_t> CodeObjectBuilder::emit_opcode_native_target_idx(
-        uint32_t source_offset, Bytecode c, uint8_t target_idx)
-    {
-        assert(c != Bytecode::Invalid);
-        uint32_t result = emplace_back(source_offset, uint8_t(c));
-        emplace_back(source_offset, target_idx);
-        return Expected<uint32_t>::ok(result);
     }
 
     void CodeObjectBuilder::set_int16(uint32_t pos, int16_t v)
