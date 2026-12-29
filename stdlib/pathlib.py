@@ -316,6 +316,16 @@ def _path_stat_or_none(path, follow_symlinks):
         return None
 
 
+def _move_path(operation, path, target):
+    source = str(path)
+    if isinstance(target, PurePosixPath):
+        operation(source, str(target))
+        return target
+    # Preserve the spelling for the syscall and construct the result after it succeeds.
+    operation(source, target)
+    return path.__class__(target)
+
+
 class Path(PurePosixPath):
     """A POSIX path with filesystem resolution and file I/O."""
 
@@ -393,6 +403,18 @@ class Path(PurePosixPath):
         import os
 
         os.rmdir(str(self))
+
+    def rename(self, target):
+        """Rename this path and return the target path."""
+        import os
+
+        return _move_path(os.rename, self, target)
+
+    def replace(self, target):
+        """Move this path over the target if it exists and return the target path."""
+        import os
+
+        return _move_path(os.replace, self, target)
 
     def open(self, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
         """Open this path through the shared stream factory."""
