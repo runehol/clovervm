@@ -2002,26 +2002,6 @@ namespace cl
         return {fp[operand], saved_operand};
     }
 
-    static ALWAYSINLINE void save_binary_operator_continuation(
-        Value *fp, CodeObject *code_object, const uint8_t *continuation_pc,
-        uint32_t resume_index, Value operand0, Value operand1)
-    {
-        BytecodeHeader continuation = read_bytecode_header(continuation_pc);
-        if(continuation.opcode == Bytecode::CheckOperatorNotImplemented)
-        {
-            const uint8_t *operator_pc = binary_operator_pc_for_retry(
-                continuation_pc, continuation.width);
-            BytecodeHeader head = read_bytecode_header(operator_pc);
-            assert(head.width == continuation.width);
-            Value operand =
-                head.layout().operand(0).kind == BytecodeOperandKind::Smi
-                    ? operand0
-                    : operand1;
-            setup_operator_continuation_prefix(
-                continuation_slots(fp, code_object), resume_index, operand);
-        }
-    }
-
     static ALWAYSINLINE DispatchTableEntry
     enter_binary_operator_untrusted_function(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
@@ -2033,9 +2013,6 @@ namespace cl
         assert(entry.function != nullptr);
         assert(entry.n_args == 1 || entry.n_args == 2);
 
-        save_binary_operator_continuation(fp, code_object, continuation_pc,
-                                          descriptor.resume_index, operand0,
-                                          operand1);
         bool reflected = operator_step_action_is_reflected(descriptor.action);
         Value other = reflected ? operand0 : operand1;
         Value self = entry.has_self ? (reflected ? operand1 : operand0)
@@ -2064,9 +2041,6 @@ namespace cl
         assert(entry.n_args == 1 || entry.n_args == 2);
         assert(entry.resume_index != UINT32_MAX);
 
-        save_binary_operator_continuation(fp, code_object, continuation_pc,
-                                          entry.resume_index, operand0,
-                                          operand1);
         bool reflected = entry.reflected_untrusted_call;
         Value other = reflected ? operand0 : operand1;
         Value self = entry.has_self ? (reflected ? operand1 : operand0)
@@ -2211,10 +2185,12 @@ namespace cl
         install_operator_cache_if_cacheable(thread, owner, cache, descriptor);
     }
 
+    template <NotImplementedPolicy Policy>
     static ALWAYSINLINE DispatchTableEntry dispatch_binary_operator_walk_result(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
         CodeObject *&code_object, Value &accumulator, Value operand0,
-        Value operand1, const OperatorWalkDescriptor &descriptor,
+        Value operand1, Value saved_operand,
+        const OperatorWalkDescriptor &descriptor,
         const uint8_t *continuation_pc, const uint8_t *next_pc,
         OperatorInlineCache *cache)
     {
@@ -2223,6 +2199,10 @@ namespace cl
             case OperatorWalkStatus::CallUntrustedFunction:
                 install_operator_cache_if_cacheable(thread, code_object, cache,
                                                     descriptor);
+                if constexpr(Policy == NotImplementedPolicy::ContinueWalk)
+                    setup_operator_continuation_prefix(
+                        continuation_slots(fp, code_object),
+                        descriptor.resume_index, saved_operand);
                 return enter_binary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object,
                     descriptor, operand0, operand1, continuation_pc);
@@ -2545,6 +2525,11 @@ namespace cl
             }
             if(likely(cache.function != nullptr))
             {
+                // The accumulator holds the left operand for immediates
+                // and the right operand for register forms.
+                setup_operator_continuation_prefix(
+                    continuation_slots(fp, code_object), cache.resume_index,
+                    accumulator);
                 return enter_cached_binary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object, cache,
                     operand0, operand1, continuation_pc);
@@ -2564,9 +2549,11 @@ namespace cl
         // The walk can re-enter managed code and rewrite our operand sources.
         const auto [left, right] =
             read_binary_operator_operands(fp, pc, head, accumulator);
-        return dispatch_binary_operator_walk_result(
+        return dispatch_binary_operator_walk_result<
+            NotImplementedPolicy::ContinueWalk>(
             thread, fp, pc, dispatch, code_object, accumulator, left, right,
-            descriptor, pc + continuation_offset, pc + next_offset, &cache);
+            accumulator, descriptor, pc + continuation_offset, pc + next_offset,
+            &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry dispatch_cached_ternary_pow(
@@ -2659,9 +2646,11 @@ namespace cl
                 thread, table_id, 0, OperatorCacheability::CacheableDirectOnly,
                 operand0, operand1, Value::not_present(),
                 {fp, pc, code_object, accumulator});
-        return dispatch_binary_operator_walk_result(
+        return dispatch_binary_operator_walk_result<
+            NotImplementedPolicy::ReturnValue>(
             thread, fp, pc, dispatch, code_object, accumulator, operand0,
-            operand1, descriptor, pc + next_offset, pc + next_offset, &cache);
+            operand1, Value::not_present(), descriptor, pc + next_offset,
+            pc + next_offset, &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -2839,13 +2828,17 @@ namespace cl
                 thread, table_id, resume_index,
                 OperatorCacheability::Uncacheable, operand0, operand1,
                 Value::not_present(), {fp, pc, code_object, accumulator});
+        // The accumulator now holds NotImplemented. Reload the saved
+        // operand after descriptor binding, including for a further retry.
+        Value saved_operand = continuation_slots(fp, code_object)[-1];
         const auto [left, right] = read_binary_operator_operands(
-            fp, pc + operator_offset, head,
-            continuation_slots(fp, code_object)[-1]);
+            fp, pc + operator_offset, head, saved_operand);
         DispatchTableEntry next_dispatch_fun =
-            dispatch_binary_operator_walk_result(
+            dispatch_binary_operator_walk_result<
+                NotImplementedPolicy::ContinueWalk>(
                 thread, fp, pc, dispatch, code_object, accumulator, left, right,
-                descriptor, pc, pc + continuation.layout().length(), nullptr);
+                saved_operand, descriptor, pc,
+                pc + continuation.layout().length(), nullptr);
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
@@ -3998,10 +3991,8 @@ namespace cl
         Value b = immediate ? Value::from_smi(operand) : accumulator;
         DispatchTableEntry next_dispatch_fun =
             dispatch_cached_reflectable_binary_operator(
-                thread, fp, pc, dispatch, code_object, accumulator,
-
-                cache_idx, a, b, pc + Layout.entry_length(),
-                pc + Layout.length());
+                thread, fp, pc, dispatch, code_object, accumulator, cache_idx,
+                a, b, pc + Layout.entry_length(), pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
