@@ -10,75 +10,40 @@
 | Validated against | `fec916c0` (2026-12-26), current code only |
 | Supersedes | N/A |
 
-Can we put Python frames on the native stack and keep writing the interpreter
-in C++? The promising observation is that **we only need control of the stack
-pointer at frame transitions**. An opcode handler can spill registers, create
-a native frame and call C++ helpers. If it ends in a guaranteed tail call to a
-small assembly routine, its temporary frame is gone when that routine starts.
-The routine can then reserve or release a Python frame and hand control back
-to C++.
+The proposal puts Python frames on the native stack on every port,
+including interpreter-only builds. C++ retains opcode dispatch, argument
+binding, exception search and root publication. Each port supplies assembly
+for stack transitions. The [current dual-stack convention](function-calling-convention.md)
+remains in effect until the proposal is implemented.
 
-The [current calling convention](function-calling-convention.md) deliberately
-prepared for a single stack. Frames grow down, have 16-byte alignment and own
-their parameters. The first two header words have room for a previous frame
-pointer and a machine return address. The question left open by that layout
-was how to let Clang and the VM take turns managing the same stack.
+**A caller supplies arguments and a machine return address. The callee
+owns frame allocation and can allocate nothing.** Optimize for direct
+JIT-to-JIT calls using the platform's argument and result registers.
+An interpreted caller uses the same return mechanism, with two guaranteed
+tail transfers to give assembly control of the stack.
 
-Today the AArch64 JIT keeps the managed frame in `x21` while `sp` and `x29`
-serve the platform ABI. If compiled code can use `x29` for both purposes, the
-allocator could gain one general-purpose register. The interpreter can keep
-passing its own frame pointer in `x21` even then. Placing `sp` at the low end
-of the frame in both engines also lets generated code reach deep spills
-with positive offsets, a concrete benefit even if we keep `x21`.
-The performance impact depends on transition costs, argument binding and
-spill frequency. We have no measurements of a unified implementation.
+```text
+C++ opcode       Resolve the function and select the binding strategy
+    musttail →   Reserve outgoing slots in assembly
+    branch   →   Bind in C++ and save the caller's bytecode continuation
+    musttail →   Call the target entry from the shared assembly stub
+        ├─ Interpreted entry adopts the slots and builds the rest of the frame
+        └─ JIT entry loads registers and releases the slots for a register call
+    return   →   Resume the caller at the shared stub's machine return address
+```
 
-## One stack on every platform
+The call-site cache chooses **how to bind**. The target code object chooses
+**how to execute**. Compiling a function changes the second decision
+without changing the first. No binding routine needs an execution-tier
+variant.
 
-**Every port uses the native stack for Python frames, including ports
-without a JIT.** Enabling or disabling compilation leaves the interpreter's
-stack model unchanged. An x86-64 port, for example, can run the interpreter
-on a single stack before it has a code generator.
+## Stack ownership at dispatch
 
-This makes a small amount of assembly part of porting the interpreter.
-Each port must implement native entry and exit, interpreted frame allocation
-and release, and transfer to an exception handler under its platform ABI.
-Shared C++ retains argument binding, opcode dispatch, exception lookup and
-root publication. The exact division into assembly routines can vary by ABI.
-
-We accept that porting cost to avoid maintaining a separate dual-stack
-fallback with different rules for when argument slots become writable,
-where native callbacks allocate frames and how unwinding restores callers.
-
-## The callee owns frame allocation
-
-**The caller prepares the arguments and supplies a continuation. The callee
-decides how much stack space to allocate, including zero.** A call site
-needs the argument convention and an entry point. It should never need the
-callee's local count, spill extent or frame shape.
-
-The [current callee-owned convention](callee-owned-frame-convention.md)
-gives each callee its own parameter slots. Today the caller still computes
-the destination frame and writes those slots before choosing compiled entry.
-The proposed interpreter reserves only the outgoing arguments. Once it
-knows the function, it knows the parameter count even before binding.
-The callee still owns the decision to allocate a frame.
-
-- **Interpreted entry** adopts the outgoing area as its parameter slots
-  and extends the stack for the header and below-FP storage.
-- **Compiled entry** consumes the arguments according to its ABI. For a
-  register-only call the adapter releases the outgoing area before jumping
-  to the compiled body. An eligible leaf can return directly.
-
-The callee releases what it allocated. The caller resumes without having to
-distinguish these cases. The interpreter can supply bound arguments as a
-vector to either entry path. Compiled callers can use the compiled ABI
-directly.
-
-## Where C++ gives up the stack
-
-Consider two consecutive handlers in the same Python function. On AArch64
-the proposed layout during execution of the first handler is
+An opcode handler may spill, establish a temporary frame and call helpers.
+[Clang's `musttail`](https://clang.llvm.org/docs/AttributeReference.html#musttail)
+ends the handler's local lifetimes and requires a tail transfer. With the
+register-only dispatch ABI proposed here, the next routine must start at
+the same stack frontier. A standalone assembly routine can then change SP.
 
 ```text
 Higher addresses
@@ -92,38 +57,14 @@ Higher addresses
 Lower addresses
 ```
 
-At dispatch the next handler gets the same entry stack pointer. On entry
-to an interpreted callee, its thunk reserves a new persistent frame below
-that boundary. While C++ is running, the VM must never write prospective callee
-slots into the area Clang can use for spills or ABI red-zone storage.
-
-This depends on three distinct properties.
-
-- [Clang's `musttail`](https://clang.llvm.org/docs/AttributeReference.html#musttail)
-  requires a tail transfer. The current handler's local lifetimes end before
-  the transfer. A pointer into a local argument array or a local root cannot
-  carry state across it.
-- CloverVM uses one [six-argument dispatch signature](../src/runtime/interpreter.cpp#L72-L102).
-  Its register-only mapping on the target ABI lets us specify an exact stack
-  position at assembly entry. Verify that mapping for each supported compiler
-  and target. `musttail` alone does not specify register assignments or stack
-  argument areas.
-- `preserve_none` reduces register preservation work. It makes no promise that
-  a handler is frameless or that interpreter registers survive a C++ return.
-  [Hot handler frame checks](../tools/check_opcode_frames.py) remain useful
-  for performance. Correctness must also hold for a handler that spills.
-
-Moving `sp` inside ordinary C++ inline assembly would leave Clang addressing
-its own frame under invalid assumptions. Use standalone assembly routines
-with explicit entry and exit conventions. Generating all bytecode handlers
-or writing them in assembly would give more control than this design needs.
+Never write below that frontier from a running handler or pass a pointer
+into its C++ locals across the transfer. After reservation the new frontier
+protects the outgoing arguments from the C++ binder's own spills.
+`preserve_none` reduces register saves. Correctness must hold even when a
+handler fails the [frameless hot-path check](../tools/check_opcode_frames.py).
+Verify register assignments, alignment and stack argument areas per ABI.
 
 ## Machine frame record and bytecode state
-
-Use a direct compiled call as the baseline. A caller supplies a machine
-return address. A framed callee saves it beside the previous native FP.
-Returning follows that address whether it leads to generated code or an
-interpreter resume routine. A frameless leaf needs neither slot.
 
 The [current header](../src/bytecode/code_object.h#L505-L509) has four
 words. Keep the last two at predictable offsets in interpreted frames only.
@@ -136,203 +77,179 @@ Together these two words are the interpreter's **bytecode state**.
 | `fp[2]` | Tagged caller code object | This function's tagged code object |
 | `fp[3]` | Caller bytecode continuation | This function's suspended bytecode PC |
 
-The callee's assembly entry stub initializes all four words once, before
-dispatching to C++. It saves the previous FP and incoming machine return
-address, stores the callee's tagged code object and sets the saved PC to
-the empty sentinel. While the function runs, the live PC is in a register.
-At a safepoint the active frame's PC comes from the safepoint record,
-including at the first `Enter` poll.
+The interpreter entry stub initializes all four words, including an empty
+PC sentinel. An active frame gets its PC from the safepoint context. When
+A calls B, A's binder writes the continuation to A's `fp[3]` after binding
+succeeds. A overwrites it on the next call. There is no clearing store on
+return. The code object remains a tagged root throughout.
 
-The calling instruction knows its bytecode continuation. Immediately
-before the tail call to the shared stub, the instruction writes that PC to
-the caller's own `fp[3]`, regardless of which engine the target enters.
-If A calls B and then C, A overwrites the same slot before each call.
-Only a suspended caller uses this slot, so returning needs no clearing
-store. A can be scanned and resumed even if B never allocates a frame.
+A framed compiled function can use just the machine record. A frameless
+leaf can omit both words. A side exit must supply any missing state before
+publishing an interpreted frame. The examples assume stable bytecode
+pointers. If code moves, repair the PC or store an offset and resolve it
+against the repaired code object.
 
-A compiled-to-compiled call needs no fixed bytecode state. An exit that
-materializes an interpreted frame must establish that state before the
-walker can see it. The precise PC representation remains open. A raw
-pointer must stay valid or be repaired when code moves. An offset can be
-resolved against the repaired code object.
+## The two tail transfers from an interpreted caller
 
-## Reserve after resolution, before binding
+Both transfers use the [opcode signature](../src/runtime/interpreter.cpp#L72-L102)
+and its `preserve_none` calling convention so Clang can enforce `musttail`.
+The [AArch64 register assignments](../src/jit/aarch64_jit_entry.S#L9-L24)
+stay fixed while their contents change.
 
-**Every interpreted caller reserves the outgoing argument area after
-resolving the function and before binding.** This applies even on an exact
-positional cache hit and regardless of which engine executes the callee.
-The reservation size comes from the target's padded parameter count.
-A zero-sized reservation follows the same protocol and leaves SP unchanged.
+| Register | C++ type | Opcode dispatch | First `musttail` to reservation | Second `musttail` to execution |
+|---|---|---|---|---|
+| `x20` | `Value` | Accumulator | Transient operand or `not_present` | Tagged target function |
+| `x21` | `Value *` | Frame pointer | Caller FP | First bound argument or null |
+| `x22` | `const uint8_t *` | Bytecode PC | Current instruction PC | Null |
+| `x23` | `void *` | Dispatch table | Borrowed resolved `Function *` | Dispatch table |
+| `x24` | `CodeObject *` | Active code | Caller code | Null |
+| `x25` | `ThreadState *` | Active thread | Active thread | Active thread |
 
-For example, `f(1)` calling `def f(a, b=2, c=3)` supplies one value but
-needs three bound slots plus one word of alignment padding on AArch64.
-Even when the counts match, the caller's source slots may be in the middle
-of its frame. With unconditional reservation, interpreted entry always
-finds the arguments in their final locations.
+### Resolve and select the reservation entry
 
-1. **Resolve in C++.** Evaluate arguments and finish any iterable expansion,
-   mapping callbacks and string-subclass normalization. Resolve the callable
-   to a function and optional receiver. These operations can run Python.
-   At this point the target signature fixes the number of bound slots,
-   including defaults and one slot for each declared collector.
-2. **Reserve in assembly.** Tail-call a reservation routine so Clang releases
-   the handler's temporary frame. Check the stack limit and lower SP by the
-   padded parameter size. Keep the caller FP and current instruction intact.
-   Branch to the binding continuation with access to the reserved area.
-3. **Bind in C++.** The call variant validates or applies its binding plan,
-   builds collectors and writes the normalized arguments directly into the
-   reserved slots. Keep the source operands intact. Clear any alignment
-   padding to `not_present`. On success save the caller's bytecode
-   continuation and tail-call the shared stub.
-4. **Transfer in assembly.** The stub receives a function and a complete
-   descending vector. It has no knowledge of keywords, defaults, receiver
-   binding or expansion. The selected entry consumes the reservation.
+Finish iterable expansion, mapping callbacks, string-subclass normalization
+and callable resolution before reservation. Reload any values repaired
+during re-entry. The function fixes the number of bound parameters,
+including defaults and collectors. Keep the actual function because two
+closures can share code.
 
-The [binding paths](function-call-adaptation.md) deliberately isolate Python
-callbacks before reservation. From reservation through consumption there
-is **no Python re-entry and no serviced safepoint**. Allocating a tuple or
-dictionary can request collection. Leave it pending. In particular,
-[expanded binding](../src/runtime/expanded_call.cpp#L149-L249) constructs
-collectors before filling the destination slots. The collector never has
-to scan a partially filled reservation. No per-thread scratch buffer is
-needed.
+At [cache construction](../src/runtime/interpreter.cpp#L1326-L1361), use
+the guarded call shape and receiver-adjusted arity to select a reservation
+entry. On a hit the opcode can transfer directly.
 
-On binding failure, release the reservation and restore the original
-caller SP before propagating the exception at the call instruction. The
-same cleanup applies if the callee cannot reserve its remaining frame.
-The caller remains the active frame until entry commits. Preserve the
-[existing pending-poll rule](../src/runtime/interpreter.cpp#L1164-L1183)
-by routing a pending collection through interpreted entry. Any tiering or
-compilation path must respect the same interval.
-
-## Cache the adaptation entry at the call site
-
-**On a guard hit, the opcode tail-calls the reservation routine selected
-when the inline cache was populated.** Each routine reserves the padded
-argument area and branches directly to its C++ binding continuation.
-The choice of entry identifies the continuation, so the first tail call
-needs no extra continuation argument or second dispatch by adaptation kind.
-
-Today [positional cache construction](../src/runtime/interpreter.cpp#L1326-L1361)
-classifies the call using the resolved function and receiver-adjusted
-argument count. Use that classification once to select an entry with the
-opcode handler signature. For example, a guard hit could follow one of
-these paths.
-
-| Cached adaptation | Assembly entry | Direct branch to C++ |
-|---|---|---|
-| Exact positional | `reserve_exact` | Copy the supplied arguments |
-| Positional with defaults | `reserve_defaults` | Copy arguments and fill the missing suffix |
-| Full positional adaptation | `reserve_full` | Prepare collectors and bind the full signature |
-| Explicit keywords | `reserve_keywords` | Apply the guarded keyword plan |
-
-The entries can share one assembly macro with different branch targets.
-The baseline keeps binding in C++. On a miss, resolve the target and
-select a valid entry before using it. An uncached call can select a
-generic entry directly. Where the binding plan depends on dynamic inputs,
-the continuation still validates those inputs. A cached routine alone
-cannot establish that expanded keyword names match.
-
-The two indirect transfers answer different questions.
-
-```text
-Guarded call site
-    musttail via cache.adaptation_entry     How should this call bind?
-        reserve slots
-        branch directly to C++ binder
-        musttail to shared call stub
-            call via target entry           Which engine executes it?
+```cpp
+MUSTTAIL return cache.adaptation_entry(receiver, fp, pc, cache.function,
+                                       code_object, thread);
 ```
 
-The adaptation entry depends on the guarded call shape and signature.
-A change of execution tier alone leaves it valid. Rebuild it with the
-binding data when the guard fails. The target entry can change independently.
-
-The [current positional cache](../src/bytecode/code_object.h#L236-L247)
-stores a resolved function and a duplicate code object pointer. Keep the
+Keep the [positional cache](../src/bytecode/code_object.h#L236-L247)'s
 function, [guard](../src/runtime/call_target.h#L53-L62), supplied count
-and receiver binding. Replace the duplicate pointer with the native
-adaptation entry and encode the strategy in that choice of entry. With
-the current 64-bit field sizes this should keep the cache at 48 bytes.
-The collector must trace the function and exclude the native entry pointer.
-The shared call stub obtains the target code object through
-[the function](../src/object_model/function.h#L152).
+and receiver binding. Replace the duplicate code object pointer with
+`adaptation_entry`. The entry encodes the adaptation strategy, keeping
+the estimated size at 48 bytes. Trace the function and exclude the native
+pointer from GC. Rebuild the entry with the plan when the guard fails.
+An uncached path can select a generic entry. A dynamic keyword plan must
+still validate its inputs.
 
-The first tail transfer still needs a convention for the resolved receiver
-and any source values currently held in C++ locals. No pointer into a
-discarded handler frame can cross it. A plan built after reservation need
-only survive until the final argument write.
+### A shared list of reservation entries
 
-### Optional fused reservation and binding
+One architecture-independent `.def` list pairs reservation labels with
+C++ binders, following the [bytecode list](../src/bytecode/bytecode.def)
+pattern. Illustrative entries include
 
-For a measured hot shape, the cache could select a stub that both reserves
-and fills the area. An exact two-argument stub could check stack space,
-load the descending source pair, store it with a pre-indexed 16-byte SP
-decrement and branch straight to the shared call stub after saving the
-bytecode continuation. It still reserves the full area. Compare this with
-the generic reservation and C++ binder before adding per-arity variants.
-Keep the same failure, padding, root and continuation rules.
+```cpp
+CL_RESERVATION(reserve_exact,            bind_exact)
+CL_RESERVATION(reserve_defaults,         bind_defaults)
+CL_RESERVATION(reserve_full,             bind_full)
+CL_RESERVATION(reserve_keywords,         bind_keywords)
+CL_RESERVATION(reserve_expanded,         bind_expanded)
+CL_RESERVATION(reserve_binary,           bind_binary)
+CL_RESERVATION(reserve_binary_reflected, bind_binary_reflected)
+CL_RESERVATION(reserve_descriptor,       bind_descriptor)
+CL_RESERVATION(reserve_class_descriptor, bind_class_descriptor)
+```
 
-## Interpreter call stub convention
+Include the list in C++ to declare the routines with the handler signature.
+Each port expands it with one assembly macro that checks space, reserves
+slots and branches directly to the named binder, preserving all six inputs.
+The branch target is fixed, so no continuation pointer or second dispatch
+is needed. Ordinary calls specialize by adaptation. Implicit calls split
+only where operand recovery differs. Their binders handle defaults and
+collectors in C++.
 
-The calling opcode resolves the callable to a function, prepares its bound
-arguments and saves its own bytecode continuation. It can then reuse the
-[exact opcode signature](../src/runtime/interpreter.cpp#L72-L79) for a
-`musttail` transfer to one shared assembly stub. The types stay the same.
-The baseline has two logical call inputs, the resolved function and a
-pointer to the first bound argument. The dispatch table and thread remain
-execution context. The stub obtains the target code object and arity itself.
+### Reserve after resolution, before binding
 
-| C++ type | [AArch64 register](../src/jit/aarch64_jit_entry.S#L9-L24) | Opcode dispatch | Call stub entry |
-|---|---|---|---|
-| `Value` | `x20` | Accumulator | Tagged target function |
-| `Value *` | `x21` | Current FP | First bound argument, or null for zero arguments |
-| `const uint8_t *` | `x22` | Bytecode PC | Unused, pass null |
-| `void *` | `x23` | Dispatch table | Dispatch table |
-| `CodeObject *` | `x24` | Current code object | Unused, pass null |
-| `ThreadState *` | `x25` | Active thread | Active thread |
+**Every interpreted caller reserves the padded parameter area**, including
+exact positional hits. A call `f(1)` to `def f(a, b=2, c=3)` needs three
+slots and one padding word on AArch64. Even when counts match, the source
+slots can be in the middle of the caller's frame.
 
-After Clang removes the handler's temporary frame, `x29` already identifies
-the interpreted caller and `sp` marks the low end of the reservation.
-That frees `x21` to carry the vector. The saved continuation frees `x22`. Keep the function
-itself because closures sharing a code object can capture different values.
+The reservation routine obtains the padded count through the resolved
+function and lowers SP. The binder finds the first destination at
+`code_object->interpreter_frame_low(fp) - 1` using the caller's fixed extent.
+This address remains valid while Clang uses the stack below the reservation.
+For signed index `i`, write parameter `i` to `first_argument[-i]`. Clear
+odd-count padding at the low end to `not_present`. Zero slots leave SP
+unchanged and use a null argument pointer.
 
-Argument `i` lives at `first_argument[-i]` for a signed index `i`. The
-target signature supplies the length after binding, including defaults
-and any tuple or dictionary parameters. The number supplied at the call
-site can differ. For an odd bound count, the lowest reserved word holds
-padding and is excluded from the logical argument count.
+The [binding paths](function-call-adaptation.md) must guarantee **no Python
+re-entry or serviced safepoint from reservation through consumption**.
+Build any local plans after reservation. [Expanded binding](../src/runtime/expanded_call.cpp#L149-L249)
+can allocate collectors and request collection. Defer service until the
+frame is complete. A pending request selects [interpreted entry](../src/runtime/interpreter.cpp#L1164-L1183)
+even when compiled code exists. Tiering must respect the same interval.
+The collector never scans half-bound slots.
 
-For hot call sites, prioritize direct JIT-to-JIT calls that keep arguments
-in ABI locations and avoid the interpreter's reservation and binding path.
-Keep the general interpreter competitive by measuring short calls against
-the current implementation, including on ports without a JIT.
+On binding failure or failure to allocate the rest of the callee frame,
+restore the original caller SP and propagate at the call instruction.
+Preserve that PC through entry failure even if the normal continuation
+has already been saved. Discard any outstanding machine return record
+consistently with the platform's unwinding rules.
 
-Borrowing a contiguous source span on a fixed-arity hit is a possible
-future optimization for compiled targets. It would require a distinct
-entry path that never adopts or releases the caller's source slots.
-Measure the cost of reservation and copying before adding that path.
+### Recovering implicit call operands
 
-### Selecting the execution engine
+For [ordinary and method calls](../src/runtime/interpreter.cpp#L5975-L6031),
+pass the resolved receiver if present. The instruction identifies the
+other source slots and any keyword names. A receiver may be an immediate,
+so it travels as a tagged value. For the paths below, use the same slot
+for the one value that would otherwise disappear with the handler.
 
-The stub loads the target code object from the function into `x24`. In the
-sketch it loads an interpreter-call entry pointer from that object and
-issues `blr` through it. Both targets receive the
-same vector convention and return a tagged result in `x0`.
+| Managed call | Transient value | Recovered by the C++ binder |
+|---|---|---|
+| Unary operator | Operand | Include it if the selected function takes a receiver |
+| Register binary operator | Accumulator operand | Read the other operand from the encoded caller slot |
+| Immediate binary operator | Non-immediate operand | Decode the immediate from the instruction |
+| Ternary power | Modulus | Read the other two operands from caller slots |
+| Descriptor getter on an instance or metaclass path | Selected descriptor | Read the receiver and derive its class |
+| Descriptor getter on a class-object path | Selected descriptor | Use `None` and the class receiver |
+| Exact property getter | Optional receiver of the resolved getter | Read the object being accessed from the caller slot |
 
-- **Interpreted target.** The generic thunk adopts the populated slots
-  in place. No second copy is needed.
-- **Compiled target.** A JIT entry thunk loads the bound arguments into
-  `x0` through `x7` and tail-branches to the compiled body, preserving the
-  return address set by `blr`. For two arguments, `ldp x1, x0, [x21, #-8]`
-  loads the descending pair in argument order. Restore SP by the padded
-  argument size after the loads and before the tail branch. Until the
-  overflow ABI is defined, arities above eight use interpreted entry.
+**Operators.** Preserve the [selected operand order and receiver policy](../src/runtime/interpreter.cpp#L2053-L2081).
+For a bound `a + b` call, the normal binder supplies `(a, b)` and the
+reflected binder supplies `(b, a)`. Omit the receiver for a target that
+does not bind one. The selected entry or a valid plan must preserve that
+choice even on an uncached path. Never repeat operator lookup to recover it.
 
-The vector entry and the direct compiled entry have different contracts.
-A compiled caller that already has its arguments in registers can bypass
-the vector thunk. The pointer location, publication and invalidation rules
-remain open. A port without a JIT needs only the interpreted path.
+The binding continuation and the bytecode continuation serve different
+purposes. Before replacing the accumulator, preserve the
+[retry index and operand](../src/runtime/interpreter.cpp#L2024-L2051)
+where a `NotImplemented` check requires them. On retry, use the
+[original instruction and saved operand](../src/runtime/interpreter.cpp#L2822-L2841)
+after any re-entry. The accumulator may now contain `NotImplemented`.
+Save the correct retry or completion PC when suspending the caller.
+Do not assume all operator instructions have retry slots.
+
+**Descriptors.** Replace the [local argument array](../src/runtime/interpreter.cpp#L3084-L3115)
+with the selected descriptor in the transient slot. Reconstruct the
+[existing getter arguments](../src/object_model/attr.cpp#L770-L792) in
+order, either `(descriptor, receiver, type(receiver))` or
+`(descriptor, None, receiver)`. Preserve the existing method-load
+continuation where required. The [exact property path](../src/runtime/interpreter.cpp#L3061-L3082)
+has already resolved the getter and needs its optional receiver instead.
+Do not invoke descriptor lookup twice.
+
+Trusted native handlers keep their own paths. The one-transient-value
+convention still needs verification for uncached operators, dynamic getters
+and internal helpers.
+
+### Bind and hand off the normalized vector
+
+After validation, fill the reserved slots from the source operands,
+defaults and collectors. The binder saves the bytecode continuation,
+retags the function from `x23` and reconstructs the dispatch table from
+the thread's [tracing mode](../src/runtime/interpreter.cpp#L7866-L7869).
+The error path needs the correct dispatch table too.
+
+The shared call stub loads the target code object through
+[the function](../src/object_model/function.h#L152) and calls its vector
+entry. The target signature supplies the logical vector length, which can
+differ from the supplied count at the call site. Passing a known length
+through the second transfer is an optional optimization.
+
+Interpreter-only ports always use the generic interpreted entry. On JIT
+ports a pending poll must override the installed entry and select that
+same interpreted path. How to publish and invalidate the entry pointer
+remains open.
 
 ## One AArch64 call, from dispatch to return
 
@@ -347,25 +264,13 @@ def caller(x, y):
     return add(x, y) * 2
 ```
 
-The interpreted caller has already saved its own incoming LR in its
-frame. The call below creates a new LR for `add`.
+### 1. Reserve and bind
 
-### 1. Resolve and reserve two slots
-
-Keep the guards in [`op_call_positional`](../src/runtime/interpreter.cpp#L6118-L6146).
-Today [the fixed-arity helper](../src/runtime/interpreter.cpp#L1751-L1771)
-copies arguments below the caller's fixed extent. On a shared stack that
-could overwrite the handler's saved registers. The cache hit instead
-tail-calls `reserve_exact`. For `add`, the padded parameter count is two.
-After checking space, the routine subtracts 16 bytes from SP and branches
-directly to the exact positional binder. Clang can now use storage below the reservation.
-
-### 2. Bind and call
-
-The C++ continuation copies `x` and `y` into the two reserved slots at
-the original SP minus 8 and 16 bytes respectively. Those are already the
-final locations of `a` and `b` for interpreted entry. The five-byte call
-instruction finishes with the following handoff.
+After the [guard](../src/runtime/interpreter.cpp#L6118-L6146) succeeds,
+`reserve_exact` checks space, subtracts 16 bytes from SP and branches to
+`bind_exact`. The binder copies `x` and `y` to the original SP minus 8 and
+16 bytes. These are their final slots for interpreted entry. The binder
+then saves the continuation and transfers control to the shared stub.
 
 ```cpp
 fp[3] = encode_frame_payload_ptr(pc + call_instr_len);
@@ -373,8 +278,10 @@ MUSTTAIL return interpreter_call(function.raw_value(), first_bound_argument,
                                  nullptr, dispatch, nullptr, thread);
 ```
 
-The stub needs no knowledge of the instruction length. Its machine call
-establishes the same resume address for either execution engine.
+### 2. Call the selected entry
+
+The sketches use symbolic offsets for plain Apple arm64. They omit platform
+unwind directives and assume the thread register survives the call.
 
 ```asm
 interpreter_call:
@@ -384,16 +291,15 @@ interpreter_call:
     blr     x16
 .Lresume_interpreter:
     ldp     x24, x22, [x29, #16]
-    // Decode the repaired code object and reconstruct dispatch.
+    // Decode both payloads and reconstruct dispatch in x23.
     mov     x21, x29
     mov     x20, x0
     b       resume_after_interpreted_call
 ```
 
-This sketch assumes a stable bytecode pointer and a preserved thread
-register. The call site must preserve or recover the thread independently
-of any registers the target can clobber. The address immediately after
-`blr` identifies a suspended interpreted caller to the stack walker.
+The address after `blr` identifies a suspended interpreter caller. Both
+engines return the tagged result in `x0`. The caller resumes with the
+result in `x20` and its own repaired bytecode state.
 
 ### 3. Adopt the argument area and enter the interpreter
 
@@ -426,11 +332,6 @@ Higher addresses
     ─────────────────────────── new sp
 Lower addresses
 ```
-
-The following sketches show register lifetimes for ordinary Apple arm64.
-They omit platform unwind directives and use symbolic field names. The
-stack limit check and any required probing must complete before committing
-stores.
 
 ```asm
     // x21 points to the first argument. x24 describes add.
@@ -478,40 +379,54 @@ and dispatches to the multiplication. A compiled caller would instead
 receive the result directly in `x0`. **Ordinary Python returns perform no
 exception check.**
 
-## Frameless leaf JIT functions
+### If the same call enters compiled code
 
-Supporting frameless leaves is an explicit goal of the calling convention.
-Consider the same `add` compiled for a guarded fast path with both operands
-in registers. If the path needs no spills, nested calls or published frame,
-it should be able to return the result through `x0` with `ret` using the
-incoming `x30`. SP and FP stay untouched. Neither the caller nor an entry
-adapter should have reserved a Python frame on its behalf.
+The vector entry loads the arguments into the compiled ABI registers,
+releases the reservation and tail-branches to the compiled body. For
+`add`, the last part of the thunk, with the body address in `x16`, is
 
-This goes beyond omitting an LR save in an already allocated frame. It
-follows the JIT's [demand-driven frame state](aarch64-jit-calling-convention.md#desired-direction-demand-driven-frame-state)
-direction. A leaf with spills may need stack space. A cold path that calls
-a helper may need to save LR even if the successful path does neither.
+```asm
+    ldp     x1, x0, [sp]     // b at the low address, a above it
+    add     sp, sp, #16
+    br      x16              // Preserve the caller's LR
+```
 
-Suppose the arithmetic guard fails. The side exit cannot assume a header
-at the current FP, which still belongs to the caller. Before reusing any
-live inputs it must secure the values needed for recovery, including the
-caller's continuation and the callee's bytecode state. An exit into the
-interpreter must check space, materialize the callee's frame and establish
-its return path before publishing it. The size and cost of that recovery
-belong to the exit path.
+The compiled body sees the original SP. Direct compiled callers can
+bypass the vector thunk. Until a stack argument convention is defined,
+calls with more than eight bound parameters stay interpreted.
 
-The open question is which values stay live in registers and which can be
-derived from the return site or compiled PC. A safepoint or exception must
-still be able to identify the logical activation and its roots. Until a
-path can meet those requirements, it needs a frame.
+## JIT frames and side exits
 
-## Addressing JIT spills from SP
+Today the [AArch64 entry thunk](../src/jit/aarch64_jit_entry.S#L146-L159)
+saves a native link in a separate 16-byte record, loads arguments from
+`x21`-relative slots and calls compiled code. On a normal return it moves the
+result from `x0` to `x20` and restores the link. On a
+[side exit](../src/jit/aarch64_jit_entry.S#L160-L221) it must dispose of that
+native record while keeping the managed activation. The interpreter and JIT
+already [overlap their slot storage](jit-register-allocation.md#managed-jit-frame).
+A shared machine continuation would let a side exit keep the activation
+and its incoming link without a separate native entry record.
 
-For compiled functions with frames, use the interpreter's stack geometry.
-Reserve the full aligned frame before using its slots and keep `sp` at the
-low end during ordinary compiled execution. Use FP for the header and
-parameters and count up from SP for spills. C++ opcode handlers can keep
-using their explicit FP because Clang may move SP inside a handler.
+### Frameless leaf JIT functions
+
+A guarded `add` that needs no spills, nested calls or published frame
+should return in `x0` through the incoming `x30` without touching SP or FP.
+This follows the JIT's [demand-driven frame state](aarch64-jit-calling-convention.md#desired-direction-demand-driven-frame-state)
+direction. A cold helper path may need to save LR independently.
+
+On guard failure FP still describes the caller. Secure the live inputs
+and machine continuation, check space and materialize the missing frame.
+For a framed exit, consume recovery inputs before shrinking a larger spill
+area. Run the [transition program](jit-transition-program.md), establish
+the interpreter frontier and restore dispatch before resuming. Which
+values must stay live and which can be derived from the compiled PC or
+return site remains open.
+
+### Addressing JIT spills from SP
+
+Using `x29` as both the native and compiled frame pointer could free
+`x21` for allocation. Independently, a fixed SP below the aligned spill
+area gives the backend a second addressing base.
 
 The current [AArch64 emitter](../src/jit/aarch64_cfg_emitter.cpp#L77-L109)
 checks direct stack accesses against the managed FP. The
@@ -549,46 +464,11 @@ extent. A native helper's own SP changes disappear when it returns. Test
 both sides of the FP and SP limits, including a spill exactly at SP, and
 decide how to handle an access outside the reach of both bases.
 
-## Crossing the JIT boundary
-
-A Python call starts a logical activation. Changing how that function
-executes preserves the activation, even if the transition has to create
-its first physical frame. A native helper temporarily extends the stack
-below the current SP.
-
-Today the [AArch64 entry thunk](../src/jit/aarch64_jit_entry.S#L146-L159)
-saves a native link in a separate 16-byte record, loads arguments from
-`x21`-relative slots and calls compiled code. On a normal return it moves the
-result from `x0` to `x20` and restores the link. On a
-[side exit](../src/jit/aarch64_jit_entry.S#L160-L221) it must dispose of that
-native record while keeping the managed activation. The interpreter and JIT
-already [overlap their slot storage](jit-register-allocation.md#managed-jit-frame).
-The opportunity is to share the physical lifetime and return path too.
-
-| Transfer | What a shared frame could simplify | Work that remains |
-|---|---|---|
-| Interpreter calls compiled Python | Select compiled entry before allocating an interpreter frame. | Bind arguments, honor entry polls and let the compiled callee reserve any required storage. |
-| Compiled Python returns to interpreter | Resume at the same caller continuation whether the callee needed a frame or not. | Adapt the result register and reconstruct dispatch state that generated code may clobber. |
-| Compiled code exits to bytecode in the same function | Reuse compatible storage where present, materializing missing state on exit. | Capture live values, provide a complete destination frame, run the [transition program](jit-transition-program.md) and restore dispatch and return state. |
-| Compiled code calls a native helper | Use the platform stack directly below the compiled frame for outgoing arguments and native scratch. | Honor ABI clobbers, preserve live values and LR, and publish roots when the helper may collect or re-enter. |
-
-For example, a compiled function could address its spills through `sp`,
-reserve outgoing stack arguments below its fixed extent, issue `bl` to a
-native helper and recover the same frame on return. The helper can build
-ordinary C++ frames. Existing bounded native calls already use the platform
-ABI. The benefit for more general calls is having one allocation boundary
-across spills, outgoing arguments and native re-entry. A caller-saved value
-still needs preservation. A tagged spill still needs a description at a
-safepoint, and a moved value must be reloaded from its repaired location.
-
-The caller-side machine call gives the saved link one meaning across
-engines. The [non-leaf JIT convention](aarch64-jit-calling-convention.md)
-already preserves incoming LR. A side exit must carry that link into the
-recovered frame. If the compiled spill extent exceeds the interpreter's
-slot count, settle the new SP only after consuming all recovery inputs.
-The next call must see the expected interpreter frontier.
-
 ## Native calls, callbacks and precise collection
+
+Compiled code can call a native helper below its fixed frame using the
+platform ABI. Preserve live values across clobbers and LR across nested
+calls. A tagged spill needs a root description if the helper can collect.
 
 A native helper can call back into Python while C++ frames are live.
 
@@ -688,12 +568,6 @@ site. On an exceptional transfer, resume A at its handler bytecode instead.
 A's own saved LR remains intact for its eventual return. Never skip live
 C++ cleanup or a native entry boundary.
 
-Machine return prediction is a reason to try matching hardware calls and
-returns. Its performance benefit is unmeasured. The proposed walker also
-uses those machine continuations to classify suspended callers. A software
-call scheme using branches between interpreted frames would need another
-way to identify those callers.
-
 ### Apple Silicon and other AArch64 targets
 
 Under Apple's [arm64 ABI](https://developer.apple.com/documentation/xcode/writing-arm64-code-for-apple-platforms),
@@ -720,8 +594,10 @@ enablement from PAC support.
 A hardware `call` places its return address at `[rsp]`. Tail dispatch by
 `jmp` leaves it there. Under the [System V ABI](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex)
 the ordinary register-only handler enters with `rsp + 8` aligned to 16 bytes.
-The active return slot sits below the managed storage. Derive the allocation
-boundary accordingly. On [Windows x64](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention)
+The active return slot sits below the managed storage. A reservation that
+lowers RSP must also leave the binder a valid return slot at its new RSP.
+Verify how the stub relocates that slot and restores it on failure before
+reusing the AArch64 layout. On [Windows x64](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention)
 account for native home space, stack arguments and unwind restrictions.
 Verify Clang's dispatch convention independently of the platform C ABI.
 
@@ -757,7 +633,7 @@ routes back through the call instruction to establish a valid continuation.
 The inspected path does not establish how V8 handles counts above 255.
 Its generated handlers also leave CloverVM's C++ handoff question open.
 
-## What would establish feasibility?
+## Open questions and verification
 
 Small Apple Clang 21 probes with a six-argument `preserve_none` handler,
 an ordinary helper call and a `musttail` transfer showed the expected
@@ -765,51 +641,29 @@ teardown. Linux x86-64 popped its saved register before `jmp`. Windows
 x64 released 40 bytes before `jmp`. An arm64e probe restored FP/LR and
 authenticated LR before branching. These were compiler output checks only.
 
-The most useful next experiment would be one nested interpreted call with
-a deliberately spilling handler and a native helper. Observe SP at each
-handoff, verify both return addresses, and compare the generated instructions
-with the existing cached call. Then address the decisions the example omits.
+The first experiment should trace one nested interpreted call through a
+spilling opcode handler and a native helper. Check SP, FP, both saved links
+and the classification of each frame at a forced safepoint. The main
+unknowns are operand coverage, root discovery inside handlers and the
+walkability of each platform's native call paths.
 
-- **Interpreter-only ports.** Run nested calls, native re-entry, collection
-  and multi-frame exception handling on each ABI without a JIT backend.
-  Verify that the stack transitions work independently of compiled entry.
-- **Cached adaptation.** Exercise hits, misses and guard invalidation for
-  exact, defaulted, collector and keyword calls. Change the execution tier
-  under a valid guard and verify the same binder reaches the new target.
-  Check the cache layout and GC scanner. Compare the indirect tail call
-  with the existing predictable fixed-arity branch before judging its cost.
-- **Argument reservation.** Check that exact positional hits reserve the
-  same area for interpreted and compiled targets. Trace zero and odd
-  arities, defaults, receiver insertion, keywords, expansion and operator
-  calls. Verify that binding and interpreted entry use identical slot
-  addresses. Check SP after failed binding, stack exhaustion and each
-  return path. Force a collection
-  request during collector construction and verify that the first serviced
-  poll sees the complete frame.
-- **Frameless leaf.** Exercise the same call site with interpreted and
-  compiled targets. Inspect both sides of the call for eager frame setup.
-  Verify that the compiled leaf leaves SP and FP unchanged on success.
-  Force a guard exit, collect after materialization, then return to the
-  caller and verify that execution resumes at the right instruction.
-- **Frame and link ownership.** Trace native → Python → native → Python,
-  interpreted → compiled → native, and a side exit followed by another call.
-  Include a compiled frame larger than its interpreted form. Verify platform
-  unwinding, every live return address and GC repair of suspended callers.
-- **Stack walking.** Force collection inside a spilling opcode handler and
-  across recursive native callbacks. Check that the walk finds each managed
-  caller once, repairs its live roots and stops at the VM entry. Include
-  mixed interpreter and JIT callers and a native frame without a usable link
-  to verify the limit of the supported paths.
-- **Exceptional transfer.** Exercise local catches, multi-frame catches,
-  cleanup handlers, re-raise, callbacks and return from the catching frame.
-  Test protected return counts around 255 and 256 and beyond 510 on enabled
-  hardware. Include stack exhaustion with enough space to raise safely.
-- **Cost and correctness.** Compare matched Release builds for short calls,
-  recursion, native helpers, JIT entry and exits, spills and code size.
-  Inspect dispatch assembly and run opcode frame checks. Keep regular Debug
-  coverage and separate Release forced-reclamation runs at entry, return
-  and re-entry. Measure the register gain against extra transition work.
+| Area | Evidence needed |
+|---|---|
+| Portability | Verify every generated reservation label and binder. Exercise interpreter-only recursion, callbacks and exception transfer on each ABI. |
+| Cache | Check size, tracing, hits, misses and invalidation. Change tier under a valid guard and verify the binder reaches the new target. |
+| Operand recovery | Check immediate receivers, reflected and unbound operators, retries, descriptors, property getters and method loads. Compare callback counts, argument order and tracing. |
+| Reservation | Cover zero and odd arities, defaults, keywords and expansion. Compare binding and parameter addresses. Check SP after failed binding, stack exhaustion and both return paths. Force a collection request during binding. |
+| JIT | Inspect both sides of a frameless call. Force a guard exit, collect after recovery and return. Repeat with a spill area larger than the interpreter frame. |
+| Walking and exceptions | Exercise recursive native callbacks, an opaque boundary, cleanup handlers, re-raise and return after a catch. Test protected return counts around 255, 256 and 510 on enabled hardware. |
+| Performance | Compare matched Release runs for short calls, recursion, native helpers, spills, code size and JIT transitions. Measure the cached indirect branch against today's fixed-arity path. |
 
-The current dual-stack contracts remain in force. The main open questions
-are receiver and operand transport, collecting calls inside handlers,
-and which native paths each port can guarantee are walkable.
+Keep the regular Debug checks, opcode frame checks and separate Release
+forced-reclamation runs. There are no unified-stack performance results yet.
+
+### Optional fused reservation and binding
+
+Prioritize direct JIT-to-JIT calls on hot paths. If interpreter measurements
+justify specialization, an exact two-argument entry could check space,
+load the source pair and reserve and fill both slots with one pre-indexed
+store. It must still save the caller's bytecode continuation and follow
+the same failure and root rules. The baseline uses the C++ binder.
