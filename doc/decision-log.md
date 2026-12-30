@@ -71,6 +71,7 @@ rationale that remains clear from those sources.
 | D-0019 | Preserve original instruction references through materialization | Accepted |
 | D-0020 | Separate allocation type from storage identity | Accepted |
 | D-0021 | Allow one mutator per isolate and multiple isolates per process | Accepted |
+| D-0022 | Keep managed allocation non-collecting and poll cooperatively | Accepted |
 
 ## D-0001: Compile Whole Functions Rather Than Hot Traces
 
@@ -1290,3 +1291,55 @@ preserve optimization and collection invariants at an acceptable cost.
 - [Native module state and lifetime](clover-c-api.md#state-and-lifetime)
 - [VM startup and signal policy](clover-c-api.md#vm-startup-configuration)
 - [Concurrent VM regression test](../tests/test_clover_api.cpp)
+
+## D-0022: Keep Managed Allocation Non-Collecting and Poll Cooperatively
+
+**Status:** Accepted
+
+**Recorded:** 2026-12-30
+
+Managed allocation, including allocator refill, may request collection.
+It must never enter a safepoint or collect by itself. Collecting on refill
+would make every allocation a potential relocation boundary, even while
+constructing an object or materializing a JIT transition. A native loop
+can create a split piece and append it to a rooted list without rooting
+the piece separately, even if the list grows during the append. This relies
+on neither operation otherwise reaching a safepoint.
+
+Native loops that can accumulate unbounded managed allocation must poll
+explicitly. An input can produce millions of split pieces. Even an empty
+result can hide substantial pressure. Formatting 16,384 references to the
+same 2,048-character string with `%.0r` allocated about 127 MiB after the
+triggering object in a stress test at `ba725e5f`. Each conversion built a
+representation before truncating it.
+
+Start with `ThreadState::poll_safepoint()` once per allocating iteration.
+It services pending requests without forcing a collection on every call.
+Batch work only with a justified bound on cumulative allocation between
+polls. Consider reserving storage once when the final size is known.
+A single large allocation is a separate sizing concern.
+
+Every poll is a moving-GC boundary. The managed frame chain must already
+be published. Throughout the native call chain, keep live movable references
+in traced, writable slots and reload them after polling. Rebuild payload
+views from rooted owners and offsets. Preserve no-safepoint regions such as
+collector evacuation and JIT transitions. Establish a bound or restructure
+the work if allocation there can grow without limit.
+
+CloverLint flags potentially allocating cycles for review. Check whether
+the allocating path can repeat, then provide poll coverage or justify the
+bound. Reading the request flag or calling a helper that might safepoint
+does not guarantee coverage. The check can flag fixed loops, preallocated
+containers and helpers that allocate only on an error return. It can miss
+indirect calls. Existing loops still need individual review.
+
+Revisit poll frequency if measurements show significant overhead or
+excessive allocation between polls. Reconsider collection on refill only
+if cooperative polling proves insufficient and safe relocation can be
+demonstrated at allocation sites.
+
+### References
+
+- [Native rooting policies](native-rooting-policies.md#choosing-a-root)
+- [Native safepoint poll](../src/runtime/thread_state.h)
+- [CloverLint allocation loops](../tools/cloverlint/DESIGN.md#allocation-loops)
