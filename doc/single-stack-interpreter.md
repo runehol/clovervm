@@ -60,19 +60,15 @@ callee's local count, spill extent or frame shape.
 The [current callee-owned convention](callee-owned-frame-convention.md)
 gives each callee its own parameter slots. Today the caller still computes
 the destination frame and writes those slots before choosing compiled entry.
-Here we move the allocation decision across the call boundary. The caller
-can still provide outgoing stack arguments required by the ABI. That space
-is independent of the target's private frame size.
+The proposed interpreter reserves only the outgoing arguments. Once it
+knows the function, it knows the parameter count even before binding.
+The callee still owns the decision to allocate a frame.
 
-For example, after the same successful argument checks, a call to `add(x, y)`
-could reach either of two entries.
-
-- The **interpreter entry thunk** acts as the callee's prologue. It checks
-  the stack limit, reserves the interpreter frame, places the arguments in
-  their slots and enters bytecode.
-- The **compiled entry** consumes arguments according to the compiled ABI.
-  Its prologue reserves only the storage required by that implementation.
-  An eligible leaf can compute the result and return directly.
+- **Interpreted entry** adopts the outgoing area as its parameter slots
+  and extends the stack for the header and below-FP storage.
+- **Compiled entry** consumes the arguments according to its ABI. For a
+  register-only call the adapter releases the outgoing area before jumping
+  to the compiled body. An eligible leaf can return directly.
 
 The callee releases what it allocated. The caller resumes without having to
 distinguish these cases. The interpreter can supply bound arguments as a
@@ -160,6 +156,61 @@ walker can see it. The precise PC representation remains open. A raw
 pointer must stay valid or be repaired when code moves. An offset can be
 resolved against the repaired code object.
 
+## Reserve after resolution, before binding
+
+**Every interpreted caller reserves the outgoing argument area after
+resolving the function and before binding.** This applies even on an exact
+positional cache hit and regardless of which engine executes the callee.
+The reservation size comes from the target's padded parameter count.
+A zero-sized reservation follows the same protocol and leaves SP unchanged.
+
+For example, `f(1)` calling `def f(a, b=2, c=3)` supplies one value but
+needs three bound slots plus one word of alignment padding on AArch64.
+Even when the counts match, the caller's source slots may be in the middle
+of its frame. With unconditional reservation, interpreted entry always
+finds the arguments in their final locations.
+
+1. **Resolve in C++.** Evaluate arguments and finish any iterable expansion,
+   mapping callbacks and string-subclass normalization. Resolve the callable
+   to a function and optional receiver. These operations can run Python.
+   At this point the target signature fixes the number of bound slots,
+   including defaults and one slot for each declared collector.
+2. **Reserve in assembly.** Tail-call a reservation routine so Clang releases
+   the handler's temporary frame. Check the stack limit and lower SP by the
+   padded parameter size. Keep the caller FP and current instruction intact.
+   Branch to the binding continuation with access to the reserved area.
+3. **Bind in C++.** The call variant validates or applies its binding plan,
+   builds collectors and writes the normalized arguments directly into the
+   reserved slots. Keep the source operands intact. Clear any alignment
+   padding to `not_present`. On success save the caller's bytecode
+   continuation and tail-call the shared stub.
+4. **Transfer in assembly.** The stub receives a function and a complete
+   descending vector. It has no knowledge of keywords, defaults, receiver
+   binding or expansion. The selected entry consumes the reservation.
+
+The [binding paths](function-call-adaptation.md) deliberately isolate Python
+callbacks before reservation. From reservation through consumption there
+is **no Python re-entry and no serviced safepoint**. Allocating a tuple or
+dictionary can request collection. Leave it pending. In particular,
+[expanded binding](../src/runtime/expanded_call.cpp#L149-L249) constructs
+collectors before filling the destination slots. The collector never has
+to scan a partially filled reservation. No per-thread scratch buffer is
+needed.
+
+On binding failure, release the reservation and restore the original
+caller SP before propagating the exception at the call instruction. The
+same cleanup applies if the callee cannot reserve its remaining frame.
+The caller remains the active frame until entry commits. Preserve the
+[existing pending-poll rule](../src/runtime/interpreter.cpp#L1164-L1183)
+by routing a pending collection through interpreted entry. Any tiering or
+compilation path must respect the same interval.
+
+The first tail transfer still needs a convention for carrying a resolved
+receiver, identifying the binding continuation and locating source values
+that currently live in C++ locals. No pointer into a discarded handler
+frame can cross it. Binding plans constructed after reservation need only
+survive until the final argument write.
+
 ## Interpreter call stub convention
 
 The calling opcode resolves the callable to a function, prepares its bound
@@ -180,22 +231,25 @@ execution context. The stub obtains the target code object and arity itself.
 | `ThreadState *` | `x25` | Active thread | Active thread |
 
 After Clang removes the handler's temporary frame, `x29` already identifies
-the interpreted caller and `sp` marks its stack frontier. That frees `x21`
-to carry the vector. The saved continuation frees `x22`. Keep the function
+the interpreted caller and `sp` marks the low end of the reservation.
+That frees `x21` to carry the vector. The saved continuation frees `x22`. Keep the function
 itself because closures sharing a code object can capture different values.
 
 Argument `i` lives at `first_argument[-i]` for a signed index `i`. The
 target signature supplies the length after binding, including defaults
 and any tuple or dictionary parameters. The number supplied at the call
-site can differ. Never read a slot for zero arguments or assume a readable
-padding slot for an odd count.
+site can differ. For an odd bound count, the lowest reserved word holds
+padding and is excluded from the logical argument count.
 
-An exact positional call can borrow the existing descending caller slots.
-Reordered arguments need stable storage that survives the tail transfer
-and stays clear of the callee's allocation. A local C++ array dies too
-early. The general storage choice remains open. Keep the source values
-rooted through preparation and preserve the no-safepoint interval until
-the callee has consumed the vector and can publish complete state.
+For hot call sites, prioritize direct JIT-to-JIT calls that keep arguments
+in ABI locations and avoid the interpreter's reservation and binding path.
+Keep the general interpreter competitive by measuring short calls against
+the current implementation, including on ports without a JIT.
+
+Borrowing a contiguous source span on a fixed-arity hit is a possible
+future optimization for compiled targets. It would require a distinct
+entry path that never adopts or releases the caller's source slots.
+Measure the cost of reservation and copying before adding that path.
 
 ### Cache the resolved function
 
@@ -222,14 +276,14 @@ sketch it loads an interpreter-call entry pointer from that object and
 issues `blr` through it. Both targets receive the
 same vector convention and return a tagged result in `x0`.
 
-- **Interpreted target.** The generic entry thunk allocates the frame
-  and lets the initializer copy directly from the vector into the callee's
-  parameter slots.
+- **Interpreted target.** The generic thunk adopts the populated slots
+  in place. No second copy is needed.
 - **Compiled target.** A JIT entry thunk loads the bound arguments into
   `x0` through `x7` and tail-branches to the compiled body, preserving the
   return address set by `blr`. For two arguments, `ldp x1, x0, [x21, #-8]`
-  loads the descending pair in argument order. Until the overflow ABI is
-  defined, larger arities than eight use interpreted entry.
+  loads the descending pair in argument order. Restore SP by the padded
+  argument size after the loads and before the tail branch. Until the
+  overflow ABI is defined, arities above eight use interpreted entry.
 
 The vector entry and the direct compiled entry have different contracts.
 A compiled caller that already has its arguments in registers can bypass
@@ -258,18 +312,26 @@ def caller(x, y):
 The interpreted caller has already saved its own incoming LR in its
 frame. The call below creates a new LR for `add`.
 
-### 1. Resolve in C++ and call from a caller-side assembly routine
+### 1. Resolve and reserve two slots
 
 Keep the guards in [`op_call_positional`](../src/runtime/interpreter.cpp#L6118-L6146).
 Today [the fixed-arity helper](../src/runtime/interpreter.cpp#L1751-L1771)
 copies arguments below the caller's fixed extent. On a shared stack that
-could overwrite the handler's saved registers. Instead the five-byte call
-instruction saves its continuation and hands off the argument source.
-The following pseudocode uses the proposed interpreter-only PC slot.
+could overwrite the handler's saved registers. Tail-call the reservation
+routine first. For `add`, the padded parameter count is two. After checking
+space, the routine subtracts 16 bytes from SP and branches to the binding
+continuation. Clang can now use storage below the reservation.
+
+### 2. Bind and call
+
+The C++ continuation copies `x` and `y` into the two reserved slots at
+the original SP minus 8 and 16 bytes respectively. Those are already the
+final locations of `a` and `b` for interpreted entry. The five-byte call
+instruction finishes with the following handoff.
 
 ```cpp
 fp[3] = encode_frame_payload_ptr(pc + call_instr_len);
-MUSTTAIL return interpreter_call(function.raw_value(), fp + first_arg_reg,
+MUSTTAIL return interpreter_call(function.raw_value(), first_bound_argument,
                                  nullptr, dispatch, nullptr, thread);
 ```
 
@@ -295,13 +357,21 @@ register. The call site must preserve or recover the thread independently
 of any registers the target can clobber. The address immediately after
 `blr` identifies a suspended interpreted caller to the stack walker.
 
-### 2. Reserve the frame in the callee's assembly entry thunk
+### 3. Adopt the argument area and enter the interpreter
 
-Let `P` be the padded parameter count and `L` the padded slot count below FP,
-including any continuation pair. [CodeObject](../src/bytecode/code_object.h#L606-L642)
-already records the two extents in eight-byte slots. With `sp` at the caller's
-low address, the new FP is `sp - 8 * (P + 4)` and the new SP is `new_fp - 8 * L`.
-For `add`, the header starts 48 bytes below the old SP.
+Let `S` be the original caller SP, `P` the padded parameter count and `L`
+the padded count below FP, including any continuation pair. On AArch64,
+`blr` leaves SP at `S - 8 * P`. The entry thunk subtracts only the four
+header words to find the new FP, then reserves `L` slots below it.
+
+```text
+entry_sp = S - 8 * P
+new_fp   = entry_sp - 32
+new_sp   = new_fp - 8 * L
+```
+
+This gives the [existing frame layout](../src/bytecode/code_object.h#L606-L642).
+For `add`, FP ends up 48 bytes below the original SP.
 
 ```text
 Higher addresses
@@ -309,6 +379,7 @@ Higher addresses
     ─────────────────────────── old sp
     a                           new_fp[5]
     b                           new_fp[4]
+    ─────────────────────────── entry sp after binding
     add's suspended PC slot     new_fp[3]
     add's tagged CodeObject     new_fp[2]
     saved incoming x30          new_fp[1]
@@ -325,9 +396,8 @@ stores.
 
 ```asm
     // x21 points to the first argument. x24 describes add.
-    ldr     w10, [x24, #above_fp_slots]
     ldr     w11, [x24, #below_fp_slots]
-    sub     x12, sp, x10, lsl #3
+    sub     x12, sp, #32        // Parameters already reserved
     sub     x13, x12, x11, lsl #3
     // Check proposed x13 against the usable stack limit.
     // Prepare x14 = tagged callee CodeObject, x15 = empty PC sentinel.
@@ -335,34 +405,24 @@ stores.
     stp     x29, x30, [x12]
     stp     x14, x15, [x12, #16]
     mov     x29, x12
-    // Private initializer inputs, before ordinary opcode dispatch.
-    mov     x22, x21             // Argument vector as a byte pointer
-    mov     x21, x12             // Callee FP
-    b       initialize_and_enter
+    mov     x21, x12
+    // Load the entry bytecode PC into x22 and dispatch to Enter.
+    b       op_enter
 ```
 
-### 3. Bind arguments and execute in C++
-
-Here the initializer takes the new FP explicitly and recovers the original
-argument pointer from `x22`. It installs the entry bytecode PC in that
-register for dispatch. Clang may already have changed `x29` inside the
-initializer. The two paired stores above replace
-[`initialize_frame_header`](../src/runtime/interpreter.cpp#L470-L494)
-on this path. Leave the header intact, copy the arguments from the agreed
-sources and clear parameter padding. Set the accumulator to the function
-and tail-dispatch to [`Enter`](../src/runtime/interpreter.cpp#L3499-L3521).
-
-Preserve the [existing entry protocol](callee-owned-frame-convention.md).
-Finish any allocating preparation before committing the frame. No safepoint
-or Python callback may observe a partially initialized callee. `Enter` clears
-the slots below FP and polls with a complete frame. The arithmetic and load
-handlers continue to tail-call one another in C++.
+The two paired stores replace
+[`initialize_frame_header`](../src/runtime/interpreter.cpp#L470-L494).
+The function remains in the accumulator. [`Enter`](../src/runtime/interpreter.cpp#L3499-L3521)
+clears the slots below FP and polls with the parameters and header already
+complete. The arithmetic and load handlers continue to tail-call one
+another in C++.
 
 ### 4. Release the callee and return to the machine continuation
 
 The interpreted `Return` handler is the callee's epilogue. The callee code
 in `x24` supplies its above-FP extent. For this example the restored SP is
-the caller's original stack frontier.
+the caller's original stack frontier. The above-FP extent includes the
+adopted arguments and padding, so the caller performs no second adjustment.
 
 ```asm
 op_return:
@@ -374,7 +434,7 @@ op_return:
     ret
 ```
 
-Here `ret` reaches `.Lresume_interpreter` in step 1. The caller reloads
+Here `ret` reaches `.Lresume_interpreter` in step 2. The caller reloads
 its own bytecode state, keeps the [return safepoint poll](../src/runtime/interpreter.cpp#L7411-L7422)
 and dispatches to the multiplication. A compiled caller would instead
 receive the result directly in `x0`. **Ordinary Python returns perform no
@@ -675,11 +735,14 @@ with the existing cached call. Then address the decisions the example omits.
 - **Interpreter-only ports.** Run nested calls, native re-entry, collection
   and multi-frame exception handling on each ABI without a JIT backend.
   Verify that the stack transitions work independently of compiled entry.
-- **Argument transport.** Trace defaults, receiver insertion, keywords,
-  expanded arguments, collectors and operator continuations. Identify which
-  prepared values survive the tail call, who roots them and when each
-  destination becomes writable. Compare reloads against staging or an
-  additional copy. Avoid imposing allocation on the fixed-arity path.
+- **Argument reservation.** Check that exact positional hits reserve the
+  same area for interpreted and compiled targets. Trace zero and odd
+  arities, defaults, receiver insertion, keywords, expansion and operator
+  calls. Verify that binding and interpreted entry use identical slot
+  addresses. Check SP after
+  failed binding, stack exhaustion and each return path. Force a collection
+  request during collector construction and verify that the first serviced
+  poll sees the complete frame.
 - **Frameless leaf.** Exercise the same call site with interpreted and
   compiled targets. Inspect both sides of the call for eager frame setup.
   Verify that the compiled leaf leaves SP and FP unchanged on success.
@@ -705,5 +768,5 @@ with the existing cached call. Then address the decisions the example omits.
   and re-entry. Measure the register gain against extra transition work.
 
 The current dual-stack contracts remain in force. The main open questions
-are storage for rearranged arguments, collecting calls inside handlers,
+are the handoff to the binding continuation, collecting calls inside handlers,
 and which native paths each port can guarantee are walkable.
