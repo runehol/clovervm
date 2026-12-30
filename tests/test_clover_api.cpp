@@ -1,6 +1,7 @@
 #include <clovervm/clovervm.h>
 
 #include "build_config.h"
+#include <barrier>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -9,8 +10,10 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <gtest/gtest.h>
+#include <memory>
 #include <signal.h>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <unistd.h>
 
@@ -87,6 +90,56 @@ TEST(CloverApi, ConfigurationCopiesArgvIntoTheNewVm)
                   "assert sys.orig_argv == ['']\n",
                   0, nullptr));
     clover_vm_destroy(vm);
+}
+
+TEST(CloverApi, IndependentVmsCanRunAndCollectConcurrently)
+{
+    using Vm = std::unique_ptr<clover_vm, decltype(&clover_vm_destroy)>;
+    auto make_vm = [](const char *name) {
+        clover_vm_config config;
+        clover_vm_config_init(&config);
+        config.argc = 1;
+        config.argv = &name;
+        Vm vm(clover_vm_new(&config), clover_vm_destroy);
+        if(vm)
+        {
+            EXPECT_EQ(CLOVER_STATUS_OK,
+                      clover_vm_run_string(vm.get(),
+                                           "import sys, _math\n"
+                                           "_math.marker = [sys.argv[0]]\n",
+                                           0, nullptr));
+        }
+        return vm;
+    };
+
+    auto check_vm = [](clover_vm *vm, const char *name) {
+        ASSERT_NE(nullptr, vm);
+        std::string source = "import sys, gc, _math\n"
+                             "expected = '" +
+                             std::string(name) +
+                             "'\n"
+                             "assert sys.argv == [expected]\n"
+                             "gc.collect(0)\n"
+                             "gc.collect()\n"
+                             "assert _math.marker == [expected]\n"
+                             "assert _math.sqrt(4.0) == 2.0\n";
+        EXPECT_EQ(CLOVER_STATUS_OK,
+                  clover_vm_run_string(vm, source.c_str(), 0, nullptr));
+    };
+
+    // Both module instances must have been written before either is checked.
+    // Keep each VM on its owning thread, including during destruction.
+    std::barrier ready(2);
+    std::thread worker([&] {
+        Vm second = make_vm("second");
+        ready.arrive_and_wait();
+        check_vm(second.get(), "second");
+    });
+    Vm first = make_vm("first");
+    ready.arrive_and_wait();
+    check_vm(first.get(), "first");
+    worker.join();
+    check_vm(first.get(), "first");
 }
 
 TEST(CloverApi, DefaultConfigurationPreservesDefaultSignalDisposition)
