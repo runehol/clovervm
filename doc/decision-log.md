@@ -70,6 +70,7 @@ rationale that remains clear from those sources.
 | D-0018 | Separate allocation correctness from materialization correctness | Accepted |
 | D-0019 | Preserve original instruction references through materialization | Accepted |
 | D-0020 | Separate allocation type from storage identity | Accepted |
+| D-0021 | Allow one mutator per isolate and multiple isolates per process | Accepted |
 
 ## D-0001: Compile Whole Functions Rather Than Hot Traces
 
@@ -1243,3 +1244,49 @@ allow one write to overlap several distinct sources.
 
 - [Opposing dependencies across register classes](jit-register-allocation-materialization.md#why-resolve-transfers-across-register-classes)
 - [Storage and interference](jit-register-allocation-materialization.md#storage-and-interference)
+
+## D-0021: Allow One Mutator Per Isolate and Multiple Isolates Per Process
+
+**Status:** Accepted
+
+**Recorded:** 2026-12-30
+
+Each `VirtualMachine` is an isolate. At most one mutator may execute in
+an isolate at a time. Independent isolates may run concurrently in one
+process. Embedders must serialize entry to each VM. This decision leaves
+the choice of thread affinity, locking and scheduling open.
+
+Exclusive mutation lets the JIT check a receiver's shape once and reuse
+that fact until an operation can invalidate it. With concurrent writers,
+even a synchronized shape check would leave a race before the field load.
+Optimizations must still account for aliasing writes, Python re-entry and
+any handoff that lets another mutator run.
+
+Preserve two ways to use additional cores within one isolate.
+
+- **Background JIT compilation.** A compiler worker may run alongside
+  the mutator using captured inputs that remain valid across heap movement.
+  Leave validation and publication of the result to the isolate under
+  exclusive access. The worker must not depend on unsynchronized reads of
+  live mutable objects.
+- **Parallel stop-the-world collection.** The mutator stops and hands
+  exclusive access to the collector. Several workers may cooperate on that
+  collection. All must finish accessing the heap before the mutator resumes.
+  [D-0015](#d-0015-use-copying-collection-and-add-minor-collections-after-full-movement)
+  defers implementing parallel collection pending pause measurements.
+
+Keep managed references inside their owning isolate so each collector can
+move objects and reclaim its heap independently. Native modules must keep
+Python state per module instance. Any shared native storage needs its own
+lifetime and synchronization rules. Process resources such as the working
+directory and signal dispositions remain shared.
+
+Revisit exclusive mutation if important workloads require concurrent
+mutation of the same Python objects and a prototype demonstrates how to
+preserve optimization and collection invariants at an acceptable cost.
+
+### References
+
+- [Native module state and lifetime](clover-c-api.md#state-and-lifetime)
+- [VM startup and signal policy](clover-c-api.md#vm-startup-configuration)
+- [Concurrent VM regression test](../tests/test_clover_api.cpp)
