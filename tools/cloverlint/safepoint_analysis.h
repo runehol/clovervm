@@ -3,23 +3,16 @@
 
 #include "call_graph.h"
 
-#include <optional>
-#include <vector>
-
 namespace cloverlint
 {
-    class SafepointAnalysis
+    inline constexpr auto native_poll = "cl::ThreadState::poll_safepoint";
+    class SafepointAnalysis : public CallReachability
     {
     public:
         explicit SafepointAnalysis(
             const CallGraph &graph,
             std::span<const FunctionId> extra_seeds = {});
-        bool may_safepoint(FunctionId id) const { return reachable_[id]; }
-        std::vector<CallEdge> explain(FunctionId id) const;
-
-    private:
-        std::vector<bool> reachable_;
-        std::vector<std::optional<CallEdge>> witness_;
+        bool may_safepoint(FunctionId id) const { return reaches_seed(id); }
     };
 }  // namespace cloverlint
 #endif

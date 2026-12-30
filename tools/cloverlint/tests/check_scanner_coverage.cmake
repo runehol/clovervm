@@ -28,7 +28,7 @@ endif()
 
 execute_process(COMMAND "${TOOL}" --list-checks
     OUTPUT_VARIABLE defaults COMMAND_ERROR_IS_FATAL ANY)
-if(NOT defaults STREQUAL "Enabled checks:\n    scanner-coverage\n    stale-values\n    write-barriers\n")
+if(NOT defaults STREQUAL "Enabled checks:\n    scanner-coverage\n    stale-values\n    write-barriers\n    allocation-loops\n")
     message(FATAL_ERROR "Unexpected default check list\n${defaults}")
 endif()
 

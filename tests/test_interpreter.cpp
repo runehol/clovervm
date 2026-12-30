@@ -8846,6 +8846,37 @@ TEST(Interpreter, call_clovervm_method_reports_non_callable_method)
     test_context.thread()->clear_pending_exception();
 }
 
+static Value native_poll(ThreadState *thread, Value argument)
+{
+    StackRoot<TValue<List>> list(thread,
+                                 TValue<List>::from_value_assumed(argument));
+    VirtualMachine *vm = thread->get_machine();
+    const auto before = vm->collection_statistics().full.count;
+    vm->request_collection(CollectionKind::Full);
+    thread->poll_safepoint();
+    EXPECT_EQ(before + 1, vm->collection_statistics().full.count);
+    EXPECT_EQ(thread, ThreadState::get_active_or_null());
+    expect_native_frame_chain_reaches_sentinel(thread);
+    list.extract()->append(thread, Value::from_smi(42));
+    return list.raw_value();
+}
+
+TEST(Interpreter, native_poll_repairs_native_and_managed_roots)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope active(context.thread());
+    CodeObject *code =
+        context.compile_file(L"def f():\n"
+                             L"    xs = []\n"
+                             L"    result = poll(xs)\n"
+                             L"    return result is xs and xs[0] == 42\n"
+                             L"f()\n");
+    store_global_to_module_for_test(
+        context, code, L"poll",
+        make_intrinsic_function(&context.vm(), native_poll));
+    EXPECT_EQ(Value::True(), context.thread()->run_clovervm_code_object(code));
+}
+
 TEST(Interpreter, call_intrinsic_one_arg_function)
 {
     test::VmTestContext test_context;

@@ -1,4 +1,5 @@
 #include "collect_calls.h"
+#include "allocation_loop_analysis.h"
 #include "call_graph.h"
 #include "function_cfg.h"
 #include "safepoint_analysis.h"
@@ -40,7 +41,7 @@ namespace cloverlint
         {
             FunctionId id;
             const clang::FunctionDecl *decl;
-            StoreCandidates stores;
+            Candidates candidates;
         };
 
         struct Collect
@@ -60,6 +61,7 @@ namespace cloverlint
             const CallGraph &graph;
             const SafepointAnalysis &analysis;
             const SafepointAnalysis &barrier_analysis;
+            const std::optional<AllocationAnalysis> &allocations;
 
             std::optional<FunctionId> function(const std::string &key,
                                                const clang::FunctionDecl *)
@@ -227,20 +229,20 @@ namespace cloverlint
                 else if constexpr(std::is_same_v<Pass, Collect>)
                 {
                     auto id = function(fn);
-                    auto stores = process(*fn, id);
+                    auto candidates = process(*fn, id);
                     if(pass_.definitions)
-                        pass_.definitions->push_back({*id, fn, stores});
+                        pass_.definitions->push_back({*id, fn, candidates});
                 }
                 // Still visit nested declarations, including lambda call
                 // operators.
                 return Base::TraverseDecl(fn);
             }
 
-            StoreCandidates process(clang::FunctionDecl &fn,
-                                    std::optional<FunctionId> caller,
-                                    Selection selected = {})
+            Candidates process(clang::FunctionDecl &fn,
+                               std::optional<FunctionId> caller,
+                               Selection selected = {})
             {
-                StoreCandidates stores;
+                Candidates candidates;
                 FunctionCFG flow(fn);
                 if(!flow.cfg)
                 {
@@ -252,29 +254,42 @@ namespace cloverlint
                     return {};
                 }
                 for(auto *block: flow.reachable)
+                {
+                    if constexpr(std::is_same_v<Pass, Collect>)
+                        if(pass_.definitions && !candidates.loop)
+                            candidates.loop =
+                                block->getLoopTarget() ||
+                                llvm::isa_and_nonnull<
+                                    clang::ForStmt, clang::CXXForRangeStmt,
+                                    clang::DoStmt, clang::WhileStmt,
+                                    clang::GotoStmt, clang::IndirectGotoStmt>(
+                                    block->getTerminatorStmt());
                     for(const auto &element: *block)
                         if(auto *stmt = flow.statement(element))
                         {
                             if constexpr(std::is_same_v<Pass, Collect>)
                                 if(pass_.definitions)
-                                    stores.observe(stmt);
+                                    candidates.stores.observe(stmt);
                             if(auto site = call_site(stmt))
-                                record(fn, caller, flow, *site);
+                                record(fn, caller, flow, *site, selected);
                         }
-
+                }
                 if constexpr(std::is_same_v<Pass, Check>)
                 {
+                    if(selected.loops)
+                        check_allocation_loops(fn, flow, pass_.graph,
+                                               *pass_.allocations);
                     if(selected.references && !flow.calls.empty())
                         check_function(fn, flow, pass_.graph, pass_.analysis);
                     if(selected.barriers)
                         check_write_barriers(fn, flow);
                 }
-                return stores;
+                return candidates;
             }
 
             void record(const clang::FunctionDecl &fn,
                         std::optional<FunctionId> caller, FunctionCFG &flow,
-                        CallSite site)
+                        CallSite site, Selection selected)
             {
                 const auto *callee = site.callee;
                 if(callee && callee->isDependentContext())
@@ -319,6 +334,10 @@ namespace cloverlint
                         return;
                     if constexpr(std::is_same_v<Pass, Check>)
                     {
+                        if(selected.loops &&
+                           (pass_.allocations->may_allocate(*id) ||
+                            pass_.graph.name(*id) == native_poll))
+                            flow.loop_calls.try_emplace(site.expr, *id);
                         if(pass_.barrier_analysis.may_safepoint(*id))
                             flow.barrier_safepoints.insert(site.expr);
                         if(!pass_.analysis.may_safepoint(*id))
@@ -382,7 +401,7 @@ namespace cloverlint
                     return;
                 }
                 SavedTranslationUnit unit{path_, {}};
-                for(auto [id, decl, stores]: definitions)
+                for(auto [id, decl, candidates]: definitions)
                 {
                     if(!getWriter().wasDeclEmitted(decl))
                     {
@@ -390,7 +409,7 @@ namespace cloverlint
                         return;
                     }
                     unit.definitions.push_back(
-                        {id, getWriter().getDeclID(decl), stores});
+                        {id, getWriter().getDeclID(decl), candidates});
                 }
                 llvm::ArrayRef<uint8_t> bytes(
                     reinterpret_cast<const uint8_t *>(getPCH().data()),
@@ -597,6 +616,9 @@ namespace cloverlint
         // Until reference validity adopts indirect calls, only the store
         // analysis propagates them through the direct call graph.
         SafepointAnalysis barriers(graph, graph.indirect_callers());
+        std::optional<AllocationAnalysis> allocations;
+        if(enabled.loops)
+            allocations.emplace(graph);
         clang::PCHContainerOperations ops;
         for(auto &unit: asts.units)
         {
@@ -604,7 +626,10 @@ namespace cloverlint
                 return Selection{
                     .references = enabled.references &&
                                   analysis.may_safepoint(entry.function),
-                    .barriers = enabled.barriers && entry.stores.any()};
+                    .barriers =
+                        enabled.barriers && entry.candidates.stores.any(),
+                    .loops = enabled.loops && entry.candidates.loop &&
+                             allocations->may_allocate(entry.function)};
             };
             if(std::ranges::none_of(unit.definitions, &Selection::any, select))
                 continue;
@@ -633,7 +658,7 @@ namespace cloverlint
             auto &context = ast->getASTContext();
             diagnostics->getClient()->BeginSourceFile(context.getLangOpts(),
                                                       &ast->getPreprocessor());
-            Check pass{graph, analysis, barriers};
+            Check pass{graph, analysis, barriers, allocations};
             CallGraphVisitor<Check> visitor(pass, context);
             bool complete = true;
             for(const auto &entry: unit.definitions)

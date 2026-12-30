@@ -251,6 +251,16 @@ namespace cl
         {
             return safepoint_requests_->pending();
         }
+        // Native callers must already have published the managed frame chain.
+        // Collection may move objects. Reload live references from traced
+        // slots.
+        ALWAYSINLINE void poll_safepoint()
+        {
+            assert(get_active_or_null() == this);
+            assert(published_frame_.resume_pc == nullptr);
+            if(unlikely(safepoint_requested()))
+                service_safepoint();
+        }
         void publish_safepoint(const PublishedFrameState &record);
         Value handle_safepoint(Value accumulator, Value *fp, const uint8_t *pc,
                                CodeObject *code_object);
@@ -498,6 +508,7 @@ namespace cl
         template <typename Slot>
         friend class root_detail::RegisteredBorrowedStorage;
 
+        NOINLINE void service_safepoint();
         void register_root(void *address);
         void unregister_root(void *address);
         bool native_roots_empty() const
