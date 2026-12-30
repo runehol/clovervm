@@ -417,19 +417,35 @@ def dist(p, q, /):
     return _vector_norm(differences)
 
 
+_SUMPROD_INT_LIMIT = 2**63
+_SUMPROD_INT_MIN = -_SUMPROD_INT_LIMIT
+
+
 # The float dot product is adapted from CPython's Modules/mathmodule.c at
 # 666c0840dcac9941fa41ec619fef8d45cd849a0b.
 # Copyright (c) Python Software Foundation.
 # The derived portions are licensed under the PSF License Agreement.
-def _two_sum(a, b):
+def _two_sum(a, b, folded_prefix=False):
     """Split a binary64 sum into its rounded value and rounding error."""
     high = a + b
     b_part = high - a
+    if folded_prefix and isinf(b_part) and isfinite(high):
+        # The larger operand is b. Recover the error without subtracting a.
+        return high, (b - high) + a
     return high, (a - (high - b_part)) + (b - b_part)
 
 
-def _finish_dot(high, low, tail):
-    result = _two_sum(low, high)
+def _finish_dot(high, low, tail, folded_prefix):
+    result = _two_sum(low, high, folded_prefix)
+    if folded_prefix and isinf(result[0]) and isfinite(low) and isfinite(tail):
+        # Both same-sign parts are integral when their sum overflows. Include
+        # the tail exactly before rounding at the binary64 overflow boundary.
+        ratio = tail.as_integer_ratio()
+        denominator = ratio[1]
+        try:
+            return ((int(high) + int(low)) * denominator + ratio[0]) / denominator
+        except OverflowError:
+            return result[0]
     return tail + result[1] + result[0]
 
 
@@ -444,6 +460,7 @@ def sumprod(p, q):
     total = 0
     compensated = True
     has_float_subtotal = False
+    folded_prefix = False
     while True:
         left = next(xs, exhausted)
         right = next(ys, exhausted)
@@ -452,7 +469,7 @@ def sumprod(p, q):
             if left is not right:
                 raise ValueError("Inputs are not the same length")
             if has_float_subtotal:
-                return total + _finish_dot(high, low, tail)
+                return total + _finish_dot(high, low, tail, folded_prefix)
             return total
 
         product = left * right
@@ -462,12 +479,23 @@ def sumprod(p, q):
             if ((left_type is float
                  and (right_type is float or right_type is int or right_type is bool))
                     or (right_type is float and (left_type is int or left_type is bool))):
-                pair = _two_sum(high, product)
+                pair = _two_sum(high, product, folded_prefix)
                 if isfinite(pair[0]):
                     if not has_float_subtotal:
                         # Surface integer conversion overflow before reading another pair.
                         if total != 0:
-                            total = float(total)
+                            prefix = float(total)
+                            if total < _SUMPROD_INT_MIN or total >= _SUMPROD_INT_LIMIT:
+                                # Include the wide prefix before rounding the float subtotal.
+                                pair = _two_sum(prefix, product, True)
+                                if not isfinite(pair[0]):
+                                    total = pair[0]
+                                    compensated = False
+                                    continue
+                                total = 0
+                                folded_prefix = True
+                            else:
+                                total = prefix
                         has_float_subtotal = True
                     # Accumulate both product and addition rounding errors.
                     product_error = fma(left, right, -product)
@@ -483,7 +511,7 @@ def sumprod(p, q):
                 continue
             # Finish the finite prefix before switching to ordinary arithmetic.
             if has_float_subtotal:
-                total = total + _finish_dot(high, low, tail)
+                total = total + _finish_dot(high, low, tail, folded_prefix)
                 has_float_subtotal = False
             compensated = False
         total = total + product
