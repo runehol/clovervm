@@ -49,6 +49,14 @@ namespace cl
             return slot;
         }
 
+        char *allocate_value_identity(size_t bytes)
+        {
+            // The only admitted value-identity layout is one granule.
+            assert(bytes == MinStride);
+            allocated_bytes_ += bytes;
+            return values.allocate();
+        }
+
         void visit_slabs(
             absl::FunctionRef<void(const SlabAllocator &)> visitor) const;
         void
@@ -72,6 +80,7 @@ namespace cl
         uint64_t retired_bytes_ = 0;
         SlabPool &pool;
         AllocationPressure *pressure;
+        StableSizeClass values;
         std::array<StableSizeClass, ClassCount> classes;
         std::vector<SlabAllocator *> oversized_slabs;
     };

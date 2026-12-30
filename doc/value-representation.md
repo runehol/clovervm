@@ -43,13 +43,14 @@ The low tag bits are:
 
 ```text
 bit 4: collectible heap pointer
-bit 3: immortal heap pointer
+bit 3: immortal pointer if bit 4 is clear, value identity otherwise
 bit 2: boolean special
 bits 1-0: other inline special values
 ```
 
 The address itself carries the tag. Within each 32-byte granule, an
-immortal object starts at offset 8 and a collectible object at offset 16.
+immortal object starts at offset 8, an ordinary collectible at offset 16,
+and a collectible with value identity at offset 24.
 The allocator chooses the first offset when preparing the slab and preserves
 it by advancing in multiples of 32 bytes. The returned pointer already
 addresses the object header.
@@ -67,10 +68,12 @@ The important current encodings are:
 | low 32 bits `0x02` | `not_present`, with optional signed index in high 32 bits |
 | `0x03` | `exception_marker` |
 | low pointer bits `0x08` | immortal heap pointer |
-| low pointer bits `0x10` | collectible heap pointer |
+| low pointer bits `0x10` | ordinary collectible heap pointer |
+| low pointer bits `0x18` | collectible value-identity pointer |
 
-Values with both heap pointer tag bits set are invalid. Pointer-tagged values
-are expected to refer to `HeapObject` records.
+Only exact builtin floats use offset 24. Their Python identity is the entire
+binary64 payload. Float subclasses use ordinary storage. See
+[the decision](decision-log.md#d-0023-use-binary64-bits-for-exact-float-identity).
 
 ## Small Integers
 
@@ -134,8 +137,10 @@ the exception propagation protocol.
 The pointer bits identify storage without reading the object header.
 `Value::storage_class()` distinguishes two pointer classes.
 
-- `CollectiblePtr` identifies ordinary collectible storage. The VM allocates
-  these objects in stable slots and determines liveness by tracing.
+- `CollectiblePtr` covers both collectible encodings. Young allocation and old
+  evacuation use separate bump cursors per encoding. Stable copies also
+  preserve the original offset. Both encodings participate in barriers and
+  tracing.
 - `ImmortalPtr` identifies immortal storage. The collector still scans reachable
   immortal owners for outgoing references.
 
@@ -200,7 +205,7 @@ materializable as a normal `Value`.
   collectible heap pointer.
 - SMI values always have all low tag bits clear.
 - Heap pointers never use the inline-special encodings.
-- Immortal and collectible pointer tags are mutually exclusive.
+- Immortality requires the whole pointer mask to equal `0x08`.
 - `exception_marker` is only a control-flow sentinel paired with pending
   exception state.
 - `not_present` is an internal absence sentinel, not Python `None`.

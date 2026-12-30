@@ -102,6 +102,15 @@ TEST(HeavyPythonSourceFiles,
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
+TEST(HeavyPythonSourceFiles, FloatIdentitySurvivesEverySafepointReclamation)
+{
+    std::wstring source = read_source_file("tests/python/float_identity.py");
+    cl::test::VmTestContext context;
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
 TEST(HeavyPythonSourceFiles, RoundSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/round_builtin.py");

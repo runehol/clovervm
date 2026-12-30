@@ -1,4 +1,5 @@
 #include "api/extension_handle.h"
+#include "object_model/identity.h"
 
 #include "builtin_types/bigint.h"
 #include "builtin_types/bytearray.h"
@@ -672,7 +673,7 @@ extern "C" CL_EXPORT clover_status clover_is(clover_context *ctx,
     {
         return CLOVER_STATUS_ERROR;
     }
-    *out = unwrapped_left == unwrapped_right;
+    *out = cl::python_is(unwrapped_left, unwrapped_right);
     return CLOVER_STATUS_OK;
 }
 

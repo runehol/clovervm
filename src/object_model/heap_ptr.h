@@ -8,10 +8,16 @@
 
 namespace cl
 {
-    static inline bool heap_ptr_is_collectible(HeapObject *obj)
+    static inline bool heap_ptr_has_value_identity(const HeapObject *obj)
     {
         return (reinterpret_cast<uintptr_t>(obj) & value_ptr_mask) ==
-               value_collectible_ptr_tag;
+               value_identity_ptr_tag;
+    }
+
+    static inline bool heap_ptr_is_collectible(HeapObject *obj)
+    {
+        return (reinterpret_cast<uintptr_t>(obj) & value_collectible_ptr_tag) !=
+               0;
     }
 
     static inline bool heap_ptr_is_immortal(HeapObject *obj)

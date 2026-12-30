@@ -1777,11 +1777,8 @@ representations.
 Several representations of one logical Python value may therefore coexist, but
 they are separate SSA values connected by visible conversion operations. This
 lets ordinary use lists, dominance, CSE, and liveness describe exactly which
-form each use requires. Optimizations may eliminate inverse boxing and
-unboxing pairs only in the identity-safe direction: an
-`UnboxF64(BoxF64(%raw))` may simplify to `%raw` when the intermediate box
-has no other use and removing its allocation has no observable effect. The
-optimizer may thereby connect arithmetic directly in unboxed form.
+form each use requires. Core forwards `UnboxF64(BoxF64(%raw))` to `%raw`.
+Any remaining uses of the tagged box still require its definition.
 
 Core block parameters also have one representation. Every incoming edge must
 supply the representation fixed by the concrete parameter kind, inserting an
@@ -1794,48 +1791,30 @@ have distinct indices. Both can read the same incoming source through
 one parallel transfer phase. Each occurrence has exactly one published
 location.
 
-### Future unboxed floats and reification
+### Unboxed floats and reification
 
-An `UnboxF64` of an existing tagged float produces a separate `F64` SSA value
-while the original tagged value preserves the existing object identity. If
-interpreter state still denotes that object, its Snapshot entry uses the
-original tagged `ProgramValueRef`; the compiler must not discard it and later
-manufacture a replacement box from the unboxed value.
+`UnboxF64` takes a tagged value proven to have the exact builtin float
+shape. The guard owns recovery for a shape mismatch. The conversion is total
+and preserves every binary64 bit, including NaN signs and payloads.
 
-The input to `UnboxF64` must be the refined tagged result of a `ShapeGuard`
-against the builtin float shape. The guard owns recovery for a shape mismatch;
-the representation conversion itself is total and has no Snapshot operand.
+Under [D-0023](decision-log.md#d-0023-use-binary64-bits-for-exact-float-identity),
+recovery may use the existing box or rebox the exact bits. Likewise,
+`BoxF64(UnboxF64(%boxed))` could reuse an exact input box when allocation
+effects permit. The current simplifier only forwards the opposite direction.
+Float subclasses still require their original references.
 
-`BoxF64(UnboxF64(%boxed))` must not simplify to `%boxed`: the explicit
-boxing operation creates a new Python object, and reusing the input box would
-change observable identity. Only `UnboxF64(BoxF64(%raw))` cancels, and only
-when the newly allocated box has no other use or observable effect.
+An arithmetic result may stay unboxed until a tagged use. A snapshot-only
+`BoxF64` can sink when all affected exits admit the computation. The
+transition program evaluates that definition once per taken exit and shares
+the result across logical homes. This saves work for exact floats. Independent
+boxes with identical bits would also preserve Python identity. Mutable
+objects still require sharing across aliases.
 
-A new unboxed arithmetic result has no box until compiled execution or a
-transition needs one. A normal-path `BoxF64` explicitly produces the tagged SSA
-value used by later compiled operations. It may be sunk into Snapshots only
-when it has no normal uses, deferring its allocation has no observable effect,
-and every affected Snapshot preserves one shared transition result for all
-logical homes that require the object.
-
-After sinking, each Snapshot continues to capture the `BoxF64` result. The
-transition program reaches through the sunk instruction and evaluates it only
-on a taken exit, keeping the hot path unboxed. Separate exits may evaluate it
-independently because only one exit can be taken in an execution; within one
-exit, every alias of the sunk result must use the same transition-local box.
-
-If one unboxed result appears in multiple bytecode slots or inlined frames, its
-transition evaluation must allocate one box and place that same `Value`
-everywhere.
-Boxing each occurrence independently would break `is`. Equivalent normal-path
-boxing operations may likewise be commoned only when doing so preserves the
-required Python object identity and effects.
-
-Boxing or reification allocation may initially be treated as infallible because
-the runtime requests a reclamation safepoint before memory exhaustion. The
-first JIT needs no unboxed-float instructions or transition boxing
-implementation; its IR must only preserve the representation, location, and
-Snapshot rules that allow them to be added later.
+The current AArch64 `IsComparison` takes tagged operands and compares raw
+words first. For two distinct value-identity pointers it compares payloads
+as integer bits. A known noncandidate constant such as `None` needs only
+the word comparison. The [Semantic IR plan](jit-semantic-ir-virtual-representations.md)
+describes future cross-block representation choices.
 
 ## Inlined Frame Backing and Deoptimization
 

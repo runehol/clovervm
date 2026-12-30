@@ -3,7 +3,7 @@
 
 #include "memory/managed_frame_roots.h"
 #include "memory/native_root_slots.h"
-#include "object_model/value_tags.h"
+#include "object_model/heap_ptr.h"
 #include <absl/container/flat_hash_set.h>
 #include <cstdint>
 
@@ -16,8 +16,7 @@ namespace cl::test
         absl::flat_hash_set<HeapObject *> roots;
         auto add = [&](HeapReferenceSlot slot) {
             HeapObject *object = slot.load_pointer();
-            if((reinterpret_cast<uintptr_t>(object) & value_ptr_mask) ==
-               value_collectible_ptr_tag)
+            if(heap_ptr_is_collectible(object))
                 roots.insert(object);
         };
         visit_managed_frame_root_slots(thread, thread.published_frame(), add);

@@ -1,6 +1,5 @@
 #include "builtin_types/float.h"
 #include "bytecode/code_object_builder.h"
-#include "gc_test_helpers.h"
 #include "memory/managed_frame_roots.h"
 #include "memory/root.h"
 #include "test_helpers.h"
@@ -28,7 +27,7 @@ namespace
 
     struct AccumulatorRewrite
     {
-        CodeObject *replacement;
+        StackRoot<TValue<Float>> &replacement;
         bool rewrote = false;
     };
 
@@ -51,12 +50,12 @@ namespace
         auto rewrite = [&](HeapReferenceSlot slot) {
             if(slot.load_pointer() == original)
             {
-                slot.rewrite_pointer(state.replacement);
+                slot.rewrite_pointer(state.replacement.extract());
             }
         };
         visit_managed_frame_root_slots(*thread, record, rewrite);
         thread->visit_published_root_slots(rewrite);
-        EXPECT_EQ(Value::from_oop(state.replacement),
+        EXPECT_EQ(state.replacement.raw_value(),
                   record.accumulator_or_not_present);
         state.rewrote = true;
     }
@@ -170,11 +169,11 @@ TEST(PublishedRoots, InterpreterResumesWithRewrittenAccumulator)
     test::VmTestContext context;
     ThreadState &thread = *context.thread();
     ThreadState::ActivationScope activation(&thread);
-    StackRoot<TValue<CodeObject>> replacement(
-        &thread, test::make_stable_test_code(thread));
+    StackRoot<TValue<Float>> replacement(&thread,
+                                         thread.make_object_value<Float>(41.5));
     CodeObject *code =
         context.compile_file(L"def value():\n    return 37.25\nvalue()\n");
-    AccumulatorRewrite state{replacement.extract()};
+    AccumulatorRewrite state{replacement};
     context.vm().set_safepoint_callback_for_testing(rewrite_at_safepoint,
                                                     &state);
     context.vm().start_forcing_safepoints(

@@ -86,7 +86,7 @@ def test_slice_ordering():
     nan = float('nan')
     for i in range(4):
         assert operators[i](slice(nan), slice(nan)) is (i == 1 or i == 3)
-        assert operators[i](slice(float('nan')), slice(float('nan'))) is False
+        assert operators[i](slice(nan), slice(-nan)) is False
     assert slice(slice(1)) < slice(slice(2))
     assert slice((1, 2)) < slice((1, 3))
     assert slice((1, 2)) <= slice((1, 2))

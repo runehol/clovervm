@@ -192,10 +192,8 @@ namespace cl
                 vm.get_or_create_interned_string_raw(L"publication-test");
             EXPECT_TRUE(string->is_non_moving());
             EXPECT_EQ(string->generation_state(), HeapGenerationState::Old);
-            auto *number = vm.make_immortal_object_raw<Float>(1.25);
             auto *integer = vm.make_immortal_object_raw<BigInt>(
                 UninitializedBigIntDigitsTag{}, size_t{0}, signum_t{0});
-            EXPECT_EQ(number->generation_state(), HeapGenerationState::Old);
             EXPECT_EQ(integer->generation_state(), HeapGenerationState::Old);
             EXPECT_TRUE(immortals->empty());
 
@@ -785,7 +783,7 @@ assert ref() is None
         StackHeapRoot<Float> survivor(thread,
                                       departing->make_object_raw<Float>(1.5));
         StackHeapRoot<Float> alias(thread, survivor.get());
-        auto extent = departing->young_allocator_for_testing().bytes_used();
+        auto extent = departing->value_allocator_for_testing().bytes_used();
         ASSERT_GT(extent, 0u);
         (void)departing->make_object_raw<Float>(2.5);
         vm.pop_thread_for_testing();

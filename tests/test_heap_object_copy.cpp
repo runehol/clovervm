@@ -96,7 +96,7 @@ TEST(HeapObjectCopy, PreservesExactFloatBitsAndHeaderWithoutChangingSource)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
     SlabPool pool;
-    BumpHeap destination(pool, value_collectible_ptr_tag);
+    BumpHeap destination(pool, value_identity_ptr_tag);
     for(uint64_t bits:
         {uint64_t{0}, uint64_t{0x8000000000000000},
          uint64_t{0x3ff8000000000000}, uint64_t{0xbfe3333333333333},
@@ -113,7 +113,7 @@ TEST(HeapObjectCopy, PreservesExactFloatBitsAndHeaderWithoutChangingSource)
         Float *copy = static_cast<Float *>(
             copy_object_bytes(&destination, source.extract()));
         EXPECT_NE(source.extract(), copy);
-        EXPECT_EQ(value_collectible_ptr_tag,
+        EXPECT_EQ(value_identity_ptr_tag,
                   reinterpret_cast<uintptr_t>(copy) & value_tag_mask);
         EXPECT_EQ(bits, std::bit_cast<uint64_t>(copy->value()));
         EXPECT_EQ(source.extract()->get_shape(), copy->get_shape());
@@ -138,7 +138,7 @@ TEST(HeapObjectCopy, CopiesMemberPointersWithoutRetainingOrReleasingThem)
     Shape *shape = source.extract()->get_shape();
     {
         SlabPool pool;
-        BumpHeap destination(pool, value_collectible_ptr_tag);
+        BumpHeap destination(pool, value_identity_ptr_tag);
         Float *first = static_cast<Float *>(
             copy_object_bytes(&destination, source.extract()));
         Float *second = static_cast<Float *>(
@@ -158,7 +158,7 @@ TEST(HeapObjectCopy, CopiesSurviveDestinationSlabGrowth)
     ThreadState::ActivationScope activation_scope(context.thread());
     TValue<Float> source(context.thread()->make_object_value<Float>(1.5));
     SlabPool pool;
-    BumpHeap destination(pool, value_collectible_ptr_tag);
+    BumpHeap destination(pool, value_identity_ptr_tag);
     Float *first =
         static_cast<Float *>(copy_object_bytes(&destination, source.extract()));
     // More than two slabs of Float copies, without constructing VM sources in
@@ -350,8 +350,9 @@ TEST(HeapObjectCopy, RepairsAliasesAcrossTupleAndValueArrayCopies)
 
     SlabPool pool;
     BumpHeap destination(pool, value_collectible_ptr_tag);
+    BumpHeap values_heap(pool, value_identity_ptr_tag);
     Float *new_child =
-        static_cast<Float *>(copy_object_bytes(&destination, child.extract()));
+        static_cast<Float *>(copy_object_bytes(&values_heap, child.extract()));
     Tuple *new_tuple =
         static_cast<Tuple *>(copy_object_bytes(&destination, tuple.extract()));
     ValueArrayBacking *new_backing = static_cast<ValueArrayBacking *>(
@@ -475,8 +476,9 @@ TEST(HeapObjectCopy, RepairsOwnerBackingAndSharedChildLinks)
         static_cast<Instance *>(copy_object_bytes(&destination, owner));
     OverflowSlots *new_backing =
         static_cast<OverflowSlots *>(copy_object_bytes(&destination, backing));
+    BumpHeap values_heap(pool, value_identity_ptr_tag);
     Float *new_child =
-        static_cast<Float *>(copy_object_bytes(&destination, child.extract()));
+        static_cast<Float *>(copy_object_bytes(&values_heap, child.extract()));
     // Visit the backing first: repair uses the complete mapping, not discovery
     // order or mutation of source headers.
     repair_copies(thread, {{backing, new_backing},

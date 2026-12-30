@@ -21,6 +21,7 @@
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
 #include "runtime/exception_object.h"
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -38,6 +39,7 @@ namespace cl
 
     class ClassObject;
     class ExceptionObject;
+    class Float;
     class Function;
     class ModuleObject;
     class Scope;
@@ -343,6 +345,15 @@ namespace cl
             static_assert(IsRegisteredNativeLayout<T>::value);
             if constexpr(T::mobility == Mobility::Movable)
             {
+                if constexpr(std::is_same_v<T, Float>)
+                {
+                    // Subclasses share Float storage but retain allocation
+                    // identity.
+                    ClassObject *cls = std::get<0>(std::tie(args...));
+                    if(cls == class_for_native_layout(NativeLayoutId::Float))
+                        return construct_object<T>(value_allocator_,
+                                                   std::forward<Args>(args)...);
+                }
                 return construct_object<T>(young_allocator_,
                                            std::forward<Args>(args)...);
             }
@@ -471,6 +482,10 @@ namespace cl
         {
             return young_allocator_;
         }
+        YoungBumpAllocator &value_allocator_for_testing()
+        {
+            return value_allocator_;
+        }
         gc::RememberedSet &remembered_set() { return *remembered_set_; }
         VirtualMachine *get_machine() const { return machine; }
         inline TValue<String> dunder_name(DunderName name) const;
@@ -489,10 +504,10 @@ namespace cl
             return transition_execution_context_;
         }
 
-        static constexpr size_t young_cursor_offset()
+        static constexpr size_t value_cursor_offset()
         {
             static_assert(std::is_standard_layout_v<YoungBumpAllocator>);
-            return offsetof(ThreadState, young_allocator_) +
+            return offsetof(ThreadState, value_allocator_) +
                    YoungBumpAllocator::cursor_offset();
         }
         static constexpr size_t transition_execution_context_offset();
@@ -530,6 +545,7 @@ namespace cl
 
         jit::TransitionExecutionContext transition_execution_context_;
         YoungBumpAllocator young_allocator_;
+        YoungBumpAllocator value_allocator_;
         VirtualMachine *machine;
         jit::CodeCache *code_cache_;
         SafepointRequests *safepoint_requests_;

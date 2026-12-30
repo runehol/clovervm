@@ -112,80 +112,40 @@ Core block parameters likewise have one fixed representation. Virtuality does
 not weaken Core IR's representation, dominance, use, liveness, or allocation
 contracts.
 
-## Existing Identity and New Identity
+## Identity and materialization
 
-Representation equivalence is not object-identity equivalence. The plan must
-distinguish an existing Python object from a newly produced Python value whose
-identity is still virtual rather than physically allocated.
+### Exact builtin floats
 
-### Existing boxed values
+[Decision D-0023](decision-log.md#d-0023-use-binary64-bits-for-exact-float-identity)
+defines Python identity by all 64 stored bits. The runtime implements this
+rule for tagged operands. This section proposes how Semantic IR can exploit it.
 
-Unboxing an existing float produces an F64 form of the same numeric value, but
-the original box retains its identity:
+An exact float argument, literal or computed result needs no allocation
+identity token. Unboxing preserves the sign of zero and every NaN bit.
+Reboxing those bits preserves Python identity even across a call or exit.
+An available box can save an allocation. Its address need not survive solely
+to reconstruct the float. Numeric equality cannot establish identity.
+Arithmetic must still follow the operation's semantics, including any change
+to NaN bits. Only a bit-preserving representation conversion is reversible.
 
-```text
-%boxed_argument: existing Python object
-%raw = unbox %boxed_argument
-```
+### Objects with allocation identity
 
-If `is`, an opaque call, or another normal-path observing operation needs that
-original object, the compiler must use `%boxed_argument`. Recovery has the same
-identity rule: if the recoverable state already has a boxed object, the Snapshot
-must capture and reuse that box. It cannot create a replacement from `%raw`.
+A float subclass still has a distinct object and potentially mutable fields.
+Keep its tagged reference when unboxing its numeric payload. The same rule
+applies to any existing object whose allocation is observable. Capture that
+reference in recovery state when the object must be restored.
 
-### Newly computed values
-
-A Python float-producing semantic operation creates a new virtual identity even
-when its selected normal-path form is only an F64 value:
-
-```text
-%sum = add_f64 %lhs, %rhs
-```
-
-A normal-path materialization realizes that identity as a physical Python
-object. Once that box exists, later normal-path and recovery uses must reuse it.
-A recovery-only demand is different: while the identity is still virtual, a
-taken side exit may temporarily materialize it for reconstructed interpreter
-state without introducing a mainline allocation. All aliases observed in the
-same outcome must receive the same realized object. Two semantically distinct
-virtual identities must not be commoned merely because their payloads compare
-equal.
-
-The representation plan therefore needs an explicit materialization identity,
-conceptually:
-
-```text
-MaterializationIdentity
-    kind: BoxF64
-    source: %sum
-```
-
-This is a semantic identity token, not a physical instruction ID. A static token
-identifies the producing operation; repeated dynamic executions, such as loop
-iterations, still produce distinct dynamic identities. Lowering may
-realize it as a normal-path `BoxF64`, as one shared transition-program result,
-or as a later virtual-object materialization. Every use of the same identity in
-one dynamic execution receives the same object.
-
-Separate side exits may independently evaluate the recipe because only one exit
-is taken in a particular execution. Within one exit, repeated frame-state uses
-of the identity must share one transition-local result.
-
-Float-literal identity needs a separate explicit policy. If the language and
-bytecode contract require a code-object constant to retain shared identity, the
-Semantic plan must retain or materialize that shared object rather than treating
-each use as an independent numeric recipe. Numeric equality alone is never
-enough to choose the identity policy.
+For a new virtual object with allocation identity, a materialization token
+denotes a dynamic allocation. Repeated executions of one instruction may
+produce different tokens. All aliases share field state, so a write through
+one alias is visible through every other alias before materialization.
+Realize a token once per observed outcome. Reuse an existing realization
+across calls and recovery. Separate exits can each contain a recipe, but
+multiple uses on one exit must share its result.
 
 ### Sharing across block boundaries
 
-Assignment copies a reference to a logical value. If two locals name one
-virtual object, a successor must preserve that sharing even when the locals
-occupy different interpreter slots. For a mutable virtual object, both names
-refer to the same field state. A write through either name must be visible
-through the other before any materialization occurs.
-
-Consider two live locals at a join, assuming exact builtin floats.
+Consider exact builtin floats at this join.
 
 ```python
 a = x * x
@@ -195,17 +155,16 @@ else:
     b = x * x
 ```
 
-| Incoming state | Specialized entry | Recovery of both locals |
-|---|---|---|
-| One virtual identity | Bind both names to one F64 parameter | Box once and fill both slots with that object |
-| Two virtual identities | Keep separate identities even if the F64 payload is commoned | Box each identity separately |
-| Two existing boxes, sharing unknown | Pass both tagged references | Restore the references directly |
+Pass the two F64 values, or one when their bits are proven identical.
+Both edges may enter the same version regardless of box sharing. Recovery
+can box the values independently. Identical bits give the same answer to
+`a is b` on both paths.
 
-The last case needs no runtime identity test to select a version. The
-references themselves preserve any sharing. For virtual values, derive the
-sharing pattern from the incoming logical identities before creating successor
-parameters. Include aliases in recoverable frame state, even when normal
-execution no longer reads those slots.
+For objects with allocation identity, derive the entry sharing pattern from
+incoming tokens, including aliases live only in recovery state. Two aliases
+require one realization. Two distinct allocations require separate results
+even with identical fields. Two existing references can simply pass through
+as tagged parameters, preserving any sharing without a runtime alias test.
 
 ## Demand-Driven Materialization
 
@@ -229,7 +188,7 @@ a Python local.
 
 Some operations require a concrete tagged object on the normal path:
 
-- identity observation;
+- identity observation requiring an allocation identity or tagged operands;
 - an opaque Python or native call;
 - storage into a generic container or object field;
 - an operation whose specialization consumes only a tagged form;
@@ -245,8 +204,8 @@ requirements determine whether later uses share that materialization.
 A Snapshot or logical frame state is a conditional demand. If its value is
 still virtual, it requires a recipe that can temporarily reconstruct a tagged
 object when that exit is taken; it does not require allocation on the normal
-path. If a box has already been materialized on the normal path, the Snapshot
-must instead capture that existing box so recovery preserves its identity.
+path. For an already realized allocation identity, capture its reference.
+For exact floats, either the box or the complete F64 bits suffice.
 
 Semantic-to-Core lowering can express this using an explicit materialization
 instruction referenced only by Snapshots. Existing Core sinking marks eligible
@@ -274,8 +233,8 @@ Each version has a fixed Core parameter list.
 
 For each incoming edge, identify the destination by the Semantic block,
 the representations of its live inputs, and the sharing pattern required to
-interpret their virtual identities. For example, two virtual inputs can have
-the pattern `(0, 0)` or `(0, 1)`. Number identities by first occurrence in
+interpret their virtual identities. Two virtual objects with allocation
+identity can have the pattern `(0, 0)` or `(0, 1)`. Number identities by first occurrence in
 input order. These numbers describe sharing within the entry state. They
 do not identify producing instructions or particular loop iterations.
 
@@ -306,43 +265,28 @@ def power(x, n):
     return x
 ```
 
-Assume an exact builtin float, an integer counter, and a tagged return.
-With zero iterations or just the odd pass-through iteration, the caller
-must receive the original box. Peeling one iteration would still leave a
-backedge carrying that box. A single F64 parameter loses this distinction.
-
-With enough budget, the plan below keeps a boxed version (`B`) and a virtual
-version (`V`). The sketch shows edge arguments explicitly and omits guards
-and counter specialization.
+After guarding an exact builtin float and an integer counter, one F64
+loop version handles both the original input and later squares. The sketch
+omits counter specialization and the generic guard fallback.
 
 ```text
-entry(x, n) -> header.B(x, n)
-
-header.B(x, n) -> body.B(x, n) if n > 0 else exit.B(x)
-body.B(x, n)   -> square.B(x, n) if even(n) else latch.B(x, n)
-square.B(x, n) -> a = UnboxF64(x)
-                  y = MulF64(a, a)
-                  jump latch.V(y, n)
-latch.B(x, n)  -> header.B(x, n - 1)
-exit.B(x)      -> return x
-
-header.V(v, n) -> body.V(v, n) if n > 0 else exit.V(v)
-body.V(v, n)   -> square.V(v, n) if even(n) else latch.V(v, n)
-square.V(v, n) -> y = MulF64(v, v)
-                  jump latch.V(y, n)
-latch.V(v, n)  -> header.V(v, n - 1)
-exit.V(v)      -> return BoxF64(v)
+entry(x, n)  -> header(UnboxF64(x), n)
+header(v, n) -> body(v, n) if n > 0 else exit(v)
+body(v, n)   -> square(v, n) if even(n) else latch(v, n)
+square(v, n) -> latch(MulF64(v, v), n)
+latch(v, n)  -> header(v, n - 1)
+exit(v)      -> return BoxF64(v)
 ```
 
-Both squares feed the same virtual latch. The first successful square
-replaces the original identity. Each later square creates a fresh dynamic
-identity while reusing the same version. An odd iteration preserves the
-current identity. On normal completion the virtual loop boxes only at return.
+Zero iterations and an odd pass-through preserve the input bits. The
+previous two-version plan separated boxed and virtual paths to retain the
+input box. Identity no longer requires that split. Reusing a live box may
+still be profitable.
 
-A side exit retrying the first multiplication restores the original box.
-An exit after that multiplication but before the decrement reconstructs
-the new result and the still-unchanged counter. If another live local
-retains the original box, recovery must also have that reference available.
+An exit retrying a multiplication needs the incoming bits. An exit after
+the square and before the decrement needs the result bits and the unchanged
+counter. If another live local holds the input, keep its original bits or
+a tagged reference independently of the current loop value.
 
 ## Interaction With Type Inference and Inlining
 
@@ -382,7 +326,7 @@ for each selected concrete form. When a use requests a form:
 
 1. reuse a dominating compatible definition if one exists;
 2. emit the planned conversion or materialization at its selected point;
-3. bind the resulting Core definition to that form and materialization identity;
+3. bind the Core definition to that form and any required allocation identity;
 4. use the same definition for later dominated aliases that require sharing.
 
 For recovery-only materializations, lowering emits a Core computation whose
@@ -473,8 +417,7 @@ The optimizing tier must verify at least:
 The first Semantic virtual-representation slice should be deliberately narrow:
 
 1. support exact builtin floats only;
-2. represent existing boxed floats separately from newly computed virtual
-   floats;
+2. track available tagged and F64 forms without float identity tokens;
 3. select F64 through straight-line code and loop parameters using bounded
    versioning with tagged fallback;
 4. materialize for tagged normal uses;
@@ -483,7 +426,8 @@ The first Semantic virtual-representation slice should be deliberately narrow:
 
 Check the loop above with zero iterations, a pass-only path, and repeated
 squares. Force fallback at the join in the sharing example and verify both
-identity outcomes on normal execution and recovery.
+paths preserve bit identity on normal execution and recovery, including
+signed zero and NaNs with different signs and payloads.
 
 This slice should prove that Semantic IR can generate the desired Mandelbrot
 loop directly. It should not begin with generalized escape analysis, arbitrary
@@ -503,7 +447,7 @@ field ownership, mutation, and escape rules and therefore come later.
 - profitability rules for retaining multiple forms simultaneously;
 - where normal-path materializations should be placed when several branches
   demand them;
-- how literal and code-object constant identity is represented;
+- how constants requiring allocation identity are represented;
 - how virtual values cross safepoint-capable compiled calls;
 - which virtual-object recipes transition programs should eventually support;
 - whether any current tier-1 cross-edge Float rewrite remains worthwhile after

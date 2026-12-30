@@ -152,6 +152,7 @@ namespace cl
                     return ValueStorageClass::Inline;
                 case value_immortal_ptr_tag:
                     return ValueStorageClass::ImmortalPtr;
+                case value_identity_ptr_tag:
                 case value_collectible_ptr_tag:
                     return ValueStorageClass::CollectiblePtr;
                 default:
@@ -173,7 +174,12 @@ namespace cl
 
         bool is_collectible_ptr() const
         {
-            return storage_class() == ValueStorageClass::CollectiblePtr;
+            return (as.integer & value_collectible_ptr_tag) != 0;
+        }
+
+        bool is_value_identity_ptr() const
+        {
+            return (as.integer & value_ptr_mask) == value_identity_ptr_tag;
         }
 
         int64_t get_smi() const

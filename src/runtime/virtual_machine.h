@@ -167,6 +167,7 @@ namespace cl
         }
 
         SlabPool &get_slab_pool() { return slab_pool; }
+        BumpHeap &old_values_for_testing() { return old_values; }
         BumpHeap &old_heap_for_testing() { return old_heap; }
         template <typename Visitor> void visit_remembered_sets(Visitor &&visit)
         {
@@ -473,6 +474,8 @@ namespace cl
         template <typename T, typename... Args>
         T *make_immortal_internal_raw(Args &&...args)
         {
+            static_assert(!std::is_same_v<T, Float>,
+                          "Exact floats require value-identity storage");
             size_t size = allocation_size_for<T>(args...);
             char *memory = allocate_immortal(size);
             T *object =
@@ -514,7 +517,7 @@ namespace cl
         friend class ThreadState;
 
         jit::CodeCache *make_code_cache();
-        BumpSpace &make_young_space();
+        BumpSpace &make_young_space(size_t offset);
         StableHeap *make_stable_heap();
         gc::RememberedSet *make_remembered_set();
         void record_new_immortal_owner(HeapObject *owner);
@@ -585,6 +588,11 @@ namespace cl
         gc::CollectionPolicy collection_policy_{safepoint_requests_};
         CollectionClock::time_point mutator_start_ = CollectionClock::now();
         BumpHeap old_heap{slab_pool, value_collectible_ptr_tag};
+        BumpHeap old_values{slab_pool, value_identity_ptr_tag};
+        size_t old_bytes() const
+        {
+            return old_heap.bytes_used() + old_values.bytes_used();
+        }
         // Thread exit leaves its allocations available to future collections.
         std::vector<std::unique_ptr<BumpSpace>> young_spaces;
         std::vector<std::unique_ptr<StableHeap>> stable_heaps;

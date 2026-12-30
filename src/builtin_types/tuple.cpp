@@ -11,6 +11,7 @@
 #include "memory/root.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
+#include "object_model/identity.h"
 #include "object_model/native_function.h"
 #include "object_model/typed_value.h"
 #include "runtime/exception_propagation.h"
@@ -166,7 +167,7 @@ namespace cl
         for(size_t i = 0; i < size; ++i)
         {
             Value item = owner.extract()->item_unchecked(i);
-            if(item == needle.value())
+            if(python_is(item, needle.value()))
                 return Value::True();
             if(!item.is_ptr() && !needle.value().is_ptr())
             {
@@ -242,7 +243,7 @@ namespace cl
                                        left.extract()->item_unchecked(index));
             StackRoot<Value> right_item(thread,
                                         right.extract()->item_unchecked(index));
-            if(left_item.value() == right_item.value())
+            if(python_is(left_item.value(), right_item.value()))
                 continue;
             if(!CL_TRY(
                    thread->test_equal(left_item.value(), right_item.value())))

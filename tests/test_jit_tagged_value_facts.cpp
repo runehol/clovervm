@@ -101,20 +101,20 @@ namespace cl::jit
         EXPECT_TRUE(exact_float.is_subset_of(TaggedValueSet::pointer()));
         EXPECT_TRUE(exact_float.is_disjoint_from(exact_string));
 
-        TaggedValueSet collectible_float = exact_float.intersect(
-            TaggedValueSet::from_inline_tag(value_collectible_ptr_tag));
-        TaggedValueSet immortal_float = exact_float.intersect(
-            TaggedValueSet::from_inline_tag(value_immortal_ptr_tag));
-        EXPECT_EQ(tagged_value_set_bit(value_collectible_ptr_tag),
-                  collectible_float.bits());
-        EXPECT_EQ(tagged_value_set_bit(value_immortal_ptr_tag),
-                  immortal_float.bits());
-        ASSERT_TRUE(collectible_float.exact_shape().has_value());
-        ASSERT_TRUE(immortal_float.exact_shape().has_value());
-        EXPECT_EQ(float_shape, *collectible_float.exact_shape());
-        EXPECT_EQ(float_shape, *immortal_float.exact_shape());
-        EXPECT_TRUE(collectible_float.is_disjoint_from(immortal_float));
-        EXPECT_EQ(exact_float, collectible_float.merge(immortal_float));
+        // Shape and tag are independent dimensions in this conservative domain.
+        TaggedValueSet reunited = TaggedValueSet::never();
+        for(auto tag: {value_collectible_ptr_tag, value_immortal_ptr_tag,
+                       value_identity_ptr_tag})
+        {
+            TaggedValueSet part =
+                exact_float.intersect(TaggedValueSet::from_inline_tag(tag));
+            EXPECT_EQ(tagged_value_set_bit(tag), part.bits());
+            ASSERT_TRUE(part.exact_shape().has_value());
+            EXPECT_EQ(float_shape, *part.exact_shape());
+            EXPECT_TRUE(part.is_disjoint_from(reunited));
+            reunited = reunited.merge(part);
+        }
+        EXPECT_EQ(exact_float, reunited);
 
         TaggedValueSet float_or_smi = exact_float.merge(TaggedValueSet::smi());
         // The current domain cannot constrain only the pointer arm of a mixed

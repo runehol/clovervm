@@ -1759,8 +1759,7 @@ namespace cl
             }
             // A canonical NaN hash is independent of payload and object
             // location. Dictionaries distinguish NaN keys by identity before
-            // equality, so distinct NaNs remain distinct keys despite
-            // collisions.
+            // equality. Different payloads or signs still give distinct keys.
             return TValue<SMI>::from_smi(nan_hash);
         }
 

@@ -1,4 +1,5 @@
 #include "runtime/operator_walk.h"
+#include "object_model/identity.h"
 
 #include "memory/root.h"
 #include "object_model/attr.h"
@@ -424,13 +425,15 @@ namespace cl
                     assert(step.applicability ==
                            OperatorStepApplicability::Always);
                     return OperatorWalkDescriptor::native_result(
-                        operand0 == operand1 ? Value::True() : Value::False());
+                        python_is(operand0, operand1) ? Value::True()
+                                                      : Value::False());
 
                 case OperatorStepAction::IdentityNe:
                     assert(step.applicability ==
                            OperatorStepApplicability::Always);
                     return OperatorWalkDescriptor::native_result(
-                        operand0 != operand1 ? Value::True() : Value::False());
+                        !python_is(operand0, operand1) ? Value::True()
+                                                       : Value::False());
 
                 case OperatorStepAction::RaiseOrdering:
                     assert(step.applicability ==

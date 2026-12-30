@@ -169,6 +169,7 @@ namespace
     {
         SlabPool pool;
         BumpHeap old(pool, value_collectible_ptr_tag);
+        BumpHeap values(pool, value_identity_ptr_tag);
         StableHeap non_moving(pool);
         auto cleanup = test::retire_stable_on_exit(non_moving);
         auto *old_owner = make_slots(old, 1, HeapGenerationState::Old);
@@ -199,7 +200,7 @@ namespace
             std::array spaces{
                 EvacuationSource{&nursery.space(), HeapGenerationState::Young}};
             EvacuationSources sources(spaces);
-            EvacuationDestinations destinations(old, non_moving);
+            EvacuationDestinations destinations(old, values, non_moving);
             auto placement = [second](HeapObject *object) {
                 return object == second ? CopyDestination::Stable
                                         : CopyDestination::Old;
@@ -255,6 +256,7 @@ namespace
     {
         SlabPool pool;
         BumpHeap old(pool, value_collectible_ptr_tag);
+        BumpHeap values(pool, value_identity_ptr_tag);
         StableHeap non_moving(pool);
         auto cleanup = test::retire_stable_on_exit(non_moving);
         auto *owner = make_slots(old, 2, HeapGenerationState::Old);
@@ -323,7 +325,7 @@ namespace
                 std::array spaces{EvacuationSource{&nursery.space(),
                                                    HeapGenerationState::Young}};
                 EvacuationSources sources(spaces);
-                EvacuationDestinations destinations(old, non_moving);
+                EvacuationDestinations destinations(old, values, non_moving);
                 auto placement = [](HeapObject *) {
                     return CopyDestination::Old;
                 };
@@ -364,6 +366,7 @@ namespace
         StableHeap stable(pool);
         auto cleanup = test::retire_stable_on_exit(stable);
         BumpHeap next_old(pool, value_collectible_ptr_tag);
+        BumpHeap values(pool, value_identity_ptr_tag);
         BumpHeap nursery(pool, value_collectible_ptr_tag);
         auto *dead = make_slots(stable, 1, HeapGenerationState::Old);
         auto *owner = make_slots(stable, 1, HeapGenerationState::Old);
@@ -384,7 +387,7 @@ namespace
         std::array spaces{
             EvacuationSource{&nursery.space(), HeapGenerationState::Young}};
         EvacuationSources sources(spaces);
-        EvacuationDestinations destinations(next_old, stable);
+        EvacuationDestinations destinations(next_old, values, stable);
         auto placement = [](HeapObject *) { return CopyDestination::Stable; };
         StableSpaces selected({&stable});
         const auto &free_slots = slab->stable_scratch_bitmap();
@@ -451,7 +454,8 @@ namespace
         StableHeap stable(pool);
         auto cleanup = test::retire_stable_on_exit(stable);
         BumpHeap old(pool, value_collectible_ptr_tag);
-        EvacuationDestinations destinations(old, stable);
+        BumpHeap values(pool, value_identity_ptr_tag);
+        EvacuationDestinations destinations(old, values, stable);
         auto placement = [](HeapObject *) { return CopyDestination::Stable; };
 
         // Three 16 KiB slots fit. The first copy fills the last hole.
@@ -554,6 +558,7 @@ namespace
     {
         SlabPool pool;
         BumpHeap old(pool, value_collectible_ptr_tag);
+        BumpHeap values(pool, value_identity_ptr_tag);
         StableHeap stable(pool);
         auto cleanup = test::retire_stable_on_exit(stable);
         test::VmTestContext context;
@@ -581,7 +586,7 @@ namespace
                 EvacuationSource{&nursery.space(), HeapGenerationState::Young}};
             EvacuationSources sources(spaces);
             StableSpaces selected({&stable});
-            EvacuationDestinations destinations(old, stable);
+            EvacuationDestinations destinations(old, values, stable);
             auto placement = [](HeapObject *) { return CopyDestination::Old; };
             CloverHeapAdapter adapter(
                 &selected, CloverHeapAdapter::Evacuation{sources, destinations,
@@ -729,6 +734,7 @@ namespace
     {
         SlabPool pool;
         BumpHeap next_old(pool, value_collectible_ptr_tag);
+        BumpHeap values(pool, value_identity_ptr_tag);
         StableHeap non_moving(pool);
         auto cleanup = test::retire_stable_on_exit(non_moving);
         auto *owner = make_slots(non_moving, 1, HeapGenerationState::Old);
@@ -764,7 +770,7 @@ namespace
                                  HeapGenerationState::Old}};
             EvacuationSources sources(spaces);
             StableSpaces selected({&non_moving});
-            EvacuationDestinations destinations(next_old, non_moving);
+            EvacuationDestinations destinations(next_old, values, non_moving);
             auto placement = [second](HeapObject *object) {
                 return object == second ? CopyDestination::Stable
                                         : CopyDestination::Old;
@@ -829,6 +835,7 @@ namespace
         constexpr uint32_t capacity = 65536;
         SlabPool pool;
         BumpHeap old(pool, value_collectible_ptr_tag);
+        BumpHeap values(pool, value_identity_ptr_tag);
         StableHeap non_moving(pool);
         auto cleanup = test::retire_stable_on_exit(non_moving);
         HeapObject *root;
@@ -852,7 +859,7 @@ namespace
             std::array spaces{
                 EvacuationSource{&nursery.space(), HeapGenerationState::Young}};
             EvacuationSources sources(spaces);
-            EvacuationDestinations destinations(old, non_moving);
+            EvacuationDestinations destinations(old, values, non_moving);
             auto placement = [&](HeapObject *object) {
                 return object == objects[1] || object == objects[3]
                            ? CopyDestination::Stable
@@ -897,6 +904,7 @@ namespace
         SlabPool pool;
         BumpHeap nursery(pool, value_collectible_ptr_tag);
         BumpHeap old(pool, value_collectible_ptr_tag);
+        BumpHeap values(pool, value_identity_ptr_tag);
         StableHeap stable(pool);
         auto *young = make_slots(nursery, 0, HeapGenerationState::Young);
         connect(owner, 0, young);
@@ -904,7 +912,7 @@ namespace
         std::array spaces{
             EvacuationSource{&nursery.space(), HeapGenerationState::Young}};
         EvacuationSources sources(spaces);
-        EvacuationDestinations destinations(old, stable);
+        EvacuationDestinations destinations(old, values, stable);
         auto placement = [](HeapObject *) { return CopyDestination::Old; };
         CloverHeapAdapter adapter(
             nullptr,
@@ -933,6 +941,7 @@ namespace
         SlabPool pool;
         BumpHeap nursery(pool, value_collectible_ptr_tag);
         BumpHeap old(pool, value_collectible_ptr_tag);
+        BumpHeap values(pool, value_identity_ptr_tag);
         StableHeap stable(pool);
         auto *live = construct_object<Instance>(nursery, vm.object_class());
         auto *dead = construct_object<Instance>(nursery, vm.object_class());
@@ -946,7 +955,7 @@ namespace
         std::array spaces{
             EvacuationSource{&nursery.space(), HeapGenerationState::Young}};
         EvacuationSources sources(spaces);
-        EvacuationDestinations destinations(old, stable);
+        EvacuationDestinations destinations(old, values, stable);
         auto placement = [](HeapObject *) { return CopyDestination::Old; };
         CloverHeapAdapter adapter(
             nullptr,
@@ -974,10 +983,11 @@ namespace
         WeakRoot weak{owner};
         SlabPool pool;
         BumpHeap old(pool, value_collectible_ptr_tag);
+        BumpHeap values(pool, value_identity_ptr_tag);
         StableHeap stable(pool);
         EvacuationSources sources({});
         StableSpaces selected({});
-        EvacuationDestinations destinations(old, stable);
+        EvacuationDestinations destinations(old, values, stable);
         auto placement = [](HeapObject *) { return CopyDestination::Old; };
         CloverHeapAdapter adapter(
             &selected,

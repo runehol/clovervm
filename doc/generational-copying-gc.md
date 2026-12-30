@@ -43,7 +43,7 @@ The VM uses stop-the-world generational copying. A raw address into a
 movable object is valid only while relocation is excluded.
 
 - Mutators allocate movable objects in per-thread young heaps.
-- The collector copies movable survivors into one VM-wide old heap.
+- The collector copies movable survivors into the VM-wide old generation.
 - Full collections evacuate the old heap along with every young heap.
 - Stable heaps hold objects that require fixed addresses. Native extension
   and buffer export policies are discussed separately below.
@@ -83,18 +83,23 @@ of reachability. Finish weak repair and native teardown before storage reuse.
 
 ### Heap ownership and allocation
 
-The VM owns the heaps and their shared slab pool. Each thread embeds a
-young allocation cursor and borrows a young space for new movable objects.
-It borrows a stable heap for objects that require a fixed address.
+The VM owns the heaps and their shared slab pool. The prototype uses a
+pair of allocation streams per moving generation. In this document “old heap”
+refers to the pair as a unit. Each thread embeds a cursor for ordinary
+allocations and a cursor for exact floats, each borrowing its own young space.
+The collector preserves the offset when copying and sums the byte counts and
+ordinary slab counts of both destinations.
+Each thread borrows a stable heap for objects that require a fixed address.
 The collector alone allocates into the old heap.
 A survivor can outlive its allocating thread, so its destination is
 independent of which thread allocated it.
 
 ```text
 VirtualMachine
-├── young_spaces    BumpSpace per thread    ← movable allocations
+├── young_spaces    two BumpSpaces/thread   ← ordinary and value identity
 ├── stable_heaps    StableHeap per thread  ← stable allocations
-├── old_heap        one shared BumpHeap    ← collector copies only
+├── old_heap        shared BumpHeap        ← ordinary survivors
+├── old_values      shared BumpHeap        ← exact float survivors
 └── immortal heap   one shared BumpHeap    ← canonical interned objects
 ```
 
@@ -105,8 +110,8 @@ allocate in immortal storage.
 
 Thread exit removes the thread's roots. The VM keeps its heaps in the
 collection inventory so references from other threads and VM roots still
-reach their objects. A full collection temporarily holds two old heaps.
-The current one is a frozen source while the collector fills its replacement.
+reach their objects. A full collection freezes the current pair of old heaps
+while the collector fills a replacement pair.
 
 | Collection | Frozen moving sources | Destination for movable survivors | Stable heaps |
 |---|---|---|---|
@@ -764,8 +769,8 @@ incoming-reference index or general reference indirection scheme. See the
 ### Hashing and Float Identity Decision
 
 Relocation must preserve hashes used by containers. CloverVM uses a
-location-independent canonical hash for NaNs. Distinct NaN objects can remain
-distinct keys despite the shared hash. Finite-float hashing still agrees with
+location-independent canonical hash for NaNs. Exact NaNs with identical bits share
+one key. Different bit patterns can collide. Finite-float hashing still agrees with
 equal integers. The general representation of Python object identity remains
 a separate decision.
 
@@ -1176,9 +1181,8 @@ scanning is a material minor-GC cost.
 
 - How is Python object identity represented so `id(obj)` remains unique among
   live objects and stable across every relocation?
-- Should NaNs use relocation-stable per-object identity hashes or bit-pattern
-  hashes, and should float identity semantics change independently? Account for
-  same-payload NaN collisions without implicitly changing `is` or `id()`.
+- Would hashing NaN bits reduce collisions enough to justify changing the
+  canonical hash? Equal bit patterns must continue to hash alike.
 - How are export shadows indexed, rooted, repaired after original movement, and
   reclaimed, and can their storage/lookup be shared with `id()` shadows?
 - What alias and synchronization contracts permit mutable backing-store

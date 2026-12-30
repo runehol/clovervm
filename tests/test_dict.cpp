@@ -1259,7 +1259,7 @@ TEST(Dict, BorrowedProbesReloadReceiverAndFloatKeyAfterEquality)
     // rewritten receiver and NaN identity together can find 42.
     Value result = context.run_file(LR"(
 original = float('nan')
-replacement = float('nan')
+replacement = -original  # Different bits, same hash.
 class First:
     def __hash__(self):
         return hash(original)

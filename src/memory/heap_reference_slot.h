@@ -35,6 +35,7 @@ namespace cl
             {
                 case 0:
                     return nullptr;
+                case value_identity_ptr_tag:
                 case value_collectible_ptr_tag:
                 case value_immortal_ptr_tag:
                     return std::bit_cast<HeapObject *>(bits);

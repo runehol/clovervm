@@ -9,8 +9,9 @@
 namespace cl
 {
     StableSizeClass::StableSizeClass(SlabPool &pool, size_t stride,
-                                     AllocationPressure *pressure)
-        : pool(pool), pressure(pressure), stride(stride)
+                                     AllocationPressure *pressure,
+                                     size_t offset)
+        : pool(pool), pressure(pressure), stride(stride), offset(offset)
     {
         assert(stride != 0 && stride % value_ptr_granularity == 0);
     }
@@ -22,7 +23,7 @@ namespace cl
         if(available_slabs.empty())
         {
             SlabAllocator *slab = pool.acquire_slab();
-            slab->initialize_stable(value_collectible_ptr_tag, stride);
+            slab->initialize_stable(offset, stride);
             slabs.push_back(slab);
             current_slab = slab;
             if(pressure)

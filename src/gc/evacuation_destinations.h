@@ -24,9 +24,11 @@ namespace cl::gc
     public:
         // Mixed sources need per-copy attribution. For young-only sources
         // the VM can measure the entire old heap delta once instead.
-        EvacuationDestinations(BumpHeap &old, StableHeap &stable,
+        EvacuationDestinations(BumpHeap &old, BumpHeap &values,
+                               StableHeap &stable,
                                uint64_t *promoted_bytes = nullptr) noexcept
-            : old_(old), stable_(stable), promoted_bytes_(promoted_bytes)
+            : old_(old), values_(values), stable_(stable),
+              promoted_bytes_(promoted_bytes)
         {
         }
 
@@ -37,6 +39,7 @@ namespace cl::gc
 
     private:
         BumpHeap &old_;
+        BumpHeap &values_;
         StableHeap &stable_;
         uint64_t *promoted_bytes_;
     };

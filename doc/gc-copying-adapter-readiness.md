@@ -54,7 +54,8 @@ property slot count.
 
 A forwarding store replaces the header with the encoded target address plus
 the source generation, with no explicit forwarded flag. A valid tagged target
-has low bits 0--2 clear and exactly one pointer tag in `0x18`. Reading the target
+has low bits 0--2 clear and a nonzero pointer encoding under mask `0x18`.
+Reading the target
 masks only bits 0--1. These bits hold the source generation after
 forwarding. Normal headers store generation at byte 2. The source may be Young while its
 destination is Old; callers must not substitute the destination generation.

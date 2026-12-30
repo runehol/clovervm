@@ -1,3 +1,4 @@
+#include "builtin_types/bigint.h"
 #include "builtin_types/float.h"
 #include "gc/write_barrier.h"
 #include "memory/root.h"
@@ -146,8 +147,8 @@ def negate(x): return -x
             ensure_write_barrier<strategy>(thread, &owner, Value::None());
             ensure_write_barrier<strategy>(
                 thread, &owner,
-                Value::from_oop(
-                    context.vm().make_immortal_object_raw<Float>(2.5)));
+                Value::from_oop(context.vm().make_immortal_object_raw<BigInt>(
+                    UninitializedBigIntDigitsTag{}, size_t{0}, signum_t{0})));
             ensure_write_barrier<strategy>(thread, &owner, &raw_owner);
             ensure_write_barrier<strategy>(thread, &owner, nullptr);
             EXPECT_EQ(owner.generation_state(), HeapGenerationState::Old);
@@ -186,8 +187,9 @@ def negate(x): return -x
             needs_write_barrier(&owner, Value::from_oop(old_child.get())));
         EXPECT_FALSE(needs_write_barrier(&owner, Value::from_smi(1)));
         EXPECT_FALSE(needs_write_barrier(
-            &owner, Value::from_oop(
-                        context.vm().make_immortal_object_raw<Float>(2.5))));
+            &owner,
+            Value::from_oop(context.vm().make_immortal_object_raw<BigInt>(
+                UninitializedBigIntDigitsTag{}, size_t{0}, signum_t{0}))));
         EXPECT_TRUE(needs_write_barrier(&owner, child));
         EXPECT_EQ(owner.generation_state(), HeapGenerationState::Old);
         ensure_write_barrier(thread, &owner);
