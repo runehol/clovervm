@@ -892,11 +892,21 @@ particular, guards, allocations, snapshots, and potentially failing operations
 cannot move through a join merely because incoming instructions have the same
 shape.
 
-Core F64 box simplification forwards the source of a local
-`UnboxF64(BoxF64(value))` pair. Reboxing at a successor can duplicate an
-allocation still needed on another outgoing edge, so this pass leaves block
-parameters alone. Core-to-MachineSSA lowering can separately sink snapshot-only
-boxes into side-exit regions.
+Core F64 box simplification looks for a tagged block parameter with at least
+one incoming `BoxF64` from the same or a deeper loop depth. This avoids
+moving an invariant box from a preheader into the loop. Every other argument must already be known to have the
+exact builtin float shape in its predecessor. Entry parameters keep their ABI.
+The pass reuses raw sources and existing unboxes, inserting any missing
+`UnboxF64` before the predecessor terminator. Even on a branch, these loads
+need no new guard. A guard in the destination cannot justify an incoming load.
+
+The pass converts the complete column to F64 and supplies a destination
+`BoxF64` for tagged uses. D-0023 permits this even when two parameters shared
+a box. Local forwarding removes `UnboxF64(BoxF64(value))` and subsequent rounds
+can remove redundant shape guards and dead boxes. MachineSSA lowering can
+sink snapshot-only boxes into side exits. A tagged use on another outgoing
+edge can still retain a source box, so this rewrite can increase allocation
+when both boxes survive.
 
 ## Related Documents
 

@@ -352,19 +352,17 @@ The current Float work remains useful infrastructure:
 - AArch64 F64 allocation and emission;
 - exact immutable-shape propagation;
 - constant folding for F64 values;
-- local `UnboxF64(BoxF64(value))` simplification;
+- local `UnboxF64(BoxF64(value))` simplification and exact-float joins;
 - transition-capable `BoxF64` and snapshot sinking;
 - block-parameter and fixed-point traversal infrastructure used by general Core
   passes.
 
-Semantic IR representation selection and basic block versioning should
-determine how values cross edges. Core F64 simplification leaves the chosen
-block parameter representations intact.
-
-Near-term work may consequently prioritize making real allocation and boxing
-reasonably cheap. Eliminating allocation globally across joins, loops, and
-inlined calls is deferred to Semantic IR rather than forcing the direct tier to
-recover virtual-object intent from already-lowered Core IR.
+The direct tier [converts individual Core parameters](jit-ir-graph-rewrites.md)
+when a boxed F64 reaches a join and all incoming values are proven exact
+floats. Iterating can expose further joins. It does not version blocks,
+introduce speculative guards or plan materialization across the whole
+function. Global representation selection across loops, joins and inlined
+calls remains part of the proposed Semantic IR tier.
 
 ## Garbage Collection and Safepoints
 

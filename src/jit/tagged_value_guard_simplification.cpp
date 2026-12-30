@@ -30,7 +30,8 @@ namespace cl::jit
                     return RewriteResult::keep();
                 }
 
-                if(instruction.kind() == InstructionKind::PointerAndShapeGuard)
+                if(instruction_family_kind(instruction.kind()) ==
+                   InstructionFamilyKind::ShapeGuard)
                 {
                     ShapeGuardInstruction guard =
                         instruction.as<ShapeGuardInstruction>();
@@ -42,7 +43,9 @@ namespace cl::jit
                         return RewriteResult::replace_with_def(
                             ProgramValueRef(guard.object()));
                     }
-                    if(input_tags.is_subset_of(TaggedValueSet::pointer()))
+                    if(instruction.kind() ==
+                           InstructionKind::PointerAndShapeGuard &&
+                       input_tags.is_subset_of(TaggedValueSet::pointer()))
                     {
                         return RewriteResult::replace(
                             context.make_instruction<ShapeGuardInstruction>(

@@ -17,8 +17,12 @@ namespace cl::jit
 {
     namespace
     {
-        TaggedValueSet exact_value_facts(Value value)
+        TaggedValueSet exact_value_facts(Value value, Shape *float_shape)
         {
+            if(value.is_value_identity_ptr())
+            {
+                return TaggedValueSet::exact_shape(float_shape);
+            }
             if(value.is_ptr())
             {
                 return TaggedValueSet::pointer();
@@ -151,7 +155,8 @@ namespace cl::jit
                     }
                 case InstructionFamilyKind::Const:
                     return exact_value_facts(
-                        instruction.as<ConstInstruction>().constant());
+                        instruction.as<ConstInstruction>().constant(),
+                        float_shape);
                 default:
                     break;
             }
