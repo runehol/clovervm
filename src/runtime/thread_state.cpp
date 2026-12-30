@@ -181,9 +181,14 @@ namespace cl
         machine->run_safepoint_callback_for_testing(
             this, accumulator, fp, code_object,
             code_object->offset_for_interpreted_pc(pc), published_frame_);
+        service_safepoint();
+        return published_frame_.accumulator_or_not_present;
+    }
+
+    void ThreadState::service_safepoint()
+    {
         NoActiveThreadScope no_active_thread;
         machine->complete_safepoint();
-        return published_frame_.accumulator_or_not_present;
     }
 
     Value ThreadState::run_clovervm_code_object(CodeObject *obj)

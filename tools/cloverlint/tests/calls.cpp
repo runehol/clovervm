@@ -125,3 +125,19 @@ struct CrossUnit
 
 void construct_cross_unit() { CrossUnit obj(1); }
 void safe_constructor_overload() { CrossUnit obj(1.0); }
+
+namespace cl
+{
+    struct ThreadState
+    {
+        bool safepoint_requested() const;
+        void poll_safepoint();
+    };
+}  // namespace cl
+
+bool safe_query(cl::ThreadState *thread)
+{
+    return thread->safepoint_requested();
+}
+void poll(cl::ThreadState *thread) { thread->poll_safepoint(); }
+void native_loop(cl::ThreadState *thread) { poll(thread); }

@@ -115,8 +115,9 @@ Clang declaration pointers and source-manager offsets expire with the AST.
 
 ### Safepoint propagation
 
-The current implementation seeds the analysis with the declaration of
-[`cl::run_interpreter`](../../src/runtime/interpreter.h). Traverse incoming
+The analysis starts from [`cl::run_interpreter`](../../src/runtime/interpreter.h)
+and [`cl::ThreadState::poll_safepoint`](../../src/runtime/thread_state.h).
+Reading the pending flag alone cannot collect. Traverse incoming
 edges until no new callers are discovered. Record the edge that first
 established each caller's effect so diagnostics can reconstruct a finite
 path even through recursive call graphs.
@@ -130,7 +131,7 @@ control reporting and grant no exemptions.
 Record the call site as a safepoint in its enclosing function and propagate
 the effect to callers through the existing graph. End the diagnostic path
 at the indirect call when the target is unknown. Reference validity still
-uses direct reachability from the interpreter seed. The write-barrier analysis applies the
+uses direct reachability from these seeds. The write-barrier analysis applies the
 [ordinary safepoint transfer](#effects-of-a-safepointing-call), including
 loss of pair guarantees. Even an owner with a stable address can lose its
 remembered record.

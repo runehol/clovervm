@@ -12,7 +12,8 @@ namespace cloverlint
         std::queue<FunctionId> pending;
         for(FunctionId id = 0; id < graph.size(); ++id)
         {
-            if(graph.name(id) == "cl::run_interpreter")
+            if(graph.name(id) == "cl::run_interpreter" ||
+               graph.name(id) == "cl::ThreadState::poll_safepoint")
             {
                 reachable_[id] = true;
                 pending.push(id);
