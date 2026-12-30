@@ -59,20 +59,23 @@ int main(int argc, const char **argv)
 
     constexpr auto scanner_name = "scanner-coverage";
     constexpr auto references_name = "stale-values";
+    constexpr auto loops_name = "allocation-loops";
     constexpr auto barriers_name = "write-barriers";
     const auto patterns = "*," + llvm::join(checks, ",");
     const clang::tidy::GlobList selected(patterns);
     if(list_checks)
     {
         llvm::outs() << "Enabled checks:\n";
-        for(const auto *name: {scanner_name, references_name, barriers_name})
+        for(const auto *name:
+            {scanner_name, references_name, barriers_name, loops_name})
             if(selected.contains(name))
                 llvm::outs() << "    " << name << '\n';
         return 0;
     }
     const cloverlint::Selection enabled{
         .references = !inspecting && selected.contains(references_name),
-        .barriers = !inspecting && selected.contains(barriers_name)};
+        .barriers = !inspecting && selected.contains(barriers_name),
+        .loops = !inspecting && selected.contains(loops_name)};
     const bool scanner_coverage =
         !inspecting && selected.contains(scanner_name);
     if(!inspecting && !enabled.any() && !scanner_coverage)

@@ -51,3 +51,13 @@ void forward_overwrite(cl::Value &dst, cl::Value src)
 {
     overwrite_value(dst, src);
 }
+
+namespace cl
+{
+    struct YoungBumpAllocator
+    {
+        void allocate();
+    };
+}  // namespace cl
+
+void produce(cl::YoungBumpAllocator &heap) { heap.allocate(); }

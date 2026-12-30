@@ -3,12 +3,13 @@
 | Field | Value |
 |---|---|
 | Document type | Tooling design |
-| Status | Standalone reference validity, write-barrier and scanner coverage checks implemented. CI integration remains open. |
+| Status | Standalone reference validity, write-barrier, scanner coverage and allocation-loop checks implemented. CI integration remains open. |
 | Implementation | C++20 and Clang LibTooling |
 | First deliverable | Diagnose stale keys in all three native dictionary probes starting from `cl::run_interpreter` |
 
-CloverLint checks native C++ code for stale references across safepoints
-and missing generational write barriers on traced heap stores. Both checks
+CloverLint checks native C++ code for stale references across safepoints,
+missing generational write barriers on traced heap stores and repeated
+managed allocations without explicit polls. These three checks
 share the initial call graph and can [run independently](#build-and-invocation).
 The store analysis models the allocator and barrier contracts before
 minor collections are enabled.
@@ -33,16 +34,17 @@ before enabling movement.
 
 ## Architecture
 
-One executable runs two analyses connected by a call graph. The driver
+One executable runs three flow analyses connected by a call graph. The driver
 parses each translation unit once, records the call edges and serializes the
 AST for files selected for diagnostics. It records the Clang declaration ID
 of each function definition alongside its graph ID. The live AST is released
 at the end of the translation unit.
 
-Once global safepoint propagation finishes, the driver opens one saved AST
+Once global call effects have propagated, the driver opens one saved AST
 at a time. Reference validity selects potentially safepointing functions.
 [Stage 5](#function-selection) also selects functions that may store
-managed references. Clang deserializes the requested bodies and their
+managed references. Allocation-loop analysis selects potential loops in
+functions that may allocate. Clang deserializes the requested bodies and their
 dependencies as needed. When LLVM provides Zstandard, CloverLint compresses each AST on
 disk and decompresses the selected file into memory before opening it.
 The saved ASTs are temporary and removed when the process
@@ -52,11 +54,11 @@ need the initial parse and create no AST files.
 ```text
 compile_commands.json
     │
-    ├─ Pass 1   Index reachable calls and candidate stores
-    │           Propagate safepoint effects for each check
+    ├─ Pass 1   Index reachable calls, candidate stores and possible loops
+    │           Propagate safepoint and allocation effects separately
     │
     └─ Pass 2   Load selected definitions from serialized ASTs
-                Check reference validity and traced stores on shared CFGs
+                Check reference validity, traced stores and allocation loops
 ```
 
 All source lives under `tools/cloverlint/`.
@@ -66,8 +68,9 @@ All source lives under `tools/cloverlint/`.
 | `CMakeLists.txt`, `main.cpp` | Independent build, command line, compilation database and pass orchestration |
 | `collect_calls.h/.cpp` | Function discovery, direct calls and indirect call inventory |
 | `function_cfg.h/.cpp` | Reachable blocks, evaluated statements and call sites shared by both passes |
-| `call_graph.h/.cpp` | Function identities, source locations and direct call edges |
-| `safepoint_analysis.h/.cpp` | Reverse reachability and witness paths |
+| `call_graph.h/.cpp` | Direct calls, reverse reachability and witness paths |
+| `safepoint_analysis.h/.cpp` | Safepoint seeds |
+| `allocation_loop_analysis.h/.cpp` | Managed allocation seeds and cycles without a poll |
 | `clover_types.h/.cpp` | Recognition of managed snapshots, immediate values and root accessors |
 | `stale_value_analysis.h/.cpp` | Reference validity and stale-use diagnostics |
 | `stable_uses.h` | Shared checks for local bindings exposed to unmodeled writes |
@@ -88,8 +91,8 @@ Clang can emit CFG elements for unevaluated operands such as the argument
 of `noexcept`. Filter those elements before collecting edges, computing
 reference freshness or diagnosing reads. Reuse the CFG for all analyses
 of that function within the pass. Pass 2 rebuilds it only for functions
-that may reach a safepoint. Implicit destructor calls remain outside this
-analysis.
+selected by at least one enabled check. Implicit destructor calls remain
+outside this analysis.
 
 ```cpp
 struct CallEdge
@@ -112,6 +115,30 @@ Use mangled names to distinguish overloads and join declarations to
 definitions across translation units. Include translation-unit identity for
 internal linkage. The graph owns its identifiers and source coordinates.
 Clang declaration pointers and source-manager offsets expire with the AST.
+
+### Allocation loops
+
+The advisory `allocation-loops` check computes direct call reachability
+to `cl::YoungBumpAllocator::allocate` and `cl::StableHeap::allocate`.
+It shares the reverse traversal with safepoint analysis, keeping the
+two sets of seeds and witnesses independent. Pass 1 records possible
+loops, including jumps. This check selects only definitions with both
+a loop candidate and a path to managed allocation for Pass 2.
+
+Start with reachable CFG blocks. Cut blocks containing a direct call to
+`cl::ThreadState::poll_safepoint`. Every cycle through such a block polls.
+Connect a synthetic entry to every remaining block so that loops following
+a poll are still checked. Report each allocation-capable call in a strongly
+connected component with a cycle, including a self-loop. The note gives
+one shortest allocation path. Neither reading the request flag nor calling
+a helper that may safepoint proves coverage.
+
+A warning calls for review of the repeatable path and its allocation
+bound. Fixed trip counts, conditional periodic polls, helpers that always
+poll and allocations reachable only on a callee's error return can produce
+warnings. A local allocation followed by an unconditional return cannot
+repeat. Indirect calls, recursion without a local cycle and the size of
+a single allocation are outside this check.
 
 ### Safepoint propagation
 
@@ -383,11 +410,12 @@ has been erased. When uncertain, include the function.
 
 Pass 2 loads the union of definitions selected by the enabled analyses.
 Skip a serialized translation unit only if no analysis selects a body in
-it. Share the loaded body and `FunctionCFG` when both analyses apply.
+it. Share the loaded body and `FunctionCFG` when multiple analyses apply.
 
 | Analysis | Selection rule |
 |---|---|
 | Reference validity | The function may reach a safepoint. |
+| Allocation loops | The function may allocate and contains a possible loop. |
 | Write barriers | Any of the three Pass 1 facts holds, regardless of safepoint reachability. |
 
 A leaf setter can create an old-to-young edge without calling Python.
@@ -626,7 +654,7 @@ build-cloverlint/clover-lint -p build-debug
 build-cloverlint/clover-lint -p build-debug src/builtin_types/dict.cpp
 ```
 
-All three checks run by default. `--checks` accepts comma-separated names
+All four checks run by default. `--checks` accepts comma-separated names
 or `*` globs. A leading `-` disables matches. Patterns apply from left to
 right, including across repeated options. `--list-checks` shows the result
 without a compilation database. The barrier check uses safepoint information
@@ -638,10 +666,11 @@ from the `--explain` and `--indirect-calls` modes.
 build-cloverlint/clover-lint --list-checks
 build-cloverlint/clover-lint -p build-debug --checks='-scanner-coverage'
 build-cloverlint/clover-lint -p build-debug --checks='-*,write-barriers'
+build-cloverlint/clover-lint -p build-debug --checks='-*,allocation-loops'
 ```
 
 Pass 1 reads the entire database to find definitions across translation
-units. File arguments select translation units for Pass 2. Warnings include
+units. File arguments select translation units for Pass 2. Stale-value warnings include
 an invalidating call site and its path to the VM entry point. To inspect a
 shortest path without running Pass 2, supply a qualified function name with
 `--explain`. Overloads have distinct graph identities and share a display name.

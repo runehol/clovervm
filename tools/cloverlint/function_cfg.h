@@ -37,7 +37,7 @@ namespace cloverlint
     }
 
     // Owned for one function in one pass. Only stable IDs and locations
-    // survive the translation unit. Pass 2 retains just safepointing calls.
+    // survive the translation unit. Pass 2 keeps calls by effect.
     struct FunctionCFG
     {
         explicit FunctionCFG(clang::FunctionDecl &function);
@@ -45,6 +45,7 @@ namespace cloverlint
         std::unique_ptr<clang::CFG> cfg;
         llvm::SetVector<const clang::CFGBlock *> reachable;
         llvm::DenseMap<const clang::Expr *, FunctionId> calls;
+        llvm::DenseMap<const clang::Expr *, FunctionId> loop_calls;
 
         llvm::DenseSet<const clang::Expr *> barrier_safepoints;
 

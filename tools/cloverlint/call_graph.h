@@ -59,6 +59,20 @@ namespace cloverlint
         std::vector<Function> functions_;
         std::vector<FunctionId> indirect_;
     };
+
+    class CallReachability
+    {
+    public:
+        CallReachability(const CallGraph &graph,
+                         bool (*seed)(const std::string &),
+                         std::span<const FunctionId> extra_seeds = {});
+        bool reaches_seed(FunctionId id) const { return reachable_[id]; }
+        std::vector<CallEdge> explain(FunctionId id) const;
+
+    private:
+        std::vector<bool> reachable_;
+        std::vector<std::optional<CallEdge>> witness_;
+    };
 }  // namespace cloverlint
 
 #endif
