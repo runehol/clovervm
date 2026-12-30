@@ -166,6 +166,7 @@ assert result.__class__ is float and result == 3.5
 assert s.fmean(data=[2, 4], weights=[-1, -3]) == 3.5
 assert s.fmean([2, 4], [True, False]) == 2.0
 assert s.fmean([1e16, 1.0, -1e16], [1.0, 1.0, 1.0]) == 1.0 / 3.0
+assert s.fmean([2**64, -float(2**64), 2.0], [1, 1, 1]) == 2.0 / 3.0
 if sys.implementation.name == "clovervm":
     # sumprod retains compensation after products outside the machine-int range.
     big = 2**62

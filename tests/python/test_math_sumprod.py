@@ -1,5 +1,6 @@
 # Original regressions shared by CloverVM and CPython 3.14.10.
 import math
+import sys
 
 
 def raises(error, function, *args):
@@ -24,6 +25,20 @@ assert sumprod(samples, [1.0, 1.0, 1.0]) == 1.0
 assert sumprod(samples, weights) == 1.0
 assert sumprod(weights, samples) == 1.0
 assert sumprod([2**53, 1, -(2**53), 1.0], [1, 1, 1, 1]) == 2.0
+assert sumprod([2**64, -float(2**64), 2.0], [1, 1, 1]) == 2.0
+
+maximum = float.fromhex("0x1.fffffffffffffp+1023")
+previous = math.nextafter(maximum, 0.0)
+half_ulp = float.fromhex("0x1p970")
+wide = int(3 * half_ulp)
+assert sumprod([wide, -maximum], [1, 1]) == -previous
+assert sumprod([int(maximum), -previous, half_ulp, -maximum], [1, 1, 1, 1]) == -previous
+
+if sys.implementation.name == "clovervm":
+    # Finalize at and just below the overflow midpoint without double rounding.
+    below = math.nextafter(half_ulp, 0.0)
+    assert sumprod([int(maximum), below, half_ulp - below], [1, 1, 1]) == math.inf
+    assert sumprod([int(maximum), -half_ulp, half_ulp, below], [1, 1, 1, 1]) == maximum
 
 unit = math.ldexp(1.0, -52)
 assert sumprod([1 + unit, -1.0], [2**52 + 1, 2**52 + 2]) == unit
