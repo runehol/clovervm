@@ -205,11 +205,73 @@ The caller remains the active frame until entry commits. Preserve the
 by routing a pending collection through interpreted entry. Any tiering or
 compilation path must respect the same interval.
 
-The first tail transfer still needs a convention for carrying a resolved
-receiver, identifying the binding continuation and locating source values
-that currently live in C++ locals. No pointer into a discarded handler
-frame can cross it. Binding plans constructed after reservation need only
-survive until the final argument write.
+## Cache the adaptation entry at the call site
+
+**On a guard hit, the opcode tail-calls the reservation routine selected
+when the inline cache was populated.** Each routine reserves the padded
+argument area and branches directly to its C++ binding continuation.
+The choice of entry identifies the continuation, so the first tail call
+needs no extra continuation argument or second dispatch by adaptation kind.
+
+Today [positional cache construction](../src/runtime/interpreter.cpp#L1326-L1361)
+classifies the call using the resolved function and receiver-adjusted
+argument count. Use that classification once to select an entry with the
+opcode handler signature. For example, a guard hit could follow one of
+these paths.
+
+| Cached adaptation | Assembly entry | Direct branch to C++ |
+|---|---|---|
+| Exact positional | `reserve_exact` | Copy the supplied arguments |
+| Positional with defaults | `reserve_defaults` | Copy arguments and fill the missing suffix |
+| Full positional adaptation | `reserve_full` | Prepare collectors and bind the full signature |
+| Explicit keywords | `reserve_keywords` | Apply the guarded keyword plan |
+
+The entries can share one assembly macro with different branch targets.
+The baseline keeps binding in C++. On a miss, resolve the target and
+select a valid entry before using it. An uncached call can select a
+generic entry directly. Where the binding plan depends on dynamic inputs,
+the continuation still validates those inputs. A cached routine alone
+cannot establish that expanded keyword names match.
+
+The two indirect transfers answer different questions.
+
+```text
+Guarded call site
+    musttail via cache.adaptation_entry     How should this call bind?
+        reserve slots
+        branch directly to C++ binder
+        musttail to shared call stub
+            call via target entry           Which engine executes it?
+```
+
+The adaptation entry depends on the guarded call shape and signature.
+A change of execution tier alone leaves it valid. Rebuild it with the
+binding data when the guard fails. The target entry can change independently.
+
+The [current positional cache](../src/bytecode/code_object.h#L236-L247)
+stores a resolved function and a duplicate code object pointer. Keep the
+function, [guard](../src/runtime/call_target.h#L53-L62), supplied count
+and receiver binding. Replace the duplicate pointer with the native
+adaptation entry and encode the strategy in that choice of entry. With
+the current 64-bit field sizes this should keep the cache at 48 bytes.
+The collector must trace the function and exclude the native entry pointer.
+The shared call stub obtains the target code object through
+[the function](../src/object_model/function.h#L152).
+
+The first tail transfer still needs a convention for the resolved receiver
+and any source values currently held in C++ locals. No pointer into a
+discarded handler frame can cross it. A plan built after reservation need
+only survive until the final argument write.
+
+### Optional fused reservation and binding
+
+For a measured hot shape, the cache could select a stub that both reserves
+and fills the area. An exact two-argument stub could check stack space,
+load the descending source pair, store it with a pre-indexed 16-byte SP
+decrement and branch straight to the shared call stub after saving the
+bytecode continuation. It still reserves the full area. Compare this with
+the generic reservation and C++ binder before adding per-arity variants.
+Keep the same failure, padding, root and continuation rules.
 
 ## Interpreter call stub convention
 
@@ -251,25 +313,7 @@ future optimization for compiled targets. It would require a distinct
 entry path that never adopts or releases the caller's source slots.
 Measure the cost of reservation and copying before adding that path.
 
-### Cache the resolved function
-
-The [current positional cache](../src/bytecode/code_object.h#L236-L247)
-stores both the resolved function and a copy of its code object pointer.
-Keep the function, guard, arity, adaptation and receiver binding. Drop the
-duplicate code object field from the proposed cache. The
-[exact guard](../src/runtime/call_target.h#L53-L62) already checks arity,
-identity and validity without reading the target code object. The guard
-can describe a callable or receiver shape distinct from the function.
-
-On the current 64-bit layout this would reduce each positional cache entry
-from 48 to 40 bytes and remove one managed pointer to trace. The trade-off
-is a dependent load through [the function](../src/object_model/function.h#L152).
-Measure that cost before considering a separate cached pointer again.
-[Expanded keyword binding](../src/runtime/expanded_call.cpp#L67-L80)
-can still consult the code object during preparation. The handoff stays
-the same regardless of how the arguments were bound.
-
-### Selecting an entry
+### Selecting the execution engine
 
 The stub loads the target code object from the function into `x24`. In the
 sketch it loads an interpreter-call entry pointer from that object and
@@ -289,12 +333,6 @@ The vector entry and the direct compiled entry have different contracts.
 A compiled caller that already has its arguments in registers can bypass
 the vector thunk. The pointer location, publication and invalidation rules
 remain open. A port without a JIT needs only the interpreted path.
-
-**Optional optimization.** A fixed-arity cache hit already checked the
-supplied count. Passing the proven bound count or selecting an arity-specific
-stub when filling the cache could avoid a signature reload. Keep the generic
-handoff independent of that choice. A cached arity must remain valid across
-tier changes, and a cached target must track entry replacement.
 
 ## One AArch64 call, from dispatch to return
 
@@ -317,10 +355,10 @@ frame. The call below creates a new LR for `add`.
 Keep the guards in [`op_call_positional`](../src/runtime/interpreter.cpp#L6118-L6146).
 Today [the fixed-arity helper](../src/runtime/interpreter.cpp#L1751-L1771)
 copies arguments below the caller's fixed extent. On a shared stack that
-could overwrite the handler's saved registers. Tail-call the reservation
-routine first. For `add`, the padded parameter count is two. After checking
-space, the routine subtracts 16 bytes from SP and branches to the binding
-continuation. Clang can now use storage below the reservation.
+could overwrite the handler's saved registers. The cache hit instead
+tail-calls `reserve_exact`. For `add`, the padded parameter count is two.
+After checking space, the routine subtracts 16 bytes from SP and branches
+directly to the exact positional binder. Clang can now use storage below the reservation.
 
 ### 2. Bind and call
 
@@ -735,12 +773,17 @@ with the existing cached call. Then address the decisions the example omits.
 - **Interpreter-only ports.** Run nested calls, native re-entry, collection
   and multi-frame exception handling on each ABI without a JIT backend.
   Verify that the stack transitions work independently of compiled entry.
+- **Cached adaptation.** Exercise hits, misses and guard invalidation for
+  exact, defaulted, collector and keyword calls. Change the execution tier
+  under a valid guard and verify the same binder reaches the new target.
+  Check the cache layout and GC scanner. Compare the indirect tail call
+  with the existing predictable fixed-arity branch before judging its cost.
 - **Argument reservation.** Check that exact positional hits reserve the
   same area for interpreted and compiled targets. Trace zero and odd
   arities, defaults, receiver insertion, keywords, expansion and operator
   calls. Verify that binding and interpreted entry use identical slot
-  addresses. Check SP after
-  failed binding, stack exhaustion and each return path. Force a collection
+  addresses. Check SP after failed binding, stack exhaustion and each
+  return path. Force a collection
   request during collector construction and verify that the first serviced
   poll sees the complete frame.
 - **Frameless leaf.** Exercise the same call site with interpreted and
@@ -768,5 +811,5 @@ with the existing cached call. Then address the decisions the example omits.
   and re-entry. Measure the register gain against extra transition work.
 
 The current dual-stack contracts remain in force. The main open questions
-are the handoff to the binding continuation, collecting calls inside handlers,
+are receiver and operand transport, collecting calls inside handlers,
 and which native paths each port can guarantee are walkable.
