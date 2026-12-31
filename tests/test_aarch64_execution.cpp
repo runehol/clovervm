@@ -2080,6 +2080,17 @@ def augmented_xor_immediate(a):
                   trace.find(">>> enter target\n    0 Enter"));
     }
 
+    TEST(AArch64Execution, DeclinesUnencodableRecoveryFrame)
+    {
+        cl::test::VmTestContext context;
+        CodeObject *code = context.compile_file(L"pass\n");
+        code->n_temporaries = 32765;
+        auto result = compile_jit_code(*context.thread(), *code);
+        ASSERT_FALSE(result);
+        EXPECT_EQ(RegisterAllocationError::UnsupportedRecoveryFrame,
+                  std::get<RegisterAllocationError>(result.error()));
+    }
+
     TEST(AArch64Execution, UnsupportedEntryArityStaysInterpreted)
     {
         PythonJitExecutionFixture fixture;

@@ -9,6 +9,7 @@ namespace cl::jit
     {
         UnsupportedSnapshotConsumer,
         UnsupportedEntryArity,
+        UnsupportedRecoveryFrame,
         UnsupportedNativeCallArity,
         UnsatisfiableRegisterConstraints,
     };

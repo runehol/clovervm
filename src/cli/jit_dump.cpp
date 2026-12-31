@@ -78,6 +78,9 @@ namespace
                             UnsupportedEntryArity:
                             return "UnsupportedEntryArity";
                         case cl::jit::RegisterAllocationError::
+                            UnsupportedRecoveryFrame:
+                            return "UnsupportedRecoveryFrame";
+                        case cl::jit::RegisterAllocationError::
                             UnsupportedNativeCallArity:
                             return "UnsupportedNativeCallArity";
                         case cl::jit::RegisterAllocationError::
