@@ -1,7 +1,7 @@
 #include "jit/regalloc/allocation_state.h"
 
+#include "jit/regalloc/assignment.h"
 #include "jit/regalloc/split.h"
-#include "runtime/fatal.h"
 
 #include <algorithm>
 #include <cassert>
@@ -12,28 +12,6 @@
 
 namespace cl::jit::regalloc
 {
-    void PendingQueue::push(PendingEntry entry)
-    {
-        heap_.push_back(entry);
-        std::push_heap(heap_.begin(), heap_.end());
-    }
-
-    void PendingQueue::remove(SliceId id)
-    {
-        if(top() == id)
-        {
-            std::pop_heap(heap_.begin(), heap_.end());
-            heap_.pop_back();
-            return;
-        }
-
-        // Explicit fixture actions may select a slice out of allocation order.
-        const auto it = std::ranges::find(heap_, id, &PendingEntry::id);
-        assert(it != heap_.end());
-        heap_.erase(it);
-        std::make_heap(heap_.begin(), heap_.end());
-    }
-
     void ConflictMarks::begin_decision(size_t slice_count)
     {
         stamps.resize(slice_count, 0);
@@ -115,28 +93,44 @@ namespace cl::jit::regalloc
         return std::ranges::lower_bound(ids, key(id), {}, key) - ids.begin();
     }
 
+    namespace
+    {
+        SliceId find_owning_slice(const std::vector<Slice> &slices,
+                                  const BundlePartition &partition,
+                                  OccurrenceIndex index)
+        {
+            const auto &ids = partition.slices;
+            // The first exclusive end past the occurrence skips any empty
+            // slices.
+            const auto it =
+                std::ranges::upper_bound(ids, index, {}, [&](SliceId id) {
+                    return slices[id.value()].bounds.end_idx;
+                });
+            assert(it != ids.end());
+            assert(slices[it->value()].bounds.begin_idx <= index);
+            return *it;
+        }
+    }  // namespace
+
     SliceId AllocationState::owning_slice(BundleOccurrence ref) const
     {
-        const auto &ids = partition(ref.bundle).slices;
-        // The first exclusive end past the occurrence skips any empty slices.
-        const auto it =
-            std::ranges::upper_bound(ids, ref.index, {}, [&](SliceId id) {
-                return slice(id).bounds.end_idx;
-            });
-        assert(it != ids.end());
-        assert(slice(*it).bounds.begin_idx <= ref.index);
-        return *it;
+        return find_owning_slice(slices, partition(ref.bundle), ref.index);
+    }
+
+    PhysicalLocation
+    RegisterAllocationResult::location(BundleOccurrence ref) const
+    {
+        return location(
+            find_owning_slice(slices_, partition(ref.bundle), ref.index));
     }
 
     SliceId AllocationState::add_slice(Slice slice)
     {
         assert(slices.size() == slice_assignments.size());
-        if(!std::in_range<uint32_t>(slices.size()))
-            fatal("JIT slice ID overflow");
+        assert(std::in_range<uint32_t>(slices.size()));
         const SliceId id(static_cast<uint32_t>(slices.size()));
         slices.push_back(std::move(slice));
         slice_assignments.push_back(std::nullopt);
-        enqueue(id);
         return id;
     }
 
@@ -146,7 +140,6 @@ namespace cl::jit::regalloc
     {
         AllocationState state(spill_boundary);
         const size_t count = problem.bundles.size();
-        state.pending.reserve(count);
         state.slices.reserve(count);
         state.slice_assignments.reserve(count);
         state.bundle_partitions.resize(count);

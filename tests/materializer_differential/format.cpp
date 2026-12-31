@@ -66,8 +66,8 @@ namespace cl::jit::differential
         {
             if(value == "incoming_parameter")
                 return StackLocationKind::IncomingParameter;
-            if(value == "local_or_temporary")
-                return StackLocationKind::LocalOrTemporary;
+            if(value == "frame_header")
+                return StackLocationKind::FrameHeader;
             if(value == "outgoing_call_argument")
                 return StackLocationKind::OutgoingCallArgument;
             if(value == "spill_slot")

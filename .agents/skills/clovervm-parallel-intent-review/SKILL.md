@@ -40,6 +40,45 @@ preserve useful evidence separately, or explicitly propose retaining it as an
 intended production/test change within the agreed scope. Do not silently include
 diagnostic edits in the deliverable.
 
+## Investigate the existing design
+
+Before proposing a change, trace the relevant data through its producers,
+transformations and consumers. Identify existing representations,
+responsibilities and invariants that the change affects.
+
+Consider whether the proposed change exposes redundant abstractions,
+incomplete implementations or inconsistencies in the existing design.
+Surface consequential findings even when they fall outside the immediate
+implementation boundary.
+
+Keep the investigation proportional to the change. The readiness sketch
+should remain compact.
+
+## Prefer architectural simplicity
+
+Prefer the smallest design that satisfies the agreed requirements. Consider
+extending or eliminating existing abstractions before introducing new ones.
+
+Establish which layer owns each invariant. Avoid repeating validation,
+policy or representation across layers without a concrete reason.
+
+Distinguish realistic recoverable failures from broken compiler invariants
+and accepted limitations. Do not introduce machinery solely to accommodate
+hypothetical failure modes or future requirements.
+
+Test observable behavior and meaningful contracts. Avoid tests that
+constrain incidental implementation details.
+
+## Preserve settled decisions
+
+Treat accepted and explicitly rejected design choices as constraints on
+subsequent implementation slices. Do not reintroduce rejected mechanisms
+indirectly through validation, error handling, tests or supporting
+abstractions.
+
+Reopen a settled decision only when new evidence materially changes its
+premises. Explain that evidence before proposing a change.
+
 ## Show the decision before the detail
 
 Normally use a few short paragraphs, with a tiny code sketch when it communicates
@@ -56,7 +95,7 @@ instead of obscuring that crossing as “uses a shared helper.” Do not bury th
 boundary in a long list of semantics or tests. No mandatory full report template,
 exhaustive file inventory, or ceremonial questions when the sketch is clear.
 
-## Core changes require a separate, explicit gate
+## Core and native runtime changes require explicit approval
 
 Parallel implementation does not include core bytecode operations, interpreter
 execution machinery, or core code generation changes. New/changed opcodes and
@@ -65,13 +104,18 @@ gate to the behavior affected, including existing-opcode helpers, continuation
 handling and lowering; moving code into a helper does not avoid the gate.
 Reading, tests and authorized diagnostic scaffolding in these areas are permitted.
 
-If the task requires crossing it, lead with that fact, state why and what remains
-possible without it, and stop before implementation. The user may explicitly
-approve the concrete core change. General launch approval or agreement to an
-ordinary task sketch does not supply that exception. Do not infer permission
-from the fact that such changes appeared among other technical details. Approval
-of a proposal that prominently makes the concrete core change its subject is
-sufficient; do not demand another ceremonial approval after that decision.
+Apply the same gate to new VM-native types, new or changed native layouts, and
+VM bootstrap changes, including built-in class or module registration. Name the
+concrete additions or changes up front in the readiness sketch. For a native
+type or layout, summarize the relevant ownership, tracing, and destruction
+behavior.
+
+When crossing one of these boundaries, lead with the change, explain why it is
+needed and what remains possible without it, and wait for explicit approval
+before implementing it. General launch approval or agreement to an ordinary
+task sketch does not supply that exception. Approval of a sketch that prominently
+proposes the concrete boundary crossing is sufficient. If the need surfaces
+during implementation, stop and bring back a revised sketch for approval.
 
 Also flag material object-model, layout, descriptor or dispatch-policy changes
 under project instructions; a local helper is not a reason to hide them.
@@ -90,6 +134,40 @@ Agreement to the implementation boundary by itself authorizes reviewed local
 changes. Opening a PR requires user authorization. Open it ready for review
 by default. Create a draft only when the user asks for one.
 
+## Record decisions made during implementation
+
+Keep brief notes on choices the prompt and approved sketch left open
+where a reasonable alternative would materially change the code, tests,
+or supported behavior. If you encounter a choice that changes observable
+behavior beyond what was agreed or crosses the approved scope, raise it
+with the human before proceeding.
+
+Show the full decision table directly in your user-facing implementation
+handoff in the worker chat, even when you also send it to the coordinator.
+
+| Choice made | Strongest alternative considered | What tipped the decision |
+| --- | --- | --- |
+| … | … | … |
+
+Before the final handoff, update any row whose choice or rationale changed
+during review. When a probe, regression test, or review finding tipped the
+decision, name it in the last column.
+
+Use “None considered” if you did not weigh an alternative. If there were
+no consequential choices, say so in one sentence. Omit routine choices.
+Call out any choice that repeats policy or machinery already owned
+elsewhere. Keep the notes in the thread or scratch files.
+
+For a coordinated wave, prepare the handoff after local review and fixes.
+Along with the final decision table (or the one-sentence note that there
+were no consequential choices), include the current delivery state, a link
+to the worker chat or PR, and any reusable gap with a probe or regression.
+The user grants standing authorization to also send this handoff once to the
+coordinator named in the launch instructions. Proceed without asking the
+user again unless they explicitly suspend report-back. If the messaging tool
+requires its own approval or delivery is unavailable, flag that in the worker
+chat and leave the complete handoff there for retrieval.
+
 ## When a dependency ends this attempt
 
 For wave-based work, a blocked chat can finish discovery successfully while its
@@ -102,11 +180,12 @@ goal remains unfinished. Give the user/coordinator a short restart brief:
 - what prerequisite would unblock it, and what remains uncertain;
 - links to the old chat, evidence and any preserved draft, plus working-tree state.
 
-Report only through authorized communication routes; if messaging the coordinator
-is not authorized, leave the brief in this chat for retrieval. Do not create a
-prerequisite chat or close/archive anything on your own. Never discard partial
-work to make a blocked chat look complete. Keep essential evidence retrievable
-through the next wave; a temporary-file path alone is not a durable handoff.
+Use the restart brief as the coordinator handoff when the attempt is blocked.
+Use the same authorization and worker-chat fallback as for a completed handoff.
+Do not create a prerequisite chat or close/archive anything on your own.
+Never discard partial work to make a blocked chat look complete. Keep essential
+evidence retrievable through the next wave; a temporary-file path alone is not
+a durable handoff.
 
 A future attempt starts from current main with this brief and access to the old
 reasoning. Redo the compact intent review: the previous sketch and its approval

@@ -3,9 +3,11 @@
 
 #include "bytecode/bytecode_decoder.h"
 #include "jit/bytecode_state.h"
+#include "jit/bytecode_temporary_liveness.h"
 #include "jit/graph_builder.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <vector>
@@ -24,7 +26,8 @@ namespace cl::jit
                                const CodeObject &code_object,
                                GraphBuilder &builder)
             : vm_(vm), code_object_(code_object), builder_(builder),
-              decoder_(code_object), state_tracker_(code_object)
+              decoder_(code_object), liveness_(code_object, decoder_),
+              state_tracker_(code_object)
         {
         }
 
@@ -93,8 +96,6 @@ namespace cl::jit
         SnapshotRef emit_snapshot(Block *block,
                                   BytecodePCOffset resume_pc_offset,
                                   const State &state);
-        std::vector<ProgramValueRef>
-        capture_snapshot_values(const State &state) const;
 
         ProgramValueRef emit_constant(Block *block, Value value);
         BlockEdge *make_state_edge(Block *source, BytecodeBlockId target,
@@ -116,6 +117,9 @@ namespace cl::jit
         const CodeObject &code_object_;
         GraphBuilder &builder_;
         BytecodeDecoder decoder_;
+        BytecodeTemporaryLiveness liveness_;
+        uint32_t instruction_index_ = 0;
+        std::optional<ProgramValueRef> snapshot_uninitialized_;
         std::vector<BytecodeBlockId> loop_jump_sources_;
         BytecodeStateTracker<ProgramValueRef> state_tracker_;
     };

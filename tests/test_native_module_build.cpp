@@ -173,15 +173,17 @@ run_import()
             auto *importer_code =
                 observed.importer.active_code_object_or_not_present
                     .get_ptr<CodeObject>();
-            int32_t held_reg =
+            RegisterIndex held_reg =
                 importer_code->get_local_scope_ptr()->lookup_slot_index_local(
                     observed.held_name);
             ASSERT_GE(held_reg, 0);
             Value importer_held =
-                observed.importer.frame_pointer[importer_code->encode_reg(
-                    uint32_t(held_reg))];
+                observed.importer
+                    .frame_pointer[importer_code->frame_offset_for_register(
+                        uint32_t(held_reg))];
             ASSERT_TRUE(has_native_layout<List>(importer_held));
-            Value module = initializer_fp[observed.layout->encode_reg(0)];
+            Value module =
+                initializer_fp[observed.layout->frame_offset_for_register(0)];
             ASSERT_TRUE(has_native_layout<ModuleObject>(module));
             Value held = initializer_low[0];
             ASSERT_TRUE(has_native_layout<Float>(held));
@@ -383,11 +385,12 @@ run_import()
                     handle_slot = frame_code->interpreter_frame_low(frame);
                 if(frame_code->name.value() == obs.importer_name)
                 {
-                    int32_t reg = frame_code->get_local_scope_ptr()
-                                      ->lookup_slot_index_local(obs.held_name);
+                    RegisterIndex reg =
+                        frame_code->get_local_scope_ptr()
+                            ->lookup_slot_index_local(obs.held_name);
                     ASSERT_GE(reg, 0);
                     importer_slot =
-                        frame + frame_code->encode_reg(uint32_t(reg));
+                        frame + frame_code->frame_offset_for_register(reg);
                     break;
                 }
                 Value caller_code = frame[FrameHeaderReturnCodeObjectOffset];
@@ -684,6 +687,22 @@ TEST(NativeModuleBuild, ImportingNativeExtensionPopulatesModuleGlobals)
 
     Value cached = sys_modules_get(context, name);
     EXPECT_EQ(module.raw_value(), cached);
+}
+
+TEST(NativeModuleBuild, NativeDoubleConversionAcceptsBoolAndBigInt)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(),
+              context.run_file(L"from _test_native import sum2\n"
+                               L"assert sum2(True, False) == 1.0\n"
+                               L"assert sum2(2**100 + 1, -(2**100)) == 0.0\n"
+                               L"try:\n"
+                               L"    sum2(10**1000, '2')\n"
+                               L"except OverflowError:\n"
+                               L"    pass\n"
+                               L"else:\n"
+                               L"    assert False\n"
+                               L"True\n"));
 }
 
 TEST(NativeModuleBuild, BooleanFactoriesReturnExactSingletons)

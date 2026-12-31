@@ -99,7 +99,7 @@ TEST(PublishedRoots, FrameVisitorRewritesAliasedCellsAndSkipsPadding)
     fp[-2] = Value::not_present();
     TValue<Float> original(thread.make_object_value<Float>(1));
     TValue<Float> replacement(thread.make_object_value<Float>(2));
-    Value &parameter = fp[layout->encode_reg(0)];
+    Value &parameter = fp[layout->frame_offset_for_register(0)];
     parameter = original.raw_value();
     fp[-1] = original.raw_value();
 

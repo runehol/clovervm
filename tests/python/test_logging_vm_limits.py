@@ -59,15 +59,6 @@ def test_whole_result_limit():
 
 
 def test_unsupported_configuration():
-    for handler in logging.root.handlers[:]:
-        logging.root.removeHandler(handler)
-    try:
-        logging.basicConfig(filename="not-created.log")
-    except ValueError as error:
-        assert "filename" in str(error)
-    else:
-        raise AssertionError("file logging is outside this slice")
-    assert logging.root.handlers == []
     try:
         logging.Formatter("%(message)s", style="{")
     except TypeError:

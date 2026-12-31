@@ -22,17 +22,22 @@ The shared layer consists of `BytecodeInstruction`, `BytecodeBlock`, and
 
 ## Authoritative Opcode Metadata
 
-`bytecode.def` is the source of truth for each encoded opcode's operand format,
-control-flow behavior, compound-operation role, and length.
+**Bytecode metadata is the source of truth for instruction layout.**
+[`bytecode.def`](../src/bytecode/bytecode.def) declares each opcode's
+operand format, control flow, compound role and handler binding.
+[`BytecodeInfo`](../src/bytecode/bytecode.h) identifies the supported
+widths and selects the layout for each encoding.
 
-There is only one instruction length. For a compound operator it includes the
-encoded `CheckOperatorNotImplemented` continuation byte. Sequential consumers
-therefore always advance by the opcode's authoritative length; they do not
-calculate a second semantic length or add a continuation adjustment.
+The builder, interpreter, disassembler, tracer and JIT must use that
+metadata, directly or through the shared decoder. They must never hardcode
+operand offsets, calculate instruction lengths independently or assume a
+fixed distance to a continuation. See [Bytecode Encoding](bytecode-encoding.md#layout-and-dispatch)
+for the layout accessors.
 
-The continuation opcode retains its own one-byte format. This allows standalone
-decoding when the instruction tracer observes a PC that already points at the
-continuation.
+An entry starts at its prefix when present, otherwise at its opcode.
+Sequential consumers advance by the head layout's `length()`, which includes
+both entries of a compound instruction and any prefixes. Standalone decoding
+at a continuation PC uses the continuation's own layout.
 
 ## Semantic Instruction Decoding
 
@@ -56,22 +61,20 @@ interpreter PC to an offset before decoding.
 
 ## Compound Operators
 
-JIT consumers see an operator and its not-implemented continuation as one
-semantic instruction. The decoded instruction identifies the operator offset,
-the continuation offset, and the next offset after the complete protocol. The
-continuation offset is always one byte before the next offset.
+JIT consumers see an operator and its `NotImplemented` check as one
+semantic instruction. The decoded instruction records the head PC, the
+continuation PC and the next PC. The check has no operands, so its entry
+occupies one byte in compact form and two bytes when prefixed.
 
-Structural scanning never returns the continuation as a separate instruction
-when it follows its operator. Standalone decoding directly at the continuation
-offset remains valid and produces an ordinary one-byte instruction without a
-further continuation.
+A structural scan skips the embedded continuation. The tracer can decode
+it separately at the managed return PC. The continuation carries the same
+width as the head, even when only the head has scalable fields.
 
-The proposed [method load protocol](call-argument-temporaries-and-lazy-tracebacks.md#managed-getter-return)
-uses the same distinction between sequential decoding and a standalone
-continuation PC. Its `FinishLoadMethod` continuation carries a register
-operand. The method load's semantic length includes the continuation opcode
-and its operand. Standalone decoding at the managed return PC exposes the
-continuation's own accumulator input and register-pair destination.
+The [method load protocol](call-argument-temporaries-and-lazy-tracebacks.md#managed-getter-return)
+also uses a managed return PC. Its `FinishLoadMethod` continuation carries
+a destination register that can determine the width of the whole bundle.
+Standalone decoding exposes the continuation's accumulator input and
+register-pair destination.
 
 ## Inline-Cache Snapshots
 
@@ -110,27 +113,23 @@ The decoder performs a lightweight structural scan and returns blocks in
 ascending PC-offset order. Instructions are decoded lazily while iterating a
 block; the decoder does not retain a fully decoded instruction stream.
 
-Block boundaries are created by:
+The decoder starts blocks at function entry, explicit jump targets,
+conditional fallthroughs, instructions following non-fallthrough terminators
+and exception handlers. It then discards blocks unreachable from either
+function entry or a handler. The ordinary entry is block zero. Distinct
+handler blocks appear once each in PC order.
 
-- function entry;
-- explicit jump targets;
-- conditional fallthrough;
-- encoded instructions following non-fallthrough terminators, so unreachable
-  code remains representable;
-- exception-handler offsets.
+Calls, safepoints, fallible instructions and protected range boundaries do
+not by themselves split blocks. After pruning, the decoder maps exception
+ranges to half-open spans of instruction indices within each block. Each
+span names its handler by final block ID. Earlier exception table entries
+take precedence. The successor list describes ordinary control flow.
 
-Calls, safepoints, and merely fallible instructions do not split blocks.
-Exception-table range starts and ends do not split blocks. Blocks contain no
-covering-handler metadata and no exceptional edges.
-
-The decoder explicitly identifies the ordinary entry block, which is block
-zero, and each distinct exception-handler block. Handler blocks are reported
-once each in PC order.
-
-Malformed structure represents a VM or compiler bug, so the decoder uses
-assertions rather than a fallible public API. Code objects must be nonempty, and
-jump targets and handler offsets must land on semantic instruction boundaries,
-not operands or compound continuations.
+The decoder assumes well-formed compiler output and checks structural
+invariants with debug assertions. Code objects must be nonempty. Jump targets
+and handler PCs must land on semantic instruction starts, including the
+prefix when present. An operand, the opcode after a prefix and a compound
+continuation are all invalid targets.
 
 ## JIT Ownership
 

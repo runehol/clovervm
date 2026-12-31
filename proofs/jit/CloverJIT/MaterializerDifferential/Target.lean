@@ -1,18 +1,24 @@
 import CloverJIT.AArch64
 import CloverJIT.Transfer
+import CloverJIT.StackLocation
 
 namespace CloverJIT.MaterializerDifferential
 
 open AArch64
 
-/-- An index identifies the fixture spelling even when another slot aliases it. -/
+inductive StackArea where
+  | incomingParameter | frameHeader | spillSlot | outgoingCallArgument
+  deriving DecidableEq, Hashable
+
+abbrev Cell := StackLocation StackArea
+
 structure StackAccess (ty : AllocationType) where
   index : Nat
-  byteOffset : Int
+  location : Cell
 
 inductive Storage where
   | reg (cls : RegisterClass) (index : Fin 64)
-  | stack (start : Int) (size : Nat)
+  | stack (location : Cell) (size : Nat)
   deriving DecidableEq
 
 abbrev target : Target where
@@ -26,7 +32,7 @@ abbrev target : Target where
   ProgramRegisterAccess := fun _ => Fin 64
   StackAccess := StackAccess
   registerStorage := fun {ty} r => .reg ty.registerClass r
-  stackStorage := fun {ty} s => .stack s.byteOffset ty.width
+  stackStorage := fun {ty} s => .stack s.location ty.width
 
 def typeLetter : AllocationType → String
   | .gpr32Raw => "w"
@@ -39,7 +45,8 @@ def typeLetter : AllocationType → String
     must be disjoint throughout an uninterrupted transfer sequence. -/
 def partialOverlap : Storage → Storage → Bool
   | .stack a n, .stack b m =>
-    (a != b || n != m) && decide (a < b + m ∧ b < a + n)
+    a.area == b.area && (a != b || n != m) &&
+      decide (a.byteOffset < b.byteOffset + m ∧ b.byteOffset < a.byteOffset + n)
   | _, _ => false
 
 end CloverJIT.MaterializerDifferential

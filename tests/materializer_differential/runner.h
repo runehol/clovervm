@@ -2,6 +2,7 @@
 #define CL_MATERIALIZER_DIFFERENTIAL_RUNNER_H
 
 #include "format.h"
+#include "jit/frame_layout.h"
 
 #include <absl/container/flat_hash_map.h>
 
@@ -32,6 +33,7 @@ namespace cl::jit::differential
 
     struct FixtureInput
     {
+        FrameLayout frame_layout;
         ControlFlowGraph *graph;
         FixtureSchedule schedule;
         // Includes original terminators. Synthetic parameters have no fixture

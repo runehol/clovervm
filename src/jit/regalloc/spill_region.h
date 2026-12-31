@@ -11,7 +11,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <optional>
 #include <utility>
 #include <vector>
 
@@ -56,15 +55,14 @@ namespace cl::jit::regalloc
                                               std::ranges::greater{});
         }
 
-        [[nodiscard]] std::optional<PhysicalLocation>
-        allocate(AllocationType type)
+        [[nodiscard]] PhysicalLocation allocate(AllocationType type)
         {
             // Reserve at least eight bytes even for a four-byte access.
             // Round down to the reservation's power-of-two alignment.
             const int64_t size = std::max<int64_t>(8, byte_width(type));
             const int64_t offset = (int64_t(boundary_) - size) & -size;
             if(!std::in_range<int32_t>(offset))
-                return std::nullopt;
+                fatal("JIT spill offset exceeds the signed 32-bit range");
             offsets_[size_class_index(type)].push_back(
                 static_cast<int32_t>(offset));
             boundary_ = static_cast<int32_t>(offset);

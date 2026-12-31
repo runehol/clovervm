@@ -97,6 +97,13 @@ namespace cl::jit
             TransitionInstruction::transfer(destination, source));
     }
 
+    TransitionLocation TransitionProgramBuilder::emplace_uninitialized()
+    {
+        size_t entry_index = instructions_.size();
+        append_instruction(TransitionInstruction::uninitialized());
+        return TransitionLocation::scratch(static_cast<int16_t>(entry_index));
+    }
+
     TransitionLocation
     TransitionProgramBuilder::emplace_box_f64(TransitionLocation source)
     {
@@ -258,6 +265,10 @@ namespace cl::jit
                         index,
                         format_location(instruction.transfer_destination()),
                         format_location(instruction.transfer_source()));
+                    break;
+                case TransitionInstructionKind::Uninitialized:
+                    fmt::format_to(std::back_inserter(result),
+                                   "  {}: uninitialized\n", index);
                     break;
                 case TransitionInstructionKind::BoxF64:
                     fmt::format_to(

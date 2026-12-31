@@ -349,7 +349,7 @@ namespace cl
                     return;
                 }
 
-                uint32_t next_slot = 0;
+                RegisterIndex next_slot = 0;
                 auto assign = [&](uint32_t index) {
                     scope.bindings[index].local_slot_idx = next_slot++;
                     scope.named_bindings_in_slot_order.push_back(index);
@@ -368,8 +368,9 @@ namespace cl
                     n_parameters = ClassBodyParameterCount;
                     next_slot = n_parameters;
                 }
-                next_slot += round_up_to_abi_alignment(n_parameters) -
-                             n_parameters + FrameHeaderSize;
+                next_slot += int32_t(round_up_to_abi_alignment(n_parameters) -
+                                     n_parameters) +
+                             FrameHeaderSize;
                 for(const auto &free: scope.free_bindings)
                 {
                     assign(free.binding_index);

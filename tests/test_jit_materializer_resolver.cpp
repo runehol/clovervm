@@ -17,8 +17,7 @@ namespace cl::jit::materializer
         constexpr PhysicalRegister x3(RegisterClass::GPR, 3);
         constexpr PhysicalRegister d0(RegisterClass::SIMD, 0);
         constexpr PhysicalRegister d1(RegisterClass::SIMD, 1);
-        constexpr StackLocation a(StackLocationKind::LocalOrTemporary, -8);
-        constexpr StackLocation alias(StackLocationKind::SpillSlot, -8);
+        constexpr StackLocation a(StackLocationKind::SpillSlot, -8);
         constexpr StackLocation b(StackLocationKind::SpillSlot, -16);
         constexpr StackLocation c(StackLocationKind::SpillSlot, -24);
         constexpr ScratchRegister saved = ScratchRegister::Saved;
@@ -74,6 +73,21 @@ namespace cl::jit::materializer
         }
     }  // namespace
 
+    TEST(JitMaterializerResolver, SameOffsetAcrossAreasNeedsAnActualCopy)
+    {
+        constexpr StackLocation incoming(StackLocationKind::IncomingParameter,
+                                         32);
+        constexpr StackLocation outgoing(
+            StackLocationKind::OutgoingCallArgument, 32);
+        constexpr StackLocation spill(StackLocationKind::SpillSlot, -8);
+        const ParallelTransfer phase{write(GPR64Tagged, outgoing, incoming),
+                                     write(GPR64Tagged, spill, spill)};
+        check({phase}, {{GPR64Tagged, LoadStack{temp, incoming}},
+                        {GPR64Tagged, StoreStack{outgoing, temp}}});
+        const ParallelTransfer identity{write(GPR64Tagged, incoming, incoming)};
+        check({identity}, {});
+    }
+
     TEST(JitMaterializerResolver, EmptyAndCancellingSchedules)
     {
         const ParallelTransfer swap{write(GPR64Raw, x1, x2),
@@ -82,25 +96,24 @@ namespace cl::jit::materializer
         check({swap, swap}, {});
     }
 
-    TEST(JitMaterializerResolver,
-         ReadingAliasedSlotPrecedesOverwriteAcrossClasses)
+    TEST(JitMaterializerResolver, ReadingSlotPrecedesOverwriteAcrossClasses)
     {
-        const ParallelTransfer phase{write(GPR64Raw, alias, x1),
+        const ParallelTransfer phase{write(GPR64Raw, a, x1),
                                      write(SIMD64, d0, a), write(SIMD64, b, d1),
                                      write(GPR64Raw, x2, b)};
         check({phase}, {{SIMD64, LoadStack{d0, a}},
                         {GPR64Raw, LoadStack{x2, b}},
-                        {GPR64Raw, StoreStack{alias, x1}},
+                        {GPR64Raw, StoreStack{a, x1}},
                         {SIMD64, StoreStack{b, d1}}});
     }
 
     TEST(JitMaterializerResolver, CycleSaveUsesReaderTypeAndStackKind)
     {
-        const ParallelTransfer phase{write(GPR64Raw, alias, b),
+        const ParallelTransfer phase{write(GPR64Raw, a, b),
                                      write(SIMD64, b, a)};
         check({phase}, {{SIMD64, LoadStack{saved, a}},
                         {GPR64Raw, LoadStack{temp, b}},
-                        {GPR64Raw, StoreStack{alias, temp}},
+                        {GPR64Raw, StoreStack{a, temp}},
                         {SIMD64, StoreStack{b, saved}}});
     }
 
@@ -153,7 +166,7 @@ namespace cl::jit::materializer
 
     TEST(JitMaterializerResolver, StoreReleasesLoadBeforeStackCopy)
     {
-        const ParallelTransfer phase{write(GPR64Raw, b, alias),
+        const ParallelTransfer phase{write(GPR64Raw, b, a),
                                      write(GPR64Raw, c, x0),
                                      write(GPR64Raw, x0, a)};
         check({phase}, {{GPR64Raw, StoreStack{c, x0}},
@@ -174,9 +187,9 @@ namespace cl::jit::materializer
     TEST(JitMaterializerResolver, LoadReuseImmediatelyReleasesAliasedWriter)
     {
         const ParallelTransfer phase{write(SIMD64, a, d0),
-                                     write(GPR64Raw, x0, alias),
+                                     write(GPR64Raw, x0, a),
                                      write(GPR64Raw, b, a)};
-        check({phase}, {{GPR64Raw, LoadStack{x0, alias}},
+        check({phase}, {{GPR64Raw, LoadStack{x0, a}},
                         {SIMD64, StoreStack{a, d0}},
                         {GPR64Raw, StoreStack{b, x0}}});
     }
@@ -184,12 +197,12 @@ namespace cl::jit::materializer
     TEST(JitMaterializerResolver, ReadyStackCopyBeforeBlockedCycle)
     {
         const ParallelTransfer phase{write(GPR64Raw, x0, a),
-                                     write(GPR64Raw, alias, x0),
+                                     write(GPR64Raw, a, x0),
                                      write(GPR64Raw, b, a)};
         check({phase}, {{GPR64Raw, LoadStack{temp, a}},
                         {GPR64Raw, StoreStack{b, temp}},
                         {GPR64Raw, Mov{saved, x0}},
                         {GPR64Raw, LoadStack{x0, a}},
-                        {GPR64Raw, StoreStack{alias, saved}}});
+                        {GPR64Raw, StoreStack{a, saved}}});
     }
 }  // namespace cl::jit::materializer

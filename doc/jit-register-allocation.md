@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Implemented for the AArch64 JIT |
+| Implementation | Implemented |
 | Scope | MachineSSA scanning, register allocation, publication and the interface to materialization |
 | Owning layers | Target preparation, register allocator, materializer and backend |
-| Validated against | `317cb402` on 2026-12-26 |
+| Validated against | `317cb402` on 2026-12-26. Reference map publication at `308bad6e` (2026-12-27) |
 | Supersedes | The original register allocator design and its separate strategies and proofs document |
 
 The [production driver](../src/jit/regalloc/allocator.cpp) turns a published
@@ -57,24 +57,32 @@ value flow from the final partition without replaying the loop.
 ### Driver interface
 
 Both [entry points](../src/jit/regalloc/allocator.h) require an unchanged,
-published `MachineSSA` graph. Fixed stack cells must have nonnegative byte
-offsets from FP and must be identical or disjoint. The [spill region](#spill-slot-frame-layout)
-grows down from zero. The driver relies on the backend to keep these regions
-separate.
+published `MachineSSA` graph. Fixed cells must be identical or disjoint
+within each stack area. Only the allocator creates [spill slots](#spill-slot-frame-layout).
+The backend ensures that distinct areas occupy disjoint memory in each frame.
 
 - `allocate_registers` returns `RegisterAllocation`. It owns the occurrence
-  map and transfer schedule keyed by original graph IDs, and reports the
-  spill extent in `Value` slots. The internal bundles and slices die here.
-- `allocate_and_materialize` consumes that schedule and returns
+  map, transfer schedule and [reference maps](jit-reference-maps.md#representation-and-ownership)
+  indexed by original graph IDs. After assignment the driver constructs a
+  [`FrameLayout`](../src/jit/frame_layout.h) from the incoming parameter count
+  on the stack, the spill extent and the maximum outgoing stack argument
+  count. The internal bundles and slices die here.
+- `allocate_and_materialize` projects reference maps into the Machine
+  graph, preserving unused indices and leaving MachineSSA unchanged.
+  It consumes the schedule and returns
   [`RegisterAllocatedCFG`](../src/jit/emission_assignments.h). The compilation
-  session owns the rebuilt graph. The result keeps the spill extent and
-  `EffectiveAssignments`, which owns the occurrence map and the ID overlay
-  for rebuilt branches. The schedule can be discarded.
+  session owns the rebuilt graph. The result keeps `EffectiveAssignments`,
+  which owns the frame layout, occurrence map and ID overlay for rebuilt
+  branches. The schedule can be discarded.
+- The [AArch64 constraint builder](../src/jit/aarch64_allocation_constraints.cpp)
+  records both argument counts in `AllocationConstraints`. They exclude
+  register arguments and alignment padding. The layout rounds the spill and
+  outgoing areas independently when computing the reservation below FP.
 
-The [driver errors](../src/jit/register_allocation_error.h) distinguish an
-unsupported scan (`UnsupportedEntryArity` or `UnsupportedSnapshotConsumer`),
-a blocked assignment (`UnsatisfiableRegisterConstraints`) and exhaustion
-of the signed byte-offset representation (`FrameOffsetOverflow`).
+The [driver errors](../src/jit/register_allocation_error.h) distinguish
+unsupported arities (`UnsupportedEntryArity` and `UnsupportedNativeCallArity`),
+an unsupported scan (`UnsupportedSnapshotConsumer`) and
+a blocked assignment (`UnsatisfiableRegisterConstraints`).
 
 ### Proof boundary
 
@@ -429,9 +437,10 @@ ordinary parallel set without a separate copy phase.
 
 ### Clobbers
 
-The scanner represents each clobber of register `r` as a **Late definition
-with `FixedLocation(r)` and no subsequent uses**. Its live range covers
-`[L, N)`.
+The backend supplies an ordered list of clobbers. Each entry names a
+physical location and its allocation type. For a register or fixed stack
+cell `p`, the scanner creates a **Late definition with `FixedLocation(p)`
+and no uses**. Its live range covers `[L, N)`.
 
 For example, a call may read `x1` Early and clobber it Late. The two
 intervals touch, so the input can use `x1`. A Late input or a value live
@@ -442,11 +451,13 @@ register from the clobber set. The [constraint validator](../src/jit/allocation_
 rejects a collision with a fixed result. The scanner records every supplied
 clobber, including registers outside the allocatable pool.
 
-The anchor pairs the instruction ID with the clobber index in register
-class and register number order. The fixed requirement identifies the
-register. The definition produces an arbitrary
-unused value and requires no emitted copy. Once isolated, it has the highest
-rank as an unsplittable fixed-location slice.
+The same timing lets a call read an outgoing argument Early and reserve
+its cell Late. An incoming parameter at the same offset belongs to a
+different area and remains available.
+
+The anchor pairs the instruction ID with the entry's index in the backend
+list. The definition requires no emitted copy. Once isolated, it has the
+highest rank as an unsplittable fixed-location slice.
 
 ### Forwarding guards
 
@@ -1623,6 +1634,31 @@ The bound uses the index partition, incoming points and the derived
 endpoint order within each bundle. [Transfer reconstruction](#finding-the-source-slice)
 uses source uniqueness separately.
 
+### Bounding 32-bit indices
+
+The scanner can bound storage more tightly than the termination proof
+requires. Let `O` count all occurrences and `C` sum the lengths of the
+scanned live ranges. Overlapping ranges contribute separately. Gaps
+between ranges contribute nothing.
+
+An empty slice with incoming point `P` has a supplying definition before
+`P` and a use at or after `P`. Its range therefore covers both `P − 1`
+and `P`. Successive empty slices in a bundle have incoming points at
+least two positions apart. The defining anchor distinguishes positions
+charged to different ranges. Thus at most `C / 2` slices are empty.
+[Lean proves](../proofs/jit/CloverJIT/Allocation/IndexBoundProofs.lean)
+that the total active slice count `S` satisfies `2S ≤ 2O + C`.
+
+With `B` initial bundles, each split appends two children and retires
+one parent. The slice vector therefore holds `B + 2(S − B) = 2S − B`
+entries. The [scanner](../src/jit/regalloc/live_range_scanner.cpp)
+checks [`2O + C ≤ 2^32`](../src/jit/regalloc/problem.cpp) before
+connecting edges. This also bounds the number of ranges, bundles and
+occurrences. Every connection has a distinct source occurrence, so there
+are at most `2O` incident entries, strictly fewer than `2^32` for a
+nonempty scan. The scanner checks live range IDs separately because it
+uses them while constructing the ranges.
+
 ### Global termination measure
 
 Use the lexicographic order on a pair of natural numbers.
@@ -1909,21 +1945,25 @@ Each entry in the pending binary heap caches that priority alongside the
 slice ID. The smallest ID wins ties within a group after comparing coverage
 in the normal group. Heap comparisons need no access to the slice vector.
 
-Every active unassigned slice appears exactly once in the queue between
-decisions. Selection peeks at the root. Placement removes the selected
-slice and splitting replaces it with both children. Eviction requeues
-each victim once. Explicit fixture actions may select a different slice,
-in which case removal uses a linear search and rebuilds the heap.
+The strategy owns the queue for the duration of `run_strategy()`. It builds the
+heap from active unassigned slices and pops one slice per decision. After a split
+it enqueues both children. After an eviction it enqueues each victim returned
+by `place()`. Between decisions the heap contains every active unassigned
+slice exactly once.
+
+An empty heap ends the production loop. Explicit fixture actions call
+the same mechanisms without a heap. The differential runner publishes
+only if every active slice in the report has a location. At that point
+`assign()` starts with an empty heap and takes no further steps.
 
 ### Choosing a step
 
 The [C++ assignment loop](../src/jit/regalloc/assignment.cpp) chooses a
-step for the head of the pending queue. Selection updates only search
+step for the selected slice. Selection updates only search
 scratch and conflict marks. The decision holds no references to slices or
 occupancy. Discard the saved probes before applying any decision. A
-`FreshSpill` decision grows the frame only during application. If its
-offset cannot be represented, report `FrameOverflow` and leave the slice
-pending. A blocked slice also remains pending.
+`FreshSpill` decision grows the frame only during application.
+A blocked slice remains unassigned.
 
 Check the [requirement summary](#slice-location-requirements) first.
 `Incompatible` admits no placement. Go directly to a
@@ -2110,7 +2150,7 @@ these costs without changing any assignments.
 
 ### Choosing a split point
 
-Both kinds of split return two unassigned children to the queue. The
+Both kinds of split return two unassigned children to the strategy. The
 [cut rules](#linear-splits) determine which combinations of occurrence
 index and transfer point are legal.
 
@@ -2288,8 +2328,8 @@ Only the chosen [assignment step](#assignment-steps) changes the partition
 or its locations.
 
 The assigner borrows `PackedProblem` by const reference.
-[`AllocationState`](../src/jit/regalloc/allocation_state.h) owns the pending
-queue, spill region, occupancy tables, conflict marks, scratch storage and
+[`AllocationState`](../src/jit/regalloc/allocation_state.h) owns the spill
+region, occupancy tables, conflict marks, scratch storage and
 three indexed vectors. Typed IDs connect the state to the packed problem
 without storing pointers into either object's vectors.
 
@@ -2303,15 +2343,18 @@ without storing pointers into either object's vectors.
 creates one unassigned slice per bundle, including bundles with incompatible
 requirements. It covers all occurrences and has no split points. Each
 partition stores its first ID inline. `add_slice` appends a slice and an
-empty assignment together and enqueues the new slice. The caller updates
-the partition. IDs survive
+empty assignment together. The caller updates the partition. IDs survive
 vector growth, so callers can reacquire references after adding slices.
 
 Placement and eviction change the assignment without changing the slice.
 Splitting appends two new slices and replaces the parent ID in the partition.
 Retired slices remain readable by ID. Only partition members are active.
-Publication derives the occurrence map and transfer schedule from the
-completed state and the immutable problem.
+
+On success, `assign()` moves the slice, location and partition vectors into
+a read-only [`RegisterAllocationResult`](../src/jit/regalloc/assignment.h)
+and records the final spill boundary. This preserves slice IDs without a
+second pass. The production driver releases the working storage before
+publication, which reads the result and the immutable packed problem.
 
 ### Constant-time slice creation
 
@@ -2573,17 +2616,15 @@ prefix into scratch storage and merge the remaining entries with the
 slice's clipped intervals.
 
 When evicting, `Place` combines eviction and insertion in one filtered merge.
-Remove the selected slice from the pending queue first. A victim with
-lower eviction priority can have higher allocation priority and would
-otherwise displace the selected slice from the heap root.
 Merge the location's occupancy vector and the selected slice's clipped
 intervals in start order into a reusable scratch vector owned by the
 assignment. Skip every entry whose owner carries the
 [current generation](#tracking-conflicting-slices).
 On the first such entry for each victim, clear its assigned location
-and requeue it. Leave its stamp intact. Later entries for the same victim
-still get skipped, but the absent location prevents a second enqueue.
-This removes even intervals outside the selected slice's coverage.
+and append its ID to the returned `EvictedSlices` vector. The first four
+IDs fit inline. Leave the stamp intact so later intervals of the same
+victim are skipped too, even outside the selected slice's coverage.
+The cleared location prevents recording the victim twice.
 
 The probe has identified every conflicting owner, so the surviving
 intervals and the new intervals are disjoint. Swap the completed vector
@@ -2763,13 +2804,18 @@ its two indices coincide.
 
 ## Publishing the result
 
-[C++ publication](../src/jit/regalloc/publication.cpp) walks the active
-slices of each bundle in partition order. In one traversal it builds the
-[occurrence map](#occurrence-assignments) and the `RegisterTransferPlan`.
-The plan holds [split transfers](#reconstructing-split-transfers-in-one-pass)
-by numerical position and edge transfers by edge ID. The driver
-[attaches](#transfer-placement) the plan to the original graph to produce
-the schedule consumed by the materializer.
+[C++ publication](../src/jit/regalloc/publication.cpp) returns
+`RegisterAllocation` directly. In one traversal of the active slices in
+partition order, `publish_slices` fills the [occurrence map](#occurrence-assignments)
+and [reference maps](jit-reference-maps.md#root-selection-during-publication)
+and returns a `RegisterTransferPlan`. The plan groups
+[split transfers](#reconstructing-split-transfers-in-one-pass) by numerical
+position and edge transfers by edge ID. The differential runner compares
+these groups with Lean without constructing a graph.
+
+In the JIT, `publish` [attaches](#transfer-placement) these transfers to
+the original graph by ID and stores the frame layout. The materializer
+consumes the resulting schedule.
 
 For each `EdgeArgument`, visit its [incident entries](#finalizing-bundles).
 The current slice supplies the source location. Look up the
@@ -2802,10 +2848,10 @@ entry per scanned occurrence, including operands, results, temporaries,
 clobbers, recovery uses, edge arguments and parameters.
 
 After materialization, [`RegisterAllocatedCFG`](../src/jit/emission_assignments.h)
-holds the session-owned graph pointer, `EffectiveAssignments` and spill extent.
-`EffectiveAssignments` owns the occurrence map and instruction ID overlay and
-provides `input`, `result` and `temporary` queries. Each operand has its own
-entry, eliminating the need for input overrides.
+holds the session-owned graph pointer and `EffectiveAssignments`. The latter
+owns the occurrence map, frame layout and instruction ID overlay. Its
+`input`, `result` and `temporary` queries project the requested occurrence to
+a register or an FP-relative byte offset. Each operand has its own entry.
 The emitter can compare the entries for a
 [destructive input and result](#destructive-inputs) directly.
 
@@ -2917,18 +2963,20 @@ across the call. Both destinations read the same incoming location.
 before call    { stack[0] ← x2, x1 ← x2 }
 ```
 
-### Stack maps
+### Reference maps
 
-Future stack-map construction belongs to publication. Every slice inherits
-its bundle's allocation type, including an empty slice carrying a value
-between split points. Before discarding the assignment, publication can
-identify live roots at a safepoint by looking for `GPR64Tagged` bundles.
-The allocator needs no GC-specific logic or separate taggedness metadata.
+[Publication](../src/jit/regalloc/publication.cpp) records a writable
+root when one interval of a `GPR64Tagged` slice covers both Early and
+Late at a [recorded stop](jit-reference-maps.md#site-recording-during-live-range-scanning).
+A slice with no occurrences can still carry a live value between a store
+and a reload. Two adjacent intervals for different values in one
+register cannot satisfy the test together. The caller code cell in the
+frame header is a separate structural root.
 
-Every incoming edge establishes the same parameter locations, and
-well-formed connections require identical allocation types at both ends.
-Consequently a single static map describes the live roots at a call site
-regardless of which edge was taken.
+Each incoming edge establishes the same parameter locations and allocation
+types. One map therefore describes the stop regardless of the incoming
+edge. [Materialization](jit-reference-maps.md#machine-graph-ownership)
+projects the selected locations to registers and FP-relative offsets.
 
 ## From assigned locations to physical storage
 
@@ -2940,8 +2988,10 @@ This makes the set a valid input to the parallel transfer semantics.
 
 **The AArch64 pipeline keeps the compatible frame header and
 starts spill allocation at byte offset zero.** The boundary is exclusive.
-The first eight-byte spill occupies `[FP - 8, FP)`. A function with no
-spills needs no JIT storage below FP.
+The first eight-byte spill occupies `[FP - 8, FP)`. The
+[frame layout](jit-reference-maps.md#resolving-stack-locations) reserves
+the outgoing argument area below the spills and rounds each area to
+16 bytes. Both areas can be empty.
 
 | Byte offset from FP | Contents |
 |---|---|
@@ -2950,6 +3000,7 @@ spills needs no JIT storage below FP.
 | +8 | Compiled return PC, used to save the link register |
 | 0 | Previous FP |
 | −8, −16, … | Allocator-created eight-byte spills, as needed |
+| Below the aligned spill area | Reserved outgoing arguments, starting at the call-time SP |
 
 The [entry constraints](../src/jit/aarch64_allocation_constraints.cpp)
 fix the [header fields](../src/bytecode/code_object.h) in memory and the
@@ -2962,8 +3013,7 @@ and does not determine spill offsets.
 
 Tagged values, raw words and unboxed floats can all spill. Ordinary
 clobbers, occurrence requirements and splits handle live-through values
-at supported calls. A feasible scan must complete allocation
-given sufficient frame space. Frame overflow remains a separate error.
+at supported calls. A feasible scan must complete allocation.
 
 #### Reusing the frame on a side exit
 
@@ -2977,21 +3027,17 @@ transition scratch before overwriting either source. The
 and continuation slots after the transfers. No dedicated move scratch
 slot is needed in the managed frame.
 
-For an in-place exit, ensure capacity below FP for the **maximum** of the
-JIT spill extent and the full interpreter recovery extent, both in the
-same units and including their respective padding. This capacity check
-does not reserve interpreter homes during JIT execution. The
-[interpreter entry check](../src/runtime/interpreter.cpp) uses
-[`jit_frame_fits`](../src/jit/aarch64_jit_entry.h) with both extents in
-`Value` slots.
+In-place recovery needs enough space below FP for the larger of the
+compiled frame and the interpreter recovery frame, including padding.
+The [JIT code object](../src/jit/jit_code_object.h) retains the compiled
+`FrameLayout`. Entry assumes sufficient managed stack space.
 
 #### Frame visibility at safepoints
 
 Whenever the [root visitor](../src/memory/managed_frame_roots.h) can inspect
 a frame, its interpreter root slots must contain valid tagged values.
-A pending safepoint request prevents compiled entry. A request that arrives
-after the entry check stays pending because neither compiled code nor the
-transition executor services safepoints.
+Compiled entry skips the interpreter's `Enter` poll. Requests remain
+pending through compiled execution and the transition executor.
 
 On normal return, the compiled callee has left the frame chain before the
 interpreter can service the request. On a side exit, the executor restores
@@ -2999,9 +3045,10 @@ the captured values and clears padding and continuation slots before
 resuming the interpreter. In both cases raw spills are invisible to the
 interpreter root visitor.
 
-Introducing a safepoint while a compiled frame is live requires revisiting
-this invariant and providing [stack maps](#stack-maps). Python calls from
-compiled code and return adapters remain separate work.
+A [continuing compiled poll](jit-reference-maps.md#first-executable-poll)
+requires a walker that uses the compiled frame's reference map to select
+writable cells. Python calls from compiled code and return adapters remain
+separate work.
 
 ### Spill-slot frame layout
 
@@ -3018,13 +3065,13 @@ order. The index is stable within the size class. Each lookup constructs a
 `PhysicalLocation` with stack kind `SpillSlot` on demand. Reusing a slot
 leaves the boundary unchanged. The caller computes the spill extent,
 including padding, as `int64_t(initial_boundary) - final_boundary`.
-With the JIT's zero initial boundary, `AssignedProblem::managed_frame_spill_extent()`
+With the JIT's zero initial boundary, `RegisterAllocationResult::managed_frame_spill_extent()`
 divides `-int64_t(final_boundary)` by `sizeof(Value)` to report runtime slots.
 Even at `INT32_MIN`, the extent fits in a `uint32_t` (2²⁸ eight-byte slots).
 
-Check representability before narrowing to a signed 32-bit displacement.
-Overflow leaves the boundary and vectors unchanged and indicates a layout error,
-separate from allocation feasibility.
+The compiler checks incoming parameter and spill offsets before narrowing
+them to signed 32-bit displacements. An unrepresentable offset is a fatal
+compiler invariant violation.
 
 To compare C++ with Lean, associate each logical slot with its concrete
 extent at creation. Each new mapping must preserve all previous mappings
@@ -3036,7 +3083,7 @@ Map each used slot ID to one aligned byte extent of its size class.
 Distinct IDs receive disjoint extents outside the fixed frame regions.
 All slices assigned the same ID use the same offset. Legal placement
 ensures that their access widths equal the slot size. The target identifies
-stack accesses with equal offsets and widths as the same storage, so
+stack accesses with equal areas, offsets and widths as the same storage, so
 [`sameSlot`](../proofs/jit/CloverJIT/Allocation/FrameLayout.lean) follows
 even across register classes. **Every spill and reload accesses the whole
 cell.** Frame layout may reserve additional space for alignment or offset
@@ -3083,8 +3130,8 @@ use the signed 32-bit [byte offset](../src/jit/physical_location.h) directly.
 The allocation type determines the access width. AArch64 currently uses
 eight-byte values. For a four-byte spill, the generic C++ layout reserves
 eight bytes of frame space and accesses the first four. The other four bytes are padding.
-The offset must fit the frame representation. The slot ID and stack kind
-play no part in physical storage identity.
+The offset must fit the frame representation. Storage identity uses the
+area, offset and width. The logical slot ID drops out after projection.
 
 **Every stack location, including a fixed location, denotes a whole cell.
 Distinct cells have disjoint physical extents.** A slice can occupy a
@@ -3660,7 +3707,8 @@ reported only `propext`, `Quot.sound` and `Classical.choice`.
   constraints, including preservation of recovery inputs when an instruction
   overwrites a reused operand.
 - **Runtime integration.** Continuing compiled safepoints need
-  [stack maps](#stack-maps). Compiled Python calls and return adapters
+  [publication and scanning](jit-reference-maps.md#executable-integration)
+  of compiled frames. Compiled Python calls and return adapters
   remain part of the [calling convention work](aarch64-jit-calling-convention.md#cross-engine-calls).
 - **Coverage and performance.** Extend generated testing from scanned
   problems to whole MachineSSA graphs. Measure compilation time and emitted

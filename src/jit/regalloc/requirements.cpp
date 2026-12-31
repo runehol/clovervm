@@ -22,9 +22,7 @@ namespace cl::jit::regalloc
             const auto *b = right.fixed_location_if();
             if(a && b)
             {
-                // Both have the bundle's type. Keep the first spelling of
-                // the same physical cell, as in Lean.
-                if(a->aliases(*b))
+                if(*a == *b)
                     return left;
                 return std::nullopt;
             }
@@ -109,7 +107,7 @@ namespace cl::jit::regalloc
         // Only a fixed requirement can select a non-pool ABI register
         // or a reserved stack cell.
         if(const auto *fixed = req->fixed_location_if())
-            return fixed->aliases(location);
+            return *fixed == location;
         if(location.is_stack())
             return req->kind() == LocationRequirement::Kind::AnyLocation &&
                    location.stack().kind() == StackLocationKind::SpillSlot;

@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = (
     ROOT / "tests/python/test_configparser.py",
     ROOT / "tests/python/test_configparser_callbacks.py",
+    ROOT / "tests/python/test_configparser_interpolation.py",
 )
 
 SNAPSHOT = '''

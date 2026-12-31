@@ -40,6 +40,25 @@ namespace cl::jit::regalloc
         }
     }  // namespace
 
+    TEST(JitAllocationProblem, IndexBudgetCountsOverlappingRangesSeparately)
+    {
+        LiveRangeScan scan;
+        EXPECT_TRUE(scan.fits_index_limits());
+        constexpr Position end = (Position{1} << 31) - 4;
+        for(InstructionId id: {a, b})
+            scan.live_ranges.push_back(
+                {GPR64Raw,
+                 {def(id, 1),
+                  {end, Use, Anchor::operand(c, id.value()),
+                   LocationRequirement::any_location()}}});
+        EXPECT_TRUE(scan.fits_index_limits());
+        ++scan.live_ranges.back().occurrences.back().position;
+        EXPECT_FALSE(scan.fits_index_limits());
+        scan.live_ranges.front().occurrences.back().position =
+            std::numeric_limits<Position>::max() - 2;
+        EXPECT_FALSE(scan.fits_index_limits());
+    }
+
     TEST(JitAllocationProblem, SharedSuccessorAndRepeatedValue)
     {
         LiveRangeScan scan{{{GPR64Raw,
@@ -203,6 +222,36 @@ namespace cl::jit::regalloc
         EXPECT_FALSE(feasible(target, scan));
     }
 
+    TEST(JitAllocationProblem, StackClobberIsALateDefinitionWithoutUses)
+    {
+        const auto outgoing =
+            LocationRequirement::fixed(PhysicalLocation::stack(
+                {StackLocationKind::OutgoingCallArgument, 32}));
+        LiveRangeScan scan{
+            {{GPR64Tagged,
+              {def(a, 1), {2, Use, Anchor::operand(b, 0), outgoing}}},
+             {GPR64Raw, {{3, Def, Anchor::clobber(b, 0), outgoing}}}},
+            {}};
+        ASSERT_TRUE(well_formed(target, scan));
+        EXPECT_TRUE(feasible(target, scan));
+        Occurrence &use = scan.live_ranges.front().occurrences.back();
+        use.position = 3;
+        ASSERT_TRUE(well_formed(target, scan));
+        EXPECT_FALSE(feasible(target, scan));
+        use.requirement = cell(32);
+        ASSERT_TRUE(well_formed(target, scan));
+        EXPECT_TRUE(feasible(target, scan));
+
+        auto &reservation = scan.live_ranges.back().occurrences;
+        reservation.front().position = 2;
+        EXPECT_FALSE(well_formed(target, scan));
+        reservation.front().anchor = Anchor::temporary(b, 0);
+        EXPECT_FALSE(well_formed(target, scan));
+        reservation.front() = {3, Def, Anchor::clobber(b, 0), outgoing};
+        reservation.push_back({4, Use, Anchor::operand(c, 0), outgoing});
+        EXPECT_FALSE(well_formed(target, scan));
+    }
+
     TEST(JitAllocationProblem, StackExtentsAndTimingAreSeparateChecks)
     {
         LiveRangeScan scan{{{GPR64Raw, {def(a, 1, cell(-8))}},
@@ -218,5 +267,13 @@ namespace cl::jit::regalloc
         second.position = 1;
         EXPECT_TRUE(well_formed(target, scan));
         EXPECT_FALSE(feasible(target, scan));
+
+        second.requirement = LocationRequirement::fixed(PhysicalLocation::stack(
+            {StackLocationKind::OutgoingCallArgument, -8}));
+        EXPECT_TRUE(well_formed(target, scan));
+        EXPECT_TRUE(feasible(target, scan));
+        second.requirement = LocationRequirement::fixed(
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -8}));
+        EXPECT_FALSE(well_formed(target, scan));
     }
 }  // namespace cl::jit::regalloc

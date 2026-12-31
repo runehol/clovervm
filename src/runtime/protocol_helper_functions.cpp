@@ -35,7 +35,8 @@ namespace cl
     }
 
     Value call_special_method(ThreadState &thread, Value receiver,
-                              TValue<String> name, Value argument)
+                              TValue<String> name, Value argument,
+                              MissingSpecialMethod missing)
     {
         const auto read =
             resolve_special_method_read_descriptor(&thread, receiver, name);
@@ -45,12 +46,28 @@ namespace cl
             receiver, read, callable, self);
         if(target == MethodCallTargetStatus::Missing)
         {
+            if(missing == MissingSpecialMethod::ReturnNotPresentOnLookupMiss)
+            {
+                return Value::not_present();
+            }
             return thread.set_pending_builtin_exception_none(L"AttributeError");
         }
         if(target == MethodCallTargetStatus::RequiresDescriptorDispatch)
         {
             StackRoot<> retained_argument(&thread, argument);
             callable = execute_attribute_read(thread, receiver, read);
+            if(callable.is_exception_marker() &&
+               missing == MissingSpecialMethod::ReturnNotPresentOnLookupMiss &&
+               thread.pending_exception_kind() ==
+                   PendingExceptionKind::Object &&
+               is_subclass_of(
+                   thread.class_of_value(
+                       thread.pending_exception_object().raw_value()),
+                   thread.class_for_builtin_name(L"AttributeError")))
+            {
+                thread.clear_pending_exception();
+                return Value::not_present();
+            }
             CL_PROPAGATE_EXCEPTION(callable);
             argument = retained_argument.value();
         }
@@ -118,24 +135,22 @@ namespace cl
                                local_scope, name);
         code.configure_positional_function(1);
 
-        uint8_t hash_name_idx = CL_TRY(code.allocate_constant(
+        uint32_t hash_name_idx = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"__hash__").raw_value()));
-        uint8_t type_error_idx = CL_TRY(code.allocate_constant(Value::from_oop(
+        uint32_t type_error_idx = CL_TRY(code.allocate_constant(Value::from_oop(
             vm->get_default_thread()->class_for_builtin_name(L"TypeError"))));
-        uint8_t unhashable_idx = CL_TRY(code.allocate_constant(
+        uint32_t unhashable_idx = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"object is unhashable")
                 .raw_value()));
 
         {
-            CodeObjectBuilder::TemporaryReg call_args(
-                code, 1, RegisterAlignment::CallFrame);
-            CL_TRY(code.emit_mov(0, call_args, 0));
-            CL_TRY(code.emit_call_special_method(0, call_args, hash_name_idx, 0,
-                                                 type_error_idx,
+            CodeObjectBuilder::TemporaryReg call_args(code);
+            CL_TRY(code.emit_mov(0, call_args[0], 0));
+            CL_TRY(code.emit_call_special_method(0, call_args[0], hash_name_idx,
+                                                 0, type_error_idx,
                                                  unhashable_idx));
         }
-        CL_TRY(code.emit_unary_op(0, Bytecode::CanonicalizeHash,
-                                  OperatorBytecodeFormat::Plain));
+        CL_TRY(code.emit_unary_op(0, Bytecode::CanonicalizeHash));
         CL_TRY(code.emit_return(0));
 
         return code.finalize_immortal_function(vm);
@@ -153,9 +168,7 @@ namespace cl
         code.configure_positional_function(2);
 
         CL_TRY(code.emit_ldar(0, 1));
-        CL_TRY(code.emit_operator_reg(
-            0, Bytecode::TestEqual, 0,
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck));
+        CL_TRY(code.emit_operator_reg(0, Bytecode::TestEqual, 0));
         CL_TRY(code.emit_to_bool(0));
         CL_TRY(code.emit_return(0));
 
@@ -190,9 +203,7 @@ namespace cl
             vm->get_or_create_interned_string_value(L"<ordering_helper>"));
         code.configure_positional_function(2);
         CL_TRY(code.emit_ldar(0, 1));
-        CL_TRY(code.emit_operator_reg(
-            0, bytecode, 0,
-            OperatorBytecodeFormat::WithCacheAndNotImplementedCheck));
+        CL_TRY(code.emit_operator_reg(0, bytecode, 0));
         // Preserve arbitrary rich-comparison results without truth conversion.
         CL_TRY(code.emit_return(0));
         return code.finalize_immortal_function(vm);

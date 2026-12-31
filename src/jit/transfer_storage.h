@@ -12,7 +12,7 @@ namespace cl::jit
 {
     struct StackExtent
     {
-        int64_t byte_offset;
+        StackLocation location;
         uint8_t byte_width;
 
         friend bool operator==(StackExtent, StackExtent) = default;
@@ -20,8 +20,8 @@ namespace cl::jit
 
     using Storage = std::variant<PhysicalRegister, StackExtent>;
 
-    // Keep the original PhysicalLocation for emission. Only dependencies
-    // and interference ignore the stack kind and register access width.
+    // Stack storage includes the width. Register accesses share storage
+    // across widths.
     inline Storage storage(AllocationType type, PhysicalLocation location)
     {
         if(location.is_register())
@@ -34,7 +34,7 @@ namespace cl::jit
             return reg;
         }
 
-        return StackExtent{location.stack().byte_offset(), byte_width(type)};
+        return StackExtent{location.stack(), byte_width(type)};
     }
 
     constexpr bool interferes(const Storage &lhs, const Storage &rhs)
@@ -45,8 +45,11 @@ namespace cl::jit
         {
             return lhs == rhs;
         }
-        return a->byte_offset < b->byte_offset + b->byte_width &&
-               b->byte_offset < a->byte_offset + a->byte_width;
+        if(a->location.kind() != b->location.kind())
+            return false;
+        const int64_t left = a->location.byte_offset();
+        const int64_t right = b->location.byte_offset();
+        return left < right + b->byte_width && right < left + a->byte_width;
     }
 }  // namespace cl::jit
 

@@ -72,6 +72,7 @@ add_library(libclovervm_objects OBJECT
     bytecode/bytecode_decoder.h
     bytecode/bytecode_instruction.cpp
     bytecode/bytecode_instruction.h
+    bytecode/bytecode_operands.h
     api/clover_api.cpp
     "${CMAKE_SOURCE_DIR}/include/clovervm/clovervm.h"
     "${CMAKE_SOURCE_DIR}/include/clovervm/native_module.h"
@@ -128,6 +129,7 @@ add_library(libclovervm_objects OBJECT
     runtime/gc_module.h
     runtime/fatal.cpp
     runtime/fatal.h
+    util/bit_set_vector.h
     util/compiler.h
     util/result.h
     builtin_types/enumerate.cpp
@@ -189,13 +191,18 @@ add_library(libclovervm_objects OBJECT
     jit/aarch64_transition.h
     jit/allocation_constraints.cpp
     jit/allocation_constraints.h
+    jit/frame_layout.cpp
+    jit/frame_layout.h
     jit/physical_location.h
+    jit/resolved_location.h
+    jit/reference_map.h
+    jit/reference_map_table.cpp
+    jit/reference_map_table.h
     jit/allocation_target.h
     jit/regalloc/allocation_state.cpp
     jit/regalloc/allocation_state.h
     jit/regalloc/allocator.cpp
     jit/regalloc/allocator.h
-    jit/regalloc/allocator_internal.h
     jit/regalloc/assignment.cpp
     jit/regalloc/assignment.h
     jit/regalloc/frequency.h
@@ -216,6 +223,7 @@ add_library(libclovervm_objects OBJECT
     jit/regalloc/problem.h
     jit/regalloc/publication.cpp
     jit/regalloc/publication.h
+    jit/regalloc/reference_map_site.h
     jit/regalloc/priority.cpp
     jit/regalloc/priority.h
     jit/regalloc/placement_search.cpp
@@ -236,6 +244,8 @@ add_library(libclovervm_objects OBJECT
     jit/block_order.h
     jit/block_parameter_join.cpp
     jit/block_parameter_join.h
+    jit/bytecode_temporary_liveness.cpp
+    jit/bytecode_temporary_liveness.h
     jit/cfg_verifier.cpp
     jit/cfg_materializer.cpp
     jit/cfg_verifier.h
@@ -291,6 +301,8 @@ add_library(libclovervm_objects OBJECT
     jit/machine_address.h
     jit/machine_address_internal.h
     jit/machine_code_emitter.h
+    jit/machine_ssa_lowering.cpp
+    jit/machine_ssa_lowering.h
     jit/platform_code_memory.h
     jit/physical_register.cpp
     jit/physical_register.h
@@ -302,8 +314,6 @@ add_library(libclovervm_objects OBJECT
     jit/side_exit_region.cpp
     jit/side_exit_region.h
     jit/side_exit_region_id.h
-    jit/side_exit_lowering.cpp
-    jit/side_exit_lowering.h
     jit/standard_code_memory.cpp
     jit/standard_code_memory.h
     jit/materializer_composition.cpp
@@ -496,12 +506,9 @@ target_include_directories(
     libclovervm_objects PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/")
 target_include_directories(
     libclovervm_objects PUBLIC "${CMAKE_SOURCE_DIR}/include")
-target_include_directories(
-    libclovervm_objects PRIVATE "${PROJECT_BINARY_DIR}/_deps/ctre-src/include")
-
 target_link_libraries(
     libclovervm_objects PRIVATE project_options project_warnings
-                               FastFloat::fast_float simdutf::simdutf)
+                               FastFloat::fast_float simdutf::simdutf ctre::ctre)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|AppleClang|GNU")
     target_compile_options(libclovervm_objects PRIVATE -fno-exceptions)
 else()

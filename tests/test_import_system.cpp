@@ -11,11 +11,13 @@
 #include "test_helpers.h"
 #include <cerrno>
 #include <cstdlib>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <optional>
 #include <string>
+#include <sys/stat.h>
 #include <system_error>
 #include <unistd.h>
 
@@ -316,8 +318,13 @@ TEST(ImportSystem, StandardStreamBootstrapUsesBundledTextIO)
             cl::test::VmTestContext context;
             const wchar_t *source = LR"PY(
 import sys
+import builtins
 assert 'io' not in sys.modules
 assert '_textio' in sys.modules
+assert open is builtins.open and open is sys.modules['_textio'].open
+with open('/dev/null', 'rb', buffering=0) as stream:
+    assert stream.read(1) == b''
+assert 'io' not in sys.modules
 import io
 assert io.marker == 42
 assert io.TextIOWrapper is sys.modules['_textio'].TextIOWrapper
@@ -1022,6 +1029,50 @@ TEST(ImportSystem, ImportStatementLoadsDottedModuleAndStoresTopLevelBinding)
     EXPECT_EQ(Value::from_smi(42), marker);
 }
 
+TEST(OsStat, PreservesSubsecondTimestamps)
+{
+    TemporaryImportRoot root;
+    root.write_file("first");
+    root.write_file("second");
+
+    const timespec first_times[] = {{1700000000, 125000000},
+                                    {1700000000, 250000000}};
+    const timespec second_times[] = {{1700000000, 125000000},
+                                     {1700000000, 500000000}};
+    ASSERT_EQ(
+        0, utimensat(AT_FDCWD, (root.path / "first").c_str(), first_times, 0));
+    ASSERT_EQ(0, utimensat(AT_FDCWD, (root.path / "second").c_str(),
+                           second_times, 0));
+
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation_scope(context.thread());
+    ASSERT_TRUE(
+        context.vm()
+            .sys_module()
+            .extract()
+            ->set_own_property(
+                context.thread(), module_name(context, L"_stat_test_root"),
+                module_name(context, root.path.wstring().c_str()).raw_value())
+            .value());
+
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+import os
+import stat
+import sys
+
+first = os.path.join(sys._stat_test_root, 'first')
+second = os.path.join(sys._stat_test_root, 'second')
+for get_stat in (os.stat, os.lstat):
+    first_stat = get_stat(first)
+    second_stat = get_stat(second)
+    assert len(first_stat) == 10
+    assert first_stat[stat.ST_ATIME] == 1700000000.125
+    assert first_stat[stat.ST_MTIME] == 1700000000.25
+    assert second_stat[stat.ST_MTIME] == 1700000000.5
+True
+)"));
+}
+
 TEST(ImportSystem, ModuleReprFormatsSourceModule)
 {
     test::VmTestContext context;
@@ -1508,6 +1559,20 @@ TEST(ImportSystem, FromImportPassesFullFromlistToImportHook)
         L"from assignment import marker, value\n"
         L"seen[0] == \"marker\" and seen[1] == \"value\"\n");
     EXPECT_EQ(Value::True(), actual);
+}
+
+TEST(ImportSystem, RelativeImportPassesWideLevelToHook)
+{
+    test::VmTestContext context;
+    std::wstring source = LR"(
+def fake(name, globals, locals, fromlist, level):
+    global seen
+    seen = level
+    return __builtins__
+__builtins__.__import__ = fake
+from )";
+    source += std::wstring(256, L'.') + L"pkg import len\nseen\n";
+    EXPECT_EQ(Value::from_smi(256), context.run_file(source.c_str()));
 }
 
 TEST(ImportSystem, FromImportNonModuleHookReturnRaisesImportError)

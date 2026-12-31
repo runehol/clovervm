@@ -102,10 +102,53 @@ TEST(HeavyPythonSourceFiles,
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
+TEST(HeavyPythonSourceFiles, RoundSurvivesEverySafepointReclamation)
+{
+    std::wstring source = read_source_file("tests/python/round_builtin.py");
+    cl::test::VmTestContext context;
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
+TEST(PythonSourceFiles, RoundStoredPrecisionLimits)
+{
+    cl::test::VmTestContext context;
+    EXPECT_FALSE(context
+                     .run_file(LR"(
+class CustomIndex:
+    def __index__(self):
+        raise AssertionError("custom __index__ must not run")
+
+for number in (1, 1.0):
+    try:
+        round(number, CustomIndex())
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("expected TypeError")
+
+assert round(1, -(10**80)) == 0
+assert round(-(10**90), -80) == -(10**90)
+)")
+                     .is_exception_marker());
+}
+
 TEST(HeavyPythonSourceFiles, LoggingCallbacksSurviveEverySafepointReclamation)
 {
     std::wstring source =
         read_source_file("tests/python/test_logging_callbacks.py");
+    cl::test::VmTestContext context;
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
+TEST(HeavyPythonSourceFiles,
+     LoggingFileHandlerSurvivesEverySafepointReclamation)
+{
+    std::wstring source =
+        read_source_file("tests/python/test_logging_file_handler.py");
     cl::test::VmTestContext context;
     context.vm().start_forcing_safepoints(
         cl::SafepointAction::ExplicitFullCollection);
@@ -145,6 +188,15 @@ TEST(HeavyPythonSourceFiles,
             cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
+}
+
+TEST(HeavyPythonSourceFiles, FloatPowerSurvivesEverySafepointReclamation)
+{
+    std::wstring source = read_source_file("tests/python/float_power.py");
+    cl::test::VmTestContext context;
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
 TEST(HeavyPythonSourceFiles, BoundMethodSurvivesEverySafepointReclamation)
@@ -327,6 +379,28 @@ TEST(HeavyPythonSourceFiles,
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
+TEST(HeavyPythonSourceFiles,
+     StatisticsCorrelationSurvivesEverySafepointReclamation)
+{
+    std::wstring source =
+        read_source_file("tests/python/test_statistics_correlation.py");
+    cl::test::VmTestContext context;
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
+TEST(HeavyPythonSourceFiles,
+     StatisticsCovarianceSurvivesEverySafepointReclamation)
+{
+    std::wstring source =
+        read_source_file("tests/python/test_statistics_covariance.py");
+    cl::test::VmTestContext context;
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
 TEST(HeavyPythonSourceFiles, FloatIntegerRatioSurvivesEverySafepointReclamation)
 {
     std::wstring source =
@@ -428,7 +502,8 @@ TEST(HeavyPythonSourceFiles, HtmlSurvivesEverySafepointReclamation)
 TEST(HeavyPythonSourceFiles, ConfigParserSurvivesEverySafepointReclamation)
 {
     for(const char *path: {"tests/python/test_configparser.py",
-                           "tests/python/test_configparser_callbacks.py"})
+                           "tests/python/test_configparser_callbacks.py",
+                           "tests/python/test_configparser_interpolation.py"})
     {
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
@@ -689,6 +764,24 @@ TEST(HeavyPythonSourceFiles, ZlibSurvivesEverySafepointReclamation)
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
+TEST(HeavyPythonSourceFiles, GzipSurvivesEverySafepointReclamation)
+{
+    std::wstring source = read_source_file("tests/python/test_gzip.py");
+    cl::test::VmTestContext context;
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
+TEST(HeavyPythonSourceFiles, ZipFileSurvivesEverySafepointReclamation)
+{
+    std::wstring source = read_source_file("tests/python/test_zipfile.py");
+    cl::test::VmTestContext context;
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
 TEST(HeavyPythonSourceFiles, BinasciiCRCSurvivesEverySafepointReclamation)
 {
     for(const char *path: {"tests/python/test_binascii_crc.py",
@@ -761,6 +854,7 @@ TEST(HeavyPythonSourceFiles,
          "tests/python/itertools_accumulate.py",
          "tests/python/itertools_batched.py",
          "tests/python/itertools_zip_longest.py",
+         "tests/python/itertools_groupby.py",
          "tests/python/itertools_product.py",
          "tests/python/itertools_combinatorial.py"})
     {
@@ -772,6 +866,15 @@ TEST(HeavyPythonSourceFiles,
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker())
             << "itertools state must stay rooted across input and callbacks";
     }
+}
+
+TEST(HeavyPythonSourceFiles, ItertoolsTeeSurvivesEverySafepointReclamation)
+{
+    std::wstring source = read_source_file("tests/python/itertools_tee.py");
+    cl::test::VmTestContext context;
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
 TEST(HeavyPythonSourceFiles, IntTrueDivisionSurvivesEverySafepointReclamation)
@@ -787,7 +890,7 @@ TEST(HeavyPythonSourceFiles, FileIOSurvivesEverySafepointReclamation)
 {
     for(const char *path:
         {"tests/python/file_io.py", "tests/python/file_io_subclasses.py",
-         "tests/python/file_io_readinto.py"})
+         "tests/python/file_io_readinto.py", "tests/python/test_io_open.py"})
     {
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
@@ -818,6 +921,15 @@ TEST(HeavyPythonSourceFiles, IOBaseSurvivesEverySafepointReclamation)
             cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
+}
+
+TEST(HeavyPythonSourceFiles, BytesIOSurvivesEverySafepointReclamation)
+{
+    std::wstring source = read_source_file("tests/python/test_bytesio.py");
+    cl::test::VmTestContext context;
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
 TEST(HeavyPythonSourceFiles, RawIOReadsSurviveEverySafepointReclamation)

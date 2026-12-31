@@ -379,13 +379,34 @@ CL_JIT_INSTRUCTION(ConstF64, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
 
 #define CL_JIT_Uninitialized_OPERANDS(fixed, variadic, snapshot_values)
 #define CL_JIT_Uninitialized_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(Uninitialized, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
+CL_JIT_INSTRUCTION(Uninitialized,
+                   CL_JIT_IR_LEVELS(CoreMachineSSAMachineTransition),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS(None, None),
                    CL_JIT_Uninitialized_OPERANDS,
                    CL_JIT_Uninitialized_ATTRIBUTES)
 #undef CL_JIT_Uninitialized_ATTRIBUTES
 #undef CL_JIT_Uninitialized_OPERANDS
+
+#define CL_JIT_Poll_OPERANDS(fixed, variadic, program_values)
+#define CL_JIT_Poll_ATTRIBUTES(attribute)
+CL_JIT_INSTRUCTION(Poll, CL_JIT_IR_LEVELS(Core),
+                   CL_JIT_RESULT(None, None, NoDef),
+                   CL_JIT_EFFECT_BOUNDS(None, MayEnterSafepoint),
+                   CL_JIT_Poll_OPERANDS, CL_JIT_Poll_ATTRIBUTES)
+#undef CL_JIT_Poll_ATTRIBUTES
+#undef CL_JIT_Poll_OPERANDS
+
+#define CL_JIT_PollWithRefMap_OPERANDS(fixed, variadic, program_values)
+#define CL_JIT_PollWithRefMap_ATTRIBUTES(attribute)                             \
+    attribute(reference_map_id, ReferenceMapId)
+CL_JIT_INSTRUCTION(PollWithRefMap, CL_JIT_IR_LEVELS(MachineSSAMachine),
+                   CL_JIT_RESULT(None, None, NoDef),
+                   CL_JIT_EFFECT_BOUNDS(None, MayEnterSafepoint),
+                   CL_JIT_PollWithRefMap_OPERANDS,
+                   CL_JIT_PollWithRefMap_ATTRIBUTES)
+#undef CL_JIT_PollWithRefMap_ATTRIBUTES
+#undef CL_JIT_PollWithRefMap_OPERANDS
 
 #define CL_JIT_SaveLinkRegisterToFrame_OPERANDS(fixed, variadic,             \
                                                 snapshot_values)
@@ -410,32 +431,73 @@ CL_JIT_INSTRUCTION(RestoreLinkRegisterFromFrame,
 #undef CL_JIT_RestoreLinkRegisterFromFrame_ATTRIBUTES
 #undef CL_JIT_RestoreLinkRegisterFromFrame_OPERANDS
 
-#define CL_JIT_TrustedHandlerCall_OPERANDS(fixed, variadic, snapshot_values)  \
+#define CL_JIT_NativeCall_OPERANDS(fixed, variadic, program_values)           \
     variadic(arguments, ProgramValue, TaggedValue)
-#define CL_JIT_TrustedHandlerCall_ATTRIBUTES(attribute)                       \
-    attribute(handler, TrustedHandlerTarget)
-CL_JIT_INSTRUCTION(TrustedHandlerCall, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
+#define CL_JIT_NativeCall_ATTRIBUTES(attribute)                               \
+    attribute(target, TrustedHandlerTarget)
+#define CL_JIT_NativeCallWithRefMap_ATTRIBUTES(attribute)                     \
+    CL_JIT_NativeCall_ATTRIBUTES(attribute)                                   \
+    attribute(reference_map_id, ReferenceMapId)
+CL_JIT_INSTRUCTION(NativeCall, CL_JIT_IR_LEVELS(Core),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
+                   CL_JIT_EFFECT_BOUNDS_MAY_THREE(MachineState, MachineState,
+                                                  CallPython, MayEnterSafepoint),
+                   CL_JIT_NativeCall_OPERANDS, CL_JIT_NativeCall_ATTRIBUTES)
+CL_JIT_INSTRUCTION(NativeCallWithRefMap, CL_JIT_IR_LEVELS(MachineSSAMachine),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
+                   CL_JIT_EFFECT_BOUNDS_MAY_THREE(MachineState, MachineState,
+                                                  CallPython, MayEnterSafepoint),
+                   CL_JIT_NativeCall_OPERANDS,
+                   CL_JIT_NativeCallWithRefMap_ATTRIBUTES)
+#undef CL_JIT_NativeCallWithRefMap_ATTRIBUTES
+CL_JIT_INSTRUCTION(NoSafepointCall, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS_MAY_TWO(MachineState, MachineState,
                                                 CallPython),
-                   CL_JIT_TrustedHandlerCall_OPERANDS,
-                   CL_JIT_TrustedHandlerCall_ATTRIBUTES)
-#undef CL_JIT_TrustedHandlerCall_ATTRIBUTES
-#undef CL_JIT_TrustedHandlerCall_OPERANDS
+                   CL_JIT_NativeCall_OPERANDS,
+                   CL_JIT_NativeCall_ATTRIBUTES)
+#undef CL_JIT_NativeCall_ATTRIBUTES
+#undef CL_JIT_NativeCall_OPERANDS
 
-#define CL_JIT_PythonCall_OPERANDS(fixed, variadic, snapshot_values)          \
-    fixed(callable, ProgramValue, TaggedValue)                                 \
-    fixed(snapshot, Snapshot, None)                                            \
+#define CL_JIT_ManagedCall_OPERANDS(fixed, variadic, program_values)          \
     variadic(arguments, ProgramValue, TaggedValue)
-#define CL_JIT_PythonCall_ATTRIBUTES(attribute)                               \
+#define CL_JIT_ManagedClosureCall_OPERANDS(fixed, variadic, program_values)   \
+    fixed(closure, ProgramValue, TaggedValue)                                  \
+    CL_JIT_ManagedCall_OPERANDS(fixed, variadic, program_values)
+#define CL_JIT_ManagedCall_ATTRIBUTES(attribute)                              \
+    attribute(compiled_target, JitCodeObject)                                  \
     attribute(interpreter_return_pc_offset, BytecodePCOffset)
-CL_JIT_INSTRUCTION(PythonCall, CL_JIT_IR_LEVELS(Core),
+CL_JIT_INSTRUCTION(ManagedCall, CL_JIT_IR_LEVELS(Core),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
-                   CL_JIT_EFFECT_BOUNDS(CallPython, CallPython),
-                   CL_JIT_PythonCall_OPERANDS,
-                   CL_JIT_PythonCall_ATTRIBUTES)
-#undef CL_JIT_PythonCall_ATTRIBUTES
-#undef CL_JIT_PythonCall_OPERANDS
+                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(CallPython, CallPython,
+                                                MayEnterSafepoint),
+                   CL_JIT_ManagedCall_OPERANDS, CL_JIT_ManagedCall_ATTRIBUTES)
+CL_JIT_INSTRUCTION(ManagedClosureCall, CL_JIT_IR_LEVELS(Core),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
+                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(CallPython, CallPython,
+                                                MayEnterSafepoint),
+                   CL_JIT_ManagedClosureCall_OPERANDS,
+                   CL_JIT_ManagedCall_ATTRIBUTES)
+#define CL_JIT_ManagedCallWithRefMap_ATTRIBUTES(attribute)                   \
+    CL_JIT_ManagedCall_ATTRIBUTES(attribute)                                   \
+    attribute(reference_map_id, ReferenceMapId)
+CL_JIT_INSTRUCTION(ManagedCallWithRefMap, CL_JIT_IR_LEVELS(MachineSSAMachine),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
+                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(CallPython, CallPython,
+                                                MayEnterSafepoint),
+                   CL_JIT_ManagedCall_OPERANDS,
+                   CL_JIT_ManagedCallWithRefMap_ATTRIBUTES)
+CL_JIT_INSTRUCTION(ManagedClosureCallWithRefMap,
+                   CL_JIT_IR_LEVELS(MachineSSAMachine),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
+                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(CallPython, CallPython,
+                                                MayEnterSafepoint),
+                   CL_JIT_ManagedClosureCall_OPERANDS,
+                   CL_JIT_ManagedCallWithRefMap_ATTRIBUTES)
+#undef CL_JIT_ManagedCallWithRefMap_ATTRIBUTES
+#undef CL_JIT_ManagedCall_ATTRIBUTES
+#undef CL_JIT_ManagedClosureCall_OPERANDS
+#undef CL_JIT_ManagedCall_OPERANDS
 
 #define CL_JIT_CheckNotImplemented_OPERANDS(fixed, variadic, snapshot_values) \
     fixed(call_result, ProgramValue, TaggedValue)                              \
@@ -559,7 +621,7 @@ CL_JIT_INSTRUCTION(RegisterMove, CL_JIT_IR_LEVELS(Machine),
 
 #define CL_JIT_RegisterLoadStack_OPERANDS(fixed, variadic, snapshot_values)
 #define CL_JIT_RegisterLoadStack_ATTRIBUTES(attribute)                         \
-    attribute(source, StackLocation) attribute(destination, PhysicalRegister)
+    attribute(source, StackOffset) attribute(destination, PhysicalRegister)
 CL_JIT_INSTRUCTION(RegisterLoadStack, CL_JIT_IR_LEVELS(Machine),
                    CL_JIT_RESULT(None, None, NoDef),
                    CL_JIT_EFFECT_BOUNDS(MachineState, MachineState),
@@ -570,7 +632,7 @@ CL_JIT_INSTRUCTION(RegisterLoadStack, CL_JIT_IR_LEVELS(Machine),
 
 #define CL_JIT_RegisterStoreStack_OPERANDS(fixed, variadic, snapshot_values)
 #define CL_JIT_RegisterStoreStack_ATTRIBUTES(attribute)                        \
-    attribute(destination, StackLocation) attribute(source, PhysicalRegister)
+    attribute(destination, StackOffset) attribute(source, PhysicalRegister)
 CL_JIT_INSTRUCTION(RegisterStoreStack, CL_JIT_IR_LEVELS(Machine),
                    CL_JIT_RESULT(None, None, NoDef),
                    CL_JIT_EFFECT_BOUNDS(MachineState, MachineState),

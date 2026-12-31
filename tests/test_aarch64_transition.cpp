@@ -2,14 +2,15 @@
 
 #include "builtin_types/float.h"
 #include "jit/aarch64_allocation_constraints.h"
+#include "jit/aarch64_backend.h"
 #include "jit/aarch64_cfg_emitter.h"
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
 #include "jit/emission_assignments.h"
 #include "jit/graph_builder.h"
+#include "jit/jit_compiler.h"
 #include "jit/machine_address_internal.h"
 #include "jit/regalloc/allocator.h"
-#include "jit/side_exit_lowering.h"
 #include "jit/transition_executor.h"
 #include "jit/transition_program_emitter.h"
 #include "jit_assignment_test_support.h"
@@ -77,29 +78,27 @@ namespace cl::jit
         void unused_side_exit_thunk() {}
     }  // namespace
 
-    TEST(AArch64Transition, MapsPhysicalLocationsIntoSavedState)
+    TEST(AArch64Transition, MapsResolvedLocationsIntoSavedState)
     {
         EXPECT_EQ(TransitionLocation::register_file(0),
-                  aarch64_transition_location(PhysicalLocation::reg(x(0))));
+                  aarch64_transition_location(ResolvedLocation::reg(x(0))));
         EXPECT_EQ(TransitionLocation::register_file(30),
-                  aarch64_transition_location(PhysicalLocation::reg(x(30))));
+                  aarch64_transition_location(ResolvedLocation::reg(x(30))));
         EXPECT_EQ(TransitionLocation::register_file(32),
-                  aarch64_transition_location(PhysicalLocation::reg(d(0))));
+                  aarch64_transition_location(ResolvedLocation::reg(d(0))));
         EXPECT_EQ(TransitionLocation::register_file(63),
-                  aarch64_transition_location(PhysicalLocation::reg(d(31))));
+                  aarch64_transition_location(ResolvedLocation::reg(d(31))));
         EXPECT_EQ(TransitionLocation::stack(-17),
-                  aarch64_transition_location(PhysicalLocation::stack(
-                      StackLocation(StackLocationKind::SpillSlot, -136))));
-        EXPECT_EQ(
-            TransitionLocation::stack(23),
-            aarch64_transition_location(PhysicalLocation::stack(
-                StackLocation(StackLocationKind::IncomingParameter, 184))));
+                  aarch64_transition_location(
+                      ResolvedLocation::stack(StackOffset(-136))));
+        EXPECT_EQ(TransitionLocation::stack(23),
+                  aarch64_transition_location(
+                      ResolvedLocation::stack(StackOffset(184))));
         for(int32_t bytes: {4, 8 * 32768, -8 * 32769})
         {
-            EXPECT_DEATH(
-                (void)aarch64_transition_location(PhysicalLocation::stack(
-                    {StackLocationKind::SpillSlot, bytes})),
-                "invalid JIT transition stack displacement");
+            EXPECT_DEATH((void)aarch64_transition_location(
+                             ResolvedLocation::stack(StackOffset(bytes))),
+                         "invalid JIT transition stack displacement");
         }
         EXPECT_EQ(64u, AArch64TransitionRegisterSlotCount);
     }
@@ -107,8 +106,8 @@ namespace cl::jit
     TEST(AArch64Transition, DistinguishesNoExitsFromAnExitWithoutArguments)
     {
         CompilationSession session{test::compiler_thread()};
-        const EffectiveAssignments assignments({}, {});
-        GraphBuilder plain(session, IRLevel::Machine);
+        const EffectiveAssignments assignments({}, {}, FrameLayout(0, 0, 0));
+        auto plain = GraphBuilder::machine(session, {});
         auto *entry = plain.emplace_block();
         auto value = plain.emplace_parameter<ParameterInstruction>(entry);
         plain.emplace_instruction<BareReturnInstruction>(entry,
@@ -117,7 +116,7 @@ namespace cl::jit
             build_aarch64_side_exit_bindings(*plain.finalize(), assignments);
         EXPECT_TRUE(empty.bindings().empty());
 
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         std::span<const ProgramValueRef> none;
         auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
             none, BytecodePCOffset{0});
@@ -143,7 +142,7 @@ namespace cl::jit
         auto *validity = vm.thread()->make_internal_raw<ValidityCell>(
             ValidityCellDependencyMutability::Mutable);
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         auto *entry = builder.emplace_block();
         auto a = builder.emplace_parameter<ParameterInstruction>(entry);
         auto b = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -197,7 +196,7 @@ namespace cl::jit
             b.id(),
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -56}));
         const EffectiveAssignments assigned =
-            std::move(locations).finish(*graph);
+            std::move(locations).finish(*graph, FrameLayout(0, 7, 0));
         const SideExitBindings table =
             build_aarch64_side_exit_bindings(*graph, assigned);
         const auto reg = TransitionLocation::register_file(3);
@@ -239,7 +238,7 @@ namespace cl::jit
             SCOPED_TRACE(static_cast<int>(change));
             SCOPED_TRACE(slab_size);
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::Machine);
+            auto builder = GraphBuilder::machine(session, {});
             builder.set_bytecode_state_order(state_order);
             Block *entry = builder.emplace_block();
             auto lhs = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -367,7 +366,7 @@ namespace cl::jit
         code_object->function_signature.n_parameters = 1;
         BytecodeStateOrder state_order(*code_object);
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         builder.set_bytecode_state_order(state_order);
         Block *entry = builder.emplace_block();
         auto argument = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -385,8 +384,10 @@ namespace cl::jit
             ResumeInInterpreterWithSideExitInstruction>(entry, args, region);
         ControlFlowGraph *graph = builder.finalize();
 
+        auto platform = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(platform);
         AllocationConstraints constraints(
-            make_aarch64_allocation_constraints(*graph).target(),
+            platform.value().target(),
             {{argument,
               {},
               ResultConstraint{
@@ -400,10 +401,10 @@ namespace cl::jit
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;
-        ASSERT_EQ(PhysicalLocation::reg(x(0)),
+        ASSERT_EQ(ResolvedLocation::reg(x(0)),
                   assignments.result(argument.id()));
         ASSERT_EQ(
-            PhysicalLocation::reg(x(1)),
+            ResolvedLocation::reg(x(1)),
             assignments.input(owner, owner.side_exit_arguments_operand_index));
 
         CacheAndPlatform fixture(16);
@@ -433,7 +434,7 @@ namespace cl::jit
         CodeObject *code_object = vm.compile_file(L"pass\n");
         BytecodeStateOrder state_order(*code_object);
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         builder.set_bytecode_state_order(state_order);
         Block *entry = builder.emplace_block();
         constexpr double expected = 3.25;
@@ -458,8 +459,14 @@ namespace cl::jit
 
         // Reserve every SIMD register at Late so the exit must read a real
         // spill slot, independently of the definition's register.
-        const AllocationTarget target =
-            make_aarch64_allocation_constraints(*graph).target();
+        auto platform = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(platform);
+        const AllocationTarget target = platform.value().target();
+        std::vector<Clobber> clobbers;
+        for(PhysicalRegister reg:
+            target.register_class(RegisterClass::SIMD).allocation_order())
+            clobbers.push_back(
+                {PhysicalLocation::reg(reg), AllocationType::SIMD64});
         const AllocationConstraints constraints(
             target,
             {{owner,
@@ -467,21 +474,20 @@ namespace cl::jit
                 LocationRequirement::any_location()}},
               std::nullopt,
               {},
-              target.register_class(RegisterClass::SIMD).members()}});
+              std::move(clobbers)}});
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
             regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;
-        PhysicalLocation definition = assignments.result(value.id());
-        PhysicalLocation source =
+        ResolvedLocation definition = assignments.result(value.id());
+        ResolvedLocation source =
             assignments.input(owner, owner.side_exit_arguments_operand_index);
         ASSERT_TRUE(definition.is_register());
         ASSERT_EQ(RegisterClass::SIMD, definition.reg().register_class());
-        ASSERT_EQ(1u, output.managed_frame_spill_extent);
+        ASSERT_EQ(1u, assignments.frame_layout().spill_slots());
         constexpr int16_t spill_offset = -1;
         ASSERT_TRUE(source.is_stack());
-        EXPECT_EQ(StackLocationKind::SpillSlot, source.stack().kind());
         EXPECT_EQ(spill_offset * 8, source.stack().byte_offset());
         const Block *rebuilt = output.graph->normal_entry_block();
         ASSERT_EQ(3u, rebuilt->instructions().size());
@@ -532,7 +538,7 @@ namespace cl::jit
         BytecodeStateOrder state_order(*code_object);
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         builder.set_bytecode_state_order(state_order);
         Block *entry = builder.emplace_block();
         ParameterInstruction argument =
@@ -549,14 +555,7 @@ namespace cl::jit
             entry, SnapshotRef(snapshot));
         ControlFlowGraph *graph = builder.finalize();
 
-        SunkInstructionIds sunk = select_side_exit_sunk_instructions(*graph);
-        auto lowering = lower_side_exits(session, *graph, sunk);
-        ASSERT_TRUE(lowering);
-
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
-        Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            regalloc::allocate_and_materialize(session, *graph, constraints);
+        auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;

@@ -20,14 +20,21 @@ namespace cloverlint
     {
         bool references = false;
         bool barriers = false;
-        bool any() const { return references || barriers; }
+        bool loops = false;
+        bool any() const { return references || barriers || loops; }
+    };
+
+    struct Candidates
+    {
+        StoreCandidates stores;
+        bool loop = false;
     };
 
     struct IndexedDefinition
     {
         FunctionId function;
         clang::LocalDeclID decl;
-        StoreCandidates stores;
+        Candidates candidates;
     };
 
     struct SavedTranslationUnit

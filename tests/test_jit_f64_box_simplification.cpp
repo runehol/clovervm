@@ -15,7 +15,7 @@ namespace cl::jit
     TEST(JitF64BoxSimplification, FoldsLocalBoxUnboxPair)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterF64Instruction source =
             builder.emplace_parameter<ParameterF64Instruction>(entry);
@@ -53,7 +53,7 @@ namespace cl::jit
     {
         test::VmTestContext context;
         CompilationSession session{*context.thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterF64Instruction source =
             builder.emplace_parameter<ParameterF64Instruction>(entry);
@@ -107,7 +107,7 @@ namespace cl::jit
     TEST(JitF64BoxSimplification, RetainsBoxWithTaggedUse)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterF64Instruction source =
             builder.emplace_parameter<ParameterF64Instruction>(entry);
@@ -137,7 +137,7 @@ namespace cl::jit
     TEST(JitF64BoxSimplification, RetainsUnboxOfOtherDefinition)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction source =
             builder.emplace_parameter<ParameterInstruction>(entry);

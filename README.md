@@ -26,7 +26,7 @@ cover the runtime in more detail.
 ## Build and run
 
 Requires Clang with C++20 support, CMake, Ninja, Python 3, and system zlib development
-files. Use Clang for the interpreter's required tail-call support. From the repository root:
+files (zlib 1.2.6 or later). Use Clang for the interpreter's required tail-call support. From the repository root:
 
 ```sh
 cmake -S . -B build-debug -G Ninja -DCMAKE_BUILD_TYPE=Debug \

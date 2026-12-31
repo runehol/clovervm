@@ -4,6 +4,7 @@
 #include "jit/graph_rewriter.h"
 #include "jit/instruction_traversal.h"
 #include "jit/use_lists.h"
+#include "jit_managed_call_test_support.h"
 #include "object_model/value.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
@@ -11,6 +12,9 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <utility>
@@ -105,7 +109,7 @@ namespace cl::jit
             InvalidRepresentationConversion invalid)
         {
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::Core);
+            auto builder = GraphBuilder::core(session);
             TwoPredecessorTaggedJoin join =
                 make_two_predecessor_tagged_join(builder);
 
@@ -300,7 +304,7 @@ namespace cl::jit
     TEST(JitInstructionTraversal, WalksBodyInstructionsInProgramOrder)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
         builder.emplace_parameter<ParameterInstruction>(entry);
@@ -345,7 +349,7 @@ namespace cl::jit
     TEST(JitUseLists, RecordsUseOccurrencesAndZeroUseDefinitions)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -416,7 +420,7 @@ namespace cl::jit
     TEST(JitUseLists, RecordsBlockArgumentUseOccurrences)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
         ParameterInstruction source_parameter =
@@ -446,7 +450,7 @@ namespace cl::jit
     TEST(JitUseLists, TraversalPreparesOnlyRequestedQueries)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ConstInstruction constant =
             builder.emplace_instruction<ConstInstruction>(entry, Value::None());
@@ -472,7 +476,7 @@ namespace cl::jit
     TEST(JitGraphRewriter, KeepsAnUnchangedGraphWithoutAdvancingGeneration)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ConstInstruction constant =
             builder.emplace_instruction<ConstInstruction>(entry, Value::None());
@@ -500,7 +504,7 @@ namespace cl::jit
     TEST(JitGraphRewriter, StagesAnEdgeSplitAfterItsSource)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *target = builder.emplace_block();
         ParameterInstruction tagged =
@@ -588,7 +592,7 @@ namespace cl::jit
     TEST(JitGraphRewriter, StagesAnEdgeSplitBeforeItsTarget)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *other = builder.emplace_block();
         Block *target = builder.emplace_block();
@@ -638,7 +642,7 @@ namespace cl::jit
     TEST(JitGraphRewriter, CommitsTargetIrLevelWithRewrite)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ConstInstruction result =
             builder.emplace_instruction<ConstInstruction>(entry, Value::None());
@@ -660,10 +664,133 @@ namespace cl::jit
         EXPECT_EQ(1u, graph->mutation_generation());
     }
 
+    TEST(JitGraphRewriter, StagesReferenceMapsWhenLoweringToMachineSSA)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        auto value =
+            builder.emplace_instruction<ConstInstruction>(entry, Value::None());
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        ControlFlowGraph *graph = builder.finalize();
+
+        GraphRewriter rewriter(session, *graph);
+        rewriter.set_target_ir_level(IRLevel::MachineSSA);
+        std::vector<ReferenceMapId> ids;
+        rewriter.rewrite_instructions(
+            InstructionTraversal(),
+            [&](RewriteContext &context, const GraphQueries &, const Block &,
+                const Instruction &) {
+                ids.push_back(context.emplace_reference_map());
+                EXPECT_EQ(IRLevel::Core, graph->ir_level());
+                EXPECT_EQ(0u, graph->reference_map_count());
+                return RewriteResult::keep();
+            });
+
+        EXPECT_EQ((std::vector{ReferenceMapId(0), ReferenceMapId(1)}), ids);
+        EXPECT_EQ(IRLevel::MachineSSA, graph->ir_level());
+        ASSERT_EQ(2u, graph->reference_map_count());
+        for(ReferenceMapId id: ids)
+            EXPECT_TRUE(graph->reference_map(id).empty());
+    }
+
+    TEST(JitGraphRewriter, OnlyCommittedRewritesConsumeReferenceMapIds)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        const ReferenceMapId unused = builder.emplace_reference_map();
+        Block *entry = builder.emplace_block();
+        auto value =
+            builder.emplace_instruction<ConstInstruction>(entry, Value::None());
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        ControlFlowGraph *graph = builder.finalize();
+        GraphRewriter rewriter(session, *graph);
+        rewriter.rewrite_instructions(
+            InstructionTraversal(),
+            [](RewriteContext &context, const GraphQueries &, const Block &,
+               const Instruction &instruction) {
+                if(instruction.kind() == InstructionKind::Const)
+                    EXPECT_EQ(ReferenceMapId(1),
+                              context.emplace_reference_map());
+                return RewriteResult::keep();
+            });
+        EXPECT_EQ(0u, graph->mutation_generation());
+        EXPECT_EQ(1u, graph->reference_map_count());
+
+        for(uint32_t index: {1u, 2u})
+        {
+            rewriter.rewrite_instructions(
+                InstructionTraversal(),
+                [&](RewriteContext &context, const GraphQueries &,
+                    const Block &, const Instruction &instruction) {
+                    if(instruction.kind() != InstructionKind::Const)
+                        return RewriteResult::keep();
+                    EXPECT_EQ(ReferenceMapId(index),
+                              context.emplace_reference_map());
+                    EXPECT_EQ(index, graph->reference_map_count());
+                    return RewriteResult::replace(
+                        context.make_instruction<ConstInstruction>(
+                            Value::True()));
+                });
+            EXPECT_EQ(index, graph->mutation_generation());
+            ASSERT_EQ(index + 1, graph->reference_map_count());
+            EXPECT_TRUE(graph->reference_map(unused).empty());
+            EXPECT_TRUE(graph->reference_map(ReferenceMapId(index)).empty());
+        }
+    }
+
+    TEST(JitGraphRewriter, AdditionalPollGetsAFreshReferenceMap)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto poll = builder.emplace_instruction<PollWithRefMapInstruction>(
+            entry, builder.emplace_reference_map());
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        ControlFlowGraph *graph = builder.finalize();
+
+        struct InsertPoll
+        {
+            RewriteInsertion before_instruction(RewriteContext &context,
+                                                const GraphQueries &,
+                                                const Block &,
+                                                const Instruction &instruction)
+            {
+                if(instruction.kind() != InstructionKind::PollWithRefMap)
+                    return RewriteInsertion::none();
+                return RewriteInsertion::insert(
+                    {context.make_instruction<PollWithRefMapInstruction>(
+                        context.emplace_reference_map())});
+            }
+        } insert;
+        GraphRewriter rewriter(session, *graph);
+        rewriter.rewrite_instructions(InstructionTraversal(), insert);
+        ASSERT_EQ(2u, graph->reference_map_count());
+        ASSERT_EQ(3u, entry->instructions().size());
+        EXPECT_EQ(ReferenceMapId(1),
+                  entry->instruction_at(0).reference_map_id());
+        EXPECT_EQ(poll.id(), entry->instruction_at(1).id());
+        EXPECT_EQ(ReferenceMapId(0),
+                  entry->instruction_at(1).reference_map_id());
+    }
+
+    TEST(JitGraphRewriter, ChecksReferenceMapIdCapacity)
+    {
+        constexpr size_t last = std::numeric_limits<uint32_t>::max();
+        EXPECT_EQ(last, next_reference_map_id(last).value());
+        if constexpr(sizeof(size_t) > sizeof(uint32_t))
+            EXPECT_DEATH((void)next_reference_map_id(last + 1),
+                         "too many JIT reference maps");
+    }
+
     TEST(JitGraphRewriter, CompactsBlockParametersAndIncomingArguments)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
         ParameterInstruction first =
@@ -727,7 +854,7 @@ namespace cl::jit
     TEST(JitGraphRewriter, StagesMixedParameterColumnOutcomesConsistently)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
 
@@ -846,7 +973,7 @@ namespace cl::jit
          ConvertsANonSelfBlockParameterRepresentationAtomically)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         TwoPredecessorTaggedJoin join =
             make_two_predecessor_tagged_join(builder);
         ControlFlowGraph *graph = builder.finalize();
@@ -930,7 +1057,7 @@ namespace cl::jit
          StagesSimultaneousConversionsWithEveryParameterOutcome)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *first = builder.emplace_block();
         Block *second = builder.emplace_block();
         Block *destination = builder.emplace_block();
@@ -1209,7 +1336,7 @@ namespace cl::jit
         EXPECT_DEATH(
             ([] {
                 CompilationSession session{test::compiler_thread()};
-                GraphBuilder builder(session, IRLevel::Core);
+                auto builder = GraphBuilder::core(session);
                 Block *entry = builder.emplace_block();
                 ParameterInstruction parameter =
                     builder.emplace_parameter<ParameterInstruction>(entry);
@@ -1248,7 +1375,7 @@ namespace cl::jit
          ConvertsUnchangedAndUpdatedSelfEdgeRecurrencesTogether)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *loop = builder.emplace_block();
 
@@ -1385,7 +1512,7 @@ namespace cl::jit
         EXPECT_DEATH(
             ([] {
                 CompilationSession session{test::compiler_thread()};
-                GraphBuilder builder(session, IRLevel::Core);
+                auto builder = GraphBuilder::core(session);
                 Block *first = builder.emplace_block();
                 Block *second = builder.emplace_block();
                 Block *destination = builder.emplace_block();
@@ -1481,7 +1608,7 @@ namespace cl::jit
          MaterializesBlockParameterReplacementsAtTheDestination)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
         ParameterInstruction first =
@@ -1602,7 +1729,7 @@ namespace cl::jit
         EXPECT_DEATH(
             ([] {
                 CompilationSession session{test::compiler_thread()};
-                GraphBuilder builder(session, IRLevel::Core);
+                auto builder = GraphBuilder::core(session);
                 Block *entry = builder.emplace_block();
                 Block *exit = builder.emplace_block();
                 ConstInstruction predecessor_value =
@@ -1652,7 +1779,7 @@ namespace cl::jit
          StructuralTransfersRedirectDefinitionsFromTheirInsertionPoint)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -1747,7 +1874,7 @@ namespace cl::jit
          StructuralTransfersApplySimultaneouslyBeforeEdgeArguments)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
         ParameterInstruction first =
@@ -1828,7 +1955,7 @@ namespace cl::jit
     TEST(JitGraphRewriter, RetainsNormalizedInsertedDefinitionsAcrossCallbacks)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -1918,7 +2045,7 @@ namespace cl::jit
         EXPECT_DEATH(
             {
                 CompilationSession session{test::compiler_thread()};
-                GraphBuilder builder(session, IRLevel::Core);
+                auto builder = GraphBuilder::core(session);
                 Block *entry = builder.emplace_block();
                 ConstInstruction constant =
                     builder.emplace_instruction<ConstInstruction>(
@@ -1956,7 +2083,7 @@ namespace cl::jit
         EXPECT_DEATH(
             {
                 CompilationSession session{test::compiler_thread()};
-                GraphBuilder builder(session, IRLevel::Core);
+                auto builder = GraphBuilder::core(session);
                 Block *entry = builder.emplace_block();
                 ParameterInstruction parameter =
                     builder.emplace_parameter<ParameterInstruction>(entry);
@@ -1997,7 +2124,7 @@ namespace cl::jit
 
         {
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::Core);
+            auto builder = GraphBuilder::core(session);
             Block *entry = builder.emplace_block();
             ConstInstruction constant =
                 builder.emplace_instruction<ConstInstruction>(entry,
@@ -2035,7 +2162,7 @@ namespace cl::jit
          InsertsPrefixesAndSuffixesAroundTheCurrentInstruction)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -2090,7 +2217,7 @@ namespace cl::jit
     TEST(JitGraphRewriter, ReplacesAnIdentityWithItsExistingDefinition)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -2135,7 +2262,7 @@ namespace cl::jit
     TEST(JitGraphRewriter, CanPassNormalizedInstructionsToTheCallback)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ConstInstruction old_constant =
             builder.emplace_instruction<ConstInstruction>(entry, Value::None());
@@ -2207,7 +2334,7 @@ namespace cl::jit
         EXPECT_DEATH(
             {
                 CompilationSession session{test::compiler_thread()};
-                GraphBuilder builder(session, IRLevel::Core);
+                auto builder = GraphBuilder::core(session);
                 Block *entry = builder.emplace_block();
                 ConstInstruction constant =
                     builder.emplace_instruction<ConstInstruction>(
@@ -2229,7 +2356,7 @@ namespace cl::jit
     TEST(JitGraphRewriter, ReconstructsTerminatorForNormalizedEdgeArguments)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
         ConstInstruction original =
@@ -2280,24 +2407,25 @@ namespace cl::jit
 
     TEST(JitGraphRewriter, ReconstructsVariadicInstructionsFromTheSchema)
     {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
-        ConstInstruction callable =
+        ConstInstruction closure =
             builder.emplace_instruction<ConstInstruction>(entry, Value::None());
-        std::array<ProgramValueRef, 1> captured = {ProgramValueRef(callable)};
+        std::array<ProgramValueRef, 1> captured = {ProgramValueRef(closure)};
         SnapshotInstruction snapshot =
             builder.emplace_instruction<SnapshotInstruction>(
                 entry, std::span<const ProgramValueRef>(captured),
                 BytecodePCOffset{31});
         std::array<TaggedValueRef, 2> arguments = {TaggedValueRef(parameter),
-                                                   TaggedValueRef(callable)};
-        PythonCallInstruction call =
-            builder.emplace_instruction<PythonCallInstruction>(
-                entry, TaggedValueRef(callable), SnapshotRef(snapshot),
-                std::span<const TaggedValueRef>(arguments),
+                                                   TaggedValueRef(closure)};
+        ManagedClosureCallInstruction call =
+            builder.emplace_instruction<ManagedClosureCallInstruction>(
+                entry, TaggedValueRef(closure), arguments, target.get(),
                 BytecodePCOffset{47});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
@@ -2308,7 +2436,7 @@ namespace cl::jit
             InstructionTraversal(),
             [&](RewriteContext &context, const GraphQueries &, const Block &,
                 const Instruction &instruction) {
-                if(instruction.id() == callable.id())
+                if(instruction.id() == closure.id())
                 {
                     return RewriteResult::replace(
                         context.make_instruction<ConstInstruction>(
@@ -2318,21 +2446,22 @@ namespace cl::jit
             });
 
         EXPECT_TRUE(summary.instructions_changed);
-        EXPECT_TRUE(callable.is_poisoned());
+        EXPECT_TRUE(closure.is_poisoned());
         EXPECT_TRUE(snapshot.is_poisoned());
         EXPECT_TRUE(call.is_poisoned());
         ASSERT_EQ(4u, entry->instructions().size());
-        auto new_callable = entry->instruction_at(0).as<ConstInstruction>();
+        auto new_closure = entry->instruction_at(0).as<ConstInstruction>();
         auto new_snapshot = entry->instruction_at(1).as<SnapshotInstruction>();
-        auto new_call = entry->instruction_at(2).as<PythonCallInstruction>();
-        EXPECT_EQ(Value::True(), new_callable.constant());
-        EXPECT_EQ(new_callable.id(),
+        auto new_call =
+            entry->instruction_at(2).as<ManagedClosureCallInstruction>();
+        EXPECT_EQ(Value::True(), new_closure.constant());
+        EXPECT_EQ(new_closure.id(),
                   new_snapshot.captured_values()[0].instruction_id());
-        EXPECT_EQ(new_callable.id(), new_call.callable().instruction_id());
+        EXPECT_EQ(new_closure.id(), new_call.closure().instruction_id());
         ASSERT_EQ(2u, new_call.arguments().size());
         EXPECT_EQ(parameter.id(), new_call.arguments()[0].instruction_id());
-        EXPECT_EQ(new_callable.id(), new_call.arguments()[1].instruction_id());
-        EXPECT_EQ(new_snapshot.id(), new_call.snapshot().instruction_id());
+        EXPECT_EQ(new_closure.id(), new_call.arguments()[1].instruction_id());
+        EXPECT_EQ(target.get(), new_call.compiled_target());
         EXPECT_EQ(BytecodePCOffset{47},
                   new_call.interpreter_return_pc_offset());
     }
@@ -2340,7 +2469,7 @@ namespace cl::jit
     TEST(JitGraphRewriter, RewritesSideExitArgumentsWithoutChangingInputs)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -2407,7 +2536,7 @@ namespace cl::jit
     TEST(JitGraphRewriter, StagesSequencesAcrossTheWholeGraphBeforeCommit)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
         ParameterInstruction parameter =
@@ -2467,7 +2596,7 @@ namespace cl::jit
         EXPECT_DEATH(
             {
                 CompilationSession session{test::compiler_thread()};
-                GraphBuilder builder(session, IRLevel::Core);
+                auto builder = GraphBuilder::core(session);
                 Block *entry = builder.emplace_block();
                 ConstInstruction constant =
                     builder.emplace_instruction<ConstInstruction>(

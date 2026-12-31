@@ -128,7 +128,7 @@ namespace cl::jit
     TEST(JitTaggedValueFactAnalysis, ConvergesLoopParameterFacts)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *loop = builder.emplace_block();
 
@@ -160,7 +160,7 @@ namespace cl::jit
          SeedsExceptionEntryParametersWithUnknownFacts)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *exception_entry = builder.emplace_block();
         builder.register_exception_entry_block(exception_entry);
@@ -186,7 +186,7 @@ namespace cl::jit
     {
         test::VmTestContext context;
         CompilationSession session{*context.thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *join = builder.emplace_block();
         ParameterF64Instruction lhs =
@@ -229,7 +229,7 @@ namespace cl::jit
     {
         test::VmTestContext context;
         CompilationSession session{*context.thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -268,7 +268,7 @@ namespace cl::jit
          RemovesGuardProvedByComparisonAndDeadSnapshot)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction lhs =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -304,7 +304,7 @@ namespace cl::jit
     TEST(JitTaggedValueGuardSimplification, RetainsGuardForUnknownParameter)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -334,7 +334,7 @@ namespace cl::jit
         Shape *shape = vm.vm().str_instance_root_shape();
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -380,7 +380,7 @@ namespace cl::jit
     {
         test::VmTestContext context;
         CompilationSession session{*context.thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterF64Instruction source =
             builder.emplace_parameter<ParameterF64Instruction>(entry);
@@ -418,7 +418,7 @@ namespace cl::jit
     {
         test::VmTestContext context;
         CompilationSession session{*context.thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterF64Instruction source =
             builder.emplace_parameter<ParameterF64Instruction>(entry);

@@ -13,12 +13,12 @@ namespace cl::jit
     enum class StackLocationKind : uint8_t
     {
         IncomingParameter,
-        LocalOrTemporary,
-        OutgoingCallArgument,
+        FrameHeader,
         SpillSlot,
+        OutgoingCallArgument,
     };
 
-    // Signed byte displacement from the managed frame pointer.
+    // Signed byte displacement relative to the base of the selected stack area.
     class StackLocation
     {
     public:
@@ -30,9 +30,14 @@ namespace cl::jit
         constexpr StackLocationKind kind() const { return kind_; }
         constexpr int32_t byte_offset() const { return byte_offset_; }
 
-        constexpr bool aliases(const StackLocation &other) const
+        friend constexpr bool operator==(StackLocation,
+                                         StackLocation) = default;
+
+        template <typename H>
+        friend H AbslHashValue(H hash, StackLocation location)
         {
-            return byte_offset_ == other.byte_offset_;
+            return H::combine(std::move(hash), location.kind_,
+                              location.byte_offset_);
         }
 
     private:
@@ -81,32 +86,8 @@ namespace cl::jit
             return std::get<StackLocation>(storage_);
         }
 
-        bool aliases(const PhysicalLocation &other) const
-        {
-            if(is_register() && other.is_register())
-            {
-                return reg() == other.reg();
-            }
-            if(is_stack() && other.is_stack())
-            {
-                return stack().aliases(other.stack());
-            }
-            return false;
-        }
-
-        // Published assignments must preserve the stack kind even when
-        // two locations alias the same frame cell.
-        bool exactly_matches(const PhysicalLocation &other) const
-        {
-            return aliases(other) &&
-                   (!is_stack() || stack().kind() == other.stack().kind());
-        }
-
-        friend bool operator==(const PhysicalLocation &lhs,
-                               const PhysicalLocation &rhs)
-        {
-            return lhs.aliases(rhs);
-        }
+        friend bool operator==(const PhysicalLocation &,
+                               const PhysicalLocation &) = default;
 
         template <typename H>
         friend H AbslHashValue(H hash, const PhysicalLocation &location)
@@ -117,8 +98,7 @@ namespace cl::jit
                 return H::combine(std::move(hash), true, reg.register_class(),
                                   reg.number());
             }
-            return H::combine(std::move(hash), false,
-                              location.stack().byte_offset());
+            return H::combine(std::move(hash), false, location.stack());
         }
 
     private:

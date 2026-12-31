@@ -2,6 +2,7 @@
 #define CL_JIT_REGALLOC_LIVE_RANGE_SCANNER_H
 
 #include "jit/regalloc/frequency.h"
+#include "jit/regalloc/reference_map_site.h"
 #include "jit/register_allocation_error.h"
 #include "util/result.h"
 
@@ -19,6 +20,7 @@ namespace cl::jit::regalloc
     {
         LiveRangeScan scan;
         std::vector<Frequency> frequencies;
+        std::vector<ReferenceMapSite> reference_map_sites;
     };
 
     // Scan a published MachineSSA graph. The result owns all endpoints.

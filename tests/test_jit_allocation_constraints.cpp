@@ -1,6 +1,7 @@
 #include "jit/allocation_constraints.h"
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
+#include "jit_managed_call_test_support.h"
 #include "test_helpers.h"
 
 #include <absl/container/flat_hash_map.h>
@@ -9,6 +10,7 @@
 #include <array>
 #include <span>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace cl::jit
@@ -139,21 +141,21 @@ namespace cl::jit
         EXPECT_EQ(simd_scratch.temporary, scratch.simd.temporary);
     }
 
-    TEST(JitStackLocation, KeepsSemanticKindSeparateFromPhysicalIdentity)
+    TEST(JitStackLocation, StackAreaIsPartOfCellIdentity)
     {
         StackLocation incoming(StackLocationKind::IncomingParameter, 7);
         StackLocation outgoing(StackLocationKind::OutgoingCallArgument, 7);
-        StackLocation local(StackLocationKind::LocalOrTemporary, -3);
+        StackLocation local(StackLocationKind::FrameHeader, -3);
         StackLocation spill(StackLocationKind::SpillSlot, -19);
 
         EXPECT_EQ(StackLocationKind::IncomingParameter, incoming.kind());
         EXPECT_EQ(StackLocationKind::OutgoingCallArgument, outgoing.kind());
-        EXPECT_EQ(StackLocationKind::LocalOrTemporary, local.kind());
+        EXPECT_EQ(StackLocationKind::FrameHeader, local.kind());
         EXPECT_EQ(StackLocationKind::SpillSlot, spill.kind());
         EXPECT_EQ(7, incoming.byte_offset());
         EXPECT_EQ(-19, spill.byte_offset());
-        EXPECT_TRUE(incoming.aliases(outgoing));
-        EXPECT_FALSE(incoming.aliases(local));
+        EXPECT_NE(incoming, outgoing);
+        EXPECT_NE(incoming, local);
     }
 
     TEST(JitPhysicalLocation, RepresentsRegistersAndSemanticStackLocations)
@@ -171,20 +173,17 @@ namespace cl::jit
         EXPECT_EQ(x0, reg.reg());
         EXPECT_EQ(reg, same_reg);
         EXPECT_NE(reg, other_reg);
-        EXPECT_TRUE(reg.aliases(same_reg));
-        EXPECT_FALSE(reg.aliases(other_reg));
-        EXPECT_FALSE(reg.aliases(incoming));
+        EXPECT_NE(reg, incoming);
         EXPECT_TRUE(incoming.is_stack());
         EXPECT_EQ(StackLocationKind::IncomingParameter,
                   incoming.stack().kind());
-        EXPECT_EQ(incoming, outgoing);
-        EXPECT_TRUE(incoming.aliases(outgoing));
+        EXPECT_NE(incoming, outgoing);
 
         absl::flat_hash_map<PhysicalLocation, int> locations;
         locations.emplace(reg, 1);
         locations.emplace(incoming, 2);
         EXPECT_EQ(1, locations.at(same_reg));
-        EXPECT_EQ(2, locations.at(outgoing));
+        EXPECT_FALSE(locations.contains(outgoing));
     }
 
     TEST(JitLocationRequirement, RepresentsLocationRequirements)
@@ -217,7 +216,7 @@ namespace cl::jit
          AcceptsFixedStackValuesButRequiresRegisterTemporaries)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         TaggedValueRef source(builder.make_instruction<ParameterInstruction>());
         MovInstruction move = builder.make_instruction<MovInstruction>(source);
         LocationRequirement outgoing =
@@ -225,7 +224,7 @@ namespace cl::jit
                 StackLocation(StackLocationKind::OutgoingCallArgument, -8)));
         LocationRequirement local =
             LocationRequirement::fixed(PhysicalLocation::stack(
-                StackLocation(StackLocationKind::LocalOrTemporary, -2)));
+                StackLocation(StackLocationKind::FrameHeader, -2)));
 
         InstructionAllocationConstraints constraints(
             move,
@@ -252,7 +251,7 @@ namespace cl::jit
     TEST(JitAllocationConstraints, ValidatesFixedInstructionShape)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         TaggedValueRef lhs(builder.make_instruction<ParameterInstruction>());
         TaggedValueRef rhs(builder.make_instruction<ParameterInstruction>());
         SnapshotRef snapshot = make_empty_snapshot(builder);
@@ -276,18 +275,17 @@ namespace cl::jit
 
     TEST(JitAllocationConstraints, ValidatesVariadicInstructionShape)
     {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
-        TaggedValueRef callable(
+        auto builder = GraphBuilder::core(session);
+        TaggedValueRef closure(
             builder.make_instruction<ParameterInstruction>());
         TaggedValueRef first(builder.make_instruction<ParameterInstruction>());
         TaggedValueRef second(builder.make_instruction<ParameterInstruction>());
-        SnapshotRef snapshot = make_empty_snapshot(builder);
         std::array arguments = {first, second};
-        PythonCallInstruction call =
-            builder.make_instruction<PythonCallInstruction>(
-                callable, snapshot, std::span<const TaggedValueRef>(arguments),
-                BytecodePCOffset{19});
+        auto call = builder.make_instruction<ManagedClosureCallInstruction>(
+            closure, arguments, target.get(), BytecodePCOffset{19});
 
         InstructionAllocationConstraints constraints(
             call,
@@ -301,7 +299,7 @@ namespace cl::jit
     TEST(JitAllocationConstraints, AcceptsVirtualSnapshotWithoutDirectUses)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         TaggedValueRef tagged(builder.make_instruction<ParameterInstruction>());
         F64Ref f64(builder.make_instruction<ParameterF64Instruction>());
         std::array<ProgramValueRef, 2> captures = {tagged, f64};
@@ -333,7 +331,7 @@ namespace cl::jit
     TEST(JitAllocationConstraints, MapsValueRepresentationsToRegisterClasses)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         F64Ref lhs(builder.make_instruction<ParameterF64Instruction>());
         F64Ref rhs(builder.make_instruction<ParameterF64Instruction>());
         AddF64Instruction add =
@@ -377,7 +375,7 @@ namespace cl::jit
     TEST(JitAllocationConstraints, AcceptsDefaultsAndRejectsInvalidOverrides)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         TaggedValueRef lhs(builder.make_instruction<ParameterInstruction>());
         TaggedValueRef rhs(builder.make_instruction<ParameterInstruction>());
         SnapshotRef snapshot = make_empty_snapshot(builder);
@@ -423,7 +421,7 @@ namespace cl::jit
             "temporary cannot have a SameAsInput");
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         F64Ref source(builder.make_instruction<ParameterF64Instruction>());
         BoxF64Instruction box =
             builder.make_instruction<BoxF64Instruction>(source);
@@ -441,14 +439,48 @@ namespace cl::jit
             "different value representation");
     }
 
+    TEST(JitAllocationConstraints, StackClobberReservesOnlyItsCellAtLate)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        TaggedValueRef source(builder.make_instruction<ParameterInstruction>());
+        MovInstruction move = builder.make_instruction<MovInstruction>(source);
+        const auto outgoing = PhysicalLocation::stack(
+            {StackLocationKind::OutgoingCallArgument, 32});
+        const auto incoming =
+            PhysicalLocation::stack({StackLocationKind::IncomingParameter, 32});
+        const auto validate = [&](PhysicalLocation input, AccessTiming timing,
+                                  PhysicalLocation result,
+                                  std::vector<Clobber> clobbers) {
+            InstructionAllocationConstraints constraints(
+                move, {{0, timing, LocationRequirement::fixed(input)}},
+                ResultConstraint{AccessTiming::Late,
+                                 LocationRequirement::fixed(result)},
+                {}, std::move(clobbers));
+            constraints.validate(*session.storage());
+        };
+        const Clobber clobber{outgoing, AllocationType::GPR64Raw};
+        const auto reg = PhysicalLocation::reg(x0);
+        validate(outgoing, AccessTiming::Early, reg, {clobber});
+        validate(incoming, AccessTiming::Late, reg, {clobber});
+        EXPECT_DEATH(validate(outgoing, AccessTiming::Late, reg, {clobber}),
+                     "clobber collides with a fixed late input");
+        EXPECT_DEATH(
+            validate(incoming, AccessTiming::Early, outgoing, {clobber}),
+            "clobber collides with a fixed result");
+        EXPECT_DEATH(
+            validate(incoming, AccessTiming::Early, reg, {clobber, clobber}),
+            "duplicate JIT clobber");
+    }
+
     TEST(JitAllocationConstraints, ValidatesClobberCollisions)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         TaggedValueRef source(builder.make_instruction<ParameterInstruction>());
         MovInstruction move = builder.make_instruction<MovInstruction>(source);
-        RegisterSet x0_clobber;
-        x0_clobber.insert(x0);
+        const std::vector<Clobber> x0_clobber{
+            {PhysicalLocation::reg(x0), AllocationType::GPR64Raw}};
 
         // A clobber may follow an early fixed use.
         InstructionAllocationConstraints allowed(
@@ -457,7 +489,8 @@ namespace cl::jit
                 AccessTiming::Late,
                 LocationRequirement::any_register(RegisterClass::GPR)},
             {}, x0_clobber);
-        EXPECT_TRUE(allowed.clobbers().contains(x0));
+        ASSERT_EQ(1u, allowed.clobbers().size());
+        EXPECT_EQ(PhysicalLocation::reg(x0), allowed.clobbers()[0].location);
 
         EXPECT_DEATH(
             {
@@ -513,8 +546,8 @@ namespace cl::jit
         F64Ref rhs(builder.make_instruction<ParameterF64Instruction>());
         AddF64Instruction add =
             builder.make_instruction<AddF64Instruction>(lhs, rhs);
-        RegisterSet d0_clobber;
-        d0_clobber.insert(d0);
+        const std::vector<Clobber> d0_clobber{
+            {PhysicalLocation::reg(d0), AllocationType::SIMD64}};
         EXPECT_DEATH(
             {
                 InstructionAllocationConstraints invalid(

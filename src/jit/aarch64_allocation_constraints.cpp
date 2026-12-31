@@ -4,8 +4,10 @@
 #include "jit/control_flow_graph.h"
 #include "runtime/fatal.h"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
+#include <limits>
 #include <optional>
 #include <span>
 #include <utility>
@@ -94,7 +96,7 @@ namespace cl::jit
                         AccessTiming::Late,
                         LocationRequirement::fixed(
                             PhysicalLocation::stack(StackLocation(
-                                StackLocationKind::LocalOrTemporary,
+                                StackLocationKind::FrameHeader,
                                 frame_offset *
                                     static_cast<int32_t>(sizeof(Value)))))});
             }
@@ -106,8 +108,17 @@ namespace cl::jit
             }
             if(parameter_index >= PlatformIntegerArgumentRegisterCount)
             {
-                fatal("AArch64 allocation constraint bring-up does not "
-                      "support stack-passed entry parameters");
+                const size_t slot =
+                    FrameHeaderSize +
+                    (parameter_index - PlatformIntegerArgumentRegisterCount);
+                const StackLocation incoming(
+                    StackLocationKind::IncomingParameter,
+                    static_cast<int32_t>(slot * sizeof(Value)));
+                return InstructionAllocationConstraints(
+                    parameter, {},
+                    ResultConstraint{AccessTiming::Late,
+                                     LocationRequirement::fixed(
+                                         PhysicalLocation::stack(incoming))});
             }
             return InstructionAllocationConstraints(
                 parameter, {},
@@ -153,31 +164,139 @@ namespace cl::jit
                                                     std::move(input_overrides));
         }
 
-        RegisterSet aarch64_aapcs_call_clobbers()
+        constexpr bool is_preserved_gpr(PhysicalRegister reg)
         {
-            RegisterSet result;
-            for(uint8_t number = 1; number <= 15; ++number)
+            return reg.number() >= 19 && reg.number() <= 28;
+        }
+
+        enum class CallBoundary
+        {
+            Platform,
+            Mapped
+        };
+
+        PhysicalLocation outgoing_argument(uint32_t slot)
+        {
+            return PhysicalLocation::stack(
+                {StackLocationKind::OutgoingCallArgument,
+                 static_cast<int32_t>(slot * sizeof(Value))});
+        }
+
+        std::vector<Clobber> call_clobbers(CallBoundary boundary,
+                                           uint32_t outgoing_argument_slots)
+        {
+            const uint32_t slots =
+                boundary == CallBoundary::Mapped ? outgoing_argument_slots : 0;
+            std::vector<Clobber> result;
+            result.reserve(GPRAllocationOrder.size() - 1 +
+                           SIMDAllocationOrder.size() + slots);
+            for(PhysicalRegister reg: GPRAllocationOrder)
             {
-                result.insert(gpr(number));
+                // The fixed Late result already reserves x0.
+                if(reg == gpr(0))
+                    continue;
+                if(boundary == CallBoundary::Platform && is_preserved_gpr(reg))
+                    continue;
+                result.push_back(
+                    {PhysicalLocation::reg(reg), AllocationType::GPR64Raw});
             }
             for(PhysicalRegister reg: SIMDAllocationOrder)
             {
-                result.insert(reg);
+                result.push_back(
+                    {PhysicalLocation::reg(reg), AllocationType::SIMD64});
             }
+            // A staged argument cannot survive any mapped call in the shared
+            // area.
+            for(uint32_t slot = 0; slot < slots; ++slot)
+                result.push_back(
+                    {outgoing_argument(slot), AllocationType::GPR64Tagged});
             return result;
         }
 
-        InstructionAllocationConstraints trusted_handler_call_constraints(
-            TrustedHandlerCallInstruction instruction,
+        uint32_t first_managed_argument(Instruction instruction)
+        {
+            using Call = ManagedCallWithRefMapInstruction;
+            using ClosureCall = ManagedClosureCallWithRefMapInstruction;
+            assert(Call::accepts_kind(instruction.kind()) ||
+                   ClosureCall::accepts_kind(instruction.kind()));
+            return ClosureCall::accepts_kind(instruction.kind())
+                       ? ClosureCall::arguments_operand_index
+                       : Call::arguments_operand_index;
+        }
+
+        uint32_t count_outgoing_argument_slots(const ControlFlowGraph &graph)
+        {
+            uint32_t slots = 0;
+            for(const Block *block: graph.blocks())
+            {
+                for(Instruction instruction: block->instructions())
+                {
+                    if(instruction.kind() !=
+                           InstructionKind::ManagedCallWithRefMap &&
+                       instruction.kind() !=
+                           InstructionKind::ManagedClosureCallWithRefMap)
+                        continue;
+                    const uint32_t arity = instruction.operand_count() -
+                                           first_managed_argument(instruction);
+                    if(arity > PlatformIntegerArgumentRegisterCount)
+                        slots = std::max(
+                            slots,
+                            arity - PlatformIntegerArgumentRegisterCount);
+                }
+            }
+            return slots;
+        }
+
+        InstructionAllocationConstraints managed_call_constraints(
+            Instruction instruction, uint32_t outgoing_argument_slots,
             std::vector<ProgramValueUseConstraint> input_overrides)
         {
-            for(uint32_t index = 0; index < instruction.arguments().size();
+            if(instruction.kind() ==
+               InstructionKind::ManagedClosureCallWithRefMap)
+            {
+                input_overrides.emplace_back(
+                    ManagedClosureCallWithRefMapInstruction::
+                        closure_operand_index,
+                    AccessTiming::Early,
+                    LocationRequirement::fixed(PhysicalLocation::reg(gpr(20))));
+            }
+            const uint32_t first_argument = first_managed_argument(instruction);
+            for(uint32_t index = first_argument;
+                index < instruction.operand_count(); ++index)
+            {
+                const uint32_t argument = index - first_argument;
+                const PhysicalLocation location =
+                    argument < PlatformIntegerArgumentRegisterCount
+                        ? PhysicalLocation::reg(
+                              gpr(static_cast<uint8_t>(argument)))
+                        : outgoing_argument(
+                              argument - PlatformIntegerArgumentRegisterCount);
+                input_overrides.emplace_back(
+                    index, AccessTiming::Early,
+                    LocationRequirement::fixed(location));
+            }
+            return InstructionAllocationConstraints(
+                instruction, std::move(input_overrides),
+                ResultConstraint{
+                    AccessTiming::Late,
+                    LocationRequirement::fixed(PhysicalLocation::reg(gpr(0)))},
+                {},
+                call_clobbers(CallBoundary::Mapped, outgoing_argument_slots));
+        }
+
+        InstructionAllocationConstraints native_call_constraints(
+            Instruction instruction, uint32_t outgoing_argument_slots,
+            std::vector<ProgramValueUseConstraint> input_overrides)
+        {
+            static_assert(NoSafepointCallInstruction::arguments_operand_index ==
+                          0);
+            static_assert(
+                NativeCallWithRefMapInstruction::arguments_operand_index == 0);
+            for(uint32_t index = 0; index < instruction.operand_count();
                 ++index)
             {
                 input_overrides.emplace_back(
-                    TrustedHandlerCallInstruction::arguments_operand_index +
-                        index,
-                    AccessTiming::Early,
+                    index, AccessTiming::Early,
                     LocationRequirement::fixed(PhysicalLocation::reg(
                         gpr(static_cast<uint8_t>(index + 1)))));
             }
@@ -186,7 +305,11 @@ namespace cl::jit
                 ResultConstraint{
                     AccessTiming::Late,
                     LocationRequirement::fixed(PhysicalLocation::reg(gpr(0)))},
-                {}, aarch64_aapcs_call_clobbers());
+                {},
+                call_clobbers(instruction.has_reference_map()
+                                  ? CallBoundary::Mapped
+                                  : CallBoundary::Platform,
+                              outgoing_argument_slots));
         }
 
         InstructionAllocationConstraints
@@ -215,40 +338,49 @@ namespace cl::jit
         side_exit_argument_constraints(Instruction instruction)
         {
             std::vector<ProgramValueUseConstraint> result;
-            uint32_t first_argument = instruction.side_exit_argument_start();
-            if(first_argument == InstructionFamilyMetadata::NoSideExitArguments)
-            {
+            if(!instruction.has_side_exit())
                 return result;
-            }
 
-            visit_operand_references(
-                instruction,
-                [&](uint32_t operand_index, OperandClass operand_class,
-                    ValueRepresentationRequirement, InstructionId) {
-                    if(operand_index < first_argument)
-                    {
-                        return;
-                    }
-                    if(operand_class != OperandClass::ProgramValue)
-                    {
-                        fatal("AArch64 side-exit argument is not a program "
-                              "value");
-                    }
-                    result.emplace_back(operand_index, AccessTiming::Late,
-                                        LocationRequirement::any_location());
-                });
+            const uint32_t first = instruction.side_exit_argument_start();
+            result.reserve(instruction.operand_count() - first);
+            for(uint32_t i = first; i < instruction.operand_count(); ++i)
+                result.emplace_back(i, AccessTiming::Late,
+                                    LocationRequirement::any_location());
             return result;
         }
     }  // namespace
 
-    AllocationConstraints
+    Result<AllocationConstraints, RegisterAllocationError>
     make_aarch64_allocation_constraints(const ControlFlowGraph &graph)
     {
+        using ConstraintResult =
+            Result<AllocationConstraints, RegisterAllocationError>;
         assert(graph.is_published());
         assert(graph.ir_level() == IRLevel::MachineSSA);
         const Block *entry = graph.normal_entry_block();
         assert(entry != nullptr);
 
+        // The last incoming parameter's FP displacement must fit in a
+        // StackLocation.
+        constexpr size_t max_slot =
+            std::numeric_limits<int32_t>::max() / sizeof(Value);
+        constexpr size_t max_parameters = PlatformIntegerArgumentRegisterCount +
+                                          (max_slot + 1 - FrameHeaderSize);
+        const size_t parameter_count =
+            graph.bytecode_state_order()
+                ? graph.bytecode_state_order()->n_parameters()
+                : entry->parameters().size();
+        if(parameter_count > max_parameters)
+            fatal("JIT incoming parameter offset exceeds the signed 32-bit "
+                  "range");
+
+        const uint32_t incoming_parameter_slots =
+            parameter_count > PlatformIntegerArgumentRegisterCount
+                ? static_cast<uint32_t>(parameter_count -
+                                        PlatformIntegerArgumentRegisterCount)
+                : 0;
+        const uint32_t outgoing_argument_slots =
+            count_outgoing_argument_slots(graph);
         std::vector<InstructionAllocationConstraints> overrides;
         overrides.reserve(entry->parameters().size() + graph.blocks().size());
 
@@ -269,6 +401,7 @@ namespace cl::jit
                     side_exit_argument_constraints(instruction);
                 switch(CL_JIT_MACHINE_SSA_INSTRUCTION_MATCH(instruction))
                 {
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(PollWithRefMap)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(Const)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(ConstF64)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(Uninitialized)
@@ -402,11 +535,32 @@ namespace cl::jit
                         break;
                     }
 
-                    CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(TrustedHandlerCall,
-                                                        call_instruction)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
+                        ManagedCallWithRefMap)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
+                        ManagedClosureCallWithRefMap)
                     {
-                        overrides.push_back(trusted_handler_call_constraints(
-                            call_instruction, std::move(input_overrides)));
+                        overrides.push_back(managed_call_constraints(
+                            instruction, outgoing_argument_slots,
+                            std::move(input_overrides)));
+                        break;
+                    }
+
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(NoSafepointCall)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
+                        NativeCallWithRefMap)
+                    {
+                        // x0 carries the implicit ThreadState argument.
+                        if(instruction.operand_count() >=
+                           PlatformIntegerArgumentRegisterCount)
+                        {
+                            return ConstraintResult::error(
+                                RegisterAllocationError::
+                                    UnsupportedNativeCallArity);
+                        }
+                        overrides.push_back(native_call_constraints(
+                            instruction, outgoing_argument_slots,
+                            std::move(input_overrides)));
                         break;
                     }
 
@@ -425,14 +579,16 @@ namespace cl::jit
 
         RegisterSet preserved_gprs;
         for(PhysicalRegister reg: GPRAllocationOrder)
-            if(reg.number() >= 19 && reg.number() <= 28)
+            if(is_preserved_gpr(reg))
                 preserved_gprs.insert(reg);
 
         AllocationTarget target(
             {RegisterClass::GPR, GPRAllocationOrder, GPRScratchRegisters,
              preserved_gprs},
             {RegisterClass::SIMD, SIMDAllocationOrder, SIMDScratchRegisters});
-        return AllocationConstraints(std::move(target), std::move(overrides));
+        return ConstraintResult::ok(AllocationConstraints(
+            std::move(target), std::move(overrides), incoming_parameter_slots,
+            outgoing_argument_slots));
     }
 
 }  // namespace cl::jit

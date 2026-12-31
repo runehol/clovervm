@@ -12,7 +12,7 @@
     {
       "id": [5, "unconditional"],
       "body": [
-        ["load", "dsaved", "dstack0"],
+        ["load", "dsaved", "dstack1"],
         ["load", "xtemporary", "xstack2"],
         ["store", "xstack1", "xtemporary"],
         ["store", "dstack2", "dsaved"]

@@ -19,10 +19,6 @@ def key(row):
     return row[0]
 
 
-# Group the same assertions by behavior to stay within the compiler's current
-# 256 global-read sites per code object. Minimal independent reproducer:
-# subprocess.run([vm, "-c", "value = 1\n" + "value\n" * 257])
-# raises SystemError: module global read cache table index out of range.
 def test_selection_values_and_signatures():
     for size in range(30):
         data = []

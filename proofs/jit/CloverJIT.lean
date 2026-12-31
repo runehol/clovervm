@@ -102,6 +102,7 @@ import CloverJIT.Allocation.EdgePlacement
 import CloverJIT.Allocation.Materialization
 import CloverJIT.Allocation.MaterializedAgreement
 import CloverJIT.Allocation.EntryOrigins
+import CloverJIT.Allocation.IndexBoundProofs
 import CloverJIT.Allocation.EntryAgreement
 import CloverJIT.Allocation.DefinitionWrites
 import CloverJIT.Allocation.Provenance

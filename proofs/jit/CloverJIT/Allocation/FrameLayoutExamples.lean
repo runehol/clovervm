@@ -49,7 +49,7 @@ private theorem alignedReuse (offset : Int) (aligned : offset % 8 = 0) :
   spillAligned x := by
     rw [usedSpill x]
     exact aligned
-  sameOffset _ _ _ := rfl
+  sameLocation _ _ _ := rfl
   distinctSlots x y ne := (ne ((usedSpill x).trans (usedSpill y).symm)).elim
   spillFixed _ y := (noFixed y).elim
 

@@ -38,39 +38,6 @@ namespace cl::jit::regalloc
         absl::InlinedVector<SliceId, 1> slices;
     };
 
-    struct PendingEntry
-    {
-        SliceId id;
-        AllocationPriority allocation_priority;
-
-        // The smallest ID wins a tie, independently of insertion order.
-        friend bool operator<(const PendingEntry &a, const PendingEntry &b)
-        {
-            if(a.allocation_priority != b.allocation_priority)
-                return a.allocation_priority < b.allocation_priority;
-            return a.id > b.id;
-        }
-    };
-
-    class PendingQueue
-    {
-    public:
-        bool empty() const { return heap_.empty(); }
-        size_t size() const { return heap_.size(); }
-        SliceId top() const
-        {
-            assert(!empty());
-            return heap_.front().id;
-        }
-
-        void reserve(size_t count) { heap_.reserve(count); }
-        void push(PendingEntry entry);
-        void remove(SliceId id);
-
-    private:
-        std::vector<PendingEntry> heap_;
-    };
-
     struct ConflictMarks
     {
         uint32_t generation = 0;
@@ -118,7 +85,6 @@ namespace cl::jit::regalloc
         OccupancyTable occupancy;
         Occupancy occupancy_scratch;
         ConflictMarks conflict_marks;
-        PendingQueue pending;
         std::vector<Slice> slices;
         std::vector<std::optional<PhysicalLocation>> slice_assignments;
         std::vector<BundlePartition> bundle_partitions;
@@ -147,13 +113,7 @@ namespace cl::jit::regalloc
             return bundle_partitions[id.value()];
         }
 
-        void enqueue(SliceId id)
-        {
-            assert(!slice_assignment(id));
-            pending.push({id, slice(id).allocation_priority});
-        }
-
-        // Appends and enqueues an unassigned slice.
+        // Appends an unassigned slice.
         // IDs survive growth, references into the vectors may not.
         // The caller inserts the new ID into the appropriate partition.
         SliceId add_slice(Slice slice);

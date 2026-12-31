@@ -183,12 +183,11 @@ and produce their result in the accumulator.
 ### Expanded calls
 
 ```text
-CallMethodExpanded S, containers, outgoing_anchor, expanded_ic
+CallMethodExpanded S, containers, expanded_ic
 ```
 
 The pair and the adjacent tuple/dict transport slots survive all argument
-evaluation and expansion. They sit outside the separate aligned outgoing
-window. Codegen passes the saved callable as the context for keyword
+evaluation and expansion. Codegen uses the saved callable for keyword
 construction errors. The existing expansion order applies, including lone
 star conversion after keyword construction. The expanded binder consumes
 the tuple through its existing optional-prefix view, so passing an implicit

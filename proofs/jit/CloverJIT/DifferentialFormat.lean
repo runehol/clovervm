@@ -23,8 +23,16 @@ def idField (j : Json) (name : String) : Decode Nat := do
   unless id < 2^64 do throw s!"{name}: ID outside uint64"
   return id
 
+def stackArea (kind : String) : Decode StackArea :=
+  match kind with
+  | "incoming_parameter" => pure .incomingParameter
+  | "frame_header" => pure .frameHeader
+  | "outgoing_call_argument" => pure .outgoingCallArgument
+  | "spill_slot" => pure .spillSlot
+  | _ => throw s!"unknown stack kind '{kind}'"
+
 /-- Decode typed physical accesses. Each runner checks its own reservation rules. -/
-def location (offsetAt : Nat → Option Int) (ty : AllocationType) (s : String) :
+def location (cellAt : Nat → Option Cell) (ty : AllocationType) (s : String) :
     Decode (ProgramLocation target ty) := do
   unless s.startsWith (typeLetter ty) do throw s!"wrong allocation type in '{s}'"
   let rest := s.drop 1
@@ -33,8 +41,8 @@ def location (offsetAt : Nat → Option Int) (ty : AllocationType) (s : String) 
   let some n := digits.toNat? | throw s!"invalid location '{s}'"
   unless digits.toString == toString n do throw s!"noncanonical location '{s}'"
   if stack then
-    let some offset := offsetAt n | throw s!"unknown stack slot '{s}'"
-    return .stack ⟨n, offset⟩
+    let some cell := cellAt n | throw s!"unknown stack slot '{s}'"
+    return .stack ⟨n, cell⟩
   if h : n < 64 then
     return .reg ⟨n, h⟩
   else throw s!"register out of range '{s}'"

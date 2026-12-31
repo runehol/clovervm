@@ -4,13 +4,16 @@
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
 #include "jit/regalloc/live_range_scanner.h"
+#include "jit_managed_call_test_support.h"
 #include "runtime/trusted_handler.h"
 #include "test_helpers.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <span>
+#include <vector>
 
 namespace cl::jit
 {
@@ -24,6 +27,68 @@ namespace cl::jit
         constexpr PhysicalRegister v(uint8_t number)
         {
             return PhysicalRegister(RegisterClass::SIMD, number);
+        }
+
+        void expect_call_clobbers(const InstructionAllocationConstraints &call)
+        {
+            const auto &clobbers = call.clobbers();
+            ASSERT_EQ(37u, clobbers.size());
+            size_t index = 0;
+            const auto expect = [&](PhysicalRegister reg, AllocationType type) {
+                EXPECT_EQ(PhysicalLocation::reg(reg), clobbers[index].location);
+                EXPECT_EQ(type, clobbers[index].type);
+                ++index;
+            };
+            for(uint8_t number = 1; number <= 15; ++number)
+                expect(x(number), AllocationType::GPR64Raw);
+            for(uint8_t number = 0; number <= 7; ++number)
+                expect(v(number), AllocationType::SIMD64);
+            for(uint8_t number = 16; number <= 29; ++number)
+                expect(v(number), AllocationType::SIMD64);
+        }
+
+        void expect_mapped_call_boundary(
+            const AllocationConstraints &constraints,
+            const InstructionAllocationConstraints &boundary)
+        {
+            ASSERT_TRUE(boundary.result_override());
+            EXPECT_EQ(AccessTiming::Late, boundary.result_override()->timing);
+            EXPECT_EQ(PhysicalLocation::reg(x(0)),
+                      boundary.result_override()->requirement.fixed_location());
+
+            const auto &clobbers = boundary.clobbers();
+            size_t expected = 0;
+            for(RegisterClass cls: {RegisterClass::GPR, RegisterClass::SIMD})
+            {
+                for(PhysicalRegister reg:
+                    constraints.target().register_class(cls).allocation_order())
+                {
+                    if(reg == x(0))
+                        continue;
+                    ++expected;
+                    auto found =
+                        std::ranges::find(clobbers, PhysicalLocation::reg(reg),
+                                          &Clobber::location);
+                    ASSERT_NE(clobbers.end(), found);
+                    EXPECT_EQ(cls == RegisterClass::GPR
+                                  ? AllocationType::GPR64Raw
+                                  : AllocationType::SIMD64,
+                              found->type);
+                }
+            }
+            for(uint32_t slot = 0; slot < constraints.outgoing_argument_slots();
+                ++slot)
+            {
+                ++expected;
+                const auto location = PhysicalLocation::stack(
+                    {StackLocationKind::OutgoingCallArgument,
+                     static_cast<int32_t>(8 * slot)});
+                auto found =
+                    std::ranges::find(clobbers, location, &Clobber::location);
+                ASSERT_NE(clobbers.end(), found);
+                EXPECT_EQ(AllocationType::GPR64Tagged, found->type);
+            }
+            EXPECT_EQ(expected, clobbers.size());
         }
 
         const InstructionAllocationConstraints *
@@ -90,7 +155,7 @@ namespace cl::jit
          DefinesInitialGPRClassAndPlatformEntryABI)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction first =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -103,8 +168,9 @@ namespace cl::jit
                 entry, TaggedValueRef(third));
         ControlFlowGraph *graph = builder.finalize();
 
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
 
         const AllocationTarget &target = constraints.target();
         const RegisterClassDefinition &gprs =
@@ -200,14 +266,16 @@ namespace cl::jit
     {
         test::VmTestContext context;
         CodeObject *code_object = context.compile_file(L"pass\n");
-        code_object->function_signature.n_parameters = 1;
+        code_object->function_signature.n_parameters = 10;
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         builder.set_bytecode_state_order(BytecodeStateOrder(*code_object));
         Block *entry = builder.emplace_block();
-        ParameterInstruction argument =
-            builder.emplace_parameter<ParameterInstruction>(entry);
+        std::vector<ParameterInstruction> arguments;
+        for(size_t i = 0; i < code_object->function_signature.n_parameters; ++i)
+            arguments.push_back(
+                builder.emplace_parameter<ParameterInstruction>(entry));
         std::array<Instruction, FrameHeaderSize> frame_header = {
             builder.emplace_parameter<ParameterPointerInstruction>(entry),
             builder.emplace_parameter<ParameterPointerInstruction>(entry),
@@ -218,20 +286,30 @@ namespace cl::jit
             builder.emplace_parameter<ParameterInstruction>(entry);
         ReturnInstruction return_instruction =
             builder.emplace_instruction<ReturnInstruction>(
-                entry, TaggedValueRef(argument), PointerRef(frame_header[0]),
-                TaggedValueRef(frame_header[2]), PointerRef(frame_header[3]));
+                entry, TaggedValueRef(arguments.front()),
+                PointerRef(frame_header[0]), TaggedValueRef(frame_header[2]),
+                PointerRef(frame_header[3]));
         ControlFlowGraph *graph = builder.finalize();
 
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
 
-        const InstructionAllocationConstraints *argument_constraints =
-            find_override(constraints, argument);
-        ASSERT_NE(nullptr, argument_constraints);
-        ASSERT_TRUE(argument_constraints->result_override().has_value());
-        EXPECT_EQ(x(0), argument_constraints->result_override()
-                            ->requirement.fixed_location()
-                            .reg());
+        EXPECT_EQ(2u, constraints.incoming_parameter_slots());
+        for(size_t i = 0; i < arguments.size(); ++i)
+        {
+            const auto *argument = find_override(constraints, arguments[i]);
+            ASSERT_NE(nullptr, argument);
+            ASSERT_TRUE(argument->result_override());
+            const auto &result = *argument->result_override();
+            EXPECT_EQ(AccessTiming::Late, result.timing);
+            const PhysicalLocation expected =
+                i < 8 ? PhysicalLocation::reg(x(static_cast<uint8_t>(i)))
+                      : PhysicalLocation::stack(
+                            {StackLocationKind::IncomingParameter,
+                             i == 8 ? 32 : 40});
+            EXPECT_EQ(expected, result.requirement.fixed_location());
+        }
 
         const InstructionAllocationConstraints *accumulator_constraints =
             find_override(constraints, accumulator);
@@ -282,7 +360,7 @@ namespace cl::jit
          ConstrainsTrustedHandlerNativeCallBoundary)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         std::array<TaggedValueRef, 3> arguments = {
             emplace_constant(builder, entry, Value::from_smi(1)),
@@ -294,20 +372,21 @@ namespace cl::jit
             erase_trusted_handler_target(trusted_binary_handler),
             erase_trusted_handler_target(trusted_ternary_handler),
         };
-        std::array<TrustedHandlerCallInstruction, 3> calls = {
-            builder.emplace_instruction<TrustedHandlerCallInstruction>(
+        std::array<NoSafepointCallInstruction, 3> calls = {
+            builder.emplace_instruction<NoSafepointCallInstruction>(
                 entry, std::span(arguments).first<1>(), targets[0]),
-            builder.emplace_instruction<TrustedHandlerCallInstruction>(
+            builder.emplace_instruction<NoSafepointCallInstruction>(
                 entry, std::span(arguments).first<2>(), targets[1]),
-            builder.emplace_instruction<TrustedHandlerCallInstruction>(
+            builder.emplace_instruction<NoSafepointCallInstruction>(
                 entry, std::span(arguments).first<3>(), targets[2]),
         };
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(calls.back()));
         ControlFlowGraph *graph = builder.finalize();
 
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         ASSERT_TRUE(regalloc::scan_live_ranges(*graph, constraints));
 
         for(size_t call_index = 0; call_index < calls.size(); ++call_index)
@@ -321,10 +400,9 @@ namespace cl::jit
             {
                 const ProgramValueUseConstraint &argument =
                     call->input_overrides()[argument_index];
-                EXPECT_EQ(
-                    TrustedHandlerCallInstruction::arguments_operand_index +
-                        argument_index,
-                    argument.operand_index);
+                EXPECT_EQ(NoSafepointCallInstruction::arguments_operand_index +
+                              argument_index,
+                          argument.operand_index);
                 EXPECT_EQ(AccessTiming::Early, argument.timing);
                 ASSERT_EQ(LocationRequirement::Kind::FixedLocation,
                           argument.requirement.kind());
@@ -338,35 +416,131 @@ namespace cl::jit
                 x(0),
                 call->result_override()->requirement.fixed_location().reg());
 
-            const RegisterSet &clobbers = call->clobbers();
-            EXPECT_EQ(37u, clobbers.size());
-            EXPECT_FALSE(clobbers.contains(x(0)));
-            for(uint8_t number = 1; number <= 15; ++number)
+            expect_call_clobbers(*call);
+        }
+    }
+
+    TEST(AArch64AllocationConstraints, MappedNativeCallReservesEveryRegister)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        std::array args{TaggedValueRef(value)};
+        auto call =
+            builder.emplace_instruction<NativeCallWithRefMapInstruction>(
+                entry, args,
+                erase_trusted_handler_target(trusted_unary_handler),
+                builder.emplace_reference_map());
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(call));
+        const auto &graph = *builder.finalize();
+        auto result = make_aarch64_allocation_constraints(graph);
+        ASSERT_TRUE(result);
+        const auto &constraints = result.value();
+        ASSERT_TRUE(regalloc::scan_live_ranges(graph, constraints));
+        const auto *boundary = find_override(constraints, call);
+        ASSERT_NE(nullptr, boundary);
+        ASSERT_EQ(1u, boundary->input_overrides().size());
+        const auto &argument = boundary->input_overrides().front();
+        EXPECT_EQ(AccessTiming::Early, argument.timing);
+        EXPECT_EQ(PhysicalLocation::reg(x(1)),
+                  argument.requirement.fixed_location());
+        expect_mapped_call_boundary(constraints, *boundary);
+    }
+
+    TEST(AArch64AllocationConstraints,
+         AssignsManagedArgumentsIndependentlyOfClosure)
+    {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        Block *entry = builder.emplace_block();
+        TaggedValueRef closure(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        std::vector<TaggedValueRef> arguments;
+        for(int i = 0; i < 11; ++i)
+            arguments.push_back(
+                emplace_constant(builder, entry, Value::from_smi(i)));
+        auto poll = builder.emplace_instruction<PollWithRefMapInstruction>(
+            entry, builder.emplace_reference_map());
+        const auto handler =
+            erase_trusted_handler_target(trusted_unary_handler);
+        const auto unary = std::span(arguments).first<1>();
+        auto native =
+            builder.emplace_instruction<NativeCallWithRefMapInstruction>(
+                entry, unary, handler, builder.emplace_reference_map());
+        auto non_collecting =
+            builder.emplace_instruction<NoSafepointCallInstruction>(
+                entry, unary, handler);
+        std::vector<Instruction> calls;
+        for(size_t arity: {0u, 1u, 8u, 9u, 11u, 10u})
+        {
+            auto args = std::span(arguments).first(arity);
+            calls.push_back(
+                builder.emplace_instruction<ManagedCallWithRefMapInstruction>(
+                    entry, args, target.get(), BytecodePCOffset{7},
+                    builder.emplace_reference_map()));
+            calls.push_back(builder.emplace_instruction<
+                            ManagedClosureCallWithRefMapInstruction>(
+                entry, closure, args, target.get(), BytecodePCOffset{9},
+                builder.emplace_reference_map()));
+        }
+        builder.emplace_instruction<BareReturnInstruction>(entry, closure);
+        const auto &graph = *builder.finalize();
+        auto result = make_aarch64_allocation_constraints(graph);
+        ASSERT_TRUE(result);
+        const auto &constraints = result.value();
+        EXPECT_EQ(0u, constraints.incoming_parameter_slots());
+        EXPECT_EQ(3u, constraints.outgoing_argument_slots());
+        const auto *mapped = find_override(constraints, native);
+        ASSERT_NE(nullptr, mapped);
+        expect_mapped_call_boundary(constraints, *mapped);
+        const auto *platform = find_override(constraints, non_collecting);
+        ASSERT_NE(nullptr, platform);
+        expect_call_clobbers(*platform);
+        const auto *poll_constraints = find_override(constraints, poll);
+        EXPECT_TRUE(!poll_constraints || poll_constraints->clobbers().empty());
+        ASSERT_TRUE(regalloc::scan_live_ranges(graph, constraints));
+        for(Instruction call: calls)
+        {
+            SCOPED_TRACE(call.id().value());
+            const auto *boundary = find_override(constraints, call);
+            ASSERT_NE(nullptr, boundary);
+            const auto &inputs = boundary->input_overrides();
+            ASSERT_EQ(call.operand_count(), inputs.size());
+            const bool has_closure =
+                call.kind() == InstructionKind::ManagedClosureCallWithRefMap;
+            const size_t first = has_closure ? 1 : 0;
+            for(size_t i = 0; i < inputs.size(); ++i)
             {
-                EXPECT_TRUE(clobbers.contains(x(number)));
+                const auto &input = inputs[i];
+                EXPECT_EQ(i, input.operand_index);
+                EXPECT_EQ(AccessTiming::Early, input.timing);
+                ASSERT_EQ(LocationRequirement::Kind::FixedLocation,
+                          input.requirement.kind());
+                const auto location = input.requirement.fixed_location();
+                if(i < first)
+                    EXPECT_EQ(PhysicalLocation::reg(x(20)), location);
+                else if(i - first < 8)
+                    EXPECT_EQ(PhysicalLocation::reg(
+                                  x(static_cast<uint8_t>(i - first))),
+                              location);
+                else
+                    EXPECT_EQ(PhysicalLocation::stack(
+                                  {StackLocationKind::OutgoingCallArgument,
+                                   static_cast<int32_t>(8 * (i - first - 8))}),
+                              location);
             }
-            for(uint8_t number: {19, 20, 22, 23, 24, 26, 27, 28})
-            {
-                EXPECT_FALSE(clobbers.contains(x(number)));
-            }
-            for(uint8_t number = 0; number <= 7; ++number)
-            {
-                EXPECT_TRUE(clobbers.contains(v(number)));
-            }
-            for(uint8_t number = 16; number <= 29; ++number)
-            {
-                EXPECT_TRUE(clobbers.contains(v(number)));
-            }
-            EXPECT_FALSE(clobbers.contains(v(8)));
-            EXPECT_FALSE(clobbers.contains(v(30)));
-            EXPECT_FALSE(clobbers.contains(v(31)));
+            expect_mapped_call_boundary(constraints, *boundary);
         }
     }
 
     TEST(AArch64AllocationConstraints, ConstrainsBoxF64StubBoundary)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -379,8 +553,9 @@ namespace cl::jit
                                                            TaggedValueRef(box));
         ControlFlowGraph *graph = builder.finalize();
 
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         ASSERT_TRUE(regalloc::scan_live_ranges(*graph, constraints));
 
         const InstructionAllocationConstraints *call =
@@ -406,7 +581,7 @@ namespace cl::jit
     TEST(AArch64AllocationConstraints, OmitsOrdinaryInstructionsAndBranches)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         Block *if_true = builder.emplace_block();
         Block *if_false = builder.emplace_block();
@@ -427,6 +602,8 @@ namespace cl::jit
             builder.emplace_instruction<EorSMIInstruction>(entry, lhs, rhs);
         UnboxF64Instruction unbox =
             builder.emplace_instruction<UnboxF64Instruction>(entry, lhs);
+        auto poll = builder.emplace_instruction<PollWithRefMapInstruction>(
+            entry, builder.emplace_reference_map());
         ConditionalBranchInstruction branch =
             builder.emplace_instruction<ConditionalBranchInstruction>(
                 entry, TaggedValueRef(condition), true_edge, false_edge);
@@ -438,8 +615,9 @@ namespace cl::jit
                 if_false, emplace_constant(builder, if_false, Value::False()));
         ControlFlowGraph *graph = builder.finalize();
 
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
 
         EXPECT_EQ(nullptr,
                   find_override(constraints, graph->storage()->instruction(
@@ -452,6 +630,7 @@ namespace cl::jit
         EXPECT_EQ(nullptr, find_override(constraints, eor_instruction));
         EXPECT_EQ(nullptr, find_override(constraints, unbox));
 
+        EXPECT_EQ(nullptr, find_override(constraints, poll));
         EXPECT_EQ(nullptr, find_override(constraints, branch));
         EXPECT_NE(nullptr, find_override(constraints, true_return));
         EXPECT_NE(nullptr, find_override(constraints, false_return));
@@ -460,7 +639,7 @@ namespace cl::jit
     TEST(AArch64AllocationConstraints, ObservesSideExitArgumentsLate)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction value =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -473,8 +652,9 @@ namespace cl::jit
                                                             region);
         ControlFlowGraph *graph = builder.finalize();
 
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         const InstructionAllocationConstraints *owner_override =
             find_override(constraints, owner);
         ASSERT_NE(nullptr, owner_override);
@@ -494,7 +674,7 @@ namespace cl::jit
          ObservesInlineTagGuardSideExitArgumentsLate)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction value =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -509,8 +689,9 @@ namespace cl::jit
             entry, TaggedValueRef(owner));
         ControlFlowGraph *graph = builder.finalize();
 
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         const InstructionAllocationConstraints *owner_override =
             find_override(constraints, owner);
         ASSERT_NE(nullptr, owner_override);
@@ -529,7 +710,7 @@ namespace cl::jit
     TEST(AArch64AllocationConstraints, ObservesAddSMISideExitArgumentsLate)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction lhs =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -546,8 +727,9 @@ namespace cl::jit
             entry, TaggedValueRef(owner));
         ControlFlowGraph *graph = builder.finalize();
 
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         const InstructionAllocationConstraints *owner_override =
             find_override(constraints, owner);
         ASSERT_NE(nullptr, owner_override);
@@ -565,7 +747,7 @@ namespace cl::jit
     TEST(AArch64AllocationConstraints, GivesIdentityTestsOneGPRTemporary)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction lhs =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -579,8 +761,9 @@ namespace cl::jit
             entry, TaggedValueRef(is_not));
         ControlFlowGraph *graph = builder.finalize();
 
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         for(Instruction instruction:
             {static_cast<Instruction>(is), static_cast<Instruction>(is_not)})
         {
@@ -600,7 +783,7 @@ namespace cl::jit
          InternalBlockParametersUseDefaultConstraints)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
         ParameterInstruction argument =
@@ -618,8 +801,9 @@ namespace cl::jit
                 exit, TaggedValueRef(parameter));
         ControlFlowGraph *graph = builder.finalize();
 
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
 
         EXPECT_EQ(nullptr, find_override(constraints, parameter));
         EXPECT_EQ(nullptr, find_override(constraints, branch));
@@ -629,7 +813,7 @@ namespace cl::jit
     TEST(AArch64AllocationConstraints, TaggedMoveUsesDefaultConstraints)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         TaggedValueRef parameter(
             builder.emplace_parameter<ParameterInstruction>(entry));
@@ -639,8 +823,9 @@ namespace cl::jit
             entry, TaggedValueRef(move));
         ControlFlowGraph *graph = builder.finalize();
 
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         EXPECT_EQ(nullptr, find_override(constraints, move));
     }
 

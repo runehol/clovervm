@@ -107,6 +107,12 @@ namespace cl::jit
             return result;
         }
 
+        static TransitionInstruction uninitialized()
+        {
+            return TransitionInstruction(
+                TransitionInstructionKind::Uninitialized);
+        }
+
         static TransitionInstruction box_f64(TransitionLocation source)
         {
             TransitionInstruction result(TransitionInstructionKind::BoxF64);
@@ -214,6 +220,7 @@ namespace cl::jit
 
         void emplace_transfer(TransitionLocation destination,
                               TransitionLocation source);
+        TransitionLocation emplace_uninitialized();
         TransitionLocation emplace_box_f64(TransitionLocation source);
         void emplace_resume_interpreter(CodeObject *code_object,
                                         BytecodePCOffset resume_pc_offset);

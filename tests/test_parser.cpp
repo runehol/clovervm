@@ -243,6 +243,190 @@ TEST(Parser, unterminated_single_string_is_not_incomplete_input)
     EXPECT_FALSE(compile_continuation_info.incomplete_input);
 }
 
+TEST(Parser, short_string_line_join_at_eof_continues_in_interactive_mode)
+{
+    for(std::wstring_view newline: {L"\n", L"\r\n", L"\r"})
+    {
+        std::wstring source = L"if True:\n    x = rb'a\\";
+        source += newline;
+
+        CompileContinuationInfo interactive;
+        EXPECT_TRUE(parse_ast_with_start_rule(
+                        source.c_str(), StartRule::Interactive, &interactive)
+                        .has_exception());
+        EXPECT_TRUE(interactive.incomplete_input);
+        EXPECT_EQ(1u, interactive.next_indentation_level);
+
+        CompileContinuationInfo file;
+        EXPECT_TRUE(
+            parse_ast_with_start_rule(source.c_str(), StartRule::File, &file)
+                .has_exception());
+        EXPECT_FALSE(file.incomplete_input);
+    }
+}
+
+TEST(Parser, short_string_unescaped_newline_stops_continuation)
+{
+    for(const wchar_t *source:
+        {L"x = 'a\\\\\n", L"x = 'a\\\nb\n", L"x = 'a\\\n\n"})
+    {
+        CompileContinuationInfo continuation;
+        EXPECT_TRUE(parse_ast_with_start_rule(source, StartRule::Interactive,
+                                              &continuation)
+                        .has_exception());
+        EXPECT_FALSE(continuation.incomplete_input);
+    }
+}
+
+TEST(Parser, invalid_number_suffixes_fail_without_requesting_continuation)
+{
+    const struct
+    {
+        const wchar_t *source;
+        std::wstring_view diagnostic;
+    } cases[] = {
+        {L"1ub'''a\n", L"invalid decimal literal"},
+        {L"1r'''a\n", L"invalid decimal literal"},
+        {L"1foo\n", L"invalid decimal literal"},
+        {L"1iffoo\n", L"invalid decimal literal"},
+        {L"1_\n", L"invalid decimal literal"},
+        {L"1.r'''a\n", L"invalid decimal literal"},
+        {L".5r'''a\n", L"invalid decimal literal"},
+        {L"1e+2r'''a\n", L"invalid decimal literal"},
+        {L"1e+\n", L"invalid decimal literal"},
+        {L"(1r'''a\n", L"invalid decimal literal"},
+        {L"0xAr'''a\n", L"invalid hexadecimal literal"},
+        {L"0o7r'''a\n", L"invalid octal literal"},
+        {L"0b1r'''a\n", L"invalid binary literal"},
+    };
+
+    VirtualMachine vm;
+    ThreadState *thread = vm.get_default_thread();
+    ThreadState::ActivationScope active_thread(thread);
+    for(const auto &test_case: cases)
+    {
+        SCOPED_TRACE(unicode::encode_utf8(test_case.source));
+        CompilationUnit compilation_unit(test_case.source);
+        TokenVector tokens(tokenize(thread, compilation_unit).value());
+        for(StartRule start_rule: {StartRule::File, StartRule::Interactive})
+        {
+            SCOPED_TRACE(static_cast<int>(start_rule));
+            CompileContinuationInfo continuation;
+            ASSERT_TRUE(cl::parse(thread, tokens, start_rule, &continuation)
+                            .has_exception());
+            EXPECT_FALSE(continuation.incomplete_input);
+            ASSERT_EQ(thread->pending_exception_kind(),
+                      PendingExceptionKind::Object);
+            TValue<Exception> exception = thread->pending_exception_object();
+            EXPECT_EQ(
+                string_as_wchar_t(
+                    exception.extract()->get_shape()->get_class()->get_name()),
+                std::wstring_view(L"SyntaxError"));
+            std::wstring_view message = string_as_wchar_t(
+                cl::test::native_exception_message(exception));
+            EXPECT_TRUE(message.starts_with(test_case.diagnostic));
+            thread->clear_pending_exception();
+        }
+    }
+}
+
+TEST(Parser, numbers_can_be_immediately_followed_by_expression_keywords)
+{
+    for(const wchar_t *source:
+        {L"1and 2\n", L".5if True else 2\n", L"1not in []\n"})
+    {
+        SCOPED_TRACE(unicode::encode_utf8(source));
+        EXPECT_TRUE(
+            parse_ast_with_start_rule(source, StartRule::File).has_value());
+    }
+}
+
+TEST(Parser, incompatible_string_prefixes_fail_without_requesting_continuation)
+{
+    expect_parse_error(
+        L"Ru'abc'\n",
+        "SyntaxError: 'u' and 'r' prefixes are incompatible at offset 0 "
+        "(line 1, column 1), near \"Ru'abc'\"");
+
+    const struct
+    {
+        std::wstring_view prefixes[2];
+        std::wstring_view diagnostic;
+    } cases[] = {
+        {{L"ub", L"Bu"}, L"'u' and 'b' prefixes are incompatible"},
+        {{L"ur", L"Ru"}, L"'u' and 'r' prefixes are incompatible"},
+        {{L"uf", L"Fu"}, L"'u' and 'f' prefixes are incompatible"},
+        {{L"ut", L"Tu"}, L"'u' and 't' prefixes are incompatible"},
+        {{L"bf", L"Fb"}, L"'b' and 'f' prefixes are incompatible"},
+        {{L"bt", L"Tb"}, L"'b' and 't' prefixes are incompatible"},
+        {{L"ft", L"Tf"}, L"'f' and 't' prefixes are incompatible"},
+        {{L"rBu", L"bftru"}, L"'u' and 'b' prefixes are incompatible"},
+        {{L"ufr", L"rfU"}, L"'u' and 'r' prefixes are incompatible"},
+    };
+
+    VirtualMachine vm;
+    ThreadState *thread = vm.get_default_thread();
+    ThreadState::ActivationScope active_thread(thread);
+    for(const auto &test_case: cases)
+    {
+        for(std::wstring_view prefix: test_case.prefixes)
+        {
+            for(const std::wstring &source:
+                {std::wstring(prefix) + L"'text'\n",
+                 std::wstring(prefix) + L"\"\"\"complete\"\"\"\n",
+                 L"'adjacent' " + std::wstring(prefix) + L"'''unfinished\n",
+                 std::wstring(prefix) + L"'unfinished\n",
+                 std::wstring(prefix) + L"'joined\\\n"})
+            {
+                SCOPED_TRACE(unicode::encode_utf8(source));
+                CompilationUnit compilation_unit(source.c_str());
+                TokenVector tokens(tokenize(thread, compilation_unit).value());
+                for(StartRule start_rule:
+                    {StartRule::File, StartRule::Interactive})
+                {
+                    SCOPED_TRACE(static_cast<int>(start_rule));
+                    CompileContinuationInfo continuation;
+                    ASSERT_TRUE(
+                        cl::parse(thread, tokens, start_rule, &continuation)
+                            .has_exception());
+                    EXPECT_FALSE(continuation.incomplete_input);
+                    ASSERT_EQ(thread->pending_exception_kind(),
+                              PendingExceptionKind::Object);
+                    TValue<Exception> exception =
+                        thread->pending_exception_object();
+                    std::wstring_view message = string_as_wchar_t(
+                        cl::test::native_exception_message(exception));
+                    EXPECT_TRUE(message.starts_with(test_case.diagnostic));
+                    thread->clear_pending_exception();
+                }
+            }
+        }
+    }
+}
+
+TEST(Parser, string_prefix_check_preserves_identifiers_and_valid_literals)
+{
+    for(const wchar_t *source:
+        {L"ub = 1\n", L"rBu = 1\n", L"ubx = 1\n", L"uUB = 1\n", L"\"text\"\n",
+         L"u'text'\n", L"r'text'\n", L"b'text'\n", L"rb'text'\n",
+         L"bR'text'\n"})
+    {
+        EXPECT_TRUE(
+            parse_ast_with_start_rule(source, StartRule::File).has_value());
+    }
+
+    for(const wchar_t *source:
+        {L"ubx'''unfinished\n", L"uUB'''unfinished\n", L"ub '''unfinished\n",
+         L"rb'''unfinished\n", L"rf'''unfinished\n", L"tr'''unfinished\n"})
+    {
+        CompileContinuationInfo continuation;
+        EXPECT_TRUE(parse_ast_with_start_rule(source, StartRule::Interactive,
+                                              &continuation)
+                        .has_exception());
+        EXPECT_TRUE(continuation.incomplete_input);
+    }
+}
+
 TEST(Parser, invalid_character_reports_code_point)
 {
     expect_parse_error(L"\u2764\ufe0f\n",
@@ -732,6 +916,37 @@ TEST(Parser, string_literal_stores_constant_value)
                 AstOperatorKind::STRING);
     EXPECT_STREQ(L"abc", string_as_wchar_t(TValue<String>::from_value_assumed(
                              parsed.ast.constants[literal_idx])));
+}
+
+TEST(Parser, adjacent_strings_store_one_constant_at_the_first_literal)
+{
+    test::ParsedFile parsed(L"('a' r'\\n' u'''b''' '')\n");
+    const AstVector &ast = parsed.ast;
+    ASSERT_EQ(1u, ast.children[ast.root_node].size());
+    int32_t stmt_idx = ast.children[ast.root_node][0];
+    ASSERT_EQ(1u, ast.children[stmt_idx].size());
+    int32_t literal_idx = ast.children[stmt_idx][0];
+    ASSERT_TRUE(ast.kinds[literal_idx].node_kind ==
+                AstNodeKind::EXPRESSION_LITERAL);
+    ASSERT_TRUE(ast.kinds[literal_idx].operator_kind ==
+                AstOperatorKind::STRING);
+    EXPECT_EQ(1u, ast.source_offsets[literal_idx]);
+    EXPECT_EQ(L"a\\nb", string_view(TValue<String>::from_value_assumed(
+                            ast.constants[literal_idx])));
+}
+
+TEST(Parser, adjacent_literals_reject_mixed_kinds_and_split_escapes)
+{
+    expect_parse_error(L"('' b'')",
+                       "SyntaxError: cannot mix bytes and nonbytes literals");
+    expect_parse_error(L"(b'' '')",
+                       "SyntaxError: cannot mix bytes and nonbytes literals");
+    expect_parse_error(L"('\\x4' '1')",
+                       "SyntaxError: Invalid \\x escape in string literal");
+    expect_parse_error(L"(b'\\x4' b'1')",
+                       "SyntaxError: Invalid \\x escape in bytes literal");
+    expect_parse_error(L"('a' b'b' '\\x4')",
+                       "SyntaxError: Invalid \\x escape in string literal");
 }
 
 TEST(Parser, float_literal_stores_constant_value)
@@ -1302,6 +1517,34 @@ TEST(Parser, parse_error_reports_crlf_line_numbers)
                        L"    return (\r\n",
                        "SyntaxError: incomplete input at offset 24 (line 3, "
                        "column 1), near \"\"");
+}
+
+TEST(Parser, power_with_unary_exponent)
+{
+    test::ParsedFile parsed(L"2.0 ** -512\n");
+    const AstVector &av = parsed.ast;
+    int32_t expression = av.children[av.children[av.root_node][0]][0];
+    EXPECT_EQ(AstKind(AstNodeKind::EXPRESSION_BINARY, AstOperatorKind::POWER),
+              av.kinds[expression]);
+    ASSERT_EQ(2u, av.children[expression].size());
+    int32_t exponent = av.children[expression][1];
+    EXPECT_EQ(AstKind(AstNodeKind::EXPRESSION_UNARY, AstOperatorKind::NEGATE),
+              av.kinds[exponent]);
+    ASSERT_EQ(1u, av.children[exponent].size());
+    int32_t operand = av.children[exponent][0];
+    EXPECT_EQ(AstKind(AstNodeKind::EXPRESSION_LITERAL, AstOperatorKind::NUMBER),
+              av.kinds[operand]);
+    EXPECT_EQ(Value::from_smi(512), av.constants[operand]);
+}
+
+TEST(Parser, power_rejects_malformed_exponent)
+{
+    expect_parse_error(L"2 ** -\n",
+                       "SyntaxError: Unexpected token NEWLINE at offset 6 "
+                       "(line 1, column 7), near \"2 ** -\"");
+    expect_parse_error(L"2 ** + * 3\n",
+                       "SyntaxError: Unexpected token STAR at offset 7 "
+                       "(line 1, column 8), near \"2 ** + * 3\"");
 }
 
 TEST(Parser, conditional_expression_precedence_and_associativity)

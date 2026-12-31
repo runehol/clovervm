@@ -26,8 +26,6 @@ namespace cl::jit::materializer
         const PhysicalLocation d4 =
             PhysicalLocation::reg({RegisterClass::SIMD, 4});
         const PhysicalLocation local =
-            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -56});
-        const PhysicalLocation alias =
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -56});
         const PhysicalLocation slot =
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -64});
@@ -62,10 +60,8 @@ namespace cl::jit::materializer
             {
                 SCOPED_TRACE(i);
                 EXPECT_EQ(expected[i].type, result[i].type);
-                EXPECT_TRUE(
-                    expected[i].source.exactly_matches(result[i].source));
-                EXPECT_TRUE(expected[i].destination.exactly_matches(
-                    result[i].destination));
+                EXPECT_EQ(expected[i].source, result[i].source);
+                EXPECT_EQ(expected[i].destination, result[i].destination);
             }
             EXPECT_EQ(effects(phases), effects({result}));
         }
@@ -77,7 +73,7 @@ namespace cl::jit::materializer
     TEST(JitMaterializerComposition, RemovesIdentitiesAndCancellingSwaps)
     {
         const ParallelTransfer identities{{GPR64Raw, x1, x1},
-                                          {SIMD64, local, alias}};
+                                          {SIMD64, local, local}};
         check({}, {});
         check({identities}, {});
         check({swap_phase, swap_phase}, {});
@@ -86,10 +82,10 @@ namespace cl::jit::materializer
     TEST(JitMaterializerComposition, PreservesTaggedReadAcrossUntaggedOverwrite)
     {
         const ParallelTransfer read{{GPR64Tagged, local, x1},
-                                    {GPR64Raw, x2, alias}};
+                                    {GPR64Raw, x2, local}};
         const ParallelTransfer forward{{GPR64Tagged, x1, x3}};
         check({read, forward}, {{GPR64Tagged, local, x1},
-                                {GPR64Raw, x2, alias},
+                                {GPR64Raw, x2, local},
                                 {GPR64Tagged, local, x3}});
     }
 
@@ -114,33 +110,33 @@ namespace cl::jit::materializer
         check({spill, fixed}, {{GPR64Raw, x2, slot}, {GPR64Raw, x2, x1}});
     }
 
-    TEST(JitMaterializerComposition, KeepsLastTypeAndAliasAtFirstPosition)
+    TEST(JitMaterializerComposition, KeepsLastTypeAtFirstPosition)
     {
         const ParallelTransfer stores{{GPR64Raw, x1, local},
                                       {GPR64Raw, x2, slot}};
-        const ParallelTransfer replace{{SIMD64, d3, alias}};
-        check({stores, replace}, {{SIMD64, d3, alias}, {GPR64Raw, x2, slot}});
+        const ParallelTransfer replace{{SIMD64, d3, local}};
+        check({stores, replace}, {{SIMD64, d3, local}, {GPR64Raw, x2, slot}});
     }
 
     TEST(JitMaterializerComposition, ReadsOldSlotBeforeEachTypeChange)
     {
         const ParallelTransfer first{{SIMD64, local, d0},
-                                     {GPR64Raw, x1, alias}};
+                                     {GPR64Raw, x1, local}};
         const ParallelTransfer second{{GPR64Raw, local, x2},
                                       {SIMD64, d3, local}};
-        const ParallelTransfer last{{SIMD64, alias, d4}};
+        const ParallelTransfer last{{SIMD64, local, d4}};
         check({first, second, last}, {{SIMD64, local, d0},
                                       {SIMD64, d3, local},
                                       {GPR64Raw, x1, x2},
                                       {SIMD64, d3, d4}});
     }
 
-    TEST(JitMaterializerComposition, PreservesSourceAcrossAliasedRead)
+    TEST(JitMaterializerComposition, PreservesSourceAcrossSameCellRead)
     {
         const ParallelTransfer first{{GPR64Raw, slot, local}};
-        const ParallelTransfer second{{GPR64Raw, alias, x3},
-                                      {GPR64Raw, x1, alias}};
-        check({first, second}, {{GPR64Raw, x1, alias}, {GPR64Raw, slot, x3}});
+        const ParallelTransfer second{{GPR64Raw, local, x3},
+                                      {GPR64Raw, x1, local}};
+        check({first, second}, {{GPR64Raw, x1, local}, {GPR64Raw, slot, x3}});
     }
 
     TEST(JitMaterializerComposition, LastWriterDeterminesRegisterWidth)

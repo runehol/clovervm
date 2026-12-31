@@ -2,6 +2,7 @@
 #define CL_JIT_MACHINE_ADDRESS_H
 
 #include <cassert>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -61,15 +62,7 @@ namespace cl::jit
 
         uintptr_t bits_for_indirect_target() const { return bits_; }
 
-        bool operator==(MachineAddress other) const
-        {
-            return bits_ == other.bits_;
-        }
-
-        bool operator!=(MachineAddress other) const
-        {
-            return !(*this == other);
-        }
+        auto operator<=>(const MachineAddress &) const = default;
 
     private:
         friend class detail::MachineAddressAccess;

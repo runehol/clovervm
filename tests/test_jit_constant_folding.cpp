@@ -27,7 +27,7 @@ namespace cl::jit
                                   std::bit_cast<double>(input_bits)));
 
         CompilationSession session{*context.thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Value retained = builder.retain_and_pin_value(floating.raw_value());
         ConstInstruction constant =
@@ -69,7 +69,7 @@ namespace cl::jit
         for(uint64_t bits: values)
         {
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::Core);
+            auto builder = GraphBuilder::core(session);
             Block *entry = builder.emplace_block();
             ConstF64Instruction constant =
                 builder.emplace_instruction<ConstF64Instruction>(entry, bits);
@@ -126,7 +126,7 @@ namespace cl::jit
                   subclass.raw_value().get_ptr<Object>()->get_shape());
 
         CompilationSession session{*context.thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Value retained = builder.retain_and_pin_value(subclass.raw_value());
         ConstInstruction constant =
@@ -161,7 +161,7 @@ namespace cl::jit
         for(bool same_identity: {false, true})
         {
             CompilationSession session{*context.thread()};
-            GraphBuilder builder(session, IRLevel::Core);
+            auto builder = GraphBuilder::core(session);
             Block *entry = builder.emplace_block();
             Block *exit = builder.emplace_block();
             Value first_value = builder.retain_and_pin_value(first.raw_value());
@@ -209,7 +209,7 @@ namespace cl::jit
     TEST(JitConstantFolding, FoldsTaggedConstantAndSelfBackedge)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *loop = builder.emplace_block();
 
@@ -253,7 +253,7 @@ namespace cl::jit
     TEST(JitConstantFolding, PropagatesConstantsThroughParameterChains)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *middle = builder.emplace_block();
         Block *exit = builder.emplace_block();
@@ -303,7 +303,9 @@ namespace cl::jit
         for(IRLevel level: {IRLevel::Core, IRLevel::MachineSSA})
         {
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, level);
+            auto builder = level == IRLevel::Core
+                               ? GraphBuilder::core(session)
+                               : GraphBuilder::machine_ssa(session);
             Block *entry = builder.emplace_block();
             Block *exit = builder.emplace_block();
 
@@ -351,7 +353,7 @@ namespace cl::jit
     {
         constexpr uint64_t bits = 0x8000000000000000;
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
         ConstF64Instruction first =
@@ -397,7 +399,7 @@ namespace cl::jit
     TEST(JitConstantFolding, RejectsF64JoinsWithDifferentBits)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
         ConstF64Instruction positive_zero =
@@ -437,7 +439,7 @@ namespace cl::jit
     TEST(JitConstantFolding, DoesNotFoldSelfOnlyParameterCycle)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *loop = builder.emplace_block();
         ConstInstruction none =
@@ -462,7 +464,7 @@ namespace cl::jit
     TEST(JitConstantFolding, RejectsDifferentConstantsAndEntryParameters)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
         ParameterInstruction entry_parameter =

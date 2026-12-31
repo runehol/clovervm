@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <new>
@@ -54,10 +55,14 @@ namespace cl::jit
             *reinterpret_cast<Value *>(allocation.constant_pool().data()) =
                 pool_value;
 
+            ReferenceMapTableBuilder maps;
+            EXPECT_TRUE(maps.add(allocation.code.execute_address(),
+                                 std::array{4, -1}, 1u << 2));
             EXPECT_TRUE(cache.publish(allocation));
             return PublishedCode(allocation.code, allocation.constant_pool(),
                                  allocation.constant_pool_address(), 1,
-                                 allocation.encoded_code_size());
+                                 allocation.encoded_code_size(),
+                                 FrameLayout(1, 3, 5), maps.finalize());
         }
     }  // namespace
 
@@ -73,7 +78,8 @@ namespace cl::jit
         JitCodeObject *jit_code = new(storage) JitCodeObject(
             published.code(), test_interpreter_tail_entry_thunk(),
             published.constant_pool(), published.tagged_value_count(),
-            published.encoded_code_size(), 0);
+            published.encoded_code_size(), published.frame_layout(),
+            published.take_reference_maps());
 
         const auto &descriptor =
             native_layout_descriptor_for(JitCodeObject::native_layout);
@@ -95,7 +101,8 @@ namespace cl::jit
             thread->make_internal_raw<JitCodeObject>(
                 published.code(), test_interpreter_tail_entry_thunk(),
                 published.constant_pool(), published.tagged_value_count(),
-                published.encoded_code_size(), 0));
+                published.encoded_code_size(), published.frame_layout(),
+                published.take_reference_maps()));
         ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
             EXPECT_TRUE(marks.is_marked(root.get()));
             HeapObject *constant = test::trace_survivor(marks, child.extract());
@@ -103,6 +110,29 @@ namespace cl::jit
             ASSERT_EQ(1u, root->tagged_values().size());
             EXPECT_EQ(constant, root->tagged_values()[0].as.ptr);
         }));
+    }
+
+    TEST(JitCodeObject, OwnsReferenceMapsAcrossCollection)
+    {
+        test::VmTestContext context;
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope activation(thread);
+        PublishedCode published =
+            publish_test_code(thread->code_cache(), Value::None());
+        StackHeapRoot<JitCodeObject> root(
+            thread,
+            thread->make_internal_raw<JitCodeObject>(
+                published.code(), test_interpreter_tail_entry_thunk(),
+                published.constant_pool(), published.tagged_value_count(),
+                published.encoded_code_size(), published.frame_layout(),
+                published.take_reference_maps()));
+        ASSERT_TRUE(context.collect_at_safepoint());
+        const ReferenceMapView map =
+            root->reference_maps().lookup(root->entry());
+        EXPECT_EQ(4, map.highest_slot);
+        EXPECT_EQ(1u << 2, map.register_mask);
+        ASSERT_EQ(1u, map.stack_bitmap.size());
+        EXPECT_EQ(0x21u, map.stack_bitmap[0]);
     }
 
     TEST(JitCodeObject, IsPublishedIntoCodeObjectSeparately)
@@ -117,7 +147,8 @@ namespace cl::jit
         JitCodeObject *jit_code = thread->make_internal_raw<JitCodeObject>(
             published.code(), test_interpreter_tail_entry_thunk(),
             published.constant_pool(), published.tagged_value_count(),
-            published.encoded_code_size(), 0);
+            published.encoded_code_size(), published.frame_layout(),
+            published.take_reference_maps());
 
         EXPECT_FALSE(code_object->has_jit_code());
 
@@ -125,6 +156,10 @@ namespace cl::jit
 
         EXPECT_TRUE(code_object->has_jit_code());
         EXPECT_EQ(jit_code, code_object->get_jit_code());
+        const FrameLayout &layout = code_object->get_jit_code()->frame_layout();
+        EXPECT_EQ(1u, layout.incoming_slots());
+        EXPECT_EQ(3u, layout.spill_slots());
+        EXPECT_EQ(5u, layout.outgoing_slots());
         size_t jit_references = 0;
         visit_strong_reference_slots(code_object, [&](HeapReferenceSlot slot) {
             if(slot.load_pointer() == jit_code)
@@ -154,7 +189,8 @@ namespace cl::jit
         auto *jit = thread->make_internal_raw<JitCodeObject>(
             published.code(), test_interpreter_tail_entry_thunk(),
             published.constant_pool(), published.tagged_value_count(),
-            published.encoded_code_size(), 0);
+            published.encoded_code_size(), published.frame_layout(),
+            published.take_reference_maps());
         code->publish_jit_code(jit);
         // The two code objects are stable. Only the tagged pool points young.
         ASSERT_EQ(HeapGenerationState::Old, code->generation_state());
@@ -201,10 +237,11 @@ namespace cl::jit
         PublishedCode published =
             publish_test_code(thread->code_cache(), child.raw_value());
         StackHeapRoot<JitCodeObject> jit_code(
-            thread, thread->make_internal_raw<JitCodeObject>(
-                        published.code(), test_interpreter_tail_entry_thunk(),
-                        published.constant_pool(), 0,
-                        published.encoded_code_size(), 0));
+            thread,
+            thread->make_internal_raw<JitCodeObject>(
+                published.code(), test_interpreter_tail_entry_thunk(),
+                published.constant_pool(), 0, published.encoded_code_size(),
+                published.frame_layout(), published.take_reference_maps()));
         size_t cells = 0;
         visit_strong_reference_slots(jit_code.get(),
                                      [&](HeapReferenceSlot) { ++cells; });
@@ -239,10 +276,11 @@ namespace cl::jit
         ASSERT_TRUE(thread->code_cache().publish(allocation));
 
         StackHeapRoot<JitCodeObject> jit_code(
-            thread, thread->make_internal_raw<JitCodeObject>(
-                        allocation.code, test_interpreter_tail_entry_thunk(),
-                        allocation.constant_pool(), 1,
-                        allocation.encoded_code_size(), 0));
+            thread,
+            thread->make_internal_raw<JitCodeObject>(
+                allocation.code, test_interpreter_tail_entry_thunk(),
+                allocation.constant_pool(), 1, allocation.encoded_code_size(),
+                FrameLayout(0, 0, 0), ReferenceMapTable{}));
 
         TValue<String> replacement(
             thread->make_object_value<String>(L"replacement"));

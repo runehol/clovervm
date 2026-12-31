@@ -20,7 +20,7 @@ namespace cl::jit::regalloc
     {
         ControlFlowGraph *loop_graph(CompilationSession &session)
         {
-            GraphBuilder builder(session, IRLevel::MachineSSA);
+            auto builder = GraphBuilder::machine_ssa(session);
             Block *entry = builder.emplace_block();
             Block *loop = builder.emplace_block();
             Block *done = builder.emplace_block();

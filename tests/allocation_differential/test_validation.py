@@ -57,15 +57,48 @@ class ValidationTests(unittest.TestCase):
         problem["live_ranges"][0]["occurrences"][0]["requirement"] = "tstack0"
         self.assertEqual(compare.compare(problem), "rejected")
 
+    def test_stack_clobber(self):
+        problem = fixture("allocation-blocked")
+        problem["target"]["fixed_cells"] = [
+            {"kind": "outgoing_call_argument", "byte_offset": 32, "size": 8},
+            {"kind": "incoming_parameter", "byte_offset": 32, "size": 8},
+        ]
+        value, reservation, _ = problem["live_ranges"]
+        problem["live_ranges"] = [value, reservation]
+        operand = value["occurrences"][1]
+        operand["requirement"] = "xstack0"
+        clobber, = reservation["occurrences"]
+        clobber.update(anchor=["clobber", 1, 0], requirement="xstack0")
+        self.assertEqual(compare.compare(problem), "feasible")
+        operand["position"] = 3
+        self.assertEqual(compare.compare(problem), "infeasible")
+        operand["requirement"] = "xstack1"
+        self.assertEqual(compare.compare(problem), "feasible")
+
+        clobber["position"] = 2
+        self.assertEqual(compare.compare(problem), "rejected")
+        clobber["anchor"] = ["temporary", 1, 0]
+        self.assertEqual(compare.compare(problem), "rejected")
+        clobber.update(position=3, anchor=["clobber", 1, 0])
+        reservation["occurrences"].append(
+            dict(operand, position=4, anchor=["operand", 2, 0], requirement="any_location"))
+        self.assertEqual(compare.compare(problem), "rejected")
+
     def test_fixed_cells(self):
         problem = fixture()
         cells = problem["target"]["fixed_cells"]
-        cells.append({"size": 8, "byte_offset": -4})
+        cells.append({"kind": "incoming_parameter", "size": 8, "byte_offset": -4})
         self.assertEqual(compare.compare(problem), "feasible")
         problem["live_ranges"][2]["occurrences"][1]["requirement"] = "xstack1"
         self.assertEqual(compare.compare(problem), "rejected")
+        cells[1]["kind"] = "outgoing_call_argument"
+        self.assertEqual(compare.compare(problem), "feasible")
         cells[1]["byte_offset"] = -8
         self.assertEqual(compare.compare(problem), "feasible")
+        cells[1]["kind"] = "incoming_parameter"
+        self.assertEqual(compare.compare(problem), "feasible")
+        cells[1]["kind"] = "spill_slot"
+        self.assertEqual(compare.compare(problem), "rejected")
 
     def test_bounds(self):
         problem = fixture()
@@ -79,15 +112,26 @@ class ValidationTests(unittest.TestCase):
                 problem["connections"][0][1][1] = owner
                 self.assertEqual(compare.compare(problem), expected)
         problem = fixture("allocation-reload")
-        use = problem["live_ranges"][0]["occurrences"][1]
+        definition, use = problem["live_ranges"][0]["occurrences"]
+        definition["position"] = 2**64 - 5
         use["anchor"][2] = 2**64 - 1
         use["position"] = 2**64 - 3
         self.assertEqual(compare.compare(problem), "feasible")
         use["position"] += 1
         self.assertEqual(compare.compare(problem), "rejected")
+        definition["position"] = 1
         use["position"] = 4
         use["anchor"][2] += 1
         self.assertEqual(compare.compare(problem), "rejected")
+
+    def test_index_budget(self):
+        problem = fixture("allocation-reload")
+        use = problem["live_ranges"][0]["occurrences"][1]
+        for position, expected in ((2**32 - 4, "feasible"), (2**32 - 3, "rejected"),
+                                   (2**64 - 3, "rejected")):
+            with self.subTest(position=position):
+                use["position"] = position
+                self.assertEqual(compare.compare(problem), expected)
 
 
 class RunnerTests(unittest.TestCase):

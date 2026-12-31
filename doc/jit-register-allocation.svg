@@ -49,7 +49,7 @@
   <g id="input">
     <text class="main" x="400" y="69">MachineSSA + AllocationConstraints</text>
     <text class="hint" x="400" y="92">One value arrives in x0 and supplies two arguments of the same call</text>
-    <text class="main" x="400" y="118">trusted_handler_call [%0, %0]</text>
+    <text class="main" x="400" y="118">no_safepoint_call [%0, %0]</text>
     <path class="line" d="M400 128V151m-5 -6 5 6 5 -6"/>
   </g>
 
@@ -99,7 +99,7 @@
   <g id="publication">
     <rect class="neutral" x="42" y="808" width="716" height="90" rx="8"/>
     <text class="label" x="400" y="831">PUBLISH AND ATTACH</text>
-    <text class="main" x="400" y="856">publish(problem, state)</text>
+    <text class="main" x="400" y="856">publish(graph, problem, result, sites)</text>
     <text class="hint" x="400" y="880">Read each active slice · Attach transfers to the original graph by ID</text>
     <path class="a" d="M221 904V927m-5 -6 5 6 5 -6"/>
     <path class="b" d="M579 904V927m-5 -6 5 6 5 -6"/>
@@ -115,6 +115,6 @@
     <path class="b rule" d="M410 994H758"/>
     <text class="hint" x="584" y="1017">Two operand locations</text>
     <text class="code" x="584" y="1044">call[0] → x1    call[1] → x2</text>
-    <text class="hint" x="400" y="1098">RegisterAllocation owns both tables and reports the spill extent</text>
+    <text class="hint" x="400" y="1098">RegisterAllocation owns both tables and retains the frame layout</text>
   </g>
 </svg>

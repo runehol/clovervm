@@ -95,7 +95,7 @@ namespace cl
 
     static Expected<std::wstring_view>
     string_literal_body(ThreadState *thread, std::wstring_view token,
-                        size_t prefix_len)
+                        size_t prefix_len, std::wstring &normalized_body)
     {
         if(prefix_len >= token.size())
         {
@@ -128,24 +128,44 @@ namespace cl
                     thread, L"SyntaxError", L"Invalid string literal");
             }
         }
-        return Expected<std::wstring_view>::ok(token.substr(
-            prefix_len + quote_len, token.size() - prefix_len - quote_len * 2));
+        std::wstring_view body = token.substr(
+            prefix_len + quote_len, token.size() - prefix_len - quote_len * 2);
+        // Preserve the source spelling for token offsets and diagnostics.
+        if(quote_len == 1 && body.find(L'\r') != std::wstring_view::npos)
+        {
+            normalized_body.reserve(body.size());
+            for(size_t i = 0; i < body.size(); ++i)
+            {
+                wchar_t c = body[i];
+                if(c == L'\r')
+                {
+                    c = L'\n';
+                    if(i + 1 < body.size() && body[i + 1] == L'\n')
+                    {
+                        ++i;
+                    }
+                }
+                normalized_body.push_back(c);
+            }
+            body = normalized_body;
+        }
+        return Expected<std::wstring_view>::ok(body);
     }
 
-    static Expected<std::wstring>
-    decode_python_string_literal(ThreadState *thread, std::wstring_view token)
+    [[nodiscard]] static Expected<void>
+    append_python_string_literal(ThreadState *thread, std::wstring_view body,
+                                 LiteralPrefix prefix, std::wstring &out)
     {
-        LiteralPrefix prefix = parse_literal_prefix(token);
-        std::wstring_view body_view =
-            CL_TRY(string_literal_body(thread, token, prefix.length));
-        std::wstring body = std::wstring(body_view);
         if(prefix.is_raw)
         {
-            return Expected<std::wstring>::ok(std::move(body));
+            out.append(body);
+            return Expected<void>::ok();
         }
 
-        std::wstring out;
-        out.reserve(body.size());
+        if(out.empty())
+        {
+            out.reserve(body.size());
+        }
         for(size_t i = 0; i < body.size(); ++i)
         {
             wchar_t c = body[i];
@@ -157,7 +177,7 @@ namespace cl
 
             if(i + 1 >= body.size())
             {
-                return Expected<std::wstring>::raise_exception(
+                return Expected<void>::raise_exception(
                     thread, L"SyntaxError",
                     L"Invalid escape in string literal");
             }
@@ -202,7 +222,7 @@ namespace cl
                         if(i + 2 >= body.size() || !is_hex_digit(body[i + 1]) ||
                            !is_hex_digit(body[i + 2]))
                         {
-                            return Expected<std::wstring>::raise_exception(
+                            return Expected<void>::raise_exception(
                                 thread, L"SyntaxError",
                                 L"Invalid \\x escape in string literal");
                         }
@@ -218,7 +238,7 @@ namespace cl
                         size_t digits = esc == L'u' ? 4 : 8;
                         if(i + digits >= body.size())
                         {
-                            return Expected<std::wstring>::raise_exception(
+                            return Expected<void>::raise_exception(
                                 thread, L"SyntaxError",
                                 L"Invalid unicode escape in string literal");
                         }
@@ -228,7 +248,7 @@ namespace cl
                             wchar_t h = body[i + j];
                             if(!is_hex_digit(h))
                             {
-                                return Expected<std::wstring>::raise_exception(
+                                return Expected<void>::raise_exception(
                                     thread, L"SyntaxError",
                                     L"Invalid unicode escape "
                                     L"in string literal");
@@ -261,17 +281,17 @@ namespace cl
                     break;
             }
         }
-        return Expected<std::wstring>::ok(std::move(out));
+        return Expected<void>::ok();
     }
 
-    static Expected<std::vector<uint8_t>>
-    decode_python_bytes_literal(ThreadState *thread, std::wstring_view token)
+    [[nodiscard]] static Expected<void>
+    append_python_bytes_literal(ThreadState *thread, std::wstring_view body,
+                                LiteralPrefix prefix, std::vector<uint8_t> &out)
     {
-        LiteralPrefix prefix = parse_literal_prefix(token);
-        std::wstring_view body =
-            CL_TRY(string_literal_body(thread, token, prefix.length));
-        std::vector<uint8_t> out;
-        out.reserve(body.size());
+        if(out.empty())
+        {
+            out.reserve(body.size());
+        }
         for(size_t i = 0; i < body.size(); ++i)
         {
             wchar_t c = body[i];
@@ -279,7 +299,7 @@ namespace cl
             {
                 if(c > 0x7f)
                 {
-                    return Expected<std::vector<uint8_t>>::raise_exception(
+                    return Expected<void>::raise_exception(
                         thread, L"SyntaxError",
                         L"bytes can only contain ASCII literal characters");
                 }
@@ -289,7 +309,7 @@ namespace cl
 
             if(i + 1 >= body.size())
             {
-                return Expected<std::vector<uint8_t>>::raise_exception(
+                return Expected<void>::raise_exception(
                     thread, L"SyntaxError", L"Invalid escape in bytes literal");
             }
 
@@ -333,10 +353,9 @@ namespace cl
                         if(i + 2 >= body.size() || !is_hex_digit(body[i + 1]) ||
                            !is_hex_digit(body[i + 2]))
                         {
-                            return Expected<std::vector<uint8_t>>::
-                                raise_exception(
-                                    thread, L"SyntaxError",
-                                    L"Invalid \\x escape in bytes literal");
+                            return Expected<void>::raise_exception(
+                                thread, L"SyntaxError",
+                                L"Invalid \\x escape in bytes literal");
                         }
                         int value = (hex_value(body[i + 1]) << 4) +
                                     hex_value(body[i + 2]);
@@ -362,11 +381,10 @@ namespace cl
                     {
                         if(esc > 0x7f)
                         {
-                            return Expected<std::vector<uint8_t>>::
-                                raise_exception(
-                                    thread, L"SyntaxError",
-                                    L"bytes can only contain ASCII literal "
-                                    L"characters");
+                            return Expected<void>::raise_exception(
+                                thread, L"SyntaxError",
+                                L"bytes can only contain ASCII literal "
+                                L"characters");
                         }
                         out.push_back('\\');
                         out.push_back(static_cast<uint8_t>(esc));
@@ -374,29 +392,7 @@ namespace cl
                     break;
             }
         }
-        return Expected<std::vector<uint8_t>>::ok(std::move(out));
-    }
-
-    static bool is_bytes_literal(std::wstring_view token)
-    {
-        size_t prefix_len = 0;
-        while(prefix_len < token.size())
-        {
-            wchar_t c = token[prefix_len];
-            if(c == L'b' || c == L'B')
-            {
-                return true;
-            }
-            if(c == L'r' || c == L'R' || c == L'u' || c == L'U')
-            {
-                ++prefix_len;
-            }
-            else
-            {
-                break;
-            }
-        }
-        return false;
+        return Expected<void>::ok();
     }
 
     class Parser
@@ -535,7 +531,10 @@ namespace cl
                    token == Token::ERRORTOKEN_UNTERMINATED_TRIPLE_STRING ||
                    token == Token::ERRORTOKEN_OPEN_BRACKET_EOF ||
                    token == Token::ERRORTOKEN_INVALID_LINE_JOIN ||
-                   token == Token::ERRORTOKEN_LINE_JOIN_EOF;
+                   token == Token::ERRORTOKEN_LINE_JOIN_EOF ||
+                   token == Token::ERRORTOKEN_STRING_LINE_JOIN_EOF ||
+                   token == Token::ERRORTOKEN_INVALID_STRING_PREFIX ||
+                   token == Token::ERRORTOKEN_INVALID_NUMBER_LITERAL;
         }
 
         std::wstring expected_token_message(Token expected, Token actual,
@@ -588,6 +587,19 @@ namespace cl
                             format_error_context(source_pos)};
                 case Token::ERRORTOKEN_UNTERMINATED_STRING:
                     return {L"unterminated string literal" +
+                            format_error_context(source_pos)};
+                case Token::ERRORTOKEN_STRING_LINE_JOIN_EOF:
+                    return {L"unterminated string literal" +
+                                format_error_context(source_pos),
+                            start_rule == StartRule::Interactive,
+                            error_indentation_level};
+                case Token::ERRORTOKEN_INVALID_STRING_PREFIX:
+                    return {std::wstring(invalid_string_prefix_message(
+                                *ast.compilation_unit, source_pos)) +
+                            format_error_context(source_pos)};
+                case Token::ERRORTOKEN_INVALID_NUMBER_LITERAL:
+                    return {std::wstring(invalid_number_literal_message(
+                                *ast.compilation_unit, source_pos)) +
                             format_error_context(source_pos)};
                 case Token::ERRORTOKEN_UNTERMINATED_TRIPLE_STRING:
                     return {L"unterminated triple-quoted string "
@@ -1130,7 +1142,7 @@ namespace cl
             if(peek() == Token::DOUBLESTAR)
             {
                 uint32_t source_pos = source_pos_and_advance();
-                int32_t rhs = CL_TRY(power());
+                int32_t rhs = CL_TRY(factor());
                 return Expected<int32_t>::ok(
                     ast.emplace_back(AstKind(AstNodeKind::EXPRESSION_BINARY,
                                              AstOperatorKind::POWER),
@@ -1334,6 +1346,61 @@ namespace cl
 
         Expected<int32_t> primary() { return atom(); }
 
+        [[nodiscard]] Expected<int32_t> string_literals()
+        {
+            uint32_t source_pos = source_pos_for_token();
+            std::wstring text;
+            std::vector<uint8_t> bytes;
+            bool has_text = false;
+            bool has_bytes = false;
+            do
+            {
+                std::wstring_view token = string_for_string_token(
+                    *ast.compilation_unit, source_pos_for_token());
+                LiteralPrefix prefix = parse_literal_prefix(token);
+                std::wstring normalized_body;
+                std::wstring_view body = CL_TRY(string_literal_body(
+                    thread, token, prefix.length, normalized_body));
+                if(prefix.is_bytes)
+                {
+                    has_bytes = true;
+                    CL_TRY(append_python_bytes_literal(thread, body, prefix,
+                                                       bytes));
+                }
+                else
+                {
+                    has_text = true;
+                    CL_TRY(append_python_string_literal(thread, body, prefix,
+                                                        text));
+                }
+                advance();
+            }
+            while(peek() == Token::STRING);
+
+            // Report malformed literal tokens before rejecting mixed kinds.
+            if(has_bytes && has_text)
+            {
+                CL_TRY(propagate_tokenizer_error());
+                return Expected<int32_t>::raise_exception(
+                    thread, L"SyntaxError",
+                    L"cannot mix bytes and nonbytes literals");
+            }
+            if(has_bytes)
+            {
+                TValue<Bytes> value =
+                    make_object_value<Bytes>(std::span<const uint8_t>(bytes));
+                return Expected<int32_t>::ok(
+                    ast.emplace_back(AstKind(AstNodeKind::EXPRESSION_LITERAL,
+                                             AstOperatorKind::BYTES),
+                                     source_pos, value));
+            }
+            TValue<String> value = vm.get_or_create_interned_string_value(text);
+            return Expected<int32_t>::ok(
+                ast.emplace_back(AstKind(AstNodeKind::EXPRESSION_LITERAL,
+                                         AstOperatorKind::STRING),
+                                 source_pos, value));
+        }
+
         Expected<int32_t> atom()
         {
             switch(peek())
@@ -1353,8 +1420,16 @@ namespace cl
                     {
                         std::wstring_view token = string_for_int_number_token(
                             *ast.compilation_unit, source_pos_for_token());
-                        Value v = CL_TRY(parse_int_string_view(
-                            vm.get_default_thread(), token));
+                        bool has_radix_prefix =
+                            token.size() >= 2 && token.front() == L'0' &&
+                            std::wstring_view(L"xXoObB").find(token[1]) !=
+                                std::wstring_view::npos;
+                        ThreadState *default_thread = vm.get_default_thread();
+                        Value v = CL_TRY(
+                            has_radix_prefix
+                                ? parse_int_string_view(default_thread, token,
+                                                        0)
+                                : parse_int_string_view(default_thread, token));
                         return Expected<int32_t>::ok(ast.emplace_back(
                             AstKind(AstNodeKind::EXPRESSION_LITERAL,
                                     AstOperatorKind::NUMBER),
@@ -1372,29 +1447,7 @@ namespace cl
                             source_pos_and_advance(), v));
                     }
                 case Token::STRING:
-                    {
-                        std::wstring_view token = string_for_string_token(
-                            *ast.compilation_unit, source_pos_for_token());
-                        if(is_bytes_literal(token))
-                        {
-                            std::vector<uint8_t> value = CL_TRY(
-                                decode_python_bytes_literal(thread, token));
-                            TValue<Bytes> v = make_object_value<Bytes>(
-                                std::span<const uint8_t>(value));
-                            return Expected<int32_t>::ok(ast.emplace_back(
-                                AstKind(AstNodeKind::EXPRESSION_LITERAL,
-                                        AstOperatorKind::BYTES),
-                                source_pos_and_advance(), v));
-                        }
-                        std::wstring value =
-                            CL_TRY(decode_python_string_literal(thread, token));
-                        TValue<String> v =
-                            vm.get_or_create_interned_string_value(value);
-                        return Expected<int32_t>::ok(ast.emplace_back(
-                            AstKind(AstNodeKind::EXPRESSION_LITERAL,
-                                    AstOperatorKind::STRING),
-                            source_pos_and_advance(), v));
-                    }
+                    return string_literals();
                 case Token::NONE:
                     return Expected<int32_t>::ok(ast.emplace_back(
                         AstKind(AstNodeKind::EXPRESSION_LITERAL,
@@ -1705,9 +1758,9 @@ namespace cl
             if(match(Token::FROM))
             {
                 int64_t level = 0;
-                while(match(Token::DOT))
+                while(peek() == Token::DOT || peek() == Token::ELLIPSIS)
                 {
-                    ++level;
+                    level += advance() == Token::ELLIPSIS ? 3 : 1;
                 }
 
                 std::wstring module_name;

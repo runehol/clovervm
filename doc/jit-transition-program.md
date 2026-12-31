@@ -447,8 +447,10 @@ attributes.
 
 The generic emitter reads the region from compilation storage and consumes
 `BytecodeStateOrder` and a `SideExitBinding`. The binding already contains
-the resolved `TransitionLocation` inputs. The emitter lowers sunk `BoxF64`
-computations and the final `ExitToInterpreter` in region order. The compiled
+the resolved `TransitionLocation` inputs. The emitter lowers sunk `Uninitialized`
+and `BoxF64` computations and the final `ExitToInterpreter` in region order.
+`Uninitialized` writes `Value::not_present()` to its implicit scratch result.
+Transfers can reuse that result for multiple dead frame slots. The compiled
 code object owns the resulting immutable program independently of the graph.
 
 The selected instruction sequence begins with `BeginTransition`, contains

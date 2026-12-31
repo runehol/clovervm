@@ -43,6 +43,9 @@ expect_cli(launcher-version 0 "^clovervm " "^$" --version plain.py)
 
 set(pathlib_project "${TEST_DIR}/pathlib-project")
 file(MAKE_DIRECTORY "${pathlib_project}/scripts" "${pathlib_project}/nested/dir")
+file(REMOVE "${pathlib_project}/missing" "${pathlib_project}/absent.dat")
+file(REMOVE "${pathlib_project}/nested/dir/first" "${pathlib_project}/nested/dir/second"
+    "${pathlib_project}/nested/dir/renamed")
 configure_file("${CMAKE_CURRENT_LIST_DIR}/pathlib_filesystem.py"
     "${pathlib_project}/scripts/pathlib_filesystem.py" COPYONLY)
 file(WRITE "${pathlib_project}/LOGICS.md" "café\r\nnext\rlast\n")
@@ -57,6 +60,8 @@ file(CREATE_LINK "${long_link_prefix}LOGICS.md" "${pathlib_project}/long" SYMBOL
 file(CREATE_LINK "missing" "${pathlib_project}/dangling" SYMBOLIC)
 file(CREATE_LINK "cycle" "${pathlib_project}/cycle" SYMBOLIC)
 file(CREATE_LINK "LOGICS.md/" "${pathlib_project}/trailing" SYMBOLIC)
+file(CREATE_LINK "nested/dir" "${pathlib_project}/mutation-dir-link" SYMBOLIC)
+file(CREATE_LINK "missing-mutation-target" "${pathlib_project}/mutation-dangling" SYMBOLIC)
 expect_cli(pathlib-filesystem 0 "^$" "^$" pathlib-check.py)
 
 expect_cli(unknown-launcher-option 1 "^$" "launcher-unknown" --launcher-unknown plain.py)
@@ -266,6 +271,9 @@ function(expect_repl name input expected_output)
 endfunction()
 
 set(continuation_prompt "[.][.][.] ")
+expect_repl(repl-incompatible-string-prefix
+    "ub'''a\n42\n"
+    "^>>> SyntaxError: 'u' and 'b' prefixes are incompatible at offset 0 [(]line 1, column 1[)][^\n]*\n>>> 42\n>>> \n$")
 expect_repl(repl-line-continuation
     "x = 1 + ${backslash}\n  2\nx\n"
     "^>>> ${continuation_prompt}>>> 3\n>>> \n$")

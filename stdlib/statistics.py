@@ -10,7 +10,9 @@ binary64 arithmetic; weighted float operations can overflow or yield NaNs.
 The number of intervals inherits the existing range/index conversion limits.
 Geometric mean streams logarithms with compensated summation and inherits
 platform log/exp accuracy and builtin numeric payload conversion limits.
-Unweighted fmean uses the builtin numeric conversions of math.fsum.
+fmean uses math.fsum and delegates weighted products to math.sumprod.
+Covariance makes two passes over sized inputs and streams centered pairs to math.sumprod.
+Pearson correlation uses math.sumprod on materialized centered samples.
 Variance and standard deviation stream builtin numeric payloads with exact
 integer accumulation. A supplied center uses ordinary subtraction and
 multiplication before accumulation.
@@ -22,12 +24,13 @@ multiplication before accumulation.
 
 import math as _math
 from bisect import bisect_left as _bisect_left, bisect_right as _bisect_right
-from math import exp as _exp, fsum as _fsum, log as _log
+from math import exp as _exp, fsum as _fsum, log as _log, sumprod as _sumprod
 
 __all__ = (
     "StatisticsError", "median", "median_low", "median_high", "median_grouped",
     "mode", "multimode",
-    "quantiles", "fmean", "geometric_mean", "variance", "pvariance", "stdev", "pstdev"
+    "quantiles", "fmean", "geometric_mean", "variance", "pvariance", "stdev", "pstdev",
+    "covariance", "correlation",
 )
 
 
@@ -51,16 +54,27 @@ class _CountedSamples:
         return sample
 
 
-# Unweighted fmean policy adapted from CPython Lib/statistics.py at v3.14.10.
+# fmean policy adapted from CPython Lib/statistics.py at v3.14.10.
 # Copyright (c) Python Software Foundation.
 # The derived portions are licensed under the PSF License Agreement.
 def fmean(data, weights=None):
     """Return the floating-point arithmetic mean of an iterable.
 
-    Empty data raises StatisticsError. The supported weights argument is None.
+    Optional weights must match the data in length and have a nonzero sum.
+    Empty data raises StatisticsError.
     """
     if weights is not None:
-        raise NotImplementedError("weighted fmean is not supported")
+        if not isinstance(weights, (list, tuple)):
+            weights = list(weights)
+        try:
+            weighted_total = _sumprod(data, weights)
+        except ValueError:
+            raise StatisticsError("data and weights must be the same length")
+        weight_total = _fsum(weights)
+        if weight_total == 0.0:
+            raise StatisticsError("sum of weights must be non-zero")
+        return weighted_total / weight_total
+
     try:
         count = len(data)
     except TypeError:
@@ -72,6 +86,102 @@ def fmean(data, weights=None):
     if count == 0:
         raise StatisticsError("fmean requires at least one data point")
     return total / count
+
+
+# The pass order is adapted from CPython's Lib/statistics.py at v3.14.10.
+# Copyright (c) Python Software Foundation.
+# The derived portions are licensed under the PSF License Agreement.
+class _CenteredSamples:
+    """Stream centered samples in the order of a generator expression."""
+
+    def __init__(self, data, mean):
+        self._source = iter(data)
+        self._mean = mean
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        # Source exhaustion ends the iterator; StopIteration from subtraction
+        # escapes the generator body as RuntimeError.
+        sample = next(self._source)
+        try:
+            return sample - self._mean
+        except StopIteration:
+            raise RuntimeError("generator raised StopIteration")
+
+
+def covariance(x, y, /):
+    """Return the sample covariance of two equally sized numeric inputs.
+
+    Each input must have at least two samples and support two traversals.
+    """
+    n = len(x)
+    if len(y) != n:
+        raise StatisticsError("covariance requires that both inputs have same number of data points")
+    if n < 2:
+        raise StatisticsError("covariance requires at least two data points")
+    x_mean = _fsum(x) / n
+    y_mean = _fsum(y) / n
+    cross = _sumprod(_CenteredSamples(x, x_mean), _CenteredSamples(y, y_mean))
+    return cross / (n - 1)
+
+
+# Pearson correlation and its denominator are adapted from CPython's
+# Lib/statistics.py at v3.14.10.
+# Copyright (c) Python Software Foundation.
+# The derived portions are licensed under the PSF License Agreement.
+def _sqrtprod(x, y):
+    root = _math.sqrt(x * y)
+    if not _math.isfinite(root):
+        if _math.isinf(root) and _math.isfinite(x) and _math.isfinite(y):
+            scale = _math.ldexp(1.0, -512)
+            return _sqrtprod(scale * x, scale * y) / scale
+        return root
+    if root == 0.0:
+        if x != 0.0 and y != 0.0:
+            scale = _math.ldexp(1.0, 537)
+            return _sqrtprod(scale * x, scale * y) / scale
+        return root
+    # Recover the error in the squared root before applying the correction.
+    residual = _sumprod((x, root), (y, -root))
+    return root + residual / (2.0 * root)
+
+
+def _center_samples(data, mean):
+    centered = []
+    for sample in data:
+        centered.append(sample - mean)
+    return centered
+
+
+def correlation(x, y, /, *, method="linear"):
+    """Return Pearson's correlation coefficient of two sized numeric inputs.
+
+    Both inputs must support two traversals and report at least two samples.
+    The supported method is "linear".
+    """
+    n = len(x)
+    if len(y) != n:
+        raise StatisticsError("correlation requires that both inputs have same number of data points")
+    if n < 2:
+        raise StatisticsError("correlation requires at least two data points")
+    if method not in {"linear": None, "ranked": None}:
+        raise ValueError("Unknown method: " + repr(method))
+    if method == "ranked":
+        raise NotImplementedError("ranked correlation is not supported")
+
+    x_mean = _fsum(x) / n
+    y_mean = _fsum(y) / n
+    x = _center_samples(x, x_mean)
+    y = _center_samples(y, y_mean)
+    cross = _sumprod(x, y)
+    x_squares = _sumprod(x, x)
+    y_squares = _sumprod(y, y)
+    try:
+        return cross / _sqrtprod(x_squares, y_squares)
+    except ZeroDivisionError:
+        raise StatisticsError("at least one of the inputs is constant")
 
 
 # Geometric mean policy adapted from CPython Lib/statistics.py at v3.14.10.

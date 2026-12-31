@@ -94,11 +94,11 @@ open until process exit. No finalizer, GC hook, or resource registry is installe
 - Modes `r`, `w`, `x`, `a`, optional `+`, and binary markers, including repeated
   `b` markers accepted by CPython FileIO. Update `w+` reports mode `rb+`.
 - Bounded `read(size)`, `readinto(bytearray)`, bytes `write(data)`, seek/tell,
-  readable/writable/seekable, fileno, close, and context management. Reads with
-  omitted, None or negative size raise NotImplementedError. Inherited flush is a no-op while base-open;
-  inherited isatty returns False after checking closed state. Descriptor-aware
-  isatty and truncate, general buffer objects, custom openers and reinitialization
-  are not implemented. RawIOBase readinto/write defaults raise
+  readable/writable/seekable, fileno, descriptor-aware isatty, close, and context
+  management. Reads with omitted, None or negative size raise
+  NotImplementedError. Inherited flush is a no-op while base-open. Truncate,
+  general buffer objects, custom openers and reinitialization remain deferred.
+  RawIOBase readinto/write defaults raise
   NotImplementedError. Managed RawIOBase read/readall implementations use
   subclass readinto/read overrides; FileIO has a managed readall wrapper that
   calls the retained native FileIO.read directly. Unbounded FileIO.read remains
@@ -215,7 +215,7 @@ so a raw close failure can leave the public closed property false while the
 private flag prevents another close attempt. Attachment uses a reserved
 CloverVM attribute name in ordinary managed storage. Context entry checks the
 public closed property and treats AttributeError during lookup as absence.
-Line methods/iteration, text I/O and builtin open remain deferred.
+See [open support](python-deviations.md#open-supports-one-way-posix-streams) for the managed stream factory.
 
 
 ## BufferedWriter
@@ -250,4 +250,4 @@ in finally. The raw closed getter and truth conversion run under the writer's
 guard. The guard is released before invoking the public flush override.
 Raw-close errors take precedence over flush errors. The writer shares
 the reader's property and local close-flag behavior. Abandonment does not flush
-or close raw. Truncate, text streams and builtin open remain deferred.
+or close raw. Truncate remains deferred.

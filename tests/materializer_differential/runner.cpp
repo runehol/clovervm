@@ -1,14 +1,58 @@
 #include "runner.h"
 
+#include "bytecode/code_object.h"
 #include "jit/graph_builder.h"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
+#include <cstdint>
 
 namespace cl::jit::differential
 {
     namespace
     {
+        FrameLayout fixture_layout(const Fixture &fixture)
+        {
+            constexpr int32_t slot_bytes = sizeof(Value);
+            int32_t incoming = 0;
+            int32_t spills = 0;
+            int32_t outgoing = 0;
+            for(StackLocation location: fixture.slots)
+            {
+                const int32_t offset = location.byte_offset();
+                if(offset % slot_bytes != 0)
+                    throw FormatError("unaligned fixture stack offset");
+                const int32_t slot = offset / slot_bytes;
+                switch(location.kind())
+                {
+                    case StackLocationKind::IncomingParameter:
+                        if(slot < FrameHeaderSize)
+                            throw FormatError(
+                                "incoming parameter below frame header");
+                        incoming =
+                            std::max(incoming, slot - FrameHeaderSize + 1);
+                        break;
+                    case StackLocationKind::FrameHeader:
+                        if(slot < 0 || slot >= FrameHeaderSize)
+                            throw FormatError("invalid frame header offset");
+                        break;
+                    case StackLocationKind::SpillSlot:
+                        if(slot >= 0)
+                            throw FormatError("spill must be below FP");
+                        spills = std::max(spills, -slot);
+                        break;
+                    case StackLocationKind::OutgoingCallArgument:
+                        if(slot < 0)
+                            throw FormatError(
+                                "negative outgoing argument offset");
+                        outgoing = std::max(outgoing, slot + 1);
+                        break;
+                }
+            }
+            return FrameLayout(incoming, spills, outgoing);
+        }
+
         TransferSequence borrow(const Sequence &sequence)
         {
             TransferSequence result;
@@ -48,8 +92,8 @@ namespace cl::jit::differential
     FixtureInput build_input(CompilationSession &session,
                              const Fixture &fixture)
     {
-        GraphBuilder builder(session, IRLevel::MachineSSA);
-        FixtureInput input{};
+        auto builder = GraphBuilder::machine_ssa(session);
+        FixtureInput input{fixture_layout(fixture), nullptr, {}, {}};
         absl::flat_hash_map<uint64_t, Block *> targets;
         for(const auto &source: fixture.blocks)
         {
@@ -117,7 +161,7 @@ namespace cl::jit::differential
         CompilationSession session(thread);
         auto input = build_input(session, fixture);
         auto output = materialize_cfg(session, *input.graph, input.schedule,
-                                      fixture.scratch);
+                                      fixture.scratch, input.frame_layout, {});
         return serialize_result(fixture, input, output);
     }
 }  // namespace cl::jit::differential

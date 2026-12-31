@@ -110,7 +110,7 @@ AArch64 compiled code receives it in the reserved `x25` JIT thread register; it
 is not a block parameter or Snapshot position.
 
 For an outer function with parameters, the highest stack slot is the first
-parameter's `CodeObject::encode_reg(0)` slot. For a zero-parameter function, it
+parameter's `CodeObject::frame_offset_for_register(0)` slot. For a zero-parameter function, it
 is `FrameHeaderReturnPcOffset`, the highest frame-header slot. The outer
 `CodeObject` supplies the arity and frame dimensions needed to calculate this
 starting point.
@@ -139,9 +139,9 @@ can interpret positions without consulting the mutable translation
 environment.
 
 A decoded `BytecodeValueLocation` is either the accumulator or one signed frame
-offset. The decoder converts a bytecode register operand directly with
-`CodeObject::encode_reg()`; it does not classify the location as a parameter,
-local, or temporary and then require the tracker to reverse that classification.
+offset. The decoder uses `CodeObject::frame_offset_for_register()` to compute
+signed 32-bit offsets for explicit and implicit registers. Only explicit
+register operands are stored as signed bytes in the bytecode.
 The sign is semantically meaningful because locals and temporaries normally lie
 below `fp`. When inlining is added, the translation environment will compose
 this frame-relative coordinate with the active inline-frame prefix; the decoded

@@ -4,6 +4,7 @@ Run: python3.14 tests/host/test_statistics_geometric_mean.py [build-debug/src/cl
 Explicit per-fixture ULP budgets include inherited log/exp amplification; they
 are regression limits, not a universal accuracy claim. No custom coercion hooks.
 """
+import builtins
 from decimal import Decimal, localcontext
 import gc
 import importlib.util
@@ -14,6 +15,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 import weakref
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,7 +37,8 @@ def main():
     previous = sys.modules.get('_math')
     sys.modules['_math'] = math
     try:
-        managed_math = load('managed_math', ROOT / 'stdlib/math.py')
+        with patch.object(builtins, '__clover_runtime_type__', type, create=True):
+            managed_math = load('managed_math', ROOT / 'stdlib/math.py')
     finally:
         if previous is None:
             del sys.modules['_math']

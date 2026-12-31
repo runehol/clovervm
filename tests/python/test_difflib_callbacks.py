@@ -1,4 +1,4 @@
-from difflib import Match, SequenceMatcher, unified_diff
+from difflib import Match, SequenceMatcher, context_diff, unified_diff
 
 
 class Key:
@@ -185,8 +185,80 @@ def test_validation_callbacks():
             raise AssertionError('missing validation callback error')
 
 
+def test_context_diff_lazy_slices():
+    old = WatchedLines(['stale', 'old', 'z'])
+    new = WatchedLines(['a', 'new', 'z'])
+    delta = context_diff(old, new, n=0, lineterm='')
+    assert iter(delta) is delta
+    old.delta = delta
+    old.data[0] = 'a'
+    for line in ('*** ', '--- ', '***************', '*** 2 ****'):
+        assert next(delta) == line
+        assert old.slices == [] and new.slices == []
+    old.data[1] = 'old before slice'
+    assert next(delta) == '! old before slice'
+    assert old.slices == [(1, 1), (1, 2)] and new.slices == []
+    assert next(delta) == '--- 2 ----'
+    assert old.slices == [(1, 1), (1, 2), (2, 2)] and new.slices == []
+    new.data[1] = 'new before slice'
+    assert list(delta) == ['! new before slice']
+    assert new.slices == [(1, 1), (1, 2), (2, 2)]
+    assert next(delta, None) is None
+
+    unchanged = WatchedLines(['a', 'z'])
+    unchanged.failure = LookupError('unchanged side was sliced')
+    changed = ['a', 'b', 'z']
+    assert list(context_diff(unchanged, changed))[-3:] == ['  a', '+ b', '  z']
+    assert list(context_diff(changed, unchanged))[-4:] == [
+        '  a', '- b', '  z', '--- 1,2 ----\n']
+    assert unchanged.slices == []
+
+    old = WatchedLines(['a', 'gone', 'm', 'z'])
+    new = WatchedLines(['a', 'm', 'added', 'z'])
+    delta = context_diff(old, new)
+    assert list(delta)[4:] == [
+        '  a', '- gone', '  m', '  z', '--- 1,4 ----\n',
+        '  a', '  m', '+ added', '  z']
+    assert old.slices == [(0, 1), (1, 2), (2, 3), (3, 4)]
+    assert new.slices == [(0, 1), (1, 2), (2, 3), (3, 4)]
+
+
+def test_context_diff_terminal_errors():
+    old = WatchedLines(['old'])
+    for case in ((LookupError('slice failure'), LookupError),
+                 (StopIteration('slice failure'), RuntimeError)):
+        failure = case[0]
+        expected = case[1]
+        old.failure = failure
+        delta = context_diff(old, ['new'])
+        for line in ('*** \n', '--- \n', '***************\n', '*** 1 ****\n'):
+            assert next(delta) == line
+        try:
+            next(delta)
+        except BaseException as exc:
+            assert isinstance(exc, expected)
+            if expected is LookupError:
+                assert exc is failure
+        else:
+            raise AssertionError('missing context diff slice failure')
+        assert next(delta, None) is None
+
+    delta = context_diff(['keep', 'old', 2], ['keep', 'new', 3])
+    for line in ('*** \n', '--- \n', '***************\n', '*** 1,3 ****\n',
+                 '  keep', '! old'):
+        assert next(delta) == line
+    try:
+        next(delta)
+    except TypeError:
+        assert next(delta, None) is None
+    else:
+        raise AssertionError('bad context line did not fail on emission')
+
+
 test_junk_and_cache()
 test_lazy_slices()
 test_terminal_errors()
 test_match_repr()
 test_validation_callbacks()
+test_context_diff_lazy_slices()
+test_context_diff_terminal_errors()

@@ -2,11 +2,10 @@
 
 from _textio import TextIOBase, _C_INT_LIMIT, _C_INT_MIN, _SSIZE_LIMIT, _SSIZE_MIN
 from builtins import __clover_runtime_type__ as _runtime_type
+from sys import maxsize as _STR_MAX
 
 
 _BLOCK_SIZE = 1024
-# String lengths use CloverVM's signed tagged integers on 64-bit targets.
-_MAX_CONTENT_SIZE = 2**58 - 1
 _NEWLINE_KINDS = ("\r", "\n", "\r\n")
 _UNINITIALIZED = object()
 
@@ -212,8 +211,6 @@ class StringIO(TextIOBase):
         end = pos + size
         if end >= _SSIZE_LIMIT:
             raise OverflowError("new position too large")
-        if end > _MAX_CONTENT_SIZE:
-            raise OverflowError("StringIO contents exceed the VM string size limit")
 
         # Blocks store the written prefix. A missing block or unwritten suffix
         # reads as NUL within the logical size. Only touched blocks are stored.
@@ -246,6 +243,9 @@ class StringIO(TextIOBase):
             self._size = end
 
     def _read_range(self, start, end):
+        # CloverVM currently reports its string storage limit in sys.maxsize.
+        if end - start > _STR_MAX:
+            raise OverflowError("StringIO result exceeds the VM string size limit")
         blocks = self._blocks
         pieces = []
         while start < end:
@@ -272,18 +272,28 @@ class StringIO(TextIOBase):
         universal = mode == ""
         delimiter = "\n" if mode is None or universal else mode
         blocks = self._blocks
-        while start < end:
-            index = start // _BLOCK_SIZE
-            offset = start % _BLOCK_SIZE
-            stop = offset + (end - start)
-            if stop > _BLOCK_SIZE:
-                stop = _BLOCK_SIZE
+        first = start // _BLOCK_SIZE
+        last = (end - 1) // _BLOCK_SIZE
+        if end - start > _STR_MAX:
+            # A short line can precede a huge hole. Only stored blocks can
+            # contain a newline, and writes can create them in any order.
+            indices = []
+            for index in blocks:
+                if first <= index <= last:
+                    indices.append(index)
+            indices.sort()
+        else:
+            indices = range(first, last + 1)
+        for index in indices:
+            block_start = index * _BLOCK_SIZE
+            offset = start - block_start if index == first else 0
+            stop = end - block_start if index == last else _BLOCK_SIZE
             block = blocks.get(index, "")
             found = block.find(delimiter, offset, stop)
             if universal:
                 cr = block.find("\r", offset, stop)
                 if cr != -1 and (found == -1 or cr < found):
-                    after_cr = start + cr - offset + 1
+                    after_cr = block_start + cr + 1
                     if after_cr < end:
                         next_block = blocks.get(after_cr // _BLOCK_SIZE, "")
                         next_offset = after_cr % _BLOCK_SIZE
@@ -291,16 +301,15 @@ class StringIO(TextIOBase):
                             return after_cr + 1
                     return after_cr
             if found != -1:
-                return start + found - offset + str.__len__(delimiter)
+                return block_start + found + str.__len__(delimiter)
 
             # An explicit CRLF delimiter can straddle two blocks. A CR at
             # the size limit is returned as data without consuming the LF.
-            next_start = start + stop - offset
+            next_start = block_start + stop
             if (delimiter == "\r\n" and next_start < end and
                     str.__len__(block) == _BLOCK_SIZE and block[-1] == "\r" and
                     blocks.get(index + 1, "")[:1] == "\n"):
                 return next_start + 1
-            start = next_start
         return end
 
     def _read(self, size, line):

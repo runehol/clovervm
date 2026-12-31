@@ -125,3 +125,112 @@ struct CrossUnit
 
 void construct_cross_unit() { CrossUnit obj(1); }
 void safe_constructor_overload() { CrossUnit obj(1.0); }
+
+namespace cl
+{
+    struct ThreadState
+    {
+        bool safepoint_requested() const;
+        void poll_safepoint();
+    };
+}  // namespace cl
+
+bool safe_query(cl::ThreadState *thread)
+{
+    return thread->safepoint_requested();
+}
+void poll(cl::ThreadState *thread) { thread->poll_safepoint(); }
+void native_loop(cl::ThreadState *thread) { poll(thread); }
+
+namespace cl
+{
+    struct YoungBumpAllocator;
+    struct StableHeap
+    {
+        void allocate();
+    };
+}  // namespace cl
+
+void produce(cl::YoungBumpAllocator &heap);
+bool more();
+
+void allocating_loops(cl::ThreadState *thread, cl::YoungBumpAllocator &heap,
+                      cl::StableHeap &stable)
+{
+    produce(heap);
+    while(more())
+    {
+        if(more())
+            thread->poll_safepoint();
+        produce(heap);  // allocation
+    }
+    while(more())
+    {
+        thread->poll_safepoint();
+        produce(heap);
+        while(more())
+            stable.allocate();  // allocation
+    }
+    do
+    {
+        produce(heap);  // allocation
+        if(more())
+            continue;
+        thread->poll_safepoint();
+    }
+    while(more());
+    for(int i = 0; i < 3; ++i)
+    {
+        safe_query(thread);
+        poll(thread);
+        produce(heap);  // allocation
+    }
+    while(more())
+    {
+        if(more())
+        {
+            produce(heap);
+            return;
+        }
+        if(more())
+            continue;
+        stable.allocate();
+        thread->poll_safepoint();
+    }
+}
+
+void only_safepoints(cl::ThreadState *thread)
+{
+    while(more())
+    {
+        dispatch(1);
+        thread->poll_safepoint();
+    }
+}
+
+void range_loop(cl::StableHeap (&heaps)[4])
+{
+    for(auto &heap: heaps)
+        heap.allocate();  // allocation
+}
+
+void retry(cl::StableHeap &heap)
+{
+again:
+    heap.allocate();  // allocation
+    if(more())
+        goto again;
+}
+
+void exit_only(cl::StableHeap &heap)
+{
+    while(more())
+    {
+        if(more())
+        {
+            heap.allocate();
+            break;
+        }
+        (void) noexcept(heap.allocate());
+    }
+}

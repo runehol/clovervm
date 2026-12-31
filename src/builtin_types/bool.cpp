@@ -42,18 +42,17 @@ namespace cl
 
         TValue<Function> validator =
             CL_TRY(make_intrinsic_function(vm, validate_bool_new_class));
-        uint8_t validator_idx =
+        uint32_t validator_idx =
             CL_TRY(code.allocate_constant(validator.raw_value()));
         {
             CodeObjectBuilder::TemporaryReg callable(code);
             CL_TRY(code.emit_lda_constant(0, validator_idx));
-            CL_TRY(code.emit_star(0, callable));
+            CL_TRY(code.emit_star(0, callable[0]));
             {
-                CodeObjectBuilder::TemporaryReg args(
-                    code, 1, RegisterAlignment::CallFrame);
-                CL_TRY(code.emit_mov(0, args, 0));
+                CodeObjectBuilder::TemporaryReg args(code);
+                CL_TRY(code.emit_mov(0, args[0], 0));
                 // Reject invalid receivers before invoking truth callbacks.
-                CL_TRY(code.emit_call_positional(0, callable, args, 1));
+                CL_TRY(code.emit_call_positional(0, callable[0], args[0], 1));
             }
             CL_TRY(code.emit_ldar(0, 1));
             // Use ordinary managed truth dispatch and its rooted continuation.

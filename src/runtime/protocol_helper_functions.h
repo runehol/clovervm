@@ -16,12 +16,21 @@ namespace cl
     execute_attribute_read(ThreadState &thread, Value receiver,
                            const AttributeReadDescriptor &read);
 
-    // Look up the special method on the receiver's type. A missing method
-    // raises AttributeError. The optional argument survives descriptor binding.
+    enum class MissingSpecialMethod
+    {
+        RaiseAttributeError,
+        ReturnNotPresentOnLookupMiss,
+    };
+
+    // Look up the special method on the receiver's type. The optional
+    // argument survives descriptor binding. In lookup-miss mode, an
+    // AttributeError raised by the descriptor getter also counts as missing.
     [[nodiscard]] Value
     call_special_method(ThreadState &thread, Value receiver,
                         TValue<String> name,
-                        Value argument = Value::not_present());
+                        Value argument = Value::not_present(),
+                        MissingSpecialMethod missing =
+                            MissingSpecialMethod::RaiseAttributeError);
 
     [[nodiscard]] Expected<void>
     execute_descriptor_mutation(ThreadState &thread,

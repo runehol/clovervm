@@ -176,7 +176,7 @@ namespace cl
                    native_handle_detail::frame_handle_cell_count);
             thread->link_native_entry_frame(fp);
             layout->clear_interpreter_parameter_padding(fp);
-            Value &module_slot = fp[layout->encode_reg(0)];
+            Value &module_slot = fp[layout->frame_offset_for_register(0)];
             module_slot = Value::from_oop(module);
             clover_native_module_builder builder{thread, &module_slot};
             clover_context ctx = make_extension_context(thread, fp);

@@ -79,10 +79,11 @@ freeze them.
 
 Calls without expansion use `CallPositional` or `CallKeyword`. Attribute
 calls use `LoadMethod` followed by `CallMethodPositional` or
-`CallMethodKeyword`. Positional values are staged in an aligned
-outgoing argument span. Explicit keyword values occupy a separate temporary
-span so reordering cannot overwrite unread values. Names are a constant tuple
-of interned strings fixed by the instruction.
+`CallMethodKeyword`. Codegen saves the callable and, for a method,
+the receiver slot. It appends each argument as its value becomes available.
+Positional values come first, followed by explicit keyword values in source
+order. The instruction addresses the two spans independently. Names are a
+constant tuple of interned strings fixed by the instruction.
 
 For example, this caller:
 
@@ -95,25 +96,22 @@ generates the following body (`p0` is `f`):
 
 ```text
 Mov r0, p0
-LdaSmi 10
-Star r4
-LdaSmi 30
-Star r1
-LdaSmi 20
-Star r2
-CallKeyword r0, {r4:1}, kw_values={r1..r2}, kw=("c", "b"), keyword_call_ic[0]
+MovSmi r1, 10
+MovSmi r2, 30
+MovSmi r3, 20
+CallKeyword r0, {r1:1}, kw_values={r2..r3}, kw=("c", "b"), keyword_call_ic[0]
 Return
 ```
 
-Here `r4` starts the positional span; `r1` and `r2` hold the keyword values.
+Here `r1` holds the positional value and `r2` and `r3` hold the keyword values.
 The target signature determines where `c` and `b` are written. For a call with
 only positional arguments, codegen stages the outgoing values and emits
 `CallPositional`, with no keyword span or names tuple.
 
 These examples are taken from the bytecode printer, with offsets and unused
 epilogues omitted, compact `StarN` moves written as `Star rN`, and string
-constants shown by value where helpful. Register numbers include alignment
-padding and can differ with surrounding expressions.
+constants shown by value where helpful. Register numbers can differ with
+surrounding expressions.
 
 `FunctionCallAdaptation` selects the ordinary entry work:
 
@@ -165,9 +163,8 @@ resolving the target and before binding arguments.
 Two adjacent logical registers hold the tuple and dict. With the current
 register encoding they are `fp[containers_reg]` and `fp[containers_reg - 1]`.
 The callable, optional receiver, and both containers stay in the caller. Both
-instructions encode a target register, the first transport register, a
-legacy outgoing-anchor operand, and an expanded-call IC. The binder places
-the callee from the fixed caller extent.
+instructions encode a target register, the first transport register,
+and an expanded-call IC. The binder places the callee below the caller's frame.
 `CallExpanded` reads the callable from the target register. `CallMethodExpanded`
 also reads the receiver from the next logical register. The shared handler uses
 the container sizes for the argument counts and returns in the accumulator.
@@ -208,12 +205,12 @@ Ldar p2                          # kwargs
 BuildCallKeywords r0, r2         # Install a fresh keyword dict in r2.
 ToExactTuple r1                  # Reuse an exact tuple, otherwise iterate.
 Star r1                          # Conversion returns in the accumulator.
-CallExpanded r0, containers=r1, first_arg=r4, expanded_call_cache[0]
+CallExpanded r0, containers=r1, expanded_call_cache[0]
 Return
 ```
 
-`r1` and `r2` are the adjacent transport pair; `r4` is a separate aligned
-outgoing anchor. Keyword construction precedes tuple conversion. For
+`r1` and `r2` hold the tuple and dict.
+Keyword construction precedes tuple conversion. For
 `f(*args)` without keywords, the `Ldar`/`BuildCallKeywords` pair is replaced by
 `CreateDict {r2:0}` and `Star r2`; a fresh empty dict is still supplied.
 
@@ -239,7 +236,7 @@ Star r2
 AddCallKeyword r0, r2, "flag", r3
 Ldar p3                          # extra
 MergeCallKeywords r0, r2
-CallExpanded r0, containers=r1, first_arg=r4, expanded_call_cache[0]
+CallExpanded r0, containers=r1, expanded_call_cache[0]
 Return
 ```
 
@@ -290,22 +287,21 @@ Star r1
 Ldar p1                          # first
 BuildCallKeywords r0, r2
 Mov r5, p2                       # left
-CallPositional r5, {r6:0}, call_ic[0]
+CallPositional r5, {r5:0}, call_ic[0]
 Star r3
 Mov r5, p3                       # right
-CallPositional r5, {r6:0}, call_ic[1]
+CallPositional r5, {r5:0}, call_ic[1]
 Star r4
 AddCallKeyword r0, r2, "a", r3
 AddCallKeyword r0, r2, "b", r4
 Ldar p4                          # last
 MergeCallKeywords r0, r2
-CallExpanded r0, containers=r1, first_arg=r4, expanded_call_cache[0]
+CallExpanded r0, containers=r1, expanded_call_cache[0]
 Return
 ```
 
 If `first` already contains `a`, both `left()` and `right()` have run when the
-first Add fails; `last` has not been processed. In this bytecode the legacy
-anchor reuses `r4` after its value dies at insertion. Positional-versus-keyword
+first insertion fails, before processing `last`. Positional-versus-keyword
 parameter conflicts are detected later by binding.
 
 String-subclass keyword keys are copied to exact strings using their stored
@@ -466,8 +462,8 @@ def caller(obj, args, kwargs):
     return obj.m(*args, **kwargs)
 ```
 
-codegen resolves the method and saves its pair in `r0` and `r1`, builds
-the tuple and dict in `r2` and `r3`, and uses `r4` as the outgoing anchor:
+codegen saves the method pair in `r0` and `r1`, then builds the tuple and
+dict in `r2` and `r3`. The call reads those four registers.
 
 ```text
 Mov r0, p0
@@ -477,7 +473,7 @@ Ldar p2
 BuildCallKeywords r0, r3
 ToExactTuple r2
 Star2
-CallMethodExpanded {r0..r1}, containers=r2, first_arg=r4, expanded_call_cache[0]
+CallMethodExpanded {r0..r1}, containers=r2, expanded_call_cache[0]
 Return
 ```
 

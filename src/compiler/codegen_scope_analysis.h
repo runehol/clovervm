@@ -1,6 +1,7 @@
 #ifndef CL_CODEGEN_SCOPE_ANALYSIS_H
 #define CL_CODEGEN_SCOPE_ANALYSIS_H
 
+#include "bytecode/code_object.h"
 #include "compiler/ast.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
@@ -39,7 +40,7 @@ namespace cl
     {
         Value name = Value::None();
         BindingScope scope = BindingScope::Global;
-        uint32_t local_slot_idx = 0;
+        RegisterIndex local_slot_idx = 0;
         Presence initial_presence = Presence::Missing;
         // Required by checked accesses or GC-visible normal-flow joins.
         bool needs_entry_clear = false;
@@ -49,7 +50,7 @@ namespace cl
     {
         BindingScope scope = BindingScope::Global;
         Presence presence = Presence::Maybe;
-        uint32_t slot_idx = 0;
+        RegisterIndex slot_idx = 0;
     };
 
     struct ScopeAnalysis

@@ -3,6 +3,7 @@
 
 #include "jit/compilation_session.h"
 #include "jit/instruction.h"
+#include "jit/reference_map.h"
 #include "jit/side_exit_region_id.h"
 
 #include <cassert>
@@ -11,6 +12,7 @@
 #include <cstdint>
 #include <span>
 #include <utility>
+#include <vector>
 
 namespace cl::jit
 {
@@ -34,12 +36,18 @@ namespace cl::jit
     class GraphBuilder
     {
     public:
-        GraphBuilder(CompilationSession &session, IRLevel ir_level);
+        static GraphBuilder core(CompilationSession &session);
+        static GraphBuilder machine_ssa(CompilationSession &session);
+        static GraphBuilder machine(CompilationSession &session,
+                                    std::vector<ReferenceMap> reference_maps);
 
         GraphBuilder(const GraphBuilder &) = delete;
         GraphBuilder &operator=(const GraphBuilder &) = delete;
         GraphBuilder(GraphBuilder &&) = delete;
         GraphBuilder &operator=(GraphBuilder &&) = delete;
+
+        // MachineSSA reserves empty maps. Machine receives the completed array.
+        ReferenceMapId emplace_reference_map();
 
         Block *make_block();
         void append_block(Block *block);
@@ -101,6 +109,8 @@ namespace cl::jit
         ControlFlowGraph *finalize();
 
     private:
+        GraphBuilder(CompilationSession &session, IRLevel ir_level,
+                     std::vector<ReferenceMap> reference_maps);
         void assert_can_build() const;
         void assert_can_mutate(const Block *block) const;
 

@@ -24,8 +24,6 @@ namespace cl::jit::differential
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -8});
         const PhysicalLocation other =
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -16});
-        const PhysicalLocation alias =
-            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -8});
     }  // namespace
 
     TEST(JitMaterializerVerification, SwapRestoresIdentityButKeepsRequirements)
@@ -37,11 +35,11 @@ namespace cl::jit::differential
         EXPECT_EQ(storage(GPR64Raw, x1), summary.origin(storage(GPR64Raw, x1)));
     }
 
-    TEST(JitMaterializerVerification, ParallelFanOutReadsBeforeAliasedOverwrite)
+    TEST(JitMaterializerVerification, ParallelFanOutReadsBeforeOverwrite)
     {
         const Sequence exit = {{{GPR64Raw, x1, slot}}};
         const Sequence arm = {
-            {{SIMD64, d3, alias}, {GPR64Raw, alias, x2}, {GPR64Raw, slot, x1}}};
+            {{SIMD64, d3, slot}, {GPR64Raw, slot, x2}, {GPR64Raw, slot, x1}}};
         const Summary summary = summarize(exit, arm);
         ASSERT_EQ(2u, summary.origins.size());
         EXPECT_EQ(storage(GPR64Raw, x1), summary.origin(storage(GPR64Raw, x2)));
@@ -56,7 +54,7 @@ namespace cl::jit::differential
     TEST(JitMaterializerVerification, MixedCycleUsesIncomingSlotTypes)
     {
         const Sequence cycle = {
-            {{GPR64Raw, slot, other}, {SIMD64, other, alias}}};
+            {{GPR64Raw, slot, other}, {SIMD64, other, slot}}};
         const Summary summary = summarize({}, cycle);
         EXPECT_EQ(storage(GPR64Raw, slot),
                   summary.origin(storage(GPR64Raw, other)));
@@ -70,16 +68,16 @@ namespace cl::jit::differential
         const Sequence first = {{{GPR64Raw, x1, slot}}};
         const PhysicalLocation d4 =
             PhysicalLocation::reg({RegisterClass::SIMD, 4});
-        const Sequence second = {{{SIMD64, alias, d3}}, {{SIMD64, d4, d3}}};
+        const Sequence second = {{{SIMD64, slot, d3}}, {{SIMD64, d4, d3}}};
         EXPECT_THROW(summarize(first, second), FormatError);
     }
 
     TEST(JitMaterializerVerification, AcceptsRepeatedLoadsAndRegisterReuse)
     {
         const Summary input =
-            summarize({{{GPR64Raw, slot, x1}, {GPR64Raw, alias, x2}}}, {});
+            summarize({{{GPR64Raw, slot, x1}, {GPR64Raw, slot, x2}}}, {});
         JointVerifier loads(input, scratch);
-        loads.load(x1.reg(), alias.stack());
+        loads.load(x1.reg(), slot.stack());
         loads.load(x2.reg(), slot.stack());
         loads.finish();
 
@@ -144,12 +142,12 @@ namespace cl::jit::differential
     TEST(JitMaterializerVerification, MixedCycleChecksTypeThroughStackOverwrite)
     {
         const Summary input =
-            summarize({{{GPR64Raw, slot, other}, {SIMD64, other, alias}}}, {});
+            summarize({{{GPR64Raw, slot, other}, {SIMD64, other, slot}}}, {});
         JointVerifier verifier(input, scratch);
         verifier.load(scratch.simd.saved, other.stack());
         verifier.load(scratch.gpr.temporary, slot.stack());
         verifier.store(other.stack(), scratch.gpr.temporary);
-        verifier.store(alias.stack(), scratch.simd.saved);
+        verifier.store(slot.stack(), scratch.simd.saved);
         verifier.finish();
 
         JointVerifier stale(input, scratch);

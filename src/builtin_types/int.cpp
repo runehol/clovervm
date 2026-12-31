@@ -400,6 +400,60 @@ namespace cl
         return convert_to_exact_int(thread, self);
     }
 
+    [[nodiscard]] static Value native_int_round(ThreadState *thread, Value self,
+                                                Value ndigits)
+    {
+        if(!is_intlike_value(self))
+        {
+            return thread->set_pending_builtin_exception_string(
+                L"TypeError", L"int.__round__ expects an int receiver");
+        }
+        if(ndigits.is_none())
+        {
+            return convert_to_exact_int(thread, self);
+        }
+        if(!is_intlike_value(ndigits))
+        {
+            return thread->set_pending_builtin_exception_string(
+                L"TypeError", L"ndigits must be an integer");
+        }
+
+        SmiViewStorage precision_storage;
+        ConstBigIntView precision =
+            intlike_value_bigint_view(ndigits, &precision_storage);
+        if(precision.signum >= 0)
+        {
+            return convert_to_exact_int(thread, self);
+        }
+        SmiViewStorage number_storage;
+        size_t number_bits = bigint_abs_bit_length(
+            intlike_value_bigint_view(self, &number_storage));
+        // For k > floor(bit_length / 3), 10**k > 2**(3*k) > 2*abs(self).
+        // Compare before taking the magnitude of an arbitrary-size precision.
+        if(precision.n_digits > sizeof(uint64_t) / sizeof(digit_t))
+        {
+            return Value::from_smi(0);
+        }
+        precision.signum = 1;
+        uint64_t exponent = CL_TRY(bigint_to_uint64(thread, precision));
+        if(exponent > number_bits / 3)
+        {
+            return Value::from_smi(0);
+        }
+
+        StackRoot<> receiver(thread, self);
+        StackRoot<> power(thread, CL_TRY(bigint_pow10(thread, exponent)));
+        SmiViewStorage power_storage;
+        Value quotient = CL_TRY(bigint_nearest_quotient(
+            thread,
+            intlike_value_bigint_view(receiver.value(), &number_storage),
+            exact_int_value_bigint_view(power.value(), &power_storage)));
+        SmiViewStorage quotient_storage;
+        return CL_TRY(bigint_mul(
+            thread, exact_int_value_bigint_view(quotient, &quotient_storage),
+            exact_int_value_bigint_view(power.value(), &power_storage)));
+    }
+
     [[nodiscard]] static Value native_int_conjugate(ThreadState *thread,
                                                     Value self)
     {
@@ -2430,6 +2484,10 @@ namespace cl
                                      L"Return self as an exact int."),
             builtin_intrinsic_method(L"__ceil__", native_int_ceil,
                                      L"Return self as an exact int."),
+            with_defaults(
+                builtin_intrinsic_method(L"__round__", native_int_round,
+                                         L"Round self to a given precision."),
+                int_pow_defaults.value()),
             builtin_intrinsic_method(L"is_integer", native_int_is_integer,
                                      L"Return True for integers."),
             builtin_intrinsic_method(L"conjugate", native_int_conjugate,

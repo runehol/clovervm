@@ -9,6 +9,7 @@
 #include "runtime/fatal.h"
 
 #include <cassert>
+#include <cstdint>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -139,6 +140,14 @@ namespace cl::jit
         LocationRequirement requirement;
     };
 
+    // A fixed reservation at Late. Its type describes the access, not a
+    // value that can supply uses.
+    struct Clobber
+    {
+        PhysicalLocation location;
+        AllocationType type;
+    };
+
     class InstructionAllocationConstraints
     {
     public:
@@ -147,7 +156,7 @@ namespace cl::jit
             std::vector<ProgramValueUseConstraint> input_overrides = {},
             std::optional<ResultConstraint> result_override = std::nullopt,
             std::vector<TemporaryConstraint> temporaries = {},
-            RegisterSet clobbers = {});
+            std::vector<Clobber> clobbers = {});
 
         void validate(const CompilationStorage &storage) const;
 
@@ -168,14 +177,14 @@ namespace cl::jit
             return temporaries_;
         }
 
-        const RegisterSet &clobbers() const { return clobbers_; }
+        const std::vector<Clobber> &clobbers() const { return clobbers_; }
 
     private:
         InstructionId instruction_;
         std::vector<ProgramValueUseConstraint> input_overrides_;
         std::optional<ResultConstraint> result_override_;
         std::vector<TemporaryConstraint> temporaries_;
-        RegisterSet clobbers_;
+        std::vector<Clobber> clobbers_;
     };
 
     class AllocationConstraints
@@ -183,9 +192,13 @@ namespace cl::jit
     public:
         AllocationConstraints(
             AllocationTarget target,
-            std::vector<InstructionAllocationConstraints> instruction_overrides)
+            std::vector<InstructionAllocationConstraints> instruction_overrides,
+            uint32_t incoming_parameter_slots = 0,
+            uint32_t outgoing_argument_slots = 0)
             : target_(std::move(target)),
-              instruction_overrides_(std::move(instruction_overrides))
+              instruction_overrides_(std::move(instruction_overrides)),
+              incoming_parameter_slots_(incoming_parameter_slots),
+              outgoing_argument_slots_(outgoing_argument_slots)
         {
         }
 
@@ -197,9 +210,21 @@ namespace cl::jit
             return instruction_overrides_;
         }
 
+        // Number of Value slots, excluding alignment padding.
+        uint32_t incoming_parameter_slots() const
+        {
+            return incoming_parameter_slots_;
+        }
+        uint32_t outgoing_argument_slots() const
+        {
+            return outgoing_argument_slots_;
+        }
+
     private:
         AllocationTarget target_;
         std::vector<InstructionAllocationConstraints> instruction_overrides_;
+        uint32_t incoming_parameter_slots_;
+        uint32_t outgoing_argument_slots_;
     };
 
     AllocationType

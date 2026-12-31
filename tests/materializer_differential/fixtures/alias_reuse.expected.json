@@ -3,9 +3,10 @@
     {
       "id": 0,
       "body": [
-        ["mov", "x3", "x1"],
-        ["store", "dstack1", "d0"],
-        ["store", "xstack2", "x2"]
+        ["load", "x3", "xstack1"],
+        ["store", "xstack0", "x1"],
+        ["store", "xstack2", "x2"],
+        ["store", "dstack1", "d0"]
       ],
       "terminator": {"kind": "terminal", "id": 1}
     }

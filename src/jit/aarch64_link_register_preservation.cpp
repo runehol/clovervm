@@ -9,10 +9,14 @@ namespace cl::jit
 {
     namespace
     {
-        constexpr bool emits_native_call(InstructionKind kind)
+        constexpr bool may_emit_call(InstructionKind kind)
         {
-            return kind == InstructionKind::TrustedHandlerCall ||
-                   kind == InstructionKind::BoxF64;
+            return kind == InstructionKind::ManagedCallWithRefMap ||
+                   kind == InstructionKind::ManagedClosureCallWithRefMap ||
+                   kind == InstructionKind::NativeCallWithRefMap ||
+                   kind == InstructionKind::NoSafepointCall ||
+                   kind == InstructionKind::BoxF64 ||
+                   kind == InstructionKind::PollWithRefMap;
         }
     }  // namespace
 
@@ -28,7 +32,7 @@ namespace cl::jit
         {
             for(Instruction instruction: block->instructions())
             {
-                has_call |= emits_native_call(instruction.kind());
+                has_call |= may_emit_call(instruction.kind());
             }
         }
         if(!has_call)

@@ -131,19 +131,10 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(compare.compare_actions(data),
                          ("feasible", [True, False, False, True, True]))
 
-    def test_frame_space_for_actions(self):
+    def test_fixed_offsets_do_not_reduce_spill_space(self):
         data = fixture("allocation-spill-reuse")
-        cell = data["target"]["fixed_cells"][0]
-        minimum = -(2**31)
-        cell["byte_offset"] = minimum
-        self.assertEqual(compare.compare_actions(data), ("rejected", []))
-        cell["byte_offset"] += 32 * len(data["actions"])
+        data["target"]["fixed_cells"][0]["byte_offset"] = -(2**31)
         self.assertEqual(compare.compare_actions(data), ("feasible", [True, True, True]))
-        cell["byte_offset"] -= 1
-        self.assertEqual(compare.compare_actions(data), ("rejected", []))
-        data["actions"] = []
-        cell["byte_offset"] = minimum
-        self.assertEqual(compare.compare_actions(data), ("feasible", []))
 
     def test_spill_width_freshness_and_interference(self):
         data = fixture("allocation-spill-reuse")
@@ -180,7 +171,7 @@ class PlacementTests(unittest.TestCase):
 
     def test_fixed_cell_width_checked_before_placement(self):
         data = fixture("allocation-spill-reuse")
-        data["target"]["fixed_cells"].append({"byte_offset": -8, "size": 4})
+        data["target"]["fixed_cells"].append({"kind": "incoming_parameter", "byte_offset": -8, "size": 4})
         data["live_ranges"] = data["live_ranges"][:1]
         data["live_ranges"][0]["occurrences"][0]["requirement"] = "xstack0"
         data["actions"] = [place(1, "xstack1"), place(1, "xstack0")]
@@ -293,7 +284,7 @@ class SplitComparisonTests(unittest.TestCase):
 
     def test_publication_presence(self):
         with self.assertRaises(ValueError):
-            self.compare_report(dict(self.report, publication_error="frame_offset_overflow"))
+            self.compare_report(dict(self.report, publication_error="unsupported_spill_width"))
         self.complete_fanout()
         modified = deepcopy(self.report)
         del modified["publication"]
@@ -365,7 +356,7 @@ class PublicationTests(unittest.TestCase):
             {"position": 4, "moves": [["x0", "xstack1"]]}])
         data["target"]["fixed_cells"][0]["byte_offset"] = 2**31 - 8
         self.assertEqual(compare.compare(data), "feasible")
-        self.assertEqual(self.report(data)["publication_error"], "frame_offset_overflow")
+        self.assertIn("publication", self.report(data))
 
     def test_width_restriction_only_applies_to_spills(self):
         data = fixture("allocation-spill-reuse")

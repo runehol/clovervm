@@ -45,7 +45,7 @@ namespace cl::jit
             const PhysicalRegister fixed(cls, 2);
             EXPECT_FALSE(pool.members().contains(fixed));
             EXPECT_TRUE(target.valid_fixed(type, PhysicalLocation::reg(fixed)));
-            EXPECT_TRUE(target.valid_fixed(type, spill(-8)));
+            EXPECT_FALSE(target.valid_fixed(type, spill(-8)));
             EXPECT_FALSE(target.valid_fixed(
                 type,
                 PhysicalLocation::reg(cls == RegisterClass::GPR ? d0 : x0)));
@@ -106,15 +106,16 @@ namespace cl::jit
     TEST(JitAllocationType, StackIdentityUsesExtentAndPreservesAccessMetadata)
     {
         const PhysicalLocation local =
-            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -56});
+            PhysicalLocation::stack({StackLocationKind::FrameHeader, -56});
         const PhysicalLocation slot = spill(-56);
         const Storage x = storage(GPR64Raw, slot);
         const Storage d = storage(SIMD64, local);
-        EXPECT_EQ(x, d);
-        EXPECT_TRUE(interferes(x, d));
-        EXPECT_EQ((StackExtent{-56, 8}), std::get<StackExtent>(d));
-        EXPECT_FALSE(local.exactly_matches(slot));
-        EXPECT_EQ(StackLocationKind::LocalOrTemporary, local.stack().kind());
+        EXPECT_NE(x, d);
+        EXPECT_FALSE(interferes(x, d));
+        EXPECT_EQ(x, storage(SIMD64, slot));
+        EXPECT_EQ((StackExtent{local.stack(), 8}), std::get<StackExtent>(d));
+        EXPECT_NE(local, slot);
+        EXPECT_EQ(StackLocationKind::FrameHeader, local.stack().kind());
         EXPECT_EQ(StackLocationKind::SpillSlot, slot.stack().kind());
     }
 
@@ -124,8 +125,10 @@ namespace cl::jit
         const Storage x = storage(GPR64Raw, spill(-8));
         const Storage q = storage(SIMD128, spill(-8));
         const Storage next = storage(SIMD64, spill(0));
-        EXPECT_EQ((StackExtent{-8, 4}), std::get<StackExtent>(w));
-        EXPECT_EQ((StackExtent{-8, 16}), std::get<StackExtent>(q));
+        EXPECT_EQ((StackExtent{{StackLocationKind::SpillSlot, -8}, 4}),
+                  std::get<StackExtent>(w));
+        EXPECT_EQ((StackExtent{{StackLocationKind::SpillSlot, -8}, 16}),
+                  std::get<StackExtent>(q));
         EXPECT_NE(w, x);
         EXPECT_TRUE(interferes(w, x));
         EXPECT_TRUE(interferes(x, w));
@@ -141,12 +144,10 @@ namespace cl::jit
 
     TEST(JitTransferSequence, MixedCycleReadsBeforeRetypingAliasedSlots)
     {
-        const PhysicalLocation alias =
-            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -8});
         const ParallelTransfer swap{{GPR64Raw, spill(-8), spill(-16)},
-                                    {SIMD64, spill(-16), alias}};
+                                    {SIMD64, spill(-16), spill(-8)}};
         const ParallelTransfer undo{{SIMD64, spill(-8), spill(-16)},
-                                    {GPR64Raw, spill(-16), alias}};
+                                    {GPR64Raw, spill(-16), spill(-8)}};
         verify_transfer_sequence({swap}, {undo});
         verify_transfer_sequence({}, {swap, undo});
         EXPECT_DEATH(verify_transfer_sequence({swap}, {swap}),
@@ -177,11 +178,9 @@ namespace cl::jit
 
     TEST(JitTransferSequence, DuplicateDestinationsUseStorageIdentity)
     {
-        const PhysicalLocation alias =
-            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -8});
         const ParallelTransfer writes{
             {GPR64Raw, PhysicalLocation::reg(x0), spill(-8)},
-            {SIMD64, PhysicalLocation::reg(d0), alias}};
+            {SIMD64, PhysicalLocation::reg(d0), spill(-8)}};
         EXPECT_DEATH(verify_transfer_sequence({writes}, {}),
                      "duplicate JIT transfer destination");
         const PhysicalLocation reg = PhysicalLocation::reg(x0);
@@ -210,9 +209,9 @@ namespace cl::jit
 
     TEST(JitAllocationType, ByteExtentsWidenBeforeAddingAccessWidth)
     {
-        EXPECT_EQ((StackExtent{INT32_MIN, 8}),
+        EXPECT_EQ((StackExtent{{StackLocationKind::SpillSlot, INT32_MIN}, 8}),
                   std::get<StackExtent>(storage(GPR64Raw, spill(INT32_MIN))));
-        EXPECT_EQ((StackExtent{INT32_MAX, 16}),
+        EXPECT_EQ((StackExtent{{StackLocationKind::SpillSlot, INT32_MAX}, 16}),
                   std::get<StackExtent>(storage(SIMD128, spill(INT32_MAX))));
         EXPECT_TRUE(interferes(storage(SIMD128, spill(INT32_MAX - 4)),
                                storage(GPR64Raw, spill(INT32_MAX))));

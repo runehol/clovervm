@@ -7,17 +7,16 @@
 | Implementation | Partial |
 | Scope | AArch64 compiled managed argument transport, call adaptation, cross-engine entry, return, and safepoint placement |
 | Owning layers | Call-site lowering owns guarded Python adaptation; the AArch64 backend owns argument and result locations; transition adapters own cross-engine reshuffling; the generic allocator and materializer implement the resulting fixed-location constraints and transfers |
-| Validated against | Bounded entry and recovery checked against `f97258db` (2026-12-04) |
+| Validated against | Bounded entry and recovery checked against `f97258db` (2026-12-04). Compiled entry and reference maps at `308bad6e` (2026-12-27) |
 | Supersedes | N/A |
 | Builds on | [CloverVM Function Calling Convention](function-calling-convention.md) |
 
 The implemented boundary enters published AArch64 code from the interpreter
 and supports normal return and side-exit recovery. Entry accepts up to eight
-logical parameters. The [entry check](../src/jit/aarch64_jit_entry.h)
-requires enough Value slots below FP for the larger of the interpreter
-frame extent and the published JIT spill extent. The two layouts
+logical parameters. The interpreter and compiled layouts
 [reuse the same storage](jit-register-allocation.md#managed-jit-frame).
-A pending safepoint uses interpreted `Enter`.
+[Compiled entry](../src/runtime/interpreter.cpp) bypasses interpreted
+`Enter`. A pending safepoint request waits for the next poll.
 Automatic tiering is opt-in. Stack-passed parameters and direct calls
 between compiled Python functions are future work. The compiled-call
 transport sections below describe that future design.
@@ -75,21 +74,51 @@ out of the primary argument, result, and temporary register.
 
 ## Planned Compiled Argument Window
 
-The caller reserves the target's complete ABI-padded canonical parameter
-window, including cells for parameters transported in registers. Canonical
-cells zero through seven therefore exist even when they are not current at the
-call transition. Parameters beyond seven are written directly to their
-ordinary canonical outgoing cells.
+Core presents the adapted arguments in logical parameter order. The
+physical calling convention is opaque to Core and independent of the
+interpreter's parameter layout. Each target assigns argument registers,
+stack order, offsets, alignment and padding according to its platform
+ABI. The generic allocator sees fixed locations and clobbers. It does
+not compute an ABI layout from a Python argument index.
 
-Moving the managed frame pointer reinterprets overflow cells as the callee's
-incoming parameter cells without copying them. Caller-relative
-`OutgoingCallArgument` offsets and callee-relative `IncomingParameter` offsets
-belong to different frame coordinate systems. Their numeric values need not be
-equal. The frame-transition equation derived from the first argument position
-and padded callee arity establishes that they refer to the same physical cells.
+For AArch64, follow the [AAPCS64 parameter passing rules](https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst#parameter-passing)
+for eight-byte tagged arguments. Use a reserved call frame as in
+[LLVM's AArch64 backend](https://github.com/llvm/llvm-project/blob/main/llvm/lib/Target/AArch64/AArch64FrameLowering.cpp#L613-L625).
+Reserve the maximum outgoing stack argument space once per activation.
+The first stacked argument starts at the call-time SP and subsequent
+arguments occupy increasing addresses. Padding follows the arguments.
 
-Canonical homes for register parameters become current only when interpreter
-entry, recovery, or root publication requires synchronization.
+Today the managed stack is separate. Use a logical call SP derived from
+the managed FP in `x21`. Native `sp` and `x29` retain their platform roles.
+On a unified stack the intent is to use `x29` as FP and adjust `sp` in the
+prologue and epilogue. Actual native calls always obey the platform ABI
+on the native stack. A managed-stack address cannot stand in for native SP.
+
+For a compiled managed call, let S be the caller's spill extent in bytes
+and M the largest number of stacked eight-byte arguments at any managed
+call in the function. With the planned four-word managed header immediately
+below the call-time SP, the layout in bytes is
+
+```text
+outgoing_bytes = align_up(8 * M, 16)
+call_sp        = caller_fp - align_up(S, 16) - outgoing_bytes
+callee_fp      = call_sp - 32
+argument i     = call_sp + 8 * (i - 8)       for i >= 8
+               = callee_fp + 32 + 8 * (i - 8)
+```
+
+For ten parameters, arguments 0 through 7 travel in registers. Argument 8
+is at `[call_sp]` and argument 9 at `[call_sp + 8]`. Their incoming
+locations are `[callee_fp + 32]` and `[callee_fp + 40]`. A smaller call
+uses the same base. The caller can reuse the area after return.
+
+Keep register arguments out of the compiled stack argument area.
+[Interpreter frames](callee-owned-frame-convention.md) have their own
+canonical homes in descending order. Entry adapters and recovery must
+establish the destination layout, including space for those homes, before
+publishing it. They cannot reinterpret the compiled argument area as a
+complete interpreter parameter window. The current eight-parameter limit
+remains until those paths support overflow.
 
 ## Planned Guarded Call Adaptation
 
@@ -116,11 +145,11 @@ locations:
 ```text
 caller argument 0..7  -> Use FixedLocation(x0..x7)
 caller argument 8..N  -> Use FixedLocation(
-                              OutgoingCallArgument(caller_frame_offset))
+                              OutgoingCallArgument(argument_offset))
 
 callee parameter 0..7 -> Def FixedLocation(x0..x7)
 callee parameter 8..N -> Def FixedLocation(
-                              IncomingParameter(callee_frame_offset))
+                              IncomingParameter(32 + argument_offset))
 
 bare return result      -> FixedLocation(x0)
 managed return result   -> FixedLocation(x0)
@@ -128,6 +157,18 @@ managed return PC       -> FixedLocation(x22)
 managed return CodeObject -> FixedLocation(x24)
 managed previous fp     -> AnyLocation
 ```
+
+Ordinary arguments are Early uses. Only a closure call has an additional
+Early input in `x20` for the closure tuple. Both families define their
+result Late in `x0`. The closure consumes no ordinary argument slot.
+Machine IR supports stack arguments for both managed call families.
+Interpreter entry remains limited to eight parameters.
+
+For argument `i >= 8`, let `argument_offset = 8 * (i - 8)`. The
+[stack locations](jit-reference-maps.md#stack-areas) use different bases.
+The caller stores at that offset from its managed call-time SP. The
+callee uses the complete FP-relative displacement, including the
+32-byte header. Only the caller's outgoing area needs late resolution.
 
 `x25` does not appear as an allocation constraint because it is not an
 allocated value. Managed calls inherit the active thread context. Native-helper
@@ -139,22 +180,31 @@ The ordinary GPR allocation set is `x0` through `x15`, followed by `x19`,
 are backend scratch; `x18` is platform-reserved; `x21` and `x25` are fixed JIT
 context; and `x29`, `x30`, and `sp` keep their architectural roles.
 
-Caller-saved registers are ordinary call clobbers. The generic allocator may
-split surrounding live ranges and the generic materializer schedules the
-required register shuffles and overflow stores. Python adaptation semantics do
-not enter the allocator.
+Mapped calls reserve every allocatable register at Late, including the
+fixed result in `x0`. Every mapped call also clobbers the entire
+[outgoing argument area](jit-reference-maps.md#outgoing-argument-locations)
+at Late, including slots used only by larger calls. Alignment padding is
+excluded. Polls and non-collecting native calls preserve the area.
+The generic materializer schedules register shuffles and overflow stores.
+The return constraints on `x22` and `x24` above describe interpreter
+continuations. A direct compiled call takes no fixed `x24` input.
 
 ## Restricted Trusted-Handler Calls
 
-The implemented native-call boundary accepts registered trusted handlers that
-do not safepoint, raise, or call Python. Allocation alone is permitted. The
-platform ABI is:
+The bytecode translator emits `NoSafepointCall` for registered trusted
+handlers with one to three arguments that do not safepoint, raise, or call
+Python. Allocation alone is permitted. The AArch64 backend supports the
+following register convention for `NoSafepointCall`:
 
 ```text
 x0      = ThreadState * copied from fixed x25
-x1..x3 = one through three tagged handler arguments
-x0      = tagged handler result
+x1..x7 = zero through seven explicit tagged arguments
+x0      = tagged result
 ```
+
+Calls with more than seven explicit arguments are valid IR. AArch64
+constraint construction returns `UnsupportedNativeCallArity` before
+allocation because native stack arguments are not yet supported.
 
 Each argument is an Early use with a `FixedLocation` requirement in its
 ABI register. The result is a Late definition in `x0`. The call clobbers
@@ -164,15 +214,16 @@ value across the call in a surviving register or an ordinary JIT spill slot.
 These calls cannot trigger a safepoint. Spilling a tagged value does not
 by itself make that value visible to the collector.
 
-A graph containing a native call is non-leaf. After side-exit lowering, MachineSSA
-IR stores incoming `x30` in the compiled-return frame-header slot at function
-entry and restores it immediately before each normal return. The save and
+A graph containing a call or poll is non-leaf. After Core lowering,
+the backend inserts MachineSSA instructions to save incoming `x30` in the compiled-return frame-header slot at function
+entry and restore it immediately before each normal return. The save and
 restores are explicit `MachineState` effects, not hidden emitter behavior. Leaf
 graphs retain their prologue-free return shape. The initial pass does not
 shrink-wrap this preservation.
 
 The [AArch64 link-register preservation pass](../src/jit/aarch64_link_register_preservation.cpp)
-preserves LR across both `TrustedHandlerCall` and `BoxF64`. The backend
+accounts for both managed call forms, both native call forms, the
+`BoxF64` stub and the poll slow path. The backend
 supplies [operand locations and clobbers](../src/jit/aarch64_allocation_constraints.cpp)
 for each lowering. The register allocator uses those constraints to decide
 where to split and spill.
@@ -226,7 +277,8 @@ checks eligibility and the thunk loads fixed parameter offsets.
 A future direct JIT-to-interpreter call adapter would:
 
 ```text
-store the first min(arity, 8) registers from x0..x7 into canonical cells
+establish space for the complete interpreter frame
+place register and stacked arguments in canonical interpreter cells
 install x24 as the current CodeObject
 install x22 as the interpreter pc
 publish the managed frame frontier
@@ -380,15 +432,16 @@ contracts rather than the ordinary result path.
 
 ## Safepoints and Side Exits
 
-Interpreted `Enter` handles a pending entry poll. On a compiled side exit,
-the transition executor restores the logical frame state and clears
-below-FP padding and continuation slots omitted from the snapshot. Interpreter
-re-entry can then publish the recovered frame and poll.
+Interpreted `Enter` polls after initializing the frame. Compiled entry
+bypasses that instruction. Today a request waits for a poll after return
+or recovery. On a side exit, the transition executor restores the logical
+frame state and clears below-FP padding and continuation slots omitted
+from the snapshot before the interpreter can poll.
 
-For future direct compiled calls, one option is to poll before guarded adaptation. A
-tripped poll can then reuse the pre-call Snapshot and the same recovery
-reshuffler used by an IC mismatch. If a later lowering places the poll after
-adaptation, it must publish the corresponding committed state precisely.
+The [proposed compiled poll](jit-reference-maps.md#first-executable-poll)
+uses the reference map for its machine continuation and resumes in the
+same activation. A failed call guard uses its own snapshot to reconstruct
+the interpreter state. The two operations have independent metadata.
 
 ## Desired Direction: Demand-Driven Frame State
 
@@ -419,8 +472,8 @@ compiled unwinding and stack walking.
 
 ## Required Invariants
 
-- The complete padded canonical parameter window exists for every managed
-  frame even when its register-parameter cells are stale.
+- Interpreter-visible frames have a complete padded canonical parameter
+  window. Compiled argument transport follows the target ABI.
 - Non-inlined Python boundaries use tagged parameters; inlining is the initial
   mechanism for avoiding boxing.
 - `x25` contains the active `ThreadState *` throughout compiled execution. It

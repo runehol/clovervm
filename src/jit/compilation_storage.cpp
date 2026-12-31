@@ -1,5 +1,6 @@
 #include "jit/compilation_storage.h"
 
+#include "jit/jit_code_object.h"
 #include "object_model/shape.h"
 #include "object_model/validity_cell.h"
 #include "runtime/fatal.h"
@@ -57,6 +58,15 @@ namespace cl::jit
         return storage.instruction_function_pointers_.at(index);
     }
 
+    JitCodeObject *decode_instruction_attribute_JitCodeObject(
+        const CompilationStorage *storage, const uint32_t *words)
+    {
+        return static_cast<JitCodeObject *>(
+            load_instruction_heap_object_attribute(
+                *storage,
+                decode_instruction_attribute_storage<uint32_t>(words)));
+    }
+
     Shape *decode_instruction_attribute_Shape(const CompilationStorage *storage,
                                               const uint32_t *words)
     {
@@ -72,6 +82,14 @@ namespace cl::jit
             load_instruction_heap_object_attribute(
                 *storage,
                 decode_instruction_attribute_storage<uint32_t>(words)));
+    }
+
+    void encode_instruction_attribute_JitCodeObject(CompilationStorage *storage,
+                                                    uint32_t *words,
+                                                    JitCodeObject *target)
+    {
+        encode_instruction_attribute_storage(
+            words, store_instruction_heap_object_attribute(*storage, target));
     }
 
     void encode_instruction_attribute_Shape(CompilationStorage *storage,

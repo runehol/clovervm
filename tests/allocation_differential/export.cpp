@@ -111,8 +111,17 @@ namespace cl::jit::regalloc::differential
         }
         Json fixed = Json::array();
         for(const StackExtent &cell: cells)
-            fixed.push_back(
-                {{"byte_offset", cell.byte_offset}, {"size", cell.byte_width}});
+        {
+            const auto area =
+                std::ranges::find_if(fixed_areas, [&](const auto &entry) {
+                    return entry.first == cell.location.kind();
+                });
+            if(area == std::end(fixed_areas))
+                throw FormatError("invalid fixed stack area");
+            fixed.push_back({{"kind", area->second},
+                             {"byte_offset", cell.location.byte_offset()},
+                             {"size", cell.byte_width}});
+        }
 
         Json connections = Json::array();
         for(const Connection &c: scan.connections)

@@ -8,12 +8,13 @@ on:
   pull_request:
     branches: [ "main" ]
 
+env:
+  CLANG_VERSION: '22'
+
 jobs:
   build:
     runs-on: ${{ matrix.os }}
     name: clang ${{ matrix.build_type }} on ${{ matrix.os }}
-    env:
-      CLANG_VERSION: '22'
 
     strategy:
       # Set fail-fast to false to ensure that feedback is delivered for all matrix combinations. Consider changing this to true when your workflow is stable.
@@ -28,17 +29,33 @@ jobs:
     steps:
     - uses: actions/checkout@v5
 
-    - name: Install Ninja and zlib development files
+    - name: Install build dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y ninja-build zlib1g-dev
+        sudo apt-get install -y ccache ninja-build zlib1g-dev
 
     - name: Set reusable strings
-      # Turn repeated input strings (such as the build output directory) into step outputs. These step outputs can be used throughout the workflow file.
       id: strings
       shell: bash
       run: |
         echo "build-output-dir=${{ github.workspace }}/build" >> "$GITHUB_OUTPUT"
+        echo "CACHE_PREFIX=ccache-v1-ubuntu-x64-clang${CLANG_VERSION}-${{ matrix.build_type }}-" >> "$GITHUB_ENV"
+
+    - &configure-ccache
+      name: Configure compiler cache
+      run: |
+        echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
+        echo "CCACHE_MAXSIZE=1G" >> "$GITHUB_ENV"
+        echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
+
+    - &restore-ccache
+      name: Restore compiler cache
+      id: ccache
+      uses: actions/cache/restore@v6
+      with:
+        path: .ccache
+        key: ${{ env.CACHE_PREFIX }}${{ github.sha }}
+        restore-keys: ${{ env.CACHE_PREFIX }}
 
     - name: Configure CMake
       # Configure both build types with the same Ninja generator.
@@ -52,7 +69,10 @@ jobs:
         -S ${{ github.workspace }}
 
     - name: Build
-      run: cmake --build ${{ steps.strings.outputs.build-output-dir }} --config ${{ matrix.build_type }} --parallel 4
+      run: |
+        ccache --zero-stats
+        cmake --build ${{ steps.strings.outputs.build-output-dir }} --config ${{ matrix.build_type }} --parallel 4
+        ccache --show-stats
 
     - name: Build Lean GC proofs
       if: matrix.build_type == 'Debug'
@@ -122,18 +142,47 @@ jobs:
         CHECK_TARGET: ${{ matrix.build_type == 'Release' && 'check-all' || 'check' }}
       run: ninja -k 0 "$CHECK_TARGET"
 
+    # PRs consume main's snapshots without saving their own copies.
+    - &save-ccache
+      name: Save compiler cache
+      if: >
+        github.event_name == 'push' &&
+        github.ref == 'refs/heads/main' &&
+        steps.ccache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: .ccache
+        key: ${{ steps.ccache.outputs.cache-primary-key }}
+
+  clang-tidy:
+    runs-on: ubuntu-latest
+    name: Advisory clang-tidy
+    steps:
+    - uses: actions/checkout@v5
+
+    - name: Install Ninja and zlib development files
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ninja-build zlib1g-dev
+
+    - name: Configure Debug compilation database
+      run: >
+        cmake -S . -B build -G Ninja
+        -DCMAKE_CXX_COMPILER=clang++-${{ env.CLANG_VERSION }}
+        -DCMAKE_C_COMPILER=clang-${{ env.CLANG_VERSION }}
+        -DCMAKE_BUILD_TYPE=Debug
+
     - name: Run advisory clang-tidy
-      if: matrix.build_type == 'Debug'
       run: |
         clang-tidy-${{ env.CLANG_VERSION }} --version
-        python3 tools/run_clang_tidy.py \
-          --clang-tidy clang-tidy-${{ env.CLANG_VERSION }} \
-          "${{ steps.strings.outputs.build-output-dir }}"
+        python3 tools/run_clang_tidy.py --clang-tidy clang-tidy-${{ env.CLANG_VERSION }} build
 
   gcc:
     runs-on: ubuntu-latest
     name: GCC 16 ${{ matrix.build_type }} on Fedora 44
     container: fedora:44
+    env:
+      CACHE_PREFIX: ccache-v1-fedora44-x64-gcc16-${{ matrix.build_type }}-
 
     strategy:
       fail-fast: false
@@ -146,15 +195,21 @@ jobs:
     - name: Install build dependencies
       run: >
         dnf install -y
+        ccache
         cmake
         gcc
         gcc-c++
         git
         ninja-build
+        tar
+        zstd
         zlib-ng-compat-devel
         python3
 
     - uses: actions/checkout@v5
+
+    - *configure-ccache
+    - *restore-ccache
 
     - name: Configure CMake
       run: >
@@ -166,10 +221,15 @@ jobs:
         -DCMAKE_CXX_COMPILER=${{ matrix.cpp_compiler }}
 
     - name: Build
-      run: cmake --build build
+      run: |
+        ccache --zero-stats
+        cmake --build build
+        ccache --show-stats
 
     - name: Test
       working-directory: build
       env:
         CHECK_TARGET: ${{ matrix.build_type == 'Release' && 'check-all' || 'check' }}
       run: ninja -k 0 "$CHECK_TARGET"
+
+    - *save-ccache

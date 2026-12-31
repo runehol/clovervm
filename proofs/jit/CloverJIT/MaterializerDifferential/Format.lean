@@ -19,7 +19,7 @@ private structure ScratchPair where
 
 private structure Config where
   scratch : RegisterClass → ScratchPair
-  byteOffsets : Array Int
+  cells : Array Cell
 
 private def decodeScratch (j : Json) : Decode ScratchPair := do
   fields j ["saved", "temporary"]
@@ -36,22 +36,21 @@ private def decodeConfig (j : Json) : Decode Config := do
   let simd ← decodeScratch (← scratch.getObjVal? "simd")
   let slots ← (← j.getObjVal? "stack_slots").getArr?
   let mut bindings := []
-  let mut byteOffsets := #[]
+  let mut cells := #[]
   for slot in slots do
     fields slot ["kind", "byte_offset"]
     let kind ← (← slot.getObjVal? "kind").getStr?
-    unless ["incoming_parameter", "local_or_temporary", "outgoing_call_argument", "spill_slot"].contains kind do
-      throw s!"unknown stack kind '{kind}'"
+    let area ← stackArea kind
     let offset ← (← slot.getObjVal? "byte_offset").getInt?
     unless -2147483648 ≤ offset && offset ≤ 2147483647 do throw "stack offset outside int32"
     if bindings.contains (kind, offset) then throw s!"duplicate stack slot ({kind}, {offset})"
     bindings := (kind, offset) :: bindings
-    byteOffsets := byteOffsets.push offset
-  return ⟨(fun | .gpr => gpr | .simd => simd), byteOffsets⟩
+    cells := cells.push ⟨area, offset⟩
+  return ⟨(fun | .gpr => gpr | .simd => simd), cells⟩
 
 private def location (cfg : Config) (ty : AllocationType) (s : String) :
     Decode (ProgramLocation target ty) := do
-  let loc ← DifferentialFormat.location (fun n => cfg.byteOffsets[n]?) ty s
+  let loc ← DifferentialFormat.location (fun n => cfg.cells[n]?) ty s
   if let .reg r := loc then
     let pair := cfg.scratch ty.registerClass
     if r.val == pair.saved || r.val == pair.temporary then throw s!"reserved scratch register '{s}'"

@@ -5,7 +5,7 @@
     "simd": { "saved": 30, "temporary": 31 }
   },
   "stack_slots": [
-    { "kind": "local_or_temporary", "byte_offset": -56 },
+    { "kind": "frame_header", "byte_offset": 16 },
     { "kind": "spill_slot", "byte_offset": -56 },
     { "kind": "spill_slot", "byte_offset": -64 }
   ],
@@ -16,7 +16,7 @@
         [
           ["xstack1", "x1"],
           ["dstack2", "d3"],
-          ["d0", "dstack0"],
+          ["d0", "dstack1"],
           ["x2", "xstack2"]
         ]
       ],

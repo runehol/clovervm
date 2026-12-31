@@ -28,7 +28,7 @@ structure TargetLaws (a : AllocationTarget T) (scratch : Scratch T) : Prop where
   widthPos : ∀ t, 0 < T.width t
   /-- Equal byte extents identify the same cell regardless of access type. -/
   stackStorage_eq : ∀ {t u} (x : T.StackAccess t) (y : T.StackAccess u),
-    T.width t = T.width u → a.stackOffset x = a.stackOffset y →
+    T.width t = T.width u → a.stackLocation x = a.stackLocation y →
     T.stackStorage x = T.stackStorage y
   scratchSafe : ScratchSafe a.interferes scratch
 

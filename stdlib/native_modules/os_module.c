@@ -16,6 +16,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
 static clover_handle raise_errno(clover_context *ctx, int error_number,
@@ -32,7 +33,7 @@ typedef struct
     size_t size;
 } path_string;
 
-static clover_status path_string_init(clover_context *ctx, clover_handle value,
+static clover_status utf8_string_init(clover_context *ctx, clover_handle value,
                                       path_string *out)
 {
     size_t size;
@@ -65,6 +66,24 @@ static void path_string_destroy(path_string *path)
 {
     free(path->data);
     path->data = NULL;
+}
+
+static clover_status filesystem_path_init(clover_context *ctx,
+                                          clover_handle value,
+                                          const char *nul_error,
+                                          path_string *out)
+{
+    if(utf8_string_init(ctx, value, out) != CLOVER_STATUS_OK)
+    {
+        return CLOVER_STATUS_ERROR;
+    }
+    if(memchr(out->data, '\0', out->size) != NULL)
+    {
+        path_string_destroy(out);
+        (void)clover_raise_value_error(ctx, nul_error);
+        return CLOVER_STATUS_ERROR;
+    }
+    return CLOVER_STATUS_OK;
 }
 
 static clover_status value_as_int(clover_context *ctx, clover_handle value,
@@ -101,7 +120,9 @@ static clover_handle os_getcwd(clover_context *ctx)
 static clover_handle os_chdir(clover_context *ctx, clover_handle path_value)
 {
     path_string path;
-    if(path_string_init(ctx, path_value, &path) != CLOVER_STATUS_OK)
+    if(filesystem_path_init(ctx, path_value,
+                            "chdir: embedded null character in path",
+                            &path) != CLOVER_STATUS_OK)
     {
         return clover_propagate_error(ctx);
     }
@@ -118,7 +139,9 @@ static clover_handle os_chdir(clover_context *ctx, clover_handle path_value)
 static clover_handle os_listdir(clover_context *ctx, clover_handle path_value)
 {
     path_string path;
-    if(path_string_init(ctx, path_value, &path) != CLOVER_STATUS_OK)
+    if(filesystem_path_init(ctx, path_value,
+                            "listdir: embedded null character in path",
+                            &path) != CLOVER_STATUS_OK)
     {
         return clover_propagate_error(ctx);
     }
@@ -215,7 +238,7 @@ static clover_handle os_getegid(clover_context *ctx)
 static clover_handle os_getenv(clover_context *ctx, clover_handle name_value)
 {
     path_string name;
-    if(path_string_init(ctx, name_value, &name) != CLOVER_STATUS_OK)
+    if(utf8_string_init(ctx, name_value, &name) != CLOVER_STATUS_OK)
     {
         return clover_propagate_error(ctx);
     }
@@ -235,11 +258,11 @@ static clover_handle os_putenv(clover_context *ctx, clover_handle name_value,
 {
     path_string name;
     path_string value;
-    if(path_string_init(ctx, name_value, &name) != CLOVER_STATUS_OK)
+    if(utf8_string_init(ctx, name_value, &name) != CLOVER_STATUS_OK)
     {
         return clover_propagate_error(ctx);
     }
-    if(path_string_init(ctx, value_value, &value) != CLOVER_STATUS_OK)
+    if(utf8_string_init(ctx, value_value, &value) != CLOVER_STATUS_OK)
     {
         path_string_destroy(&name);
         return clover_propagate_error(ctx);
@@ -259,7 +282,7 @@ static clover_handle os_putenv(clover_context *ctx, clover_handle name_value,
 static clover_handle os_unsetenv(clover_context *ctx, clover_handle name_value)
 {
     path_string name;
-    if(path_string_init(ctx, name_value, &name) != CLOVER_STATUS_OK)
+    if(utf8_string_init(ctx, name_value, &name) != CLOVER_STATUS_OK)
     {
         return clover_propagate_error(ctx);
     }
@@ -287,7 +310,7 @@ static clover_handle os_strerror(clover_context *ctx, clover_handle code_value)
 static clover_handle os_system(clover_context *ctx, clover_handle command_value)
 {
     path_string command;
-    if(path_string_init(ctx, command_value, &command) != CLOVER_STATUS_OK)
+    if(utf8_string_init(ctx, command_value, &command) != CLOVER_STATUS_OK)
     {
         return clover_propagate_error(ctx);
     }
@@ -306,8 +329,24 @@ static clover_handle os_umask(clover_context *ctx, clover_handle mask_value)
     return clover_int_from_int64(ctx, (int64_t)umask((mode_t)mask));
 }
 
+static clover_handle seconds_from_timespec(clover_context *ctx,
+                                           struct timespec timestamp)
+{
+    return clover_float_from_double(ctx, (double)timestamp.tv_sec +
+                                             1e-9 * (double)timestamp.tv_nsec);
+}
+
 static clover_handle stat_to_tuple(clover_context *ctx, const struct stat *st)
 {
+#ifdef __APPLE__
+    struct timespec atime = st->st_atimespec;
+    struct timespec mtime = st->st_mtimespec;
+    struct timespec ctime = st->st_ctimespec;
+#else
+    struct timespec atime = st->st_atim;
+    struct timespec mtime = st->st_mtim;
+    struct timespec ctime = st->st_ctim;
+#endif
     clover_handle items[] = {
         clover_int_from_uint64(ctx, st->st_mode),
         clover_int_from_uint64(ctx, st->st_ino),
@@ -316,9 +355,9 @@ static clover_handle stat_to_tuple(clover_context *ctx, const struct stat *st)
         clover_int_from_uint64(ctx, st->st_uid),
         clover_int_from_uint64(ctx, st->st_gid),
         clover_int_from_int64(ctx, (int64_t)st->st_size),
-        clover_float_from_double(ctx, (double)st->st_atime),
-        clover_float_from_double(ctx, (double)st->st_mtime),
-        clover_float_from_double(ctx, (double)st->st_ctime),
+        seconds_from_timespec(ctx, atime),
+        seconds_from_timespec(ctx, mtime),
+        seconds_from_timespec(ctx, ctime),
     };
     return clover_tuple_from_array(ctx, items, 10);
 }
@@ -327,7 +366,9 @@ static clover_handle os_stat(clover_context *ctx, clover_handle path_value)
 {
     path_string path;
     struct stat st;
-    if(path_string_init(ctx, path_value, &path) != CLOVER_STATUS_OK)
+    if(filesystem_path_init(ctx, path_value,
+                            "stat: embedded null character in path",
+                            &path) != CLOVER_STATUS_OK)
     {
         return clover_propagate_error(ctx);
     }
@@ -345,7 +386,9 @@ static clover_handle os_lstat(clover_context *ctx, clover_handle path_value)
 {
     path_string path;
     struct stat st;
-    if(path_string_init(ctx, path_value, &path) != CLOVER_STATUS_OK)
+    if(filesystem_path_init(ctx, path_value,
+                            "lstat: embedded null character in path",
+                            &path) != CLOVER_STATUS_OK)
     {
         return clover_propagate_error(ctx);
     }
@@ -362,14 +405,11 @@ static clover_handle os_lstat(clover_context *ctx, clover_handle path_value)
 static clover_handle os_readlink(clover_context *ctx, clover_handle path_value)
 {
     path_string path;
-    if(path_string_init(ctx, path_value, &path) != CLOVER_STATUS_OK)
+    if(filesystem_path_init(ctx, path_value,
+                            "readlink: embedded null character in path",
+                            &path) != CLOVER_STATUS_OK)
     {
         return clover_propagate_error(ctx);
-    }
-    if(memchr(path.data, '\0', path.size) != NULL)
-    {
-        path_string_destroy(&path);
-        return clover_raise_value_error(ctx, "embedded null character in path");
     }
 
     char *target = NULL;
@@ -421,7 +461,9 @@ static clover_handle os_access(clover_context *ctx, clover_handle path_value,
 {
     path_string path;
     int mode;
-    if(path_string_init(ctx, path_value, &path) != CLOVER_STATUS_OK)
+    if(filesystem_path_init(ctx, path_value,
+                            "access: embedded null character in path",
+                            &path) != CLOVER_STATUS_OK)
     {
         return clover_propagate_error(ctx);
     }
@@ -447,14 +489,13 @@ static clover_handle change_mode(clover_context *ctx, clover_handle path_value,
 {
     path_string path;
     int mode;
-    if(path_string_init(ctx, path_value, &path) != CLOVER_STATUS_OK)
+    const char *nul_error = target == MODE_KEEP_LINKS
+                                ? "lchmod: embedded null character in path"
+                                : "chmod: embedded null character in path";
+    if(filesystem_path_init(ctx, path_value, nul_error, &path) !=
+       CLOVER_STATUS_OK)
     {
         return clover_propagate_error(ctx);
-    }
-    if(target == MODE_KEEP_LINKS && memchr(path.data, '\0', path.size) != NULL)
-    {
-        path_string_destroy(&path);
-        return clover_raise_value_error(ctx, "embedded null character in path");
     }
     if(value_as_int(ctx, mode_value, &mode) != CLOVER_STATUS_OK)
     {
@@ -465,6 +506,11 @@ static clover_handle change_mode(clover_context *ctx, clover_handle path_value,
     int rc = target == MODE_KEEP_LINKS ? lchmod(path.data, (mode_t)mode)
                                        : chmod(path.data, (mode_t)mode);
 #else
+    if(target == MODE_KEEP_LINKS)
+    {
+        path_string_destroy(&path);
+        return clover_none(ctx);
+    }
     int rc = chmod(path.data, (mode_t)mode);
 #endif
     int saved_errno = errno;
@@ -485,13 +531,7 @@ static clover_handle os_chmod(clover_context *ctx, clover_handle path_value,
 static clover_handle os_lchmod(clover_context *ctx, clover_handle path_value,
                                clover_handle mode_value)
 {
-#ifdef __APPLE__
     return change_mode(ctx, path_value, mode_value, MODE_KEEP_LINKS);
-#else
-    (void)path_value;
-    (void)mode_value;
-    return clover_none(ctx);
-#endif
 }
 
 static clover_handle os_mkdir(clover_context *ctx, clover_handle path_value,
@@ -499,7 +539,9 @@ static clover_handle os_mkdir(clover_context *ctx, clover_handle path_value,
 {
     path_string path;
     int mode;
-    if(path_string_init(ctx, path_value, &path) != CLOVER_STATUS_OK)
+    if(filesystem_path_init(ctx, path_value,
+                            "mkdir: embedded null character in path",
+                            &path) != CLOVER_STATUS_OK)
     {
         return clover_propagate_error(ctx);
     }
@@ -521,7 +563,9 @@ static clover_handle os_mkdir(clover_context *ctx, clover_handle path_value,
 static clover_handle os_rmdir(clover_context *ctx, clover_handle path_value)
 {
     path_string path;
-    if(path_string_init(ctx, path_value, &path) != CLOVER_STATUS_OK)
+    if(filesystem_path_init(ctx, path_value,
+                            "rmdir: embedded null character in path",
+                            &path) != CLOVER_STATUS_OK)
     {
         return clover_propagate_error(ctx);
     }
@@ -538,7 +582,9 @@ static clover_handle os_rmdir(clover_context *ctx, clover_handle path_value)
 static clover_handle os_unlink(clover_context *ctx, clover_handle path_value)
 {
     path_string path;
-    if(path_string_init(ctx, path_value, &path) != CLOVER_STATUS_OK)
+    if(filesystem_path_init(ctx, path_value,
+                            "unlink: embedded null character in path",
+                            &path) != CLOVER_STATUS_OK)
     {
         return clover_propagate_error(ctx);
     }
@@ -557,11 +603,15 @@ static clover_handle os_rename(clover_context *ctx, clover_handle src_value,
 {
     path_string src;
     path_string dst;
-    if(path_string_init(ctx, src_value, &src) != CLOVER_STATUS_OK)
+    if(filesystem_path_init(ctx, src_value,
+                            "rename: embedded null character in src",
+                            &src) != CLOVER_STATUS_OK)
     {
         return clover_propagate_error(ctx);
     }
-    if(path_string_init(ctx, dst_value, &dst) != CLOVER_STATUS_OK)
+    if(filesystem_path_init(ctx, dst_value,
+                            "rename: embedded null character in dst",
+                            &dst) != CLOVER_STATUS_OK)
     {
         path_string_destroy(&src);
         return clover_propagate_error(ctx);

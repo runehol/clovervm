@@ -25,11 +25,11 @@ private def check (text : String) (expectedError : Option String) : IO Unit := d
 
 -- Inspect the accesses themselves. Storage equality alone cannot detect a
 -- decoder that rewrites one slot index to another at the same offset.
-private def checkAliases (aliases : String) : IO Unit := do
-  let text := aliases.replace r#"["x1","xstack0"]"#
+private def checkDistinctAreas (sameOffset : String) : IO Unit := do
+  let text := sameOffset.replace r#"["x1","xstack0"]"#
     r#"["xstack1","x3"],["d0","dstack0"],["w4","w5"],["q2","q3"]"#
   let .ok fixture := Lean.Json.parse text >>= decodeFixture
-    | throw (IO.userError "mixed alias fixture rejected")
+    | throw (IO.userError "mixed area fixture rejected")
   let [(_, block)] := fixture.blocks | throw (IO.userError "expected one block")
   let [phase] := block.entry | throw (IO.userError "expected one entry phase")
   let [store, load, narrow, wide] := phase.assignments
@@ -38,8 +38,8 @@ private def checkAliases (aliases : String) : IO Unit := do
     throw (IO.userError "mixed allocation types reordered")
   let .stack dst := store.dst | throw (IO.userError "expected stack destination")
   let .stack src := load.src | throw (IO.userError "expected stack source")
-  unless dst.index == 1 && src.index == 0 && store.dst.storage == .stack (-8) 8 &&
-      load.src.storage == store.dst.storage do
+  unless dst.index == 1 && src.index == 0 && store.dst.storage == .stack ⟨.incomingParameter, -8⟩ 8 &&
+      load.src.storage == .stack ⟨.spillSlot, -8⟩ 8 do
     throw (IO.userError "lost slot identity or resolved extent")
 
 def main : IO Unit := do
@@ -57,10 +57,10 @@ def main : IO Unit := do
   reject "temporary\":17" "temporary\":16" "distinct scratch"
   reject "saved\":30" "saved\":64" "distinct scratch"
   reject "incoming_parameter" "bad" "unknown stack kind"
-  let aliases := input.replace r#""byte_offset":16"# r#""byte_offset":-8"#
-  check aliases none
-  checkAliases aliases
-  check (aliases.replace "incoming_parameter" "spill_slot") (some "duplicate stack slot")
+  let sameOffset := input.replace r#""byte_offset":16"# r#""byte_offset":-8"#
+  check sameOffset none
+  checkDistinctAreas sameOffset
+  check (sameOffset.replace "incoming_parameter" "spill_slot") (some "duplicate stack slot")
   reject "byte_offset\":16" "byte_offset\":2147483648" "outside int32"
   reject "byte_offset\":-8" "byte_offset\":-2147483649" "outside int32"
   reject r#"["x2","x1"]"# r#"["xstack0","xstack1"],["xstack0","x2"]"# "duplicate destination"
@@ -90,7 +90,7 @@ def main : IO Unit := do
   reject r#""exit":[]"# r#""exit":[[["d1","dstack0"]]]"# "inconsistent allocation types"
   reject r#""body":[]"# r#""body":[{"id":8,"before":[]}]"# "duplicate instruction"
   reject r#""body":[]"# r#""body":[{"id":9,"before":[[["d2","dstack0"]]]}]"# "inconsistent allocation types"
-  -- Width aliases reserve the same registers and compete for destinations.
+  -- Width sameOffset reserve the same registers and compete for destinations.
   let pair := r#"["x2","x1"]"#
   reject pair r#"["w16","w3"]"# "reserved scratch"
   reject pair r#"["q1","q30"]"# "reserved scratch"
@@ -102,15 +102,16 @@ def main : IO Unit := do
   check (input.replace r#"["x1","xstack0"]"# r#"["x1","x2"],["w2","w1"]"#) none
   check (input.replace pair r#"["q1","q2"],["d2","d1"]"#) none
   reject pair r#"["w2","wstack0"]"# "partially overlapping"
-  check (aliases.replace pair r#"["xstack0","x1"],["dstack1","d1"]"#) (some "duplicate destination")
-  check (aliases.replace pair r#"["d2","dstack1"]"#) (some "inconsistent allocation types")
-  let partialCells := input.replace r#""byte_offset":16"# r#""byte_offset":-4"#
+  check (sameOffset.replace pair r#"["xstack0","x1"],["dstack1","d1"]"#) none
+  check (sameOffset.replace pair r#"["d2","dstack1"]"#) none
+  let sameArea := input.replace "incoming_parameter" "spill_slot"
+  let partialCells := sameArea.replace r#""byte_offset":16"# r#""byte_offset":-4"#
   check (partialCells.replace pair r#"["x2","xstack1"]"#) (some "partially overlapping")
   check (partialCells.replace r#""exit":[]"# r#""exit":[[["x2","xstack1"]]]"#)
     (some "partially overlapping")
   check (partialCells.replace r#"["x0","xstack0"]"# r#"["x0","xstack1"]"#) none
   -- A q access at -8 spans 16 bytes. A second cell at +8 is adjacent.
-  let wide := input.replace r#"["x1","xstack0"]"# r#"["q1","qstack0"]"#
+  let wide := sameArea.replace r#"["x1","xstack0"]"# r#"["q1","qstack0"]"#
     |>.replace pair r#"["x2","xstack1"]"#
   check (wide.replace r#""byte_offset":16"# r#""byte_offset":0"#) (some "partially overlapping")
   check (wide.replace r#""byte_offset":16"# r#""byte_offset":8"#) none

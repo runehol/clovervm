@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <fstream>
 #include <limits>
+#include <optional>
 #include <string>
 
 namespace cl::jit::regalloc::differential
@@ -63,11 +64,13 @@ namespace cl::jit::regalloc::differential
     {
         Json input = fixture();
         input["target"]["fixed_cells"].push_back(
-            {{"byte_offset", -16}, {"size", 8}});
+            {{"kind", "incoming_parameter"},
+             {"byte_offset", -16},
+             {"size", 8}});
         input["live_ranges"][1]["occurrences"][0]["requirement"] =
             "any_location_prefer_register";
         const Problem p = parse_problem(input.dump());
-        ScanResult result{p.scan, p.frequencies};
+        ScanResult result{p.scan, p.frequencies, {}};
         auto &occurrences = result.scan.live_ranges.front().occurrences;
         occurrences.front().requirement =
             LocationRequirement::fixed(PhysicalLocation::stack(
@@ -75,8 +78,10 @@ namespace cl::jit::regalloc::differential
         occurrences.back().requirement =
             LocationRequirement::fixed(PhysicalLocation::stack(
                 {StackLocationKind::OutgoingCallArgument, -8}));
-        input["live_ranges"][0]["occurrences"][1]["requirement"] = "xstack0";
-        input["target"]["fixed_cells"].erase(1);
+        input["live_ranges"][0]["occurrences"][1]["requirement"] = "xstack1";
+        input["target"]["fixed_cells"][1] = {{"kind", "outgoing_call_argument"},
+                                             {"byte_offset", -8},
+                                             {"size", 8}};
         EXPECT_EQ(input, Json::parse(serialize_problem(p.target, result)));
     }
 
@@ -114,22 +119,22 @@ namespace cl::jit::regalloc::differential
             return parse_problem(input.dump());
         }
 
-        void check_strategy(Problem p, AssignmentStatus expected)
+        void check_strategy(Problem p,
+                            std::optional<RegisterAllocationError> expected)
         {
             ASSERT_TRUE(well_formed(p.target, p.scan));
-            ASSERT_EQ(expected == AssignmentStatus::Complete,
-                      feasible(p.target, p.scan));
+            ASSERT_EQ(!expected, feasible(p.target, p.scan));
             // The differential decoder packs in fixture order. Let the
             // production strategy choose its own merge order here.
             order_connections_for_packing(p.scan);
             const PackedProblem problem =
                 finalize(p.target, p.scan, pack(p.scan), p.frequencies);
-            auto state =
-                initial_allocation_state(p.target, problem, p.spill_boundary);
-            ASSERT_EQ(expected,
-                      assign(p.target, problem, p.frequencies, state));
-            EXPECT_EQ(expected == AssignmentStatus::Complete,
-                      state.pending.empty());
+            auto state = initial_allocation_state(p.target, problem, 0);
+            const auto status =
+                run_strategy(p.target, problem, p.frequencies, state);
+            ASSERT_EQ(expected.has_value(), status.has_error());
+            if(expected)
+                EXPECT_EQ(*expected, status.error());
             test::check_assignment(p.target, problem, state);
         }
     }  // namespace
@@ -142,7 +147,7 @@ namespace cl::jit::regalloc::differential
             const Problem p = without_actions(name);
             ASSERT_TRUE(feasible(p.target, p.scan));
             ASSERT_NO_FATAL_FAILURE(
-                test::check_histories(p.target, p.packed, p.spill_boundary));
+                test::check_histories(p.target, p.packed, 0));
         }
     }
 
@@ -151,14 +156,15 @@ namespace cl::jit::regalloc::differential
         for(const char *name: feasible_fixtures)
         {
             SCOPED_TRACE(name);
-            check_strategy(without_actions(name), AssignmentStatus::Complete);
+            check_strategy(without_actions(name), std::nullopt);
         }
     }
 
     TEST(JitAllocatorFormat, StrategyReportsBlockedProblem)
     {
-        check_strategy(without_actions("allocation-blocked"),
-                       AssignmentStatus::Blocked);
+        check_strategy(
+            without_actions("allocation-blocked"),
+            RegisterAllocationError::UnsatisfiableRegisterConstraints);
     }
 
     TEST(JitAllocatorFormat, BoundsOwnersSeparatelyFromIndices)
@@ -211,7 +217,7 @@ namespace cl::jit::regalloc::differential
         {
             cell["byte_offset"] = offset;
             const Problem p = parse_problem(j.dump());
-            EXPECT_EQ(offset, p.fixed_cells.front().byte_offset);
+            EXPECT_EQ(offset, p.fixed_cells.front().location.byte_offset());
         }
         for(const Json &bad: {Json(-2147483649LL), Json(2147483648ULL),
                               Json(std::numeric_limits<uint64_t>::max())})
@@ -277,7 +283,8 @@ namespace cl::jit::regalloc::differential
         EXPECT_FALSE(cut.transfer);
         const auto &fixed =
             std::get<PlacementRequest>(problem.actions[1].operation);
-        EXPECT_EQ((StackExtent{-8, 8}), std::get<StackExtent>(fixed));
+        EXPECT_EQ((StackExtent{{StackLocationKind::IncomingParameter, -8}, 8}),
+                  std::get<StackExtent>(fixed));
         const auto &request =
             std::get<PlacementRequest>(problem.actions[2].operation);
         const auto spill = std::get<SpillRequest>(request);

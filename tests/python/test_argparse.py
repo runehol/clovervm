@@ -232,3 +232,172 @@ def test_parse_known_args():
 
 
 test_parse_known_args()
+
+
+def test_mutually_exclusive_groups():
+    parser = argparse.ArgumentParser("tool", add_help=False, exit_on_error=False)
+    parser.add_mutually_exclusive_group()
+    group = parser.add_mutually_exclusive_group(required=True)
+    flag = group.add_argument("-a", "--alpha", action="store_true", default=True)
+    parser.add_argument("-v", action="store_true")
+    group.add_argument("-b", "--beta", nargs="?", metavar="VAL")
+    other = parser.add_mutually_exclusive_group()
+    other.add_argument("-x", action="store_true")
+    other.add_argument("-y", action="store_true")
+    assert flag.dest == "alpha"
+    usage = "usage: tool (-a | -b [VAL]) [-v] [-x | -y]\n"
+    assert parser.format_usage() == usage
+    help_text = parser.format_help()
+    assert help_text.startswith(usage)
+    assert help_text.find("-a, --alpha") < help_text.find("  -v") < help_text.find("-b, --beta")
+    assert parser.parse_args(["--alph", "-a", "-x"]).alpha
+    assert parser.parse_args(["-b"]).beta is None
+    result = parser.parse_known_args(["--beta=hello", "--unknown"])
+    assert result[0].beta == "hello" and result[1] == ["--unknown"]
+    assert error_message(parser, ["-ab"]) == (
+        "argument -b/--beta: not allowed with argument -a/--alpha")
+    assert error_message(parser, ["-x", "-y"]) == "argument -y: not allowed with argument -x"
+    assert error_message(parser, ["--unknown"]) == (
+        "one of the arguments -a/--alpha -b/--beta is required")
+    parser.add_argument("--must", required=True)
+    assert error_message(parser, []) == "the following arguments are required: --must"
+
+    singleton = argparse.ArgumentParser("tool", add_help=False, exit_on_error=False)
+    only = singleton.add_mutually_exclusive_group(required=True)
+    assert singleton.format_usage() == "usage: tool\n"
+    assert error_message(singleton, []) == "one of the arguments  is required"
+    singleton.add_argument("--taken", action="store_true")
+    for case in (("--taken", {"required": True}), ("target", {})):
+        try:
+            only.add_argument(case[0], **case[1])
+        except ValueError as error:
+            assert str(error) == "mutually exclusive arguments must be optional"
+        else:
+            raise AssertionError("expected group member validation failure")
+    try:
+        only.add_argument("--new", "--taken")
+    except argparse.ArgumentError as error:
+        assert str(error) == "argument --new/--taken: conflicting option string: --taken"
+    else:
+        raise AssertionError("expected a duplicate alias error")
+    only.add_argument("--new", action="store_true")
+    assert singleton.format_usage() == "usage: tool [--taken] --new\n"
+    assert error_message(singleton, ["--taken"]) == "one of the arguments --new is required"
+    assert singleton.parse_args(["--new"]).new
+    for case in (((True,), {}), ((), {"title": "choices"})):
+        try:
+            singleton.add_mutually_exclusive_group(*case[0], **case[1])
+        except TypeError:
+            pass
+        else:
+            raise AssertionError("expected a group creation argument error")
+
+
+test_mutually_exclusive_groups()
+
+
+def test_argument_groups():
+    p = parser()
+    first = p.add_argument_group("First")
+    second = p.add_argument_group(title="Second", description="Defaults for %(prog)s.")
+    p.add_argument_group("Omit")
+    p.add_argument_group("Prose only", "Visible.")
+    count = second.add_argument("-n", type=int, default="3", help="Count.")
+    p.add_argument("before")
+    first.add_argument("inside")
+    first.add_argument("-q", action="store_true")
+    p.add_argument("after")
+    exclusive = p.add_mutually_exclusive_group(required=True)
+    exclusive.add_argument("-x", action="store_true")
+    exclusive.add_argument("-y", action="store_true")
+
+    usage = "usage: tool [-n N] [-q] (-x | -y) before inside after\n"
+    help_text = (usage
+                 + "\npositional arguments:\n  before\n  after\n"
+                 + "\noptions:\n  -x\n  -y\n"
+                 + "\nFirst:\n  inside\n  -q\n"
+                 + "\nSecond:\n  Defaults for tool.\n\n  -n N    Count.\n"
+                 + "\nProse only:\n  Visible.\n")
+    assert p.format_usage() == usage
+    assert p.format_help() == help_text
+    assert count.dest == "n" and count.default == "3"
+    actual = p.parse_known_args(["a", "b", "c", "-y", "--extra"])
+    assert actual[0] == argparse.Namespace(
+        n=3, before="a", inside="b", after="c", q=False, x=False, y=True)
+    assert actual[1] == ["--extra"]
+    assert p.parse_args(["a", "b", "c", "-n", "5", "-x", "-q"]) == argparse.Namespace(
+        n=5, before="a", inside="b", after="c", q=True, x=True, y=False)
+    assert error_message(p, ["a", "b", "c"]) == "one of the arguments -x -y is required"
+    assert error_message(p, ["a", "b", "c", "-x", "-y"]) == (
+        "argument -y: not allowed with argument -x")
+    assert error_message(p, ["a", "b", "-y"]) == "the following arguments are required: after"
+
+    for case in ((first, "-x"), (p, "-q"), (second, "-q")):
+        try:
+            case[0].add_argument(case[1])
+        except argparse.ArgumentError as error:
+            assert "conflicting option string: " + case[1] in str(error)
+        else:
+            raise AssertionError("expected a duplicate option error")
+    assert p.format_help() == help_text
+
+    for case in ((("a", "b", "c"), {}), (("a",), {"title": "b"}), ((), {"unknown": True})):
+        try:
+            p.add_argument_group(*case[0], **case[1])
+        except TypeError:
+            pass
+        else:
+            raise AssertionError("expected a group creation argument error")
+    try:
+        first.add_argument_group("Nested")
+    except ValueError as error:
+        assert str(error) == "argument groups cannot be nested"
+    else:
+        raise AssertionError("expected nested group rejection")
+    assert p.format_help() == help_text
+
+
+def test_argument_group_headings():
+    p = parser(epilog="End.")
+    p.add_argument_group()
+    p.add_argument_group(description=" \t ")
+    p.add_argument_group().add_argument("-u", action="store_true")
+    p.add_argument_group("").add_argument("-b", action="store_true")
+    p.add_argument_group("Repeat", "")
+    p.add_argument_group("Repeat").add_argument("-r", action="store_true")
+    numeric = p.add_argument_group(17)
+    expected = ("usage: tool [-u] [-b] [-r]\n\n  -u\n\n:\n  -b\n"
+                + "\nRepeat:\n\nRepeat:\n  -r\n")
+    assert p.format_help() == expected + "\nEnd.\n"
+
+    numeric.description = " \t "
+    assert p.format_help() == expected + "\n17:\n\nEnd.\n"
+    numeric.description = 0
+    try:
+        p.format_help()
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("expected non-string group description to fail during help")
+    assert p.parse_args([]) == argparse.Namespace(u=False, b=False, r=False)
+
+
+def test_argument_group_heading_callback():
+    class ChangingHeading:
+        def __str__(self):
+            self.later.title = "Changed"
+            self.later.description = "New description."
+            return "First"
+
+    p = parser()
+    heading = ChangingHeading()
+    p.add_argument_group(heading, "First description.")
+    heading.later = p.add_argument_group("Original", "Old description.")
+    start = "usage: tool\n\nFirst:\n  First description.\n"
+    assert p.format_help() == start + "\nOriginal:\n  Old description.\n"
+    assert p.format_help() == start + "\nChanged:\n  New description.\n"
+
+
+test_argument_groups()
+test_argument_group_headings()
+test_argument_group_heading_callback()

@@ -40,12 +40,9 @@ namespace cl::jit::regalloc::differential
             return PhysicalLocation::reg(*reg);
         const auto *cell = std::get_if<StackExtent>(&request);
         if(!cell || cell->byte_width != byte_width(type) ||
-           !std::in_range<int32_t>(cell->byte_offset))
+           cell->location.kind() == StackLocationKind::SpillSlot)
             return std::nullopt;
-        // Fixtures identify fixed cells by extent and carry no ABI role.
-        return PhysicalLocation::stack(
-            {StackLocationKind::LocalOrTemporary,
-             static_cast<int32_t>(cell->byte_offset)});
+        return PhysicalLocation::stack(cell->location);
     }
 
     bool try_place(const AllocationTarget &target, const PackedProblem &problem,
@@ -83,10 +80,8 @@ namespace cl::jit::regalloc::differential
 
         // The next slot is free by construction. Grow the frame only on
         // success.
-        const auto fresh = region.allocate(type);
-        if(!fresh)
-            return false;
-        place(state, problem, id, FreePlacement{*fresh, 0});
+        const PhysicalLocation fresh = region.allocate(type);
+        place(state, problem, id, FreePlacement{fresh, 0});
         return true;
     }
 }  // namespace cl::jit::regalloc::differential

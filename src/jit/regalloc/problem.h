@@ -233,6 +233,10 @@ namespace cl::jit::regalloc
         std::vector<LiveRange> live_ranges;
         std::vector<Connection> connections;
 
+        // Requires well-formed ranges. Check before packing or using occurrence
+        // indices.
+        bool fits_index_limits() const;
+
         const LiveRange &range(LiveRangeId id) const
         {
             return live_ranges[id.value()];

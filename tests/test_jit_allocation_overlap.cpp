@@ -19,11 +19,11 @@ namespace cl::jit::regalloc
                                         {{22, 26}, SliceId(2)}};
         const auto gap =
             std::get<FreePlacement>(probe(bundle, coverage, occupancy, reg));
-        EXPECT_TRUE(gap.location.exactly_matches(reg));
+        EXPECT_EQ(gap.location, reg);
         EXPECT_EQ(1u, gap.insertion_index);
         const auto empty =
             std::get<FreePlacement>(probe(bundle, coverage, occupancy, spill));
-        EXPECT_TRUE(empty.location.exactly_matches(spill));
+        EXPECT_EQ(empty.location, spill);
         EXPECT_EQ(0u, empty.insertion_index);
     }
 
@@ -46,11 +46,11 @@ namespace cl::jit::regalloc
         auto other =
             std::get<ConflictProbe>(probe(bundle, coverage, occupancy, stack));
 
-        EXPECT_TRUE(other.location.exactly_matches(stack));
+        EXPECT_EQ(other.location, stack);
         EXPECT_EQ((OccupiedInterval{{14, 22}, SliceId(5)}), other.current);
         EXPECT_FALSE(other.remaining.next());
 
-        EXPECT_TRUE(saved.location.exactly_matches(reg));
+        EXPECT_EQ(saved.location, reg);
         EXPECT_EQ((OccupiedInterval{{2, 8}, SliceId(3)}), saved.current);
         auto eviction = saved.remaining;
         EXPECT_EQ((OccupiedInterval{{14, 16}, SliceId(3)}), eviction.next());

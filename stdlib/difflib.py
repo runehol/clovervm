@@ -1,4 +1,4 @@
-"""Compare sequences and generate unified text diffs."""
+"""Compare sequences and generate unified and context text diffs."""
 
 # Matching and diff algorithms adapted from CPython's Lib/difflib.py at v3.14.10.
 # Copyright (c) Python Software Foundation.
@@ -7,7 +7,8 @@
 from builtins import __clover_runtime_type__ as _runtime_type
 from heapq import nlargest as _nlargest
 
-__all__ = ('Match', 'SequenceMatcher', 'get_close_matches', 'unified_diff')
+__all__ = ('Match', 'SequenceMatcher', 'get_close_matches', 'unified_diff',
+           'context_diff')
 
 class Match(tuple):
     """The start in each sequence and the length of a matching block."""
@@ -280,7 +281,7 @@ _END = object()
 
 
 class _DiffIterator:
-    """Share advancement and failure handling for the two lazy diff streams."""
+    """Share advancement and failure handling for lazy diff streams."""
 
     def __init__(self):
         self._running = False
@@ -498,3 +499,118 @@ def unified_diff(a, b, fromfile='', tofile='', fromfiledate='', tofiledate='',
                  n=3, lineterm='\n'):
     """Iterate over the control and body lines of a unified text diff."""
     return _UnifiedDiff(a, b, fromfile, tofile, fromfiledate, tofiledate, n, lineterm)
+
+
+def _format_context_range(start, stop):
+    beginning = start + 1
+    length = stop - start
+    if not length:
+        beginning -= 1
+    if length <= 1:
+        return str(beginning)
+    return str(beginning) + ',' + str(beginning + length - 1)
+
+
+_CONTEXT_PREFIX = {'equal': '  ', 'replace': '! ', 'delete': '- ', 'insert': '+ '}
+
+
+class _ContextDiff(_DiffIterator):
+    def __init__(self, a, b, fromfile, tofile, fromfiledate, tofiledate, n, lineterm):
+        _DiffIterator.__init__(self)
+        self._a = a
+        self._b = b
+        self._metadata = (fromfile, tofile, fromfiledate, tofiledate, lineterm)
+        self._n = n
+        self._groups = None
+        self._group = None
+        self._phase = 'tofile'
+        self._opcodes = None
+        self._lines = None
+
+    def _next_body_line(self, sequence, offset, skip_tag):
+        if self._opcodes is None:
+            # An unchanged side has a range header but no body, even context.
+            for code in self._group:
+                tag = code[0]
+                if tag != 'equal' and tag != skip_tag:
+                    self._opcodes = iter(self._group)
+                    break
+            else:
+                return _END
+
+        while True:
+            if self._lines is not None:
+                line = next(self._lines, _END)
+                if line is not _END:
+                    return self._prefix + line
+                self._lines = None
+
+            code = next(self._opcodes, _END)
+            if code is _END:
+                self._opcodes = None
+                return _END
+            tag = code[0]
+            if tag != skip_tag:
+                self._prefix = _CONTEXT_PREFIX[tag]
+                self._lines = iter(sequence[code[offset]:code[offset + 1]])
+
+    def _advance(self):
+        lineterm = self._metadata[4]
+        if self._groups is None:
+            _check_text_inputs(self._a, self._b, self._metadata)
+            matcher = SequenceMatcher(None, self._a, self._b)
+            self._groups = matcher.get_grouped_opcodes(self._n)
+            self._group = next(self._groups, _END)
+            if self._group is _END:
+                return _END
+            fromdate = self._metadata[2]
+            todate = self._metadata[3]
+            fromdate = '\t' + str(fromdate) if fromdate else ''
+            self._todate = '\t' + str(todate) if todate else ''
+            return '*** ' + str(self._metadata[0]) + fromdate + str(lineterm)
+
+        if self._phase == 'tofile':
+            self._phase = 'separator'
+            return '--- ' + str(self._metadata[1]) + self._todate + str(lineterm)
+
+        while True:
+            group = self._group
+            if self._phase == 'separator':
+                self._phase = 'old_range'
+                return '***************' + lineterm
+            if self._phase == 'old_range':
+                self._phase = 'old_body'
+                old_range = _format_context_range(group[0][1], group[-1][2])
+                return '*** ' + old_range + ' ****' + str(lineterm)
+            if self._phase == 'old_body':
+                line = self._next_body_line(self._a, 1, 'insert')
+                if line is not _END:
+                    return line
+                self._phase = 'new_body'
+                new_range = _format_context_range(group[0][3], group[-1][4])
+                return '--- ' + new_range + ' ----' + str(lineterm)
+
+            line = self._next_body_line(self._b, 3, 'delete')
+            if line is not _END:
+                return line
+            self._group = next(self._groups, _END)
+            if self._group is _END:
+                return _END
+            self._phase = 'separator'
+
+    def _release(self):
+        self._a = None
+        self._b = None
+        self._metadata = None
+        self._n = None
+        self._groups = None
+        self._group = None
+        self._opcodes = None
+        self._lines = None
+        self._todate = None
+
+
+def context_diff(a, b, fromfile='', tofile='', fromfiledate='', tofiledate='',
+                 n=3, lineterm='\n'):
+    """Iterate over the control and body lines of a context text diff."""
+    return _ContextDiff(a, b, fromfile, tofile, fromfiledate, tofiledate, n, lineterm)

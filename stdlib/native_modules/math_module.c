@@ -70,6 +70,16 @@ static clover_handle math_binary(clover_context *ctx, clover_handle left,
     return math_float_result(ctx, result);
 }
 
+static double pow_with_domain_check(double base, double exponent)
+{
+    if(base == 0.0 && isfinite(exponent) && exponent < 0.0)
+    {
+        // A NaN from these inputs signals a domain error to math_binary.
+        return NAN;
+    }
+    return pow(base, exponent);
+}
+
 #define MATH_UNARY_WRAPPER(wrapper_name, c_func, can_overflow)                 \
     static clover_handle wrapper_name(clover_context *ctx,                     \
                                       clover_handle value)                     \
@@ -114,68 +124,8 @@ MATH_UNARY_WRAPPER(math_tanh, tanh, 0)
 MATH_BINARY_WRAPPER(math_atan2, atan2, 0)
 MATH_BINARY_WRAPPER(math_copysign, copysign, 0)
 MATH_BINARY_WRAPPER(math_fmod, fmod, 0)
-MATH_BINARY_WRAPPER(math_pow, pow, 1)
+MATH_BINARY_WRAPPER(math_pow, pow_with_domain_check, 1)
 MATH_BINARY_WRAPPER(math_remainder, remainder, 0)
-
-static clover_handle math_ceil(clover_context *ctx, clover_handle value)
-{
-    double number;
-    if(clover_float_as_double(ctx, value, &number) != CLOVER_STATUS_OK)
-    {
-        return clover_propagate_error(ctx);
-    }
-    if(isnan(number))
-    {
-        return clover_raise_value_error(ctx,
-                                        "cannot convert float NaN to integer");
-    }
-    if(isinf(number))
-    {
-        return clover_raise_overflow_error(
-            ctx, "cannot convert float infinity to integer");
-    }
-    return clover_int_from_int64(ctx, (int64_t)ceil(number));
-}
-
-static clover_handle math_floor(clover_context *ctx, clover_handle value)
-{
-    double number;
-    if(clover_float_as_double(ctx, value, &number) != CLOVER_STATUS_OK)
-    {
-        return clover_propagate_error(ctx);
-    }
-    if(isnan(number))
-    {
-        return clover_raise_value_error(ctx,
-                                        "cannot convert float NaN to integer");
-    }
-    if(isinf(number))
-    {
-        return clover_raise_overflow_error(
-            ctx, "cannot convert float infinity to integer");
-    }
-    return clover_int_from_int64(ctx, (int64_t)floor(number));
-}
-
-static clover_handle math_trunc(clover_context *ctx, clover_handle value)
-{
-    double number;
-    if(clover_float_as_double(ctx, value, &number) != CLOVER_STATUS_OK)
-    {
-        return clover_propagate_error(ctx);
-    }
-    if(isnan(number))
-    {
-        return clover_raise_value_error(ctx,
-                                        "cannot convert float NaN to integer");
-    }
-    if(isinf(number))
-    {
-        return clover_raise_overflow_error(
-            ctx, "cannot convert float infinity to integer");
-    }
-    return clover_int_from_int64(ctx, (int64_t)trunc(number));
-}
 
 static clover_handle math_fma(clover_context *ctx, clover_handle x,
                               clover_handle y, clover_handle z)
@@ -350,7 +300,6 @@ CL_NATIVE_MODULE_EXPORT clover_status clover_module_init__math(
     ADD_FUNCTION_1("atanh", math_atanh,
                    "Return the inverse hyperbolic tangent of x.");
     ADD_FUNCTION_1("cbrt", math_cbrt, "Return the cube root of x.");
-    ADD_FUNCTION_1("ceil", math_ceil, "Return the ceiling of x.");
     ADD_FUNCTION_2("copysign", math_copysign,
                    "Return a float with x's magnitude and y's sign.");
     ADD_FUNCTION_1("cos", math_cos, "Return the cosine of x.");
@@ -362,7 +311,6 @@ CL_NATIVE_MODULE_EXPORT clover_status clover_module_init__math(
     ADD_FUNCTION_1("exp2", math_exp2, "Return 2 raised to the power of x.");
     ADD_FUNCTION_1("expm1", math_expm1, "Return exp(x) - 1.");
     ADD_FUNCTION_1("fabs", math_fabs, "Return the absolute value of x.");
-    ADD_FUNCTION_1("floor", math_floor, "Return the floor of x.");
     ADD_FUNCTION_3("fma", math_fma, "Return fused multiply-add of x, y, z.");
     ADD_FUNCTION_2("fmod", math_fmod, "Return fmod(x, y).");
     ADD_FUNCTION_1("frexp", math_frexp,
@@ -385,7 +333,6 @@ CL_NATIVE_MODULE_EXPORT clover_status clover_module_init__math(
     ADD_FUNCTION_1("sqrt", math_sqrt, "Return the square root of x.");
     ADD_FUNCTION_1("tan", math_tan, "Return the tangent of x.");
     ADD_FUNCTION_1("tanh", math_tanh, "Return the hyperbolic tangent of x.");
-    ADD_FUNCTION_1("trunc", math_trunc, "Truncate x toward zero.");
     ADD_FUNCTION_1("ulp", math_ulp, "Return the value of the ulp of x.");
     return CLOVER_STATUS_OK;
 }

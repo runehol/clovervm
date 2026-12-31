@@ -62,11 +62,53 @@ def probe(parser, cases):
 """
 
 
-def run(command, path):
+def run_output(command, path, columns="80"):
+    env = dict(os.environ, PYTHON_COLORS="0")
+    if columns is None:
+        env.pop("COLUMNS", None)
+    else:
+        env["COLUMNS"] = columns
     return subprocess.run(
         [command, str(path)], check=True, capture_output=True, text=True,
-        env=dict(os.environ, COLUMNS="80", PYTHON_COLORS="0"),
-    ).stdout.splitlines()
+        env=env,
+    ).stdout
+
+
+def run(command, path):
+    return run_output(command, path).splitlines()
+
+
+def compare_help_widths(vm, path):
+    path.write_text(r"""
+import argparse
+import os
+import sys
+
+parser = argparse.ArgumentParser(
+    "wire", add_help=False,
+    description="\tRead one well-tested record.\n\nThen write the result out.",
+    epilog="More examples for %(prog)s: 123456789012345678901234567890.")
+sys.stdout.write(parser.format_help())
+grouped = argparse.ArgumentParser("wire", add_help=False)
+grouped.add_argument_group(
+    "Details", "For %(prog)s, describe the next well-tested record.")
+sys.stdout.write(grouped.format_help())
+if hasattr(os, "environ"):
+    os.environ["COLUMNS"] = "18"
+else:
+    os.putenv("COLUMNS", "18")
+sys.stdout.write(parser.format_help())
+sys.stdout.write(grouped.format_help())
+""")
+    widths = (None, "", "bad", b"\xff", "0", "-3", "1", "18", "38", "80")
+    for columns in widths:
+        expected = run_output(sys.executable, path, columns)
+        actual = run_output(vm, path, columns)
+        if expected != actual:
+            raise AssertionError(
+                f"COLUMNS={columns!r}:\nCPython {expected!r}\nCloverVM {actual!r}"
+            )
+    return len(widths)
 
 
 def compare(vm, path, driver_call, cases):
@@ -113,6 +155,7 @@ def main():
     checked = 0
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "probe.py"
+        width_cases = compare_help_widths(vm, path)
         for count, tail in itertools.product(range(3), (None, "?", "*", "+")):
             for start in range(0, len(cases), 80):
                 batch = cases[start:start + 80]
@@ -133,7 +176,7 @@ def main():
             for start in range(0, len(cases), 80):
                 batch = cases[start:start + 80]
                 checked += compare(vm, path, f"run_subparsers({count}, {batch!r})", batch)
-    print(f"CPython and CloverVM matched on {checked} parser calls")
+    print(f"CPython and CloverVM matched on {checked} parser calls and {width_cases} help widths")
 
 
 if __name__ == "__main__":

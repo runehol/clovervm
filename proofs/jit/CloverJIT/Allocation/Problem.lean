@@ -1,4 +1,5 @@
 import CloverJIT.Block
+import CloverJIT.StackLocation
 
 namespace CloverJIT.Allocation
 
@@ -28,8 +29,8 @@ structure AllocationTarget (T : Target) where
   Register : RegisterClass → Type
   registers : (c : RegisterClass) → List (Register c)
   access : (ty : T.AllocationType) → Register (registerClass ty) → T.ProgramRegisterAccess ty
-  /-- Signed byte offset from the aligned frame base. -/
-  stackOffset : {ty : T.AllocationType} → T.StackAccess ty → Int
+  StackArea : Type
+  stackLocation : {ty : T.AllocationType} → T.StackAccess ty → StackLocation StackArea
   validFixed : {ty : T.AllocationType} → ProgramLocation T ty → Bool
   interferes : Interference T
   interferenceDecidable : DecidableRel interferes
@@ -137,7 +138,7 @@ def Occurrence.valid (a : AllocationTarget T) (o : Occurrence T ty) : Bool :=
         | _ => false
     | .clobber .. => o.kind == .defn && o.position == late o.position &&
         match o.requirement with
-        | .fixedLocation (.reg _) => true
+        | .fixedLocation _ => true
         | _ => false
 
 def Occurrence.canSupplyUses (o : Occurrence T ty) : Bool :=

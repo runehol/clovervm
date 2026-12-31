@@ -55,10 +55,10 @@ structure FrameLayoutLaws (a : AllocationTarget T) (s : Assignment bs)
     (frame : FrameLayout T) : Prop where
   spillAligned : ∀ {t} {id : SpillSlotId},
     s.UsesLocation (t := t) (.spill id) →
-    a.stackOffset (frame t id) % (id.size : Int) = 0
-  sameOffset : ∀ {t u} (id : SpillSlotId),
+    (a.stackLocation (frame t id)).byteOffset % (id.size : Int) = 0
+  sameLocation : ∀ {t u} (id : SpillSlotId),
     s.UsesLocation (t := t) (.spill id) → s.UsesLocation (t := u) (.spill id) →
-    a.stackOffset (frame t id) = a.stackOffset (frame u id)
+    a.stackLocation (frame t id) = a.stackLocation (frame u id)
   distinctSlots : ∀ {t u} {i j : SpillSlotId},
     s.UsesLocation (t := t) (.spill i) → s.UsesLocation (t := u) (.spill j) → i ≠ j →
     ¬ a.interferes (.program (T.stackStorage (frame t i))) (.program (T.stackStorage (frame u j)))
@@ -68,13 +68,13 @@ structure FrameLayoutLaws (a : AllocationTarget T) (s : Assignment bs)
 
 namespace FrameLayoutLaws
 
-/-- A legal use fixes the width to the slot size. Layout supplies only the offset. -/
+/-- A legal use fixes the width to the slot size. Layout supplies the area and offset. -/
 theorem sameSlot (laws : FrameLayoutLaws a s frame) (target : TargetLaws a scratch)
     (legal : s.LocationsLegal a) (id : SpillSlotId)
     (hx : s.UsesLocation (t := t) (.spill id)) (hy : s.UsesLocation (t := u) (.spill id)) :
     T.stackStorage (frame t id) = T.stackStorage (frame u id) :=
   target.stackStorage_eq _ _ ((legal.used_valid hx).symm.trans (legal.used_valid hy))
-    (laws.sameOffset id hx hy)
+    (laws.sameLocation id hx hy)
 
 private theorem spill_physical (target : TargetLaws a scratch) (laws : FrameLayoutLaws a s frame)
     {id : SpillSlotId} {y : ProgramLocation T u}

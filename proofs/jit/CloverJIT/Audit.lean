@@ -40,6 +40,7 @@ import CloverJIT.Allocation.Progress
 import CloverJIT.Allocation.Ownership
 import CloverJIT.Allocation.Loop
 import CloverJIT.Allocation.Termination
+import CloverJIT.Allocation.IndexBoundProofs
 import CloverJIT.Allocation.ReferenceStrategyProofs
 import CloverJIT.Allocation.LegalPlacements
 import CloverJIT.Allocation.Successors
@@ -756,6 +757,10 @@ import CloverJIT.AssemblyProofs
 #guard_msgs in
 #print axioms CloverJIT.Allocation.ValidPartition.slice_bound
 
+/-- info: 'CloverJIT.Allocation.Assignment.Partitioned.indexBound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.Partitioned.indexBound
+
 /-- info: 'CloverJIT.Allocation.Assignment.split_budget' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.Assignment.split_budget
@@ -1364,7 +1369,7 @@ import CloverJIT.AssemblyProofs
 #guard_msgs in
 #print axioms CloverJIT.AllocationDifferential.targetLaws
 
-/-- info: 'CloverJIT.AllocationDifferential.physicalScratchExcluded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'CloverJIT.AllocationDifferential.physicalScratchExcluded' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.AllocationDifferential.physicalScratchExcluded
 
@@ -1412,7 +1417,7 @@ import CloverJIT.AssemblyProofs
 #guard_msgs in
 #print axioms CloverJIT.AllocationDifferential.search
 
-/-- info: 'CloverJIT.AllocationDifferential.eightByteSpills_of_width' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'CloverJIT.AllocationDifferential.eightByteSpills_of_width' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.AllocationDifferential.eightByteSpills_of_width
 

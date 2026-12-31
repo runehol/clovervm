@@ -33,7 +33,9 @@ namespace cl::jit::test_support
                 Anchor::operand(instruction.id(), index), location);
         }
 
-        EffectiveAssignments finish(const ControlFlowGraph &graph) &&
+        EffectiveAssignments
+        finish(const ControlFlowGraph &graph,
+               FrameLayout frame_layout = FrameLayout(0, 0, 0)) &&
         {
             for(const Block *block: graph.blocks())
                 for(Instruction instruction: block->instructions())
@@ -54,7 +56,7 @@ namespace cl::jit::test_support
                             const PhysicalLocation source = it->second;
                             occurrences_.try_emplace(key, source);
                         });
-            return {std::move(occurrences_), {}};
+            return {std::move(occurrences_), {}, frame_layout};
         }
 
     private:

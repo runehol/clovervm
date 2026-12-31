@@ -172,16 +172,17 @@ namespace cl::jit::regalloc::test
             AllocationState state =
                 initial_allocation_state(target, problem, spill_boundary);
             ASSERT_NO_FATAL_FAILURE(check_assignment(target, problem, state));
-            for(size_t step = 0; !state.pending.empty(); ++step)
+            for(size_t step = 0;; ++step)
             {
                 SCOPED_TRACE(step);
-                ASSERT_LT(step, 512u);
                 std::vector<SliceId> pending;
                 for(const BundlePartition &partition: state.bundle_partitions)
                     for(SliceId id: partition.slices)
                         if(!state.slice_assignment(id))
                             pending.push_back(id);
-                ASSERT_FALSE(pending.empty());
+                if(pending.empty())
+                    break;
+                ASSERT_LT(step, 512u);
                 const SliceId id = pending[rng() % pending.size()];
                 SCOPED_TRACE(id.value());
                 std::vector<Action> actions;
@@ -198,10 +199,9 @@ namespace cl::jit::regalloc::test
                     place(state, problem, id, *eviction);
                 else
                 {
-                    const auto fresh = state.spill_region.allocate(
+                    const PhysicalLocation fresh = state.spill_region.allocate(
                         problem.bundle(state.slice(id).bundle).type);
-                    ASSERT_TRUE(fresh);
-                    place(state, problem, id, FreePlacement{*fresh, 0});
+                    place(state, problem, id, FreePlacement{fresh, 0});
                 }
                 ASSERT_NO_FATAL_FAILURE(
                     check_assignment(target, problem, state));

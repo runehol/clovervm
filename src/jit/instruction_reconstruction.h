@@ -124,7 +124,9 @@ namespace cl::jit
 
     // Reconstructs an instruction through its schema-generated typed
     // constructor after resolving every operand definition and first-class
-    // BlockEdge attribute. Other attributes are copied unchanged. The original
+    // BlockEdge attribute. Other attributes, including reference map IDs,
+    // are copied unchanged. A transformation adding a second surviving
+    // stop must construct it with a fresh ID. The original
     // instruction is returned when no reference changes unless AlwaysClone is
     // requested.
     //

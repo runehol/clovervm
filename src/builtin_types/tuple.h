@@ -33,13 +33,13 @@ namespace cl
         Tuple(BootstrapObjectTag, size_t size);
         Tuple(ClassObject *cls, size_t size);
         Tuple(ClassObject *cls, TupleFromFrameArgumentsTag, Value *fp,
-              int8_t first_arg_reg, uint32_t n_args)
+              int32_t first_arg_reg, uint32_t n_args)
             : Object(cls, native_layout),
               size_value(TValue<SMI>::from_smi(static_cast<int64_t>(n_args)))
         {
             for(uint32_t idx = 0; idx < n_args; ++idx)
             {
-                Value value = fp[int32_t(first_arg_reg) - int32_t(idx)];
+                Value value = fp[first_arg_reg - int32_t(idx)];
                 value.assert_not_vm_sentinel();
                 elements[idx] = value;
             }
@@ -80,7 +80,7 @@ namespace cl
 
         static ALWAYSINLINE TValue<Tuple>
         from_frame_arguments(ThreadState *thread, Value *fp,
-                             int8_t first_arg_reg, uint32_t n_args)
+                             int32_t first_arg_reg, uint32_t n_args)
         {
             return thread->make_object_value<Tuple>(
                 TupleFromFrameArgumentsTag{}, fp, first_arg_reg, n_args);
@@ -101,7 +101,7 @@ namespace cl
         }
         static size_t allocation_size_for(ClassObject *,
                                           TupleFromFrameArgumentsTag, Value *,
-                                          int8_t, uint32_t n_args)
+                                          int32_t, uint32_t n_args)
         {
             return allocation_size_for(n_args);
         }

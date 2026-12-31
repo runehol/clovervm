@@ -17,14 +17,14 @@ private def checkSummary (p : Problem) : IO Unit := do
   let summarizeAt := fun (rs : List Req) => summarize (machine p.config) 2 (rs.map occ)
   let reg : Req := .fixedLocation (.reg 1)
   let outside : Req := .fixedLocation (.reg 2)
-  let stack : Req := .fixedLocation (.stack ⟨0, -8⟩)
+  let stack : Req := .fixedLocation (.stack ⟨0, ⟨.incomingParameter, -8⟩⟩)
   let .ok (.anyLocation .none) := summarizeAt [] | throw (IO.userError "empty slice")
   let .ok (.anyLocation .none) := summarizeAt [.anyLocation .preferRegister]
     | throw (IO.userError "preference leaked into summary")
   let .ok (.fixedLocation (.reg r)) := summarizeAt [.anyRegister, reg, reg, .anyLocation .none]
     | throw (IO.userError "lost fixed register")
   unless r.val == 1 do throw (IO.userError "wrong fixed register")
-  let .ok (.fixedLocation (.stack cell)) := summarizeAt [stack, .fixedLocation (.stack ⟨1, -8⟩)]
+  let .ok (.fixedLocation (.stack cell)) := summarizeAt [stack, .fixedLocation (.stack ⟨1, ⟨.incomingParameter, -8⟩⟩)]
     | throw (IO.userError "aliased cells conflict")
   unless cell.index == 0 do throw (IO.userError "lost first fixed cell spelling")
   for rs in [[reg, outside], [outside, .anyRegister], [.anyRegister, outside],
@@ -228,15 +228,14 @@ private def checkSpillPublication (result : Json) : IO Unit := do
   let sparse ← IO.ofExcept (run (single.setObjVal! "actions" (.arr #[action 3, action 0])))
   let _ ← checkSteps (← IO.ofExcept (sparse.getObjVal? "assignment"))
     (← IO.ofExcept (sparse.getObjVal? "steps")) [false, true]
-  -- Move the base to the displacement limit while still requesting slot zero.
+  -- Fixed cells at either limit cannot displace spill slot zero.
   let cfg ← IO.ofExcept (single.getObjVal? "target")
-  for (offset, fits) in [(2147483632, true), (2147483640, false)] do
-    let cells := Json.arr #[Json.mkObj [("byte_offset", toJson offset), ("size", toJson 8)]]
+  for offset in [(-2147483648 : Int), 2147483640] do
+    let cells := Json.arr #[Json.mkObj [("kind", .str "incoming_parameter"), ("byte_offset", toJson offset), ("size", toJson 8)]]
     let problem := single.setObjVal! "target" (cfg.setObjVal! "fixed_cells" cells)
     for mode in [Mode.inspect, .compact] do
       let out ← IO.ofExcept (run (problem.setObjVal! "actions" (.arr #[action 0])) mode)
-      unless (out.getObjVal? "publication").isOk == fits do throw (IO.userError "spill displacement")
-      unless fits do expectField out "publication_error" (.str "frame_offset_overflow")
+      unless (out.getObjVal? "publication").isOk do throw (IO.userError "spill displacement")
   for (ty, size) in [("gpr32_raw", 4), ("simd128", 16)] do
     let wide ← withRanges (.arr #[rangeAt ty 1])
     -- A register assignment of the same width still publishes.

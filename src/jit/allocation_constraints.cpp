@@ -3,6 +3,8 @@
 #include "jit/compilation_storage.h"
 #include "runtime/fatal.h"
 
+#include <absl/container/flat_hash_set.h>
+
 #include <cstddef>
 #include <utility>
 #include <vector>
@@ -42,19 +44,6 @@ namespace cl::jit
             return false;
         }
 
-        std::optional<PhysicalRegister>
-        fixed_register_for(LocationRequirement requirement)
-        {
-            if(requirement.kind() == LocationRequirement::Kind::FixedLocation)
-            {
-                PhysicalLocation location = requirement.fixed_location();
-                if(location.is_register())
-                {
-                    return location.reg();
-                }
-            }
-            return std::nullopt;
-        }
     }  // namespace
 
     ProgramValueUseConstraint::ProgramValueUseConstraint(
@@ -130,11 +119,12 @@ namespace cl::jit
         Instruction instruction,
         std::vector<ProgramValueUseConstraint> input_overrides,
         std::optional<ResultConstraint> result_override,
-        std::vector<TemporaryConstraint> temporaries, RegisterSet clobbers)
+        std::vector<TemporaryConstraint> temporaries,
+        std::vector<Clobber> clobbers)
         : instruction_(instruction.id()),
           input_overrides_(std::move(input_overrides)),
           result_override_(std::move(result_override)),
-          temporaries_(std::move(temporaries)), clobbers_(clobbers)
+          temporaries_(std::move(temporaries)), clobbers_(std::move(clobbers))
     {
 #ifndef NDEBUG
         validate(*instruction.storage());
@@ -239,37 +229,36 @@ namespace cl::jit
             }
         }
 
-        for(const TemporaryConstraint &temporary: temporaries_)
+        if(clobbers_.empty())
+            return;
+
+        absl::flat_hash_set<PhysicalLocation> reserved;
+        reserved.reserve(clobbers_.size());
+        for(const Clobber &clobber: clobbers_)
         {
-            std::optional<PhysicalRegister> fixed =
-                fixed_register_for(temporary.requirement);
-            require_constraint(!fixed.has_value() ||
-                                   !clobbers_.contains(*fixed),
-                               "JIT clobber collides with a fixed temporary");
+            require_constraint(reserved.insert(clobber.location).second,
+                               "duplicate JIT clobber");
         }
+        const auto collides = [&](const LocationRequirement &requirement) {
+            return requirement.kind() ==
+                       LocationRequirement::Kind::FixedLocation &&
+                   reserved.contains(requirement.fixed_location());
+        };
+        for(const TemporaryConstraint &temporary: temporaries_)
+            require_constraint(!collides(temporary.requirement),
+                               "JIT clobber collides with a fixed temporary");
 
         for(const ProgramValueUseConstraint &input: input_overrides_)
         {
-            std::optional<PhysicalRegister> fixed =
-                fixed_register_for(input.requirement);
-            if(fixed &&
-               effective_input_timing(input.operand_index, input.timing,
+            if(effective_input_timing(input.operand_index, input.timing,
                                       reused_operand) == AccessTiming::Late)
-            {
                 require_constraint(
-                    !clobbers_.contains(*fixed),
+                    !collides(input.requirement),
                     "JIT clobber collides with a fixed late input");
-            }
         }
-
-        if(result_override_.has_value())
-        {
-            std::optional<PhysicalRegister> fixed =
-                fixed_register_for(result_override_->requirement);
-            require_constraint(!fixed.has_value() ||
-                                   !clobbers_.contains(*fixed),
+        if(result_override_)
+            require_constraint(!collides(result_override_->requirement),
                                "JIT clobber collides with a fixed result");
-        }
     }
 
 }  // namespace cl::jit

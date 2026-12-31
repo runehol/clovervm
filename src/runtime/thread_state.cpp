@@ -181,9 +181,14 @@ namespace cl
         machine->run_safepoint_callback_for_testing(
             this, accumulator, fp, code_object,
             code_object->offset_for_interpreted_pc(pc), published_frame_);
+        service_safepoint();
+        return published_frame_.accumulator_or_not_present;
+    }
+
+    void ThreadState::service_safepoint()
+    {
         NoActiveThreadScope no_active_thread;
         machine->complete_safepoint();
-        return published_frame_.accumulator_or_not_present;
     }
 
     Value ThreadState::run_clovervm_code_object(CodeObject *obj)
@@ -201,7 +206,7 @@ namespace cl
                                                    uint32_t parameter_idx,
                                                    Value value)
     {
-        adapter_fp[adapter->encode_reg(parameter_idx)] = value;
+        adapter_fp[adapter->frame_offset_for_register(parameter_idx)] = value;
     }
 
     Value ThreadState::call_clovervm_function_with_args(

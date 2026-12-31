@@ -1,5 +1,6 @@
-"""Basic hierarchical logging to text streams."""
+"""Basic hierarchical logging to text streams and files."""
 
+import os as _os
 import sys as _sys
 
 
@@ -13,10 +14,11 @@ DEBUG = 10
 NOTSET = 0
 
 BASIC_FORMAT = "%(levelname)s:%(name)s:%(message)s"
+_UNKNOWN_FILE = "(unknown file)"
 
 __all__ = [
-    "BASIC_FORMAT", "CRITICAL", "DEBUG", "ERROR", "FATAL", "INFO",
-    "NOTSET", "WARN", "WARNING", "Formatter", "Handler", "Logger",
+    "BASIC_FORMAT", "CRITICAL", "DEBUG", "ERROR", "FATAL", "FileHandler", "Filter", "INFO",
+    "NOTSET", "WARN", "WARNING", "Formatter", "Handler", "LogRecord", "Logger", "NullHandler",
     "StreamHandler", "basicConfig", "critical", "debug", "error",
     "getLogger", "info", "log", "root", "warn", "warning",
 ]
@@ -82,17 +84,44 @@ def _has_percent_field(fmt):
         search = position
 
 
-class _LogRecord:
-    def __init__(self, name, level, msg, args):
+class LogRecord:
+    """A logging event whose message is formatted on demand."""
+
+    def __init__(self, name, level, pathname, lineno, msg, args, exc_info,
+                 func=None, sinfo=None, **kwargs):
         self.name = name
-        self.levelno = level
-        self.levelname = _level_to_name.get(level)
-        if self.levelname is None:
-            self.levelname = "Level " + str(level)
         self.msg = msg
-        if len(args) == 1 and isinstance(args[0], dict) and args[0]:
+        if args and len(args) == 1 and isinstance(args[0], dict) and args[0]:
             args = args[0]
         self.args = args
+        levelname = _level_to_name.get(level)
+        if levelname is None:
+            levelname = _name_to_level.get(level)
+        if levelname is None:
+            levelname = "Level " + str(level)
+        self.levelname = levelname
+        self.levelno = level
+        self.pathname = pathname
+        filename = pathname
+        module = "Unknown module"
+        if pathname is _UNKNOWN_FILE:
+            filename = pathname[0:]
+            module = filename
+        elif isinstance(pathname, str):
+            try:
+                basename = _os.path.basename(pathname)
+                module = _os.path.splitext(basename)[0]
+                filename = basename
+            except Exception as error:
+                if not isinstance(error, (TypeError, ValueError, AttributeError)):
+                    raise
+        self.filename = filename
+        self.module = module
+        self.lineno = lineno
+        self.funcName = func
+        self.exc_info = exc_info
+        self.exc_text = None
+        self.stack_info = sinfo
 
     def getMessage(self):
         message = str(self.msg)
@@ -133,8 +162,49 @@ class Formatter:
 _default_formatter = Formatter()
 
 
-class Handler:
+class Filter:
+    """Allow records from a named logger and its descendants."""
+
+    def __init__(self, name=""):
+        self.name = name
+        self.nlen = len(name)
+
+    def filter(self, record):
+        if self.nlen == 0 or self.name == record.name:
+            return True
+        if record.name.find(self.name, 0, self.nlen) != 0:
+            return False
+        return record.name[self.nlen] == "."
+
+
+class _Filterer:
+    def __init__(self):
+        self.filters = []
+
+    def addFilter(self, filter):
+        if filter not in self.filters:
+            self.filters.append(filter)
+
+    def removeFilter(self, filter):
+        if filter in self.filters:
+            self.filters.remove(filter)
+
+    def filter(self, record):
+        for callback in self.filters:
+            if hasattr(callback, "filter"):
+                result = callback.filter(record)
+            else:
+                result = callback(record)
+            if not result:
+                return False
+            if isinstance(result, LogRecord):
+                record = result
+        return record
+
+
+class Handler(_Filterer):
     def __init__(self, level=NOTSET):
+        _Filterer.__init__(self)
         self.level = _check_level(level)
         self.formatter = None
         self._closed = False
@@ -152,8 +222,12 @@ class Handler:
         return formatter.format(record)
 
     def handle(self, record):
-        self.emit(record)
-        return True
+        result = self.filter(record)
+        if isinstance(result, LogRecord):
+            record = result
+        if result:
+            self.emit(record)
+        return result
 
     def emit(self, record):
         raise NotImplementedError("emit must be implemented by Handler subclasses")
@@ -163,6 +237,23 @@ class Handler:
 
     def close(self):
         self._closed = True
+
+
+class NullHandler(Handler):
+    """Discard records sent to this handler."""
+
+    def __init__(self, level=NOTSET):
+        Handler.__init__(self, level)
+        self.createLock()
+
+    def createLock(self):
+        self.lock = None
+
+    def handle(self, record):
+        pass
+
+    def emit(self, record):
+        pass
 
 
 class StreamHandler(Handler):
@@ -182,6 +273,78 @@ class StreamHandler(Handler):
         self.stream.write(message + self.terminator)
         self.flush()
 
+    def setStream(self, stream):
+        """Flush and replace the stream, returning the previous stream on change."""
+        if stream is self.stream:
+            return None
+        previous = self.stream
+        self.flush()
+        self.stream = stream
+        return previous
+
+
+class FileHandler(StreamHandler):
+    """Write log records to an owned UTF-8 file. Close the handler explicitly."""
+
+    def __init__(self, filename, mode="a", encoding=None, delay=False, errors=None):
+        import os
+
+        if not isinstance(filename, str):
+            raise TypeError("filename must be a string path")
+        self.baseFilename = os.path.abspath(filename)
+        if not isinstance(mode, str):
+            raise TypeError("mode must be a string")
+        self.mode = mode
+        self.encoding = "utf-8" if encoding is None else encoding
+        self.delay = delay
+        self.errors = errors
+        Handler.__init__(self)
+        if delay:
+            self.stream = None
+        else:
+            self._open_stream()
+
+    def _open(self):
+        import io
+
+        mode = self.mode
+        if not isinstance(mode, str):
+            raise TypeError("mode must be a string")
+        mode = str.__str__(mode)
+        if mode not in ("a", "w", "x"):
+            raise ValueError("FileHandler mode must be 'a', 'w', or 'x'")
+        return io.open(self.baseFilename, mode, encoding=self.encoding, errors=self.errors)
+
+    def _open_stream(self):
+        stream = self._open()
+        try:
+            self.stream = stream
+        except BaseException:
+            stream.close()
+            raise
+
+    def emit(self, record):
+        if self.stream is None:
+            mode = self.mode
+            if self._closed and isinstance(mode, str) and str.__eq__(mode, "w"):
+                return
+            self._open_stream()
+        StreamHandler.emit(self, record)
+
+    def close(self):
+        stream = self.stream
+        try:
+            if stream is not None:
+                try:
+                    self.flush()
+                finally:
+                    try:
+                        self.stream = None
+                    finally:
+                        stream.close()
+        finally:
+            Handler.close(self)
+
 
 class _StderrHandler(StreamHandler):
     def __init__(self):
@@ -195,8 +358,9 @@ class _StderrHandler(StreamHandler):
 lastResort = _StderrHandler()
 
 
-class Logger:
+class Logger(_Filterer):
     def __init__(self, name, level=NOTSET):
+        _Filterer.__init__(self)
         self.name = name
         self.level = _check_level(level)
         self.parent = None
@@ -226,6 +390,16 @@ class Logger:
         if handler in self.handlers:
             self.handlers.remove(handler)
 
+    def handle(self, record):
+        if self.disabled:
+            return
+        result = self.filter(record)
+        if not result:
+            return
+        if isinstance(result, LogRecord):
+            record = result
+        self.callHandlers(record)
+
     def callHandlers(self, record):
         current = self
         found = 0
@@ -239,7 +413,8 @@ class Logger:
             lastResort.handle(record)
 
     def _log(self, level, msg, args):
-        self.callHandlers(_LogRecord(self.name, level, msg, args))
+        self.handle(LogRecord(self.name, level, _UNKNOWN_FILE, 0, msg,
+                              args, None, "(unknown function)"))
 
     def log(self, level, msg, *args):
         if not isinstance(level, int):
@@ -314,6 +489,12 @@ def getLogger(name=None):
 
 
 def basicConfig(**kwargs):
+    """Configure the root logger once, or replace its handlers with force=True.
+
+    Pass handlers to install an iterable of existing handlers, or pass stream
+    or filename to create one. Handlers without a formatter receive the
+    formatter built from format (BASIC_FORMAT by default).
+    """
     force = kwargs.pop("force", False)
     if force:
         for handler in root.handlers[:]:
@@ -321,16 +502,35 @@ def basicConfig(**kwargs):
             handler.close()
     if root.handlers:
         return
-    stream = kwargs.pop("stream", None)
+    handlers = kwargs.pop("handlers", None)
+    if handlers is None:
+        if "filename" in kwargs and "stream" in kwargs:
+            raise ValueError("'stream' and 'filename' should not be specified together")
+        filename = kwargs.pop("filename", None)
+        mode = kwargs.pop("filemode", "a")
+        stream = kwargs.pop("stream", None)
+    elif "filename" in kwargs or "stream" in kwargs:
+        raise ValueError("'stream' or 'filename' should not be specified together with 'handlers'")
+    encoding = kwargs.pop("encoding", None)
+    errors = kwargs.pop("errors", None)
     fmt = kwargs.pop("format", BASIC_FORMAT)
     level = kwargs.pop("level", None)
-    if kwargs:
+    if handlers is None and kwargs:
         raise ValueError("Unrecognised argument(s): " + ", ".join(kwargs))
-    handler = StreamHandler(stream)
-    handler.setFormatter(Formatter(fmt))
-    root.addHandler(handler)
+    formatter = Formatter(fmt)
+    if handlers is None:
+        if filename:
+            handlers = [FileHandler(filename, mode, encoding, errors=errors)]
+        else:
+            handlers = [StreamHandler(stream)]
+    for handler in handlers:
+        if handler.formatter is None:
+            handler.setFormatter(formatter)
+        root.addHandler(handler)
     if level is not None:
         root.setLevel(level)
+    if kwargs:
+        raise ValueError("Unrecognised argument(s): " + ", ".join(kwargs))
 
 
 def _ensure_basic_config():

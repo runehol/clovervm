@@ -6,10 +6,10 @@ open Allocation MaterializerDifferential
 
 private def cfg : Config where
   registers := fun _ => ⟨[0, 1], 16, 17⟩
-  fixedCells := [⟨-8, 8⟩, ⟨-16, 8⟩]
+  fixedCells := [⟨⟨.incomingParameter, -8⟩, 8⟩, ⟨⟨.incomingParameter, -16⟩, 8⟩]
 
 private abbrev Loc := ProgramLocation target .gpr64Raw
-private def slot (n : Nat) : Loc := .stack ⟨n, -8 * (n + 1 : Int)⟩
+private def slot (n : Nat) : Loc := .stack ⟨n, ⟨.incomingParameter, -8 * (n + 1 : Int)⟩⟩
 
 -- A stack copy uses a scratch register and costs a load plus a store.
 private def stackCopy : ParallelTransfer target :=

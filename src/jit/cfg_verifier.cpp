@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
@@ -87,6 +89,47 @@ namespace cl::jit
             }
             assert(false);
             return 0;
+        }
+
+        CfgVerificationResult
+        verify_reference_map(const ControlFlowGraph &graph,
+                             Instruction instruction, std::vector<bool> &owned)
+        {
+            const bool mapped = instruction.has_reference_map();
+            if(instruction.may_enter_safepoint() != mapped)
+                return invalid(instruction_name(instruction) +
+                               " has inconsistent safepoint effect and "
+                               "reference map ownership");
+            if(!mapped)
+                return {true, {}};
+
+            const ReferenceMapId id = instruction.reference_map_id();
+            if(id.value() >= owned.size())
+                return invalid(instruction_name(instruction) +
+                               " has an out-of-range reference map ID");
+            if(owned[id.value()])
+                return invalid("reference map rm" + std::to_string(id.value()) +
+                               " has multiple owners");
+            owned[id.value()] = true;
+
+            if(graph.ir_level() == IRLevel::Machine)
+            {
+                absl::flat_hash_set<ResolvedLocation> seen;
+                for(ResolvedLocation location: graph.reference_map(id))
+                {
+                    if(location.is_register() &&
+                       (instruction.kind() != InstructionKind::PollWithRefMap ||
+                        location.reg().register_class() != RegisterClass::GPR))
+                        return invalid(
+                            instruction_name(instruction) +
+                            " has an illegal reference map location");
+                    if(!seen.insert(location).second)
+                        return invalid(
+                            instruction_name(instruction) +
+                            " has a duplicate reference map location");
+                }
+            }
+            return {true, {}};
         }
 
         CfgVerificationResult verify_region_owner_binding(
@@ -196,6 +239,9 @@ namespace cl::jit
                                    " is not legal in " +
                                    ir_level_name(region_level) + " IR");
                 }
+                if(instruction.may_enter_safepoint())
+                    return invalid(instruction_name(instruction) +
+                                   " may enter a safepoint in " + region_name);
                 if(graph_instructions.contains(id))
                 {
                     return invalid(instruction_name(instruction) + " in " +
@@ -289,6 +335,38 @@ namespace cl::jit
         }
     }  // namespace
 
+    CfgVerificationResult
+    verify_reference_map_areas(const ControlFlowGraph &graph,
+                               std::span<const UnresolvedReferenceMap> maps)
+    {
+        assert(maps.size() == graph.reference_map_count());
+        if(maps.empty())
+            return {true, {}};
+
+        for(const Block *block: graph.blocks())
+        {
+            for(Instruction instruction: block->instructions())
+            {
+                if(!instruction.has_reference_map())
+                    continue;
+                const auto id = instruction.reference_map_id();
+                for(PhysicalLocation location: maps[id.value()].locations)
+                {
+                    if(!location.is_stack())
+                        continue;
+                    const auto area = location.stack().kind();
+                    if(area == StackLocationKind::FrameHeader ||
+                       (area == StackLocationKind::OutgoingCallArgument &&
+                        instruction.kind() != InstructionKind::PollWithRefMap))
+                        return invalid(
+                            instruction_name(instruction) +
+                            " has an illegal reference map stack area");
+                }
+            }
+        }
+        return {true, {}};
+    }
+
     CfgVerificationResult verify_cfg(const ControlFlowGraph &graph)
     {
         const std::vector<Block *> &blocks = graph.blocks();
@@ -334,6 +412,20 @@ namespace cl::jit
             }
         }
 
+        const bool machine_level = graph.ir_level() == IRLevel::MachineSSA ||
+                                   graph.ir_level() == IRLevel::Machine;
+        if(!machine_level && graph.reference_map_count() != 0)
+            return invalid("reference maps require MachineSSA or Machine IR");
+        if(graph.ir_level() == IRLevel::MachineSSA)
+        {
+            for(size_t i = 0; i < graph.reference_map_count(); ++i)
+                if(!graph
+                        .reference_map(ReferenceMapId(static_cast<uint32_t>(i)))
+                        .empty())
+                    return invalid("MachineSSA reference maps must be empty");
+        }
+
+        std::vector<bool> owned_maps(graph.reference_map_count());
         absl::flat_hash_set<InstructionId> instruction_set;
         absl::flat_hash_set<SideExitRegionId> referenced_side_exit_regions;
         std::vector<SideExitRegionId> side_exit_region_order;
@@ -403,20 +495,13 @@ namespace cl::jit
                                    " belongs to more than one instruction "
                                    "position");
                 }
-                CfgVerificationResult side_exit_verification{true, {}};
-                auto verify_side_exit_owner = [&](auto owner) {
-                    side_exit_verification = verify_region_owner_binding(
-                        graph, instruction, owner.side_exit_region(),
-                        owner.side_exit_arguments());
-                    if(side_exit_verification.valid &&
-                       referenced_side_exit_regions
-                           .insert(owner.side_exit_region())
-                           .second)
-                    {
-                        side_exit_region_order.push_back(
-                            owner.side_exit_region());
-                    }
-                };
+                if(machine_level)
+                {
+                    CfgVerificationResult verification =
+                        verify_reference_map(graph, instruction, owned_maps);
+                    if(!verification.valid)
+                        return verification;
+                }
                 switch(CL_JIT_INSTRUCTION_MATCH(instruction))
                 {
                     CL_JIT_INSTRUCTION_CASE(RegisterMove, move)
@@ -439,16 +524,8 @@ namespace cl::jit
                     CL_JIT_INSTRUCTION_KIND_CASE(RegisterLoadStack)
                     CL_JIT_INSTRUCTION_KIND_CASE(RegisterStoreStack)
                     {
-                        // Both layouts put the two-word stack attribute first.
-                        if(!valid_stack_location_kind_attribute(
-                               instruction.slot(0)))
-                        {
-                            return invalid(
-                                instruction_name(instruction) +
-                                " has an invalid stack location kind");
-                        }
                         if(!valid_physical_register_attribute(
-                               instruction.slot(2)))
+                               instruction.slot(1)))
                         {
                             return invalid(
                                 instruction_name(instruction) +
@@ -456,52 +533,21 @@ namespace cl::jit
                         }
                         break;
                     }
-                    CL_JIT_INSTRUCTION_FAMILY_CASE(
-                        BinaryArithmeticSMIWithSideExit, owner)
-                    {
-                        verify_side_exit_owner(owner);
-                        break;
-                    }
-                    CL_JIT_INSTRUCTION_FAMILY_CASE(ShapeGuardWithSideExit,
-                                                   owner)
-                    {
-                        verify_side_exit_owner(owner);
-                        break;
-                    }
-                    CL_JIT_INSTRUCTION_CASE(ValidityCellGuardWithSideExit,
-                                            owner)
-                    {
-                        verify_side_exit_owner(owner);
-                        break;
-                    }
-                    CL_JIT_INSTRUCTION_CASE(InlineTagGuardWithSideExit, owner)
-                    {
-                        verify_side_exit_owner(owner);
-                        break;
-                    }
-                    CL_JIT_INSTRUCTION_CASE(ResumeInInterpreterWithSideExit,
-                                            owner)
-                    {
-                        verify_side_exit_owner(owner);
-                        break;
-                    }
                     default:
                         break;
                 }
-                if(!side_exit_verification.valid)
+                if(instruction.has_side_exit())
                 {
-                    return side_exit_verification;
-                }
-                if(instruction.kind() == InstructionKind::TrustedHandlerCall)
-                {
-                    TrustedHandlerCallInstruction call =
-                        instruction.as<TrustedHandlerCallInstruction>();
-                    if(call.arguments().empty() || call.arguments().size() > 3)
-                    {
-                        return invalid(instruction_name(instruction) +
-                                       " has an unsupported trusted-handler "
-                                       "arity");
-                    }
+                    const SideExitRegionId region =
+                        instruction.side_exit_region();
+                    CfgVerificationResult verification =
+                        verify_region_owner_binding(
+                            graph, instruction, region,
+                            instruction.side_exit_arguments());
+                    if(!verification.valid)
+                        return verification;
+                    if(referenced_side_exit_regions.insert(region).second)
+                        side_exit_region_order.push_back(region);
                 }
                 bool is_last = index + 1 == instructions.size();
                 if(is_last && !instruction.is_block_terminator())

@@ -3,6 +3,7 @@
 #include "jit/graph_builder.h"
 #include "jit/instruction.h"
 #include "jit/instruction_reconstruction.h"
+#include "jit_managed_call_test_support.h"
 #include "object_model/validity_cell.h"
 #include "object_model/value.h"
 #include "runtime/thread_state.h"
@@ -49,7 +50,7 @@ namespace cl::jit
     TEST(JitCompilationStorage, GraphAndBlockIdentitiesSurviveStorageGrowth)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         const auto value =
             builder.emplace_instruction<ConstInstruction>(entry, Value::None());
@@ -59,7 +60,7 @@ namespace cl::jit
 
         for(size_t i = 0; i < 1024; ++i)
         {
-            GraphBuilder other(session, IRLevel::Core);
+            auto other = GraphBuilder::core(session);
             other.emplace_block();
         }
 
@@ -72,7 +73,7 @@ namespace cl::jit
     TEST(JitCompilationStorage, UsesOneDenseIdentitySequencePerObjectKind)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *first_block = builder.emplace_block();
         Block *second_block = builder.emplace_block();
         ParameterInstruction first_instruction =
@@ -106,7 +107,7 @@ namespace cl::jit
     TEST(JitCompilationStorage, GraphBorrowsItsOwningStorage)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ConstInstruction none =
             builder.emplace_instruction<ConstInstruction>(entry, Value::None());
@@ -134,7 +135,7 @@ namespace cl::jit
 
         {
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::Core);
+            auto builder = GraphBuilder::core(session);
             Block *entry = builder.emplace_block();
             TValue<String> retained_created =
                 session.retain_and_pin_value(created_value);
@@ -163,7 +164,7 @@ namespace cl::jit
         static_assert(std::is_trivially_destructible_v<Instruction>);
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         std::vector<Instruction> instructions;
 
         ParameterInstruction lhs =
@@ -235,40 +236,28 @@ namespace cl::jit
         }
     }
 
-    TEST(JitInstructionSchema,
-         StackLocationAttributePreservesKindAndSignedOffset)
+    TEST(JitInstructionSchema, StackOffsetPreservesSignedDisplacement)
     {
-        static_assert(sizeof(InstructionAttributeStorage_StackLocation) ==
-                      2 * sizeof(uint32_t));
-        constexpr std::array<int32_t, 5> offsets{INT32_MIN, -17, 0, 23,
-                                                 INT32_MAX};
-        for(auto kind: {StackLocationKind::IncomingParameter,
-                        StackLocationKind::LocalOrTemporary,
-                        StackLocationKind::OutgoingCallArgument,
-                        StackLocationKind::SpillSlot})
+        static_assert(sizeof(InstructionAttributeStorage_StackOffset) ==
+                      sizeof(uint32_t));
+        for(int32_t offset: {INT32_MIN, -17, 0, 23, INT32_MAX})
         {
-            for(int32_t offset: offsets)
-            {
-                std::array<uint32_t, 2> words{};
-                encode_instruction_attribute_StackLocation(
-                    nullptr, words.data(), StackLocation(kind, offset));
-                EXPECT_EQ(static_cast<uint32_t>(kind), words[0]);
-                EXPECT_EQ(static_cast<uint32_t>(offset), words[1]);
-                auto decoded = decode_instruction_attribute_StackLocation(
-                    nullptr, words.data());
-                EXPECT_EQ(kind, decoded.kind());
-                EXPECT_EQ(offset, decoded.byte_offset());
-            }
+            uint32_t word;
+            encode_instruction_attribute_StackOffset(nullptr, &word,
+                                                     StackOffset(offset));
+            EXPECT_EQ(static_cast<uint32_t>(offset), word);
+            EXPECT_EQ(StackOffset(offset),
+                      decode_instruction_attribute_StackOffset(nullptr, &word));
         }
     }
 
     TEST(JitInstructionSchema, MachineCopiesHaveOnlyInlineLocationAttributes)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         PhysicalRegister dst(RegisterClass::SIMD, 2);
         PhysicalRegister src(RegisterClass::SIMD, 1);
-        StackLocation spill(StackLocationKind::SpillSlot, -17);
+        StackOffset spill(-17);
         auto move = builder.make_instruction<RegisterMoveInstruction>(dst, src);
         auto load =
             builder.make_instruction<RegisterLoadStackInstruction>(spill, dst);
@@ -289,26 +278,21 @@ namespace cl::jit
                       metadata.result_definition_kind);
             EXPECT_EQ(0u, copy.operand_count());
             EXPECT_FALSE(copy.operands_are_indirect());
+            EXPECT_FALSE(metadata.attributes_are_indirect);
             EXPECT_EQ(2u, metadata.attribute_count);
-            EXPECT_EQ(kind == InstructionKind::RegisterMove ? 2u : 3u,
-                      metadata.inline_slot_count);
+            EXPECT_EQ(2u, metadata.inline_slot_count);
         }
 
         EXPECT_EQ(dst, move.destination());
         EXPECT_EQ(src, move.source());
         EXPECT_EQ(dst, load.destination());
         EXPECT_EQ(src, store.source());
-        for(auto stack: {load.source(), store.destination()})
-        {
-            EXPECT_EQ(spill.kind(), stack.kind());
-            EXPECT_EQ(spill.byte_offset(), stack.byte_offset());
-        }
-        EXPECT_EQ(move.slot(0), load.slot(2));
-        EXPECT_EQ(move.slot(1), store.slot(2));
-        EXPECT_EQ(static_cast<uint32_t>(spill.kind()), load.slot(0));
-        EXPECT_EQ(static_cast<uint32_t>(spill.byte_offset()), load.slot(1));
+        EXPECT_EQ(spill, load.source());
+        EXPECT_EQ(spill, store.destination());
+        EXPECT_EQ(move.slot(0), load.slot(1));
+        EXPECT_EQ(move.slot(1), store.slot(1));
+        EXPECT_EQ(static_cast<uint32_t>(spill.byte_offset()), load.slot(0));
         EXPECT_EQ(load.slot(0), store.slot(0));
-        EXPECT_EQ(load.slot(1), store.slot(1));
     }
 
     TEST(JitInstructionSchema, RejectsInvalidLocationWordsBeforeNarrowing)
@@ -318,7 +302,54 @@ namespace cl::jit
         EXPECT_FALSE(valid_physical_register_attribute(
             static_cast<uint32_t>(RegisterClass::Count) << 8));
         EXPECT_FALSE(valid_physical_register_attribute(0x10000u));
-        EXPECT_FALSE(valid_stack_location_kind_attribute(0x100u));
+    }
+
+    TEST(JitInstructionSchema, CorePollHasSafepointEffectWithoutMap)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        const Instruction poll = builder.make_instruction<PollInstruction>();
+        const auto &metadata = instruction_kind_metadata(poll.kind());
+        EXPECT_EQ(IRLevelMask::Core, metadata.allowed_ir_levels);
+        EXPECT_EQ(EffectProfile::None, metadata.must_effects);
+        EXPECT_EQ(EffectProfile::MayEnterSafepoint, metadata.may_effects);
+        EXPECT_EQ(ResultClass::None, poll.result_class());
+        EXPECT_EQ(0u, poll.operand_count());
+        EXPECT_EQ(0u, metadata.attribute_count);
+        EXPECT_TRUE(poll.may_enter_safepoint());
+        EXPECT_FALSE(poll.has_reference_map());
+    }
+
+    TEST(JitInstructionSchema, PollCarriesOneInlineReferenceMapId)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        const ReferenceMapId id(0xfedcba98u);
+        const auto poll =
+            builder.make_instruction<PollWithRefMapInstruction>(id);
+        const Instruction instruction = poll;
+        const auto &metadata = instruction_kind_metadata(instruction.kind());
+        EXPECT_EQ(IRLevelMask::MachineSSAMachine, metadata.allowed_ir_levels);
+        EXPECT_EQ(EffectProfile::None, metadata.must_effects);
+        EXPECT_EQ(EffectProfile::MayEnterSafepoint, metadata.may_effects);
+        EXPECT_EQ(ResultClass::None, instruction.result_class());
+        EXPECT_EQ(0u, instruction.operand_count());
+        EXPECT_EQ(1u, metadata.attribute_count);
+        EXPECT_EQ(1u, metadata.inline_slot_count);
+        EXPECT_FALSE(metadata.operands_are_indirect);
+        EXPECT_FALSE(metadata.attributes_are_indirect);
+        EXPECT_EQ(id.value(), instruction.slot(0));
+        EXPECT_TRUE(instruction.may_enter_safepoint());
+        ASSERT_TRUE(instruction.has_reference_map());
+        EXPECT_EQ(id, instruction.reference_map_id());
+        EXPECT_EQ(id, poll.reference_map_id());
+        EXPECT_FALSE(instruction.has_side_exit());
+
+        auto value = builder.make_instruction<ParameterF64Instruction>();
+        const Instruction box =
+            builder.make_instruction<BoxF64Instruction>(F64Ref(value));
+        EXPECT_FALSE(box.may_enter_safepoint());
+        EXPECT_FALSE(box.has_reference_map());
     }
 
     TEST(JitInstructionSchema, GeneratesIntrinsicMetadata)
@@ -337,15 +368,25 @@ namespace cl::jit
         EXPECT_EQ(InstructionFamilyMetadata::NoSideExitArguments,
                   add.side_exit_argument_start);
 
-        const InstructionFamilyMetadata &call =
-            instruction_kind_metadata(InstructionKind::PythonCall);
-        EXPECT_EQ(2u, call.fixed_operand_count);
-        EXPECT_EQ(1u, call.attribute_count);
-        EXPECT_EQ(Instruction::InlineSlotCount, call.inline_slot_count);
-        EXPECT_TRUE(call.has_variadic_operands);
-        EXPECT_TRUE(call.operands_are_indirect);
-        EXPECT_EQ(InstructionFamilyMetadata::NoSideExitArguments,
-                  call.side_exit_argument_start);
+        for(InstructionKind kind:
+            {InstructionKind::ManagedCall, InstructionKind::ManagedClosureCall})
+        {
+            const auto &call = instruction_kind_metadata(kind);
+            EXPECT_EQ(IRLevelMask::Core, call.allowed_ir_levels);
+            EXPECT_EQ(EffectProfile::CallPython, call.must_effects);
+            EXPECT_EQ(EffectProfile::CallPython |
+                          EffectProfile::MayEnterSafepoint,
+                      call.may_effects);
+            EXPECT_EQ(kind == InstructionKind::ManagedCall ? 0u : 1u,
+                      call.fixed_operand_count);
+            EXPECT_EQ(2u, call.attribute_count);
+            EXPECT_EQ(Instruction::InlineSlotCount, call.inline_slot_count);
+            EXPECT_TRUE(call.has_variadic_operands);
+            EXPECT_TRUE(call.operands_are_indirect);
+            EXPECT_FALSE(call.attributes_are_indirect);
+            EXPECT_EQ(InstructionFamilyMetadata::NoSideExitArguments,
+                      call.side_exit_argument_start);
+        }
 
         const InstructionFamilyMetadata &side_exit = instruction_kind_metadata(
             InstructionKind::ResumeInInterpreterWithSideExit);
@@ -523,7 +564,7 @@ namespace cl::jit
         static_assert(sizeof(IsComparisonInstruction) == sizeof(Instruction));
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         ParameterInstruction lhs =
             builder.make_instruction<ParameterInstruction>();
         ParameterInstruction rhs =
@@ -544,7 +585,7 @@ namespace cl::jit
     TEST(JitInstructionSchema, SwitchMacrosBindConcreteAndFamilyInstructions)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         ParameterInstruction parameter =
             builder.make_instruction<ParameterInstruction>();
         IsNotInstruction comparison =
@@ -626,7 +667,7 @@ namespace cl::jit
                       TaggedValueClass>);
         static_assert(
             std::is_same_v<
-                decltype(std::declval<const PythonCallInstruction &>()
+                decltype(std::declval<const ManagedCallInstruction &>()
                              .arguments()),
                 RepresentedValueRefRange<ValueRepresentation::TaggedValue>>);
         static_assert(
@@ -700,8 +741,8 @@ namespace cl::jit
         EXPECT_EQ(IRLevelMask::Core, AddSMIInstruction::AllowedIRLevels);
         EXPECT_FALSE(AddSMIInstruction::IsVariadic);
         EXPECT_FALSE(AddSMIInstruction::OperandsAreIndirect);
-        EXPECT_TRUE(PythonCallInstruction::IsVariadic);
-        EXPECT_TRUE(PythonCallInstruction::OperandsAreIndirect);
+        EXPECT_TRUE(ManagedCallInstruction::IsVariadic);
+        EXPECT_TRUE(ManagedCallInstruction::OperandsAreIndirect);
         EXPECT_TRUE(SnapshotInstruction::IsVariadic);
         EXPECT_TRUE(SnapshotInstruction::OperandsAreIndirect);
         EXPECT_TRUE(ExitToInterpreterInstruction::IsVariadic);
@@ -759,7 +800,7 @@ namespace cl::jit
     TEST(JitInstructionConstruction, EncodesFixedAttributes)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         ConstInstruction instruction =
             builder.make_instruction<ConstInstruction>(Value::False());
 
@@ -795,7 +836,7 @@ namespace cl::jit
                 ValidityCellDependencyMutability::Mutable);
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         TaggedValueRef value(builder.make_instruction<ParameterInstruction>());
         ConstInstruction constant =
             builder.make_instruction<ConstInstruction>(Value::True());
@@ -809,8 +850,8 @@ namespace cl::jit
             builder.make_instruction<ValidityCellGuardInstruction>(
                 value, snapshot, validity);
         std::array<TaggedValueRef, 1> handler_arguments = {value};
-        TrustedHandlerCallInstruction handler_call =
-            builder.make_instruction<TrustedHandlerCallInstruction>(
+        NoSafepointCallInstruction handler_call =
+            builder.make_instruction<NoSafepointCallInstruction>(
                 std::span<const TaggedValueRef>(handler_arguments),
                 test_trusted_handler_target());
 
@@ -825,7 +866,7 @@ namespace cl::jit
             builder.make_instruction<SnapshotInstruction>(
                 std::span<const ProgramValueRef>(captured),
                 BytecodePCOffset{17});
-            builder.make_instruction<TrustedHandlerCallInstruction>(
+            builder.make_instruction<NoSafepointCallInstruction>(
                 std::span<const TaggedValueRef>(handler_arguments),
                 test_trusted_handler_target());
         }
@@ -833,14 +874,16 @@ namespace cl::jit
         EXPECT_EQ(Value::True(), constant.constant());
         EXPECT_EQ(shape, shape_guard.expected_shape());
         EXPECT_EQ(validity, validity_guard.validity());
-        EXPECT_EQ(test_trusted_handler_target(), handler_call.handler());
+        EXPECT_EQ(test_trusted_handler_target(), handler_call.target());
+        EXPECT_FALSE(Instruction(handler_call).may_enter_safepoint());
+        EXPECT_FALSE(Instruction(handler_call).has_reference_map());
         ASSERT_EQ(1u, handler_call.arguments().size());
         EXPECT_EQ(value.instruction_id(),
                   handler_call.arguments()[0].instruction_id());
         EXPECT_EQ(EffectProfile::MachineState,
-                  TrustedHandlerCallInstruction::MustEffects);
+                  NoSafepointCallInstruction::MustEffects);
         EXPECT_EQ(EffectProfile::MachineState | EffectProfile::CallPython,
-                  TrustedHandlerCallInstruction::MayEffects);
+                  NoSafepointCallInstruction::MayEffects);
 
         for(Instruction instruction:
             {Instruction(shape_guard), Instruction(validity_guard)})
@@ -867,7 +910,7 @@ namespace cl::jit
     TEST(JitInstructionTraversal, WalksProgramValueAndSnapshotReferences)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         TaggedValueRef lhs(builder.make_instruction<ParameterInstruction>());
         TaggedValueRef rhs(
             builder.make_instruction<ConstInstruction>(Value::from_smi(3)));
@@ -906,11 +949,31 @@ namespace cl::jit
         EXPECT_EQ(snapshot.instruction_id(), references[2].second);
     }
 
+    TEST(JitInstructionReconstruction, PreservesPollReferenceMapId)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        const ReferenceMapId id = builder.emplace_reference_map();
+        Instruction poll =
+            builder.make_instruction<PollWithRefMapInstruction>(id);
+        struct Identity
+        {
+            InstructionId resolve(InstructionId def) const { return def; }
+            BlockEdge *resolve(BlockEdge *edge) const { return edge; }
+        } resolver;
+        const Instruction rebuilt = rebuild_instruction_with_references(
+            poll, *builder.storage(), resolver, builder,
+            InstructionRebuildMode::AlwaysClone);
+        EXPECT_NE(poll.id(), rebuilt.id());
+        EXPECT_EQ(poll.kind(), rebuilt.kind());
+        EXPECT_EQ(id, rebuilt.reference_map_id());
+    }
+
     TEST(JitInstructionReconstruction,
          ResolvesDuplicateReferencesBySchemaOperandIndex)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         TaggedValueRef original(
             builder.make_instruction<ParameterInstruction>());
         TaggedValueRef replacement(
@@ -947,11 +1010,82 @@ namespace cl::jit
         EXPECT_EQ(original.instruction_id(), rebuilt.rhs().instruction_id());
     }
 
-    TEST(JitInstructionTraversal, WalksVariadicPythonCallArguments)
+    TEST(JitInstructionReconstruction, PreservesIndirectManagedCallAttributes)
     {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
-        TaggedValueRef callable(
+        auto builder = GraphBuilder::machine_ssa(session);
+        TaggedValueRef closure(
+            builder.make_instruction<ParameterInstruction>());
+        TaggedValueRef first(builder.make_instruction<ParameterInstruction>());
+        TaggedValueRef second(builder.make_instruction<ParameterInstruction>());
+        std::array arguments{first, second};
+        const ReferenceMapId plain_id = builder.emplace_reference_map();
+        const ReferenceMapId closure_id = builder.emplace_reference_map();
+        const Instruction plain =
+            builder.make_instruction<ManagedCallWithRefMapInstruction>(
+                arguments, target.get(), BytecodePCOffset{0xf1234567},
+                plain_id);
+        const Instruction call =
+            builder.make_instruction<ManagedClosureCallWithRefMapInstruction>(
+                closure, std::span<const TaggedValueRef>{}, target.get(),
+                BytecodePCOffset{33}, closure_id);
+        for(size_t i = 0; i < 1024; ++i)
+            builder.make_instruction<ManagedCallWithRefMapInstruction>(
+                std::span<const TaggedValueRef>{}, target.get(),
+                BytecodePCOffset{0}, builder.emplace_reference_map());
+
+        struct Identity
+        {
+            InstructionId resolve(InstructionId def) const { return def; }
+            BlockEdge *resolve(BlockEdge *edge) const { return edge; }
+        } resolver;
+        const auto rebuild = [&](Instruction source) {
+            const auto &metadata = instruction_kind_metadata(source.kind());
+            EXPECT_TRUE(metadata.attributes_are_indirect);
+            EXPECT_TRUE(source.operands_are_indirect());
+            EXPECT_EQ(source.slot(Instruction::IndirectAttributeSlot) + 3,
+                      source.slot(Instruction::IndirectOperandSlot));
+            const Instruction copy = rebuild_instruction_with_references(
+                source, *builder.storage(), resolver, builder,
+                InstructionRebuildMode::AlwaysClone);
+            EXPECT_NE(source.id(), copy.id());
+            EXPECT_EQ(source.reference_map_id(), copy.reference_map_id());
+            return copy;
+        };
+        auto rebuilt = rebuild(plain).as<ManagedCallWithRefMapInstruction>();
+        EXPECT_EQ(plain_id, rebuilt.reference_map_id());
+        EXPECT_EQ(target.get(), rebuilt.compiled_target());
+        EXPECT_EQ(0xf1234567u, rebuilt.interpreter_return_pc_offset());
+        auto closed =
+            rebuild(call).as<ManagedClosureCallWithRefMapInstruction>();
+        EXPECT_EQ(closure_id, closed.reference_map_id());
+        EXPECT_EQ(target.get(), closed.compiled_target());
+        EXPECT_EQ(33u, closed.interpreter_return_pc_offset());
+        EXPECT_TRUE(closed.arguments().empty());
+        EXPECT_EQ(closure.instruction_id(), closed.closure().instruction_id());
+
+        std::vector<InstructionId> references;
+        for(Instruction instruction:
+            std::array<Instruction, 2>{rebuilt, closed})
+            visit_operand_references(
+                instruction,
+                [&](uint32_t, OperandClass, ValueRepresentationRequirement,
+                    InstructionId def) { references.push_back(def); });
+        EXPECT_EQ((std::vector<InstructionId>{first.instruction_id(),
+                                              second.instruction_id(),
+                                              closure.instruction_id()}),
+                  references);
+    }
+
+    TEST(JitInstructionTraversal, WalksVariadicManagedCallArguments)
+    {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        TaggedValueRef closure(
             builder.make_instruction<ParameterInstruction>());
         TaggedValueRef first(builder.make_instruction<ParameterInstruction>());
         TaggedValueRef second(builder.make_instruction<ParameterInstruction>());
@@ -960,15 +1094,15 @@ namespace cl::jit
         SnapshotRef snapshot(builder.make_instruction<SnapshotInstruction>(
             std::span<const ProgramValueRef>{}, BytecodePCOffset{23}));
         std::array<TaggedValueRef, 3> arguments = {first, none, second};
-        PythonCallInstruction call =
-            builder.make_instruction<PythonCallInstruction>(
-                callable, snapshot, std::span<const TaggedValueRef>(arguments),
-                BytecodePCOffset{23});
+        auto call = builder.make_instruction<ManagedClosureCallInstruction>(
+            closure, arguments, target.get(), BytecodePCOffset{23});
         auto retained_arguments = call.arguments();
-        PythonCallInstruction call_without_arguments =
-            builder.make_instruction<PythonCallInstruction>(
-                callable, snapshot, std::span<const TaggedValueRef>{},
+        auto call_without_arguments =
+            builder.make_instruction<ManagedClosureCallInstruction>(
+                closure, std::span<const TaggedValueRef>{}, target.get(),
                 BytecodePCOffset{41});
+        auto plain = builder.make_instruction<ManagedCallInstruction>(
+            arguments, target.get(), BytecodePCOffset{47});
         std::array<ProgramValueRef, 1> captured = {first};
         for(size_t index = 0; index < 1024; ++index)
         {
@@ -977,14 +1111,21 @@ namespace cl::jit
                 BytecodePCOffset{51});
         }
 
-        EXPECT_EQ(5u, call.operand_count());
+        EXPECT_EQ(4u, call.operand_count());
         EXPECT_TRUE(call.operands_are_indirect());
-        EXPECT_EQ(23u, call.slot(0));
-        EXPECT_EQ(callable.instruction_id().value(), call.operand_word(0));
-        EXPECT_EQ(snapshot.instruction_id().value(), call.operand_word(1));
-        EXPECT_EQ(2u, call_without_arguments.operand_count());
-        EXPECT_TRUE(call_without_arguments.operands_are_indirect());
-        EXPECT_EQ(41u, call_without_arguments.slot(0));
+        EXPECT_EQ(target.get(), call.compiled_target());
+        EXPECT_FALSE(call.has_reference_map());
+        EXPECT_EQ(23u, call.slot(1));
+        EXPECT_EQ(closure.instruction_id().value(), call.operand_word(0));
+        EXPECT_EQ(1u, call_without_arguments.operand_count());
+        EXPECT_TRUE(call_without_arguments.arguments().empty());
+        EXPECT_EQ(closure.instruction_id(),
+                  call_without_arguments.closure().instruction_id());
+        EXPECT_EQ(41u, call_without_arguments.interpreter_return_pc_offset());
+        EXPECT_EQ(3u, plain.operand_count());
+        EXPECT_EQ(target.get(), plain.compiled_target());
+        EXPECT_FALSE(plain.has_reference_map());
+        EXPECT_EQ(first.instruction_id().value(), plain.operand_word(0));
         EXPECT_EQ(3u, call.arguments().size());
         EXPECT_EQ(first.instruction_id(), call.arguments()[0].instruction_id());
         EXPECT_EQ(none.instruction_id(), call.arguments()[1].instruction_id());
@@ -1005,32 +1146,28 @@ namespace cl::jit
         EXPECT_EQ(0u,
                   snapshot_instruction.slot(Instruction::IndirectOperandSlot));
 
-        std::vector<std::pair<OperandClass, InstructionId>> references;
+        std::vector<InstructionId> references;
         visit_operand_references(
             call, [&](uint32_t operand_index, OperandClass operand_class,
                       ValueRepresentationRequirement representation,
                       InstructionId def) {
                 EXPECT_EQ(references.size(), operand_index);
-                EXPECT_EQ(operand_class == OperandClass::ProgramValue
-                              ? ValueRepresentationRequirement::TaggedValue
-                              : ValueRepresentationRequirement::Any,
+                EXPECT_EQ(OperandClass::ProgramValue, operand_class);
+                EXPECT_EQ(ValueRepresentationRequirement::TaggedValue,
                           representation);
-                references.emplace_back(operand_class, def);
+                references.push_back(def);
             });
 
-        ASSERT_EQ(5u, references.size());
-        EXPECT_EQ(callable.instruction_id(), references[0].second);
-        EXPECT_EQ(OperandClass::Snapshot, references[1].first);
-        EXPECT_EQ(snapshot.instruction_id(), references[1].second);
-        EXPECT_EQ(first.instruction_id(), references[2].second);
-        EXPECT_EQ(none.instruction_id(), references[3].second);
-        EXPECT_EQ(second.instruction_id(), references[4].second);
+        EXPECT_EQ((std::vector<InstructionId>{
+                      closure.instruction_id(), first.instruction_id(),
+                      none.instruction_id(), second.instruction_id()}),
+                  references);
     }
 
     TEST(JitInstructionTraversal, SnapshotStoresProgramValueReferences)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         TaggedValueRef tagged(builder.make_instruction<ParameterInstruction>());
         F64Ref f64(builder.make_instruction<ParameterF64Instruction>());
         TaggedValueRef truth(

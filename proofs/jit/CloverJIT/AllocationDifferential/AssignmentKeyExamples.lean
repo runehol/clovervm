@@ -8,7 +8,7 @@ open Allocation MaterializerDifferential
 
 private def config : Config where
   registers := fun _ => ⟨[0, 1], 16, 17⟩
-  fixedCells := [⟨-8, 8⟩, ⟨-8, 8⟩]
+  fixedCells := [⟨⟨.incomingParameter, -8⟩, 8⟩, ⟨⟨.incomingParameter, -8⟩, 8⟩]
 
 private def weight : Weight target := fun _ _ => 0
 
@@ -41,12 +41,12 @@ private abbrev pair := #[bundleAt 1, bundleAt 3]
 
 -- Equal storage is insufficient for exact access equality.
 private abbrev fixed : Bundle target :=
-  ⟨.gpr64Raw, [⟨1, .defn, .result ⟨0⟩, .fixedLocation (.stack ⟨0, -8⟩)⟩]⟩
+  ⟨.gpr64Raw, [⟨1, .defn, .result ⟨0⟩, .fixedLocation (.stack ⟨0, ⟨.incomingParameter, -8⟩⟩)⟩]⟩
 
 #guard Id.run do
   let start := Assignment.initial #[fixed]
-  let some x := start.place (machine config) weight 0 0 (.physical (.stack ⟨0, -8⟩)) | return false
-  let some y := start.place (machine config) weight 0 0 (.physical (.stack ⟨1, -8⟩)) | return false
+  let some x := start.place (machine config) weight 0 0 (.physical (.stack ⟨0, ⟨.incomingParameter, -8⟩⟩)) | return false
+  let some y := start.place (machine config) weight 0 0 (.physical (.stack ⟨1, ⟨.incomingParameter, -8⟩⟩)) | return false
   return assignmentKey x != assignmentKey y
 
 -- The occurrence partition alone does not determine the transfer point.

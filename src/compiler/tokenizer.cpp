@@ -3,8 +3,10 @@
 #include "compiler/token.h"
 #include <absl/container/flat_hash_map.h>
 #include <algorithm>
+#include <cassert>
 #include <ctre-unicode.hpp>
 #include <limits>
+#include <optional>
 #include <string_view>
 
 namespace cl
@@ -33,101 +35,131 @@ namespace cl
         "[0-9](?:_?[0-9])*[eE](?:\\+|-)?[0-9](?:_?[0-9])*)"};
     static constexpr auto float_number_re = ctre::re<float_number_pattern>();
 
-    static constexpr auto string_prefix_pattern =
-        ctll::fixed_string{"^[rRuUbB]{0,2}"};
-    static constexpr auto string_prefix_re = ctre::re<string_prefix_pattern>();
-
-    static bool is_string_prefix(std::wstring_view prefix)
+    enum StringPrefixFlag : unsigned
     {
-        if(prefix.empty())
-        {
-            return true;
-        }
-        if(prefix.size() > 2)
-        {
-            return false;
-        }
+        BytesPrefix = 1 << 0,
+        RawPrefix = 1 << 1,
+        UnicodePrefix = 1 << 2,
+        FormatPrefix = 1 << 3,
+        TemplatePrefix = 1 << 4,
+    };
 
-        bool seen_r = false;
-        bool seen_u = false;
-        bool seen_b = false;
-        for(wchar_t c: prefix)
+    static unsigned string_prefix_flag(wchar_t c)
+    {
+        switch(c)
         {
-            if(c == L'r' || c == L'R')
-            {
-                if(seen_r)
-                {
-                    return false;
-                }
-                seen_r = true;
-            }
-            else if(c == L'u' || c == L'U')
-            {
-                if(seen_u || seen_b)
-                {
-                    return false;
-                }
-                seen_u = true;
-            }
-            else if(c == L'b' || c == L'B')
-            {
-                if(seen_b || seen_u)
-                {
-                    return false;
-                }
-                seen_b = true;
-            }
-            else
-            {
-                return false;
-            }
+            case L'b':
+            case L'B':
+                return BytesPrefix;
+            case L'r':
+            case L'R':
+                return RawPrefix;
+            case L'u':
+            case L'U':
+                return UnicodePrefix;
+            case L'f':
+            case L'F':
+                return FormatPrefix;
+            case L't':
+            case L'T':
+                return TemplatePrefix;
+            default:
+                return 0;
         }
-        return true;
     }
 
-    enum class StringTokenKind
+    struct StringPrefixScan
     {
-        NotString,
-        Complete,
-        UnterminatedString,
-        UnterminatedTripleString,
+        size_t quote_offset;
+        std::wstring_view error_message;
     };
+
+    static std::optional<StringPrefixScan>
+    scan_string_prefix(std::wstring_view s)
+    {
+        unsigned flags = 0;
+        size_t offset = 0;
+        for(; offset < s.size(); ++offset)
+        {
+            wchar_t c = s[offset];
+            if(c == L'\'' || c == L'"')
+            {
+                break;
+            }
+            unsigned flag = string_prefix_flag(c);
+            if(flag == 0 || (flags & flag) != 0)
+            {
+                return std::nullopt;
+            }
+            flags |= flag;
+        }
+        if(offset == s.size())
+        {
+            return std::nullopt;
+        }
+
+        if(offset > 1)
+        {
+            // Check in CPython's diagnostic order when several pairs conflict.
+            static constexpr struct
+            {
+                unsigned flags;
+                std::wstring_view message;
+            } incompatible_pairs[] = {
+                {UnicodePrefix | BytesPrefix,
+                 L"'u' and 'b' prefixes are incompatible"},
+                {UnicodePrefix | RawPrefix,
+                 L"'u' and 'r' prefixes are incompatible"},
+                {UnicodePrefix | FormatPrefix,
+                 L"'u' and 'f' prefixes are incompatible"},
+                {UnicodePrefix | TemplatePrefix,
+                 L"'u' and 't' prefixes are incompatible"},
+                {BytesPrefix | FormatPrefix,
+                 L"'b' and 'f' prefixes are incompatible"},
+                {BytesPrefix | TemplatePrefix,
+                 L"'b' and 't' prefixes are incompatible"},
+                {FormatPrefix | TemplatePrefix,
+                 L"'f' and 't' prefixes are incompatible"},
+            };
+            for(const auto &pair: incompatible_pairs)
+            {
+                if((flags & pair.flags) == pair.flags)
+                {
+                    return StringPrefixScan{offset, pair.message};
+                }
+            }
+        }
+
+        // Recognize f/t only for incompatible-prefix diagnostics.
+        if((flags & (FormatPrefix | TemplatePrefix)) != 0)
+        {
+            return std::nullopt;
+        }
+        return StringPrefixScan{offset, {}};
+    }
 
     struct StringTokenScan
     {
-        StringTokenKind kind;
+        Token token;
         size_t length;
     };
 
-    static StringTokenScan scan_string_literal(std::wstring_view s)
+    static std::optional<StringTokenScan>
+    scan_string_literal(std::wstring_view s)
     {
-        if(s.empty())
+        std::optional<StringPrefixScan> prefix = scan_string_prefix(s);
+        if(!prefix)
         {
-            return {StringTokenKind::NotString, 0};
+            return std::nullopt;
+        }
+        if(!prefix->error_message.empty())
+        {
+            return StringTokenScan{Token::ERRORTOKEN_INVALID_STRING_PREFIX,
+                                   s.size()};
         }
 
-        auto prefix_match = string_prefix_re.search(s);
-        size_t prefix_len = 0;
-        if(prefix_match)
-        {
-            prefix_len = std::wstring_view(prefix_match).size();
-        }
-        if(!is_string_prefix(s.substr(0, prefix_len)))
-        {
-            return {StringTokenKind::NotString, 0};
-        }
-
-        if(prefix_len >= s.size())
-        {
-            return {StringTokenKind::NotString, 0};
-        }
-
+        size_t prefix_len = prefix->quote_offset;
         wchar_t quote = s[prefix_len];
-        if(quote != L'\'' && quote != L'"')
-        {
-            return {StringTokenKind::NotString, 0};
-        }
-
         size_t quote_len = 1;
         if(prefix_len + 2 < s.size() && s[prefix_len + 1] == quote &&
            s[prefix_len + 2] == quote)
@@ -139,15 +171,28 @@ namespace cl
         for(size_t i = prefix_len + quote_len; i < s.size(); ++i)
         {
             wchar_t c = s[i];
-            if(quote_len == 1 && (c == L'\n' || c == L'\r'))
-            {
-                return {StringTokenKind::UnterminatedString, i};
-            }
-
             if(escaped)
             {
                 escaped = false;
+                if(quote_len == 1 && (c == L'\n' || c == L'\r'))
+                {
+                    if(c == L'\r' && i + 1 < s.size() && s[i + 1] == L'\n')
+                    {
+                        ++i;
+                    }
+                    if(i + 1 == s.size())
+                    {
+                        return StringTokenScan{
+                            Token::ERRORTOKEN_STRING_LINE_JOIN_EOF, s.size()};
+                    }
+                }
                 continue;
+            }
+
+            if(quote_len == 1 && (c == L'\n' || c == L'\r'))
+            {
+                return StringTokenScan{Token::ERRORTOKEN_UNTERMINATED_STRING,
+                                       i};
             }
 
             if(c == L'\\')
@@ -160,30 +205,21 @@ namespace cl
             {
                 if(quote_len == 1)
                 {
-                    return {StringTokenKind::Complete, i + 1};
+                    return StringTokenScan{Token::STRING, i + 1};
                 }
                 if(i + 2 < s.size() && s[i + 1] == quote && s[i + 2] == quote)
                 {
-                    return {StringTokenKind::Complete, i + 3};
+                    return StringTokenScan{Token::STRING, i + 3};
                 }
             }
         }
 
         if(quote_len == 3)
         {
-            return {StringTokenKind::UnterminatedTripleString, s.size()};
+            return StringTokenScan{Token::ERRORTOKEN_UNTERMINATED_TRIPLE_STRING,
+                                   s.size()};
         }
-        return {StringTokenKind::UnterminatedString, s.size()};
-    }
-
-    static size_t find_string_literal_length(std::wstring_view s)
-    {
-        StringTokenScan scan = scan_string_literal(s);
-        if(scan.kind == StringTokenKind::Complete)
-        {
-            return scan.length;
-        }
-        return 0;
+        return StringTokenScan{Token::ERRORTOKEN_UNTERMINATED_STRING, s.size()};
     }
 
     std::wstring_view string_for_name_token(const CompilationUnit &cu,
@@ -233,16 +269,88 @@ namespace cl
         return string_for_int_number_token(cu, offset);
     }
 
+    static std::wstring_view radix_literal_error(std::wstring_view spelling)
+    {
+        if(spelling.size() < 2 || spelling.front() != L'0')
+            return {};
+
+        switch(spelling[1])
+        {
+            case L'x':
+            case L'X':
+                return L"invalid hexadecimal literal";
+            case L'o':
+            case L'O':
+                return L"invalid octal literal";
+            case L'b':
+            case L'B':
+                return L"invalid binary literal";
+            default:
+                return {};
+        }
+    }
+
+    std::wstring_view invalid_number_literal_message(const CompilationUnit &cu,
+                                                     uint32_t offset)
+    {
+        std::wstring_view radix_error =
+            radix_literal_error(cu.get_source_view().substr(offset));
+        return radix_error.empty() ? L"invalid decimal literal" : radix_error;
+    }
+
+    static bool has_invalid_number_suffix(const CompilationUnit &cu,
+                                          uint32_t offset,
+                                          std::wstring_view number)
+    {
+        std::wstring_view source = cu.get_source_view().substr(offset);
+        std::wstring_view suffix = source.substr(number.size());
+        if(suffix.empty())
+            return false;
+
+        wchar_t first = suffix.front();
+        if(!(first >= L'a' && first <= L'z') &&
+           !(first >= L'A' && first <= L'Z') && first != L'_')
+            return false;
+
+        // Leave incomplete radix prefixes to the existing tokenization path.
+        if(number == L"0" && !radix_literal_error(source).empty())
+            return false;
+
+        // Leave imaginary-looking spellings and underscore-digit tails to
+        // the existing tokenization path.
+        if((first == L'j' || first == L'J') &&
+           radix_literal_error(number).empty())
+            return false;
+        if(first == L'_' && suffix.size() > 1 && suffix[1] >= L'0' &&
+           suffix[1] <= L'9')
+            return false;
+
+        std::wstring_view name =
+            string_for_name_token(cu, offset + number.size());
+        return name != L"and" && name != L"else" && name != L"for" &&
+               name != L"if" && name != L"in" && name != L"is" &&
+               name != L"not" && name != L"or";
+    }
+
     std::wstring_view string_for_string_token(const CompilationUnit &cu,
                                               uint32_t offset)
     {
         std::wstring_view s = cu.get_source_view().substr(offset);
-        size_t literal_len = find_string_literal_length(s);
-        if(literal_len > 0)
+        std::optional<StringTokenScan> scan = scan_string_literal(s);
+        if(scan && scan->token == Token::STRING)
         {
-            return s.substr(0, literal_len);
+            return s.substr(0, scan->length);
         }
         return std::wstring_view();
+    }
+
+    std::wstring_view invalid_string_prefix_message(const CompilationUnit &cu,
+                                                    uint32_t offset)
+    {
+        std::optional<StringPrefixScan> prefix =
+            scan_string_prefix(cu.get_source_view().substr(offset));
+        assert(prefix && !prefix->error_message.empty());
+        return prefix->error_message;
     }
 
     static absl::flat_hash_map<std::wstring_view, Token>
@@ -310,6 +418,18 @@ namespace cl
         uint32_t end = source_code.size();
         uint32_t bracket_depth = 0;
         static constexpr uint32_t tabsize = 8;
+
+        auto emit_number = [&](Token kind, std::wstring_view number) {
+            if(has_invalid_number_suffix(cu, pos, number))
+            {
+                tokens.emplace_back(Token::ERRORTOKEN_INVALID_NUMBER_LITERAL,
+                                    pos);
+                pos = end;
+                return;
+            }
+            tokens.emplace_back(kind, pos);
+            pos += number.size();
+        };
 
         auto consume_line_join = [&] {
             const uint32_t follower = ++pos;
@@ -653,9 +773,7 @@ namespace cl
                                 {
                                     std::wstring_view m =
                                         string_for_float_number_token(cu, pos);
-                                    tokens.emplace_back(Token::FLOAT_NUMBER,
-                                                        pos);
-                                    pos += m.size();
+                                    emit_number(Token::FLOAT_NUMBER, m);
                                 }
                                 else
                                 {
@@ -779,39 +897,15 @@ namespace cl
                             default:
                                 {
                                     {
-                                        StringTokenScan scan =
-                                            scan_string_literal(
-                                                std::wstring_view(source_code)
-                                                    .substr(pos));
-                                        if(scan.kind ==
-                                           StringTokenKind::Complete)
+                                        if(std::optional<StringTokenScan> scan =
+                                               scan_string_literal(
+                                                   std::wstring_view(
+                                                       source_code)
+                                                       .substr(pos)))
                                         {
-                                            tokens.emplace_back(Token::STRING,
+                                            tokens.emplace_back(scan->token,
                                                                 pos);
-                                            pos += scan.length;
-                                            break;
-                                        }
-                                        if(scan.kind ==
-                                           StringTokenKind::UnterminatedString)
-                                        {
-                                            tokens.emplace_back(
-                                                Token::
-                                                    ERRORTOKEN_UNTERMINATED_STRING,
-                                                pos);
-                                            pos += std::max<size_t>(scan.length,
-                                                                    1);
-                                            break;
-                                        }
-                                        if(scan.kind ==
-                                           StringTokenKind::
-                                               UnterminatedTripleString)
-                                        {
-                                            tokens.emplace_back(
-                                                Token::
-                                                    ERRORTOKEN_UNTERMINATED_TRIPLE_STRING,
-                                                pos);
-                                            pos += std::max<size_t>(scan.length,
-                                                                    1);
+                                            pos += scan->length;
                                             break;
                                         }
                                     }
@@ -822,9 +916,7 @@ namespace cl
                                                                           pos);
                                         if(!m.empty())
                                         {
-                                            tokens.emplace_back(
-                                                Token::FLOAT_NUMBER, pos);
-                                            pos += m.size();
+                                            emit_number(Token::FLOAT_NUMBER, m);
                                             break;
                                         }
                                     }
@@ -835,9 +927,7 @@ namespace cl
                                                                         pos);
                                         if(!m.empty())
                                         {
-                                            tokens.emplace_back(
-                                                Token::INT_NUMBER, pos);
-                                            pos += m.size();
+                                            emit_number(Token::INT_NUMBER, m);
                                             break;
                                         }
                                     }

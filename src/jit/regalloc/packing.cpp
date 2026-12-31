@@ -1,7 +1,6 @@
 #include "jit/regalloc/packing.h"
 
 #include "jit/regalloc/requirements.h"
-#include "runtime/fatal.h"
 
 #include <algorithm>
 #include <cassert>
@@ -16,8 +15,7 @@ namespace cl::jit::regalloc
     PackingState promote(const LiveRangeScan &scan)
     {
         const size_t count = scan.live_ranges.size();
-        if(count != 0 && !std::in_range<uint32_t>(count - 1))
-            fatal("JIT live range ID overflow");
+        assert(count == 0 || std::in_range<uint32_t>(count - 1));
 
         PackingState state;
         state.ranges.reserve(count);
@@ -129,8 +127,7 @@ namespace cl::jit::regalloc
                 const auto [id, index] = translate(ref);
                 auto &degree =
                     packed.bundles[id.value()].connection_offsets[index];
-                if(degree == std::numeric_limits<ConnectionOffset>::max())
-                    fatal("JIT occurrence connection count overflow");
+                assert(degree != std::numeric_limits<ConnectionOffset>::max());
                 ++degree;
             };
             for(const Connection &connection: scan.connections)
@@ -147,8 +144,7 @@ namespace cl::jit::regalloc
                 for(ConnectionOffset &offset: bundle.connection_offsets)
                 {
                     total += offset;
-                    if(!std::in_range<ConnectionOffset>(total))
-                        fatal("JIT bundle connection count overflow");
+                    assert(std::in_range<ConnectionOffset>(total));
                     offset = static_cast<ConnectionOffset>(total);
                 }
                 bundle.connections.resize(total, {{BundleId(0), 0}, 0});
@@ -198,8 +194,7 @@ namespace cl::jit::regalloc
                 count += scan.range(range).occurrences.size();
             // A 32-bit count times the maximum frequency fits in
             // RegisterBenefit.
-            if(!std::in_range<OccurrenceIndex>(count))
-                fatal("JIT bundle occurrence count overflow");
+            assert(std::in_range<OccurrenceIndex>(count));
             bundle.occurrences.reserve(count);
             bundle.connection_offsets.resize(count + 1);
             bundle.coverage.reserve(group.ranges.size());

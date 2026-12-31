@@ -114,12 +114,12 @@ namespace cl::jit::regalloc
         const auto winner = search.choose_eviction(state, incoming);
         ASSERT_EQ(x0, winner);
         search.conflicts.clear();
-        place(state, problem, incoming, *winner);
+        const EvictedSlices victims = place(state, problem, incoming, *winner);
         EXPECT_FALSE(state.slice_assignment(SliceId(0)));
         EXPECT_FALSE(state.slice_assignment(SliceId(1)));
         EXPECT_EQ(x1, state.slice_assignment(SliceId(2)));
         EXPECT_EQ(x0, state.slice_assignment(incoming));
-        EXPECT_EQ(2u, state.pending.size());
+        EXPECT_EQ(2u, victims.size());
     }
 
     TEST(JitPlacementSearch, CountsOwnersOnceThenUsesProbeOrder)

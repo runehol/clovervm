@@ -5,6 +5,7 @@
 #include "jit/compilation_session.h"
 #include "jit/graph_queries.h"
 #include "jit/instruction_traversal.h"
+#include "jit/reference_map.h"
 
 #include <absl/container/flat_hash_map.h>
 #include <absl/container/flat_hash_set.h>
@@ -35,6 +36,12 @@ namespace cl::jit
     class RewriteContext
     {
     public:
+        // All callbacks in a rewrite must share one sequence of staged IDs.
+        RewriteContext(const RewriteContext &) = delete;
+        RewriteContext &operator=(const RewriteContext &) = delete;
+
+        ReferenceMapId emplace_reference_map();
+
         template <typename T, typename... Args>
         T make_instruction(Args &&...args)
         {
@@ -63,15 +70,20 @@ namespace cl::jit
 
         RewriteContext(
             CompilationSession *session, CompilationStorage *storage,
-            absl::flat_hash_set<InstructionId> *allocated_instructions)
+            absl::flat_hash_set<InstructionId> *allocated_instructions,
+            IRLevel target_ir_level, size_t reference_map_count)
             : session_(session), storage_(storage),
-              allocated_instructions_(allocated_instructions)
+              allocated_instructions_(allocated_instructions),
+              target_ir_level_(target_ir_level),
+              reference_map_count_(reference_map_count)
         {
         }
 
         CompilationSession *session_;
         CompilationStorage *storage_;
         absl::flat_hash_set<InstructionId> *allocated_instructions_;
+        [[maybe_unused]] IRLevel target_ir_level_;
+        size_t reference_map_count_;
     };
 
     class RewriteInsertion

@@ -94,13 +94,11 @@ namespace cl
             // thunk's frame layout; it does not allocate per invocation.
             CodeObjectBuilder::TemporaryReg reserved_handle_cells(
                 builder, native_handle_detail::frame_handle_cell_count);
-            CL_TRY(builder.emit_call_extension(0, call_opcode,
-                                               uint8_t(target_idx)));
+            CL_TRY(builder.emit_call_extension(0, call_opcode, target_idx));
         }
         else
         {
-            CL_TRY(builder.emit_call_intrinsic(0, call_opcode,
-                                               uint8_t(target_idx)));
+            CL_TRY(builder.emit_call_intrinsic(0, call_opcode, target_idx));
         }
         CL_TRY(builder.emit_return_or_raise_exception(0));
         TValue<CodeObject> code =

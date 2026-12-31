@@ -7,6 +7,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -69,6 +70,23 @@ static clover_handle create_file(clover_context *ctx, clover_handle path)
     return clover_int_from_int64(ctx, fd);
 }
 
+static clover_handle close_fd(clover_context *ctx, clover_handle descriptor)
+{
+    int64_t fd;
+    if(clover_int_as_int64(ctx, descriptor, &fd) != CLOVER_STATUS_OK)
+        return clover_propagate_error(ctx);
+    if(fd < 0 || fd > INT_MAX)
+        return clover_raise_value_error(ctx, "invalid file descriptor");
+
+    // A failed close may have already released the descriptor.
+    if(close((int)fd) < 0)
+    {
+        int error = errno;
+        return raise_errno(ctx, error, clover_none(ctx));
+    }
+    return clover_none(ctx);
+}
+
 static clover_handle probe_file(clover_context *ctx, clover_handle path)
 {
     char *buffer = copy_path(ctx, path);
@@ -109,6 +127,10 @@ CL_NATIVE_MODULE_EXPORT clover_status clover_module_init__tempfile(
     (void)ctx;
     if(clover_module_add_function_1(builder, "_create_file", create_file,
                                     "Create a private file exclusively.") !=
+       CLOVER_STATUS_OK)
+        return CLOVER_STATUS_ERROR;
+    if(clover_module_add_function_1(builder, "_close_fd", close_fd,
+                                    "Close an unadopted descriptor.") !=
        CLOVER_STATUS_OK)
         return CLOVER_STATUS_ERROR;
     return clover_module_add_function_1(

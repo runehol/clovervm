@@ -832,7 +832,7 @@ def replace(exc, value):
     TEST_F(VMMinorCollection, RepairsPublishedBytecodeConstants)
     {
         StackHeapRoot<CodeObject> code(thread, nullptr);
-        uint8_t index;
+        uint32_t index;
         Value before;
         {
             auto name = vm.get_or_create_interned_string_value(L"<constant>");

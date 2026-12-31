@@ -46,7 +46,7 @@ namespace cl::jit
          ForwardInitialVisitQueuesVisitedDependantsOnceInEdgeOrder)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *first = builder.emplace_block();
         Block *second = builder.emplace_block();
@@ -100,7 +100,7 @@ namespace cl::jit
     TEST(JitBlockFixedPoint, BackwardChangeRevisitsVisitedPredecessor)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *loop = builder.emplace_block();
         Block *body = builder.emplace_block();
@@ -140,7 +140,7 @@ namespace cl::jit
     TEST(JitBlockFixedPoint, SelfRequeueConvergesAtExactRevisitLimit)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *loop = builder.emplace_block();
         BlockEdge *backedge = builder.make_block_edge(loop, loop);
         builder.emplace_instruction<UnconditionalBranchInstruction>(loop,
@@ -162,7 +162,7 @@ namespace cl::jit
     TEST(JitBlockFixedPoint, RevisitLimitStillPerformsCompleteInitialVisit)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *loop = builder.emplace_block();
         BlockEdge *entry_loop = builder.make_block_edge(entry, loop);

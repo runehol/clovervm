@@ -1,5 +1,6 @@
 import builtins
 import sys
+from sys import maxsize
 
 
 original_len = builtins.len
@@ -297,6 +298,35 @@ def test_block_boundaries():
     assert text.read() == "\0\0z"
 
 
+def test_sparse_readline_and_size_overflow():
+    first_delimiter = 1023
+    first_line_end = first_delimiter + 2
+    end = first_line_end + maxsize + 3
+    for mode in ("", "\r\n"):
+        text = io.StringIO(newline=mode)
+        # Write the farther delimiter first to exercise block ordering.
+        newline = "\r\n" if mode == "" else "\n"
+        assert text.seek(end - 3) == end - 3
+        text.write(newline + "z")
+        assert text.tell() == end
+        assert text.seek(first_delimiter) == first_delimiter
+        text.write(newline)
+        assert text.seek(0) == 0
+        line = text.readline()
+        assert line.count("\0") == first_delimiter and line.endswith("\r\n")
+        assert text.tell() == first_line_end
+
+        for method in (text.getvalue, text.read, text.readline, text.__next__):
+            raises(OverflowError, method)
+            assert text.tell() == first_line_end
+        raises(OverflowError, text.read, maxsize + 1)
+        assert text.tell() == first_line_end
+        assert text.read(2) == "\0\0"
+        assert text.seek(end - 3) == end - 3
+        assert text.readline() == "\r\n"
+        assert text.read() == "z"
+
+
 def test_capture():
     orig_exists = hasattr(sys, "stdout")
     if orig_exists:
@@ -368,6 +398,8 @@ test_newline_modes()
 test_newline_errors()
 test_internal_lengths()
 test_block_boundaries()
+if sys.implementation.name == "clovervm":
+    test_sparse_readline_and_size_overflow()
 test_capture()
 test_exceptional_context()
 test_close_receiver()

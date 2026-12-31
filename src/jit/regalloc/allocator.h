@@ -4,10 +4,7 @@
 #include "jit/emission_assignments.h"
 #include "jit/regalloc/publication.h"
 #include "jit/register_allocation_error.h"
-#include "jit/register_transfer_schedule.h"
 #include "util/result.h"
-
-#include <cstdint>
 
 namespace cl::jit
 {
@@ -16,18 +13,8 @@ namespace cl::jit
 
 namespace cl::jit::regalloc
 {
-    // Owns both tables. All IDs refer to the original MachineSSA graph.
-    struct RegisterAllocation
-    {
-        OccurrenceAssignments occurrence_assignments;
-        RegisterTransferSchedule transfer_schedule;
-        uint32_t managed_frame_spill_extent;  // Value slots below FP, including
-                                              // padding.
-    };
-
-    // Both entry points require published MachineSSA and disjoint or
-    // identical fixed stack cells at nonnegative byte offsets from FP.
-    // Spills grow down from offset zero and own all storage below FP.
+    // Both entry points require published MachineSSA. Fixed cells must be
+    // identical or disjoint within each area. SpillSlot is allocator-owned.
     Result<RegisterAllocation, RegisterAllocationError>
     allocate_registers(const ControlFlowGraph &graph,
                        const AllocationConstraints &constraints);

@@ -3,6 +3,7 @@
 # The derived portions are licensed under the PSF License Agreement.
 
 import os
+import sys
 
 from configparser import (
     DEFAULTSECT, DuplicateOptionError, DuplicateSectionError, Error, InvalidWriteError,
@@ -10,6 +11,8 @@ from configparser import (
     NoSectionError, ParsingError, RawConfigParser,
 )
 from io import BufferedReader, FileIO, StringIO, TextIOWrapper
+from pathlib import Path, PurePosixPath
+from tempfile import mkdtemp
 
 p = RawConfigParser({"Number": 4, "z": "last", " padded ": True})
 assert p.defaults() == {"number": 4, "z": "last", " padded ": True}
@@ -282,6 +285,119 @@ try:
         check_read_text_stream(stream)
 finally:
     os.unlink(path)
+
+
+def check_filename_reads(directory, first, last, malformed, undecodable):
+    parser = RawConfigParser()
+    missing = directory + "/missing"
+    assert parser.read(filenames=first) == [first]
+    assert parser.get("S", "name") == "caf\u00e9"
+    assert parser.read(Path(first), encoding="utf-8") == [first]
+    filenames = iter([missing, PurePosixPath(first), directory, first + "/child", last, last])
+    assert parser.read(filenames, "utf-8") == [first, last, last]
+    assert parser.get("S", "name") == "last"
+    assert parser.get("S", "first_only") == "yes"
+    assert parser.read([]) == []
+    assert parser.read(missing) == []
+
+    parser = RawConfigParser()
+    malformed_path = PurePosixPath(malformed)
+    try:
+        parser.read([first, malformed_path, last])
+    except DuplicateOptionError as error:
+        assert error.source is malformed_path
+        assert error.lineno == 3
+    else:
+        assert False
+    assert parser.get("S", "name") == "caf\u00e9"
+    assert parser.get("partial", "key") == "first"
+
+    try:
+        parser.read([undecodable, last], encoding="utf-8")
+    except UnicodeDecodeError:
+        pass
+    else:
+        assert False
+    assert parser.get("S", "name") == "caf\u00e9"
+
+    unknown_encoding = "unknown-configparser-encoding"
+    assert parser.read(missing, encoding=unknown_encoding) == []
+    try:
+        parser.read(first, encoding=unknown_encoding)
+    except LookupError:
+        pass
+    else:
+        assert False
+    assert parser.read([], encoding=1) == []
+    try:
+        parser.read(missing, encoding=1)
+    except TypeError:
+        pass
+    else:
+        assert False
+
+    class ObservedPath(PurePosixPath):
+        def __fspath__(self):
+            self.resolutions += 1
+            return PurePosixPath.__fspath__(self)
+
+    observed = ObservedPath(first)
+    observed.resolutions = 0
+    assert parser.read(observed) == [first]
+    expected_resolutions = 1 if sys.implementation.name == "clovervm" else 2
+    assert observed.resolutions == expected_resolutions
+    for filename in (observed, missing):
+        try:
+            parser.read(filename, encoding="\ud800")
+        except UnicodeEncodeError:
+            pass
+        else:
+            assert False, "a malformed encoding should fail before opening"
+    assert observed.resolutions == expected_resolutions
+
+    class FailingFilenames:
+        def __init__(self, parser, filename):
+            self.parser = parser
+            self.filename = filename
+            self.first = True
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            if self.first:
+                self.first = False
+                return self.filename
+            assert self.parser.get("S", "name") == "last"
+            raise OSError("filename iteration failed")
+
+    try:
+        parser.read(FailingFilenames(parser, last))
+    except OSError as error:
+        assert str(error) == "filename iteration failed"
+    else:
+        assert False
+    assert parser.get("S", "name") == "last"
+
+
+directory = mkdtemp(prefix="clover-configparser-")
+paths = []
+try:
+    for entry in (
+        ("first.ini", b"[S]\rname=caf\xc3\xa9\r\nfirst_only=yes\n"),
+        ("last.ini", b"[S]\nname=last\n"),
+        ("malformed.ini", b"[partial]\nkey=first\nkey=second\n"),
+        ("undecodable.ini", b"[invalid]\nkey=\xff\n"),
+    ):
+        filename = directory + "/" + entry[0]
+        with FileIO(filename, "xb") as output:
+            paths.append(filename)
+            output.write(entry[1])
+    check_filename_reads(directory, paths[0], paths[1], paths[2], paths[3])
+finally:
+    for filename in paths:
+        os.unlink(filename)
+    os.rmdir(directory)
 
 
 def check_mutation():

@@ -14,7 +14,7 @@ namespace cl::jit
     TEST(JitEquivalentBlockParameters, CollapsesLoopParametersWithOneBase)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *loop = builder.emplace_block();
 

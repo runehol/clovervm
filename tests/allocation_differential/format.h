@@ -14,6 +14,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -40,7 +41,13 @@ namespace cl::jit::regalloc::differential
         LiveRangeScan scan;
         PackedProblem packed;
         std::vector<Action> actions;
-        int32_t spill_boundary = 0;
+    };
+
+    inline constexpr std::pair<StackLocationKind, const char *> fixed_areas[] =
+        {
+            {StackLocationKind::IncomingParameter, "incoming_parameter"},
+            {StackLocationKind::FrameHeader, "frame_header"},
+            {StackLocationKind::OutgoingCallArgument, "outgoing_call_argument"},
     };
 
     struct FormatError : std::runtime_error

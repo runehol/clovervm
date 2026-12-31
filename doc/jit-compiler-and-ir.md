@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Partial; structural bytecode-to-Core translation, optimization, Core-to-MachineSSA side-exit lowering, forwarding definitions, generic register allocation/materialization, executable transition programs and side-exit interpreter handoff, interpreter-aligned AArch64 context registers, multi-block AArch64 emission, restricted trusted-handler calls, interpreter/JIT entry thunks, and synchronous runtime tiering are implemented; general sinking, compiled safepoints and managed calls, and broader lowering remain |
+| Implementation | Partial |
 | Scope | JIT pipeline, Core IR, exit state, effects, backend lowering, and compiled execution contracts |
 | Owning layers | The JIT owns IR and compiled execution; bytecode, runtime frames, object semantics, and reclamation remain authoritative contracts |
-| Validated against | `57c093f2` (2026-08-07) and the focused JIT instruction, CFG, rewrite, allocation-constraint, emitter, code-cache, and executable AArch64 tests. Guard loads and pool publication checked at `b47c67f1`. |
+| Validated against | `57c093f2` (2026-08-07) and the focused JIT instruction, CFG, rewrite, allocation-constraint, emitter, code-cache, and executable AArch64 tests. Guard loads and pool publication checked at `b47c67f1`. Compiled entry and reference maps at `308bad6e` (2026-12-27) |
 | Supersedes | N/A |
 
 This document defines the durable architecture and IR contracts for the
@@ -82,8 +82,8 @@ Use distinct terms for operations that are easily conflated:
 - **reification**: create runtime object state for a virtual semantic value;
   boxing is its simplest instance;
 - **root publication** makes managed roots visible to the collector.
-- **safepoint map**: metadata identifying the current machine locations of
-  managed roots at one compiled safepoint;
+- **reference map** identifies writable locations of managed roots at a
+  compiled safepoint.
 - **deoptimization translation**: metadata mapping optimized locations,
   constants, and recipes to complete logical interpreter frame state.
 
@@ -104,7 +104,6 @@ any speculative point, including:
 - an invalid validity cell;
 - SMI arithmetic overflow;
 - an inline-cache miss;
-- a tripped safepoint poll;
 - any other failed assumption used by compiled code.
 
 At such an exit, the JIT must recover the interpreter-visible state at the
@@ -122,7 +121,7 @@ required virtual object once per semantic identity.
 
 This is the permanent runtime contract. It does not require optimized values to
 occupy canonical homes at all times. Canonical publication and precise compiled
-stack maps are alternative implementations of root discovery; generated
+reference maps are alternative implementations of root discovery; generated
 recovery code and an interpreted deoptimization translation are alternative
 implementations of exact interpreter reconstruction.
 
@@ -130,17 +129,20 @@ The two choices are related but independent:
 
 ```text
 safepoint root discovery:
-    CanonicalPublished | PreciseStackMap
+    CanonicalPublished | PreciseReferenceMap
 
 deoptimization recovery:
     GeneratedRecovery | InterpretedTranslation
 ```
 
-Safepoint maps need describe only managed roots. Deoptimization translations
+Reference maps describe managed roots. Deoptimization translations
 must describe all interpreter-visible values, including non-roots, constants,
 inlined logical frames, and future reification recipes. They should share
 location encodings and frame-state construction without being forced into one
 metadata format.
+
+[Precise reference maps for compiled frames](jit-reference-maps.md) defines the
+root selection rule for active polls and suspended callers.
 
 ### Initial runtime policy
 
@@ -150,12 +152,12 @@ for tagged values, raw words and unboxed floats. Interpreter recovery
 destinations can overlap this storage. A side exit reconstructs the
 interpreter state before the interpreter can service a pending poll.
 
-There are no safepoints in the current compiled execution path. A request
-pending at entry keeps execution in the interpreter. A later request waits
-for return or recovery. This [visibility invariant](jit-register-allocation.md#frame-visibility-at-safepoints)
-allows raw spills in the space the interpreter scans after recovery.
-Continuing compiled safepoints require a root-discovery policy such as
-[stack maps](jit-register-allocation.md#stack-maps).
+Current compiled code cannot service a safepoint. A request pending
+at entry or raised during execution waits for a poll after return or
+recovery. This [visibility invariant](jit-register-allocation.md#frame-visibility-at-safepoints)
+keeps raw spills hidden from the interpreter scanner. The compiler
+[builds and publishes reference map tables](jit-reference-maps.md#compiler-pipeline).
+They remain empty while emission rejects collecting calls and polls.
 
 Generated code accesses the managed frame through a fixed register. The
 interpreter, generated code and native helpers retain the native stack.
@@ -243,13 +245,14 @@ be the successful action of an overloaded operator IC. State required for
 a continuing call must be available on the successful path, even when
 no speculative exit is taken.
 
-Core IR uses one Python-call operation. The call records the interpreter return
-pc as an instruction attribute, not as a dataflow operand. That pc is used if
-the callee safepoints, crosses a native boundary, deoptimizes, or otherwise
-returns to interpreter-visible caller state. For ordinary calls and single-step
-protocols, it is the next bytecode pc after the logical call. For a step in a
-multi-step operator protocol, it is the pc of the paired continuation bytecode,
-such as `CheckOperatorNotImplemented`. `PythonCall` has no optional
+Core represents resolved targets with `ManagedCall` and
+`ManagedClosureCall`. Neither takes a snapshot. Only `ManagedClosureCall`
+takes a fixed closure input. [Lowering](jit-reference-maps.md#call-instructions-and-lowering)
+adds a reference map ID for GC while preserving the interpreter return PC
+as an instruction attribute. For ordinary calls and single-step protocols,
+it is the next bytecode PC after the logical call. For a step in a
+multi-step operator protocol, it is the PC of the paired continuation bytecode,
+such as `CheckOperatorNotImplemented`. Neither family has an optional
 NotImplemented-specific attribute or variant.
 
 Such a call is followed by an explicit `CheckNotImplemented` Core instruction.
@@ -307,9 +310,9 @@ this order:
    transition from one to zero synchronously invokes compilation exactly
    once. Success publishes the `JitCodeObject` for use starting with this
    call. Failure leaves the countdown at zero.
-3. Enter published code only if the arity and spill space satisfy the
-   [entry checks](callee-owned-frame-convention.md#compiled-entry-and-recovery)
-   and no safepoint is pending. Otherwise enter the interpreter.
+3. [Enter published code](../src/runtime/interpreter.cpp) for up to eight
+   logical parameters. Otherwise dispatch to the interpreter. Compiled
+   entry skips the interpreter's `Enter` poll.
 
 Positional, keyword, default, variadic, and method adaptation all converge on
 this decision after producing the same canonical callee frame. Tiering
@@ -792,10 +795,10 @@ def. Generic use traversal, rewriting, constant folding, CSE, and dependency
 ordering continue to see it. Snapshot reachability keeps it alive, and a
 verifier rejects any ordinary executable use of a result marked sunk.
 
-The sinking analysis runs after the final graph-rewriting and legalization
-phase and immediately before liveness and register allocation. Graph mutation
-invalidates the attachment, but this late placement means ordinary optimization
-does not operate on a partially sunk graph.
+The [`lower_to_machine_ssa` pass](jit-reference-maps.md#core-to-machinessa-lowering)
+selects instructions for sinking after the final Core optimizations.
+It consumes the selection during side-exit planning and the shared
+lowering rewrite. No sinking decision crosses the backend interface.
 
 Allocation is not by itself a barrier to sinking. Clover allocation does not
 immediately enter a safepoint; crossing the allocation limit requests a later
@@ -891,8 +894,10 @@ the CFG's `BytecodeStateOrder`, the sunk-instruction attachment, and
 post-allocation locations; it does not introduce another deoptimization-state
 identity. `ResumeStateId` and `TransitionProgramId` exist only where the backend
 interns logical resume states and independently shareable transition programs.
-Future precise root maps are attached to machine-code positions rather than
-given IR result identities.
+MachineSSA and Machine instructions that may enter a safepoint carry a graph-local
+[`ReferenceMapId`](jit-reference-maps.md#representation-and-ownership)
+attribute. It creates no result or use. The backend can bind that ID to
+a machine continuation after code layout.
 
 Every instruction has a typed ID and an intrinsic `ResultClass`:
 
@@ -1459,11 +1464,9 @@ proven-absence analysis described here remain future precision work.
 
 Effect implications are centralized. `MayCallPython`, for example, implies
 broad heap access, possible shape mutation, validity invalidation, raising, and
-safepoint behavior. Unless the call has been eliminated by inlining or replaced
-by a certified no-safepoint entry, it also requires the active safepoint policy:
-continuing canonical publication initially, or a precise compiled safepoint map
-later. An omitted effect is a correctness bug, not merely a missed
-optimization.
+safepoint behavior. A surviving call that can enter a safepoint must
+carry a reference map ID in MachineSSA and Machine IR. A certified
+`NoSafepointCall` has no map. Omitting a required effect breaks correctness.
 
 Core defines motion in terms of one directional adjacent-swap predicate. Given
 two consecutive instructions `A` then `B`, `can_swap(A, B)` asks whether their
@@ -1939,8 +1942,8 @@ The corresponding higher-effort polymorphic example is in
 
 - the first transition-program-eligible instruction set and the per-exit commutability
   analysis required before instances may be sunk;
-- concrete transition operand tag widths and future
-  safepoint maps;
+- concrete transition operand tag widths and the register save image for
+  [executable polls](jit-reference-maps.md#first-executable-poll);
 - transition-program interning, size limits, and execution policy;
 - whether structural transitions can seed compilation from a hot side exit;
 - mixed-frame stack-walker contracts for frame kinds, PC lookup, unwind state,

@@ -35,7 +35,7 @@ namespace cl::jit
 
         struct EmitterFixture
         {
-            EmitterFixture() : builder(session, IRLevel::Core)
+            EmitterFixture() : builder(GraphBuilder::core(session))
             {
                 ThreadState::ActivationScope activation(context.thread());
                 auto &vm = context.vm();
@@ -144,6 +144,42 @@ namespace cl::jit
         }
     }
 
+    TEST(TransitionProgramEmitter, ReadsSpillBeforeClearingDeadTemporary)
+    {
+        EmitterFixture fixture;
+        auto input = fixture.builder.make_instruction<ParameterInstruction>();
+        auto empty =
+            fixture.builder.make_instruction<UninitializedInstruction>();
+        std::vector<ProgramValueRef> captured(fixture.state_order->size(),
+                                              ProgramValueRef(input));
+        captured.back() = ProgramValueRef(empty);
+        captured[captured.size() - 2] = ProgramValueRef(empty);
+        auto exit =
+            fixture.builder.make_instruction<ExitToInterpreterInstruction>(
+                captured, BytecodePCOffset{0});
+        std::array parameters = {input.id()};
+        std::array instructions = {empty.id(), exit.id()};
+        auto *region =
+            fixture.builder.make_side_exit_region(parameters, instructions);
+        int16_t spill =
+            static_cast<int16_t>(fixture.state_order->lowest_frame_offset());
+        SideExitBinding binding{region->id(),
+                                {TransitionLocation::stack(spill)}};
+        auto program = emit_side_exit_transition_program(
+            *fixture.session.storage(), *fixture.state_order, binding);
+        ASSERT_GE(program.size(), 4u);
+        EXPECT_EQ(TransitionInstructionKind::Uninitialized, program[1].kind());
+        EXPECT_EQ(2u, program.front().scratch_slot_count());
+        ExecutionStorage execution;
+        execution.frame_pointer[spill] = Value::from_smi(42);
+        execution.frame_pointer[spill + 1] = Value::from_smi(43);
+        const InterpreterResumeState *resume = cl_execute_transition_program(
+            fixture.context.thread(), program.data(), execution.frame_pointer);
+        EXPECT_EQ(word_for(resume->accumulator), word_for(Value::from_smi(42)));
+        EXPECT_TRUE(execution.frame_pointer[spill].is_not_present());
+        EXPECT_TRUE(execution.frame_pointer[spill + 1].is_not_present());
+    }
+
     TEST(TransitionProgramEmitter, EmitsAndExecutesBoxF64)
     {
         test::VmTestContext context;
@@ -153,7 +189,7 @@ namespace cl::jit
         code_object->n_temporaries = 0;
         BytecodeStateOrder state_order(*code_object);
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
 
         ParameterF64Instruction region_f64 =
             builder.make_instruction<ParameterF64Instruction>();

@@ -66,7 +66,7 @@ namespace cl::jit::regalloc
     TEST(JitAllocationPacking, NextChangeAndSummaryMatchForwardScan)
     {
         // Model accepted locations independently as bits for x0, x1, the
-        // non-pool register x2, two stack cells and an arbitrary spill.
+        // non-pool register x2, three stack cells and an arbitrary spill.
         struct Choice
         {
             LocationRequirement requirement;
@@ -79,12 +79,13 @@ namespace cl::jit::regalloc
             reg(2).fixed_location(),
             PhysicalLocation::stack({IncomingParameter, 0}),
             PhysicalLocation::stack({IncomingParameter, 8}),
+            PhysicalLocation::stack({OutgoingCallArgument, 0}),
             PhysicalLocation::stack({SpillSlot, -8})};
         const std::array choices{
-            Choice{LocationRequirement::any_location(), 0b111111},
+            Choice{LocationRequirement::any_location(), 0b1111111},
             Choice{LocationRequirement::any_location(
                        RegisterPreference::PreferRegister),
-                   0b111111},
+                   0b1111111},
             Choice{LocationRequirement::any_register(), 0b000011},
             Choice{reg(0), 0b000001},
             Choice{reg(1), 0b000010},
@@ -94,7 +95,7 @@ namespace cl::jit::regalloc
                    0b001000},
             Choice{LocationRequirement::fixed(
                        PhysicalLocation::stack({OutgoingCallArgument, 0})),
-                   0b001000},
+                   0b100000},
             Choice{LocationRequirement::fixed(
                        PhysicalLocation::stack({IncomingParameter, 8})),
                    0b010000}};
@@ -139,7 +140,7 @@ namespace cl::jit::regalloc
                     SCOPED_TRACE(::testing::Message()
                                  << "sequence " << sequence << ", range ["
                                  << begin << ", " << end << ")");
-                    unsigned accepted = 0b111111;
+                    unsigned accepted = 0b1111111;
                     const PhysicalLocation *first_fixed = nullptr;
                     OccurrenceIndex j = begin;
                     for(; j < end; ++j)
@@ -158,7 +159,7 @@ namespace cl::jit::regalloc
                     // are candidates, even when every occurrence permits
                     // memory.
                     const unsigned eligible =
-                        first_fixed ? accepted : accepted & 0b100011;
+                        first_fixed ? accepted : accepted & 0b1000011;
                     for(size_t k = 0; k < candidates.size(); ++k)
                         ASSERT_EQ((eligible & (1u << k)) != 0,
                                   accepts(test::target, bundle.type, result,
@@ -177,7 +178,7 @@ namespace cl::jit::regalloc
                     {
                         const auto *fixed = r->fixed_location_if();
                         ASSERT_NE(nullptr, fixed);
-                        ASSERT_TRUE(first_fixed->exactly_matches(*fixed));
+                        ASSERT_TRUE(*first_fixed == *fixed);
                     }
                     else if(accepted == 0b000011)
                         ASSERT_TRUE(r->kind() ==

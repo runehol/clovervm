@@ -9,13 +9,13 @@ open Allocation MaterializerDifferential
     extent but different fixture indices. The bundle supplies the type. -/
 inductive AccessKey where
   | reg (index : Fin 64)
-  | stack (index : Nat) (byteOffset : Int)
+  | stack (index : Nat) (location : Cell)
   | spill (size index : Nat)
   deriving DecidableEq, Hashable
 
 private def accessKey {ty : target.AllocationType} : Location target ty → AccessKey
   | .physical (.reg r) => .reg r
-  | .physical (.stack cell) => .stack cell.index cell.byteOffset
+  | .physical (.stack cell) => .stack cell.index cell.location
   | .spill id => .spill id.size id.index
 
 private theorem access_injective {ty : target.AllocationType} :

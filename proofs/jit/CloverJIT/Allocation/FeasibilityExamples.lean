@@ -39,10 +39,11 @@ theorem machineLaws : TargetLaws machine scratch where
   widthPos := by intro t; cases t <;> decide
   stackStorage_eq := by
     intro t u x y width offset
-    change x.byteOffset = y.byteOffset at offset
+    have eq := congrArg StackLocation.byteOffset offset
+    change x.byteOffset = y.byteOffset at eq
     change t.width = u.width at width
     change Storage.stack x.byteOffset t.width = .stack y.byteOffset u.width
-    rw [offset, width]
+    rw [eq, width]
   scratchSafe := scratch_safe
 
 def three := machineWith [0, 1, 2]

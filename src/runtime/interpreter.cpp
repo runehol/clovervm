@@ -12,6 +12,7 @@
 #include "builtin_types/slice.h"
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
+#include "bytecode/bytecode_operands.h"
 #include "bytecode/code_object.h"
 #include "bytecode/code_object_print.h"
 #include "gc/write_barrier.h"
@@ -60,7 +61,7 @@
 
 namespace cl
 {
-    static constexpr int8_t KeywordDestKwargsDict = 0;
+    static constexpr int32_t KeywordDestKwargsDict = 0;
 
     static int64_t count_redundant_sign_bits(int64_t value)
     {
@@ -76,12 +77,6 @@ namespace cl
 #define INTERP_CC PRESERVE_NONE
 
     using DispatchTableEntry = Value(INTERP_CC *)(PARAMS);
-
-    static ALWAYSINLINE DispatchTableEntry
-    dispatch_binary_operator_from_continuation(
-        ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
-        CodeObject *&code_object, Value &accumulator,
-        const uint8_t *continuation_pc, const uint8_t *next_pc);
 
     [[maybe_unused]] static ALWAYSINLINE bool is_stack_frame_aligned(Value *fp)
     {
@@ -101,35 +96,9 @@ namespace cl
     pc += instr_len;                                                           \
     MUSTTAIL return dispatch_fun(ARGS)
 
-#define START_BINARY_REG_ACC()                                                 \
-    START(2);                                                                  \
-    int8_t reg = pc[1];                                                        \
-    Value a = fp[reg];                                                         \
-    Value b = accumulator
-
-#define START_BINARY_ACC_SMI()                                                 \
-    START(2);                                                                  \
-    Value a = accumulator;                                                     \
-    Value b = Value::from_smi(int8_t(pc[1]))
-
-#define START_UNARY_ACC()                                                      \
-    START(1);                                                                  \
-    Value a = accumulator
-
 #define A_NOT_SMI() ((a.as.integer & value_not_smi_mask) != 0)
 #define A_OR_B_NOT_SMI()                                                       \
     (((a.as.integer | b.as.integer) & value_not_smi_mask) != 0)
-
-    static int16_t read_int16_le(const uint8_t *p)
-    {
-#ifdef NDEBUG_SANITIZER
-        uint16_t raw = uint16_t(p[0]) | (uint16_t(p[1]) << 8);
-        return int16_t(int32_t(uint32_t(raw) << 16) >> 16);
-#else
-        const int16_t *ptr = reinterpret_cast<const int16_t *>(p);
-        return *ptr;
-#endif
-    }
 
     [[maybe_unused]] static NOINLINE ExceptionalTarget
     resolve_exceptional_frame_exit(ThreadState *thread, Value *fp,
@@ -287,11 +256,18 @@ namespace cl
         return Value::exception_marker();
     }
 
+    static RegisterIndex local_slot_for_error(const CodeObject *code_object,
+                                              const uint8_t *pc)
+    {
+        BytecodeHeader header = read_bytecode_header(pc);
+        int32_t offset = int32_t(read_operand(pc, header.layout().operand(0)));
+        return code_object->register_for_frame_offset(offset);
+    }
+
     NOINLINE INTERP_CC Value unbound_local_error(PARAMS)
     {
-        int8_t reg = pc[1];
-        uint32_t slot_idx = code_object->decode_reg(reg);
-        assert(slot_idx < code_object->local_scope.extract()->size());
+        RegisterIndex slot_idx = local_slot_for_error(code_object, pc);
+        assert(uint32_t(slot_idx) < code_object->local_scope.extract()->size());
         {
             TValue<String> name =
                 code_object->local_scope.extract()->get_name_by_slot_index(
@@ -314,11 +290,11 @@ namespace cl
 
     NOINLINE INTERP_CC Value empty_cell_error(PARAMS)
     {
-        uint32_t slot_idx = code_object->decode_reg(int8_t(pc[1]));
-        uint32_t first_local =
-            code_object->get_padded_n_parameters() + FrameHeaderSize;
+        RegisterIndex slot_idx = local_slot_for_error(code_object, pc);
+        RegisterIndex first_local =
+            int32_t(code_object->get_padded_n_parameters()) + FrameHeaderSize;
         if(slot_idx < first_local ||
-           slot_idx - first_local >= code_object->n_freevars)
+           uint32_t(slot_idx - first_local) >= code_object->n_freevars)
         {
             MUSTTAIL return unbound_local_error(ARGS);
         }
@@ -344,7 +320,9 @@ namespace cl
 
     NOINLINE INTERP_CC Value module_global_name_error(PARAMS)
     {
-        uint8_t name_idx = pc[1];
+        BytecodeHeader header = read_bytecode_header(pc);
+        uint32_t name_idx =
+            uint32_t(read_operand(pc, header.layout().operand(0)));
         TValue<String> name = TValue<String>::from_value_assumed(
             code_object->constant_table[name_idx].value());
         ExceptionalTarget target = set_name_error_and_resolve_frame_exit(
@@ -664,7 +642,7 @@ namespace cl
                 continue;
             }
 
-            Value value = fp[body_code->encode_reg(slot_idx)];
+            Value value = fp[body_code->frame_offset_for_register(slot_idx)];
             if(value.is_not_present())
             {
                 continue;
@@ -682,17 +660,17 @@ namespace cl
         return Expected<void>::ok();
     }
 
-    static constexpr uint32_t ClassBodyNameParameter = 0;
-    static constexpr uint32_t ClassBodyBasesParameter = 1;
+    static constexpr RegisterIndex ClassBodyNameParameter = 0;
+    static constexpr RegisterIndex ClassBodyBasesParameter = 1;
 
     static Expected<Value> build_class_from_frame(ThreadState *thread,
                                                   Value *fp,
                                                   CodeObject *body_code)
     {
         TValue<String> class_name = TValue<String>::from_value_assumed(
-            fp[body_code->encode_reg(ClassBodyNameParameter)]);
+            fp[body_code->frame_offset_for_register(ClassBodyNameParameter)]);
         TValue<Tuple> bases = TValue<Tuple>::from_value_assumed(
-            fp[body_code->encode_reg(ClassBodyBasesParameter)]);
+            fp[body_code->frame_offset_for_register(ClassBodyBasesParameter)]);
 
         StackRoot<TValue<ClassObject>> cls(
             thread, CL_TRY(ClassObject::make(
@@ -706,7 +684,7 @@ namespace cl
                 continue;
             }
 
-            Value value = fp[body_code->encode_reg(slot_idx)];
+            Value value = fp[body_code->frame_offset_for_register(slot_idx)];
             if(value.is_not_present())
             {
                 continue;
@@ -811,6 +789,7 @@ namespace cl
             TValue<Exception>::from_value_assumed(exception.raw_value()));
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_lda_active_exception(PARAMS)
     {
         if(!thread->has_pending_exception())
@@ -829,10 +808,11 @@ namespace cl
         }
 
         accumulator = thread->pending_exception_object().raw_value();
-        START(1);
+        START(Layout.length());
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_active_exception_is_instance(PARAMS)
     {
         if(!thread->has_pending_exception())
@@ -866,10 +846,11 @@ namespace cl
                               is_subclass_of(exception_class, handler_class)
                           ? Value::True()
                           : Value::False();
-        START(1);
+        START(Layout.length());
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_drain_active_exception_into(PARAMS)
     {
         if(!thread->has_pending_exception())
@@ -887,20 +868,22 @@ namespace cl
             MUSTTAIL return active_exception_required_system_error(ARGS);
         }
 
-        START(2);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         fp[reg] = thread->pending_exception_object().raw_value();
         thread->clear_pending_exception();
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_clear_active_exception(PARAMS)
     {
         thread->clear_pending_exception();
-        START(1);
+        START(Layout.length());
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &>
     static INTERP_CC Value op_reraise_active_exception(PARAMS)
     {
         if(!thread->has_pending_exception())
@@ -972,9 +955,10 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE INTERP_CC Value raise_unwind_with_context(PARAMS)
     {
-        int8_t context_reg = pc[1];
+        RegisterIndex context_reg = read_operand<Layout, 0>(pc);
         TValue<Exception> raised =
             make_raise_exception_object(thread, accumulator);
         INTERP_TRY(set_exception_context(thread, raised, fp[context_reg]));
@@ -1030,16 +1014,14 @@ namespace cl
         return remainder;
     }
 
-    NOINLINE static INTERP_CC Value op_truediv_dispatch(PARAMS);
-    NOINLINE static INTERP_CC Value op_floordiv_dispatch(PARAMS);
-    NOINLINE static INTERP_CC Value op_floordiv_smi_dispatch(PARAMS);
-    NOINLINE static INTERP_CC Value op_mod_dispatch(PARAMS);
-    NOINLINE static INTERP_CC Value op_mod_smi_dispatch(PARAMS);
+    template <const BytecodeFormatInfo &Layout>
+    NOINLINE static INTERP_CC Value op_binary_dispatch(PARAMS);
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_floordiv(PARAMS)
     {
-        START(4);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value a = fp[reg];
         Value b = accumulator;
 
@@ -1055,20 +1037,21 @@ namespace cl
             // The only out-of-range SMI quotient is value_smi_min / -1.
             if(unlikely(quotient == -value_smi_min))
             {
-                MUSTTAIL return op_floordiv_dispatch(ARGS);
+                MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
             }
             accumulator = Value::from_smi(quotient);
             COMPLETE();
         }
 
-        MUSTTAIL return op_floordiv_dispatch(ARGS);
+        MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_floordiv_smi(PARAMS)
     {
-        START(4);
+        START(Layout.length());
         Value a = accumulator;
-        Value b = Value::from_smi(int8_t(pc[1]));
+        Value b = Value::from_smi(read_operand<Layout, 0>(pc));
 
         int64_t right_int = b.get_smi();
         if(!unlikely(A_NOT_SMI()))
@@ -1082,19 +1065,20 @@ namespace cl
             // The only out-of-range SMI quotient is value_smi_min / -1.
             if(unlikely(quotient == -value_smi_min))
             {
-                MUSTTAIL return op_floordiv_smi_dispatch(ARGS);
+                MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
             }
             accumulator = Value::from_smi(quotient);
             COMPLETE();
         }
 
-        MUSTTAIL return op_floordiv_smi_dispatch(ARGS);
+        MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_mod(PARAMS)
     {
-        START(4);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value a = fp[reg];
         Value b = accumulator;
 
@@ -1111,14 +1095,15 @@ namespace cl
             COMPLETE();
         }
 
-        MUSTTAIL return op_mod_dispatch(ARGS);
+        MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_mod_smi(PARAMS)
     {
-        START(4);
+        START(Layout.length());
         Value a = accumulator;
-        Value b = Value::from_smi(int8_t(pc[1]));
+        Value b = Value::from_smi(read_operand<Layout, 0>(pc));
 
         int64_t right_int = b.get_smi();
         if(!unlikely(A_NOT_SMI()))
@@ -1133,7 +1118,7 @@ namespace cl
             COMPLETE();
         }
 
-        MUSTTAIL return op_mod_smi_dispatch(ARGS);
+        MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
     }
 
     NOINLINE static INTERP_CC Value op_sqrt_type_error(PARAMS)
@@ -1160,19 +1145,12 @@ namespace cl
     }
 
 #if defined(__aarch64__)
-    static ALWAYSINLINE DispatchTableEntry
-    published_jit_entry(ThreadState *thread, Value *fp, void *&dispatch,
-                        CodeObject *code_object, jit::JitCodeObject *jit_code)
+    static ALWAYSINLINE DispatchTableEntry published_jit_entry(
+        void *&dispatch, CodeObject *code_object, jit::JitCodeObject *jit_code)
     {
-        // Compilation can request collection, so test for a pending poll
-        // afterwards, before compiled code reuses interpreter slots.
         if(jit_code != nullptr &&
            code_object->function_signature.n_parameters <=
-               jit::MaxRegisterEntryParameters &&
-           jit::jit_frame_fits(size_t(fp - thread->clover_stack_begin()),
-                               code_object->get_interpreter_below_fp_slots(),
-                               jit_code->managed_frame_spill_extent()) &&
-           !thread->safepoint_requested())
+               jit::MaxRegisterEntryParameters)
         {
             dispatch = reinterpret_cast<void *>(
                 jit_code->entry().bits_for_indirect_target());
@@ -1194,7 +1172,7 @@ namespace cl
             }
         }
         if(DispatchTableEntry entry = published_jit_entry(
-               thread, fp, dispatch, code_object, code_object->get_jit_code()))
+               dispatch, code_object, code_object->get_jit_code()))
         {
             MUSTTAIL return entry(ARGS);
         }
@@ -1230,7 +1208,7 @@ namespace cl
             }
         }
 
-        return published_jit_entry(thread, fp, dispatch, code_object, jit_code);
+        return published_jit_entry(dispatch, code_object, jit_code);
 #else
         return nullptr;
 #endif
@@ -1365,17 +1343,17 @@ namespace cl
                                 const CallTargetDescriptor &target,
                                 uint32_t n_pos_args, uint32_t n_kw_args,
                                 uint32_t default_fill_start_slot,
-                                std::unique_ptr<int8_t[]> keyword_dest_regs)
+                                std::unique_ptr<int32_t[]> keyword_dest_regs)
     {
         TValue<Function> fun = target.function;
         cache.guard = target.guard;
         cache.function = fun.extract();
         cache.code_object = cache.function->code_object.extract();
         cache.receiver_binding = target.receiver_binding;
-        assert(n_pos_args <= UINT8_MAX);
-        cache.n_pos_args = uint8_t(n_pos_args);
-        assert(n_kw_args <= UINT8_MAX);
-        cache.n_kw_args = uint8_t(n_kw_args);
+        assert(n_pos_args <= UINT16_MAX);
+        cache.n_pos_args = uint16_t(n_pos_args);
+        assert(n_kw_args <= UINT16_MAX);
+        cache.n_kw_args = uint16_t(n_kw_args);
         assert(default_fill_start_slot <= UINT16_MAX);
         cache.default_fill_start_slot = uint16_t(default_fill_start_slot);
         if(fun.extract()->has_varargs() || fun.extract()->has_kwargs())
@@ -1437,8 +1415,8 @@ namespace cl
             filled[idx] = true;
         }
 
-        std::unique_ptr<int8_t[]> keyword_dest_regs =
-            std::make_unique<int8_t[]>(n_kw_args);
+        std::unique_ptr<int32_t[]> keyword_dest_regs =
+            std::make_unique<int32_t[]>(n_kw_args);
         CodeObject *target_code_object = function->code_object.extract();
         FunctionKeywordRemap &remap =
             target_code_object->function_keyword_remap;
@@ -1485,7 +1463,7 @@ namespace cl
 
             filled[parameter_idx] = true;
             keyword_dest_regs[kw_idx] =
-                target_code_object->encode_reg(parameter_idx);
+                target_code_object->frame_offset_for_register(parameter_idx);
             assert(keyword_dest_regs[kw_idx] != KeywordDestKwargsDict);
         }
 
@@ -1550,7 +1528,7 @@ namespace cl
         {
             uint32_t default_idx = param_idx - first_default_slot;
             assert(default_idx < defaults.extract()->size());
-            new_fp[target_code_object->encode_reg(param_idx)] =
+            new_fp[target_code_object->frame_offset_for_register(param_idx)] =
                 defaults.extract()->item_unchecked(default_idx);
         }
     }
@@ -1650,8 +1628,8 @@ namespace cl
         uint32_t n_positional_parameters =
             fun.extract()->call_signature.function.n_positional_parameters;
         CodeObject *target_code_object = fun.extract()->code_object.extract();
-        new_fp[target_code_object->encode_reg(n_positional_parameters)] =
-            varargs_tuple.raw_value();
+        new_fp[target_code_object->frame_offset_for_register(
+            n_positional_parameters)] = varargs_tuple.raw_value();
     }
 
     static ALWAYSINLINE uint32_t kwargs_parameter_idx(TValue<Function> fun)
@@ -1670,8 +1648,8 @@ namespace cl
                                                    TValue<Dict> kwargs_dict)
     {
         CodeObject *target_code_object = fun.extract()->code_object.extract();
-        new_fp[target_code_object->encode_reg(kwargs_parameter_idx(fun))] =
-            kwargs_dict.raw_value();
+        new_fp[target_code_object->frame_offset_for_register(
+            kwargs_parameter_idx(fun))] = kwargs_dict.raw_value();
     }
 
     static ALWAYSINLINE void enter_code_object_frame_from_prepared_args(
@@ -1812,8 +1790,8 @@ namespace cl
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object,
         KeywordCallInlineCache &cache, PositionalCallArguments args,
-        int32_t first_kw_value_reg, uint32_t n_kw_args,
-        uint8_t keyword_names_idx, uint32_t instr_len)
+        RegisterIndex first_kw_value_reg, uint32_t n_kw_args,
+        uint32_t keyword_names_idx, uint32_t instr_len)
     {
         TValue<Function> fun = TValue<Function>::from_oop(cache.function);
         Value *caller_low = code_object->interpreter_frame_low(fp);
@@ -1870,7 +1848,7 @@ namespace cl
         copy_positional_arguments(caller_low - 1, args, n_positional);
         for(uint32_t idx = 0; idx < n_kw_args; ++idx)
         {
-            int8_t dest = cache.keyword_dest_regs[idx];
+            int32_t dest = cache.keyword_dest_regs[idx];
             if(dest != KeywordDestKwargsDict)
             {
                 new_fp[dest] = fp[first_kw_value_reg - int32_t(idx)];
@@ -1916,8 +1894,35 @@ namespace cl
         Temporary,
     };
 
+    // Keep plan construction out of the width-specialized call handlers.
     template <ExpandedCallCacheUse CacheUse>
-    static Expected<void> enter_function_frame_from_expanded_args(
+    [[nodiscard]] NOINLINE static Expected<void>
+    bind_expanded_call_on_miss(ThreadState *thread, CodeObject *code_object,
+                               ExpandedCallInlineCache &cache,
+                               const StackRoot<TValue<Function>> &function,
+                               ExpandedCallPositionalArguments positional,
+                               TValue<Dict> keywords, Value *new_fp)
+    {
+        ExpandedCallBindingPlan plan = CL_TRY(build_expanded_call_binding_plan(
+            thread, function.value(), uint32_t(positional.size()), keywords));
+        const ExpandedCallBindingPlan *binding_plan = &plan;
+        if constexpr(CacheUse == ExpandedCallCacheUse::CallSite)
+        {
+            assert(cache.guard.kind != CallTargetGuardKind::Empty);
+            install_expanded_call_binding_plan(
+                thread, code_object, cache,
+                make_expanded_call_cache_entry(thread,
+                                               uint32_t(positional.size()),
+                                               keywords, std::move(plan)));
+            binding_plan = &cache.binding_plan->plan;
+        }
+        apply_expanded_call_binding_plan(thread, function.value(), positional,
+                                         keywords, *binding_plan, new_fp);
+        return Expected<void>::ok();
+    }
+
+    template <ExpandedCallCacheUse CacheUse>
+    static ALWAYSINLINE Expected<void> enter_function_frame_from_expanded_args(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object,
         ExpandedCallInlineCache &cache,
@@ -1941,8 +1946,10 @@ namespace cl
         StackRoot<Value> live_prefix(thread, positional.prefix);
         if(mode == ExpandedCallMode::PureCollector && !positional.has_prefix())
         {
-            new_fp[target_code->encode_reg(0)] = positional.tuple.raw_value();
-            new_fp[target_code->encode_reg(1)] = keywords.raw_value();
+            new_fp[target_code->frame_offset_for_register(0)] =
+                positional.tuple.raw_value();
+            new_fp[target_code->frame_offset_for_register(1)] =
+                keywords.raw_value();
         }
         else if(CacheUse == ExpandedCallCacheUse::CallSite &&
                 cache.binding_plan != nullptr &&
@@ -1956,24 +1963,9 @@ namespace cl
         }
         else
         {
-            ExpandedCallBindingPlan plan =
-                CL_TRY(build_expanded_call_binding_plan(
-                    thread, function.value(), uint32_t(positional.size()),
-                    keywords));
-            const ExpandedCallBindingPlan *binding_plan = &plan;
-            if constexpr(CacheUse == ExpandedCallCacheUse::CallSite)
-            {
-                assert(cache.guard.kind != CallTargetGuardKind::Empty);
-                install_expanded_call_binding_plan(
-                    thread, code_object, cache,
-                    make_expanded_call_cache_entry(thread,
-                                                   uint32_t(positional.size()),
-                                                   keywords, std::move(plan)));
-                binding_plan = &cache.binding_plan->plan;
-            }
-            apply_expanded_call_binding_plan(thread, function.value(),
-                                             positional, keywords,
-                                             *binding_plan, new_fp);
+            CL_TRY(bind_expanded_call_on_miss<CacheUse>(
+                thread, code_object, cache, function, positional, keywords,
+                new_fp));
         }
         jit_entry = invoke_function_at_new_fp(
             accumulator, thread, fp, pc, dispatch, code_object,
@@ -2000,53 +1992,26 @@ namespace cl
     }
 
     static ALWAYSINLINE const uint8_t *
-    binary_operator_pc_for_retry(const uint8_t *continuation_pc)
+    binary_operator_pc_for_retry(const uint8_t *continuation_pc,
+                                 OperandWidth width)
     {
-        constexpr auto distance =
-            bytecode_format_info(
-                BytecodeFormat::RegisterOperatorCacheWithContinuation)
-                .continuation_offset;
-        static_assert(distance ==
-                      bytecode_format_info(
-                          BytecodeFormat::Smi8OperatorCacheWithContinuation)
-                          .continuation_offset);
-        return continuation_pc - distance;
+        // Register and immediate binary operators have equal head lengths.
+        return continuation_pc -
+               bytecode_format_info(
+                   BytecodeFormat::RegisterOperatorCacheWithContinuation, width)
+                   .entry_length();
     }
 
-    static ALWAYSINLINE bool
-    binary_operator_uses_immediate(const uint8_t *operator_pc)
+    static ALWAYSINLINE std::array<Value, 2>
+    read_binary_operator_operands(Value *fp, const uint8_t *operator_pc,
+                                  BytecodeHeader header, Value saved_operand)
     {
-        return bytecode_info(Bytecode(operator_pc[0])).format ==
-               BytecodeFormat::Smi8OperatorCacheWithContinuation;
-    }
-
-    static ALWAYSINLINE void save_binary_operator_continuation(
-        Value *fp, CodeObject *code_object, const uint8_t *continuation_pc,
-        uint32_t resume_index, Value operand0, Value operand1)
-    {
-        if(Bytecode(continuation_pc[0]) ==
-           Bytecode::CheckOperatorNotImplemented)
-        {
-            Value operand = binary_operator_uses_immediate(
-                                binary_operator_pc_for_retry(continuation_pc))
-                                ? operand0
-                                : operand1;
-            setup_operator_continuation_prefix(
-                continuation_slots(fp, code_object), resume_index, operand);
-        }
-    }
-
-    static ALWAYSINLINE void
-    save_ternary_operator_continuation(Value *fp, CodeObject *code_object,
-                                       const uint8_t *continuation_pc,
-                                       uint32_t resume_index, Value operand2)
-    {
-        if(Bytecode(continuation_pc[0]) ==
-           Bytecode::CheckTernaryOperatorNotImplemented)
-        {
-            setup_operator_continuation_prefix(
-                continuation_slots(fp, code_object), resume_index, operand2);
-        }
+        BytecodeOperandInfo field = header.layout().operand(0);
+        int32_t operand = int32_t(read_operand(operator_pc, field));
+        if(field.kind == BytecodeOperandKind::Smi)
+            return {saved_operand, Value::from_smi(operand)};
+        assert(field.kind == BytecodeOperandKind::Register);
+        return {fp[operand], saved_operand};
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -2060,9 +2025,6 @@ namespace cl
         assert(entry.function != nullptr);
         assert(entry.n_args == 1 || entry.n_args == 2);
 
-        save_binary_operator_continuation(fp, code_object, continuation_pc,
-                                          descriptor.resume_index, operand0,
-                                          operand1);
         bool reflected = operator_step_action_is_reflected(descriptor.action);
         Value other = reflected ? operand0 : operand1;
         Value self = entry.has_self ? (reflected ? operand1 : operand0)
@@ -2091,9 +2053,6 @@ namespace cl
         assert(entry.n_args == 1 || entry.n_args == 2);
         assert(entry.resume_index != UINT32_MAX);
 
-        save_binary_operator_continuation(fp, code_object, continuation_pc,
-                                          entry.resume_index, operand0,
-                                          operand1);
         bool reflected = entry.reflected_untrusted_call;
         Value other = reflected ? operand0 : operand1;
         Value self = entry.has_self ? (reflected ? operand1 : operand0)
@@ -2134,6 +2093,7 @@ namespace cl
                                     : dispatch_entry_for_pc(dispatch, pc);
     }
 
+    template <NotImplementedPolicy Policy>
     static ALWAYSINLINE DispatchTableEntry
     enter_ternary_operator_untrusted_function(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
@@ -2145,8 +2105,10 @@ namespace cl
         assert(entry.function != nullptr);
         assert(entry.n_args == 2 || entry.n_args == 3);
 
-        save_ternary_operator_continuation(fp, code_object, continuation_pc,
-                                           descriptor.resume_index, operand2);
+        if constexpr(Policy == NotImplementedPolicy::ContinueWalk)
+            setup_operator_continuation_prefix(
+                continuation_slots(fp, code_object), descriptor.resume_index,
+                operand2);
         bool reflected = operator_step_action_is_reflected(descriptor.action);
         Value other = reflected ? operand0 : operand1;
         Value self = entry.has_self ? (reflected ? operand1 : operand0)
@@ -2164,6 +2126,7 @@ namespace cl
                                     : dispatch_entry_for_pc(dispatch, pc);
     }
 
+    template <NotImplementedPolicy Policy>
     static ALWAYSINLINE DispatchTableEntry
     enter_cached_ternary_operator_untrusted_function(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
@@ -2175,8 +2138,10 @@ namespace cl
         assert(entry.n_args == 2 || entry.n_args == 3);
         assert(entry.resume_index != UINT32_MAX);
 
-        save_ternary_operator_continuation(fp, code_object, continuation_pc,
-                                           entry.resume_index, operand2);
+        if constexpr(Policy == NotImplementedPolicy::ContinueWalk)
+            setup_operator_continuation_prefix(
+                continuation_slots(fp, code_object), entry.resume_index,
+                operand2);
         bool reflected = entry.reflected_untrusted_call;
         Value other = reflected ? operand0 : operand1;
         Value self = entry.has_self ? (reflected ? operand1 : operand0)
@@ -2232,10 +2197,12 @@ namespace cl
         install_operator_cache_if_cacheable(thread, owner, cache, descriptor);
     }
 
+    template <NotImplementedPolicy Policy>
     static ALWAYSINLINE DispatchTableEntry dispatch_binary_operator_walk_result(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
         CodeObject *&code_object, Value &accumulator, Value operand0,
-        Value operand1, const OperatorWalkDescriptor &descriptor,
+        Value operand1, Value saved_operand,
+        const OperatorWalkDescriptor &descriptor,
         const uint8_t *continuation_pc, const uint8_t *next_pc,
         OperatorInlineCache *cache)
     {
@@ -2244,6 +2211,10 @@ namespace cl
             case OperatorWalkStatus::CallUntrustedFunction:
                 install_operator_cache_if_cacheable(thread, code_object, cache,
                                                     descriptor);
+                if constexpr(Policy == NotImplementedPolicy::ContinueWalk)
+                    setup_operator_continuation_prefix(
+                        continuation_slots(fp, code_object),
+                        descriptor.resume_index, saved_operand);
                 return enter_binary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object,
                     descriptor, operand0, operand1, continuation_pc);
@@ -2279,6 +2250,7 @@ namespace cl
         __builtin_unreachable();
     }
 
+    template <NotImplementedPolicy Policy>
     static ALWAYSINLINE DispatchTableEntry
     dispatch_ternary_operator_walk_result(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
@@ -2293,7 +2265,7 @@ namespace cl
             case OperatorWalkStatus::CallUntrustedFunction:
                 install_operator_cache_if_cacheable(thread, code_object, cache,
                                                     descriptor);
-                return enter_ternary_operator_untrusted_function(
+                return enter_ternary_operator_untrusted_function<Policy>(
                     accumulator, thread, fp, pc, dispatch, code_object,
                     descriptor, operand0, operand1, operand2, continuation_pc);
 
@@ -2486,12 +2458,63 @@ namespace cl
         return value.as.integer & ~int64_t(value_boolean_tag);
     }
 
+    static constexpr OperatorDispatchTableId
+    binary_operator_table(Bytecode opcode)
+    {
+        switch(opcode)
+        {
+#define BINARY_OPERATOR_PAIR(name)                                             \
+    case Bytecode::name:                                                       \
+        return OperatorDispatchTableId::name;                                  \
+    case Bytecode::InPlace##name:                                              \
+        return OperatorDispatchTableId::InPlace##name
+#define BINARY_OPERATOR_PAIR_WITH_SMI(name)                                    \
+    case Bytecode::name##Smi:                                                  \
+        return OperatorDispatchTableId::name;                                  \
+    case Bytecode::InPlace##name##Smi:                                         \
+        return OperatorDispatchTableId::InPlace##name;                         \
+        BINARY_OPERATOR_PAIR(name)
+
+            BINARY_OPERATOR_PAIR_WITH_SMI(Add);
+            BINARY_OPERATOR_PAIR_WITH_SMI(Sub);
+            BINARY_OPERATOR_PAIR_WITH_SMI(Mul);
+            BINARY_OPERATOR_PAIR(MatMul);
+            BINARY_OPERATOR_PAIR(TrueDiv);
+            BINARY_OPERATOR_PAIR_WITH_SMI(FloorDiv);
+            BINARY_OPERATOR_PAIR_WITH_SMI(BinaryPow);
+            BINARY_OPERATOR_PAIR_WITH_SMI(LShift);
+            BINARY_OPERATOR_PAIR_WITH_SMI(RShift);
+            BINARY_OPERATOR_PAIR_WITH_SMI(Mod);
+            BINARY_OPERATOR_PAIR_WITH_SMI(Or);
+            BINARY_OPERATOR_PAIR_WITH_SMI(And);
+            BINARY_OPERATOR_PAIR_WITH_SMI(Xor);
+
+#undef BINARY_OPERATOR_PAIR_WITH_SMI
+#undef BINARY_OPERATOR_PAIR
+            case Bytecode::TestEqual:
+                return OperatorDispatchTableId::CompareEq;
+            case Bytecode::TestNotEqual:
+                return OperatorDispatchTableId::CompareNe;
+            case Bytecode::TestLess:
+                return OperatorDispatchTableId::CompareLt;
+            case Bytecode::TestLessEqual:
+                return OperatorDispatchTableId::CompareLe;
+            case Bytecode::TestGreater:
+                return OperatorDispatchTableId::CompareGt;
+            case Bytecode::TestGreaterEqual:
+                return OperatorDispatchTableId::CompareGe;
+            default:
+                assert(false && "expected a binary operator");
+                __builtin_unreachable();
+        }
+    }
+
     static ALWAYSINLINE DispatchTableEntry
     dispatch_cached_reflectable_binary_operator(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
-        CodeObject *&code_object, Value &accumulator,
-        OperatorDispatchTableId table_id, uint8_t cache_idx, Value operand0,
-        Value operand1, const uint8_t *continuation_pc, const uint8_t *next_pc)
+        CodeObject *&code_object, Value &accumulator, uint32_t cache_idx,
+        Value operand0, Value operand1, const uint8_t *continuation_pc,
+        const uint8_t *next_pc)
     {
         OperatorInlineCache &cache =
             code_object->inline_caches.operator_caches[cache_idx];
@@ -2514,12 +2537,19 @@ namespace cl
             }
             if(likely(cache.function != nullptr))
             {
+                // The accumulator holds the left operand for immediates
+                // and the right operand for register forms.
+                setup_operator_continuation_prefix(
+                    continuation_slots(fp, code_object), cache.resume_index,
+                    accumulator);
                 return enter_cached_binary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object, cache,
                     operand0, operand1, continuation_pc);
             }
         }
 
+        BytecodeHeader head = read_bytecode_header(pc);
+        OperatorDispatchTableId table_id = binary_operator_table(head.opcode);
         const auto continuation_offset = continuation_pc - pc;
         const auto next_offset = next_pc - pc;
         OperatorWalkDescriptor descriptor =
@@ -2529,30 +2559,24 @@ namespace cl
                 operand1, Value::not_present(),
                 {fp, pc, code_object, accumulator});
         // The walk can re-enter managed code and rewrite our operand sources.
-        if(binary_operator_uses_immediate(pc))
-        {
-            operand0 = accumulator;
-            operand1 = Value::from_smi(int8_t(pc[1]));
-        }
-        else
-        {
-            operand0 = fp[int8_t(pc[1])];
-            operand1 = accumulator;
-        }
-        return dispatch_binary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, operand0,
-            operand1, descriptor, pc + continuation_offset, pc + next_offset,
+        const auto [left, right] =
+            read_binary_operator_operands(fp, pc, head, accumulator);
+        return dispatch_binary_operator_walk_result<
+            NotImplementedPolicy::ContinueWalk>(
+            thread, fp, pc, dispatch, code_object, accumulator, left, right,
+            accumulator, descriptor, pc + continuation_offset, pc + next_offset,
             &cache);
     }
 
-    static ALWAYSINLINE DispatchTableEntry
-    dispatch_cached_reflectable_ternary_operator(
+    static ALWAYSINLINE DispatchTableEntry dispatch_cached_ternary_pow(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
-        CodeObject *&code_object, Value &accumulator,
-        OperatorDispatchTableId table_id, uint8_t cache_idx, Value operand0,
-        Value operand1, Value operand2, const uint8_t *continuation_pc,
-        const uint8_t *next_pc)
+        CodeObject *&code_object, Value &accumulator, uint32_t cache_idx,
+        RegisterIndex base_reg, RegisterIndex exponent_reg,
+        const uint8_t *continuation_pc, const uint8_t *next_pc)
     {
+        Value operand0 = fp[base_reg];
+        Value operand1 = fp[exponent_reg];
+        Value operand2 = accumulator;
         OperatorInlineCache &cache =
             code_object->inline_caches.operator_caches[cache_idx];
         if(likely(cache.matches_reflectable_ternary(operand0, operand1)))
@@ -2574,7 +2598,8 @@ namespace cl
             }
             if(likely(cache.function != nullptr))
             {
-                return enter_cached_ternary_operator_untrusted_function(
+                return enter_cached_ternary_operator_untrusted_function<
+                    NotImplementedPolicy::ContinueWalk>(
                     accumulator, thread, fp, pc, dispatch, code_object, cache,
                     operand0, operand1, operand2, continuation_pc);
             }
@@ -2584,20 +2609,21 @@ namespace cl
         const auto next_offset = next_pc - pc;
         OperatorWalkDescriptor descriptor =
             walk_operator_table<NotImplementedPolicy::ContinueWalk>(
-                thread, table_id, 0,
+                thread, OperatorDispatchTableId::TernaryPow, 0,
                 OperatorCacheability::CacheableMaybeReflected, operand0,
                 operand1, operand2, {fp, pc, code_object, accumulator});
-        return dispatch_ternary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator,
-            fp[int8_t(pc[1])], fp[int8_t(pc[2])], accumulator, descriptor,
-            pc + continuation_offset, pc + next_offset, &cache);
+        return dispatch_ternary_operator_walk_result<
+            NotImplementedPolicy::ContinueWalk>(
+            thread, fp, pc, dispatch, code_object, accumulator, fp[base_reg],
+            fp[exponent_reg], accumulator, descriptor, pc + continuation_offset,
+            pc + next_offset, &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry
     dispatch_cached_direct_binary_operator(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
         CodeObject *&code_object, Value &accumulator,
-        OperatorDispatchTableId table_id, uint8_t cache_idx, Value operand0,
+        OperatorDispatchTableId table_id, uint32_t cache_idx, Value operand0,
         Value operand1, const uint8_t *next_pc)
     {
         OperatorInlineCache &cache =
@@ -2632,16 +2658,18 @@ namespace cl
                 thread, table_id, 0, OperatorCacheability::CacheableDirectOnly,
                 operand0, operand1, Value::not_present(),
                 {fp, pc, code_object, accumulator});
-        return dispatch_binary_operator_walk_result(
+        return dispatch_binary_operator_walk_result<
+            NotImplementedPolicy::ReturnValue>(
             thread, fp, pc, dispatch, code_object, accumulator, operand0,
-            operand1, descriptor, pc + next_offset, pc + next_offset, &cache);
+            operand1, Value::not_present(), descriptor, pc + next_offset,
+            pc + next_offset, &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry
     dispatch_cached_direct_ternary_operator(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
         CodeObject *&code_object, Value &accumulator,
-        OperatorDispatchTableId table_id, uint8_t cache_idx, Value operand0,
+        OperatorDispatchTableId table_id, uint32_t cache_idx, Value operand0,
         Value operand1, Value operand2, const uint8_t *next_pc)
     {
         OperatorInlineCache &cache =
@@ -2664,7 +2692,8 @@ namespace cl
             }
             if(likely(cache.function != nullptr))
             {
-                return enter_cached_ternary_operator_untrusted_function(
+                return enter_cached_ternary_operator_untrusted_function<
+                    NotImplementedPolicy::ReturnValue>(
                     accumulator, thread, fp, pc, dispatch, code_object, cache,
                     operand0, operand1, operand2, next_pc);
             }
@@ -2676,17 +2705,50 @@ namespace cl
                 thread, table_id, 0, OperatorCacheability::CacheableDirectOnly,
                 operand0, operand1, operand2,
                 {fp, pc, code_object, accumulator});
-        return dispatch_ternary_operator_walk_result(
+        return dispatch_ternary_operator_walk_result<
+            NotImplementedPolicy::ReturnValue>(
             thread, fp, pc, dispatch, code_object, accumulator, operand0,
             operand1, operand2, descriptor, pc + next_offset, pc + next_offset,
             &cache);
     }
 
+    // Distinct miss targets keep the linker from folding the cached unary
+    // calls into one indirect branch. Only misses share the operator walk.
+    NOINLINE static DispatchTableEntry
+    dispatch_unary_miss(ThreadState *thread, Value *&fp, const uint8_t *&pc,
+                        void *&dispatch, CodeObject *&code_object,
+                        Value &accumulator, OperatorDispatchTableId table_id)
+    {
+        BytecodeHeader header = read_bytecode_header(pc);
+        const auto &layout = header.layout();
+        uint32_t cache_idx = uint32_t(read_operand(pc, layout.operand(0)));
+        Value operand0 = accumulator;
+        OperatorInlineCache &cache =
+            code_object->inline_caches.operator_caches[cache_idx];
+        const auto next_offset = layout.length();
+        OperatorWalkDescriptor descriptor =
+            walk_operator_table<NotImplementedPolicy::ReturnValue>(
+                thread, table_id, 0, OperatorCacheability::CacheableDirectOnly,
+                operand0, Value::not_present(), Value::not_present(),
+                {fp, pc, code_object, accumulator});
+        return dispatch_unary_operator_walk_result(
+            thread, fp, pc, dispatch, code_object, accumulator, operand0,
+            descriptor, pc + next_offset, &cache);
+    }
+
+    template <OperatorDispatchTableId Table>
+    NOINLINE static INTERP_CC Value op_unary_miss(PARAMS)
+    {
+        DispatchTableEntry target = dispatch_unary_miss(
+            thread, fp, pc, dispatch, code_object, accumulator, Table);
+        MUSTTAIL return target(ARGS);
+    }
+
+    template <OperatorDispatchTableId Table>
     static ALWAYSINLINE DispatchTableEntry dispatch_cached_unary_operator(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
-        CodeObject *&code_object, Value &accumulator,
-        OperatorDispatchTableId table_id, uint8_t cache_idx, Value operand0,
-        const uint8_t *next_pc)
+        CodeObject *&code_object, Value &accumulator, uint32_t cache_idx,
+        Value operand0, const uint8_t *next_pc)
     {
         OperatorInlineCache &cache =
             code_object->inline_caches.operator_caches[cache_idx];
@@ -2713,22 +2775,15 @@ namespace cl
             }
         }
 
-        const auto next_offset = next_pc - pc;
-        OperatorWalkDescriptor descriptor =
-            walk_operator_table<NotImplementedPolicy::ReturnValue>(
-                thread, table_id, 0, OperatorCacheability::CacheableDirectOnly,
-                operand0, Value::not_present(), Value::not_present(),
-                {fp, pc, code_object, accumulator});
-        return dispatch_unary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, operand0,
-            descriptor, pc + next_offset, &cache);
+        return op_unary_miss<Table>;
     }
 
     static ALWAYSINLINE DispatchTableEntry dispatch_cached_membership_operator(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
-        CodeObject *&code_object, Value &accumulator, uint8_t cache_idx,
-        Value container, Value needle, const uint8_t *next_pc)
+        CodeObject *&code_object, Value &accumulator, uint32_t cache_idx,
+        Value container, RegisterIndex needle_reg, const uint8_t *next_pc)
     {
+        Value needle = fp[needle_reg];
         OperatorInlineCache &cache =
             code_object->inline_caches.operator_caches[cache_idx];
         if(likely(cache.matches_binary(container, needle)))
@@ -2763,144 +2818,70 @@ namespace cl
                 Value::not_present(), {fp, pc, code_object, accumulator});
         return dispatch_membership_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, accumulator,
-            fp[int8_t(pc[1])], descriptor, pc + next_offset, &cache);
+            fp[needle_reg], descriptor, pc + next_offset, &cache);
     }
 
-    static constexpr OperatorDispatchTableId
-    binary_operator_table_for_retry(Bytecode opcode)
+    NOINLINE static INTERP_CC Value op_retry_binary_operator(PARAMS)
     {
-        switch(opcode)
-        {
-#define OPERATOR_RETRY_PAIR(name)                                              \
-    case Bytecode::name:                                                       \
-        return OperatorDispatchTableId::name;                                  \
-    case Bytecode::InPlace##name:                                              \
-        return OperatorDispatchTableId::InPlace##name
-#define OPERATOR_RETRY_PAIR_WITH_SMI(name)                                     \
-    case Bytecode::name##Smi:                                                  \
-        return OperatorDispatchTableId::name;                                  \
-    case Bytecode::InPlace##name##Smi:                                         \
-        return OperatorDispatchTableId::InPlace##name;                         \
-        OPERATOR_RETRY_PAIR(name)
-
-            OPERATOR_RETRY_PAIR_WITH_SMI(Add);
-            OPERATOR_RETRY_PAIR_WITH_SMI(Sub);
-            OPERATOR_RETRY_PAIR_WITH_SMI(Mul);
-            OPERATOR_RETRY_PAIR(MatMul);
-            OPERATOR_RETRY_PAIR(TrueDiv);
-            OPERATOR_RETRY_PAIR_WITH_SMI(FloorDiv);
-            OPERATOR_RETRY_PAIR_WITH_SMI(BinaryPow);
-            OPERATOR_RETRY_PAIR_WITH_SMI(LShift);
-            OPERATOR_RETRY_PAIR_WITH_SMI(RShift);
-            OPERATOR_RETRY_PAIR_WITH_SMI(Mod);
-            OPERATOR_RETRY_PAIR_WITH_SMI(Or);
-            OPERATOR_RETRY_PAIR_WITH_SMI(And);
-            OPERATOR_RETRY_PAIR_WITH_SMI(Xor);
-
-#undef OPERATOR_RETRY_PAIR_WITH_SMI
-#undef OPERATOR_RETRY_PAIR
-            case Bytecode::TestEqual:
-                return OperatorDispatchTableId::CompareEq;
-            case Bytecode::TestNotEqual:
-                return OperatorDispatchTableId::CompareNe;
-            case Bytecode::TestLess:
-                return OperatorDispatchTableId::CompareLt;
-            case Bytecode::TestLessEqual:
-                return OperatorDispatchTableId::CompareLe;
-            case Bytecode::TestGreater:
-                return OperatorDispatchTableId::CompareGt;
-            case Bytecode::TestGreaterEqual:
-                return OperatorDispatchTableId::CompareGe;
-            default:
-                assert(false &&
-                       "expected a binary operator before its continuation");
-                __builtin_unreachable();
-        }
-    }
-
-    static ALWAYSINLINE std::array<Value, 2>
-    read_binary_operator_retry_operands(Value *fp, CodeObject *code_object,
-                                        const uint8_t *operator_pc)
-    {
-        Value saved_operand = continuation_slots(fp, code_object)[-1];
-        if(binary_operator_uses_immediate(operator_pc))
-        {
-            return {saved_operand, Value::from_smi(int8_t(operator_pc[1]))};
-        }
-        return {fp[int8_t(operator_pc[1])], saved_operand};
-    }
-
-    static ALWAYSINLINE std::array<Value, 3>
-    read_ternary_operator_retry_operands(Value *fp, CodeObject *code_object,
-                                         const uint8_t *operator_pc)
-    {
-        return {fp[int8_t(operator_pc[1])], fp[int8_t(operator_pc[2])],
-                continuation_slots(fp, code_object)[-1]};
-    }
-
-    static ALWAYSINLINE DispatchTableEntry
-    dispatch_binary_operator_from_continuation(
-        ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
-        CodeObject *&code_object, Value &accumulator,
-        const uint8_t *continuation_pc, const uint8_t *next_pc)
-    {
+        BytecodeHeader continuation = read_bytecode_header(pc);
         const uint8_t *operator_pc =
-            binary_operator_pc_for_retry(continuation_pc);
-        OperatorDispatchTableId table_id =
-            binary_operator_table_for_retry(Bytecode(operator_pc[0]));
+            binary_operator_pc_for_retry(pc, continuation.width);
+        BytecodeHeader head = read_bytecode_header(operator_pc);
+        assert(head.width == continuation.width);
+        OperatorDispatchTableId table_id = binary_operator_table(head.opcode);
         Value *prefix = continuation_slots(fp, code_object);
         uint32_t resume_index = read_operator_continuation_resume_index(prefix);
 
         const auto [operand0, operand1] =
-            read_binary_operator_retry_operands(fp, code_object, operator_pc);
+            read_binary_operator_operands(fp, operator_pc, head, prefix[-1]);
         const auto operator_offset = operator_pc - pc;
-        const auto continuation_offset = continuation_pc - pc;
-        const auto next_offset = next_pc - pc;
         OperatorWalkDescriptor descriptor =
             walk_operator_table<NotImplementedPolicy::ContinueWalk>(
                 thread, table_id, resume_index,
                 OperatorCacheability::Uncacheable, operand0, operand1,
                 Value::not_present(), {fp, pc, code_object, accumulator});
-        const auto [left, right] = read_binary_operator_retry_operands(
-            fp, code_object, pc + operator_offset);
-        return dispatch_binary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, left, right,
-            descriptor, pc + continuation_offset, pc + next_offset, nullptr);
+        // The accumulator now holds NotImplemented. Reload the saved
+        // operand after descriptor binding, including for a further retry.
+        Value saved_operand = continuation_slots(fp, code_object)[-1];
+        const auto [left, right] = read_binary_operator_operands(
+            fp, pc + operator_offset, head, saved_operand);
+        DispatchTableEntry next_dispatch_fun =
+            dispatch_binary_operator_walk_result<
+                NotImplementedPolicy::ContinueWalk>(
+                thread, fp, pc, dispatch, code_object, accumulator, left, right,
+                saved_operand, descriptor, pc,
+                pc + continuation.layout().length(), nullptr);
+        MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
-    static ALWAYSINLINE DispatchTableEntry
-    dispatch_ternary_operator_from_continuation(
-        ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
-        CodeObject *&code_object, Value &accumulator,
-        const uint8_t *continuation_pc, const uint8_t *next_pc)
+    NOINLINE static INTERP_CC Value op_retry_ternary_pow(PARAMS)
     {
-        constexpr auto distance =
-            bytecode_format_info(
-                BytecodeFormat::RegisterRegisterOperatorCacheWithContinuation)
-                .continuation_offset;
-        const uint8_t *operator_pc = continuation_pc - distance;
-        assert(Bytecode(operator_pc[0]) == Bytecode::TernaryPow);
-        constexpr auto table_id = OperatorDispatchTableId::TernaryPow;
+        BytecodeHeader continuation = read_bytecode_header(pc);
+        const BytecodeFormatInfo &layout =
+            bytecode_info(Bytecode::TernaryPow).format_info(continuation.width);
+        const uint8_t *operator_pc = pc - layout.entry_length();
+        assert(read_bytecode_header(operator_pc).opcode ==
+               Bytecode::TernaryPow);
+        assert(read_bytecode_header(operator_pc).width == continuation.width);
+        RegisterIndex base_reg =
+            RegisterIndex(read_operand(operator_pc, layout.operand(0)));
+        RegisterIndex exponent_reg =
+            RegisterIndex(read_operand(operator_pc, layout.operand(1)));
         Value *prefix = continuation_slots(fp, code_object);
         uint32_t resume_index = read_operator_continuation_resume_index(prefix);
-
-        const auto [operand0, operand1, operand2] =
-            read_ternary_operator_retry_operands(fp, code_object, operator_pc);
-        const auto operator_offset = operator_pc - pc;
-        const auto continuation_offset = continuation_pc - pc;
-        const auto next_offset = next_pc - pc;
         OperatorWalkDescriptor descriptor =
             walk_operator_table<NotImplementedPolicy::ContinueWalk>(
-                thread, table_id, resume_index,
-                OperatorCacheability::Uncacheable, operand0, operand1, operand2,
+                thread, OperatorDispatchTableId::TernaryPow, resume_index,
+                OperatorCacheability::Uncacheable, fp[base_reg],
+                fp[exponent_reg], prefix[-1],
                 {fp, pc, code_object, accumulator});
-        const auto [left, right, modulus] =
-            read_ternary_operator_retry_operands(fp, code_object,
-                                                 pc + operator_offset);
-        return dispatch_ternary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, left, right,
-            modulus, descriptor, pc + continuation_offset, pc + next_offset,
-            nullptr);
+        // Descriptor binding can re-enter the VM and move all three operands.
+        DispatchTableEntry target = dispatch_ternary_operator_walk_result<
+            NotImplementedPolicy::ContinueWalk>(
+            thread, fp, pc, dispatch, code_object, accumulator, fp[base_reg],
+            fp[exponent_reg], continuation_slots(fp, code_object)[-1],
+            descriptor, pc, pc + continuation.layout().length(), nullptr);
+        MUSTTAIL return target(ARGS);
     }
 
     enum class AttributeLoadPlanStatus : uint8_t
@@ -3015,21 +2996,7 @@ namespace cl
         Method,
     };
 
-    template <AttributeReadMode Mode>
-    static constexpr uint32_t attribute_read_length =
-        bytecode_length(Mode == AttributeReadMode::Method ? Bytecode::LoadMethod
-                                                          : Bytecode::LoadAttr);
-    static constexpr uint32_t method_load_continuation_offset =
-        bytecode_info(Bytecode::LoadMethod).format_info().continuation_offset;
-    static_assert(method_load_continuation_offset ==
-                  bytecode_length(Bytecode::LoadAttr));
-
-    static ALWAYSINLINE int8_t method_pair_operand(const uint8_t *pc)
-    {
-        return int8_t(pc[method_load_continuation_offset + 1]);
-    }
-
-    static ALWAYSINLINE void write_method_pair(Value *fp, int32_t pair,
+    static ALWAYSINLINE void write_method_pair(Value *fp, RegisterIndex pair,
                                                Value callable, Value receiver)
     {
         fp[pair] = callable;
@@ -3044,17 +3011,17 @@ namespace cl
     }
 
     static ALWAYSINLINE void
-    write_split_method_pair(Value *fp, const uint8_t *pc, Value base,
+    write_split_method_pair(Value *fp, RegisterIndex pair, Value base,
                             const AttributeReadPlan &plan, Value selected)
     {
         if(plan.kind == AttributeReadPlanKind::BindFunctionReceiver)
         {
-            write_method_pair(fp, method_pair_operand(pc), selected, base);
+            write_method_pair(fp, pair, selected, base);
             return;
         }
 
         assert(plan.kind == AttributeReadPlanKind::StaticMethodGet);
-        write_method_pair(fp, method_pair_operand(pc),
+        write_method_pair(fp, pair,
                           native_cast<StaticMethod>(selected)->wrapped(),
                           Value::not_present());
     }
@@ -3063,7 +3030,8 @@ namespace cl
     enter_exact_property_fget(ThreadState *thread, Value *&fp,
                               const uint8_t *&pc, void *&dispatch,
                               CodeObject *&code_object, Value &accumulator,
-                              Value getter, uint32_t instr_len)
+                              Value getter, RegisterIndex reg,
+                              uint32_t instr_len)
     {
         auto cached_target = CL_TRY(resolve_call_target(thread, getter));
         ResolvedCallTarget target =
@@ -3078,15 +3046,18 @@ namespace cl
 
         return enter_resolved_positional_call(
             thread, fp, pc, dispatch, code_object, accumulator, target.function,
-            {fp + int8_t(pc[1]), 1, target.receiver}, instr_len);
+            {fp + reg, 1, target.receiver}, instr_len);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_load_attr_descriptor_hit(PARAMS)
     {
-        constexpr uint32_t call_instr_len = bytecode_length(Bytecode::LoadAttr);
-        Value receiver = fp[int8_t(pc[1])];
+        constexpr uint32_t call_instr_len = Layout.entry_length();
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
+        Value receiver = fp[reg];
         const AttributeReadPlan &plan =
-            code_object->inline_caches.attribute_read_caches[pc[3]].plan;
+            code_object->inline_caches.attribute_read_caches[cache_idx].plan;
         assert(plan.path == AttributeReadPlanPath::InstanceClassChain);
         assert(plan.storage_owner != nullptr);
 
@@ -3100,7 +3071,8 @@ namespace cl
         {
             INTERP_TRY(assign_dispatch_entry(
                 enter_exact_property_fget(thread, fp, pc, dispatch, code_object,
-                                          accumulator, getter, call_instr_len),
+                                          accumulator, getter, reg,
+                                          call_instr_len),
                 jit_entry));
         }
         else
@@ -3120,13 +3092,13 @@ namespace cl
         COMPLETE();
     }
 
-    template <AttributeReadMode Mode>
+    template <const BytecodeFormatInfo &Layout, AttributeReadMode Mode>
     NOINLINE static INTERP_CC Value op_load_attr_cache_miss(PARAMS)
     {
-        START(attribute_read_length<Mode>);
-        int8_t reg = pc[1];
-        uint8_t const_offset = pc[2];
-        uint8_t cache_idx = pc[3];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t const_offset = read_operand<Layout, 1>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[reg];
         TValue<String> attr_name = TValue<String>::from_value_assumed(
             code_object->constant_table[const_offset].value());
@@ -3146,7 +3118,8 @@ namespace cl
                 {
                     cache.populate(thread, code_object, receiver, descriptor);
                 }
-                write_split_method_pair(fp, pc, receiver, descriptor.plan,
+                write_split_method_pair(fp, read_operand<Layout, 3>(pc),
+                                        receiver, descriptor.plan,
                                         descriptor.lookup_value);
                 COMPLETE();
             }
@@ -3175,7 +3148,7 @@ namespace cl
                 descriptor.plan.adaptation =
                     function_call_adaptation_for_positional_call(function, 3);
                 cache.populate(thread, code_object, receiver, descriptor);
-                MUSTTAIL return op_load_attr_descriptor_hit(ARGS);
+                MUSTTAIL return op_load_attr_descriptor_hit<Layout>(ARGS);
             }
 
             if(descriptor.generic_getter.is_not_present())
@@ -3190,8 +3163,7 @@ namespace cl
                 INTERP_TRY(assign_dispatch_entry(
                     enter_resolved_positional_call(
                         thread, fp, pc, dispatch, code_object, accumulator,
-                        function, {args + 2, 3},
-                        bytecode_length(Bytecode::LoadAttr)),
+                        function, {args + 2, 3}, Layout.entry_length()),
                     jit_entry));
                 if(jit_entry != nullptr)
                 {
@@ -3213,7 +3185,7 @@ namespace cl
             accumulator = result;
             if constexpr(Mode == AttributeReadMode::Method)
             {
-                write_method_pair(fp, method_pair_operand(pc), result,
+                write_method_pair(fp, read_operand<Layout, 3>(pc), result,
                                   Value::not_present());
             }
             COMPLETE();
@@ -3224,7 +3196,7 @@ namespace cl
             {
                 MUSTTAIL return attribute_error(ARGS);
             }
-            write_method_pair(fp, method_pair_operand(pc), accumulator,
+            write_method_pair(fp, read_operand<Layout, 3>(pc), accumulator,
                               Value::not_present());
         }
         if(descriptor.is_cacheable())
@@ -3262,14 +3234,16 @@ namespace cl
             });
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_store_attr_cached_slow(PARAMS);
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_store_attr_cache_miss(PARAMS)
     {
-        START(4);
-        int8_t reg = pc[1];
-        uint8_t const_offset = pc[2];
-        uint8_t cache_idx = pc[3];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t const_offset = read_operand<Layout, 1>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[reg];
         TValue<String> attr_name = TValue<String>::from_value_assumed(
             code_object->constant_table[const_offset].value());
@@ -3290,7 +3264,7 @@ namespace cl
                         MUSTTAIL return wrong_arity_error(ARGS);
                     }
                     cache.populate(thread, code_object, receiver, descriptor);
-                    MUSTTAIL return op_store_attr_cached_slow(ARGS);
+                    MUSTTAIL return op_store_attr_cached_slow<Layout>(ARGS);
                 }
                 INTERP_TRY(invoke_descriptor_mutation(
                     thread, fp, pc, code_object, accumulator, descriptor.plan,
@@ -3364,12 +3338,13 @@ namespace cl
         MUSTTAIL return attribute_assignment_error(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_del_attr_cache_miss(PARAMS)
     {
-        START(4);
-        int8_t reg = pc[1];
-        uint8_t const_offset = pc[2];
-        uint8_t cache_idx = pc[3];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t const_offset = read_operand<Layout, 1>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[reg];
         TValue<String> attr_name = TValue<String>::from_value_assumed(
             code_object->constant_table[const_offset].value());
@@ -3396,55 +3371,69 @@ namespace cl
         MUSTTAIL return attribute_error(ARGS);
     }
 
-    static INTERP_CC Value op_lda_constant(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_nop(PARAMS)
     {
-        START(2);
-        uint8_t const_offset = pc[1];
-        accumulator = code_object->constant_table[const_offset];
+        START(Layout.length());
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_lda_constant(PARAMS)
+    {
+        START(Layout.length());
+        uint32_t index = read_operand<Layout, 0>(pc);
+        accumulator = code_object->constant_table[index];
+        COMPLETE();
+    }
+
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_lda_smi(PARAMS)
     {
-        START(2);
-        int8_t smi = pc[1];
+        START(Layout.length());
+        int32_t smi = read_operand<Layout, 0>(pc);
         accumulator = Value::from_smi(smi);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_lda_true(PARAMS)
     {
-        START(1);
+        START(Layout.length());
         accumulator = Value::True();
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_lda_false(PARAMS)
     {
-        START(1);
+        START(Layout.length());
         accumulator = Value::False();
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_lda_none(PARAMS)
     {
-        START(1);
+        START(Layout.length());
         accumulator = Value::None();
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_ldar(PARAMS)
     {
-        START(2);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         accumulator = fp[reg];
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_load_local_checked(PARAMS)
     {
-        START(2);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         accumulator = fp[reg];
         if(unlikely(accumulator.is_not_present()))
         {
@@ -3453,18 +3442,20 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_make_cell(PARAMS)
     {
-        START(2);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         fp[reg] = thread->make_object_value<Cell>(fp[reg]).raw_value();
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_load_cell_checked(PARAMS)
     {
-        START(2);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         accumulator = native_cast<Cell>(fp[reg])->value();
         if(unlikely(accumulator.is_not_present()))
         {
@@ -3473,18 +3464,20 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_store_cell(PARAMS)
     {
-        START(2);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         native_cast<Cell>(fp[reg])->set_value(thread, accumulator);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_del_cell(PARAMS)
     {
-        START(2);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Cell *cell = native_cast<Cell>(fp[reg]);
         if(unlikely(cell->value().is_not_present()))
         {
@@ -3496,10 +3489,11 @@ namespace cl
 
 // Prevent replacement of the slot stores with a fill helper.
 #pragma clang attribute push(__attribute__((no_builtin)), apply_to = function)
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_enter(PARAMS)
     {
-        START(3);
-        int32_t n_slots = uint16_t(pc[1]) | (uint16_t(pc[2]) << 8);
+        START(Layout.length());
+        int32_t n_slots = read_operand<Layout, 0>(pc);
         assert((n_slots & 1) == 0);
         Value *slots = fp - n_slots;
         Value empty;
@@ -3520,9 +3514,10 @@ namespace cl
     }
 #pragma clang attribute pop
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_copy_free_vars(PARAMS)
     {
-        START(1);
+        START(Layout.length());
         Function *function = native_cast<Function>(accumulator);
         assert(function->code_object.extract() == code_object);
         const Tuple *closure = function->closure().value().extract();
@@ -3535,38 +3530,40 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_star(PARAMS)
     {
-        START(2);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         fp[reg] = accumulator;
-
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_mov(PARAMS)
     {
-        START(3);
-        int8_t dst_reg = pc[1];
-        int8_t src_reg = pc[2];
-        fp[dst_reg] = fp[src_reg];
-
+        START(Layout.length());
+        RegisterIndex dst = read_operand<Layout, 0>(pc);
+        RegisterIndex src = read_operand<Layout, 1>(pc);
+        fp[dst] = fp[src];
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_mov_smi(PARAMS)
     {
-        START(bytecode_length(Bytecode::MovSmi));
-        int8_t dst_reg = pc[1];
-        int8_t smi = pc[2];
-        fp[dst_reg] = Value::from_smi(smi);
+        START(Layout.length());
+        RegisterIndex dst = read_operand<Layout, 0>(pc);
+        int32_t smi = read_operand<Layout, 1>(pc);
+        fp[dst] = Value::from_smi(smi);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_del_local(PARAMS)
     {
-        START(2);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         if(unlikely(fp[reg].is_not_present()))
         {
             MUSTTAIL return unbound_local_error(ARGS);
@@ -3575,39 +3572,21 @@ namespace cl
         COMPLETE();
     }
 
-#define LDAR_STAR_FASTPATH(idx)                                                \
-    static INTERP_CC Value op_ldar##idx(PARAMS)                                \
-    {                                                                          \
-        START(1);                                                              \
-        int8_t reg = -idx - 1;                                                 \
-        accumulator = fp[reg];                                                 \
-        COMPLETE();                                                            \
-    }                                                                          \
-    static INTERP_CC Value op_star##idx(PARAMS)                                \
-    {                                                                          \
-        START(1);                                                              \
-        int8_t reg = -idx - 1;                                                 \
-        fp[reg] = accumulator;                                                 \
-        COMPLETE();                                                            \
+    template <const BytecodeFormatInfo &Layout, RegisterIndex Reg>
+    static INTERP_CC Value op_ldar_short(PARAMS)
+    {
+        START(Layout.length());
+        accumulator = fp[Reg];
+        COMPLETE();
     }
 
-    LDAR_STAR_FASTPATH(0);
-    LDAR_STAR_FASTPATH(1);
-    LDAR_STAR_FASTPATH(2);
-    LDAR_STAR_FASTPATH(3);
-    LDAR_STAR_FASTPATH(4);
-    LDAR_STAR_FASTPATH(5);
-    LDAR_STAR_FASTPATH(6);
-    LDAR_STAR_FASTPATH(7);
-    LDAR_STAR_FASTPATH(8);
-    LDAR_STAR_FASTPATH(9);
-    LDAR_STAR_FASTPATH(10);
-    LDAR_STAR_FASTPATH(11);
-    LDAR_STAR_FASTPATH(12);
-    LDAR_STAR_FASTPATH(13);
-    LDAR_STAR_FASTPATH(14);
-    LDAR_STAR_FASTPATH(15);
-#undef LDAR_STAR_FASTPATH
+    template <const BytecodeFormatInfo &Layout, RegisterIndex Reg>
+    static INTERP_CC Value op_star_short(PARAMS)
+    {
+        START(Layout.length());
+        fp[Reg] = accumulator;
+        COMPLETE();
+    }
 
     static ALWAYSINLINE Value
     load_module_global_slot_from_plan_inline(const ModuleGlobalSlotPlan &plan)
@@ -3618,8 +3597,8 @@ namespace cl
 
     static Value load_module_global_on_cache_miss(ThreadState *thread,
                                                   CodeObject *code_object,
-                                                  uint8_t name_idx,
-                                                  uint8_t cache_idx)
+                                                  uint32_t name_idx,
+                                                  uint32_t cache_idx)
     {
         TValue<String> name = TValue<String>::from_value_assumed(
             code_object->constant_table[name_idx].value());
@@ -3635,11 +3614,14 @@ namespace cl
         return load_module_global_from_plan(descriptor.plan);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_lda_global_cache_miss(PARAMS)
     {
-        START(3);
-        accumulator =
-            load_module_global_on_cache_miss(thread, code_object, pc[1], pc[2]);
+        START(Layout.length());
+        uint32_t name_idx = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 1>(pc);
+        accumulator = load_module_global_on_cache_miss(thread, code_object,
+                                                       name_idx, cache_idx);
         if(unlikely(accumulator.is_not_present()))
         {
             MUSTTAIL return module_global_name_error(ARGS);
@@ -3647,54 +3629,61 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_lda_global(PARAMS)
     {
-        START(3);
-        uint8_t cache_idx = pc[2];
+        START(Layout.length());
+        uint32_t cache_idx = read_operand<Layout, 1>(pc);
         ModuleGlobalReadInlineCache &cache =
             code_object->inline_caches.module_global_read_caches[cache_idx];
         if(unlikely(!cache.matches()))
         {
-            MUSTTAIL return op_lda_global_cache_miss(ARGS);
+            MUSTTAIL return op_lda_global_cache_miss<Layout>(ARGS);
         }
         accumulator = load_module_global_slot_from_plan_inline(cache.slot);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_lda_global_to_cache_miss(PARAMS)
     {
-        START(bytecode_length(Bytecode::LdaGlobalTo));
-        Value result =
-            load_module_global_on_cache_miss(thread, code_object, pc[1], pc[2]);
+        START(Layout.length());
+        uint32_t name_idx = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 1>(pc);
+        Value result = load_module_global_on_cache_miss(thread, code_object,
+                                                        name_idx, cache_idx);
         if(unlikely(result.is_not_present()))
         {
             accumulator = result;
             MUSTTAIL return module_global_name_error(ARGS);
         }
-        fp[int8_t(pc[3])] = result;
+        RegisterIndex dest = read_operand<Layout, 2>(pc);
+        fp[dest] = result;
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_lda_global_to(PARAMS)
     {
-        START(bytecode_length(Bytecode::LdaGlobalTo));
-        uint8_t cache_idx = pc[2];
+        START(Layout.length());
+        uint32_t cache_idx = read_operand<Layout, 1>(pc);
         ModuleGlobalReadInlineCache &cache =
             code_object->inline_caches.module_global_read_caches[cache_idx];
         if(unlikely(!cache.matches()))
         {
-            MUSTTAIL return op_lda_global_to_cache_miss(ARGS);
+            MUSTTAIL return op_lda_global_to_cache_miss<Layout>(ARGS);
         }
-        fp[int8_t(pc[3])] =
-            load_module_global_slot_from_plan_inline(cache.slot);
+        RegisterIndex dest = read_operand<Layout, 2>(pc);
+        fp[dest] = load_module_global_slot_from_plan_inline(cache.slot);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_sta_global_cache_miss(PARAMS)
     {
-        START(3);
-        uint8_t name_idx = pc[1];
-        uint8_t cache_idx = pc[2];
+        START(Layout.length());
+        uint32_t name_idx = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 1>(pc);
         TValue<String> name = TValue<String>::from_value_assumed(
             code_object->constant_table[name_idx].value());
         ModuleObject *module = code_object->get_defining_module().extract();
@@ -3719,25 +3708,27 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_sta_global(PARAMS)
     {
-        START(3);
-        uint8_t cache_idx = pc[2];
+        START(Layout.length());
+        uint32_t cache_idx = read_operand<Layout, 1>(pc);
         ModuleGlobalMutationInlineCache &cache =
             code_object->inline_caches.module_global_mutation_caches[cache_idx];
         if(unlikely(!cache.matches()))
         {
-            MUSTTAIL return op_sta_global_cache_miss(ARGS);
+            MUSTTAIL return op_sta_global_cache_miss<Layout>(ARGS);
         }
         store_module_global_from_store_existing_plan(
             thread, cache.store_existing, accumulator);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_del_global(PARAMS)
     {
-        START(2);
-        uint8_t name_idx = pc[1];
+        START(Layout.length());
+        uint32_t name_idx = read_operand<Layout, 0>(pc);
         TValue<String> name = TValue<String>::from_value_assumed(
             code_object->constant_table[name_idx].value());
         ModuleObject *module = code_object->get_defining_module().extract();
@@ -3756,18 +3747,18 @@ namespace cl
         COMPLETE();
     }
 
-    template <AttributeReadMode Mode>
+    template <const BytecodeFormatInfo &Layout, AttributeReadMode Mode>
     static ALWAYSINLINE INTERP_CC Value op_load_attribute(PARAMS)
     {
-        START(attribute_read_length<Mode>);
-        int8_t reg = pc[1];
-        uint8_t cache_idx = pc[3];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[reg];
         AttributeReadInlineCache &cache =
             code_object->inline_caches.attribute_read_caches[cache_idx];
         if(unlikely(!cache.matches(receiver)))
         {
-            MUSTTAIL return op_load_attr_cache_miss<Mode>(ARGS);
+            MUSTTAIL return op_load_attr_cache_miss<Layout, Mode>(ARGS);
         }
         if constexpr(Mode == AttributeReadMode::Method)
         {
@@ -3776,7 +3767,8 @@ namespace cl
                 Value selected =
                     read_plan_storage_owner(receiver, cache.plan)
                         ->read_storage_location(cache.plan.storage_location);
-                write_split_method_pair(fp, pc, receiver, cache.plan, selected);
+                write_split_method_pair(fp, read_operand<Layout, 3>(pc),
+                                        receiver, cache.plan, selected);
                 COMPLETE();
             }
         }
@@ -3785,11 +3777,11 @@ namespace cl
         if(unlikely(plan_status ==
                     AttributeLoadPlanStatus::RequiresDescriptorDispatch))
         {
-            MUSTTAIL return op_load_attr_descriptor_hit(ARGS);
+            MUSTTAIL return op_load_attr_descriptor_hit<Layout>(ARGS);
         }
         if(unlikely(plan_status == AttributeLoadPlanStatus::Slow))
         {
-            MUSTTAIL return op_load_attr_cache_miss<Mode>(ARGS);
+            MUSTTAIL return op_load_attr_cache_miss<Layout, Mode>(ARGS);
         }
         if constexpr(Mode == AttributeReadMode::Method)
         {
@@ -3797,34 +3789,41 @@ namespace cl
             {
                 MUSTTAIL return attribute_error(ARGS);
             }
-            write_method_pair(fp, method_pair_operand(pc), accumulator,
+            write_method_pair(fp, read_operand<Layout, 3>(pc), accumulator,
                               Value::not_present());
         }
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_load_attr(PARAMS)
     {
-        MUSTTAIL return op_load_attribute<AttributeReadMode::Value>(ARGS);
+        MUSTTAIL return op_load_attribute<Layout, AttributeReadMode::Value>(
+            ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_load_method(PARAMS)
     {
-        MUSTTAIL return op_load_attribute<AttributeReadMode::Method>(ARGS);
+        MUSTTAIL return op_load_attribute<Layout, AttributeReadMode::Method>(
+            ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_finish_load_method(PARAMS)
     {
-        START(2);
-        write_method_pair(fp, int8_t(pc[1]), accumulator, Value::not_present());
+        START(Layout.length());
+        write_method_pair(fp, read_operand<Layout, 0>(pc), accumulator,
+                          Value::not_present());
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_store_attr_cached_slow(PARAMS)
     {
-        START(4);
-        int8_t reg = pc[1];
-        uint8_t cache_idx = pc[3];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[reg];
         AttributeMutationInlineCache &cache =
             code_object->inline_caches.attribute_mutation_caches[cache_idx];
@@ -3865,97 +3864,108 @@ namespace cl
                                                   receiver));
             COMPLETE();
         }
-        MUSTTAIL return op_store_attr_cache_miss(ARGS);
+        MUSTTAIL return op_store_attr_cache_miss<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_store_attr(PARAMS)
     {
-        START(4);
-        int8_t reg = pc[1];
-        uint8_t cache_idx = pc[3];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[reg];
         AttributeMutationInlineCache &cache =
             code_object->inline_caches.attribute_mutation_caches[cache_idx];
         if(unlikely(!cache.matches(receiver)))
         {
-            MUSTTAIL return op_store_attr_cache_miss(ARGS);
+            MUSTTAIL return op_store_attr_cache_miss<Layout>(ARGS);
         }
         if(unlikely(!store_attr_from_plan_inline_fast(thread, receiver,
                                                       cache.plan, accumulator)))
         {
-            MUSTTAIL return op_store_attr_cached_slow(ARGS);
+            MUSTTAIL return op_store_attr_cached_slow<Layout>(ARGS);
         }
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_del_attr_cached_slow(PARAMS)
     {
-        START(4);
-        Value receiver = fp[int8_t(pc[1])];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
+        Value receiver = fp[reg];
         const AttributeMutationPlan &plan =
-            code_object->inline_caches.attribute_mutation_caches[pc[3]].plan;
+            code_object->inline_caches.attribute_mutation_caches[cache_idx]
+                .plan;
         if(plan.is_descriptor_delete())
         {
             INTERP_TRY(invoke_descriptor_mutation(thread, fp, pc, code_object,
                                                   accumulator, plan, receiver));
             COMPLETE();
         }
-        MUSTTAIL return op_del_attr_cache_miss(ARGS);
+        MUSTTAIL return op_del_attr_cache_miss<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_del_attr(PARAMS)
     {
-        START(4);
-        int8_t reg = pc[1];
-        uint8_t cache_idx = pc[3];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[reg];
         AttributeMutationInlineCache &cache =
             code_object->inline_caches.attribute_mutation_caches[cache_idx];
         if(unlikely(!cache.matches(receiver)))
         {
-            MUSTTAIL return op_del_attr_cache_miss(ARGS);
+            MUSTTAIL return op_del_attr_cache_miss<Layout>(ARGS);
         }
         if(unlikely(!cache.plan.is_delete_own_property()))
         {
-            MUSTTAIL return op_del_attr_cached_slow(ARGS);
+            MUSTTAIL return op_del_attr_cached_slow<Layout>(ARGS);
         }
         delete_attr_delete_own_property_inline_fast(thread, receiver,
                                                     cache.plan);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_get_item(PARAMS)
     {
-        int8_t receiver_reg = pc[1];
-        uint8_t cache_idx = pc[2];
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 1>(pc);
         Value receiver = fp[receiver_reg];
         Value key = accumulator;
         DispatchTableEntry next_dispatch_fun =
             dispatch_cached_direct_binary_operator(
                 thread, fp, pc, dispatch, code_object, accumulator,
                 OperatorDispatchTableId::GetItem, cache_idx, receiver, key,
-                pc + 3);
+                pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_get_item_from(PARAMS)
     {
-        Value receiver = fp[int8_t(pc[1])];
-        Value key = fp[int8_t(pc[2])];
-        uint8_t cache_idx = pc[3];
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex key_reg = read_operand<Layout, 1>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
+        Value receiver = fp[receiver_reg];
+        Value key = fp[key_reg];
         DispatchTableEntry next_dispatch_fun =
             dispatch_cached_direct_binary_operator(
                 thread, fp, pc, dispatch, code_object, accumulator,
                 OperatorDispatchTableId::GetItem, cache_idx, receiver, key,
-                pc + bytecode_length(Bytecode::GetItemFrom));
+                pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_set_item(PARAMS)
     {
-        int8_t receiver_reg = pc[1];
-        int8_t value_reg = pc[2];
-        uint8_t cache_idx = pc[3];
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex value_reg = read_operand<Layout, 1>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[receiver_reg];
         Value key = accumulator;
         Value value = fp[value_reg];
@@ -3963,164 +3973,99 @@ namespace cl
             dispatch_cached_direct_ternary_operator(
                 thread, fp, pc, dispatch, code_object, accumulator,
                 OperatorDispatchTableId::SetItem, cache_idx, receiver, key,
-                value, pc + 4);
+                value, pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_del_item(PARAMS)
     {
-        int8_t receiver_reg = pc[1];
-        uint8_t cache_idx = pc[2];
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 1>(pc);
         Value receiver = fp[receiver_reg];
         Value key = accumulator;
         DispatchTableEntry next_dispatch_fun =
             dispatch_cached_direct_binary_operator(
                 thread, fp, pc, dispatch, code_object, accumulator,
                 OperatorDispatchTableId::DelItem, cache_idx, receiver, key,
-                pc + 3);
+                pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
-    NOINLINE static INTERP_CC Value op_add_smi_dispatch(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    NOINLINE static INTERP_CC Value op_binary_dispatch(PARAMS)
     {
-        uint8_t cache_idx = pc[2];
-        Value a = accumulator;
-        Value b = Value::from_smi(int8_t(pc[1]));
+        constexpr bool immediate =
+            Layout.operand(0).kind == BytecodeOperandKind::Smi;
+        int32_t operand = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 1>(pc);
+        Value a = immediate ? accumulator : fp[operand];
+        Value b = immediate ? Value::from_smi(operand) : accumulator;
         DispatchTableEntry next_dispatch_fun =
             dispatch_cached_reflectable_binary_operator(
-                thread, fp, pc, dispatch, code_object, accumulator,
-                static_cast<OperatorDispatchTableId>(
-                    uint32_t(OperatorDispatchTableId::Add) + (pc[0] & 1)),
-                cache_idx, a, b, pc + 3, pc + 4);
+                thread, fp, pc, dispatch, code_object, accumulator, cache_idx,
+                a, b, pc + Layout.entry_length(), pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
-    NOINLINE static INTERP_CC Value op_add_dispatch(PARAMS)
-    {
-        int8_t reg = pc[1];
-        uint8_t cache_idx = pc[2];
-        Value a = fp[reg];
-        Value b = accumulator;
-        DispatchTableEntry next_dispatch_fun =
-            dispatch_cached_reflectable_binary_operator(
-                thread, fp, pc, dispatch, code_object, accumulator,
-                static_cast<OperatorDispatchTableId>(
-                    uint32_t(OperatorDispatchTableId::Add) + (pc[0] & 1)),
-                cache_idx, a, b, pc + 3, pc + 4);
-        MUSTTAIL return next_dispatch_fun(ARGS);
-    }
-
-#define DEFINE_BINARY_REG_OPERATOR_HANDLER(function_name, table_id)            \
-    NOINLINE static INTERP_CC Value function_name(PARAMS)                      \
-    {                                                                          \
-        int8_t reg = pc[1];                                                    \
-        uint8_t cache_idx = pc[2];                                             \
-        Value a = fp[reg];                                                     \
-        Value b = accumulator;                                                 \
-        DispatchTableEntry next_dispatch_fun =                                 \
-            dispatch_cached_reflectable_binary_operator(                       \
-                thread, fp, pc, dispatch, code_object, accumulator,            \
-                static_cast<OperatorDispatchTableId>(                          \
-                    uint32_t(OperatorDispatchTableId::table_id) +              \
-                    (pc[0] & 1)),                                              \
-                cache_idx, a, b, pc + 3, pc + 4);                              \
-        MUSTTAIL return next_dispatch_fun(ARGS);                               \
-    }
-
-#define DEFINE_BINARY_SMI_OPERATOR_HANDLER(function_name, table_id)            \
-    NOINLINE static INTERP_CC Value function_name(PARAMS)                      \
-    {                                                                          \
-        uint8_t cache_idx = pc[2];                                             \
-        Value a = accumulator;                                                 \
-        Value b = Value::from_smi(int8_t(pc[1]));                              \
-        DispatchTableEntry next_dispatch_fun =                                 \
-            dispatch_cached_reflectable_binary_operator(                       \
-                thread, fp, pc, dispatch, code_object, accumulator,            \
-                static_cast<OperatorDispatchTableId>(                          \
-                    uint32_t(OperatorDispatchTableId::table_id) +              \
-                    (pc[0] & 1)),                                              \
-                cache_idx, a, b, pc + 3, pc + 4);                              \
-        MUSTTAIL return next_dispatch_fun(ARGS);                               \
-    }
-
-#define DEFINE_BINARY_OPERATOR_HANDLER(reg_function, smi_function, table_id)   \
-    DEFINE_BINARY_REG_OPERATOR_HANDLER(reg_function, table_id)                 \
-    DEFINE_BINARY_SMI_OPERATOR_HANDLER(smi_function, table_id)
-
-    DEFINE_BINARY_OPERATOR_HANDLER(op_sub_dispatch, op_sub_smi_dispatch, Sub)
-    DEFINE_BINARY_OPERATOR_HANDLER(op_mul_dispatch, op_mul_smi_dispatch, Mul)
-    DEFINE_BINARY_REG_OPERATOR_HANDLER(op_matmul, MatMul)
-    DEFINE_BINARY_OPERATOR_HANDLER(op_binary_pow, op_binary_pow_smi, BinaryPow)
-    DEFINE_BINARY_REG_OPERATOR_HANDLER(op_truediv_dispatch, TrueDiv)
-    DEFINE_BINARY_OPERATOR_HANDLER(op_floordiv_dispatch,
-                                   op_floordiv_smi_dispatch, FloorDiv)
-    DEFINE_BINARY_OPERATOR_HANDLER(op_mod_dispatch, op_mod_smi_dispatch, Mod)
-    DEFINE_BINARY_OPERATOR_HANDLER(op_lshift_dispatch, op_lshift_smi_dispatch,
-                                   LShift)
-    DEFINE_BINARY_OPERATOR_HANDLER(op_rshift_dispatch, op_rshift_smi_dispatch,
-                                   RShift)
-    DEFINE_BINARY_OPERATOR_HANDLER(op_and_dispatch, op_and_smi_dispatch, And)
-    DEFINE_BINARY_OPERATOR_HANDLER(op_xor_dispatch, op_xor_smi_dispatch, Xor)
-    DEFINE_BINARY_OPERATOR_HANDLER(op_or_dispatch, op_or_smi_dispatch, Or)
-
-#undef DEFINE_BINARY_OPERATOR_HANDLER
-#undef DEFINE_BINARY_SMI_OPERATOR_HANDLER
-#undef DEFINE_BINARY_REG_OPERATOR_HANDLER
-
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_ternary_pow(PARAMS)
     {
-        int8_t operand0_reg = pc[1];
-        int8_t operand1_reg = pc[2];
-        uint8_t cache_idx = pc[3];
-        Value operand0 = fp[operand0_reg];
-        Value operand1 = fp[operand1_reg];
-        Value operand2 = accumulator;
-        DispatchTableEntry next_dispatch_fun =
-            dispatch_cached_reflectable_ternary_operator(
-                thread, fp, pc, dispatch, code_object, accumulator,
-                OperatorDispatchTableId::TernaryPow, cache_idx, operand0,
-                operand1, operand2, pc + 4, pc + 5);
+        RegisterIndex base_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex exponent_reg = read_operand<Layout, 1>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
+        DispatchTableEntry next_dispatch_fun = dispatch_cached_ternary_pow(
+            thread, fp, pc, dispatch, code_object, accumulator, cache_idx,
+            base_reg, exponent_reg, pc + Layout.entry_length(),
+            pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_negate_dispatch(PARAMS)
     {
-        uint8_t cache_idx = pc[1];
+        uint32_t cache_idx = read_operand<Layout, 0>(pc);
         Value a = accumulator;
-        DispatchTableEntry next_dispatch_fun = dispatch_cached_unary_operator(
-            thread, fp, pc, dispatch, code_object, accumulator,
-            OperatorDispatchTableId::Neg, cache_idx, a, pc + 2);
+        DispatchTableEntry next_dispatch_fun =
+            dispatch_cached_unary_operator<OperatorDispatchTableId::Neg>(
+                thread, fp, pc, dispatch, code_object, accumulator, cache_idx,
+                a, pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_plus_dispatch(PARAMS)
     {
-        uint8_t cache_idx = pc[1];
+        uint32_t cache_idx = read_operand<Layout, 0>(pc);
         Value a = accumulator;
-        DispatchTableEntry next_dispatch_fun = dispatch_cached_unary_operator(
-            thread, fp, pc, dispatch, code_object, accumulator,
-            OperatorDispatchTableId::Pos, cache_idx, a, pc + 2);
+        DispatchTableEntry next_dispatch_fun =
+            dispatch_cached_unary_operator<OperatorDispatchTableId::Pos>(
+                thread, fp, pc, dispatch, code_object, accumulator, cache_idx,
+                a, pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_invert_dispatch(PARAMS)
     {
-        uint8_t cache_idx = pc[1];
+        uint32_t cache_idx = read_operand<Layout, 0>(pc);
         Value a = accumulator;
-        DispatchTableEntry next_dispatch_fun = dispatch_cached_unary_operator(
-            thread, fp, pc, dispatch, code_object, accumulator,
-            OperatorDispatchTableId::Invert, cache_idx, a, pc + 2);
+        DispatchTableEntry next_dispatch_fun =
+            dispatch_cached_unary_operator<OperatorDispatchTableId::Invert>(
+                thread, fp, pc, dispatch, code_object, accumulator, cache_idx,
+                a, pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_add_smi(PARAMS)
     {
-        START(4);
+        START(Layout.length());
         Value a = accumulator;
-        Value b = Value::from_smi(int8_t(pc[1]));
+        Value b = Value::from_smi(read_operand<Layout, 0>(pc));
         if(unlikely(A_NOT_SMI()))
         {
-            MUSTTAIL return op_add_smi_dispatch(ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         if(unlikely(__builtin_add_overflow(a.as.integer, b.as.integer,
                                            &accumulator.as.integer)))
@@ -4128,21 +4073,22 @@ namespace cl
             accumulator.as.integer = static_cast<int64_t>(
                 static_cast<uint64_t>(accumulator.as.integer) -
                 static_cast<uint64_t>(b.as.integer));
-            MUSTTAIL return op_add_smi_dispatch(ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
 
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_add(PARAMS)
     {
-        START(4);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value a = fp[reg];
         Value b = accumulator;
         if(unlikely(A_OR_B_NOT_SMI()))
         {
-            MUSTTAIL return op_add_dispatch(ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         if(unlikely(__builtin_add_overflow(a.as.integer, b.as.integer,
                                            &accumulator.as.integer)))
@@ -4150,20 +4096,21 @@ namespace cl
             accumulator.as.integer = static_cast<int64_t>(
                 static_cast<uint64_t>(accumulator.as.integer) -
                 static_cast<uint64_t>(a.as.integer));
-            MUSTTAIL return op_add_dispatch(ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
 
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_sub_smi(PARAMS)
     {
-        START(4);
+        START(Layout.length());
         Value a = accumulator;
-        Value b = Value::from_smi(int8_t(pc[1]));
+        Value b = Value::from_smi(read_operand<Layout, 0>(pc));
         if(unlikely(A_NOT_SMI()))
         {
-            MUSTTAIL return op_sub_smi_dispatch(ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         if(unlikely(__builtin_sub_overflow(a.as.integer, b.as.integer,
                                            &accumulator.as.integer)))
@@ -4171,21 +4118,22 @@ namespace cl
             accumulator.as.integer = static_cast<int64_t>(
                 static_cast<uint64_t>(accumulator.as.integer) +
                 static_cast<uint64_t>(b.as.integer));
-            MUSTTAIL return op_sub_smi_dispatch(ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
 
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_sub(PARAMS)
     {
-        START(4);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value a = fp[reg];
         Value b = accumulator;
         if(unlikely(A_OR_B_NOT_SMI()))
         {
-            MUSTTAIL return op_sub_dispatch(ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         if(unlikely(__builtin_sub_overflow(a.as.integer, b.as.integer,
                                            &accumulator.as.integer)))
@@ -4194,62 +4142,65 @@ namespace cl
             accumulator.as.integer = static_cast<int64_t>(
                 static_cast<uint64_t>(a.as.integer) -
                 static_cast<uint64_t>(accumulator.as.integer));
-            MUSTTAIL return op_sub_dispatch(ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
 
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_mul(PARAMS)
     {
-        START(4);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value a = fp[reg];
         Value b = accumulator;
         if(unlikely(A_OR_B_NOT_SMI()))
         {
-            MUSTTAIL return op_mul_dispatch(ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         Value dest;
         if(unlikely(__builtin_smulll_overflow(a.as.integer, b.get_smi(),
                                               &dest.as.integer)))
         {
-            MUSTTAIL return op_mul_dispatch(ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         accumulator = dest;
 
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_mul_smi(PARAMS)
     {
-        START(4);
+        START(Layout.length());
         Value a = accumulator;
-        Value b = Value::from_smi(int8_t(pc[1]));
+        Value b = Value::from_smi(read_operand<Layout, 0>(pc));
         if(unlikely(A_NOT_SMI()))
         {
-            MUSTTAIL return op_mul_smi_dispatch(ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         Value dest;
         if(unlikely(__builtin_smulll_overflow(a.as.integer, b.get_smi(),
                                               &dest.as.integer)))
         {
-            MUSTTAIL return op_mul_smi_dispatch(ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         accumulator = dest;
 
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_lshift(PARAMS)
     {
-        START(4);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value a = fp[reg];
         Value b = accumulator;
         if(unlikely(A_OR_B_NOT_SMI()))
         {
-            MUSTTAIL return op_lshift_dispatch(ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         int64_t shift_count = b.get_smi();
         if(unlikely(shift_count < 0))
@@ -4260,7 +4211,7 @@ namespace cl
                     (value != 0 &&
                      shift_count + int64_t(value_tag_bits) > sign_bits)))
         {
-            MUSTTAIL return op_lshift_dispatch(ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         accumulator.as.integer =
             static_cast<int64_t>(uint64_t(a.as.integer) << shift_count);
@@ -4268,14 +4219,15 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_lshift_smi(PARAMS)
     {
-        START(4);
+        START(Layout.length());
         Value a = accumulator;
-        Value b = Value::from_smi(int8_t(pc[1]));
+        Value b = Value::from_smi(read_operand<Layout, 0>(pc));
         if(unlikely(A_NOT_SMI()))
         {
-            MUSTTAIL return op_lshift_smi_dispatch(ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         int64_t shift_count = b.get_smi();
         // Bytecode invariant: codegen only emits LShiftSmi for shifts 0..63.
@@ -4285,7 +4237,7 @@ namespace cl
         if(unlikely(value != 0 &&
                     shift_count + int64_t(value_tag_bits) > sign_bits))
         {
-            MUSTTAIL return op_lshift_smi_dispatch(ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         accumulator.as.integer =
             static_cast<int64_t>(uint64_t(a.as.integer) << shift_count);
@@ -4293,15 +4245,16 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_rshift(PARAMS)
     {
-        START(4);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value a = fp[reg];
         Value b = accumulator;
         if(unlikely(A_OR_B_NOT_SMI()))
         {
-            MUSTTAIL return op_rshift_dispatch(ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
 
         int64_t shift_count = b.get_smi();
@@ -4318,14 +4271,15 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_rshift_smi(PARAMS)
     {
-        START(4);
+        START(Layout.length());
         Value a = accumulator;
-        Value b = Value::from_smi(int8_t(pc[1]));
+        Value b = Value::from_smi(read_operand<Layout, 0>(pc));
         if(unlikely(A_NOT_SMI()))
         {
-            MUSTTAIL return op_rshift_smi_dispatch(ARGS);
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
         }
         int64_t shift_count = b.get_smi();
         if(unlikely(shift_count < 0))
@@ -4341,166 +4295,74 @@ namespace cl
         COMPLETE();
     }
 
-#define DEFINE_BITWISE_REG_OPERATOR(name, op)                                  \
-    static INTERP_CC Value op_##name(PARAMS)                                   \
-    {                                                                          \
-        START(4);                                                              \
-        int8_t reg = pc[1];                                                    \
-        Value a = fp[reg];                                                     \
-        Value b = accumulator;                                                 \
-        if(unlikely(A_OR_B_NOT_SMI()))                                         \
-        {                                                                      \
-            MUSTTAIL return op_##name##_dispatch(ARGS);                        \
-        }                                                                      \
-        accumulator.as.integer = a.as.integer op b.as.integer;                 \
-        COMPLETE();                                                            \
+    template <const BytecodeFormatInfo &Layout, OperatorDispatchTableId Table>
+    static INTERP_CC Value op_bitwise(PARAMS)
+    {
+        START(Layout.length());
+        constexpr bool immediate =
+            Layout.operand(0).kind == BytecodeOperandKind::Smi;
+        int32_t operand = read_operand<Layout, 0>(pc);
+        Value a = immediate ? accumulator : fp[operand];
+        Value b = immediate ? Value::from_smi(operand) : accumulator;
+        if(unlikely(immediate ? A_NOT_SMI() : A_OR_B_NOT_SMI()))
+        {
+            MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
+        }
+        if constexpr(Table == OperatorDispatchTableId::And)
+            accumulator.as.integer = a.as.integer & b.as.integer;
+        else if constexpr(Table == OperatorDispatchTableId::Or)
+            accumulator.as.integer = a.as.integer | b.as.integer;
+        else
+        {
+            static_assert(Table == OperatorDispatchTableId::Xor);
+            accumulator.as.integer = a.as.integer ^ b.as.integer;
+        }
+        COMPLETE();
     }
 
-#define DEFINE_BITWISE_SMI_OPERATOR(name, op)                                  \
-    static INTERP_CC Value op_##name##_smi(PARAMS)                             \
-    {                                                                          \
-        START(4);                                                              \
-        Value a = accumulator;                                                 \
-        Value b = Value::from_smi(int8_t(pc[1]));                              \
-        if(unlikely(A_NOT_SMI()))                                              \
-        {                                                                      \
-            MUSTTAIL return op_##name##_smi_dispatch(ARGS);                    \
-        }                                                                      \
-        accumulator.as.integer = a.as.integer op b.as.integer;                 \
-        COMPLETE();                                                            \
-    }
-
-#define DEFINE_BITWISE_OPERATOR(name, op)                                      \
-    DEFINE_BITWISE_REG_OPERATOR(name, op)                                      \
-    DEFINE_BITWISE_SMI_OPERATOR(name, op)
-
-    DEFINE_BITWISE_OPERATOR(and, &)
-    DEFINE_BITWISE_OPERATOR(xor, ^)
-    DEFINE_BITWISE_OPERATOR(or, |)
-
-#undef DEFINE_BITWISE_OPERATOR
-#undef DEFINE_BITWISE_SMI_OPERATOR
-#undef DEFINE_BITWISE_REG_OPERATOR
-
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_is(PARAMS)
     {
-        START_BINARY_REG_ACC();
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        Value a = fp[reg];
+        Value b = accumulator;
 
         accumulator =
             (a.as.integer == b.as.integer) ? Value::True() : Value::False();
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_is_not(PARAMS)
     {
-        START_BINARY_REG_ACC();
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        Value a = fp[reg];
+        Value b = accumulator;
         accumulator =
             (a.as.integer != b.as.integer) ? Value::True() : Value::False();
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_contains(PARAMS)
     {
-        static constexpr uint32_t instr_len = 3;
-        int8_t needle_reg = pc[1];
-        uint8_t cache_idx = pc[2];
+        RegisterIndex needle_reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 1>(pc);
         Value container = accumulator;
-        Value needle = fp[needle_reg];
         DispatchTableEntry next_dispatch_fun =
             dispatch_cached_membership_operator(
                 thread, fp, pc, dispatch, code_object, accumulator, cache_idx,
-                container, needle, pc + instr_len);
+                container, needle_reg, pc + Layout.length());
         MUSTTAIL return next_dispatch_fun(ARGS);
     }
 
-    NOINLINE static INTERP_CC Value op_lt_dispatch(PARAMS)
-    {
-        int8_t reg = pc[1];
-        uint8_t cache_idx = pc[2];
-        Value a = fp[reg];
-        Value b = accumulator;
-        DispatchTableEntry next_dispatch_fun =
-            dispatch_cached_reflectable_binary_operator(
-                thread, fp, pc, dispatch, code_object, accumulator,
-                OperatorDispatchTableId::CompareLt, cache_idx, a, b, pc + 3,
-                pc + 4);
-        MUSTTAIL return next_dispatch_fun(ARGS);
-    }
-
-    NOINLINE static INTERP_CC Value op_le_dispatch(PARAMS)
-    {
-        int8_t reg = pc[1];
-        uint8_t cache_idx = pc[2];
-        Value a = fp[reg];
-        Value b = accumulator;
-        DispatchTableEntry next_dispatch_fun =
-            dispatch_cached_reflectable_binary_operator(
-                thread, fp, pc, dispatch, code_object, accumulator,
-                OperatorDispatchTableId::CompareLe, cache_idx, a, b, pc + 3,
-                pc + 4);
-        MUSTTAIL return next_dispatch_fun(ARGS);
-    }
-
-    NOINLINE static INTERP_CC Value op_ge_dispatch(PARAMS)
-    {
-        int8_t reg = pc[1];
-        uint8_t cache_idx = pc[2];
-        Value a = fp[reg];
-        Value b = accumulator;
-        DispatchTableEntry next_dispatch_fun =
-            dispatch_cached_reflectable_binary_operator(
-                thread, fp, pc, dispatch, code_object, accumulator,
-                OperatorDispatchTableId::CompareGe, cache_idx, a, b, pc + 3,
-                pc + 4);
-        MUSTTAIL return next_dispatch_fun(ARGS);
-    }
-
-    NOINLINE static INTERP_CC Value op_gt_dispatch(PARAMS)
-    {
-        int8_t reg = pc[1];
-        uint8_t cache_idx = pc[2];
-        Value a = fp[reg];
-        Value b = accumulator;
-        DispatchTableEntry next_dispatch_fun =
-            dispatch_cached_reflectable_binary_operator(
-                thread, fp, pc, dispatch, code_object, accumulator,
-                OperatorDispatchTableId::CompareGt, cache_idx, a, b, pc + 3,
-                pc + 4);
-        MUSTTAIL return next_dispatch_fun(ARGS);
-    }
-
-    NOINLINE static INTERP_CC Value op_eq_dispatch(PARAMS)
-    {
-        int8_t reg = pc[1];
-        uint8_t cache_idx = pc[2];
-        Value a = fp[reg];
-        Value b = accumulator;
-        DispatchTableEntry next_dispatch_fun =
-            dispatch_cached_reflectable_binary_operator(
-                thread, fp, pc, dispatch, code_object, accumulator,
-                OperatorDispatchTableId::CompareEq, cache_idx, a, b, pc + 3,
-                pc + 4);
-        MUSTTAIL return next_dispatch_fun(ARGS);
-    }
-
-    NOINLINE static INTERP_CC Value op_ne_dispatch(PARAMS)
-    {
-        int8_t reg = pc[1];
-        uint8_t cache_idx = pc[2];
-        Value a = fp[reg];
-        Value b = accumulator;
-        DispatchTableEntry next_dispatch_fun =
-            dispatch_cached_reflectable_binary_operator(
-                thread, fp, pc, dispatch, code_object, accumulator,
-                OperatorDispatchTableId::CompareNe, cache_idx, a, b, pc + 3,
-                pc + 4);
-        MUSTTAIL return next_dispatch_fun(ARGS);
-    }
-
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_lt(PARAMS)
     {
-        START(4);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value a = fp[reg];
         Value b = accumulator;
         if(likely(both_smi_or_bool(a, b)))
@@ -4511,13 +4373,14 @@ namespace cl
                               : Value::False();
             COMPLETE();
         }
-        MUSTTAIL return op_lt_dispatch(ARGS);
+        MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_le(PARAMS)
     {
-        START(4);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value a = fp[reg];
         Value b = accumulator;
         if(likely(both_smi_or_bool(a, b)))
@@ -4528,13 +4391,14 @@ namespace cl
                               : Value::False();
             COMPLETE();
         }
-        MUSTTAIL return op_le_dispatch(ARGS);
+        MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_ge(PARAMS)
     {
-        START(4);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value a = fp[reg];
         Value b = accumulator;
         if(likely(both_smi_or_bool(a, b)))
@@ -4545,13 +4409,14 @@ namespace cl
                               : Value::False();
             COMPLETE();
         }
-        MUSTTAIL return op_ge_dispatch(ARGS);
+        MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_gt(PARAMS)
     {
-        START(4);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value a = fp[reg];
         Value b = accumulator;
         if(likely(both_smi_or_bool(a, b)))
@@ -4562,13 +4427,14 @@ namespace cl
                               : Value::False();
             COMPLETE();
         }
-        MUSTTAIL return op_gt_dispatch(ARGS);
+        MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_eq(PARAMS)
     {
-        START(4);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value a = fp[reg];
         Value b = accumulator;
         if(likely(!a.is_ptr() && !b.is_ptr()))
@@ -4580,13 +4446,14 @@ namespace cl
             accumulator = (difference == 0) ? Value::True() : Value::False();
             COMPLETE();
         }
-        MUSTTAIL return op_eq_dispatch(ARGS);
+        MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_ne(PARAMS)
     {
-        START(4);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value a = fp[reg];
         Value b = accumulator;
         if(likely(!a.is_ptr() && !b.is_ptr()))
@@ -4598,45 +4465,42 @@ namespace cl
             accumulator = (difference != 0) ? Value::True() : Value::False();
             COMPLETE();
         }
-        MUSTTAIL return op_ne_dispatch(ARGS);
+        MUSTTAIL return op_binary_dispatch<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_check_operator_not_implemented(PARAMS)
     {
         if(!accumulator.is_not_implemented_singleton())
         {
-            START(1);
+            START(Layout.length());
             COMPLETE();
         }
 
-        DispatchTableEntry next_dispatch_fun =
-            dispatch_binary_operator_from_continuation(
-                thread, fp, pc, dispatch, code_object, accumulator, pc, pc + 1);
-        MUSTTAIL return next_dispatch_fun(ARGS);
+        MUSTTAIL return op_retry_binary_operator(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value
     op_check_ternary_operator_not_implemented(PARAMS)
     {
         if(!accumulator.is_not_implemented_singleton())
         {
-            START(1);
+            START(Layout.length());
             COMPLETE();
         }
 
-        DispatchTableEntry next_dispatch_fun =
-            dispatch_ternary_operator_from_continuation(
-                thread, fp, pc, dispatch, code_object, accumulator, pc, pc + 1);
-        MUSTTAIL return next_dispatch_fun(ARGS);
+        MUSTTAIL return op_retry_ternary_pow(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_negate(PARAMS)
     {
-        START(2);
+        START(Layout.length());
         Value a = accumulator;
         if(unlikely(A_NOT_SMI()))
         {
-            MUSTTAIL return op_negate_dispatch(ARGS);
+            MUSTTAIL return op_negate_dispatch<Layout>(ARGS);
         }
 
         if(unlikely(__builtin_sub_overflow(0, a.as.integer,
@@ -4644,31 +4508,33 @@ namespace cl
         {
             accumulator.as.integer = static_cast<int64_t>(
                 uint64_t{0} - static_cast<uint64_t>(accumulator.as.integer));
-            MUSTTAIL return op_negate_dispatch(ARGS);
+            MUSTTAIL return op_negate_dispatch<Layout>(ARGS);
         }
 
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_plus(PARAMS)
     {
-        START(2);
+        START(Layout.length());
         Value a = accumulator;
         if(unlikely(A_NOT_SMI()))
         {
-            MUSTTAIL return op_plus_dispatch(ARGS);
+            MUSTTAIL return op_plus_dispatch<Layout>(ARGS);
         }
 
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_invert(PARAMS)
     {
-        START(2);
+        START(Layout.length());
         Value a = accumulator;
         if(unlikely(A_NOT_SMI()))
         {
-            MUSTTAIL return op_invert_dispatch(ARGS);
+            MUSTTAIL return op_invert_dispatch<Layout>(ARGS);
         }
 
         accumulator.as.integer =
@@ -4677,9 +4543,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_sqrt(PARAMS)
     {
-        START_UNARY_ACC();
+        START(Layout.length());
+        Value a = accumulator;
 
         double value;
         if(a.is_smi())
@@ -4705,47 +4573,51 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_canonicalize_hash(PARAMS)
     {
-        START(1);
+        START(Layout.length());
         accumulator = INTERP_TRY(canonicalize_hash_result(thread, accumulator))
                           .raw_value();
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_dict_promote_string_keyed_slow(PARAMS)
     {
-        START(2);
-        int8_t receiver_reg = pc[1];
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         TrustedDictBytecodeAccess::promote_string_keyed(
             thread, fp[receiver_reg].get_ptr<Dict>());
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_promote_string_keyed(PARAMS)
     {
-        int8_t receiver_reg = pc[1];
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         Dict *dict = fp[receiver_reg].get_ptr<Dict>();
         if(unlikely(dict->get_shape() ==
                     thread->get_exact_dict_string_key_shape()))
         {
-            MUSTTAIL return op_dict_promote_string_keyed_slow(ARGS);
+            MUSTTAIL return op_dict_promote_string_keyed_slow<Layout>(ARGS);
         }
 
-        START(2);
+        START(Layout.length());
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value
     op_dict_try_string_keyed_setdefault_string_shape(PARAMS)
     {
-        START(5);
-        int8_t receiver_reg = pc[1];
-        int8_t key_reg = pc[2];
-        int8_t default_reg = pc[3];
-        int8_t result_reg = pc[4];
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex key_reg = read_operand<Layout, 1>(pc);
+        RegisterIndex default_reg = read_operand<Layout, 2>(pc);
+        RegisterIndex result_reg = read_operand<Layout, 3>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         TrustedDictBytecodeAccess::StringKeyedSetDefaultResult result =
             TrustedDictBytecodeAccess::try_string_keyed_setdefault(
@@ -4756,32 +4628,34 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_try_string_keyed_setdefault(PARAMS)
     {
-        int8_t receiver_reg = pc[1];
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         Dict *dict = fp[receiver_reg].get_ptr<Dict>();
         if(unlikely(dict->get_shape() ==
                     thread->get_exact_dict_string_key_shape()))
         {
-            MUSTTAIL return op_dict_try_string_keyed_setdefault_string_shape(
-                ARGS);
+            MUSTTAIL return op_dict_try_string_keyed_setdefault_string_shape<
+                Layout>(ARGS);
         }
 
-        START(5);
-        int8_t result_reg = pc[4];
+        START(Layout.length());
+        RegisterIndex result_reg = read_operand<Layout, 3>(pc);
         fp[result_reg] = Value::None();
         accumulator = Value::False();
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value
     op_dict_try_string_keyed_pop_string_shape(PARAMS)
     {
-        START(4);
-        int8_t receiver_reg = pc[1];
-        int8_t key_reg = pc[2];
-        int8_t result_reg = pc[3];
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex key_reg = read_operand<Layout, 1>(pc);
+        RegisterIndex result_reg = read_operand<Layout, 2>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         TrustedDictBytecodeAccess::StringKeyedPopResult result =
             TrustedDictBytecodeAccess::try_string_keyed_pop(
@@ -4791,30 +4665,33 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_try_string_keyed_pop(PARAMS)
     {
-        int8_t receiver_reg = pc[1];
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         Dict *dict = fp[receiver_reg].get_ptr<Dict>();
         if(unlikely(dict->get_shape() ==
                     thread->get_exact_dict_string_key_shape()))
         {
-            MUSTTAIL return op_dict_try_string_keyed_pop_string_shape(ARGS);
+            MUSTTAIL return op_dict_try_string_keyed_pop_string_shape<Layout>(
+                ARGS);
         }
 
-        START(4);
-        int8_t result_reg = pc[3];
+        START(Layout.length());
+        RegisterIndex result_reg = read_operand<Layout, 2>(pc);
         fp[result_reg] = Value::None();
         accumulator = Value::from_smi(TrustedDictBytecodeAccess::PopGeneral);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_probe_start(PARAMS)
     {
-        START(4);
-        int8_t receiver_reg = pc[1];
-        int8_t generation_reg = pc[2];
-        int8_t hash_idx_reg = pc[3];
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex generation_reg = read_operand<Layout, 1>(pc);
+        RegisterIndex hash_idx_reg = read_operand<Layout, 2>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(accumulator.is_smi());
 
@@ -4830,11 +4707,12 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_probe_for_lookup(PARAMS)
     {
-        START(3);
-        int8_t receiver_reg = pc[1];
-        int8_t hash_idx_reg = pc[2];
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex hash_idx_reg = read_operand<Layout, 1>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(accumulator.is_smi());
         assert(fp[hash_idx_reg].is_smi());
@@ -4847,11 +4725,12 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_probe_for_insert(PARAMS)
     {
-        START(3);
-        int8_t receiver_reg = pc[1];
-        int8_t hash_idx_reg = pc[2];
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex hash_idx_reg = read_operand<Layout, 1>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(accumulator.is_smi());
         assert(fp[hash_idx_reg].is_smi());
@@ -4864,10 +4743,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_probe_advance(PARAMS)
     {
-        START(2);
-        int8_t receiver_reg = pc[1];
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(accumulator.is_smi());
 
@@ -4879,10 +4759,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_entry_key(PARAMS)
     {
-        START(2);
-        int8_t receiver_reg = pc[1];
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(accumulator.is_smi());
         accumulator = TrustedDictBytecodeAccess::entry_key(
@@ -4891,10 +4772,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_entry_value(PARAMS)
     {
-        START(2);
-        int8_t receiver_reg = pc[1];
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(accumulator.is_smi());
         accumulator = TrustedDictBytecodeAccess::entry_value(
@@ -4903,14 +4785,15 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_entry_still_matches(PARAMS)
     {
-        START(6);
-        int8_t receiver_reg = pc[1];
-        int8_t generation_reg = pc[2];
-        int8_t hash_idx_reg = pc[3];
-        int8_t entry_idx_reg = pc[4];
-        int8_t candidate_key_reg = pc[5];
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex generation_reg = read_operand<Layout, 1>(pc);
+        RegisterIndex hash_idx_reg = read_operand<Layout, 2>(pc);
+        RegisterIndex entry_idx_reg = read_operand<Layout, 3>(pc);
+        RegisterIndex candidate_key_reg = read_operand<Layout, 4>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(fp[generation_reg].is_smi());
         assert(fp[hash_idx_reg].is_smi());
@@ -4926,39 +4809,42 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_dict_resize_for_insert_slow(PARAMS)
     {
-        START(2);
-        int8_t receiver_reg = pc[1];
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         TrustedDictBytecodeAccess::resize_for_insert(
             thread, fp[receiver_reg].get_ptr<Dict>());
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_resize_for_insert(PARAMS)
     {
-        int8_t receiver_reg = pc[1];
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         if(unlikely(TrustedDictBytecodeAccess::needs_resize_for_insert(
                fp[receiver_reg].get_ptr<Dict>())))
         {
-            MUSTTAIL return op_dict_resize_for_insert_slow(ARGS);
+            MUSTTAIL return op_dict_resize_for_insert_slow<Layout>(ARGS);
         }
 
-        START(2);
+        START(Layout.length());
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_insert_new(PARAMS)
     {
-        START(7);
-        int8_t receiver_reg = pc[1];
-        int8_t hash_idx_reg = pc[2];
-        int8_t first_tombstone_idx_reg = pc[3];
-        int8_t hash_reg = pc[4];
-        int8_t key_reg = pc[5];
-        int8_t value_reg = pc[6];
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex hash_idx_reg = read_operand<Layout, 1>(pc);
+        RegisterIndex first_tombstone_idx_reg = read_operand<Layout, 2>(pc);
+        RegisterIndex hash_reg = read_operand<Layout, 3>(pc);
+        RegisterIndex key_reg = read_operand<Layout, 4>(pc);
+        RegisterIndex value_reg = read_operand<Layout, 5>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(fp[hash_idx_reg].is_smi());
         assert(fp[hash_idx_reg].get_smi() >= 0);
@@ -4974,23 +4860,27 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_dict_overwrite_entry_slow(PARAMS)
     {
-        START(4);
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex entry_idx_reg = read_operand<Layout, 1>(pc);
+        RegisterIndex value_reg = read_operand<Layout, 2>(pc);
         TrustedDictBytecodeAccess::overwrite_entry_slow(
-            thread, fp[int8_t(pc[1])].get_ptr<Dict>(),
-            static_cast<int32_t>(fp[int8_t(pc[2])].get_smi()),
-            fp[int8_t(pc[3])]);
+            thread, fp[receiver_reg].get_ptr<Dict>(),
+            static_cast<int32_t>(fp[entry_idx_reg].get_smi()), fp[value_reg]);
         accumulator = Value::None();
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_overwrite_entry(PARAMS)
     {
-        START(4);
-        int8_t receiver_reg = pc[1];
-        int8_t entry_idx_reg = pc[2];
-        int8_t value_reg = pc[3];
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex entry_idx_reg = read_operand<Layout, 1>(pc);
+        RegisterIndex value_reg = read_operand<Layout, 2>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(fp[entry_idx_reg].is_smi());
         assert(fp[entry_idx_reg].get_smi() >= 0);
@@ -4998,16 +4888,17 @@ namespace cl
                fp[receiver_reg].get_ptr<Dict>(),
                static_cast<int32_t>(fp[entry_idx_reg].get_smi()),
                fp[value_reg])))
-            MUSTTAIL return op_dict_overwrite_entry_slow(ARGS);
+            MUSTTAIL return op_dict_overwrite_entry_slow<Layout>(ARGS);
         accumulator = Value::None();
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_dict_delete_entry(PARAMS)
     {
-        START(3);
-        int8_t receiver_reg = pc[1];
-        int8_t hash_idx_reg = pc[2];
+        START(Layout.length());
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex hash_idx_reg = read_operand<Layout, 1>(pc);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(fp[hash_idx_reg].is_smi());
         assert(fp[hash_idx_reg].get_smi() >= 0);
@@ -5037,7 +4928,8 @@ namespace cl
     static NOINLINE DispatchTableEntry enter_truthiness_function(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object,
-        const OperatorInlineCache &entry, Value saved_receiver)
+        const OperatorInlineCache &entry, Value saved_receiver,
+        uint32_t instr_len)
     {
         Value *slots = continuation_slots(fp, code_object);
         slots[0] = Value::from_smi(int64_t(entry.truth_result_kind));
@@ -5046,7 +4938,7 @@ namespace cl
         DispatchTableEntry target = enter_function_frame_from_positional_args(
             accumulator, thread, fp, pc, dispatch, code_object,
             TValue<Function>::from_oop(entry.function),
-            OperatorCallArguments<0>{self}, 2, entry.adaptation);
+            OperatorCallArguments<0>{self}, instr_len, entry.adaptation);
         return target != nullptr ? target : dispatch_entry_for_pc(dispatch, pc);
     }
 
@@ -5058,7 +4950,19 @@ namespace cl
         JumpFalse
     };
 
-    template <TruthinessCompletion Completion, bool FromContinuation>
+    template <const BytecodeFormatInfo &Layout>
+    static ALWAYSINLINE void advance_conditional_jump(const uint8_t *&pc,
+                                                      bool take)
+    {
+        constexpr int index = Layout.relative_jump_operand_index();
+        static_assert(index >= 0);
+        const uint8_t *start = pc;
+        pc += Layout.length();
+        if(take)
+            pc += read_operand<Layout, index>(start);
+    }
+
+    template <const BytecodeFormatInfo &Layout, TruthinessCompletion Completion>
     static ALWAYSINLINE void
     complete_truthiness_result(Value &accumulator, Value result, Value receiver,
                                const uint8_t *&pc)
@@ -5068,10 +4972,7 @@ namespace cl
         {
             bool take = (result == Value::True()) ==
                         (Completion == TruthinessCompletion::JumpTrue);
-            const uint8_t *offset = pc + (FromContinuation ? 1 : 3);
-            pc += FromContinuation ? 3 : 5;
-            if(take)
-                pc += read_int16_le(offset);
+            advance_conditional_jump<Layout>(pc, take);
             accumulator = receiver;
         }
         else
@@ -5079,7 +4980,7 @@ namespace cl
             if constexpr(Completion == TruthinessCompletion::NotBool)
                 result.as.integer ^= int64_t{1} << value_tag_bits;
             accumulator = result;
-            pc += FromContinuation ? 1 : 3;
+            pc += Layout.length();
         }
     }
 
@@ -5089,19 +4990,20 @@ namespace cl
         Walk,
     };
 
-    template <TruthinessCompletion Completion,
+    template <const BytecodeFormatInfo &Layout, TruthinessCompletion Completion,
               TruthinessLookup Lookup = TruthinessLookup::Cache>
     NOINLINE static INTERP_CC Value op_truthiness_dispatch(PARAMS)
     {
         Value receiver = accumulator;
+        uint32_t cache_idx = read_operand<Layout, 0>(pc);
         OperatorInlineCache &cache =
-            code_object->inline_caches.operator_caches[pc[1]];
+            code_object->inline_caches.operator_caches[cache_idx];
         OperatorInlineCache entry;
         if constexpr(Lookup == TruthinessLookup::Cache)
         {
             if(unlikely(!cache.matches_unary(receiver)))
             {
-                MUSTTAIL return op_truthiness_dispatch<Completion,
+                MUSTTAIL return op_truthiness_dispatch<Layout, Completion,
                                                        TruthinessLookup::Walk>(
                     ARGS);
             }
@@ -5129,7 +5031,7 @@ namespace cl
                 {
                     MUSTTAIL return propagate_pending_exception(ARGS);
                 }
-                complete_truthiness_result<Completion, false>(
+                complete_truthiness_result<Layout, Completion>(
                     accumulator, result, receiver, pc);
                 START(0);
                 COMPLETE();
@@ -5165,18 +5067,19 @@ namespace cl
             {
                 MUSTTAIL return propagate_pending_exception(ARGS);
             }
-            complete_truthiness_result<Completion, false>(accumulator, result,
-                                                          receiver, pc);
+            complete_truthiness_result<Layout, Completion>(accumulator, result,
+                                                           receiver, pc);
             START(0);
             COMPLETE();
         }
         DispatchTableEntry target = enter_truthiness_function(
             accumulator, thread, fp, pc, dispatch, code_object, entry,
-            preserve_receiver ? receiver : Value::not_present());
+            preserve_receiver ? receiver : Value::not_present(),
+            Layout.entry_length());
         MUSTTAIL return target(ARGS);
     }
 
-    template <TruthinessCompletion Completion>
+    template <const BytecodeFormatInfo &Layout, TruthinessCompletion Completion>
     NOINLINE static INTERP_CC Value op_finish_truthiness(PARAMS)
     {
         Value *slots = continuation_slots(fp, code_object);
@@ -5189,26 +5092,34 @@ namespace cl
         if(unlikely(accumulator.is_exception_marker()))
         {
             // Attribute validation errors to the bundled conversion site.
-            pc -= 2;
+            constexpr auto format =
+                Completion == TruthinessCompletion::JumpTrue ||
+                        Completion == TruthinessCompletion::JumpFalse
+                    ? BytecodeFormat::OperatorCacheContinuationRelativeJump
+                    : BytecodeFormat::OperatorCacheWithContinuation;
+            pc -= bytecode_format_info(format, read_bytecode_header(pc).width)
+                      .continuation_offset;
             MUSTTAIL return propagate_pending_exception(ARGS);
         }
         Value receiver = Value::not_present();
         if constexpr(Completion == TruthinessCompletion::JumpTrue ||
                      Completion == TruthinessCompletion::JumpFalse)
             receiver = slots[-1];
-        complete_truthiness_result<Completion, true>(accumulator, accumulator,
-                                                     receiver, pc);
+        complete_truthiness_result<Layout, Completion>(accumulator, accumulator,
+                                                       receiver, pc);
         START(0);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_to_bool(PARAMS)
     {
-        START(3);
+        START(Layout.length());
         Value a = accumulator;
         if(unlikely((a.as.integer & value_ptr_mask) != 0))
         {
-            MUSTTAIL return op_truthiness_dispatch<TruthinessCompletion::Bool>(
+            MUSTTAIL return op_truthiness_dispatch<Layout,
+                                                   TruthinessCompletion::Bool>(
                 ARGS);
         }
 
@@ -5216,26 +5127,28 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_to_bool_not(PARAMS)
     {
-        START(3);
+        START(Layout.length());
         Value a = accumulator;
         if(unlikely((a.as.integer & value_ptr_mask) != 0))
         {
             MUSTTAIL return op_truthiness_dispatch<
-                TruthinessCompletion::NotBool>(ARGS);
+                Layout, TruthinessCompletion::NotBool>(ARGS);
         }
 
         accumulator = a.is_truthy() ? Value::False() : Value::True();
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_function(PARAMS)
     {
-        START(2);
-        uint8_t const_offset = pc[1];
+        START(Layout.length());
+        uint32_t index = read_operand<Layout, 0>(pc);
         TValue<CodeObject> code_obj = TValue<CodeObject>::from_value_assumed(
-            code_object->constant_table[const_offset].value());
+            code_object->constant_table[index].value());
 
         accumulator = thread
                           ->make_object_value<Function>(
@@ -5245,13 +5158,14 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_function_with_defaults(PARAMS)
     {
-        START(3);
-        uint8_t const_offset = pc[1];
-        int8_t defaults_reg = pc[2];
+        START(Layout.length());
+        uint32_t index = read_operand<Layout, 0>(pc);
+        RegisterIndex defaults_reg = read_operand<Layout, 1>(pc);
         TValue<CodeObject> code_obj = TValue<CodeObject>::from_value_assumed(
-            code_object->constant_table[const_offset].value());
+            code_object->constant_table[index].value());
         TValue<Tuple> defaults =
             TValue<Tuple>::from_value_assumed(fp[defaults_reg]);
 
@@ -5264,13 +5178,16 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_function_with_closure(PARAMS)
     {
-        START(3);
+        START(Layout.length());
+        uint32_t index = read_operand<Layout, 0>(pc);
+        RegisterIndex closure_reg = read_operand<Layout, 1>(pc);
         TValue<CodeObject> code = TValue<CodeObject>::from_value_assumed(
-            code_object->constant_table[pc[1]].value());
+            code_object->constant_table[index].value());
         TValue<Tuple> closure =
-            TValue<Tuple>::from_value_assumed(fp[int8_t(pc[2])]);
+            TValue<Tuple>::from_value_assumed(fp[closure_reg]);
         accumulator = thread
                           ->make_object_value<Function>(
                               code, code.extract()->docstring.value(),
@@ -5280,15 +5197,19 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_function_with_defaults_and_closure(PARAMS)
     {
-        START(4);
+        START(Layout.length());
+        uint32_t index = read_operand<Layout, 0>(pc);
+        RegisterIndex defaults_reg = read_operand<Layout, 1>(pc);
+        RegisterIndex closure_reg = read_operand<Layout, 2>(pc);
         TValue<CodeObject> code = TValue<CodeObject>::from_value_assumed(
-            code_object->constant_table[pc[1]].value());
+            code_object->constant_table[index].value());
         TValue<Tuple> defaults =
-            TValue<Tuple>::from_value_assumed(fp[int8_t(pc[2])]);
+            TValue<Tuple>::from_value_assumed(fp[defaults_reg]);
         TValue<Tuple> closure =
-            TValue<Tuple>::from_value_assumed(fp[int8_t(pc[3])]);
+            TValue<Tuple>::from_value_assumed(fp[closure_reg]);
         accumulator = thread
                           ->make_object_value<Function>(
                               code, code.extract()->docstring.value(),
@@ -5310,12 +5231,13 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_instance_known_class(PARAMS)
     {
-        START(2);
-        uint8_t const_offset = pc[1];
+        START(Layout.length());
+        uint32_t index = read_operand<Layout, 0>(pc);
         ClassObject *cls = native_cast<ClassObject>(
-            code_object->constant_table[const_offset].value());
+            code_object->constant_table[index].value());
         if(unlikely(cls->instance_native_layout_id() !=
                     NativeLayoutId::Instance))
         {
@@ -5326,33 +5248,38 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value create_list_known_class_slow(PARAMS)
     {
-        START(2);
+        START(Layout.length());
+        uint32_t index = read_operand<Layout, 0>(pc);
         TValue<ClassObject> cls = TValue<ClassObject>::from_value_assumed(
-            code_object->constant_table[pc[1]].value());
+            code_object->constant_table[index].value());
         accumulator = allocate_default_list(thread, cls).raw_value();
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_list_known_class(PARAMS)
     {
+        uint32_t index = read_operand<Layout, 0>(pc);
         TValue<ClassObject> cls = TValue<ClassObject>::from_value_assumed(
-            code_object->constant_table[pc[1]].value());
+            code_object->constant_table[index].value());
         if(unlikely(cls.extract()->instance_native_layout_id() !=
                     NativeLayoutId::List))
         {
             MUSTTAIL return incompatible_instance_storage(ARGS);
         }
-        MUSTTAIL return create_list_known_class_slow(ARGS);
+        MUSTTAIL return create_list_known_class_slow<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_exception_known_class(PARAMS)
     {
-        START(2);
-        uint8_t const_offset = pc[1];
+        START(Layout.length());
+        uint32_t index = read_operand<Layout, 0>(pc);
         TValue<ClassObject> cls = TValue<ClassObject>::from_value_assumed(
-            code_object->constant_table[const_offset].value());
+            code_object->constant_table[index].value());
         if(unlikely(cls.extract()->instance_native_layout_id() !=
                     NativeLayoutId::Exception))
         {
@@ -5362,12 +5289,13 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_stop_iteration_known_class(PARAMS)
     {
-        START(2);
-        uint8_t const_offset = pc[1];
+        START(Layout.length());
+        uint32_t index = read_operand<Layout, 0>(pc);
         TValue<ClassObject> cls = TValue<ClassObject>::from_value_assumed(
-            code_object->constant_table[const_offset].value());
+            code_object->constant_table[index].value());
         if(unlikely(cls.extract()->instance_native_layout_id() !=
                     NativeLayoutId::StopIteration))
         {
@@ -5377,18 +5305,22 @@ namespace cl
         COMPLETE();
     }
 
-    NOINLINE INTERP_CC Value create_os_error_slow(PARAMS)
+    template <const BytecodeFormatInfo &Layout>
+    NOINLINE static INTERP_CC Value create_os_error_slow(PARAMS)
     {
-        START(2);
-        TValue<ClassObject> cls = TValue<ClassObject>::from_value_assumed(
-            fp[static_cast<int8_t>(pc[1])]);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        TValue<ClassObject> cls =
+            TValue<ClassObject>::from_value_assumed(fp[reg]);
         accumulator = allocate_default_os_error(thread, cls).raw_value();
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_os_error(PARAMS)
     {
-        Value cls_value = fp[static_cast<int8_t>(pc[1])];
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        Value cls_value = fp[reg];
         if(unlikely(
                !has_native_layout<ClassObject>(cls_value) ||
                cls_value.get_ptr<ClassObject>()->instance_native_layout_id() !=
@@ -5396,15 +5328,16 @@ namespace cl
         {
             MUSTTAIL return incompatible_instance_storage(ARGS);
         }
-        MUSTTAIL return create_os_error_slow(ARGS);
+        MUSTTAIL return create_os_error_slow<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_is_instance_of_known_class(PARAMS)
     {
-        START(2);
-        uint8_t const_offset = pc[1];
+        START(Layout.length());
+        uint32_t index = read_operand<Layout, 0>(pc);
         ClassObject *target_class = native_cast<ClassObject>(
-            code_object->constant_table[const_offset].value());
+            code_object->constant_table[index].value());
         ClassObject *actual_class = thread->class_of_value(accumulator);
         accumulator = actual_class == target_class ||
                               is_subclass_of(actual_class, target_class)
@@ -5414,27 +5347,29 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_list(PARAMS)
     {
-        START(3);
-        int8_t reg = pc[1];
-        uint8_t n_items = pc[2];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t n_items = read_operand<Layout, 1>(pc);
 
         TValue<List> list = thread->make_object_value<List>(thread, n_items);
-        for(uint8_t idx = 0; idx < n_items; ++idx)
+        for(uint32_t idx = 0; idx < n_items; ++idx)
         {
             list.extract()->set_item_unchecked(thread, idx,
-                                               fp[reg - int8_t(idx)]);
+                                               fp[reg - int32_t(idx)]);
         }
         accumulator = list.raw_value();
 
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_list_append(PARAMS)
     {
-        START(2);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<List>(fp[reg]));
         List *builder = fp[reg].get_ptr<List>();
         assert(builder->get_shape() ==
@@ -5443,12 +5378,15 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value
     op_dict_try_string_keyed_insert_if_absent(PARAMS)
     {
-        START(5);
-        int8_t dict_reg = pc[1], key_reg = pc[2], value_reg = pc[3],
-               result_reg = pc[4];
+        START(Layout.length());
+        RegisterIndex dict_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex key_reg = read_operand<Layout, 1>(pc);
+        RegisterIndex value_reg = read_operand<Layout, 2>(pc);
+        RegisterIndex result_reg = read_operand<Layout, 3>(pc);
         assert(has_native_layout<Dict>(fp[dict_reg]));
         Dict *dict = fp[dict_reg].get_ptr<Dict>();
         fp[result_reg] = Value::None();
@@ -5471,10 +5409,13 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_dict_next_entry(PARAMS)
     {
-        START(4);
-        int8_t source_reg = pc[1], index_reg = pc[2], entry_reg = pc[3];
+        START(Layout.length());
+        RegisterIndex source_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex index_reg = read_operand<Layout, 1>(pc);
+        RegisterIndex entry_reg = read_operand<Layout, 2>(pc);
         assert(has_native_layout<Dict>(fp[source_reg]));
         assert(fp[index_reg].is_smi() && fp[index_reg].get_smi() >= 0);
         size_t index = static_cast<size_t>(fp[index_reg].get_smi());
@@ -5490,12 +5431,14 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_build_call_keywords(PARAMS)
     {
         Shape *shape = accumulator.is_ptr()
                            ? accumulator.get_ptr<Object>()->get_shape()
                            : nullptr;
-        int8_t callable_reg = pc[1], dict_reg = pc[2];
+        RegisterIndex callable_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex dict_reg = read_operand<Layout, 1>(pc);
         const bool exact_general =
             shape == thread->get_exact_dict_general_shape();
         bool copy_source = shape == thread->get_exact_dict_string_key_shape();
@@ -5522,7 +5465,7 @@ namespace cl
             fp[dict_reg] =
                 accumulator.get_ptr<Dict>()->copy(thread).raw_value();
             accumulator = Value::None();
-            START(3);
+            START(Layout.length());
             COMPLETE();
         }
         // Install the fresh destination before callbacks; normal helper returns
@@ -5535,7 +5478,7 @@ namespace cl
                 : thread->get_machine()->call_keyword_mapping_function();
         DispatchTableEntry target = enter_function_frame_from_positional_args(
             accumulator, thread, fp, pc, dispatch, code_object, function,
-            {args + 2, 3}, 3, FunctionCallAdaptation::FixedArity);
+            {args + 2, 3}, Layout.length(), FunctionCallAdaptation::FixedArity);
         if(target != nullptr)
         {
             MUSTTAIL return target(ARGS);
@@ -5544,9 +5487,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_merge_call_keywords(PARAMS)
     {
-        int8_t callable_reg = pc[1], dict_reg = pc[2];
+        RegisterIndex callable_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex dict_reg = read_operand<Layout, 1>(pc);
         assert(has_native_layout<Dict>(fp[dict_reg]));
         Shape *source_shape = accumulator.is_ptr()
                                   ? accumulator.get_ptr<Object>()->get_shape()
@@ -5566,7 +5511,7 @@ namespace cl
                 MUSTTAIL return propagate_pending_exception(ARGS);
             }
             accumulator = Value::None();
-            START(3);
+            START(Layout.length());
             COMPLETE();
         }
         Value args[] = {accumulator, fp[dict_reg], fp[callable_reg]};
@@ -5577,7 +5522,7 @@ namespace cl
                 : thread->get_machine()->call_keyword_mapping_function();
         DispatchTableEntry target = enter_function_frame_from_positional_args(
             accumulator, thread, fp, pc, dispatch, code_object, function,
-            {args + 2, 3}, 3, FunctionCallAdaptation::FixedArity);
+            {args + 2, 3}, Layout.length(), FunctionCallAdaptation::FixedArity);
         if(target != nullptr)
         {
             MUSTTAIL return target(ARGS);
@@ -5586,11 +5531,15 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_add_call_keyword(PARAMS)
     {
-        int8_t callable_reg = pc[1], dict_reg = pc[2], value_reg = pc[4];
+        RegisterIndex callable_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex dict_reg = read_operand<Layout, 1>(pc);
+        uint32_t key_index = read_operand<Layout, 2>(pc);
+        RegisterIndex value_reg = read_operand<Layout, 3>(pc);
         TValue<String> key = TValue<String>::from_value_assumed(
-            code_object->constant_table[pc[3]].value());
+            code_object->constant_table[key_index].value());
         assert(is_exact_string(thread, key.raw_value()));
         assert(has_native_layout<Dict>(fp[dict_reg]));
         Dict *destination = fp[dict_reg].get_ptr<Dict>();
@@ -5605,7 +5554,7 @@ namespace cl
                 MUSTTAIL return propagate_pending_exception(ARGS);
             }
             accumulator = Value::None();
-            START(5);
+            START(Layout.length());
             COMPLETE();
         }
         Value args[] = {fp[value_reg], key.raw_value(), fp[dict_reg],
@@ -5614,7 +5563,7 @@ namespace cl
             thread->get_machine()->call_keyword_add_function();
         DispatchTableEntry target = enter_function_frame_from_positional_args(
             accumulator, thread, fp, pc, dispatch, code_object, function,
-            {args + 3, 4}, 5, FunctionCallAdaptation::FixedArity);
+            {args + 3, 4}, Layout.length(), FunctionCallAdaptation::FixedArity);
         if(target != nullptr)
         {
             MUSTTAIL return target(ARGS);
@@ -5623,9 +5572,10 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_list_extend(PARAMS)
     {
-        int8_t builder_reg = pc[1];
+        RegisterIndex builder_reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<List>(fp[builder_reg]));
         List *builder = fp[builder_reg].get_ptr<List>();
         assert(builder->get_shape() == thread->get_exact_list_shape());
@@ -5636,14 +5586,14 @@ namespace cl
         {
             builder->extend_from_tuple(thread, source.get_ptr<Tuple>());
             accumulator = Value::None();
-            START(2);
+            START(Layout.length());
             COMPLETE();
         }
         if(source_shape == thread->get_exact_list_shape())
         {
             builder->extend_from_list(thread, source.get_ptr<List>());
             accumulator = Value::None();
-            START(2);
+            START(Layout.length());
             COMPLETE();
         }
 
@@ -5652,7 +5602,7 @@ namespace cl
             thread->get_machine()->list_extend_function();
         DispatchTableEntry target = enter_function_frame_from_positional_args(
             accumulator, thread, fp, pc, dispatch, code_object, function,
-            {args + 1, 2}, 2, FunctionCallAdaptation::FixedArity);
+            {args + 1, 2}, Layout.length(), FunctionCallAdaptation::FixedArity);
         if(target != nullptr)
         {
             MUSTTAIL return target(ARGS);
@@ -5661,10 +5611,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_list_to_tuple(PARAMS)
     {
-        START(2);
-        int8_t reg = pc[1];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         assert(has_native_layout<List>(fp[reg]));
         List *builder = fp[reg].get_ptr<List>();
         assert(builder->get_shape() ==
@@ -5673,15 +5624,17 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_to_exact_tuple_slow(PARAMS)
     {
-        int8_t source_reg = pc[1];
+        RegisterIndex source_reg = read_operand<Layout, 0>(pc);
 
         TValue<Function> function =
             thread->get_machine()->iterable_to_exact_tuple_function();
         DispatchTableEntry target = enter_function_frame_from_positional_args(
             accumulator, thread, fp, pc, dispatch, code_object, function,
-            {fp + source_reg, 1}, 2, FunctionCallAdaptation::FixedArity);
+            {fp + source_reg, 1}, Layout.length(),
+            FunctionCallAdaptation::FixedArity);
         if(target != nullptr)
         {
             MUSTTAIL return target(ARGS);
@@ -5690,15 +5643,17 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_to_exact_list_slow(PARAMS)
     {
-        int8_t source_reg = pc[1];
+        RegisterIndex source_reg = read_operand<Layout, 0>(pc);
 
         TValue<Function> function =
             thread->get_machine()->iterable_to_exact_list_function();
         DispatchTableEntry target = enter_function_frame_from_positional_args(
             accumulator, thread, fp, pc, dispatch, code_object, function,
-            {fp + source_reg, 1}, 2, FunctionCallAdaptation::FixedArity);
+            {fp + source_reg, 1}, Layout.length(),
+            FunctionCallAdaptation::FixedArity);
         if(target != nullptr)
         {
             MUSTTAIL return target(ARGS);
@@ -5707,37 +5662,42 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_to_exact_tuple(PARAMS)
     {
-        Value source = fp[int8_t(pc[1])];
+        RegisterIndex source_reg = read_operand<Layout, 0>(pc);
+        Value source = fp[source_reg];
         if(likely(source.is_ptr() && source.get_ptr<Object>()->get_shape() ==
                                          thread->get_exact_tuple_shape()))
         {
             accumulator = source;
-            START(2);
+            START(Layout.length());
             COMPLETE();
         }
-        MUSTTAIL return op_to_exact_tuple_slow(ARGS);
+        MUSTTAIL return op_to_exact_tuple_slow<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_to_exact_list(PARAMS)
     {
-        Value source = fp[int8_t(pc[1])];
+        RegisterIndex source_reg = read_operand<Layout, 0>(pc);
+        Value source = fp[source_reg];
         if(likely(source.is_ptr() && source.get_ptr<Object>()->get_shape() ==
                                          thread->get_exact_list_shape()))
         {
             accumulator = source;
-            START(2);
+            START(Layout.length());
             COMPLETE();
         }
-        MUSTTAIL return op_to_exact_list_slow(ARGS);
+        MUSTTAIL return op_to_exact_list_slow<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_tuple(PARAMS)
     {
-        START(3);
-        int8_t reg = pc[1];
-        uint8_t n_items = pc[2];
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t n_items = read_operand<Layout, 1>(pc);
 
         accumulator =
             Tuple::from_frame_arguments(thread, fp, reg, n_items).raw_value();
@@ -5745,10 +5705,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_binary_slice(PARAMS)
     {
-        START(2);
-        int8_t start_reg = pc[1];
+        START(Layout.length());
+        RegisterIndex start_reg = read_operand<Layout, 0>(pc);
 
         accumulator =
             make_slice(thread, fp[start_reg], accumulator, Value::None())
@@ -5757,11 +5718,12 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_ternary_slice(PARAMS)
     {
-        START(3);
-        int8_t start_reg = pc[1];
-        int8_t stop_reg = pc[2];
+        START(Layout.length());
+        RegisterIndex start_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex stop_reg = read_operand<Layout, 1>(pc);
 
         accumulator =
             make_slice(thread, fp[start_reg], fp[stop_reg], accumulator)
@@ -5771,29 +5733,32 @@ namespace cl
     }
 
     [[nodiscard]] NOINLINE static Expected<TValue<Dict>>
-    create_dict_literal(ThreadState *thread, Value *fp, int8_t reg,
-                        uint8_t n_items)
+    create_dict_literal(ThreadState *thread, Value *fp, RegisterIndex reg,
+                        uint32_t n_items)
     {
         // Insertion may execute __hash__ or __eq__ and run reclamation. The
         // inputs are in the published caller frame, but the partial dictionary
         // is not in that frame or the accumulator yet.
         StackRoot<TValue<Dict>> dict(thread,
                                      thread->make_object_value<Dict>(thread));
-        for(uint8_t idx = 0; idx < n_items; ++idx)
+        for(uint32_t idx = 0; idx < n_items; ++idx)
         {
-            Value key = fp[int32_t(reg) - int32_t(idx) * 2];
-            Value value = fp[int32_t(reg) - int32_t(idx) * 2 - 1];
+            Value key = fp[reg - int32_t(idx) * 2];
+            Value value = fp[reg - int32_t(idx) * 2 - 1];
             CL_TRY(dict.extract()->set_item(thread, key, value));
         }
         return Expected<TValue<Dict>>::ok(dict.value());
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_dict(PARAMS)
     {
-        START(3);
+        START(Layout.length());
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        uint32_t n_items = read_operand<Layout, 1>(pc);
         publish_native_frame(thread, fp, code_object);
         Expected<TValue<Dict>> dict =
-            create_dict_literal(thread, fp, int8_t(pc[1]), pc[2]);
+            create_dict_literal(thread, fp, reg, n_items);
         if(unlikely(dict.has_exception()))
         {
             accumulator = Value::None();
@@ -5809,11 +5774,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_create_class(PARAMS)
     {
-        static constexpr uint32_t create_class_instr_len = 3;
-        uint8_t body_const_offset = pc[1];
-        int8_t first_arg_reg = pc[2];
+        uint32_t body_const_offset = read_operand<Layout, 0>(pc);
+        RegisterIndex first_arg_reg = read_operand<Layout, 1>(pc);
         TValue<CodeObject> body_code = TValue<CodeObject>::from_value_assumed(
             code_object->constant_table[body_const_offset].value());
 
@@ -5821,12 +5786,13 @@ namespace cl
                ClassBodyParameterCount);
         enter_code_object_frame_from_prepared_args(
             fp, pc, code_object, body_code.extract(), first_arg_reg,
-            create_class_instr_len);
+            Layout.length());
 
         START(0);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &>
     static INTERP_CC Value op_build_class(PARAMS)
     {
         Expected<Value> built_class =
@@ -5849,9 +5815,10 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_check_init_returned_none(PARAMS)
     {
-        START(1);
+        START(Layout.length());
         if(unlikely(accumulator != Value::None()))
         {
             MUSTTAIL return init_returned_non_none_error(ARGS);
@@ -5860,42 +5827,39 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static ALWAYSINLINE INTERP_CC Value op_jump(PARAMS)
     {
-        int16_t rel_target = read_int16_le(&pc[1]);
-        pc += 3;
+        int32_t rel_target = read_operand<Layout, 0>(pc);
+        pc += Layout.length();
         pc += rel_target;
 
         START(0);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static ALWAYSINLINE INTERP_CC Value op_jump_if_true(PARAMS)
     {
         if(unlikely((accumulator.as.integer & value_ptr_mask) != 0))
         {
             MUSTTAIL return op_truthiness_dispatch<
-                TruthinessCompletion::JumpTrue>(ARGS);
+                Layout, TruthinessCompletion::JumpTrue>(ARGS);
         }
-        const uint8_t *offset = pc + 3;
-        pc += 5;
-        if(accumulator.is_truthy())
-            pc += read_int16_le(offset);
+        advance_conditional_jump<Layout>(pc, accumulator.is_truthy());
         START(0);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static ALWAYSINLINE INTERP_CC Value op_jump_if_false(PARAMS)
     {
         if(unlikely((accumulator.as.integer & value_ptr_mask) != 0))
         {
             MUSTTAIL return op_truthiness_dispatch<
-                TruthinessCompletion::JumpFalse>(ARGS);
+                Layout, TruthinessCompletion::JumpFalse>(ARGS);
         }
-        const uint8_t *offset = pc + 3;
-        pc += 5;
-        if(accumulator.is_falsy())
-            pc += read_int16_le(offset);
+        advance_conditional_jump<Layout>(pc, accumulator.is_falsy());
         START(0);
         COMPLETE();
     }
@@ -5910,67 +5874,73 @@ namespace cl
         MUSTTAIL return Resume(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_loop_jump(PARAMS)
     {
         if(unlikely(thread->safepoint_requested()))
-            MUSTTAIL return op_loop_safepoint_slow<op_jump>(ARGS);
-        MUSTTAIL return op_jump(ARGS);
+            MUSTTAIL return op_loop_safepoint_slow<op_jump<Layout>>(ARGS);
+        MUSTTAIL return op_jump<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_loop_jump_if_true(PARAMS)
     {
         if(unlikely(thread->safepoint_requested()))
-            MUSTTAIL return op_loop_safepoint_slow<op_jump_if_true>(ARGS);
-        MUSTTAIL return op_jump_if_true(ARGS);
+            MUSTTAIL return op_loop_safepoint_slow<op_jump_if_true<Layout>>(
+                ARGS);
+        MUSTTAIL return op_jump_if_true<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_loop_jump_if_false(PARAMS)
     {
         if(unlikely(thread->safepoint_requested()))
-            MUSTTAIL return op_loop_safepoint_slow<op_jump_if_false>(ARGS);
-        MUSTTAIL return op_jump_if_false(ARGS);
+            MUSTTAIL return op_loop_safepoint_slow<op_jump_if_false<Layout>>(
+                ARGS);
+        MUSTTAIL return op_jump_if_false<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_jump_if_equal_smi(PARAMS)
     {
-        int8_t expected = pc[1];
-        int16_t rel_target = read_int16_le(&pc[2]);
-        pc += 4;
-        if(accumulator == Value::from_smi(expected))
-        {
-            pc += rel_target;
-        }
+        Value expected = Value::from_smi(read_operand<Layout, 0>(pc));
+        advance_conditional_jump<Layout>(pc, accumulator == expected);
 
         START(0);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &>
     static INTERP_CC Value op_raise_assertion_error(PARAMS)
     {
         MUSTTAIL return assertion_error(ARGS);
     }
 
+    template <const BytecodeFormatInfo &>
     static INTERP_CC Value op_raise_assertion_error_with_message(PARAMS)
     {
         MUSTTAIL return assertion_error_with_message(ARGS);
     }
 
+    template <const BytecodeFormatInfo &>
     static INTERP_CC Value op_raise_unwind(PARAMS)
     {
         MUSTTAIL return raise_unwind(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_raise_unwind_with_context(PARAMS)
     {
-        MUSTTAIL return raise_unwind_with_context(ARGS);
+        MUSTTAIL return raise_unwind_with_context<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &>
     static INTERP_CC Value op_raise_bare(PARAMS)
     {
         MUSTTAIL return raise_bare(ARGS);
     }
 
-    template <Bytecode Op>
+    template <const BytecodeFormatInfo &Layout, Bytecode Op>
     [[nodiscard]] static Expected<DispatchTableEntry>
     enter_generic_call(Value &accumulator, ThreadState *thread, Value *&fp,
                        const uint8_t *&pc, void *&dispatch,
@@ -5980,63 +5950,64 @@ namespace cl
                                 Op == Bytecode::CallMethodKeyword;
         constexpr bool keyword =
             Op == Bytecode::CallKeyword || Op == Bytecode::CallMethodKeyword;
-        constexpr uint32_t call_instr_len = bytecode_length(Op);
 
+        constexpr size_t count_idx = method ? 1 : 2;
+        RegisterIndex callable_reg = read_operand<Layout, 0>(pc);
         ResolvedCallTarget target = CL_TRY(resolve_call_with_reentry(
-            thread, fp, pc, code_object, accumulator, fp[int8_t(pc[1])]));
-        int32_t first_arg_reg = method ? int8_t(pc[1]) - 1 : int8_t(pc[2]);
-        uint32_t n_args = pc[method ? 2 : 3];
-        const bool has_receiver = !target.receiver.is_not_present();
+            thread, fp, pc, code_object, accumulator, fp[callable_reg]));
+        RegisterIndex first_arg_reg;
         if constexpr(method)
         {
             // Only a split function binding can supply a saved receiver, and
             // that function resolves through the guarded fast path.
-            assert(fp[first_arg_reg].is_not_present());
+            assert(fp[callable_reg - 1].is_not_present());
+            first_arg_reg = callable_reg - 2;
         }
+        else
+        {
+            first_arg_reg = read_operand<Layout, 1>(pc);
+        }
+        uint32_t n_args = read_operand<Layout, count_idx>(pc);
         CallTargetDescriptor binding{target.function, {}};
-        FunctionCallInlineCache positional;
-        KeywordCallInlineCache named;
+        PositionalCallArguments args{fp + first_arg_reg, n_args,
+                                     target.receiver};
         if constexpr(keyword)
         {
-            uint8_t keyword_names_idx = pc[method ? 5 : 6];
+            RegisterIndex first_kw_value_reg =
+                read_operand<Layout, count_idx + 1>(pc);
+            uint32_t n_kw_args = read_operand<Layout, count_idx + 2>(pc);
+            uint32_t keyword_names_idx =
+                read_operand<Layout, count_idx + 3>(pc);
+            KeywordCallInlineCache named;
             CL_TRY(build_and_populate_keyword_call_cache(
                 thread, nullptr, named, binding,
                 code_object->constant_table[keyword_names_idx].value(),
-                n_args + has_receiver, pc[method ? 4 : 5]));
-        }
-        else
-        {
-            CL_TRY(build_and_populate_positional_call_cache(
-                thread, nullptr, positional, binding, n_args + has_receiver));
-        }
-
-        PositionalCallArguments args{fp + first_arg_reg - (method ? 1 : 0),
-                                     n_args, target.receiver};
-
-        if constexpr(keyword)
-        {
+                args.size(), n_kw_args));
             return Expected<DispatchTableEntry>::ok(
                 enter_function_frame_from_keyword_args(
                     accumulator, thread, fp, pc, dispatch, code_object, named,
-                    args, int8_t(pc[method ? 3 : 4]), pc[method ? 4 : 5],
-                    pc[method ? 5 : 6], call_instr_len));
+                    args, first_kw_value_reg, n_kw_args, keyword_names_idx,
+                    Layout.length()));
         }
         else
         {
+            FunctionCallInlineCache positional;
+            CL_TRY(build_and_populate_positional_call_cache(
+                thread, nullptr, positional, binding, args.size()));
             return Expected<DispatchTableEntry>::ok(
                 enter_positional_call_from_cache(
                     accumulator, thread, fp, pc, dispatch, code_object,
-                    positional, args, call_instr_len));
+                    positional, args, Layout.length()));
         }
     }
 
-    template <Bytecode Op>
+    template <const BytecodeFormatInfo &Layout, Bytecode Op>
     NOINLINE static INTERP_CC Value op_call_generic(PARAMS)
     {
         DispatchTableEntry jit_entry;
         INTERP_TRY(assign_dispatch_entry(
-            enter_generic_call<Op>(accumulator, thread, fp, pc, dispatch,
-                                   code_object),
+            enter_generic_call<Layout, Op>(accumulator, thread, fp, pc,
+                                           dispatch, code_object),
             jit_entry));
         if(jit_entry != nullptr)
         {
@@ -6046,19 +6017,20 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_call_positional_cached(PARAMS)
     {
-        static constexpr uint32_t call_instr_len = 5;
-        int8_t first_arg_reg = pc[2];
-        uint32_t n_args = pc[3];
+        RegisterIndex first_arg_reg = read_operand<Layout, 1>(pc);
+        uint32_t n_args = read_operand<Layout, 2>(pc);
         FunctionCallInlineCache &call_cache =
-            code_object->inline_caches.function_call_caches[pc[4]];
+            code_object->inline_caches
+                .function_call_caches[read_operand<Layout, 3>(pc)];
         Value receiver =
-            call_receiver(fp[int8_t(pc[1])], call_cache.receiver_binding,
-                          Value::not_present());
+            call_receiver(fp[read_operand<Layout, 0>(pc)],
+                          call_cache.receiver_binding, Value::not_present());
         DispatchTableEntry jit_entry = enter_positional_call_from_cache(
             accumulator, thread, fp, pc, dispatch, code_object, call_cache,
-            {fp + first_arg_reg, n_args, receiver}, call_instr_len);
+            {fp + first_arg_reg, n_args, receiver}, Layout.length());
         if(jit_entry != nullptr)
         {
             MUSTTAIL return jit_entry(ARGS);
@@ -6067,76 +6039,81 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_call_positional_miss(PARAMS)
     {
-        Value callable = fp[int8_t(pc[1])];
-        uint8_t n_args = pc[3];
+        Value callable = fp[read_operand<Layout, 0>(pc)];
+        uint32_t n_args = read_operand<Layout, 2>(pc);
         FunctionCallInlineCache &cache =
-            code_object->inline_caches.function_call_caches[pc[4]];
+            code_object->inline_caches
+                .function_call_caches[read_operand<Layout, 3>(pc)];
         std::optional<CallTargetDescriptor> target;
         INTERP_TRY(lookup_guarded_call_target(thread, callable, target));
         if(!target)
         {
-            MUSTTAIL return op_call_generic<Bytecode::CallPositional>(ARGS);
+            MUSTTAIL return op_call_generic<Layout, Bytecode::CallPositional>(
+                ARGS);
         }
         INTERP_TRY(build_and_populate_positional_call_cache(
             thread, code_object, cache, *target, n_args));
-        MUSTTAIL return op_call_positional_cached(ARGS);
+        MUSTTAIL return op_call_positional_cached<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_call_positional_shape(PARAMS)
     {
-        Value callable = fp[int8_t(pc[1])];
-        uint8_t n_args = pc[3];
+        Value callable = fp[read_operand<Layout, 0>(pc)];
+        uint32_t n_args = read_operand<Layout, 2>(pc);
         const FunctionCallInlineCache &cache =
-            code_object->inline_caches.function_call_caches[pc[4]];
+            code_object->inline_caches
+                .function_call_caches[read_operand<Layout, 3>(pc)];
         if(cache.guard.matches_shape(callable, n_args, cache.n_args))
         {
-            MUSTTAIL return op_call_positional_cached(ARGS);
+            MUSTTAIL return op_call_positional_cached<Layout>(ARGS);
         }
-        MUSTTAIL return op_call_positional_miss(ARGS);
+        MUSTTAIL return op_call_positional_miss<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_code_object(PARAMS)
     {
-        static constexpr uint32_t call_instr_len = 4;
-        uint8_t const_offset = pc[1];
-        int8_t first_arg_reg = pc[2];
-        uint8_t n_args = pc[3];
+        uint32_t const_offset = read_operand<Layout, 0>(pc);
+        RegisterIndex first_arg_reg = read_operand<Layout, 1>(pc);
+        uint32_t n_args = read_operand<Layout, 2>(pc);
         CodeObject *target_code_object = native_cast<CodeObject>(
             code_object->constant_table[const_offset].value());
         assert(n_args == target_code_object->function_signature.n_parameters);
         (void)n_args;
         enter_code_object_frame_from_prepared_args(
             fp, pc, code_object, target_code_object, first_arg_reg,
-            call_instr_len);
+            Layout.length());
 
         START(0);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_positional(PARAMS)
     {
-        static constexpr uint32_t call_instr_len = 5;
-        int8_t callable_reg = pc[1];
-        int8_t first_arg_reg = pc[2];
-        uint8_t n_args = pc[3];
-        uint8_t cache_idx = pc[4];
+        RegisterIndex callable_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex first_arg_reg = read_operand<Layout, 1>(pc);
+        uint32_t n_args = read_operand<Layout, 2>(pc);
+        uint32_t cache_idx = read_operand<Layout, 3>(pc);
         Value fun = fp[callable_reg];
         FunctionCallInlineCache &cache =
             code_object->inline_caches.function_call_caches[cache_idx];
 
         if(unlikely(!cache.guard.matches_exact(fun, n_args, cache.n_args)))
         {
-            MUSTTAIL return op_call_positional_shape(ARGS);
+            MUSTTAIL return op_call_positional_shape<Layout>(ARGS);
         }
         if(unlikely(cache.adaptation != FunctionCallAdaptation::FixedArity))
         {
-            MUSTTAIL return op_call_positional_cached(ARGS);
+            MUSTTAIL return op_call_positional_cached<Layout>(ARGS);
         }
         DispatchTableEntry jit_entry = enter_fixed_positional_call_from_cache(
             accumulator, thread, fp, pc, dispatch, code_object, cache,
-            {fp + first_arg_reg, n_args}, call_instr_len);
+            {fp + first_arg_reg, n_args}, Layout.length());
         if(jit_entry != nullptr)
         {
             MUSTTAIL return jit_entry(ARGS);
@@ -6145,18 +6122,14 @@ namespace cl
         COMPLETE();
     }
 
-    template <ExpandedCallCacheUse CacheUse>
-    [[nodiscard]] static Expected<DispatchTableEntry>
+    template <const BytecodeFormatInfo &Layout, ExpandedCallCacheUse CacheUse>
+    [[nodiscard]] ALWAYSINLINE static Expected<DispatchTableEntry>
     enter_resolved_expanded_call(Value &accumulator, ThreadState *thread,
                                  Value *&fp, const uint8_t *&pc,
                                  void *&dispatch, CodeObject *&code_object,
                                  ExpandedCallInlineCache &cache, Value receiver)
     {
-        constexpr uint32_t call_instr_len =
-            bytecode_length(Bytecode::CallExpanded);
-        static_assert(call_instr_len ==
-                      bytecode_length(Bytecode::CallMethodExpanded));
-        int32_t containers_reg = int8_t(pc[2]);
+        RegisterIndex containers_reg = read_operand<Layout, 1>(pc);
         TValue<Tuple> positional =
             TValue<Tuple>::from_value_assumed(fp[containers_reg]);
         TValue<Dict> keywords =
@@ -6172,10 +6145,11 @@ namespace cl
         CL_TRY(enter_function_frame_from_expanded_args<CacheUse>(
             accumulator, thread, fp, pc, dispatch, code_object, cache,
             ExpandedCallPositionalArguments{positional, receiver}, keywords,
-            call_instr_len, jit_entry));
+            Layout.length(), jit_entry));
         return Expected<DispatchTableEntry>::ok(jit_entry);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     [[nodiscard]] NOINLINE static Expected<DispatchTableEntry>
     enter_uncached_expanded_call(Value &accumulator, ThreadState *thread,
                                  Value *&fp, const uint8_t *&pc,
@@ -6188,48 +6162,53 @@ namespace cl
         populate_expanded_call_cache(
             thread, nullptr, uncached,
             CallTargetDescriptor{resolved.function, {}});
-        return enter_resolved_expanded_call<ExpandedCallCacheUse::Temporary>(
+        return enter_resolved_expanded_call<Layout,
+                                            ExpandedCallCacheUse::Temporary>(
             accumulator, thread, fp, pc, dispatch, code_object, uncached,
             resolved.receiver);
     }
 
+    template <const BytecodeFormatInfo &Layout, Bytecode Op>
     [[nodiscard]] static Expected<DispatchTableEntry>
     enter_expanded_call(Value &accumulator, ThreadState *thread, Value *&fp,
                         const uint8_t *&pc, void *&dispatch,
                         CodeObject *&code_object)
     {
-        int32_t target_reg = int8_t(pc[1]);
+        RegisterIndex target_reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value callable = fp[target_reg];
-        Value receiver = Bytecode(pc[0]) == Bytecode::CallMethodExpanded
+        Value receiver = Op == Bytecode::CallMethodExpanded
                              ? fp[target_reg - 1]
                              : Value::not_present();
         ExpandedCallInlineCache &cache =
-            code_object->inline_caches.expanded_call_caches[pc[4]];
+            code_object->inline_caches.expanded_call_caches[cache_idx];
         if(!cache.guard.matches(callable))
         {
             auto target = CL_TRY(resolve_call_target(thread, callable));
             if(!target)
             {
                 assert(receiver.is_not_present());
-                return enter_uncached_expanded_call(accumulator, thread, fp, pc,
-                                                    dispatch, code_object,
-                                                    callable);
+                return enter_uncached_expanded_call<Layout>(
+                    accumulator, thread, fp, pc, dispatch, code_object,
+                    callable);
             }
             populate_expanded_call_cache(thread, code_object, cache, *target);
         }
 
         receiver = call_receiver(callable, cache.receiver_binding, receiver);
-        return enter_resolved_expanded_call<ExpandedCallCacheUse::CallSite>(
+        return enter_resolved_expanded_call<Layout,
+                                            ExpandedCallCacheUse::CallSite>(
             accumulator, thread, fp, pc, dispatch, code_object, cache,
             receiver);
     }
 
+    template <const BytecodeFormatInfo &Layout, Bytecode Op>
     NOINLINE static INTERP_CC Value op_call_expanded(PARAMS)
     {
         DispatchTableEntry jit_entry;
         INTERP_TRY(assign_dispatch_entry(
-            enter_expanded_call(accumulator, thread, fp, pc, dispatch,
-                                code_object),
+            enter_expanded_call<Layout, Op>(accumulator, thread, fp, pc,
+                                            dispatch, code_object),
             jit_entry));
         if(jit_entry != nullptr)
         {
@@ -6239,22 +6218,24 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_call_keyword_cached(PARAMS)
     {
-        static constexpr uint32_t call_instr_len = 8;
-        int8_t first_arg_reg = pc[2];
-        uint32_t n_pos_args = pc[3];
-        int8_t first_kw_value_reg = pc[4];
-        uint8_t n_kw_args = pc[5];
-        uint8_t keyword_names_idx = pc[6];
+        RegisterIndex first_arg_reg = read_operand<Layout, 1>(pc);
+        uint32_t n_pos_args = read_operand<Layout, 2>(pc);
+        RegisterIndex first_kw_value_reg = read_operand<Layout, 3>(pc);
+        uint32_t n_kw_args = read_operand<Layout, 4>(pc);
+        uint32_t keyword_names_idx = read_operand<Layout, 5>(pc);
         KeywordCallInlineCache &cache =
-            code_object->inline_caches.keyword_call_caches[pc[7]];
-        Value receiver = call_receiver(
-            fp[int8_t(pc[1])], cache.receiver_binding, Value::not_present());
+            code_object->inline_caches
+                .keyword_call_caches[read_operand<Layout, 6>(pc)];
+        Value receiver =
+            call_receiver(fp[read_operand<Layout, 0>(pc)],
+                          cache.receiver_binding, Value::not_present());
         DispatchTableEntry jit_entry = enter_function_frame_from_keyword_args(
             accumulator, thread, fp, pc, dispatch, code_object, cache,
             {fp + first_arg_reg, n_pos_args, receiver}, first_kw_value_reg,
-            n_kw_args, keyword_names_idx, call_instr_len);
+            n_kw_args, keyword_names_idx, Layout.length());
         if(jit_entry != nullptr)
         {
             MUSTTAIL return jit_entry(ARGS);
@@ -6263,49 +6244,55 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_call_keyword_miss(PARAMS)
     {
-        Value callable = fp[int8_t(pc[1])];
-        uint8_t n_pos_args = pc[3];
-        uint8_t n_kw_args = pc[5];
-        Value keyword_names = code_object->constant_table[pc[6]].value();
+        Value callable = fp[read_operand<Layout, 0>(pc)];
+        uint32_t n_pos_args = read_operand<Layout, 2>(pc);
+        uint32_t n_kw_args = read_operand<Layout, 4>(pc);
+        Value keyword_names =
+            code_object->constant_table[read_operand<Layout, 5>(pc)].value();
         KeywordCallInlineCache &cache =
-            code_object->inline_caches.keyword_call_caches[pc[7]];
+            code_object->inline_caches
+                .keyword_call_caches[read_operand<Layout, 6>(pc)];
         std::optional<CallTargetDescriptor> target;
         INTERP_TRY(lookup_guarded_call_target(thread, callable, target));
         if(!target)
         {
-            MUSTTAIL return op_call_generic<Bytecode::CallKeyword>(ARGS);
+            MUSTTAIL return op_call_generic<Layout, Bytecode::CallKeyword>(
+                ARGS);
         }
         INTERP_TRY(build_and_populate_keyword_call_cache(
             thread, code_object, cache, *target, keyword_names, n_pos_args,
             n_kw_args));
-        MUSTTAIL return op_call_keyword_cached(ARGS);
+        MUSTTAIL return op_call_keyword_cached<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_call_keyword_shape(PARAMS)
     {
-        Value callable = fp[int8_t(pc[1])];
-        uint8_t n_pos_args = pc[3];
+        Value callable = fp[read_operand<Layout, 0>(pc)];
+        uint32_t n_pos_args = read_operand<Layout, 2>(pc);
         const KeywordCallInlineCache &cache =
-            code_object->inline_caches.keyword_call_caches[pc[7]];
+            code_object->inline_caches
+                .keyword_call_caches[read_operand<Layout, 6>(pc)];
         if(cache.guard.matches_shape(callable, n_pos_args, cache.n_pos_args))
         {
-            MUSTTAIL return op_call_keyword_cached(ARGS);
+            MUSTTAIL return op_call_keyword_cached<Layout>(ARGS);
         }
-        MUSTTAIL return op_call_keyword_miss(ARGS);
+        MUSTTAIL return op_call_keyword_miss<Layout>(ARGS);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_keyword(PARAMS)
     {
-        static constexpr uint32_t call_instr_len = 8;
-        int8_t callable_reg = pc[1];
-        int8_t first_arg_reg = pc[2];
-        uint8_t n_pos_args = pc[3];
-        int8_t first_kw_value_reg = pc[4];
-        uint8_t n_kw_args = pc[5];
-        uint8_t keyword_names_idx = pc[6];
-        uint8_t cache_idx = pc[7];
+        RegisterIndex callable_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex first_arg_reg = read_operand<Layout, 1>(pc);
+        uint32_t n_pos_args = read_operand<Layout, 2>(pc);
+        RegisterIndex first_kw_value_reg = read_operand<Layout, 3>(pc);
+        uint32_t n_kw_args = read_operand<Layout, 4>(pc);
+        uint32_t keyword_names_idx = read_operand<Layout, 5>(pc);
+        uint32_t cache_idx = read_operand<Layout, 6>(pc);
         Value fun = fp[callable_reg];
         KeywordCallInlineCache &cache =
             code_object->inline_caches.keyword_call_caches[cache_idx];
@@ -6313,13 +6300,13 @@ namespace cl
         if(unlikely(!cache.guard.matches_exact(
                fun, n_pos_args, cache.n_pos_args, cache.function != nullptr)))
         {
-            MUSTTAIL return op_call_keyword_shape(ARGS);
+            MUSTTAIL return op_call_keyword_shape<Layout>(ARGS);
         }
 
         DispatchTableEntry jit_entry = enter_function_frame_from_keyword_args(
             accumulator, thread, fp, pc, dispatch, code_object, cache,
             {fp + first_arg_reg, n_pos_args}, first_kw_value_reg, n_kw_args,
-            keyword_names_idx, call_instr_len);
+            keyword_names_idx, Layout.length());
         if(jit_entry != nullptr)
         {
             MUSTTAIL return jit_entry(ARGS);
@@ -6328,13 +6315,12 @@ namespace cl
         COMPLETE();
     }
 
-    template <Bytecode Op>
+    template <const BytecodeFormatInfo &Layout, Bytecode Op>
     NOINLINE static INTERP_CC Value op_call_method_slow(PARAMS)
     {
-        constexpr uint32_t call_instr_len = bytecode_length(Op);
-        int32_t pair_reg = int8_t(pc[1]);
-        int32_t first_arg_reg = pair_reg - 1;
-        uint32_t n_user_args = pc[2];
+        RegisterIndex pair_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex first_arg_reg = pair_reg - 1;
+        uint32_t n_user_args = read_operand<Layout, 1>(pc);
         Value callable = fp[pair_reg];
         Value self = fp[first_arg_reg];
         uint32_t n_args = n_user_args + !self.is_not_present();
@@ -6343,7 +6329,8 @@ namespace cl
         if constexpr(Op == Bytecode::CallMethodPositional)
         {
             FunctionCallInlineCache &cache =
-                code_object->inline_caches.function_call_caches[pc[3]];
+                code_object->inline_caches
+                    .function_call_caches[read_operand<Layout, 2>(pc)];
             if(unlikely(cache.n_args != n_args ||
                         !cache.guard.matches(callable)))
             {
@@ -6352,7 +6339,7 @@ namespace cl
                     lookup_guarded_call_target(thread, callable, target));
                 if(!target)
                 {
-                    MUSTTAIL return op_call_generic<Op>(ARGS);
+                    MUSTTAIL return op_call_generic<Layout, Op>(ARGS);
                 }
                 INTERP_TRY(build_and_populate_positional_call_cache(
                     thread, code_object, cache, *target, n_args));
@@ -6360,16 +6347,17 @@ namespace cl
             self = call_receiver(callable, cache.receiver_binding, self);
             jit_entry = enter_positional_call_from_cache(
                 accumulator, thread, fp, pc, dispatch, code_object, cache,
-                {fp + first_arg_reg - 1, n_user_args, self}, call_instr_len);
+                {fp + first_arg_reg - 1, n_user_args, self}, Layout.length());
         }
         else
         {
             static_assert(Op == Bytecode::CallMethodKeyword);
-            int32_t first_kw_value_reg = int8_t(pc[3]);
-            uint8_t n_kw_args = pc[4];
-            uint8_t keyword_names_idx = pc[5];
+            RegisterIndex first_kw_value_reg = read_operand<Layout, 2>(pc);
+            uint32_t n_kw_args = read_operand<Layout, 3>(pc);
+            uint32_t keyword_names_idx = read_operand<Layout, 4>(pc);
             KeywordCallInlineCache &cache =
-                code_object->inline_caches.keyword_call_caches[pc[6]];
+                code_object->inline_caches
+                    .keyword_call_caches[read_operand<Layout, 5>(pc)];
             if(unlikely(cache.n_pos_args != n_args ||
                         !cache.guard.matches(callable)))
             {
@@ -6380,7 +6368,7 @@ namespace cl
                     lookup_guarded_call_target(thread, callable, target));
                 if(!target)
                 {
-                    MUSTTAIL return op_call_generic<Op>(ARGS);
+                    MUSTTAIL return op_call_generic<Layout, Op>(ARGS);
                 }
                 INTERP_TRY(build_and_populate_keyword_call_cache(
                     thread, code_object, cache, *target, keyword_names, n_args,
@@ -6390,7 +6378,7 @@ namespace cl
             jit_entry = enter_function_frame_from_keyword_args(
                 accumulator, thread, fp, pc, dispatch, code_object, cache,
                 {fp + first_arg_reg - 1, n_user_args, self}, first_kw_value_reg,
-                n_kw_args, keyword_names_idx, call_instr_len);
+                n_kw_args, keyword_names_idx, Layout.length());
         }
         if(jit_entry != nullptr)
         {
@@ -6400,25 +6388,27 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_method_positional(PARAMS)
     {
         constexpr Bytecode op = Bytecode::CallMethodPositional;
-        int32_t pair_reg = int8_t(pc[1]);
-        int32_t first_arg_reg = pair_reg - 1;
-        uint32_t n_args = uint32_t(pc[2]) + 1;
+        RegisterIndex pair_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex first_arg_reg = pair_reg - 1;
+        uint32_t n_args = read_operand<Layout, 1>(pc) + 1;
         FunctionCallInlineCache &cache =
-            code_object->inline_caches.function_call_caches[pc[3]];
+            code_object->inline_caches
+                .function_call_caches[read_operand<Layout, 2>(pc)];
         if(unlikely(
                fp[first_arg_reg].is_not_present() ||
                !cache.guard.matches_exact(fp[pair_reg], n_args, cache.n_args) ||
                cache.adaptation != FunctionCallAdaptation::FixedArity))
         {
-            MUSTTAIL return op_call_method_slow<op>(ARGS);
+            MUSTTAIL return op_call_method_slow<Layout, op>(ARGS);
         }
         assert(cache.receiver_binding == ReceiverBinding::None);
         DispatchTableEntry jit_entry = enter_fixed_positional_call_from_cache(
             accumulator, thread, fp, pc, dispatch, code_object, cache,
-            {fp + first_arg_reg, n_args}, bytecode_length(op));
+            {fp + first_arg_reg, n_args}, Layout.length());
         if(jit_entry != nullptr)
         {
             MUSTTAIL return jit_entry(ARGS);
@@ -6427,26 +6417,29 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_method_keyword(PARAMS)
     {
         constexpr Bytecode op = Bytecode::CallMethodKeyword;
-        int32_t pair_reg = int8_t(pc[1]);
-        int32_t first_arg_reg = pair_reg - 1;
-        uint32_t n_pos_args = uint32_t(pc[2]) + 1;
+        RegisterIndex pair_reg = read_operand<Layout, 0>(pc);
+        RegisterIndex first_arg_reg = pair_reg - 1;
+        uint32_t n_pos_args = read_operand<Layout, 1>(pc) + 1;
         KeywordCallInlineCache &cache =
-            code_object->inline_caches.keyword_call_caches[pc[6]];
+            code_object->inline_caches
+                .keyword_call_caches[read_operand<Layout, 5>(pc)];
         if(unlikely(fp[first_arg_reg].is_not_present() ||
                     !cache.guard.matches_exact(fp[pair_reg], n_pos_args,
                                                cache.n_pos_args,
                                                cache.function != nullptr)))
         {
-            MUSTTAIL return op_call_method_slow<op>(ARGS);
+            MUSTTAIL return op_call_method_slow<Layout, op>(ARGS);
         }
         assert(cache.receiver_binding == ReceiverBinding::None);
         DispatchTableEntry jit_entry = enter_function_frame_from_keyword_args(
             accumulator, thread, fp, pc, dispatch, code_object, cache,
-            {fp + first_arg_reg, n_pos_args}, int8_t(pc[3]), pc[4], pc[5],
-            bytecode_length(op));
+            {fp + first_arg_reg, n_pos_args}, read_operand<Layout, 2>(pc),
+            read_operand<Layout, 3>(pc), read_operand<Layout, 4>(pc),
+            Layout.length());
         if(jit_entry != nullptr)
         {
             MUSTTAIL return jit_entry(ARGS);
@@ -6473,7 +6466,7 @@ namespace cl
     template <uint32_t NUserArgs>
     static ALWAYSINLINE bool
     special_method_cache_matches(const OperatorInlineCache &cache, Value *fp,
-                                 int32_t receiver_reg, Value receiver)
+                                 RegisterIndex receiver_reg, Value receiver)
     {
         static_assert(NUserArgs <= 3);
         if(cache.trusted_handler.is_null())
@@ -6499,7 +6492,7 @@ namespace cl
     template <uint32_t NUserArgs>
     static ALWAYSINLINE Value invoke_special_method_trusted_handler(
         ThreadState *thread, const OperatorInlineCache &cache, Value *fp,
-        int32_t receiver_reg, Value receiver)
+        RegisterIndex receiver_reg, Value receiver)
     {
         static_assert(NUserArgs <= 2);
         if constexpr(NUserArgs == 0)
@@ -6520,7 +6513,8 @@ namespace cl
     call_special_method_with_reentry(ThreadState *thread, Value *fp,
                                      const uint8_t *&pc,
                                      CodeObject *&code_object,
-                                     Value &accumulator, int32_t receiver_reg,
+                                     Value &accumulator,
+                                     RegisterIndex receiver_reg,
                                      const AttributeReadDescriptor &descriptor)
     {
         return with_interpreter_reentry(
@@ -6538,16 +6532,13 @@ namespace cl
             });
     }
 
-    template <uint32_t NUserArgs>
+    template <const BytecodeFormatInfo &Layout, uint32_t NUserArgs>
     NOINLINE static INTERP_CC Value op_call_special_method_slow(PARAMS)
     {
         static_assert(NUserArgs <= 3);
-        static constexpr uint32_t call_instr_len = 6;
-        int32_t receiver_reg = int8_t(pc[1]);
-        uint8_t const_offset = pc[2];
-        uint8_t cache_idx = pc[3];
-        uint8_t missing_exception_type_idx = pc[4];
-        uint8_t missing_exception_message_idx = pc[5];
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        uint32_t const_offset = read_operand<Layout, 1>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[receiver_reg];
         TValue<String> method_name = TValue<String>::from_value_assumed(
             code_object->constant_table[const_offset].value());
@@ -6562,6 +6553,9 @@ namespace cl
                                                        callable, self);
         if(unlikely(target_status == MethodCallTargetStatus::Missing))
         {
+            uint32_t missing_exception_type_idx = read_operand<Layout, 3>(pc);
+            uint32_t missing_exception_message_idx =
+                read_operand<Layout, 4>(pc);
             TValue<ClassObject> exception_type =
                 TValue<ClassObject>::from_value_assumed(
                     code_object->constant_table[missing_exception_type_idx]
@@ -6591,7 +6585,7 @@ namespace cl
                 MUSTTAIL return propagate_pending_exception(ARGS);
             }
             accumulator = call.value;
-            pc += call_instr_len;
+            pc += Layout.length();
             START(0);
             COMPLETE();
         }
@@ -6663,7 +6657,7 @@ namespace cl
                     START(0);
                     COMPLETE();
                 }
-                pc += call_instr_len;
+                pc += Layout.length();
                 START(0);
                 COMPLETE();
             }
@@ -6684,7 +6678,7 @@ namespace cl
         DispatchTableEntry jit_entry =
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object, function,
-                {fp + receiver_reg - 1, NUserArgs, self}, call_instr_len,
+                {fp + receiver_reg - 1, NUserArgs, self}, Layout.length(),
                 adaptation);
         if(jit_entry != nullptr)
         {
@@ -6696,13 +6690,12 @@ namespace cl
         }
     }
 
-    template <uint32_t NUserArgs>
+    template <const BytecodeFormatInfo &Layout, uint32_t NUserArgs>
     NOINLINE static INTERP_CC Value op_call_special_method_trusted(PARAMS)
     {
         static_assert(NUserArgs <= 2);
-        static constexpr uint32_t call_instr_len = 6;
-        int32_t receiver_reg = int8_t(pc[1]);
-        uint8_t cache_idx = pc[3];
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[receiver_reg];
         OperatorInlineCache &cache =
             code_object->inline_caches.operator_caches[cache_idx];
@@ -6721,18 +6714,17 @@ namespace cl
             START(0);
             COMPLETE();
         }
-        pc += call_instr_len;
+        pc += Layout.length();
         START(0);
         COMPLETE();
     }
 
-    template <uint32_t NUserArgs>
+    template <const BytecodeFormatInfo &Layout, uint32_t NUserArgs>
     NOINLINE static INTERP_CC Value op_call_special_method_adapted(PARAMS)
     {
         static_assert(NUserArgs <= 3);
-        static constexpr uint32_t call_instr_len = 6;
-        int32_t receiver_reg = int8_t(pc[1]);
-        uint8_t cache_idx = pc[3];
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[receiver_reg];
         OperatorInlineCache &cache =
             code_object->inline_caches.operator_caches[cache_idx];
@@ -6745,7 +6737,7 @@ namespace cl
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
                 TValue<Function>::from_oop(cache.function),
-                {fp + receiver_reg - 1, NUserArgs, self}, call_instr_len,
+                {fp + receiver_reg - 1, NUserArgs, self}, Layout.length(),
                 cache.adaptation);
         if(jit_entry != nullptr)
         {
@@ -6755,76 +6747,39 @@ namespace cl
         COMPLETE();
     }
 
-#define DEFINE_CALL_SPECIAL_METHOD_HANDLER(NUserArgs)                          \
-    static INTERP_CC Value op_call_special_method##NUserArgs(PARAMS)           \
-    {                                                                          \
-        static constexpr uint32_t call_instr_len = 6;                          \
-        int32_t receiver_reg = int8_t(pc[1]);                                  \
-        uint8_t cache_idx = pc[3];                                             \
-        Value receiver = fp[receiver_reg];                                     \
-        OperatorInlineCache &cache =                                           \
-            code_object->inline_caches.operator_caches[cache_idx];             \
-        if(unlikely(!special_method_cache_matches<NUserArgs>(                  \
-               cache, fp, receiver_reg, receiver)))                            \
-        {                                                                      \
-            MUSTTAIL return op_call_special_method_slow<NUserArgs>(ARGS);      \
-        }                                                                      \
-                                                                               \
-        if(!cache.trusted_handler.is_null())                                   \
-        {                                                                      \
-            MUSTTAIL return op_call_special_method_trusted<NUserArgs>(ARGS);   \
-        }                                                                      \
-                                                                               \
-        if(unlikely(cache.function == nullptr))                                \
-        {                                                                      \
-            MUSTTAIL return op_call_special_method_slow<NUserArgs>(ARGS);      \
-        }                                                                      \
-                                                                               \
-        if(unlikely(cache.adaptation != FunctionCallAdaptation::FixedArity))   \
-        {                                                                      \
-            MUSTTAIL return op_call_special_method_adapted<NUserArgs>(ARGS);   \
-        }                                                                      \
-                                                                               \
-        Value self = cache.has_self ? receiver : Value::not_present();         \
-        DispatchTableEntry jit_entry =                                         \
-            enter_function_frame_from_positional_args(                         \
-                accumulator, thread, fp, pc, dispatch, code_object,            \
-                TValue<Function>::from_oop(cache.function),                    \
-                {fp + receiver_reg - 1, NUserArgs, self}, call_instr_len,      \
-                FunctionCallAdaptation::FixedArity);                           \
-        if(jit_entry != nullptr)                                               \
-        {                                                                      \
-            MUSTTAIL return jit_entry(ARGS);                                   \
-        }                                                                      \
-        START(0);                                                              \
-        COMPLETE();                                                            \
-    }
-
-    DEFINE_CALL_SPECIAL_METHOD_HANDLER(0)
-    DEFINE_CALL_SPECIAL_METHOD_HANDLER(1)
-    DEFINE_CALL_SPECIAL_METHOD_HANDLER(2)
-
-#undef DEFINE_CALL_SPECIAL_METHOD_HANDLER
-
-    static INTERP_CC Value op_call_special_method3(PARAMS)
+    template <const BytecodeFormatInfo &Layout, uint32_t NUserArgs>
+    static INTERP_CC Value op_call_special_method(PARAMS)
     {
-        static constexpr uint32_t call_instr_len = 6;
-        int32_t receiver_reg = int8_t(pc[1]);
-        uint8_t cache_idx = pc[3];
+        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value receiver = fp[receiver_reg];
         OperatorInlineCache &cache =
             code_object->inline_caches.operator_caches[cache_idx];
-        if(unlikely(!special_method_cache_matches<3>(cache, fp, receiver_reg,
-                                                     receiver) ||
-                    cache.function == nullptr))
+        if(unlikely(!special_method_cache_matches<NUserArgs>(
+               cache, fp, receiver_reg, receiver)))
         {
-            MUSTTAIL return op_call_special_method_slow<3>(ARGS);
+            MUSTTAIL return op_call_special_method_slow<Layout, NUserArgs>(
+                ARGS);
+        }
+        if constexpr(NUserArgs < 3)
+        {
+            if(!cache.trusted_handler.is_null())
+            {
+                MUSTTAIL return op_call_special_method_trusted<Layout,
+                                                               NUserArgs>(ARGS);
+            }
+        }
+        if(unlikely(cache.function == nullptr))
+        {
+            MUSTTAIL return op_call_special_method_slow<Layout, NUserArgs>(
+                ARGS);
         }
         assert(cache.trusted_handler.is_null());
 
         if(unlikely(cache.adaptation != FunctionCallAdaptation::FixedArity))
         {
-            MUSTTAIL return op_call_special_method_adapted<3>(ARGS);
+            MUSTTAIL return op_call_special_method_adapted<Layout, NUserArgs>(
+                ARGS);
         }
 
         Value self = cache.has_self ? receiver : Value::not_present();
@@ -6832,7 +6787,7 @@ namespace cl
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
                 TValue<Function>::from_oop(cache.function),
-                {fp + receiver_reg - 1, 3, self}, call_instr_len,
+                {fp + receiver_reg - 1, NUserArgs, self}, Layout.length(),
                 FunctionCallAdaptation::FixedArity);
         if(jit_entry != nullptr)
         {
@@ -6856,30 +6811,33 @@ namespace cl
         return *get_native_arg_slot(fp, code_object, arg_idx);
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_intrinsic0(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         accumulator =
             code_object->native_function_targets[target_idx].fixed0(thread);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_intrinsic1(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed1(
             thread, get_native_arg(fp, code_object, 0));
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_intrinsic2(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed2(
             thread, get_native_arg(fp, code_object, 0),
@@ -6887,10 +6845,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_intrinsic3(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed3(
             thread, get_native_arg(fp, code_object, 0),
@@ -6899,10 +6858,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_intrinsic4(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed4(
             thread, get_native_arg(fp, code_object, 0),
@@ -6912,10 +6872,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_intrinsic5(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed5(
             thread, get_native_arg(fp, code_object, 0),
@@ -6926,10 +6887,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_intrinsic6(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed6(
             thread, get_native_arg(fp, code_object, 0),
@@ -6941,10 +6903,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_intrinsic7(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed7(
             thread, get_native_arg(fp, code_object, 0),
@@ -6957,10 +6920,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_extension0(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
@@ -6968,10 +6932,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_extension1(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
@@ -6981,10 +6946,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_extension2(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
@@ -6997,10 +6963,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_extension3(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
@@ -7015,10 +6982,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_extension4(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
@@ -7035,10 +7003,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_extension5(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
@@ -7057,10 +7026,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_extension6(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
@@ -7081,10 +7051,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_extension7(PARAMS)
     {
-        START(2);
-        uint8_t target_idx = pc[1];
+        START(Layout.length());
+        uint32_t target_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
@@ -7107,10 +7078,12 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_runtime_intrinsic0(PARAMS)
     {
-        START(2);
-        RuntimeIntrinsic0 intrinsic = RuntimeIntrinsic0(pc[1]);
+        START(Layout.length());
+        RuntimeIntrinsic0 intrinsic =
+            RuntimeIntrinsic0(read_operand<Layout, 0>(pc));
         switch(intrinsic)
         {
             case RuntimeIntrinsic0::Globals:
@@ -7160,11 +7133,12 @@ namespace cl
         __builtin_unreachable();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_import_name(PARAMS)
     {
-        START(3);
-        uint8_t name_idx = pc[1];
-        uint8_t level = pc[2];
+        START(Layout.length());
+        uint32_t name_idx = read_operand<Layout, 0>(pc);
+        uint32_t level = read_operand<Layout, 1>(pc);
         Value fromlist = accumulator;
         publish_native_frame(thread, fp, code_object);
         accumulator =
@@ -7179,10 +7153,11 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_import_from(PARAMS)
     {
-        START(2);
-        uint8_t name_idx = pc[1];
+        START(Layout.length());
+        uint32_t name_idx = read_operand<Layout, 0>(pc);
         publish_native_frame(thread, fp, code_object);
         accumulator = import_from(thread, accumulator,
                                   TValue<String>::from_value_assumed(
@@ -7194,10 +7169,10 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_for_iter(PARAMS)
     {
-        int8_t reg = pc[1];
-        int16_t rel_target = read_int16_le(&pc[2]);
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value iterator_value = fp[reg];
 
         if(unlikely(!iterator_value.is_ptr()))
@@ -7233,11 +7208,9 @@ namespace cl
 
         bool exhausted =
             step_smi > 0 ? current_smi >= stop_smi : current_smi <= stop_smi;
-        pc += 4;
         if(exhausted)
         {
             accumulator = Value::None();
-            pc += rel_target;
         }
         else
         {
@@ -7249,21 +7222,17 @@ namespace cl
             iterator->current = next;
         }
 
+        advance_conditional_jump<Layout>(pc, exhausted);
         START(0);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_for_prep_range1(PARAMS)
     {
-        int8_t reg = pc[1];
-        int16_t rel_target = read_int16_le(&pc[2]);
-        Value callable = fp[reg];
-        pc += 4;
-        if(callable != thread->get_machine()->get_range_builtin())
-        {
-            pc += rel_target;
-        }
-        else
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        bool fallback = fp[reg] != thread->get_machine()->get_range_builtin();
+        if(!fallback)
         {
             TValue<SMI> stop = INTERP_TRY(try_intlike_value_to_smi(
                 thread, fp[reg - 1], L"range() arguments must be integers"));
@@ -7271,21 +7240,17 @@ namespace cl
             fp[reg - 1] = stop.raw_value();
         }
 
+        advance_conditional_jump<Layout>(pc, fallback);
         START(0);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_for_prep_range2(PARAMS)
     {
-        int8_t reg = pc[1];
-        int16_t rel_target = read_int16_le(&pc[2]);
-        Value callable = fp[reg];
-        pc += 4;
-        if(callable != thread->get_machine()->get_range_builtin())
-        {
-            pc += rel_target;
-        }
-        else
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        bool fallback = fp[reg] != thread->get_machine()->get_range_builtin();
+        if(!fallback)
         {
             TValue<SMI> start = INTERP_TRY(try_intlike_value_to_smi(
                 thread, fp[reg - 1], L"range() arguments must be integers"));
@@ -7295,21 +7260,17 @@ namespace cl
             fp[reg - 1] = stop.raw_value();
         }
 
+        advance_conditional_jump<Layout>(pc, fallback);
         START(0);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_for_prep_range3(PARAMS)
     {
-        int8_t reg = pc[1];
-        int16_t rel_target = read_int16_le(&pc[2]);
-        Value callable = fp[reg];
-        pc += 4;
-        if(callable != thread->get_machine()->get_range_builtin())
-        {
-            pc += rel_target;
-        }
-        else
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
+        bool fallback = fp[reg] != thread->get_machine()->get_range_builtin();
+        if(!fallback)
         {
             TValue<SMI> start = INTERP_TRY(try_intlike_value_to_smi(
                 thread, fp[reg - 1], L"range() arguments must be integers"));
@@ -7326,14 +7287,15 @@ namespace cl
             fp[reg - 2] = step.raw_value();
         }
 
+        advance_conditional_jump<Layout>(pc, fallback);
         START(0);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_for_iter_range1(PARAMS)
     {
-        int8_t reg = pc[1];
-        int16_t rel_target = read_int16_le(&pc[2]);
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value current = fp[reg];
         Value stop = fp[reg - 1];
 
@@ -7344,11 +7306,10 @@ namespace cl
 
         int64_t current_smi = current.get_smi();
         int64_t stop_smi = stop.get_smi();
-        pc += 4;
-        if(current_smi >= stop_smi)
+        bool exhausted = current_smi >= stop_smi;
+        if(exhausted)
         {
             accumulator = Value::None();
-            pc += rel_target;
         }
         else
         {
@@ -7361,14 +7322,15 @@ namespace cl
             fp[reg] = Value::from_smi(next_smi);
         }
 
+        advance_conditional_jump<Layout>(pc, exhausted);
         START(0);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_for_iter_range_step(PARAMS)
     {
-        int8_t reg = pc[1];
-        int16_t rel_target = read_int16_le(&pc[2]);
+        RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value current = fp[reg];
         Value stop = fp[reg - 1];
         Value step = fp[reg - 2];
@@ -7388,11 +7350,9 @@ namespace cl
 
         bool exhausted =
             step_smi > 0 ? current_smi >= stop_smi : current_smi <= stop_smi;
-        pc += 4;
         if(exhausted)
         {
             accumulator = Value::None();
-            pc += rel_target;
         }
         else
         {
@@ -7404,10 +7364,12 @@ namespace cl
             fp[reg] = next.raw_value();
         }
 
+        advance_conditional_jump<Layout>(pc, exhausted);
         START(0);
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &>
     static INTERP_CC Value op_return(PARAMS)
     {
         restore_frame_header(fp, pc, code_object);
@@ -7449,6 +7411,7 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &>
     static INTERP_CC Value op_return_or_raise_exception(PARAMS)
     {
         if(unlikely(accumulator.is_exception_marker()))
@@ -7465,6 +7428,7 @@ namespace cl
         COMPLETE();
     }
 
+    template <const BytecodeFormatInfo &>
     static INTERP_CC Value op_return_to_native(PARAMS)
     {
         thread->restore_native_caller(fp);
@@ -7478,6 +7442,7 @@ namespace cl
             ARGS);
     }
 
+    template <const BytecodeFormatInfo &>
     static INTERP_CC Value op_return_exception_marker_to_native(PARAMS)
     {
         if(unlikely(!thread->has_pending_exception()))
@@ -7489,279 +7454,41 @@ namespace cl
         return Value::exception_marker();
     }
 
-    DispatchTable make_dispatch_table()
+    template <OperandWidth Width> static INTERP_CC Value op_wide(PARAMS);
+
+    template <OperandWidth Width> constexpr DispatchTable make_dispatch_table()
     {
-        DispatchTable tbl;
-        for(size_t i = 0; i < BytecodeTableSize; ++i)
+        DispatchTable tbl{};
+        for(auto &entry: tbl.table)
+            entry = raise_unknown_opcode_exception;
+
+#define CL_BYTECODE(name, format, control_flow, compound_role, handler, ...)   \
+    if constexpr(supports_operand_width(Bytecode::name, Width))                \
+        tbl.table[size_t(Bytecode::name)] =                                    \
+            handler<bytecode_info(Bytecode::name)                              \
+                        .format_info(Width) __VA_OPT__(, ) __VA_ARGS__>;
+#include "bytecode/bytecode.def"
+#undef CL_BYTECODE
+
+        if constexpr(Width == OperandWidth::Default)
         {
-            tbl.table[i] = raise_unknown_opcode_exception;
+            tbl.table[size_t(Bytecode::Wide16)] = op_wide<OperandWidth::Wide16>;
+            tbl.table[size_t(Bytecode::Wide32)] = op_wide<OperandWidth::Wide32>;
         }
-#define SET_TABLE_ENTRY(bytecode, fun) tbl.table[size_t(bytecode)] = fun
-        SET_TABLE_ENTRY(Bytecode::Ldar, op_ldar);
-        SET_TABLE_ENTRY(Bytecode::LoadLocalChecked, op_load_local_checked);
-        SET_TABLE_ENTRY(Bytecode::MakeCell, op_make_cell);
-        SET_TABLE_ENTRY(Bytecode::LoadCellChecked, op_load_cell_checked);
-        SET_TABLE_ENTRY(Bytecode::StoreCell, op_store_cell);
-        SET_TABLE_ENTRY(Bytecode::DelCell, op_del_cell);
-        SET_TABLE_ENTRY(Bytecode::Enter, op_enter);
-        SET_TABLE_ENTRY(Bytecode::CopyFreeVars, op_copy_free_vars);
-        SET_TABLE_ENTRY(Bytecode::Star, op_star);
-        SET_TABLE_ENTRY(Bytecode::Mov, op_mov);
-        SET_TABLE_ENTRY(Bytecode::LdaConstant, op_lda_constant);
-        SET_TABLE_ENTRY(Bytecode::LdaSmi, op_lda_smi);
-        SET_TABLE_ENTRY(Bytecode::MovSmi, op_mov_smi);
-        SET_TABLE_ENTRY(Bytecode::LdaTrue, op_lda_true);
-        SET_TABLE_ENTRY(Bytecode::LdaFalse, op_lda_false);
-        SET_TABLE_ENTRY(Bytecode::LdaNone, op_lda_none);
-        SET_TABLE_ENTRY(Bytecode::Add, op_add);
-        SET_TABLE_ENTRY(Bytecode::InPlaceAdd, op_add);
-        SET_TABLE_ENTRY(Bytecode::AddSmi, op_add_smi);
-        SET_TABLE_ENTRY(Bytecode::InPlaceAddSmi, op_add_smi);
-        SET_TABLE_ENTRY(Bytecode::Sub, op_sub);
-        SET_TABLE_ENTRY(Bytecode::InPlaceSub, op_sub);
-        SET_TABLE_ENTRY(Bytecode::SubSmi, op_sub_smi);
-        SET_TABLE_ENTRY(Bytecode::InPlaceSubSmi, op_sub_smi);
-        SET_TABLE_ENTRY(Bytecode::Mul, op_mul);
-        SET_TABLE_ENTRY(Bytecode::InPlaceMul, op_mul);
-        SET_TABLE_ENTRY(Bytecode::MulSmi, op_mul_smi);
-        SET_TABLE_ENTRY(Bytecode::InPlaceMulSmi, op_mul_smi);
-        SET_TABLE_ENTRY(Bytecode::MatMul, op_matmul);
-        SET_TABLE_ENTRY(Bytecode::InPlaceMatMul, op_matmul);
-        SET_TABLE_ENTRY(Bytecode::BinaryPow, op_binary_pow);
-        SET_TABLE_ENTRY(Bytecode::InPlaceBinaryPow, op_binary_pow);
-        SET_TABLE_ENTRY(Bytecode::BinaryPowSmi, op_binary_pow_smi);
-        SET_TABLE_ENTRY(Bytecode::InPlaceBinaryPowSmi, op_binary_pow_smi);
-        SET_TABLE_ENTRY(Bytecode::TernaryPow, op_ternary_pow);
-        SET_TABLE_ENTRY(Bytecode::TrueDiv, op_truediv_dispatch);
-        SET_TABLE_ENTRY(Bytecode::InPlaceTrueDiv, op_truediv_dispatch);
-        SET_TABLE_ENTRY(Bytecode::FloorDiv, op_floordiv);
-        SET_TABLE_ENTRY(Bytecode::InPlaceFloorDiv, op_floordiv);
-        SET_TABLE_ENTRY(Bytecode::FloorDivSmi, op_floordiv_smi);
-        SET_TABLE_ENTRY(Bytecode::InPlaceFloorDivSmi, op_floordiv_smi);
-        SET_TABLE_ENTRY(Bytecode::Mod, op_mod);
-        SET_TABLE_ENTRY(Bytecode::InPlaceMod, op_mod);
-        SET_TABLE_ENTRY(Bytecode::ModSmi, op_mod_smi);
-        SET_TABLE_ENTRY(Bytecode::InPlaceModSmi, op_mod_smi);
-        SET_TABLE_ENTRY(Bytecode::LShift, op_lshift);
-        SET_TABLE_ENTRY(Bytecode::InPlaceLShift, op_lshift);
-        SET_TABLE_ENTRY(Bytecode::LShiftSmi, op_lshift_smi);
-        SET_TABLE_ENTRY(Bytecode::InPlaceLShiftSmi, op_lshift_smi);
-        SET_TABLE_ENTRY(Bytecode::RShift, op_rshift);
-        SET_TABLE_ENTRY(Bytecode::InPlaceRShift, op_rshift);
-        SET_TABLE_ENTRY(Bytecode::RShiftSmi, op_rshift_smi);
-        SET_TABLE_ENTRY(Bytecode::InPlaceRShiftSmi, op_rshift_smi);
-        SET_TABLE_ENTRY(Bytecode::Or, op_or);
-        SET_TABLE_ENTRY(Bytecode::InPlaceOr, op_or);
-        SET_TABLE_ENTRY(Bytecode::OrSmi, op_or_smi);
-        SET_TABLE_ENTRY(Bytecode::InPlaceOrSmi, op_or_smi);
-        SET_TABLE_ENTRY(Bytecode::And, op_and);
-        SET_TABLE_ENTRY(Bytecode::InPlaceAnd, op_and);
-        SET_TABLE_ENTRY(Bytecode::AndSmi, op_and_smi);
-        SET_TABLE_ENTRY(Bytecode::InPlaceAndSmi, op_and_smi);
-        SET_TABLE_ENTRY(Bytecode::Xor, op_xor);
-        SET_TABLE_ENTRY(Bytecode::InPlaceXor, op_xor);
-        SET_TABLE_ENTRY(Bytecode::XorSmi, op_xor_smi);
-        SET_TABLE_ENTRY(Bytecode::InPlaceXorSmi, op_xor_smi);
-
-        SET_TABLE_ENTRY(Bytecode::TestIs, op_is);
-        SET_TABLE_ENTRY(Bytecode::TestIsNot, op_is_not);
-        SET_TABLE_ENTRY(Bytecode::TestEqual, op_eq);
-        SET_TABLE_ENTRY(Bytecode::TestNotEqual, op_ne);
-        SET_TABLE_ENTRY(Bytecode::TestLess, op_lt);
-        SET_TABLE_ENTRY(Bytecode::TestLessEqual, op_le);
-        SET_TABLE_ENTRY(Bytecode::TestGreaterEqual, op_ge);
-        SET_TABLE_ENTRY(Bytecode::TestGreater, op_gt);
-        SET_TABLE_ENTRY(Bytecode::Contains, op_contains);
-        SET_TABLE_ENTRY(Bytecode::CheckOperatorNotImplemented,
-                        op_check_operator_not_implemented);
-        SET_TABLE_ENTRY(Bytecode::CheckTernaryOperatorNotImplemented,
-                        op_check_ternary_operator_not_implemented);
-
-        SET_TABLE_ENTRY(Bytecode::LdaGlobal, op_lda_global);
-        SET_TABLE_ENTRY(Bytecode::LdaGlobalTo, op_lda_global_to);
-        SET_TABLE_ENTRY(Bytecode::StaGlobal, op_sta_global);
-        SET_TABLE_ENTRY(Bytecode::DelGlobal, op_del_global);
-        SET_TABLE_ENTRY(Bytecode::DelLocal, op_del_local);
-        SET_TABLE_ENTRY(Bytecode::LoadAttr, op_load_attr);
-        SET_TABLE_ENTRY(Bytecode::LoadMethod, op_load_method);
-        SET_TABLE_ENTRY(Bytecode::FinishLoadMethod, op_finish_load_method);
-        SET_TABLE_ENTRY(Bytecode::StoreAttr, op_store_attr);
-        SET_TABLE_ENTRY(Bytecode::DelAttr, op_del_attr);
-        SET_TABLE_ENTRY(Bytecode::GetItem, op_get_item);
-        SET_TABLE_ENTRY(Bytecode::GetItemFrom, op_get_item_from);
-        SET_TABLE_ENTRY(Bytecode::SetItem, op_set_item);
-        SET_TABLE_ENTRY(Bytecode::DelItem, op_del_item);
-        SET_TABLE_ENTRY(Bytecode::CallSpecialMethod0, op_call_special_method0);
-        SET_TABLE_ENTRY(Bytecode::CallSpecialMethod1, op_call_special_method1);
-        SET_TABLE_ENTRY(Bytecode::CallSpecialMethod2, op_call_special_method2);
-        SET_TABLE_ENTRY(Bytecode::CallSpecialMethod3, op_call_special_method3);
-
-        SET_TABLE_ENTRY(Bytecode::Neg, op_negate);
-        SET_TABLE_ENTRY(Bytecode::Pos, op_plus);
-        SET_TABLE_ENTRY(Bytecode::Invert, op_invert);
-        SET_TABLE_ENTRY(Bytecode::Sqrt, op_sqrt);
-        SET_TABLE_ENTRY(Bytecode::CanonicalizeHash, op_canonicalize_hash);
-        SET_TABLE_ENTRY(Bytecode::DictPromoteStringKeyed,
-                        op_dict_promote_string_keyed);
-        SET_TABLE_ENTRY(Bytecode::DictTryStringKeyedSetDefault,
-                        op_dict_try_string_keyed_setdefault);
-        SET_TABLE_ENTRY(Bytecode::DictTryStringKeyedPop,
-                        op_dict_try_string_keyed_pop);
-        SET_TABLE_ENTRY(Bytecode::DictProbeStart, op_dict_probe_start);
-        SET_TABLE_ENTRY(Bytecode::DictProbeForLookup, op_dict_probe_for_lookup);
-        SET_TABLE_ENTRY(Bytecode::DictProbeForInsert, op_dict_probe_for_insert);
-        SET_TABLE_ENTRY(Bytecode::DictProbeAdvance, op_dict_probe_advance);
-        SET_TABLE_ENTRY(Bytecode::DictEntryKey, op_dict_entry_key);
-        SET_TABLE_ENTRY(Bytecode::DictEntryValue, op_dict_entry_value);
-        SET_TABLE_ENTRY(Bytecode::DictEntryStillMatches,
-                        op_dict_entry_still_matches);
-        SET_TABLE_ENTRY(Bytecode::DictResizeForInsert,
-                        op_dict_resize_for_insert);
-        SET_TABLE_ENTRY(Bytecode::DictInsertNew, op_dict_insert_new);
-        SET_TABLE_ENTRY(Bytecode::DictOverwriteEntry, op_dict_overwrite_entry);
-        SET_TABLE_ENTRY(Bytecode::DictDeleteEntry, op_dict_delete_entry);
-        SET_TABLE_ENTRY(Bytecode::ToBool, op_to_bool);
-        SET_TABLE_ENTRY(Bytecode::FinishTruthiness,
-                        op_finish_truthiness<TruthinessCompletion::Bool>);
-        SET_TABLE_ENTRY(Bytecode::FinishTruthinessNot,
-                        op_finish_truthiness<TruthinessCompletion::NotBool>);
-        SET_TABLE_ENTRY(Bytecode::ToBoolNot, op_to_bool_not);
-
-        SET_TABLE_ENTRY(Bytecode::CreateDict, op_create_dict);
-        SET_TABLE_ENTRY(Bytecode::CreateList, op_create_list);
-        SET_TABLE_ENTRY(Bytecode::CreateTuple, op_create_tuple);
-        SET_TABLE_ENTRY(Bytecode::ListAppend, op_list_append);
-        SET_TABLE_ENTRY(Bytecode::DictTryStringKeyedInsertIfAbsent,
-                        op_dict_try_string_keyed_insert_if_absent);
-        SET_TABLE_ENTRY(Bytecode::DictNextEntry, op_dict_next_entry);
-        SET_TABLE_ENTRY(Bytecode::BuildCallKeywords, op_build_call_keywords);
-        SET_TABLE_ENTRY(Bytecode::MergeCallKeywords, op_merge_call_keywords);
-        SET_TABLE_ENTRY(Bytecode::AddCallKeyword, op_add_call_keyword);
-        SET_TABLE_ENTRY(Bytecode::ListExtend, op_list_extend);
-        SET_TABLE_ENTRY(Bytecode::ListToTuple, op_list_to_tuple);
-        SET_TABLE_ENTRY(Bytecode::ToExactTuple, op_to_exact_tuple);
-        SET_TABLE_ENTRY(Bytecode::ToExactList, op_to_exact_list);
-        SET_TABLE_ENTRY(Bytecode::CreateBinarySlice, op_create_binary_slice);
-        SET_TABLE_ENTRY(Bytecode::CreateTernarySlice, op_create_ternary_slice);
-        SET_TABLE_ENTRY(Bytecode::CreateFunction, op_create_function);
-        SET_TABLE_ENTRY(Bytecode::CreateFunctionWithDefaults,
-                        op_create_function_with_defaults);
-        SET_TABLE_ENTRY(Bytecode::CreateFunctionWithClosure,
-                        op_create_function_with_closure);
-        SET_TABLE_ENTRY(Bytecode::CreateFunctionWithDefaultsAndClosure,
-                        op_create_function_with_defaults_and_closure);
-        SET_TABLE_ENTRY(Bytecode::CreateInstanceKnownClass,
-                        op_create_instance_known_class);
-        SET_TABLE_ENTRY(Bytecode::CreateListKnownClass,
-                        op_create_list_known_class);
-        SET_TABLE_ENTRY(Bytecode::CreateOSError, op_create_os_error);
-        SET_TABLE_ENTRY(Bytecode::CreateExceptionKnownClass,
-                        op_create_exception_known_class);
-        SET_TABLE_ENTRY(Bytecode::CreateStopIterationKnownClass,
-                        op_create_stop_iteration_known_class);
-        SET_TABLE_ENTRY(Bytecode::IsInstanceOfKnownClass,
-                        op_is_instance_of_known_class);
-        SET_TABLE_ENTRY(Bytecode::CreateClass, op_create_class);
-        SET_TABLE_ENTRY(Bytecode::BuildClass, op_build_class);
-        SET_TABLE_ENTRY(Bytecode::CheckInitReturnedNone,
-                        op_check_init_returned_none);
-        SET_TABLE_ENTRY(Bytecode::RaiseAssertionError,
-                        op_raise_assertion_error);
-        SET_TABLE_ENTRY(Bytecode::RaiseAssertionErrorWithMessage,
-                        op_raise_assertion_error_with_message);
-        SET_TABLE_ENTRY(Bytecode::RaiseUnwind, op_raise_unwind);
-        SET_TABLE_ENTRY(Bytecode::RaiseUnwindWithContext,
-                        op_raise_unwind_with_context);
-        SET_TABLE_ENTRY(Bytecode::RaiseBare, op_raise_bare);
-
-        SET_TABLE_ENTRY(Bytecode::CallPositional, op_call_positional);
-        SET_TABLE_ENTRY(Bytecode::CallKeyword, op_call_keyword);
-        SET_TABLE_ENTRY(Bytecode::CallMethodPositional,
-                        op_call_method_positional);
-        SET_TABLE_ENTRY(Bytecode::CallMethodKeyword, op_call_method_keyword);
-        SET_TABLE_ENTRY(Bytecode::CallExpanded, op_call_expanded);
-        SET_TABLE_ENTRY(Bytecode::CallMethodExpanded, op_call_expanded);
-        SET_TABLE_ENTRY(Bytecode::CallIntrinsic0, op_call_intrinsic0);
-        SET_TABLE_ENTRY(Bytecode::CallIntrinsic1, op_call_intrinsic1);
-        SET_TABLE_ENTRY(Bytecode::CallIntrinsic2, op_call_intrinsic2);
-        SET_TABLE_ENTRY(Bytecode::CallIntrinsic3, op_call_intrinsic3);
-        SET_TABLE_ENTRY(Bytecode::CallIntrinsic4, op_call_intrinsic4);
-        SET_TABLE_ENTRY(Bytecode::CallIntrinsic5, op_call_intrinsic5);
-        SET_TABLE_ENTRY(Bytecode::CallIntrinsic6, op_call_intrinsic6);
-        SET_TABLE_ENTRY(Bytecode::CallIntrinsic7, op_call_intrinsic7);
-        SET_TABLE_ENTRY(Bytecode::CallExtension0, op_call_extension0);
-        SET_TABLE_ENTRY(Bytecode::CallExtension1, op_call_extension1);
-        SET_TABLE_ENTRY(Bytecode::CallExtension2, op_call_extension2);
-        SET_TABLE_ENTRY(Bytecode::CallExtension3, op_call_extension3);
-        SET_TABLE_ENTRY(Bytecode::CallExtension4, op_call_extension4);
-        SET_TABLE_ENTRY(Bytecode::CallExtension5, op_call_extension5);
-        SET_TABLE_ENTRY(Bytecode::CallExtension6, op_call_extension6);
-        SET_TABLE_ENTRY(Bytecode::CallExtension7, op_call_extension7);
-        SET_TABLE_ENTRY(Bytecode::CallRuntimeIntrinsic0,
-                        op_call_runtime_intrinsic0);
-        SET_TABLE_ENTRY(Bytecode::CallCodeObject, op_call_code_object);
-        SET_TABLE_ENTRY(Bytecode::ImportName, op_import_name);
-        SET_TABLE_ENTRY(Bytecode::ImportFrom, op_import_from);
-        SET_TABLE_ENTRY(Bytecode::ForIter, op_for_iter);
-        SET_TABLE_ENTRY(Bytecode::ForPrepRange1, op_for_prep_range1);
-        SET_TABLE_ENTRY(Bytecode::ForPrepRange2, op_for_prep_range2);
-        SET_TABLE_ENTRY(Bytecode::ForPrepRange3, op_for_prep_range3);
-        SET_TABLE_ENTRY(Bytecode::ForIterRange1, op_for_iter_range1);
-        SET_TABLE_ENTRY(Bytecode::ForIterRangeStep, op_for_iter_range_step);
-
-        SET_TABLE_ENTRY(Bytecode::Jump, op_jump);
-        SET_TABLE_ENTRY(Bytecode::LoopJump, op_loop_jump);
-        SET_TABLE_ENTRY(Bytecode::LoopJumpIfTrue, op_loop_jump_if_true);
-        SET_TABLE_ENTRY(Bytecode::LoopJumpIfFalse, op_loop_jump_if_false);
-        SET_TABLE_ENTRY(Bytecode::JumpIfTrue, op_jump_if_true);
-        SET_TABLE_ENTRY(Bytecode::FinishJumpIfTrue,
-                        op_finish_truthiness<TruthinessCompletion::JumpTrue>);
-        SET_TABLE_ENTRY(Bytecode::FinishJumpIfFalse,
-                        op_finish_truthiness<TruthinessCompletion::JumpFalse>);
-        SET_TABLE_ENTRY(Bytecode::JumpIfFalse, op_jump_if_false);
-        SET_TABLE_ENTRY(Bytecode::JumpIfEqualSmi, op_jump_if_equal_smi);
-        SET_TABLE_ENTRY(Bytecode::Return, op_return);
-        SET_TABLE_ENTRY(Bytecode::ReturnOrRaiseException,
-                        op_return_or_raise_exception);
-        SET_TABLE_ENTRY(Bytecode::ReturnToNative, op_return_to_native);
-        SET_TABLE_ENTRY(Bytecode::ReturnExceptionMarkerToNative,
-                        op_return_exception_marker_to_native);
-        SET_TABLE_ENTRY(Bytecode::LdaActiveException, op_lda_active_exception);
-        SET_TABLE_ENTRY(Bytecode::ActiveExceptionIsInstance,
-                        op_active_exception_is_instance);
-        SET_TABLE_ENTRY(Bytecode::DrainActiveExceptionInto,
-                        op_drain_active_exception_into);
-        SET_TABLE_ENTRY(Bytecode::ClearActiveException,
-                        op_clear_active_exception);
-        SET_TABLE_ENTRY(Bytecode::ReraiseActiveException,
-                        op_reraise_active_exception);
-
-#define REGISTER_LDAR_STAR_FASTPATH(idx)                                       \
-    SET_TABLE_ENTRY(Bytecode::Ldar##idx, op_ldar##idx);                        \
-    SET_TABLE_ENTRY(Bytecode::Star##idx, op_star##idx);
-
-        REGISTER_LDAR_STAR_FASTPATH(0);
-        REGISTER_LDAR_STAR_FASTPATH(1);
-        REGISTER_LDAR_STAR_FASTPATH(2);
-        REGISTER_LDAR_STAR_FASTPATH(3);
-        REGISTER_LDAR_STAR_FASTPATH(4);
-        REGISTER_LDAR_STAR_FASTPATH(5);
-        REGISTER_LDAR_STAR_FASTPATH(6);
-        REGISTER_LDAR_STAR_FASTPATH(7);
-        REGISTER_LDAR_STAR_FASTPATH(8);
-        REGISTER_LDAR_STAR_FASTPATH(9);
-        REGISTER_LDAR_STAR_FASTPATH(10);
-        REGISTER_LDAR_STAR_FASTPATH(11);
-        REGISTER_LDAR_STAR_FASTPATH(12);
-        REGISTER_LDAR_STAR_FASTPATH(13);
-        REGISTER_LDAR_STAR_FASTPATH(14);
-        REGISTER_LDAR_STAR_FASTPATH(15);
-#undef REGISTER_LDAR_STAR_FASTPATH
-
         return tbl;
     }
 
-    DispatchTable dispatch_table = make_dispatch_table();
+    template <OperandWidth Width> static INTERP_CC Value op_wide(PARAMS)
+    {
+        static constexpr DispatchTable table = make_dispatch_table<Width>();
+        // Keep pc at the prefix and dispatch on the original (possibly traced)
+        // table again when the selected handler completes.
+        auto *handler = table.table[pc[1]];
+        MUSTTAIL return handler(ARGS);
+    }
+
+    constinit DispatchTable dispatch_table =
+        make_dispatch_table<OperandWidth::Default>();
 
     enum class TraceFrameTransition
     {

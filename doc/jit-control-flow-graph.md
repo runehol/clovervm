@@ -94,8 +94,12 @@ necessarily outlives every graph object and instruction view. A graph borrows
 its owning storage pointer so compiler passes can resolve compilation-relative
 identities without separately threading storage through every graph API.
 
-A `GraphBuilder` takes the session, borrows its storage, allocates one
-unpublished graph from it, and owns all initial mutation of that graph.
+Use `GraphBuilder::core(session)`, `GraphBuilder::machine_ssa(session)`
+or `GraphBuilder::machine(session, std::move(reference_maps))`. Each
+builder borrows session storage, allocates one unpublished graph from it
+and owns all initial mutation of that graph. Only MachineSSA builders
+can append empty maps with `emplace_reference_map()`. Machine builders
+take the complete array, including any unused indices, at construction.
 `finalize()` verifies and publishes the graph, returns its stable storage-owned
 pointer, and makes that builder unusable. Destroying a builder without
 finalizing is valid; session teardown destroys the storage and reclaims the

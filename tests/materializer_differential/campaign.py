@@ -62,8 +62,8 @@ def _input_features(slots, phases):
         index = int(name[6:])
         offset = slots[index]["byte_offset"]
         if indices.setdefault(offset, index) != index:
-            features.add("slot_alias")
-        return offset
+            features.add("same_offset_distinct_areas")
+        return index
 
     for phase in phases:
         writes = {storage(dst): (storage(src), dst[0]) for dst, src in phase}
@@ -125,7 +125,7 @@ def coverage(fixture, result):
                     cancelled = True
     return {
         "slot_retyped": "slot_retyped" in features,
-        "slot_alias": "slot_alias" in features,
+        "same_offset_distinct_areas": "same_offset_distinct_areas" in features,
         "mixed_cycle": "mixed_cycle" in features,
         "opposing_dependencies": "opposing_dependencies" in features,
         "mixed_scratch": any(_mixed_scratch(b["body"]) for b in result["blocks"]),

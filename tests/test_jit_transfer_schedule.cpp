@@ -87,7 +87,7 @@ namespace cl::jit
          BorrowsTransfersByPointAndDistinguishesEqualTargets)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *source = builder.emplace_block();
         Block *target = builder.emplace_block();
         auto condition =

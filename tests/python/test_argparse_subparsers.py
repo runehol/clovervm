@@ -44,12 +44,15 @@ def expect_exit(parser, args, status, owner, message=None, *, known=True):
         sys.stderr = saved_stderr
 
 
-parser = argparse.ArgumentParser("wire", exit_on_error=False)
+parser = argparse.ArgumentParser("wire", exit_on_error=False,
+                                 description="Wire tools.", epilog="Choose one.")
 parser.suggest_on_error = False
 parser.add_argument("--mode", default="parent")
 parser.add_argument("-v", action="store_true")
 commands = parser.add_subparsers(dest="command", required=True, help="wire operations")
 encode = commands.add_parser("encode", aliases=["e"], help="encode JSON",
+                             description="%(prog)s",
+                             epilog="One record.",
                              exit_on_error=False)
 encode.add_argument("json", nargs="?")
 encode.add_argument("--mode", default="child")
@@ -88,6 +91,19 @@ assert "codes" in help_text and "show codes" in help_text
 assert encode.prog == "wire encode"
 expect_exit(parser, ["--help", "e"], 0, parser)
 expect_exit(parser, ["e", "--help"], 0, encode)
+expect_exit(parser, ["encode", "--help"], 0, encode)
+expect_exit(parser, ["--help"], 0, parser)
+parent_help = parser.format_help()
+assert parent_help.startswith(parser.format_usage() + "\nWire tools.\n\n")
+assert parent_help.endswith("\n\nChoose one.\n")
+assert "encode JSON" in parent_help
+assert "\n\nwire encode\n\n" not in parent_help
+assert "One record." not in parent_help
+child_help = encode.format_help()
+assert child_help.startswith(encode.format_usage() + "\nwire encode\n\n")
+assert child_help.endswith("\n\nOne record.\n")
+assert "Wire tools." not in child_help
+assert "Choose one." not in child_help
 
 try:
     parser.add_subparsers()

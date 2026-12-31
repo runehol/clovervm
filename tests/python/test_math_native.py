@@ -57,6 +57,14 @@ assert close(math.fmod(7.0, 4.0), 3.0)
 assert close(math.remainder(7.0, 4.0), -1.0)
 assert close(math.pow(2.0, 3.0), 8.0)
 assert math.pow(math.inf, 2.0) == math.inf
+assert math.pow(0.0, -math.inf) == math.inf
+assert math.pow(-0.0, -math.inf) == math.inf
+assert math.isnan(math.pow(-0.0, math.nan))
+negative_zero_power = math.pow(-0.0, 3.0)
+assert negative_zero_power == 0.0
+assert math.copysign(1.0, negative_zero_power) == -1.0
+assert math.pow(-0.0, -0.0) == 1.0
+assert math.pow(1e-308, 2.0) == 0.0
 
 # A NaN input propagates through the shared native result check.
 for func in (
@@ -86,6 +94,9 @@ for case in (
     (math.sin, (math.inf,)),
     (math.log, (0.0,)),
     (math.pow, (-1.0, 0.5)),
+    (math.pow, (0.0, -1)),
+    (math.pow, (-0.0, -1)),
+    (math.pow, (-0.0, -0.5)),
     (math.fmod, (1.0, 0.0)),
     (math.remainder, (1.0, 0.0)),
     (math.fma, (math.inf, 0.0, 1.0)),
@@ -107,6 +118,7 @@ for case in (
 for case in (
     (math.exp, (1000.0,)),
     (math.pow, (1e308, 2.0)),
+    (math.pow, (1e-308, -2)),
     (math.ldexp, (1.0, 1024)),
     (math.fma, (1e308, 2.0, 0.0)),
 ):

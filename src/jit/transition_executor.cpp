@@ -118,6 +118,10 @@ namespace cl::jit
                                        value, frame_pointer, scratch);
                         break;
                     }
+                case TransitionInstructionKind::Uninitialized:
+                    scratch[static_cast<size_t>(instruction - program)] =
+                        Value::not_present().as.integer;
+                    break;
                 case TransitionInstructionKind::BoxF64:
                     {
                         uint64_t source = read_location(

@@ -44,9 +44,9 @@ namespace cl::jit
 
         bool valid_fixed(AllocationType type, PhysicalLocation location) const
         {
-            // The scan checks compatibility of the referenced stack extents.
+            // Only the allocator can create spill slots.
             if(location.is_stack())
-                return true;
+                return location.stack().kind() != StackLocationKind::SpillSlot;
 
             // An ABI may require a register outside the allocatable pool.
             const PhysicalRegister reg = location.reg();

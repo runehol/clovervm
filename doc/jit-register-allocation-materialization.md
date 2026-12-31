@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Implemented for GPR64Raw, GPR64Tagged and SIMD64 |
+| Implementation | Implemented |
 | Scope | Lowering scheduled transfers to Machine CFGs for JIT emission |
 | Owning layers | The allocator supplies assignments and transfers. The materializer lowers transfers and projects the CFG. The emitter consumes the result. |
-| Validated against | `61332164`, 2026-12-26. See the [verification record](#verification-record). |
+| Validated against | `61332164`, 2026-12-26. See the [verification record](#verification-record). Reference map projection at `308bad6e` (2026-12-27) |
 | Supersedes | The [original post-allocation rewrite](https://github.com/runehol/clovervm/blob/46934f7f8793e19bb43253987b728055d0230489/doc/jit-register-allocation.md#L104-L111) |
 | Producer | [JIT register allocation](jit-register-allocation.md#driver-interface) |
 
@@ -73,7 +73,7 @@ reusing the input definition's register.
 bb0(%0@x0):
   x1 = mov x0
   x2 = mov x0
-  %1@x0 = trusted_handler_call [%0@x1, %0@x2] {handler = <trusted_handler>}
+  %1@x0 = no_safepoint_call [%0@x1, %0@x2] {target = <trusted_handler>}
   bare_return %1@x0
 ```
 
@@ -223,7 +223,7 @@ visible. The constructors distinguish logical identities. The target
 must still rule out physical aliases between the two categories.
 
 Within an allocation type, lookup and substitution match accesses by storage
-identity. Target metadata such as stack kind can travel with an operand
+identity. Target metadata such as a fixture index can travel with an operand
 without affecting the match. A storage match alone never authorizes
 retyping.
 
@@ -2157,8 +2157,8 @@ copy instructions.
 
 [Storage identity](../src/jit/transfer_storage.h) ignores register width
 and taggedness. For example, `w1` and `x1` interfere. A stack identity is
-the full byte extent. An eight-byte SIMD read and a tagged GPR write at
-offset zero refer to the same cell. A sixteen-byte access at zero would
+the area and full byte extent. An eight-byte SIMD read and a tagged GPR write at
+offset zero in one area refer to the same cell. A sixteen-byte access at zero would
 partially overlap it and is illegal anywhere in that uninterrupted
 sequence. Partial overlap could let a single read block several
 destinations, invalidating the [cycle argument](#breaking-cycles-and-reusing-loads).
@@ -2181,19 +2181,21 @@ Machine projection currently accepts only eight-byte accesses.
 ### Allocator output
 
 The [driver](../src/jit/regalloc/allocator.cpp) calls `allocate_registers`
-and passes the resulting `RegisterAllocation` schedule to the materializer.
+and passes the schedule, frame layout and reference maps to the materializer.
 
 ```cpp
 auto [materialized, overlay] =
     materialize_cfg(session, graph, published.transfer_schedule,
-                    constraints.target().materialization_scratch());
+                    constraints.target().materialization_scratch(),
+                    published.frame_layout, std::move(published.reference_maps));
 ```
 
-The [schedule](../src/jit/transfer_schedule.h) is the materializer's only
-input from publication. The compilation session owns the original and
-rebuilt graphs. The driver moves the occurrence map and returned overlay
-into [`EffectiveAssignments`](#emitter-responsibilities). It returns the
-rebuilt graph pointer, effective assignments and spill extent together in
+The [Machine builder](../src/jit/cfg_materializer.cpp) projects each
+[reference map](jit-reference-maps.md#machine-graph-ownership) through the
+same layout as explicit loads and stores. The session owns the original
+and rebuilt graphs. The driver moves the occurrence map and returned overlay into
+[`EffectiveAssignments`](#emitter-responsibilities) alongside the frame layout.
+It returns the rebuilt graph pointer and effective assignments together in
 [`RegisterAllocatedCFG`](../src/jit/emission_assignments.h). The schedule
 can be discarded before observation and emission.
 
@@ -2259,18 +2261,25 @@ Inserted copies have explicit locations and need no assignment lookup.
 
 ### Shared frame layout
 
-Every stack operand reaches materialization with a stack kind and a
-resolved signed 32-bit byte offset from the managed frame pointer.
-[Storage identity](../src/jit/transfer_storage.h) uses the byte range
-starting at that offset, with length given by the allocation type.
-Projection preserves the kind and byte offset for emission. Distinct
-spellings of the same extent therefore share dependencies.
+Each stack operand in the transfer schedule carries an area and a signed 32-bit byte offset from
+that area's base. [Storage identity](../src/jit/transfer_storage.h) includes
+the area and the byte range determined by the offset and access width.
+Composition and move resolution preserve both fields. When constructing an
+explicit Machine copy, the builder uses [`FrameLayout::project`](../src/jit/frame_layout.cpp)
+to obtain the signed byte displacement from FP.
+
+Allocator-generated copies may read frame-header cells. After composition
+and move resolution, [`emit_copies`](../src/jit/cfg_materializer.cpp) calls
+`fatal` if a store still targets `FrameHeader`. This catches both split
+and edge stores while allowing identity transfers to disappear. Explicit
+[link-register saves](../src/jit/aarch64_link_register_preservation.cpp)
+use a separate instruction.
 
 The [frame layout](jit-register-allocation.md#spill-slot-frame-layout)
 guarantees identical or disjoint cells. Half-open lifetimes allow a
 parallel reload and store to reuse an entire cell across register classes.
 All reads observe the incoming value. The next phase sees the new occupant.
-The materializer receives the final byte offsets and has no role in slot
+The materializer receives area-relative byte offsets and has no role in slot
 selection. The [transition adapter](../src/jit/aarch64_transition.cpp)
 converts aligned byte offsets back to frame slots.
 
@@ -2378,8 +2387,8 @@ vector of copies. A pending source holds a program location or a saved
 marker. Each emitted copy carries its allocation type once. Its register
 operands use the same alternatives as `RegisterAccess`. Projection maps
 `.saved` and `.temporary` to the [target bindings](#target-configuration)
-at that type. It preserves program register numbers, stack
-kinds and offsets. Frame layout has already resolved spill slots.
+at that type. It preserves program register numbers. Explicit loads and
+stores use FP-relative offsets, including for outgoing arguments.
 
 ### Machine instructions and verification
 
@@ -2390,14 +2399,13 @@ correspond to the alternatives of [`CopyOperation`](../src/jit/materializer_reso
 | Instruction | Destination attribute | Source attribute |
 |---|---|---|
 | `RegisterMove` | `PhysicalRegister` | `PhysicalRegister` of the same class |
-| `RegisterLoadStack` | `PhysicalRegister` | `StackLocation` |
-| `RegisterStoreStack` | `StackLocation` | `PhysicalRegister` |
+| `RegisterLoadStack` | `PhysicalRegister` | `StackOffset` |
+| `RegisterStoreStack` | `StackOffset` | `PhysicalRegister` |
 
 Both endpoints use [typed instruction attributes](../src/jit/instruction.h).
-Register class and number occupy one 32-bit word. Stack kind and signed
-frame offset occupy two words. Loads and stores place the stack attribute
-**first** for eight-byte alignment. Both fit in three inline slots. The table
-shows dataflow direction independently of storage order.
+Each endpoint occupies one 32-bit word. Loads and stores encode the signed
+FP-relative byte offset in slot 0 and the physical register in slot 1.
+The table shows dataflow direction independently of storage order.
 
 The [AArch64 instruction switch](../src/jit/aarch64_cfg_emitter.cpp)
 currently encodes the eight-byte operation for each register class.
@@ -2434,7 +2442,10 @@ bound at the exit and performs conversions such as `BoxF64` in the
 ## Emitter responsibilities
 
 [`EffectiveAssignments`](../src/jit/emission_assignments.h) owns
-the occurrence map and [branch ID overlay](#instruction-id-overlay).
+the occurrence map, frame layout and [branch ID overlay](#instruction-id-overlay).
+Each query projects a single `PhysicalLocation` to a `ResolvedLocation`.
+Register assignments pass through unchanged. Stack assignments use the
+same FP-relative byte offsets as explicit copies.
 Only a rebuilt conditional branch has both a new ID and a program input.
 Its operand key uses the original ID and unchanged index. Other inputs and all
 results use their own IDs. Temporary lookup translates the ID through
@@ -2592,27 +2603,23 @@ and [C++ resolver tests](../tests/test_jit_materializer_resolver.cpp)
 exercise other widths before Machine projection. The generic proofs
 remain independent of AArch64 names and supported types.
 
-### Aliased stack slots in fixtures
+### Stack areas in fixtures
 
-The [slot table](../proofs/jit/materializer-differential-format.md#locations-and-configuration) requires unique
-`(kind, byte_offset)` pairs. For example,
+The [slot table](../proofs/jit/materializer-differential-format.md#locations-and-configuration)
+requires unique `(kind, byte_offset)` pairs. For example,
 
 ```json
 [
-  {"kind": "local_or_temporary", "byte_offset": -56},
-  {"kind": "spill_slot", "byte_offset": -56}
+  {"kind": "incoming_parameter", "byte_offset": 32},
+  {"kind": "outgoing_call_argument", "byte_offset": 32}
 ]
 ```
 
-| Purpose | Identity | Consequence |
-|---|---|---|
-| Dependency and uniqueness checks | Resolved extent | `dstack0` and `xstack1` occupy the same eight bytes. Writing both in a phase is invalid. |
-| Typed lookup | Extent and allocation type | `dstack0` and `dstack1` match. `xstack1` has a different type. |
-| Exact comparison | Prefix and original slot index | `{xstack1 ← x1, d0 ← dstack0}` must load from `dstack0` before storing to `xstack1`. |
-
-Lean retains the index on the access. The [C++ projection](../tests/materializer_differential/projection.cpp)
-recovers it by kind and offset. Comparing the exact index detects
-substitution of an alias even when the storage effect is unchanged.
+A transfer from `xstack0` to `xstack1` must copy the value between areas.
+A transfer from `xstack0` to itself disappears. Lean retains the fixture index
+on the access. The [C++ projection](../tests/materializer_differential/projection.cpp)
+uses the original fixture layout to unproject the FP-relative offset, then
+looks up the resulting area and byte offset.
 
 ### Differential cases
 
@@ -2639,7 +2646,7 @@ targets with aliases AArch64 cannot express.
 | Joint optimality | Retain a dead load before an overwriting move. Refinement must pass and optimality must fail. Check that fan-out counts a shared origin once. |
 | Lean proof examples | Wrong first-read type with equal origins, overwritten scratch read before a save, and cancelling swaps |
 | Independent lowering | Compare joint and split lowering of cancelling exit and arm swaps. Show that serializing a single parallel swap without a save changes its effect. |
-| Slot aliases | Generate shared offsets across kinds. Exercise read-before-write order, composition through an alias and rejection of duplicate pairs and aliased destinations. |
+| Stack areas | Generate equal offsets across kinds. Check independent storage, copies between areas and rejection of duplicate pairs. |
 | Extents | Equal ranges with different classes, adjacent ranges, containment and partial overlap across phases, including cancelled writes |
 | Invalid inputs | Aliased destinations across classes, disagreeing incoming readers, mismatched intermediate reads even if later discarded, and mismatches spanning entry/before or exit/edge |
 

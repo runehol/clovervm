@@ -48,6 +48,39 @@ local_epoch = time.localtime(0)
 assert time.mktime(local_epoch) == 0.0
 assert len(time.ctime(0)) == len(time.asctime(local_epoch))
 
+assert time.gmtime(False) == epoch
+assert time.localtime(True) == time.localtime(1)
+assert time.gmtime(-0.25) == time.gmtime(-1)
+assert time.gmtime(2**53 + 1)[5] == 33
+assert time.gmtime(float(2**53 + 1))[5] == 32
+for calendar in (time.gmtime, time.localtime):
+    for case in ((2**100, OverflowError),
+                 (-(2**100), OverflowError),
+                 (2.0**63, OverflowError),
+                 (float("inf"), OverflowError),
+                 (float("nan"), ValueError),
+                 ("0", TypeError)):
+        error = case[1]
+        try:
+            calendar(case[0])
+            assert False
+        except error:
+            pass
+
+time.sleep(False)
+# Negative durations keep these range regressions safe to run without a timeout.
+for case in ((-(2**100), OverflowError),
+             (-9223372036, ValueError),
+             (-9223372037, OverflowError),
+             (float("-inf"), OverflowError),
+             (float("nan"), ValueError)):
+    error = case[1]
+    try:
+        time.sleep(case[0])
+        assert False
+    except error:
+        pass
+
 info = time.get_clock_info("monotonic")
 assert info["monotonic"]
 assert not info["adjustable"]

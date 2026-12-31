@@ -1,16 +1,47 @@
 #include "jit/graph_builder.h"
 
 #include "jit/cfg_verifier.h"
+#include "runtime/fatal.h"
 
 #include <algorithm>
 #include <cassert>
 
 namespace cl::jit
 {
-    GraphBuilder::GraphBuilder(CompilationSession &session, IRLevel ir_level)
+    GraphBuilder GraphBuilder::core(CompilationSession &session)
+    {
+        return GraphBuilder(session, IRLevel::Core, {});
+    }
+
+    GraphBuilder GraphBuilder::machine_ssa(CompilationSession &session)
+    {
+        return GraphBuilder(session, IRLevel::MachineSSA, {});
+    }
+
+    GraphBuilder GraphBuilder::machine(CompilationSession &session,
+                                       std::vector<ReferenceMap> reference_maps)
+    {
+        return GraphBuilder(session, IRLevel::Machine,
+                            std::move(reference_maps));
+    }
+
+    GraphBuilder::GraphBuilder(CompilationSession &session, IRLevel ir_level,
+                               std::vector<ReferenceMap> reference_maps)
         : session_(&session), storage_(session.storage()),
           graph_(storage_->make_graph(session.thread_state(), ir_level))
     {
+        graph_->reference_maps_ = std::move(reference_maps);
+    }
+
+    ReferenceMapId GraphBuilder::emplace_reference_map()
+    {
+        assert_can_build();
+        if(graph_->ir_level() != IRLevel::MachineSSA)
+            fatal("only MachineSSA builders can append JIT reference maps");
+        auto &maps = graph_->reference_maps_;
+        const ReferenceMapId id = next_reference_map_id(maps.size());
+        maps.emplace_back();
+        return id;
     }
 
     Block *GraphBuilder::make_block()

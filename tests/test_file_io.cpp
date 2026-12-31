@@ -751,6 +751,83 @@ TEST(TextIOWrapper, ClosesOwnedDescriptorAfterFlushError)
         ::testing::ExitedWithCode(0), "");
 }
 
+TEST(IOOpen, ClosesDescriptorAndPreservesSetupErrorAtEachStage)
+{
+    for(const wchar_t *stage: {L"unbuffered", L"buffer", L"text", L"metadata"})
+    {
+        SCOPED_TRACE(std::wstring(stage));
+        test::VmTestContext context;
+        Value result = run(context, std::wstring(L"stage = '") + stage + LR"PY('
+import _textio
+
+descriptor = None
+failure = LookupError('setup')
+
+class FailingCloseFile(io.FileIO):
+    def close(self):
+        io.FileIO.close(self)
+        raise OSError('cleanup')
+
+def open_raw(path, mode, closefd):
+    global descriptor
+    cls = FailingCloseFile if stage == 'buffer' else io.FileIO
+    raw = cls(path, mode, closefd)
+    descriptor = raw.fileno()
+    return raw
+
+def fail_buffer(raw, size):
+    raise failure
+
+def record_buffer(raw, size):
+    global descriptor
+    descriptor = raw.fileno()
+    return io.BufferedWriter(raw, size)
+
+def fail_text(buffer, *options):
+    raise failure
+
+class FailMode(io.TextIOWrapper):
+    @property
+    def mode(self):
+        return None
+
+    @mode.setter
+    def mode(self, value):
+        raise failure
+
+def fail_mode(buffer, *options):
+    global descriptor
+    descriptor = buffer.fileno()
+    return FailMode(buffer, *options)
+
+if stage == 'unbuffered' or stage == 'buffer':
+    _textio.FileIO = open_raw
+if stage == 'buffer':
+    _textio.BufferedWriter = fail_buffer
+elif stage == 'text':
+    _textio.BufferedWriter = record_buffer
+    _textio.TextIOWrapper = fail_text
+elif stage == 'metadata':
+    _textio.TextIOWrapper = fail_mode
+
+try:
+    with open('/dev/null', 'w', buffering=0 if stage == 'unbuffered' else -1):
+        pass
+except ValueError:
+    assert stage == 'unbuffered'
+except LookupError as error:
+    assert stage != 'unbuffered' and error is failure
+else:
+    assert False
+descriptor
+)PY");
+        ASSERT_TRUE(result.is_smi());
+        errno = 0;
+        EXPECT_EQ(-1, fcntl(static_cast<int>(result.get_smi()), F_GETFD));
+        EXPECT_EQ(EBADF, errno);
+    }
+}
+
 TEST(TextIOWrapper, ConstructorCallbackCannotReplaceAnAttachedBuffer)
 {
     test::VmTestContext context;

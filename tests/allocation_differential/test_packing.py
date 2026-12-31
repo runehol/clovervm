@@ -33,7 +33,7 @@ class PackingTests(unittest.TestCase):
     def test_initial_priorities_and_fixed_cells(self):
         data = problem([], [])
         # Lean preserves index 1. C++ finds the first matching extent at 0.
-        data["target"]["fixed_cells"] = [{"size": 8, "byte_offset": -8}] * 2
+        data["target"]["fixed_cells"] = [{"kind": "incoming_parameter", "size": 8, "byte_offset": -8}] * 2
         for i, (ty, pos, req) in enumerate([
                 ("gpr64_raw", 1, "any_location"), ("gpr64_raw", 3, "any_register"),
                 ("simd64", 4, "any_register"), ("gpr64_raw", 7, "x3"),
@@ -135,12 +135,12 @@ class ComparisonTests(unittest.TestCase):
         self.report["assignment"][1][0]["requirement"] = "xstack0"
         modified = deepcopy(self.report)
         modified["assignment"][1][0]["requirement"] = "xstack1"
-        cells = [{"size": 8, "byte_offset": -8}, {"size": 8, "byte_offset": -8}]
+        cells = [{"kind": "incoming_parameter", "size": 8, "byte_offset": -8}, {"kind": "incoming_parameter", "size": 8, "byte_offset": -8}]
         self.assertEqual(self.compare_report(modified, cells), "feasible")
         cells[1]["byte_offset"] = -16
         with self.assertRaises(AssertionError):
             self.compare_report(modified, cells)
-        cells[1] = {"size": 4, "byte_offset": -8}
+        cells[1] = {"kind": "incoming_parameter", "size": 4, "byte_offset": -8}
         with self.assertRaises(ValueError):
             self.compare_report(modified, cells)
 

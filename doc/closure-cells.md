@@ -212,8 +212,9 @@ or cell operations selected by scope analysis.
 After resolution, the analyzer assigns named slots using the existing
 parameter, padding, and frame-header layout. Free variables come first in the
 below-FP locals area, followed by own locals. Codegen installs names in frame
-slot order and allocates temporary registers. Frame layouts with cells that
-exceed the signed bytecode register range raise `SyntaxError`.
+slot order and allocates temporary registers. Cell operations follow the same
+register encoding rules as other bytecodes. An explicit register operand
+outside the signed byte range raises `SystemError` during compilation.
 
 Run the existing flow analysis separately for each body after classification
 and layout. Evaluating a nested definition's defaults and binding its name

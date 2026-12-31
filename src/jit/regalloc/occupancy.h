@@ -42,7 +42,7 @@ namespace cl::jit::regalloc
         {
             if(location.is_register())
                 return registers_[register_index(location.reg())];
-            const auto it = stack_.find(location.stack().byte_offset());
+            const auto it = stack_.find(location.stack());
             static const Occupancy empty;
             return it == stack_.end() ? empty : it->second;
         }
@@ -52,7 +52,7 @@ namespace cl::jit::regalloc
         {
             if(location.is_register())
                 return registers_[register_index(location.reg())];
-            return stack_[location.stack().byte_offset()];
+            return stack_[location.stack()];
         }
 
     private:
@@ -68,7 +68,7 @@ namespace cl::jit::regalloc
                    static_cast<size_t>(RegisterClass::Count) * per_class>
             registers_;
         // Distinct whole stack cells have disjoint extents.
-        absl::flat_hash_map<int32_t, Occupancy> stack_;
+        absl::flat_hash_map<StackLocation, Occupancy> stack_;
     };
 }  // namespace cl::jit::regalloc
 

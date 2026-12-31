@@ -214,6 +214,246 @@ def check_restrictive_umask(directory):
         os.umask(saved_umask)
 
 
+def assert_fd_closed(fd):
+    try:
+        file = io.FileIO(fd, "rb+")
+    except OSError as error:
+        assert error.errno == errno.EBADF
+    else:
+        file.close()
+        assert False, "temporary file descriptor is still open"
+
+
+def check_named_lifecycle(directory):
+    for delete in (True, False):
+        for delete_on_close in (True, False):
+            file = tempfile.NamedTemporaryFile(
+                buffering=0, suffix=".bin", prefix="named-", dir=directory,
+                delete=delete, delete_on_close=delete_on_close,
+            )
+            name = file.name
+            fd = file.fileno()
+            try:
+                with file as entered:
+                    assert entered is file
+                    assert file.file.name == name
+                    assert file.mode == "rb+"
+                    assert not file.closed
+                    assert file.readable() and file.writable() and file.seekable()
+                    assert not file.isatty()
+                    assert os.path.basename(name).startswith("named-")
+                    assert name.endswith(".bin")
+                    assert os.stat(name)[0] & MODE_MASK == FILE_MODE
+                    assert file.write(b"a\nb\n") == 4
+                    assert file.tell() == 4
+                    file.flush()
+                    file.seek(0)
+                    assert file.readline() == b"a\n"
+                    assert list(file) == [b"b\n"]
+                    file.seek(0)
+                    data = bytearray(1)
+                    assert file.readinto(data) == 1 and data == bytearray(b"a")
+                    assert file.read(1) == b"\n"
+                    assert file.readall() == b"b\n"
+                    with io.FileIO(name, "rb") as second:
+                        file.close()
+                        file.close()
+                        assert file.closed
+                        assert os.path.exists(name) == (not delete or not delete_on_close)
+                        assert second.read(4) == b"a\nb\n"
+                    if os.path.exists(name):
+                        with io.FileIO(name, "rb") as reopened:
+                            assert reopened.read(1) == b"a"
+                assert_fd_closed(fd)
+                assert os.path.exists(name) == (not delete)
+                try:
+                    with file:
+                        assert False
+                except ValueError:
+                    pass
+            finally:
+                file.close()
+                if os.path.exists(name):
+                    os.unlink(name)
+
+    try:
+        with tempfile.NamedTemporaryFile(buffering=0, dir=directory) as file:
+            name = file.name
+            fd = file.fileno()
+            file.file.close()
+            assert file.closed
+            assert os.path.exists(name)
+            raise RuntimeError("body")
+    except RuntimeError as error:
+        assert str(error) == "body"
+    assert_fd_closed(fd)
+    assert not os.path.exists(name)
+
+    file = tempfile.NamedTemporaryFile(buffering=0, dir=directory)
+    name = file.name
+    fd = file.fileno()
+    with io.FileIO(name, "rb") as second:
+        file.file = second
+        file.name = os.path.join(directory, "replacement-name")
+        file.close()
+        assert_fd_closed(fd)
+        assert not second.closed
+        assert not os.path.exists(name)
+
+
+def check_named_arguments(directory):
+    class Mode(str):
+        def count(self, sub):
+            assert False, "validation called an overridden count"
+
+    class Buffering(int):
+        def __ne__(self, other):
+            assert False, "validation called an overridden comparison"
+
+    with tempfile.NamedTemporaryFile(Mode("w+b"), Buffering(0), dir=directory):
+        pass
+
+    for mode in ("rb", "wb", "xb", "ab", "b+r", "+bw", "ab+"):
+        with tempfile.NamedTemporaryFile(mode, 0, None, None, "", "", directory) as file:
+            assert file.readable() == ("r" in mode or "+" in mode)
+            assert file.writable() == ("r" not in mode or "+" in mode)
+
+    invalid_values = (
+        ({}, ValueError),
+        ({"buffering": 2}, ValueError),
+        ({"buffering": Buffering(2)}, ValueError),
+        ({"buffering": "0"}, TypeError),
+        ({"mode": "w"}, ValueError),
+        ({"mode": "wbb"}, ValueError),
+        ({"mode": "wrb"}, ValueError),
+        ({"mode": "rtb"}, ValueError),
+        ({"mode": 1}, TypeError),
+        ({"encoding": "utf-8"}, ValueError),
+        ({"newline": ""}, ValueError),
+        ({"errors": "strict"}, ValueError),
+    )
+    for case in invalid_values:
+        kwargs = case[0]
+        options = {"dir": directory}
+        if kwargs:
+            options["buffering"] = 0
+            options.update(kwargs)
+        try:
+            tempfile.NamedTemporaryFile(**options)
+            assert False
+        except Exception as error:
+            assert isinstance(error, case[1])
+        assert not os.listdir(directory)
+    try:
+        tempfile.NamedTemporaryFile("wb", 0, None, None, "", "", directory,
+                                    True, None, False)
+        assert False
+    except TypeError:
+        pass
+    assert not os.listdir(directory)
+
+
+def check_named_unlink_errors(directory):
+    for delete_on_close in (True, False):
+        with tempfile.NamedTemporaryFile(
+            buffering=0, dir=directory, delete_on_close=delete_on_close,
+        ) as file:
+            os.unlink(file.name)
+            file.close()
+        assert file.closed
+
+        file = tempfile.NamedTemporaryFile(
+            buffering=0, dir=directory, delete_on_close=delete_on_close,
+        )
+        name = file.name
+        fd = file.fileno()
+        os.unlink(name)
+        os.mkdir(name)
+        try:
+            try:
+                if delete_on_close:
+                    file.close()
+                else:
+                    with file:
+                        pass
+                assert False
+            except OSError as error:
+                assert error.errno in (errno.EPERM, errno.EISDIR)
+                assert error.filename == name
+            assert file.closed
+            assert_fd_closed(fd)
+        finally:
+            os.rmdir(name)
+        with io.FileIO(name, "xb"):
+            pass
+        try:
+            file.close()
+            file.__exit__(None, None, None)
+            assert os.path.exists(name)
+        finally:
+            os.unlink(name)
+
+
+def check_named_close_errors(directory):
+    for explicit_close in (True, False):
+        file = tempfile.NamedTemporaryFile(buffering=0, dir=directory)
+        name = file.name
+        tempfile._close_fd(file.fileno())
+        try:
+            try:
+                if explicit_close:
+                    file.close()
+                else:
+                    with file:
+                        pass
+                assert False
+            except OSError as error:
+                assert error.errno == errno.EBADF
+            assert file.closed
+            assert os.path.exists(name) == (not explicit_close)
+        finally:
+            if os.path.exists(name):
+                os.unlink(name)
+
+
+def check_named_rollback(directory):
+    original_mkstemp = tempfile.mkstemp
+    original_file_io = tempfile._FileIO
+    original_wrapper = tempfile._TemporaryFileWrapper
+
+    def fail_adoption(fd, mode):
+        raise RuntimeError("adoption")
+
+    def fail_wrapper(file, name, delete, delete_on_close):
+        raise RuntimeError("wrapper")
+
+    for fail_before_adoption in (True, False):
+        result = original_mkstemp(dir=directory)
+        fd = result[0]
+        name = result[1]
+
+        def created(suffix, prefix, dir):
+            return fd, name
+
+        tempfile.mkstemp = created
+        if fail_before_adoption:
+            tempfile._FileIO = fail_adoption
+        else:
+            tempfile._TemporaryFileWrapper = fail_wrapper
+        try:
+            try:
+                tempfile.NamedTemporaryFile(buffering=0, delete=False)
+                assert False
+            except RuntimeError as error:
+                assert str(error) == ("adoption" if fail_before_adoption else "wrapper")
+            assert_fd_closed(fd)
+            assert not os.path.exists(name)
+        finally:
+            tempfile.mkstemp = original_mkstemp
+            tempfile._FileIO = original_file_io
+            tempfile._TemporaryFileWrapper = original_wrapper
+
+
 saved_umask = os.umask(PRIVATE_UMASK)
 try:
     directory = tempfile.mkdtemp(prefix="clover-tempfile-test-")
@@ -223,6 +463,11 @@ try:
         check_collisions(directory)
         check_default_directory(directory)
         check_restrictive_umask(directory)
+        check_named_lifecycle(directory)
+        check_named_arguments(directory)
+        check_named_unlink_errors(directory)
+        check_named_close_errors(directory)
+        check_named_rollback(directory)
     finally:
         os.rmdir(directory)
 finally:

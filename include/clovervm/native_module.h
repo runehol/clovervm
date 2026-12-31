@@ -120,6 +120,7 @@ extern "C"
                                                   char *out,
                                                   size_t out_capacity,
                                                   size_t *out_size);
+    /* Stored float, int and bool payloads, with no Python conversion hooks. */
     CL_EXPORT clover_status clover_float_as_double(clover_context *ctx,
                                                    clover_handle value,
                                                    double *out);

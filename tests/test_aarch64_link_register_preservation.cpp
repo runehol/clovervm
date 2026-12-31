@@ -1,4 +1,5 @@
 #include "jit/aarch64_link_register_preservation.h"
+#include "jit_managed_call_test_support.h"
 #include "test_helpers.h"
 
 #include "jit/compilation_session.h"
@@ -24,7 +25,7 @@ namespace cl::jit
     TEST(AArch64LinkRegisterPreservation, LeavesLeafGraphUnchanged)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction value =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -43,13 +44,13 @@ namespace cl::jit
     TEST(AArch64LinkRegisterPreservation, SurroundsCallsWithFrameSaveAndRestore)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction value =
             builder.emplace_parameter<ParameterInstruction>(entry);
         std::array<TaggedValueRef, 1> arguments = {TaggedValueRef(value)};
-        TrustedHandlerCallInstruction call =
-            builder.emplace_instruction<TrustedHandlerCallInstruction>(
+        NoSafepointCallInstruction call =
+            builder.emplace_instruction<NoSafepointCallInstruction>(
                 entry, std::span<const TaggedValueRef>(arguments),
                 erase_trusted_handler_target(test_handler));
         builder.emplace_instruction<BareReturnInstruction>(
@@ -63,17 +64,41 @@ namespace cl::jit
         ASSERT_EQ(4u, entry->instructions().size());
         EXPECT_EQ(InstructionKind::SaveLinkRegisterToFrame,
                   entry->instruction_at(0).kind());
-        EXPECT_EQ(InstructionKind::TrustedHandlerCall,
+        EXPECT_EQ(InstructionKind::NoSafepointCall,
                   entry->instruction_at(1).kind());
         EXPECT_EQ(InstructionKind::RestoreLinkRegisterFromFrame,
                   entry->instruction_at(2).kind());
         EXPECT_EQ(InstructionKind::BareReturn, entry->instruction_at(3).kind());
     }
 
+    TEST(AArch64LinkRegisterPreservation, PreservesLinkForEachManagedCallFamily)
+    {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
+        CompilationSession session{test::compiler_thread()};
+        for(auto kind: {InstructionKind::ManagedCallWithRefMap,
+                        InstructionKind::ManagedClosureCallWithRefMap})
+        {
+            auto builder = GraphBuilder::machine_ssa(session);
+            const ReferenceMapId id = builder.emplace_reference_map();
+            Block *entry = test_support::build_mapped_call_block(
+                builder, kind, target.get(), id);
+            auto *graph = builder.finalize();
+            insert_aarch64_link_register_preservation(session, *graph);
+            ASSERT_EQ(4u, entry->instructions().size());
+            EXPECT_EQ(InstructionKind::SaveLinkRegisterToFrame,
+                      entry->instruction_at(0).kind());
+            EXPECT_EQ(kind, entry->instruction_at(1).kind());
+            EXPECT_EQ(id, entry->instruction_at(1).reference_map_id());
+            EXPECT_EQ(InstructionKind::RestoreLinkRegisterFromFrame,
+                      entry->instruction_at(2).kind());
+        }
+    }
+
     TEST(AArch64LinkRegisterPreservation, TreatsBoxF64AsANonLeafNativeCall)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         ParameterF64Instruction value =
             builder.emplace_parameter<ParameterF64Instruction>(entry);

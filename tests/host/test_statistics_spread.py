@@ -2,6 +2,7 @@
 
 Run: python3.14 tests/host/test_statistics_spread.py [build-debug/src/clovervm]
 """
+import builtins
 from fractions import Fraction
 import gc
 import importlib.util
@@ -14,6 +15,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 import weakref
 
 
@@ -35,7 +37,8 @@ def managed_statistics():
     # kernel exercises the production math.isqrt as well as statistics code.
     sys.modules["_math"] = math
     try:
-        managed_math = load_managed("clover_math", ROOT / "stdlib/math.py")
+        with patch.object(builtins, "__clover_runtime_type__", type, create=True):
+            managed_math = load_managed("clover_math", ROOT / "stdlib/math.py")
     finally:
         del sys.modules["_math"]
     sys.modules["math"] = managed_math

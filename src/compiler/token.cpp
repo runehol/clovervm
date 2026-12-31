@@ -207,6 +207,12 @@ namespace cl
                 return L"ERRORTOKEN_INVALID_LINE_JOIN";
             case Token::ERRORTOKEN_LINE_JOIN_EOF:
                 return L"ERRORTOKEN_LINE_JOIN_EOF";
+            case Token::ERRORTOKEN_STRING_LINE_JOIN_EOF:
+                return L"ERRORTOKEN_STRING_LINE_JOIN_EOF";
+            case Token::ERRORTOKEN_INVALID_STRING_PREFIX:
+                return L"ERRORTOKEN_INVALID_STRING_PREFIX";
+            case Token::ERRORTOKEN_INVALID_NUMBER_LITERAL:
+                return L"ERRORTOKEN_INVALID_NUMBER_LITERAL";
         }
         return L"<unknown>";
     };

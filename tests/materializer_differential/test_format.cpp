@@ -71,9 +71,9 @@ namespace cl::jit::differential
         EXPECT_EQ(PhysicalRegister(RegisterClass::GPR, 0),
                   phase[0].destination.reg());
         EXPECT_EQ(AllocationType::SIMD64, phase[1].type);
-        EXPECT_EQ(StackLocationKind::LocalOrTemporary,
+        EXPECT_EQ(StackLocationKind::FrameHeader,
                   phase[1].source.stack().kind());
-        EXPECT_EQ(-16, phase[1].source.stack().byte_offset());
+        EXPECT_EQ(16, phase[1].source.stack().byte_offset());
         EXPECT_EQ(PhysicalRegister(RegisterClass::SIMD, 0),
                   phase[1].destination.reg());
         ASSERT_EQ(2u, first.body.size());
@@ -182,6 +182,8 @@ namespace cl::jit::differential
     TEST(JitMaterializerFormat, ChecksPartialOverlapAcrossPhases)
     {
         std::string text = change(R"("byte_offset":16)", R"("byte_offset":-4)");
+        text.replace(text.find("incoming_parameter"),
+                     sizeof("incoming_parameter") - 1, "spill_slot");
         auto replace = [&](std::string_view from, std::string_view to) {
             std::string fixture = text;
             fixture.replace(fixture.find(from), from.size(), to);
@@ -194,7 +196,7 @@ namespace cl::jit::differential
         EXPECT_NO_THROW(replace(R"(["x0","xstack0"])", R"(["x0","xstack1"])"));
     }
 
-    TEST(JitMaterializerFormat, ChecksAliasedReadsAndDestinationsByStorage)
+    TEST(JitMaterializerFormat, SeparatesAreasWithEqualOffsets)
     {
         std::string text = change(R"("byte_offset":16)", R"("byte_offset":-8)");
         auto replace_entry = [&](std::string_view phase) {
@@ -203,15 +205,16 @@ namespace cl::jit::differential
             fixture.replace(fixture.find(entry), entry.size(), phase);
             return parse_fixture(fixture);
         };
-        EXPECT_THROW(replace_entry(R"(["xstack0","x1"],["dstack1","d0"])"),
+        EXPECT_NO_THROW(replace_entry(R"(["xstack0","x1"],["dstack1","d0"])"));
+        EXPECT_NO_THROW(replace_entry(R"(["x1","xstack0"],["d0","dstack1"])"));
+        EXPECT_THROW(replace_entry(R"(["xstack0","x1"],["dstack0","d0"])"),
                      FormatError);
-        EXPECT_THROW(replace_entry(R"(["x1","xstack0"],["d0","dstack1"])"),
+        EXPECT_THROW(replace_entry(R"(["x1","xstack0"],["d0","dstack0"])"),
                      FormatError);
-        EXPECT_THROW(replace_entry(R"(["xstack0","x1"]],[["d0","dstack1"])"),
+        EXPECT_THROW(replace_entry(R"(["xstack0","x1"]],[["d0","dstack0"])"),
                      FormatError);
-        // The store appears first, but the load still sees the old SIMD value.
         EXPECT_NO_THROW(replace_entry(
-            R"(["xstack0","x1"],["d0","dstack1"]],[["x1","xstack1"])"));
+            R"(["xstack0","x1"],["d0","dstack0"]],[["x1","xstack0"])"));
     }
 
     TEST(JitMaterializerFormat, ChecksExactlyOneUninterruptedSequenceAtATime)

@@ -14,6 +14,14 @@
 
 namespace cl::jit
 {
+    ReferenceMapId RewriteContext::emplace_reference_map()
+    {
+        assert(target_ir_level_ == IRLevel::MachineSSA);
+        const ReferenceMapId id = next_reference_map_id(reference_map_count_);
+        ++reference_map_count_;
+        return id;
+    }
+
     SideExitRegion *RewriteContext::make_side_exit_region(
         std::span<const InstructionId> parameter_ids,
         std::span<const InstructionId> instruction_ids)
@@ -315,7 +323,8 @@ namespace cl::jit
 
         GraphQueries queries = graph_->prepare_queries(traversal.queries());
         absl::flat_hash_set<InstructionId> allocated_instructions;
-        RewriteContext context(session_, storage_, &allocated_instructions);
+        RewriteContext context(session_, storage_, &allocated_instructions,
+                               target_ir_level_, graph_->reference_map_count());
         RewriteSummary summary;
         summary.blocks_changed = !staged_edge_splits_.empty();
         summary.ir_level_changed = graph_->ir_level() != target_ir_level_;
@@ -1305,6 +1314,9 @@ namespace cl::jit
             return summary;
         }
 
+        // A no-op rewrite discards its staged IDs. A committed rewrite
+        // keeps every previous index, including unused entries.
+        graph_->reference_maps_.resize(context.reference_map_count_);
         for(StagedBlockRewrite &staged: staged_blocks)
         {
             staged.block->parameter_ids_.swap(staged.parameters);

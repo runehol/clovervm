@@ -30,10 +30,10 @@ namespace cl::jit
         };
 
         BytecodeValueLocation location(const CodeObject &code_object,
-                                       uint32_t register_index)
+                                       RegisterIndex register_index)
         {
             return BytecodeValueLocation::stack_slot(
-                code_object.encode_reg(register_index));
+                code_object.frame_offset_for_register(register_index));
         }
 
         BytecodeValueLocation parameter(const CodeObject &code_object,
@@ -102,7 +102,7 @@ namespace cl::jit
         const BytecodeStateOrder &order = tracker.order();
 
         EXPECT_EQ(14u, order.size());
-        EXPECT_EQ(fixture.code_object->encode_reg(0),
+        EXPECT_EQ(fixture.code_object->frame_offset_for_register(0),
                   order.highest_frame_offset());
         EXPECT_EQ(-5, order.lowest_frame_offset());
         EXPECT_EQ(7, order.frame_offset_at(1));
@@ -119,6 +119,27 @@ namespace cl::jit
                   order.position_for_frame_offset(FrameHeaderPreviousFpOffset));
         EXPECT_EQ(9u, order.position_for(local(*fixture.code_object, 0)));
         EXPECT_EQ(11u, order.position_for(temporary(*fixture.code_object, 0)));
+    }
+
+    TEST(JitBytecodeState, MapsOnlyTemporarySlotsToTemporaryIndices)
+    {
+        StateFixture fixture;
+        const CodeObject &code = *fixture.code_object;
+        BytecodeStateOrder order(code);
+
+        EXPECT_FALSE(order.is_temporary(BytecodeValueLocation::accumulator()));
+        EXPECT_FALSE(order.is_temporary(parameter(code, 0)));
+        EXPECT_FALSE(order.is_temporary(local(code, 1)));
+        EXPECT_FALSE(order.is_temporary(BytecodeValueLocation::stack_slot(
+            order.lowest_frame_offset() - 1)));
+        for(uint32_t i = 0; i < code.n_temporaries; ++i)
+        {
+            BytecodeValueLocation slot = temporary(code, i);
+            ASSERT_TRUE(order.is_temporary(slot));
+            EXPECT_EQ(i, order.temporary_index(slot));
+            EXPECT_EQ(order.first_temporary_position() + i,
+                      order.position_for(slot));
+        }
     }
 
     TEST(JitBytecodeState, ZeroParameterOrderStartsAtHighestFrameHeaderSlot)

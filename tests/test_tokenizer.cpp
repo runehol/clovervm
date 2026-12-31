@@ -72,6 +72,18 @@ TEST(Tokenizer, simple2)
     EXPECT_EQ(tv.tokens, expected_tokens);
 }
 
+TEST(Tokenizer, radix_integer_can_be_immediately_followed_by_keyword)
+{
+    test::VmTestContext context;
+    CompilationUnit input(L"0x1or 2\n");
+    std::vector<Token> expected_tokens = {Token::INT_NUMBER, Token::OR,
+                                          Token::INT_NUMBER, Token::NEWLINE,
+                                          Token::ENDMARKER};
+
+    TokenVector tv = tokenize(context.thread(), input).value();
+    EXPECT_EQ(tv.tokens, expected_tokens);
+}
+
 TEST(Tokenizer, unterminated_single_string_emits_error_token)
 {
     test::VmTestContext context;
@@ -153,9 +165,16 @@ TEST(Tokenizer, float_number_formats)
         {L"1.0", L"1.", L".5", L"1e3", L"1E3", L"1.2e-3", L"1_2.3_4"});
 }
 
-TEST(Tokenizer, invalid_float_exponent_does_not_extend_number_token)
+TEST(Tokenizer, invalid_float_exponent_emits_number_error_token)
 {
-    expect_number_spellings(L"1e+", {L"1"});
+    test::VmTestContext context;
+    CompilationUnit input(L"1e+");
+    std::vector<Token> expected_tokens = {
+        Token::ERRORTOKEN_INVALID_NUMBER_LITERAL, Token::NEWLINE,
+        Token::ENDMARKER};
+
+    TokenVector tv = tokenize(context.thread(), input).value();
+    EXPECT_EQ(tv.tokens, expected_tokens);
 }
 
 TEST(Tokenizer, factorial)
@@ -275,6 +294,29 @@ TEST(Tokenizer, triple_quoted_strings_may_span_lines)
         }
     }
     EXPECT_EQ(expected_spellings, actual_spellings);
+}
+
+TEST(Tokenizer, short_string_line_joins_preserve_spelling_and_offsets)
+{
+    test::VmTestContext context;
+    for(std::wstring_view newline: {L"\n", L"\r\n", L"\r"})
+    {
+        std::wstring literal = L"r'a\\";
+        literal += newline;
+        literal += L"  b'";
+        CompilationUnit input(literal + L"'c'\n");
+        TokenVector tv = tokenize(context.thread(), input).value();
+        uint32_t adjacent_offset = literal.size();
+
+        EXPECT_EQ(tv.tokens, (std::vector{Token::STRING, Token::STRING,
+                                          Token::NEWLINE, Token::ENDMARKER}));
+        EXPECT_EQ(
+            tv.source_offsets,
+            (std::vector<uint32_t>{0, adjacent_offset, adjacent_offset + 3,
+                                   adjacent_offset + 4}));
+        EXPECT_EQ(string_for_string_token(input, 0), literal);
+        EXPECT_EQ(input.get_line_column(adjacent_offset), (std::pair{2u, 5u}));
+    }
 }
 
 TEST(Tokenizer, comment_issue)

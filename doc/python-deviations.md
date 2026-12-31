@@ -469,6 +469,24 @@ and exact refcount-sensitive finalization timing, subclass fidelity, signature
 metadata, copy, pickle, and repr fidelity are excluded. Managed argument-error
 wording differs; no native layout or iterator protocol changes are included.
 
+### Groupby shares a managed source with its child iterators
+
+`itertools.groupby(iterable, key=None)` acquires the source at construction and
+pulls items on demand. A parent advance invalidates the current group and skips
+its unread items. A boundary item and its key stay buffered for the next group.
+Key errors consume the item. Equality and truth-testing errors preserve the
+candidate, so a retry compares it again. Exhaustion of the source raises
+`StopIteration` without its payload and permits a later advance to retry the
+source, matching CPython 3.14.10.
+
+Reentrant advancement of the same grouping from a source, key, or equality
+callback raises `RuntimeError`. Separate groupings can be nested over child
+iterators. Construction uses the existing iterator and call protocols, including
+the current limits on iterable validation and sequence-only fallback.
+Explicit reinitialization with valid arguments leaves the iterator state intact.
+Argument-error wording, subclass and private child type fidelity, exact
+finalization timing, repr, copy, and pickle remain outside this slice.
+
 ### Combinatorial itertools use managed snapshots and index state
 
 `itertools.combinations`, `combinations_with_replacement`, and `permutations`
@@ -497,6 +515,19 @@ fallback or length-hint callbacks. No native or general protocol machinery is
 added.
 
 ## Numeric Semantics
+
+### Negative integer powers preserve exact exponent parity
+
+For integer operands and a negative exponent, power without a modulus returns
+a float. CloverVM computes the magnitude using binary64 conversions and takes
+the result sign from the original integer exponent. CPython 3.14.10 and 3.15.2
+determine parity after conversion to binary64, which can round a large odd
+integer to an even value.
+
+For example, `(-1) ** (-(2**60 + 1))` returns `-1.0` in CloverVM and `1.0` in
+CPython. With base `-2`, the same exponent returns `-0.0` in CloverVM and
+`0.0` in CPython. Integer conversion can still raise `OverflowError`, even
+for bases `0`, `1`, and `-1`.
 
 ### Reflected arithmetic priority uses the method's defining class
 
@@ -610,6 +641,14 @@ these builtins do not add a local special-method lookup substitute. Argument
 count and keyword errors use the existing native-call binder, so their wording
 can differ from CPython. Formatting mini-language support and `int.__format__`
 are outside this slice.
+
+### Numeric rounding accepts stored integer precision
+
+The native `int.__round__` and `float.__round__` accept stored integer precision,
+including bool and int subclasses. A non-int precision object with a custom
+`__index__` raises `TypeError` without calling the hook. CPython 3.14.10 accepts
+such objects through the general index protocol. User-defined `__round__`
+methods still receive any non-`None` precision passed to the builtin.
 
 ### Some integer consumers still require SMI-sized tagged integers
 
@@ -819,8 +858,8 @@ raw read/readall fallbacks and FileIO.readall are available; line iteration rema
 deferred. RawIOBase.read rejects a count exceeding a callback-resized buffer's
 current length rather than copying beyond it. Base subclasses support custom
 Python initializers with the inherited native allocator. The native I/O
-classes expose closed through read-only slots. Descriptor
-isatty and truncate remain unsupported; inherited isatty returns False.
+classes expose closed through read-only slots. FileIO supplies descriptor-aware
+isatty. Truncate remains deferred.
 Managed BufferedReader and BufferedWriter provide binary buffering. They expose
 read-only Python properties for raw, name, mode, and closed. The latter three
 read from the attached raw stream. After detach, raw is None and the other
@@ -834,8 +873,7 @@ property requires reading the attribute before calling the result.
 The managed attachment uses a reserved CloverVM attribute name that remains
 visible to Python. Failed initialization can expose a different raw attachment
 from CPython.
-Line methods and iteration, truncate, text I/O and builtin open remain
-unimplemented. FileIO.readinto accepts
+FileIO.readinto accepts
 bytearray destinations using a synchronous
 native borrow; general writable-buffer inputs remain deferred. FileIO accepts
 string paths and stored integer descriptors; bytes
@@ -845,6 +883,34 @@ the native constructor
 and can override methods and store additional attributes. See
 [Native FileIO](file-io.md) for operation, validation, attribute-introspection and
 platform boundaries.
+
+### Open supports one-way POSIX streams
+
+`io.open` and `builtins.open` expose the same managed function. It accepts
+UTF-8-encodable string paths and objects whose `__fspath__` returns such a
+string. Argument conversion for mode, buffering, text options, and closefd
+precedes path conversion. Opening supports one of `r`, `w`, `a`, or `x`, with
+optional `b` or `t` before or after the access letter. Paths require truthy
+`closefd`. The factory rejects surrogate code points. Filesystem
+surrogateescape is outside this subset.
+Descriptors, bytes paths, custom openers, and update modes
+are outside the factory's supported surface.
+
+Binary streams accept zero buffering for raw I/O. Explicit sizes above one
+set the binary buffer capacity. Negative values use `io.DEFAULT_BUFFER_SIZE`
+and enable line buffering for text terminals. Text buffering of one also
+enables line buffering. CPython additionally sizes the default buffer using
+the device block size and warns for binary buffering of one. CloverVM raises
+ValueError for that setting before opening the path.
+
+Text streams use sequential `TextIOWrapper` with strict UTF-8 and its existing
+newline support. The factory rejects malformed mode and option strings and
+binary text options before opening. Unbuffered text, illegal newline values,
+and unsupported codecs or error handlers fail after the raw open, so a
+created or truncated file keeps that filesystem change. The factory closes
+the outermost constructed stream and preserves the setup exception if
+cleanup raises. Callers own a returned stream and close it explicitly or
+with a context manager.
 
 ### String and binary line/tab methods
 

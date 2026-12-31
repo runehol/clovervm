@@ -2,7 +2,7 @@
 
 from _io import (
     IOBase, FileIO, BufferedReader, BufferedWriter, UnsupportedOperation,
-    _decode_utf8_stream_chunk,
+    DEFAULT_BUFFER_SIZE, _decode_utf8_stream_chunk,
 )
 from builtins import __clover_runtime_type__ as _runtime_type
 
@@ -25,6 +25,109 @@ def _read_count(size, minimum, limit):
     if size < minimum or size >= limit:
         raise OverflowError('read size is out of range')
     return size
+
+
+def _check_open_string(value):
+    if not str.isascii(value):
+        str.encode(value, 'utf-8')
+    if str.__contains__(value, '\x00'):
+        raise ValueError('embedded null character')
+
+
+def _open_string(value, argument):
+    if value is None and argument != 'mode':
+        return None
+    if not isinstance(value, str):
+        raise TypeError('invalid type for open() argument ' + argument)
+    _check_open_string(value)
+    return str.__str__(value)
+
+
+def _open_mode(mode):
+    seen = ''
+    access = ''
+    access_count = 0
+    for index in range(len(mode)):
+        flag = mode[index]
+        if flag not in 'rwaxbt+' or flag in seen:
+            raise ValueError('invalid mode: ' + repr(mode))
+        if flag in 'rwax':
+            access = flag
+            access_count += 1
+        seen += flag
+    binary = 'b' in seen
+    if binary and 't' in seen:
+        raise ValueError("can't have text and binary mode at once")
+    if access_count > 1:
+        raise ValueError('must have exactly one of create/read/write/append mode')
+    return access
+
+
+def open(file, mode='r', buffering=-1, encoding=None, errors=None, newline=None,
+         closefd=True, opener=None):
+    """Open a POSIX path for one-way binary or UTF-8 text I/O."""
+    mode = _open_string(mode, 'mode')
+    if not isinstance(buffering, int):
+        buffering = __clover_call_special__(
+            buffering, '__index__', TypeError, 'object cannot be interpreted as an integer'
+        )
+    buffering = int.__index__(buffering)
+    if buffering < _C_INT_MIN or buffering >= _C_INT_LIMIT:
+        raise OverflowError('buffering is outside the C int range')
+    encoding = _open_string(encoding, 'encoding')
+    errors = _open_string(errors, 'errors')
+    newline = _open_string(newline, 'newline')
+    closefd = bool(closefd)
+    if not isinstance(file, str):
+        file = __clover_call_special__(
+            file, '__fspath__', TypeError, 'open() requires a string path or path-like object'
+        )
+        if not isinstance(file, str):
+            raise TypeError('__fspath__ must return a string for open()')
+
+    access = _open_mode(mode)
+    binary = 'b' in mode
+    if binary:
+        for option in (('encoding', encoding), ('errors', errors), ('newline', newline)):
+            if option[1] is not None:
+                raise ValueError('binary mode does not accept the ' + option[0] + ' argument')
+        if buffering == 1:
+            raise ValueError('line buffering is unsupported in binary mode')
+    if not access:
+        raise ValueError('must have exactly one of create/read/write/append mode')
+    if '+' in mode:
+        raise NotImplementedError('open() does not support update modes')
+    if opener is not None:
+        raise NotImplementedError('open() does not support custom openers')
+
+    # FileIO's native encoder accepts surrogate code points. Reject them here
+    # so an unsupported filesystem spelling cannot reach the OS.
+    _check_open_string(file)
+    raw = FileIO(file, access, closefd)
+    stream = raw
+    try:
+        if buffering == 0:
+            if not binary:
+                raise ValueError("can't have unbuffered text I/O")
+            return raw
+
+        line_buffering = not binary and (buffering == 1 or (buffering < 0 and raw.isatty()))
+        size = DEFAULT_BUFFER_SIZE if buffering <= 1 else buffering
+        if access == 'r':
+            stream = BufferedReader(raw, size)
+        else:
+            stream = BufferedWriter(raw, size)
+        if not binary:
+            stream = TextIOWrapper(stream, encoding, errors, newline, line_buffering)
+            stream.mode = mode
+        return stream
+    except BaseException:
+        try:
+            stream.close()
+        except BaseException:
+            # Keep the exception that prevented the stream from being returned.
+            pass
+        raise
 
 
 class TextIOBase(IOBase):
@@ -70,13 +173,9 @@ class TextIOWrapper(TextIOBase):
         if encoding is not None:
             if not isinstance(encoding, str):
                 raise TypeError('encoding must be str or None')
-            if not str.__eq__(encoding, 'utf-8'):
-                raise LookupError('TextIOWrapper supports only utf-8')
         if errors is not None:
             if not isinstance(errors, str):
                 raise TypeError('errors must be str or None')
-            if not str.__eq__(errors, 'strict'):
-                raise LookupError('TextIOWrapper supports only strict errors')
         if newline is not None:
             if not isinstance(newline, str):
                 raise TypeError('newline must be str or None')
@@ -84,6 +183,10 @@ class TextIOWrapper(TextIOBase):
             newline = str.__str__(newline)
             if newline not in ('', '\n', '\r', '\r\n'):
                 raise ValueError('illegal newline value')
+        if encoding is not None and not str.__eq__(encoding, 'utf-8'):
+            raise LookupError('TextIOWrapper supports only utf-8')
+        if errors is not None and not str.__eq__(errors, 'strict'):
+            raise LookupError('TextIOWrapper supports only strict errors')
         line_buffering = bool(line_buffering)
         write_through = bool(write_through)
 
@@ -115,6 +218,10 @@ class TextIOWrapper(TextIOBase):
     @property
     def buffer(self):
         return self._buffer
+
+    @property
+    def name(self):
+        return self._buffer.name
 
     @property
     def closed(self):

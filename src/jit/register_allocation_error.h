@@ -8,8 +8,8 @@ namespace cl::jit
     enum class RegisterAllocationError : uint8_t
     {
         UnsupportedSnapshotConsumer,
-        FrameOffsetOverflow,
         UnsupportedEntryArity,
+        UnsupportedNativeCallArity,
         UnsatisfiableRegisterConstraints,
     };
 }  // namespace cl::jit

@@ -586,23 +586,22 @@ namespace cl
 
         TValue<Function> validator =
             CL_TRY(make_intrinsic_function(vm, validate_tuple_new_class));
-        uint8_t validator_idx =
+        uint32_t validator_idx =
             CL_TRY(code.allocate_constant(validator.raw_value()));
         NativeFunctionTarget allocator;
         allocator.fixed2 = allocate_tuple_from_exact;
-        uint8_t allocator_idx =
+        uint32_t allocator_idx =
             CL_TRY(code.add_native_function_target(allocator));
         {
             CodeObjectBuilder::TemporaryReg callable(code);
             CL_TRY(code.emit_lda_constant(0, validator_idx));
-            CL_TRY(code.emit_star(0, callable));
+            CL_TRY(code.emit_star(0, callable[0]));
             {
-                CodeObjectBuilder::TemporaryReg args(
-                    code, 1, RegisterAlignment::CallFrame);
-                CL_TRY(code.emit_mov(0, args, 0));
+                CodeObjectBuilder::TemporaryReg args(code);
+                CL_TRY(code.emit_mov(0, args[0], 0));
                 // Ordinary call/return propagation raises validation errors
                 // before any source callbacks can run.
-                CL_TRY(code.emit_call_positional(0, callable, args, 1));
+                CL_TRY(code.emit_call_positional(0, callable[0], args[0], 1));
             }
             CL_TRY(code.emit_to_exact_tuple(0, 1));
             CL_TRY(code.emit_star(0, 1));

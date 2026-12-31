@@ -6,17 +6,12 @@ open Allocation MaterializerDifferential
 
 private def cfg : Config where
   registers := fun _ => ⟨[0], 16, 17⟩
-  fixedCells := [⟨16, 4⟩, ⟨-16, 16⟩]
+  fixedCells := [⟨⟨.incomingParameter, 16⟩, 4⟩, ⟨⟨.incomingParameter, -16⟩, 16⟩]
 
 example : cfg.Valid := by decide
-#guard spillBase { cfg with fixedCells := [] } == 0
-#guard spillBase { cfg with fixedCells := [⟨-32, 8⟩] } == 0
-#guard spillBase { cfg with fixedCells := [⟨-4, 8⟩] } == 8
-#guard spillBase { cfg with fixedCells := [⟨0, 16⟩] } == 16
-#guard spillBase cfg == 24
 #guard (frameLayout cfg .gpr64Raw ⟨8, 0⟩).index == 2
-#guard (frameLayout cfg .gpr64Tagged ⟨8, 3⟩).byteOffset == 48
-#guard (frameLayout cfg .simd64 ⟨8, 4⟩).byteOffset == 56
+#guard (frameLayout cfg .gpr64Tagged ⟨8, 3⟩).location == ⟨.spillSlot, -32⟩
+#guard (frameLayout cfg .simd64 ⟨8, 4⟩).location == ⟨.spillSlot, -40⟩
 
 private def bundle (t : target.AllocationType) (p : Nat) : Bundle target :=
   ⟨t, [⟨p, .defn, .result ⟨p⟩, .anyLocation .none⟩]⟩

@@ -290,11 +290,7 @@ namespace
                                    context.vm().global_builtins_module(), scope,
                                    name);
             code.configure_positional_function(3);
-            {
-                CodeObjectBuilder::TemporaryReg outgoing(
-                    code, 1, RegisterAlignment::CallFrame);
-                ASSERT_TRUE(code.emit_call_expanded(0, 0, 1, outgoing));
-            }
+            ASSERT_TRUE(code.emit_call_expanded(0, 0, 1));
             ASSERT_TRUE(code.emit_return(0));
             auto function = code.finalize_immortal_function(&context.vm());
             ASSERT_FALSE(function.has_exception());
@@ -370,19 +366,15 @@ namespace
                                    context.vm().global_builtins_module(), scope,
                                    name);
             code.configure_positional_function(3);
-            uint8_t method =
+            uint32_t method =
                 code.allocate_constant(
                         interned_string(context.thread(), L"method"))
                     .value();
             {
                 CodeObjectBuilder::TemporaryReg pair(code, 2);
-                CodeObjectBuilder::TemporaryReg outgoing(
-                    code, 1, RegisterAlignment::CallFrame);
-                pair_reg = pair;
-                outgoing_reg = outgoing;
-                ASSERT_TRUE(code.emit_load_method(0, 0, method, pair));
-                auto emitted =
-                    code.emit_call_method_expanded(0, pair, 1, outgoing);
+                pair_reg = pair[0];
+                ASSERT_TRUE(code.emit_load_method(0, 0, method, pair[0]));
+                auto emitted = code.emit_call_method_expanded(0, pair[0], 1);
                 ASSERT_FALSE(emitted.has_exception());
                 call_pc = emitted.value();
             }
@@ -392,8 +384,7 @@ namespace
             caller_root = Optional<TValue<Function>>::some(function.value());
         }
 
-        uint32_t pair_reg;
-        uint32_t outgoing_reg;
+        RegisterIndex pair_reg;
         uint32_t call_pc;
     };
 }  // namespace
@@ -410,17 +401,20 @@ TEST_F(ExpandedMethodCallExecution, BytecodeDescribesPairAndTransportInputs)
     ASSERT_NE(instructions.end(), found);
     const BytecodeInstruction &call = *found;
     ASSERT_EQ(Bytecode::CallMethodExpanded, call.semantic_opcode());
-    EXPECT_EQ(call_pc + 5, call.next_pc_offset());
-    ASSERT_EQ(4u, call.operands().size());
+    EXPECT_EQ(call_pc + 4, call.next_pc_offset());
+    ASSERT_EQ(3u, call.operands().size());
     EXPECT_EQ(pair_reg, call.operands()[0].value);
-    EXPECT_EQ(1u, call.operands()[1].value);
-    EXPECT_EQ(outgoing_reg, call.operands()[2].value);
-    EXPECT_EQ(BytecodeOperandKind::ExpandedCallCache, call.operands()[3].kind);
+    EXPECT_EQ(1, call.operands()[1].value);
+    EXPECT_EQ(BytecodeOperandKind::ExpandedCallCache, call.operands()[2].kind);
     ASSERT_EQ(4u, call.sources().size());
-    EXPECT_EQ(code->encode_reg(pair_reg), call.sources()[0].frame_offset);
-    EXPECT_EQ(code->encode_reg(pair_reg + 1), call.sources()[1].frame_offset);
-    EXPECT_EQ(code->encode_reg(1), call.sources()[2].frame_offset);
-    EXPECT_EQ(code->encode_reg(2), call.sources()[3].frame_offset);
+    EXPECT_EQ(code->frame_offset_for_register(pair_reg),
+              call.sources()[0].frame_offset);
+    EXPECT_EQ(code->frame_offset_for_register(pair_reg + 1),
+              call.sources()[1].frame_offset);
+    EXPECT_EQ(code->frame_offset_for_register(1),
+              call.sources()[2].frame_offset);
+    EXPECT_EQ(code->frame_offset_for_register(2),
+              call.sources()[3].frame_offset);
     ASSERT_EQ(1u, call.destinations().size());
     EXPECT_TRUE(call.destinations()[0].is_accumulator());
     EXPECT_NE(nullptr, call.expanded_call_cache());
@@ -725,6 +719,7 @@ def check(result): return result == 30
 TEST_F(ExpandedCallExecution, BytecodeMetadataDescribesAdjacentInputsAndCache)
 {
     CodeObject *code = caller().extract()->code_object.extract();
+    EXPECT_EQ(0u, code->n_temporaries);
     BytecodeDecoder decoder(*code);
     bool found = false;
     for(const auto &block: decoder.blocks())
@@ -734,13 +729,13 @@ TEST_F(ExpandedCallExecution, BytecodeMetadataDescribesAdjacentInputsAndCache)
             if(instruction.semantic_opcode() != Bytecode::CallExpanded)
                 continue;
             found = true;
-            EXPECT_EQ(5u,
+            EXPECT_EQ(4u,
                       instruction.next_pc_offset() - instruction.pc_offset());
-            ASSERT_EQ(4u, instruction.operands().size());
-            EXPECT_EQ(0u, instruction.operands()[0].value);
-            EXPECT_EQ(1u, instruction.operands()[1].value);
+            ASSERT_EQ(3u, instruction.operands().size());
+            EXPECT_EQ(0, instruction.operands()[0].value);
+            EXPECT_EQ(1, instruction.operands()[1].value);
             EXPECT_EQ(BytecodeOperandKind::ExpandedCallCache,
-                      instruction.operands()[3].kind);
+                      instruction.operands()[2].kind);
             EXPECT_EQ(3u, instruction.sources().size());
             EXPECT_EQ(1u, instruction.destinations().size());
             EXPECT_NE(nullptr, instruction.expanded_call_cache());

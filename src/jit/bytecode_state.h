@@ -32,9 +32,10 @@ namespace cl::jit
               n_parameters_(code_object.function_signature.n_parameters),
               n_locals_(code_object.n_locals),
               n_temporaries_(code_object.n_temporaries),
-              highest_frame_offset_(n_parameters_ == 0
-                                        ? FrameHeaderReturnPcOffset
-                                        : int32_t(code_object.encode_reg(0))),
+              highest_frame_offset_(
+                  n_parameters_ == 0
+                      ? FrameHeaderReturnPcOffset
+                      : code_object.frame_offset_for_register(0)),
               lowest_frame_offset_(-int32_t(n_locals_ + n_temporaries_))
         {
         }
@@ -92,6 +93,24 @@ namespace cl::jit
                 fatal("JIT bytecode value location has an invalid kind");
             }
             return position_for_frame_offset(location.frame_offset);
+        }
+
+        bool is_temporary(BytecodeValueLocation location) const
+        {
+            return location.is_stack_slot() &&
+                   location.frame_offset >= lowest_frame_offset_ &&
+                   location.frame_offset < -int32_t(n_locals_);
+        }
+
+        uint32_t temporary_index(BytecodeValueLocation location) const
+        {
+            assert(is_temporary(location));
+            return uint32_t(-1 - location.frame_offset) - n_locals_;
+        }
+
+        size_t first_temporary_position() const
+        {
+            return size() - n_temporaries_;
         }
 
         uint32_t n_parameters() const { return n_parameters_; }

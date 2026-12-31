@@ -1,4 +1,4 @@
-"""Lexical POSIX paths and read-only filesystem operations."""
+"""Lexical POSIX paths and filesystem operations."""
 
 __all__ = ["PurePosixPath", "Path"]
 
@@ -120,6 +120,9 @@ class PurePosixPath:
 
     def __str__(self):
         return self._path
+
+    def __fspath__(self):
+        return str(self)
 
     def as_posix(self):
         text = str(self)
@@ -270,47 +273,178 @@ class PurePosixPath:
         return self.__class__("/".join(parts))
 
 
+class _PathDirectoryIterator:
+    def __init__(self, path_type, prefix, names):
+        self._path_type = path_type
+        self._prefix = prefix
+        self._names = iter(names)
+        self._running = False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self._running:
+            raise ValueError("generator already executing")
+        names = self._names
+        if names is None:
+            raise StopIteration
+
+        # If advancing or constructing the child raises, leave the iterator closed.
+        self._names = None
+        name = next(names)
+        self._running = True
+        try:
+            child = self._path_type(self._prefix + name)
+        except StopIteration:
+            raise RuntimeError("generator raised StopIteration")
+        finally:
+            self._running = False
+        self._names = names
+        return child
+
+
+def _path_stat_or_none(path, follow_symlinks):
+    import os
+
+    stat_path = os.stat if follow_symlinks else os.lstat
+    try:
+        return stat_path(str(path))
+    except OSError:
+        return None
+    except ValueError:
+        return None
+
+
+def _move_path(operation, path, target):
+    source = str(path)
+    if isinstance(target, PurePosixPath):
+        operation(source, str(target))
+        return target
+    # Preserve the spelling for the syscall and construct the result after it succeeds.
+    operation(source, target)
+    return path.__class__(target)
+
+
 class Path(PurePosixPath):
-    """A POSIX path with filesystem resolution and text reading."""
+    """A POSIX path with filesystem resolution and file I/O."""
 
     def resolve(self, strict=False):
         import os
 
         return self.__class__(os.path._realpath(str(self), strict))
 
+    def iterdir(self):
+        """Iterate over paths to the immediate children in arbitrary order."""
+        import os
+
+        path = str.__str__(str(self))
+        names = os.listdir(path)
+        if path == ".":
+            prefix = ""
+        elif path.endswith("/"):
+            prefix = path
+        else:
+            prefix = path + "/"
+        return _PathDirectoryIterator(self.__class__, prefix, names)
+
+    def exists(self, *, follow_symlinks=True):
+        """Return whether this path exists."""
+        return _path_stat_or_none(self, follow_symlinks) is not None
+
+    def is_dir(self, *, follow_symlinks=True):
+        """Return whether this path refers to a directory."""
+        import stat
+
+        st = _path_stat_or_none(self, follow_symlinks)
+        return st is not None and stat.S_ISDIR(st[stat.ST_MODE])
+
     def is_file(self, *, follow_symlinks=True):
         import os
         import stat
 
         path = str(self)
-        if "\x00" in path:
-            return False
         if follow_symlinks:
             return os.path.isfile(path)
         st = os.path._stat_or_none(os.lstat, path)
         return st is not None and stat.S_ISREG(st[stat.ST_MODE])
 
-    def read_text(self, encoding=None, errors=None, newline=None):
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """Create this directory, optionally creating missing parents."""
+        import os
+
+        try:
+            os.mkdir(str(self), mode)
+        except FileNotFoundError:
+            if not parents:
+                raise
+            parent = self.parent
+            if parent is self:
+                raise
+            parent.mkdir(parents=True, exist_ok=True)
+            self.mkdir(mode, parents=False, exist_ok=exist_ok)
+        except OSError:
+            # The OS can report errors other than EEXIST for an existing directory.
+            if not exist_ok or not self.is_dir():
+                raise
+
+    def unlink(self, missing_ok=False):
+        """Remove this file or symlink."""
+        import os
+
+        try:
+            os.unlink(str(self))
+        except FileNotFoundError:
+            if not missing_ok:
+                raise
+
+    def rmdir(self):
+        """Remove this directory if it is empty."""
+        import os
+
+        os.rmdir(str(self))
+
+    def rename(self, target):
+        """Rename this path and return the target path."""
+        import os
+
+        return _move_path(os.rename, self, target)
+
+    def replace(self, target):
+        """Move this path over the target if it exists and return the target path."""
+        import os
+
+        return _move_path(os.replace, self, target)
+
+    def open(self, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
+        """Open this path through the shared stream factory."""
         import io
 
-        # Validate option strings before opening, which can block on a FIFO.
-        options = (("encoding", encoding), ("errors", errors), ("newline", newline))
-        for entry in options:
-            name = entry[0]
-            option = entry[1]
-            if option is None:
-                continue
-            if not isinstance(option, str):
-                raise TypeError(name + " must be str or None")
-            if str.__contains__(option, "\x00"):
-                raise ValueError("embedded null character")
-        raw = io.FileIO(str(self), "r")
-        try:
-            text = io.TextIOWrapper(io.BufferedReader(raw), encoding, errors, newline)
-        except BaseException:
-            raw.close()
-            raise
-        try:
-            return text.read()
-        finally:
-            text.close()
+        return io.open(self, mode, buffering, encoding, errors, newline)
+
+    def read_bytes(self):
+        """Read the file in binary mode and close it."""
+        with self.open(mode="rb", buffering=0) as stream:
+            return stream.readall()
+
+    def write_bytes(self, data):
+        """Write binary data, close the file, and return the byte count."""
+        # Validate and snapshot mutable input before rendering or opening the path.
+        if isinstance(data, bytearray):
+            data = bytes(data)
+        elif not isinstance(data, bytes):
+            raise TypeError("write_bytes() requires bytes or bytearray")
+
+        with self.open(mode="wb") as stream:
+            return stream.write(data)
+
+    def read_text(self, encoding=None, errors=None, newline=None):
+        with self.open(mode="r", encoding=encoding, errors=errors, newline=newline) as stream:
+            return stream.read()
+
+    def write_text(self, data, encoding=None, errors=None, newline=None):
+        """Write text, close the file, and return the character count."""
+        if not isinstance(data, str):
+            raise TypeError("write_text() requires str")
+        with self.open(mode="w", encoding=encoding, errors=errors, newline=newline) as stream:
+            return stream.write(data)

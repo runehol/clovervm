@@ -62,3 +62,8 @@ add_test(NAME Driver.ScannerCoverage
     COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:clover-lint>
         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/barrier_flow.cpp
         -P ${CMAKE_CURRENT_SOURCE_DIR}/check_scanner_coverage.cmake)
+
+add_test(NAME Driver.AllocationLoops
+    COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:clover-lint>
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/calls.cpp
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/check_loops.cmake)

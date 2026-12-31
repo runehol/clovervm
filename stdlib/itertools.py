@@ -2,7 +2,8 @@
 
 The supported subset provides chain, repeat, islice, starmap, compress,
 filterfalse, takewhile, dropwhile, pairwise, cycle, count, accumulate, batched,
-zip_longest, product, combinations, combinations_with_replacement, and permutations.
+zip_longest, groupby, product, combinations, combinations_with_replacement,
+permutations, and tee.
 Integer bounds use operator.index's builtin-int/bool support; custom __index__
 is not supported yet. Limits match the VM's current signed 64-bit platforms.
 count accepts builtin ints/bools/floats and their subclasses, not arbitrary numeric objects.
@@ -18,6 +19,10 @@ batched builds batches incrementally rather than preallocating n tuple slots;
 CPython's eager allocation failures and their timing are not reproduced.
 zip_longest keeps final exhaustion sticky across input reentry, rather than
 reproducing CPython 3.14.5's unsafe reentrant exhaustion and counter underflow.
+groupby shares one input iterator with its groups and buffers one item and key.
+Advancement of the same grouping from a callback raises RuntimeError.
+tee shares forward-linked blocks among its forks; consumption and collection
+of lagging forks allow buffered prefixes to be reclaimed.
 product eagerly snapshots input pools, retains them after exhaustion, and shares
 those snapshots across repeated dimensions. It does not cache result tuples or
 reproduce CPython's allocation-failure timing.
@@ -30,12 +35,14 @@ from builtins import bool as _bool, float as _float, int as _int
 from builtins import isinstance as _isinstance, iter as _iter, next as _next
 from builtins import tuple as _tuple
 from operator import index as _index
+from sys import maxsize as _STORAGE_MAX
 
 
 __all__ = (
     "chain", "repeat", "islice", "starmap",
     "compress", "filterfalse", "takewhile", "dropwhile",
-    "pairwise", "cycle", "count", "accumulate", "batched", "zip_longest", "product",
+    "pairwise", "cycle", "count", "accumulate", "batched", "zip_longest",
+    "groupby", "product", "tee",
     "combinations", "combinations_with_replacement", "permutations",
 )
 
@@ -81,11 +88,11 @@ def _combinatorial_args(args, options, name, default=_missing):
     return iterable, r
 
 
-def _combinatorial_index(r):
-    r = _index(r)
-    if r < _SSIZE_MIN or r > _SSIZE_MAX:
+def _ssize_index(value):
+    value = _index(value)
+    if value < _SSIZE_MIN or value > _SSIZE_MAX:
         raise OverflowError("Python int too large to convert to C ssize_t")
-    return r
+    return value
 
 
 def _combinatorial_size(r):
@@ -102,7 +109,7 @@ class combinations:
             return
         arguments = _combinatorial_args(args, options, "combinations")
         iterable = arguments[0]
-        r = _combinatorial_index(arguments[1])
+        r = _ssize_index(arguments[1])
         arguments = None
         pool = _tuple(iterable)
         _combinatorial_size(r)
@@ -156,7 +163,7 @@ class combinations_with_replacement:
         arguments = _combinatorial_args(
             args, options, "combinations_with_replacement")
         iterable = arguments[0]
-        r = _combinatorial_index(arguments[1])
+        r = _ssize_index(arguments[1])
         arguments = None
         pool = _tuple(iterable)
         _combinatorial_size(r)
@@ -218,7 +225,7 @@ class permutations:
             # Unlike combinations, CPython rejects non-int __index__ objects.
             if not _isinstance(r, _int):
                 raise TypeError("Expected int as r")
-            r = _combinatorial_index(r)
+            r = _ssize_index(r)
         _combinatorial_size(r)
         stopped = r > n
         indices = []
@@ -438,6 +445,191 @@ class cycle:
             index = 0
         self._index = index
         return item
+
+
+_TEE_BLOCK_SIZE = 57
+# CPython's 64-bit tuple uses four header words and one word per slot.
+# CloverVM also bounds container lengths by its tagged integer range.
+_TEE_MAX_FORKS = min(_STORAGE_MAX, _SSIZE_MAX // 8 - 4)
+
+
+class _TeeSource:
+    def __init__(self, iterator):
+        self.iterator = iterator
+        self.running = False
+
+
+class _TeeBlock:
+    def __init__(self):
+        self.items = []
+        self.following = None
+
+
+class _TeeCursor:
+    def __init__(self, source, block, offset):
+        self._source = source
+        self._block = block
+        self._offset = offset
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        block = self._block
+        offset = self._offset
+        if offset == _TEE_BLOCK_SIZE:
+            if block.following is None:
+                block.following = _TeeBlock()
+            block = block.following
+            offset = 0
+            # Publish the new position before the source can reenter this fork.
+            self._block = block
+            self._offset = offset
+
+        if offset < len(block.items):
+            self._offset = offset + 1
+            return block.items[offset]
+
+        source = self._source
+        if source.running:
+            raise RuntimeError("cannot re-enter the tee iterator")
+        source.running = True
+        try:
+            item = _next(source.iterator)
+        except StopIteration:
+            # CPython clears the source's StopIteration and retries on the
+            # next pull. Keep the position and discard the exhaustion value.
+            pass
+        else:
+            block.items.append(item)
+            self._offset = offset + 1
+            return item
+        finally:
+            source.running = False
+        raise StopIteration
+
+
+def tee(iterable, n=2, /):
+    """Return a tuple of n independent iterators over one lazy source."""
+    n = _ssize_index(n)
+    if n < 0:
+        raise ValueError("n cannot be negative")
+    if n == 0:
+        return ()
+    if n > _TEE_MAX_FORKS:
+        raise MemoryError
+
+    # Flatten the first acquisition. CPython reacquires the iterator while
+    # building its first fork.
+    iterator = _iter(iterable)
+    if _isinstance(iterator, _TeeCursor):
+        source = iterator._source
+        block = iterator._block
+        offset = iterator._offset
+    else:
+        source = _TeeSource(iterator)
+        block = _TeeBlock()
+        offset = 0
+
+    # Only cursors own a buffer position. The shared source can't keep an
+    # obsolete block alive after the last cursor pointing to it is gone.
+    forks = []
+    while n > 0:
+        forks.append(_TeeCursor(source, block, offset))
+        n -= 1
+    return _tuple(forks)
+
+
+class groupby:
+    """Yield consecutive keys paired with iterators over their groups."""
+
+    def __init__(self, /, iterable, key=None):
+        if hasattr(self, "_iterator"):
+            return
+        source = _iter(iterable)
+        self._key_function = key
+        self._item = None
+        self._key = None
+        self._has_item = False
+        # A one-element tuple holds the target key and identifies its group.
+        self._target = None
+        self._group_active = False
+        self._running = False
+        self._iterator = source
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        self._begin_advance()
+        try:
+            # Even a failed parent advance makes the old child stale.
+            self._group_active = False
+            while not self._has_item or (
+                    self._target is not None and self._matches_target()):
+                if not self._pull():
+                    raise StopIteration
+            key = self._key
+            target = (key,)
+            child = _GroupByGroup(self, target)
+            self._target = target
+            self._group_active = True
+            return (key, child)
+        finally:
+            self._running = False
+
+    def _begin_advance(self):
+        if self._running:
+            raise RuntimeError("groupby is already advancing")
+        self._running = True
+
+    def _pull(self):
+        try:
+            item = _next(self._iterator)
+        except StopIteration:
+            # Only source exhaustion is normalized. The source may resume.
+            return False
+        function = self._key_function
+        key = item if function is None else function(item)
+        self._item = item
+        self._key = key
+        self._has_item = True
+        return True
+
+    def _matches_target(self):
+        target_key = self._target[0]
+        key = self._key
+        # Identity matches without calling user equality, even for NaNs.
+        return target_key is key or target_key == key
+
+    def _next_in_group(self, target):
+        if not self._group_active or target is not self._target:
+            raise StopIteration
+        self._begin_advance()
+        try:
+            if not self._has_item and not self._pull():
+                raise StopIteration
+            if not self._matches_target():
+                raise StopIteration
+            item = self._item
+            self._item = None
+            self._key = None
+            self._has_item = False
+            return item
+        finally:
+            self._running = False
+
+
+class _GroupByGroup:
+    def __init__(self, parent, target):
+        self._parent = parent
+        self._target = target
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return self._parent._next_in_group(self._target)
 
 
 class repeat:

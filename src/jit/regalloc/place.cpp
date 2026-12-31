@@ -28,9 +28,11 @@ namespace cl::jit::regalloc
         }
 
         template <MergeMode mode>
-        void merge_occupancy(AllocationState &state, const Bundle &bundle,
-                             SliceId id, Occupancy &entries, size_t index)
+        EvictedSlices merge_occupancy(AllocationState &state,
+                                      const Bundle &bundle, SliceId id,
+                                      Occupancy &entries, size_t index)
         {
+            EvictedSlices victims;
             const Slice &incoming = state.slice(id);
             const SliceCoverage &coverage = incoming.coverage;
             Occupancy &merged = state.occupancy_scratch;
@@ -57,7 +59,7 @@ namespace cl::jit::regalloc
                             assert(state.slice(owner).eviction_priority <
                                    incoming.eviction_priority);
                             assignment.reset();
-                            state.enqueue(owner);
+                            victims.push_back(owner);
                         }
                         continue;
                     }
@@ -77,6 +79,7 @@ namespace cl::jit::regalloc
             append_intervals(merged, bundle, coverage, id, i);
             entries.swap(merged);
             merged.clear();
+            return victims;
         }
     }  // namespace
 
@@ -104,20 +107,19 @@ namespace cl::jit::regalloc
         }
         else
             merge_occupancy<MergeMode::Free>(state, bundle, id, entries, index);
-        state.pending.remove(id);
         state.slice_assignments[id.value()] = placement.location;
     }
 
-    void place(AllocationState &state, const PackedProblem &problem, SliceId id,
-               PhysicalLocation location)
+    EvictedSlices place(AllocationState &state, const PackedProblem &problem,
+                        SliceId id, PhysicalLocation location)
     {
         assert(!state.slice_assignment(id));
         const Bundle &bundle = problem.bundle(state.slice(id).bundle);
         Occupancy &entries = state.occupancy.get_or_create(location);
-        // A requeued victim may outrank the incoming slice in the pending heap.
-        state.pending.remove(id);
         // A victim can own intervals before and after the incoming coverage.
-        merge_occupancy<MergeMode::Evict>(state, bundle, id, entries, 0);
+        EvictedSlices victims =
+            merge_occupancy<MergeMode::Evict>(state, bundle, id, entries, 0);
         state.slice_assignments[id.value()] = location;
+        return victims;
     }
 }  // namespace cl::jit::regalloc

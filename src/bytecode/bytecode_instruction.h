@@ -1,9 +1,12 @@
 #ifndef CL_BYTECODE_INSTRUCTION_H
 #define CL_BYTECODE_INSTRUCTION_H
 
-#include "bytecode/bytecode.h"
+#include "bytecode/bytecode_operands.h"
+#include <cassert>
 #include <cstdint>
 #include <optional>
+#include <span>
+#include <utility>
 #include <vector>
 
 namespace cl
@@ -23,11 +26,16 @@ namespace cl
     struct BytecodeOperand
     {
         BytecodeOperandKind kind;
-        // Signed operand kinds retain their encoded value, sign-extended to
-        // int32_t. Resolved control-flow targets are exposed separately.
-        uint32_t value;
+        // Covers signed and unsigned 32-bit fields. Registers are logical
+        // indices and branch displacements remain relative.
+        int64_t value;
 
-        int32_t signed_value() const { return int32_t(value); }
+        RegisterIndex register_index() const
+        {
+            assert(kind == BytecodeOperandKind::Register);
+            assert(value >= 0 && std::in_range<RegisterIndex>(value));
+            return RegisterIndex(value);
+        }
     };
 
     enum class BytecodeValueLocationKind : uint8_t
@@ -68,7 +76,8 @@ namespace cl
         // Every offset is relative to the CodeObject passed to
         // decode_instruction(). Interpreter PCs are pointers and are not
         // stored in a decoded instruction.
-        Bytecode encoded_opcode() const { return encoded_opcode_; }
+        Bytecode encoded_opcode() const { return header_.opcode; }
+        OperandWidth width() const { return header_.width; }
         Bytecode semantic_opcode() const { return semantic_opcode_; }
         uint32_t pc_offset() const { return pc_offset_; }
         uint32_t next_pc_offset() const { return next_pc_offset_; }
@@ -83,7 +92,7 @@ namespace cl
 
         BytecodeControlFlow control_flow() const
         {
-            return bytecode_info(encoded_opcode_).control_flow;
+            return header_.info().control_flow;
         }
 
         const std::vector<BytecodeOperand> &operands() const
@@ -127,7 +136,7 @@ namespace cl
         cache_at(BytecodeOperandKind expected_kind,
                  const std::vector<Cache> InlineCacheTables::*table) const;
 
-        Bytecode encoded_opcode_ = Bytecode::Invalid;
+        BytecodeHeader header_{Bytecode::Invalid, OperandWidth::Default};
         Bytecode semantic_opcode_ = Bytecode::Invalid;
         uint32_t pc_offset_ = 0;
         uint32_t next_pc_offset_ = 0;
@@ -140,6 +149,40 @@ namespace cl
 
         const InlineCacheTables *inline_cache_tables_ = nullptr;
     };
+
+    // Structural scans and full decoding must agree on the complete bundle.
+    // As with other compiler invariants, validate the encoding in Debug builds.
+    inline BytecodeHeader read_instruction_header(std::span<const uint8_t> code,
+                                                  uint32_t pc_offset)
+    {
+        assert(code.size() <= UINT32_MAX && pc_offset < code.size());
+        const uint8_t *pc = code.data() + pc_offset;
+        assert(!is_width_prefix(Bytecode(pc[0])) ||
+               code.size() - pc_offset >= 2);
+        BytecodeHeader header = read_bytecode_header(pc);
+#ifndef NDEBUG
+        const auto &layout = header.layout();
+        assert(layout.length() <= code.size() - pc_offset);
+        if(layout.continuation_offset)
+        {
+            const uint8_t *tail = pc + layout.continuation_offset;
+            assert(!is_width_prefix(Bytecode(tail[0])) ||
+                   layout.length() - layout.continuation_offset >= 2);
+            BytecodeHeader continuation = read_bytecode_header(tail);
+            assert(continuation.width == header.width);
+            assert(continuation.opcode == continuation_opcode(header.opcode));
+        }
+#endif
+        return header;
+    }
+
+    inline uint32_t jump_target_offset(uint32_t next_pc, int32_t displacement,
+                                       [[maybe_unused]] uint32_t code_size)
+    {
+        int64_t target = int64_t(next_pc) + displacement;
+        assert(target >= 0 && target < code_size);
+        return uint32_t(target);
+    }
 
     BytecodeInstruction decode_instruction(const CodeObject &code_object,
                                            uint32_t pc_offset);

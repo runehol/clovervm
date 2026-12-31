@@ -7,8 +7,8 @@
 #include "jit/compilation_session.h"
 #include "jit/emission_assignments.h"
 #include "jit/jit_compiler.h"
+#include "jit/machine_ssa_lowering.h"
 #include "jit/regalloc/allocator.h"
-#include "jit/side_exit_lowering.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
 
@@ -17,23 +17,16 @@
 
 namespace cl::jit
 {
-    Result<AArch64CompiledCode, AArch64CompilationError>
-    compile_to_aarch64(CompilationSession &session, ControlFlowGraph &graph,
-                       CodeCache &cache, MachineAddress side_exit_thunk,
-                       const JitCompilerOptions &options)
+    Result<RegisterAllocatedCFG, AArch64CompilationError>
+    lower_to_aarch64_machine_ir(CompilationSession &session,
+                                ControlFlowGraph &graph,
+                                const JitCompilerOptions &options)
     {
         assert(graph.ir_level() == IRLevel::Core);
-        ThreadState &thread = session.thread_state();
-        auto stubs = thread.get_machine()->aarch64_stubs(thread);
-        if(!stubs)
-            return Result<AArch64CompiledCode, AArch64CompilationError>::error(
-                stubs.error());
-        SunkInstructionIds sunk_instructions =
-            select_side_exit_sunk_instructions(graph);
-        auto lowering = lower_side_exits(session, graph, sunk_instructions);
+        auto lowering = lower_to_machine_ssa(session, graph);
         if(!lowering)
         {
-            return Result<AArch64CompiledCode, AArch64CompilationError>::error(
+            return Result<RegisterAllocatedCFG, AArch64CompilationError>::error(
                 std::move(lowering).error());
         }
         assert(graph.ir_level() == IRLevel::MachineSSA);
@@ -43,31 +36,57 @@ namespace cl::jit
         {
             options.observer->on_machine_ssa_ir(graph);
         }
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(graph);
+        auto constraints = make_aarch64_allocation_constraints(graph);
+        if(!constraints)
+        {
+            return Result<RegisterAllocatedCFG, AArch64CompilationError>::error(
+                constraints.error());
+        }
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            regalloc::allocate_and_materialize(session, graph, constraints);
+            regalloc::allocate_and_materialize(session, graph,
+                                               constraints.value());
         if(!allocation)
         {
-            return Result<AArch64CompiledCode, AArch64CompilationError>::error(
+            return Result<RegisterAllocatedCFG, AArch64CompilationError>::error(
                 std::move(allocation).error());
         }
-        const auto &[machine_graph, assignments, spill_extent] =
-            allocation.value();
         if(options.observer != nullptr)
         {
-            options.observer->on_machine_ir(*machine_graph, assignments);
+            const RegisterAllocatedCFG &machine = allocation.value();
+            options.observer->on_machine_ir(*machine.graph,
+                                            machine.assignments);
         }
+        return Result<RegisterAllocatedCFG, AArch64CompilationError>::ok(
+            std::move(allocation).value());
+    }
+
+    Result<PublishedCode, AArch64CompilationError>
+    compile_to_aarch64(CompilationSession &session, ControlFlowGraph &graph,
+                       CodeCache &cache, MachineAddress side_exit_thunk,
+                       const JitCompilerOptions &options)
+    {
+        ThreadState &thread = session.thread_state();
+        auto stubs = thread.get_machine()->aarch64_stubs(thread);
+        if(!stubs)
+            return Result<PublishedCode, AArch64CompilationError>::error(
+                stubs.error());
+        auto allocation = lower_to_aarch64_machine_ir(session, graph, options);
+        if(!allocation)
+        {
+            return Result<PublishedCode, AArch64CompilationError>::error(
+                std::move(allocation).error());
+        }
+        const RegisterAllocatedCFG &machine = allocation.value();
         Result<PublishedCode, JitCodeError> emission =
-            emit_aarch64_from_cfg(*machine_graph, assignments, cache,
+            emit_aarch64_from_cfg(*machine.graph, machine.assignments, cache,
                                   {side_exit_thunk, (*stubs)->box_f64()});
         if(!emission)
         {
-            return Result<AArch64CompiledCode, AArch64CompilationError>::error(
+            return Result<PublishedCode, AArch64CompilationError>::error(
                 std::move(emission).error());
         }
-        return Result<AArch64CompiledCode, AArch64CompilationError>::ok(
-            {std::move(emission).value(), spill_extent});
+        return Result<PublishedCode, AArch64CompilationError>::ok(
+            std::move(emission).value());
     }
 
 }  // namespace cl::jit

@@ -2,7 +2,7 @@
 # Copyright (c) Python Software Foundation.
 # The derived portions are licensed under the PSF License Agreement.
 
-from difflib import Match, SequenceMatcher, get_close_matches, unified_diff
+from difflib import Match, SequenceMatcher, context_diff, get_close_matches, unified_diff
 
 
 def test_matching():
@@ -151,9 +151,59 @@ def test_unified_diff():
         raise AssertionError('first advance accepted non-text lineterm')
 
 
+def test_context_diff():
+    assert list(context_diff([], [])) == []
+    assert list(context_diff(['x', 2], ['x', 2])) == []
+    assert list(context_diff([], ['x\n'], '', '', '', '', 0, '')) == [
+        '*** ', '--- ', '***************', '*** 0 ****', '--- 1 ----', '+ x\n']
+    assert list(context_diff(a=('a', 'x\r\n'), b=('a',), n=0, lineterm='!')) == [
+        '*** !', '--- !', '***************!', '*** 2 ****!', '- x\r\n', '--- 1 ----!']
+    assert list(context_diff(['a', 'c'], ['a', 'b', 'c'])) == [
+        '*** \n', '--- \n', '***************\n', '*** 1,2 ****\n',
+        '--- 1,3 ----\n', '  a', '+ b', '  c']
+    assert list(context_diff(['a', 'b', 'c'], ['a', 'c'])) == [
+        '*** \n', '--- \n', '***************\n', '*** 1,3 ****\n',
+        '  a', '- b', '  c', '--- 1,2 ----\n']
+    assert list(context_diff(['a', 'b', 'c', 'd', 'e'], ['a', 'B', 'c', 'd', 'E'],
+                             'old', 'new', 'D', tofiledate='T', n=0, lineterm='!')) == [
+        '*** old\tD!', '--- new\tT!', '***************!', '*** 2 ****!', '! b',
+        '--- 2 ----!', '! B', '***************!', '*** 5 ****!', '! e',
+        '--- 5 ----!', '! E']
+    assert list(context_diff(['a\n', 'b', 'c'], ['a\n', 'B', 'c'])) == [
+        '*** \n', '--- \n', '***************\n', '*** 1,3 ****\n', '  a\n', '! b',
+        '  c', '--- 1,3 ----\n', '  a\n', '! B', '  c']
+    assert list(context_diff(['a', 'b'], ['a', 'B'], n=-1)) == [
+        '*** \n', '--- \n', '***************\n', '*** 3 ****\n', '--- 3 ----\n',
+        '***************\n', '*** 2 ****\n', '! b', '--- 2 ----\n', '! B']
+
+    try:
+        context_diff([])
+    except TypeError:
+        pass
+    else:
+        raise AssertionError('missing required argument accepted')
+    try:
+        context_diff([], [], extra='')
+    except TypeError:
+        pass
+    else:
+        raise AssertionError('unknown keyword accepted')
+
+    for delta in (context_diff(['x'], [b'x']), context_diff('', []),
+                  context_diff([], [], fromfiledate=b'date'),
+                  context_diff([], [], lineterm=None), context_diff([], [], n=None)):
+        try:
+            next(delta)
+        except TypeError:
+            assert next(delta, None) is None
+        else:
+            raise AssertionError('invalid context diff input accepted')
+
+
 test_matching()
 test_popular()
 test_popular_callbacks()
 test_groups()
 test_close_matches()
 test_unified_diff()
+test_context_diff()

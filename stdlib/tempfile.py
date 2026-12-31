@@ -1,12 +1,12 @@
-"""Low-level temporary file and directory creation on POSIX."""
+"""Temporary file and directory creation on POSIX."""
 
 import errno as _errno
 import os as _os
 from _io import FileIO as _FileIO
-from _tempfile import _create_file, _probe_file
+from _tempfile import _close_fd, _create_file, _probe_file
 
 
-__all__ = ("gettempdir", "mkstemp", "mkdtemp")
+__all__ = ("gettempdir", "mkstemp", "mkdtemp", "NamedTemporaryFile")
 
 tempdir = None
 _ATTEMPTS = 20
@@ -102,6 +102,153 @@ def mkstemp(suffix=None, prefix=None, dir=None, text=False):
         except FileExistsError:
             continue
     raise FileExistsError(_errno.EEXIST, "No usable temporary file name found")
+
+
+class _TemporaryFileWrapper:
+    def __init__(self, file, name, delete, delete_on_close):
+        self.file = file
+        self.name = name
+        self._owned_file = file
+        self._path = name
+        self._delete = delete
+        self._delete_on_close = delete_on_close
+        self._close_called = False
+        self._cleanup_called = False
+
+    @property
+    def closed(self):
+        return self.file.closed
+
+    @property
+    def mode(self):
+        return self.file.mode
+
+    def read(self, size=-1, /):
+        return self.file.read(size)
+
+    def readall(self):
+        return self.file.readall()
+
+    def readinto(self, buffer, /):
+        return self.file.readinto(buffer)
+
+    def readline(self, size=-1, /):
+        return self.file.readline(size)
+
+    def write(self, data, /):
+        return self.file.write(data)
+
+    def seek(self, offset, whence=0, /):
+        return self.file.seek(offset, whence)
+
+    def tell(self):
+        return self.file.tell()
+
+    def flush(self):
+        return self.file.flush()
+
+    def fileno(self):
+        return self.file.fileno()
+
+    def isatty(self):
+        return self.file.isatty()
+
+    def readable(self):
+        return self.file.readable()
+
+    def writable(self):
+        return self.file.writable()
+
+    def seekable(self):
+        return self.file.seekable()
+
+    def __iter__(self):
+        return iter(self.file)
+
+    def __enter__(self):
+        self.file.__enter__()
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        result = self.file.__exit__(exc_type, exc_value, traceback)
+        self._cleanup()
+        return result
+
+    def _cleanup(self):
+        if self._cleanup_called:
+            return
+        # A later attempt could unlink a different file at the same path.
+        self._cleanup_called = True
+        try:
+            if not self._close_called:
+                self._close_called = True
+                self._owned_file.close()
+        finally:
+            if self._delete:
+                try:
+                    _os.unlink(self._path)
+                except FileNotFoundError:
+                    pass
+
+    def close(self):
+        if self._close_called:
+            return
+        self._close_called = True
+        try:
+            self._owned_file.close()
+        finally:
+            if self._delete and self._delete_on_close:
+                self._cleanup()
+
+
+def NamedTemporaryFile(mode="w+b", buffering=-1, encoding=None, newline=None,
+                       suffix=None, prefix=None, dir=None, delete=True, *,
+                       errors=None, delete_on_close=True):
+    """Create a named POSIX binary file with explicit cleanup.
+
+    Pass buffering=0. Use a context manager or close the wrapper explicitly.
+    With delete_on_close=False, only context exit removes the file when
+    delete=True. Abandoning an open wrapper leaves the descriptor and path.
+    """
+    if not isinstance(mode, str):
+        raise TypeError("mode must be a string")
+    mode = str.__str__(mode)
+    for option in mode:
+        if option not in "rwax+b":
+            raise ValueError("invalid binary mode")
+    access_modes = (
+        mode.count("r") + mode.count("w") + mode.count("x") + mode.count("a")
+    )
+    if access_modes != 1 or mode.count("b") != 1 or mode.count("+") > 1:
+        raise ValueError("invalid binary mode")
+    if not isinstance(buffering, int):
+        raise TypeError("buffering must be an integer")
+    if int.__int__(buffering) != 0:
+        raise ValueError("NamedTemporaryFile requires buffering=0")
+    for option in (encoding, newline, errors):
+        if option is not None:
+            if not isinstance(option, str):
+                raise TypeError("encoding, newline, and errors must be strings or None")
+            raise ValueError("binary mode doesn't take encoding, newline, or errors")
+
+    file = None
+    created = mkstemp(suffix, prefix, dir)
+    fd = created[0]
+    name = created[1]
+    try:
+        # FileIO takes ownership only if construction succeeds.
+        file = _FileIO(fd, mode)
+        file.name = name
+        return _TemporaryFileWrapper(file, name, delete, delete_on_close)
+    except BaseException:
+        try:
+            if file is None:
+                _close_fd(fd)
+            else:
+                file.close()
+        finally:
+            _os.unlink(name)
+        raise
 
 
 def mkdtemp(suffix=None, prefix=None, dir=None):

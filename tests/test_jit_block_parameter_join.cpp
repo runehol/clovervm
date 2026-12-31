@@ -14,7 +14,7 @@ namespace cl::jit
     TEST(JitBlockParameterJoin, OrdersJoinsByDestinationParameter)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
 
@@ -47,7 +47,7 @@ namespace cl::jit
     TEST(JitBlockParameterJoin, ExposesEveryIncomingEdgeAndItsParameterArgument)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *loop = builder.emplace_block();
 

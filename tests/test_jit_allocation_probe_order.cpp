@@ -146,12 +146,12 @@ namespace cl::jit::regalloc
         for(PhysicalRegister reg: {x(1), x(2), x(3)})
             occupy(occupancy, reg);
         SpillRegion spills(0);
-        const auto first = spills.allocate(GPR64Raw).value();
-        const auto narrow = spills.allocate(GPR32Raw).value();
-        const auto second = spills.allocate(SIMD64).value();
-        const auto third = spills.allocate(GPR64Tagged).value();
-        const auto fourth = spills.allocate(GPR64Raw).value();
-        const auto fifth = spills.allocate(GPR64Raw).value();
+        const PhysicalLocation first = spills.allocate(GPR64Raw);
+        const PhysicalLocation narrow = spills.allocate(GPR32Raw);
+        const PhysicalLocation second = spills.allocate(SIMD64);
+        const PhysicalLocation third = spills.allocate(GPR64Tagged);
+        const PhysicalLocation fourth = spills.allocate(GPR64Raw);
+        const PhysicalLocation fifth = spills.allocate(GPR64Raw);
         const auto fixed =
             PhysicalLocation::stack({StackLocationKind::IncomingParameter, 16});
         const PlacementPreferences preferences{
@@ -202,7 +202,7 @@ namespace cl::jit::regalloc
         EXPECT_FALSE(order.next(spills));
         EXPECT_EQ(0, spills.boundary());
 
-        const auto slot = spills.allocate(GPR64Raw).value();
+        const PhysicalLocation slot = spills.allocate(GPR64Raw);
         order.build(regs, {}, {}, 0, AllocationGroup::Deferred, GPR64Raw,
                     spills);
         EXPECT_EQ(slot, order.next(spills));

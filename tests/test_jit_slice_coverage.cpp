@@ -74,7 +74,7 @@ namespace cl::jit::regalloc
             ASSERT_NE(nullptr, actual);
             ASSERT_EQ(requirement.kind(), actual->kind());
             if(const auto *fixed = requirement.fixed_location_if())
-                EXPECT_TRUE(fixed->exactly_matches((*actual).fixed_location()));
+                EXPECT_TRUE(*fixed == ((*actual).fixed_location()));
         }
     }  // namespace
 

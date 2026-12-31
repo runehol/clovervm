@@ -1,4 +1,5 @@
 import _math
+from builtins import __clover_runtime_type__ as _runtime_type
 
 
 e = 2.718281828459045
@@ -15,7 +16,6 @@ atan = _math.atan
 atan2 = _math.atan2
 atanh = _math.atanh
 cbrt = _math.cbrt
-ceil = _math.ceil
 copysign = _math.copysign
 cos = _math.cos
 cosh = _math.cosh
@@ -25,7 +25,6 @@ exp = _math.exp
 exp2 = _math.exp2
 expm1 = _math.expm1
 fabs = _math.fabs
-floor = _math.floor
 fma = _math.fma
 fmod = _math.fmod
 frexp = _math.frexp
@@ -43,8 +42,28 @@ sinh = _math.sinh
 sqrt = _math.sqrt
 tan = _math.tan
 tanh = _math.tanh
-trunc = _math.trunc
 ulp = _math.ulp
+
+
+def ceil(x, /):
+    """Return the ceiling of x, as an integer."""
+    if isinstance(x, int):
+        return int(x)
+    return float.__ceil__(x)
+
+
+def floor(x, /):
+    """Return the floor of x, as an integer."""
+    if isinstance(x, int):
+        return int(x)
+    return float.__floor__(x)
+
+
+def trunc(x, /):
+    """Truncate x toward zero."""
+    if isinstance(x, int):
+        return int(x)
+    return float.__trunc__(x)
 
 
 def _abs(x):
@@ -398,20 +417,101 @@ def dist(p, q, /):
     return _vector_norm(differences)
 
 
+_SUMPROD_INT_LIMIT = 2**63
+_SUMPROD_INT_MIN = -_SUMPROD_INT_LIMIT
+
+
+# The float dot product is adapted from CPython's Modules/mathmodule.c at
+# 666c0840dcac9941fa41ec619fef8d45cd849a0b.
+# Copyright (c) Python Software Foundation.
+# The derived portions are licensed under the PSF License Agreement.
+def _two_sum(a, b, folded_prefix=False):
+    """Split a binary64 sum into its rounded value and rounding error."""
+    high = a + b
+    b_part = high - a
+    if folded_prefix and isinf(b_part) and isfinite(high):
+        # The larger operand is b. Recover the error without subtracting a.
+        return high, (b - high) + a
+    return high, (a - (high - b_part)) + (b - b_part)
+
+
+def _finish_dot(high, low, tail, folded_prefix):
+    result = _two_sum(low, high, folded_prefix)
+    if folded_prefix and isinf(result[0]) and isfinite(low) and isfinite(tail):
+        # Both same-sign parts are integral when their sum overflows. Include
+        # the tail exactly before rounding at the binary64 overflow boundary.
+        ratio = tail.as_integer_ratio()
+        denominator = ratio[1]
+        try:
+            return ((int(high) + int(low)) * denominator + ratio[0]) / denominator
+        except OverflowError:
+            return result[0]
+    return tail + result[1] + result[0]
+
+
 def sumprod(p, q):
-    pit = iter(p)
-    qit = iter(q)
-    sentinel = []
+    """Return the sum of products of two equally long iterables."""
+    xs = iter(p)
+    ys = iter(q)
+    exhausted = []
+    high = 0.0
+    low = 0.0
+    tail = 0.0
     total = 0
+    compensated = True
+    has_float_subtotal = False
+    folded_prefix = False
     while True:
-        px = next(pit, sentinel)
-        qx = next(qit, sentinel)
-        if px is sentinel:
-            if qx is sentinel:
-                return total
-            raise ValueError
-        if qx is sentinel:
-            if px is sentinel:
-                return total
-            raise ValueError
-        total = total + px * qx
+        left = next(xs, exhausted)
+        right = next(ys, exhausted)
+
+        if left is exhausted or right is exhausted:
+            if left is not right:
+                raise ValueError("Inputs are not the same length")
+            if has_float_subtotal:
+                return total + _finish_dot(high, low, tail, folded_prefix)
+            return total
+
+        product = left * right
+        if compensated:
+            left_type = _runtime_type(left)
+            right_type = _runtime_type(right)
+            if ((left_type is float
+                 and (right_type is float or right_type is int or right_type is bool))
+                    or (right_type is float and (left_type is int or left_type is bool))):
+                pair = _two_sum(high, product, folded_prefix)
+                if isfinite(pair[0]):
+                    if not has_float_subtotal:
+                        # Surface integer conversion overflow before reading another pair.
+                        if total != 0:
+                            prefix = float(total)
+                            if total < _SUMPROD_INT_MIN or total >= _SUMPROD_INT_LIMIT:
+                                # Include the wide prefix before rounding the float subtotal.
+                                pair = _two_sum(prefix, product, True)
+                                if not isfinite(pair[0]):
+                                    total = pair[0]
+                                    compensated = False
+                                    continue
+                                total = 0
+                                folded_prefix = True
+                            else:
+                                total = prefix
+                        has_float_subtotal = True
+                    # Accumulate both product and addition rounding errors.
+                    product_error = fma(left, right, -product)
+                    lower = _two_sum(low, product_error)
+                    carry = _two_sum(lower[0], pair[1])
+                    high = pair[0]
+                    low = carry[0]
+                    tail = tail + lower[1] + carry[1]
+                    continue
+            elif (not has_float_subtotal
+                  and left_type is int and right_type is int):
+                total = total + product
+                continue
+            # Finish the finite prefix before switching to ordinary arithmetic.
+            if has_float_subtotal:
+                total = total + _finish_dot(high, low, tail, folded_prefix)
+                has_float_subtotal = False
+            compensated = False
+        total = total + product

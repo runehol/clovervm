@@ -27,16 +27,22 @@ altzone = _time.altzone
 daylight = _time.daylight
 tzname = _time.tzname
 
+def _calendar_seconds(seconds):
+    if isinstance(seconds, int):
+        return int(seconds)
+    return float.__floor__(seconds)
+
+
 def gmtime(seconds=None):
     if seconds is None:
         seconds = time()
-    return _time._gmtime(seconds)
+    return _time._gmtime(_calendar_seconds(seconds))
 
 
 def localtime(seconds=None):
     if seconds is None:
         seconds = time()
-    return _time._localtime(seconds)
+    return _time._localtime(_calendar_seconds(seconds))
 
 
 def asctime(t=None):

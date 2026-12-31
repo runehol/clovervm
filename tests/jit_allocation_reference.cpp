@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <variant>
 
 namespace cl::jit::regalloc::test
@@ -79,29 +80,6 @@ namespace cl::jit::regalloc::test
             return {AllocationGroup::Normal, length};
         }
 
-        void check_pending(PendingQueue actual,
-                           std::vector<PendingEntry> &expected)
-        {
-            std::ranges::sort(
-                expected, [](const PendingEntry &a, const PendingEntry &b) {
-                    const auto &x = a.allocation_priority;
-                    const auto &y = b.allocation_priority;
-                    if(x.group != y.group)
-                        return x.group == AllocationGroup::Fixed ||
-                               y.group == AllocationGroup::Deferred;
-                    if(x.coverage != y.coverage)
-                        return x.coverage > y.coverage;
-                    return a.id < b.id;
-                });
-            ASSERT_EQ(expected.size(), actual.size());
-            for(const PendingEntry &entry: expected)
-            {
-                ASSERT_EQ(entry.id, actual.top());
-                actual.remove(actual.top());
-            }
-            EXPECT_TRUE(actual.empty());
-        }
-
         // Read each requirement independently of the cached slice summary.
         void check_location(const AllocationTarget &target,
                             const Bundle &bundle, const SliceBounds &bounds,
@@ -121,7 +99,7 @@ namespace cl::jit::regalloc::test
                 const auto &requirement = bundle.occurrences[i].requirement;
                 if(const auto *fixed = requirement.fixed_location_if())
                 {
-                    EXPECT_TRUE(location.aliases(*fixed));
+                    EXPECT_EQ(location, *fixed);
                     EXPECT_TRUE(target.valid_fixed(bundle.type, location));
                     pinned = true;
                 }
@@ -134,48 +112,52 @@ namespace cl::jit::regalloc::test
             if(pinned || allocatable)
                 return;
             for(size_t i = 0; i < spills.count(bundle.type); ++i)
-                if(location.exactly_matches(spills.slot(bundle.type, i)))
+                if(location == (spills.slot(bundle.type, i)))
                     return;
             ADD_FAILURE() << "Expected an allocatable register or a spill slot "
                              "of the slice's size";
         }
 
-        void check_parallel_transfer(const ParallelTransfer &phase)
-        {
-            ASSERT_FALSE(phase.empty());
-            for(size_t i = 0; i < phase.size(); ++i)
-            {
-                SCOPED_TRACE(i);
-                const Transfer &transfer = phase[i];
-                const Storage destination =
-                    storage(transfer.type, transfer.destination);
-                EXPECT_NE(storage(transfer.type, transfer.source), destination);
-                for(size_t j = 0; j < i; ++j)
-                {
-                    const Transfer &other = phase[j];
-                    EXPECT_FALSE(interferes(
-                        destination, storage(other.type, other.destination)))
-                        << "conflicts with destination " << j;
-                }
-            }
-        }
     }  // namespace
 
-    RegisterAllocationPlan publish_and_check(const PackedProblem &problem,
-                                             const AllocationState &state)
+    void check_parallel_transfer(const ParallelTransfer &phase)
     {
-        RegisterAllocationPlan result = publish(problem, state);
-        for(const auto &[position, phase]: result.transfer_plan.splits)
+        ASSERT_FALSE(phase.empty());
+        for(size_t i = 0; i < phase.size(); ++i)
+        {
+            SCOPED_TRACE(i);
+            const Transfer &transfer = phase[i];
+            const Storage destination =
+                storage(transfer.type, transfer.destination);
+            EXPECT_NE(storage(transfer.type, transfer.source), destination);
+            for(size_t j = 0; j < i; ++j)
+            {
+                const Transfer &other = phase[j];
+                EXPECT_FALSE(interferes(destination,
+                                        storage(other.type, other.destination)))
+                    << "conflicts with destination " << j;
+            }
+        }
+    }
+
+    std::pair<OccurrenceAssignments, RegisterTransferPlan>
+    publish_and_check(const PackedProblem &problem,
+                      const RegisterAllocationResult &assigned)
+    {
+        OccurrenceAssignments locations;
+        RegisterTransferPlan transfers =
+            publish_slices(problem, assigned, locations);
+        for(const auto &[position, phase]: transfers.splits)
         {
             SCOPED_TRACE(testing::Message() << "split at " << position);
             check_parallel_transfer(phase);
         }
-        for(const auto &[edge, phase]: result.transfer_plan.edges)
+        for(const auto &[edge, phase]: transfers.edges)
         {
             SCOPED_TRACE(testing::Message() << "edge " << edge.value());
             check_parallel_transfer(phase);
         }
-        return result;
+        return {std::move(locations), std::move(transfers)};
     }
 
     void check_assignment(const AllocationTarget &target,
@@ -185,7 +167,6 @@ namespace cl::jit::regalloc::test
         ASSERT_EQ(problem.bundles.size(), state.bundle_partitions.size());
         ASSERT_EQ(state.slices.size(), state.slice_assignments.size());
         std::vector<bool> active(state.slices.size());
-        std::vector<PendingEntry> pending;
         absl::flat_hash_map<PhysicalLocation, Occupancy> expected;
         // Check empty locations too, including cells left behind by eviction.
         for(RegisterClass cls: {RegisterClass::GPR, RegisterClass::SIMD})
@@ -268,10 +249,7 @@ namespace cl::jit::regalloc::test
                 EXPECT_EQ(allocation_priority, slice.allocation_priority);
                 const auto location = state.slice_assignment(id);
                 if(!location)
-                {
-                    pending.push_back({id, allocation_priority});
                     continue;
-                }
                 check_location(target, bundle, slice.bounds, state.spill_region,
                                *location);
                 auto it = expected.find(*location);
@@ -299,6 +277,5 @@ namespace cl::jit::regalloc::test
             }
             EXPECT_EQ(entries, state.occupancy.lookup(location));
         }
-        check_pending(state.pending, pending);
     }
 }  // namespace cl::jit::regalloc::test

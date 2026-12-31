@@ -528,7 +528,7 @@ argument is runtime call state rather than a cache key. Inline shape keys become
 exact tag guards, object keys become exact shape guards, and non-null lookup
 validity cells become `ValidityCellGuard`s.
 
-`TrustedHandlerCall` receives the guarded values in the interpreter cache's
+`NoSafepointCall` receives the guarded values in the interpreter cache's
 canonical operand order. Reflected selection and operand adaptation are already
 encoded by the concrete target, so the JIT does not swap operands or repeat
 resolution. Immediate binary bytecodes remain on the interpreter path until
@@ -538,7 +538,7 @@ replay the original bytecode.
 
 ## Recognized JIT Expansion
 
-The current JIT consumer emits an opaque `TrustedHandlerCall` after checking
+The current JIT consumer emits an opaque `NoSafepointCall` after checking
 registered effects. Known semantics additionally permit a later Core pass to
 replace that call with the exact guarded operation sequence. For example,
 `Add` plus float/SMI-or-Boolean inline-cache shapes expands to a float

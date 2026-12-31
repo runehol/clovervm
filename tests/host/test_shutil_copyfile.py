@@ -75,19 +75,19 @@ uses_builtin_open = hasattr(shutil, "_HAS_FCOPYFILE")
 if uses_builtin_open:
     original_open = open
 else:
-    original_open = io.FileIO
+    original_open = io.open
 
 
-def fail_directory_open(path, mode):
+def fail_directory_open(path, mode, **options):
     if mode == "wb":
         raise IsADirectoryError("injected destination open failure")
-    return original_open(path, mode)
+    return original_open(path, mode, **options)
 
 
 if uses_builtin_open:
     shutil.open = fail_directory_open
 else:
-    io.FileIO = fail_directory_open
+    io.open = fail_directory_open
 try:
     error = raises(FileNotFoundError, shutil.copyfile, "src", ReportedPath("absent"))
     assert str(error) == "Directory does not exist: reported path"
@@ -95,7 +95,7 @@ finally:
     if uses_builtin_open:
         del shutil.open
     else:
-        io.FileIO = original_open
+        io.open = original_open
 
 
 class SourcePath(str):
@@ -185,7 +185,7 @@ for dest in (b"bytes-dst", PathLike()):
 
 
 RAW_FAILURES = """\
-import io
+import _textio
 import shutil
 
 
@@ -195,8 +195,8 @@ def read(path):
 
 
 failure = OSError("injected")
-original_file = io.FileIO
-original_writer = io.BufferedWriter
+original_file = _textio.FileIO
+original_writer = _textio.BufferedWriter
 opened = []
 write_counts = []
 fail_at = ""
@@ -210,23 +210,23 @@ class ShortWriter(original_file):
         return original_file.write(self, data[:2])
 
 
-def tracked_file(path, mode):
-    if mode == "wb" and fail_at == "open":
+def tracked_file(path, mode, closefd):
+    if mode == "w" and fail_at == "open":
         raise failure
-    if mode == "wb":
-        stream = ShortWriter(path, mode)
+    if mode == "w":
+        stream = ShortWriter(path, mode, closefd)
     else:
-        stream = original_file(path, mode)
+        stream = original_file(path, mode, closefd)
     opened.append(stream)
     return stream
 
 
-def fail_writer(raw):
+def fail_writer(raw, size):
     assert raw is opened[1]
     raise failure
 
 
-io.FileIO = tracked_file
+_textio.FileIO = tracked_file
 try:
     assert shutil.copyfile("src", "short-writes") == "short-writes"
     assert write_counts == [8, 6, 4, 2]
@@ -237,9 +237,9 @@ try:
         opened.clear()
         write_counts.clear()
         if fail_at == "wrapper":
-            io.BufferedWriter = fail_writer
+            _textio.BufferedWriter = fail_writer
         else:
-            io.BufferedWriter = original_writer
+            _textio.BufferedWriter = original_writer
         try:
             shutil.copyfile("src", fail_at)
         except OSError as error:
@@ -255,8 +255,8 @@ try:
     assert read("wrapper") == b""
     assert read("flush") == b"co"
 finally:
-    io.BufferedWriter = original_writer
-    io.FileIO = original_file
+    _textio.BufferedWriter = original_writer
+    _textio.FileIO = original_file
 """
 
 

@@ -2266,7 +2266,19 @@ namespace cl
             fatal_bootstrap_python_exception(thread, "loading trusted _textio");
         if(!has_native_layout<ModuleObject>(result))
             fatal("trusted _textio did not produce a module");
-        Value wrapper = native_cast<ModuleObject>(result)->get_own_property(
+        StackRoot<TValue<ModuleObject>> textio_module(
+            thread, TValue<ModuleObject>::from_value_assumed(result));
+        TValue<String> open_name = get_or_create_interned_string_value(L"open");
+        Value open = textio_module.extract()->get_own_property(open_name);
+        if(!has_native_layout<Function>(open))
+            fatal("trusted _textio did not define open");
+        if(!unwrap_bootstrap_expected(
+               this,
+               global_builtins_module().extract()->set_own_property(
+                   thread, open_name, open),
+               "installing builtins.open"))
+            fatal("could not install builtins.open");
+        Value wrapper = textio_module.extract()->get_own_property(
             get_or_create_interned_string_value(L"TextIOWrapper"));
         Value install_streams = implementation.extract()->get_own_property(
             get_or_create_interned_string_value(

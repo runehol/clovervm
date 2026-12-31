@@ -28,7 +28,7 @@ class CampaignTests(unittest.TestCase):
             if location[1:].startswith("stack"):
                 slot = int(location[6:])
                 self.assertIn(slot, range(len(fixture["stack_slots"])))
-                return fixture["stack_slots"][slot]["byte_offset"]
+                return slot
             pair = fixture["scratch"]["gpr" if cls == "x" else "simd"]
             index = int(location[1:])
             self.assertIn(index, range(64))
@@ -45,9 +45,37 @@ class CampaignTests(unittest.TestCase):
                     self.assertEqual(dst[0], src[0])
                     self.assertEqual(types.setdefault(cell(src), src[0]), src[0])
                     key = cell(dst)
+                    if isinstance(key, int):
+                        self.assertNotEqual(fixture["stack_slots"][key]["kind"], "frame_header")
                     self.assertNotIn(key, writes)
                     writes[key] = dst[0]
                 types.update(writes)
+
+    def check_frame(self, slots):
+        self.assertEqual(len(slots), len({(slot["kind"], slot["byte_offset"]) for slot in slots}))
+        spills = outgoing = 0
+        for slot in slots:
+            self.assertEqual(slot["byte_offset"] % 8, 0)
+            index = slot["byte_offset"] // 8
+            if slot["kind"] == "frame_header":
+                self.assertIn(index, range(4))
+            elif slot["kind"] == "incoming_parameter":
+                self.assertIn(index, range(4, 2**28))
+            elif slot["kind"] == "spill_slot":
+                self.assertLess(index, 0)
+                spills = max(spills, -index)
+            else:
+                self.assertEqual(slot["kind"], "outgoing_call_argument")
+                self.assertGreaterEqual(index, 0)
+                outgoing = max(outgoing, index + 1)
+        # Both reservations round up independently to 16 bytes.
+        self.assertLessEqual((spills + 1) // 2 + (outgoing + 1) // 2, 2**27)
+
+    def test_directed_fixture_frames(self):
+        for path in FIXTURES.glob("*.json"):
+            if not path.name.endswith(".expected.json"):
+                with self.subTest(path=path.name):
+                    self.check_frame(json.loads(path.read_bytes())["stack_slots"])
 
     @settings(max_examples=100, deadline=None)
     @given(fixture=valid_fixtures())
@@ -57,9 +85,8 @@ class CampaignTests(unittest.TestCase):
             self.assertEqual(len(set(pair.values())), 2)
             for register in pair.values():
                 self.assertIn(register, range(64))
-        slots = fixture["stack_slots"]
-        self.assertLessEqual(len(slots), 6)
-        self.assertEqual(len(slots), len({(slot["kind"], slot["byte_offset"]) for slot in slots}))
+        self.assertLessEqual(len(fixture["stack_slots"]), 6)
+        self.check_frame(fixture["stack_slots"])
         blocks = fixture["blocks"]
         ids = {block["id"] for block in blocks}
         self.assertEqual(len(ids), len(blocks))
@@ -82,7 +109,7 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(len(instructions), len(set(instructions)))
 
     def test_arm_classes_fork_after_exit(self):
-        common = Locations({"x": [], "d": []}, {0: [0, 2], 1: [1]})
+        common = Locations({"x": [], "d": []}, range(2), [0, 1])
         common.types[0] = "x"
         taken, other = common.fork(), common.fork()
         self.assertEqual(taken.available("d"), [1])
@@ -131,13 +158,13 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(flags("stack_swap"), {"cycle_save", "stack_copy"})
         self.assertEqual(flags("first_appearance"), set())
 
-        self.assertEqual(flags("alias_reuse"), {"slot_alias", "slot_retyped", "stack_copy", "both_classes"})
+        self.assertEqual(flags("alias_reuse"), {"same_offset_distinct_areas", "slot_retyped", "stack_copy", "both_classes"})
         self.assertEqual(flags("opposing_dependencies"), {
-            "stack_copy", "both_classes", "slot_retyped", "slot_alias", "opposing_dependencies",
+            "stack_copy", "both_classes", "slot_retyped", "opposing_dependencies",
         })
         self.assertEqual(flags("mixed_cycle"), {
             "helper", "stack_copy", "cycle_save", "both_classes", "slot_retyped",
-            "slot_alias", "mixed_cycle", "mixed_scratch", "opposing_dependencies",
+            "same_offset_distinct_areas", "mixed_cycle", "mixed_scratch", "opposing_dependencies",
         })
         self.assertNotIn("slot_retyped", flags("slot_reuse"))
 

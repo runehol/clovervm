@@ -15,7 +15,7 @@ namespace cl::jit
     static_assert(AArch64TransitionRegisterSlotCount ==
                   TransitionExecutionContext::RegisterFileSlotCount);
 
-    TransitionLocation aarch64_transition_location(PhysicalLocation location)
+    TransitionLocation aarch64_transition_location(ResolvedLocation location)
     {
         if(location.is_stack())
         {
@@ -44,39 +44,6 @@ namespace cl::jit
         fatal("invalid AArch64 transition register class");
     }
 
-    namespace
-    {
-        SideExitRegionId side_exit_region(Instruction instruction)
-        {
-            switch(CL_JIT_INSTRUCTION_MATCH(instruction))
-            {
-                CL_JIT_INSTRUCTION_FAMILY_CASE(BinaryArithmeticSMIWithSideExit,
-                                               owner)
-                {
-                    return owner.side_exit_region();
-                }
-                CL_JIT_INSTRUCTION_FAMILY_CASE(ShapeGuardWithSideExit, owner)
-                {
-                    return owner.side_exit_region();
-                }
-                CL_JIT_INSTRUCTION_CASE(ValidityCellGuardWithSideExit, owner)
-                {
-                    return owner.side_exit_region();
-                }
-                CL_JIT_INSTRUCTION_CASE(InlineTagGuardWithSideExit, owner)
-                {
-                    return owner.side_exit_region();
-                }
-                CL_JIT_INSTRUCTION_CASE(ResumeInInterpreterWithSideExit, owner)
-                {
-                    return owner.side_exit_region();
-                }
-                default:
-                    fatal("unhandled AArch64 side-exit owner");
-            }
-        }
-    }  // namespace
-
     SideExitBindings
     build_aarch64_side_exit_bindings(const ControlFlowGraph &graph,
                                      const EffectiveAssignments &assignments)
@@ -88,15 +55,15 @@ namespace cl::jit
         {
             for(Instruction owner: block->instructions())
             {
-                uint32_t first = owner.side_exit_argument_start();
-                if(first == InstructionFamilyMetadata::NoSideExitArguments)
+                if(!owner.has_side_exit())
                 {
                     continue;
                 }
 
                 // Recovery operands form the trailing range, which can be
                 // empty.
-                SideExitBinding binding{side_exit_region(owner), {}};
+                SideExitBinding binding{owner.side_exit_region(), {}};
+                const uint32_t first = owner.side_exit_argument_start();
                 size_t end = owner.operand_count();
                 binding.arguments.reserve(end - first);
                 for(size_t i = first; i < end; ++i)

@@ -23,7 +23,7 @@ namespace cl::jit
             context.thread(), context.thread()->make_object_value<Float>(
                                   std::bit_cast<double>(input_bits)));
         CompilationSession session{*context.thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Value retained = builder.retain_and_pin_value(floating.raw_value());
         ConstInstruction constant =

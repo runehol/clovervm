@@ -414,8 +414,7 @@ namespace cl
             vm, code.add_native_function_target(native),
             "adding OSError method target");
         unwrap_bootstrap_expected(
-            vm,
-            code.emit_call_intrinsic(0, Bytecode::CallIntrinsic3, uint8_t(idx)),
+            vm, code.emit_call_intrinsic(0, Bytecode::CallIntrinsic3, idx),
             "emitting OSError method");
         unwrap_bootstrap_expected(vm, code.emit_return_or_raise_exception(0),
                                   "returning OSError method");

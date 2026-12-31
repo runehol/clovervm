@@ -6,8 +6,10 @@
 #include "jit/bytecode_state.h"
 #include "jit/control_flow_graph_id.h"
 #include "jit/instruction.h"
+#include "jit/reference_map.h"
 
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -203,6 +205,13 @@ namespace cl::jit
             return bytecode_state_order_;
         }
 
+        size_t reference_map_count() const { return reference_maps_.size(); }
+        std::span<const ResolvedLocation> reference_map(ReferenceMapId id) const
+        {
+            assert(id.value() < reference_maps_.size());
+            return reference_maps_[id.value()].locations;
+        }
+
         bool owns_block(const Block *block) const;
         auto block_parameter_joins(const Block &block) const;
         GraphQueries prepare_queries(GraphQuery queries) const;
@@ -221,6 +230,7 @@ namespace cl::jit
         std::vector<Block *> entry_blocks_;
         std::vector<Block *> blocks_;
         std::optional<BytecodeStateOrder> bytecode_state_order_;
+        std::vector<ReferenceMap> reference_maps_;
         bool published_ = false;
         uint64_t mutation_generation_ = 0;
         mutable std::unique_ptr<TaggedValueFactAnalysis>

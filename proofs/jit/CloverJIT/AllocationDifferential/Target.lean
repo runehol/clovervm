@@ -15,7 +15,7 @@ abbrev ClassConfig.Valid (c : ClassConfig) : Prop :=
     c.saved ∉ c.allocatable ∧ c.temporary ∉ c.allocatable
 
 structure StackCell where
-  byteOffset : Int
+  location : Cell
   size : Nat
   deriving DecidableEq
 
@@ -50,12 +50,14 @@ def machine (cfg : Config) : AllocationTarget target where
   Register := fun _ => Fin 64
   registers := fun c => (cfg.registers c).allocatable
   access := fun _ r => r
-  stackOffset := fun s => s.byteOffset
+  StackArea := MaterializerDifferential.StackArea
+  stackLocation := fun s => s.location
   validFixed := fun {t} loc => match loc with
     | .reg r =>
       let pool := cfg.registers t.registerClass
       decide (r ≠ pool.saved ∧ r ≠ pool.temporary)
-    | .stack s => cfg.fixedCells[s.index]? == some ⟨s.byteOffset, t.width⟩
+    | .stack s => s.location.area != .spillSlot &&
+        cfg.fixedCells[s.index]? == some ⟨s.location, t.width⟩
   interferes := interferes
   interferenceDecidable := by
     intro x y
@@ -111,9 +113,9 @@ theorem targetLaws (h : cfg.Valid) : TargetLaws (machine cfg) (scratch cfg) wher
   widthPos := by intro t; cases t <;> decide
   stackStorage_eq := by
     intro t u x y width offset
-    change x.byteOffset = y.byteOffset at offset
+    change x.location = y.location at offset
     change t.width = u.width at width
-    change Storage.stack x.byteOffset t.width = .stack y.byteOffset u.width
+    change Storage.stack x.location t.width = .stack y.location u.width
     rw [offset, width]
   scratchSafe := by
     constructor

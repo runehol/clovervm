@@ -24,7 +24,7 @@ namespace cl::jit
     TEST(JitBlockOrder, OrdersCompleteGraphStably)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *left = builder.emplace_block();
         Block *right = builder.emplace_block();
@@ -96,7 +96,7 @@ namespace cl::jit
          InstructionTraversalUsesBlockOrderAndForwardInstructionOrder)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *first = builder.emplace_block();
         Block *second = builder.emplace_block();

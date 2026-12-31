@@ -3,7 +3,7 @@
   "target": {
     "gpr": {"allocatable": [0, 1], "saved": 16, "temporary": 17},
     "simd": {"allocatable": [0], "saved": 30, "temporary": 31},
-    "fixed_cells": [{"byte_offset": -8, "size": 8}]
+    "fixed_cells": [{"kind": "incoming_parameter", "byte_offset": -8, "size": 8}]
   },
   "frequencies": [[0, 1]],
   "live_ranges": [{

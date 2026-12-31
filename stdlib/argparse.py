@@ -190,7 +190,7 @@ class _Action:
             names.append(str(choice))
         return "{" + ",".join(names) + "}"
 
-    def _usage(self):
+    def _usage(self, *, grouped=False):
         name = None if self.nargs == 0 else self._usage_metavar()
         if self.nargs == "?":
             name = "[" + name + "]"
@@ -203,7 +203,7 @@ class _Action:
         option = self.option_strings[0]
         if self.nargs != 0:
             option += " " + name
-        return option if self.required else "[" + option + "]"
+        return option if grouped or self.required else "[" + option + "]"
 
 
 class _SubParsersAction(_Action):
@@ -316,20 +316,114 @@ def _parse(parser, args, namespace, *, allow_extras):
     return namespace
 
 
+def _help_text_width():
+    import os
+
+    try:
+        columns = int(os.getenv("COLUMNS") or "0")
+    except ValueError:
+        columns = 0
+    if columns > 0:
+        return max(columns - 2, 11)
+    return 78
+
+
+def _format_help_text(text, prog, width, indent=""):
+    if text is None:
+        return ""
+    if not isinstance(text, str):
+        raise TypeError("parser help text must be a string or None")
+    if "%(prog)" in text:
+        text = text % {"prog": prog}
+
+    # Collapse ASCII whitespace on the stored string, like the default formatter.
+    for character in "\t\n\r\v\f":
+        if str.find(text, character) != -1:
+            text = str.replace(text, character, " ")
+    words = []
+    for word in str.split(text, " "):
+        if word:
+            words.append(word)
+    text = " ".join(words).strip()
+    if not text:
+        return ""
+
+    import textwrap
+
+    return textwrap.fill(text, max(width - len(indent), 11),
+                         initial_indent=indent, subsequent_indent=indent)
+
+
+def _append_help_section(lines, title, rows, width, description=None):
+    if not (rows or description or (title is not None and description is not None)):
+        return
+    lines.append("\n")
+    if title is not None:
+        lines.append(str(title) + ":\n")
+    if description:
+        lines.append(description + "\n")
+    if rows and description is not None and (title is not None or description):
+        lines.append("\n")
+    for row in rows:
+        help_text = row[1]
+        line = "  " + row[0]
+        if help_text:
+            line = line.ljust(width + 2) + "  " + str(help_text)
+        lines.append(line + "\n")
+
+
+class _ArgumentGroup:
+    def __init__(self, parser, index, title, description):
+        self._parser = parser
+        self._index = index
+        self.title = title
+        self.description = description
+
+    def add_argument(self, *names, **kwargs):
+        """Register an argument under this group's heading in help."""
+        action = self._parser._build_action(names, kwargs)
+        self._parser._register_action(action, help_group=self._index)
+        return action
+
+    def add_argument_group(self, *args, **kwargs):
+        raise ValueError("argument groups cannot be nested")
+
+
+class _MutuallyExclusiveGroup:
+    def __init__(self, parser, required):
+        self._parser = parser
+        self.required = required
+        self._actions = []
+
+    def add_argument(self, *names, **kwargs):
+        """Register an optional argument as a member of this group."""
+        action = self._parser._build_action(names, kwargs)
+        if not action.option_strings or action.required:
+            raise ValueError("mutually exclusive arguments must be optional")
+        self._parser._register_action(action)
+        self._actions.append(action)
+        return action
+
+
 class ArgumentParser:
     """Parse command-line arguments into a namespace."""
 
-    def __init__(self, prog=None, *, add_help=True, exit_on_error=True, allow_abbrev=True):
+    def __init__(self, prog=None, *, description=None, epilog=None,
+                 add_help=True, exit_on_error=True, allow_abbrev=True):
         if prog is None:
             import posixpath
             prog = posixpath.basename(_sys.argv[0])
         if not isinstance(prog, str):
             raise TypeError("prog must be a string")
         self.prog = prog
+        self.description = description
+        self.epilog = epilog
         self.add_help = add_help
         self.exit_on_error = exit_on_error
         self.allow_abbrev = allow_abbrev
         self._actions = []
+        self._argument_groups = []
+        self._exclusive_groups = []
         self._positionals = []
         self._options = {}
         self._has_negative_option = False
@@ -364,6 +458,23 @@ class ArgumentParser:
 
     def add_argument(self, *names, **kwargs):
         """Register one positional argument or one or more option spellings."""
+        entry = self._build_action(names, kwargs)
+        self._register_action(entry)
+        return entry
+
+    def add_argument_group(self, title=None, description=None):
+        """Create a help section for related arguments."""
+        group = _ArgumentGroup(self, len(self._argument_groups), title, description)
+        self._argument_groups.append(group)
+        return group
+
+    def add_mutually_exclusive_group(self, *, required=False):
+        """Create a group that accepts at most one of its optional arguments."""
+        group = _MutuallyExclusiveGroup(self, required)
+        self._exclusive_groups.append(group)
+        return group
+
+    def _build_action(self, names, kwargs):
         dest = kwargs.pop("dest", _MISSING)
         keyword_positional = not names
         if keyword_positional:
@@ -465,10 +576,9 @@ class ArgumentParser:
         if choices is not None and metavar is None:
             # The reference validates the generated metavar before checking aliases.
             entry._usage_metavar()
-        self._register_action(entry)
         return entry
 
-    def _register_action(self, entry):
+    def _register_action(self, entry, *, help_group=None):
         options = entry.option_strings
         negative_option = False
         if not self._has_negative_option:
@@ -488,6 +598,7 @@ class ArgumentParser:
             raise ValueError("only the final positional may have variable nargs")
 
         entry._index = len(self._actions)
+        entry._help_group = help_group
         self._actions.append(entry)
         if not options:
             self._positionals.append(entry)
@@ -496,14 +607,43 @@ class ArgumentParser:
         if negative_option:
             self._has_negative_option = True
 
+    def _exclusive_memberships(self):
+        memberships = {}
+        for group in self._exclusive_groups:
+            members = group._actions[:]
+            membership = (group.required, members)
+            for action in members:
+                memberships[action._index] = membership
+        return memberships
+
     def format_usage(self):
         """Return a plain one-line usage summary."""
         parts = []
         if self.prog:
             parts.append(self.prog)
+        memberships = self._exclusive_memberships() if self._exclusive_groups else None
         for action in self._actions:
-            if action.option_strings:
+            if not action.option_strings:
+                continue
+            membership = None if memberships is None else memberships.get(action._index)
+            if membership is None:
                 parts.append(action._usage())
+                continue
+            required = membership[0]
+            members = membership[1]
+            if action is not members[0]:
+                continue
+            if len(members) == 1:
+                parts.append(action._usage(grouped=required))
+                continue
+            alternatives = []
+            for member in members:
+                alternatives.append(member._usage(grouped=True))
+            usage = " | ".join(alternatives)
+            if required:
+                parts.append("(" + usage + ")")
+            else:
+                parts.append("[" + usage + "]")
         for action in self._positionals:
             part = action._usage()
             if part:
@@ -511,9 +651,10 @@ class ArgumentParser:
         return "usage: " + " ".join(parts) + "\n"
 
     def format_help(self):
-        """Return plain usage and argument descriptions."""
+        """Return plain usage, parser text, and argument descriptions."""
         option_rows = []
         positional_rows = []
+        group_rows = {}
         width = 0
         for action in self._actions:
             if action.option_strings:
@@ -527,6 +668,11 @@ class ArgumentParser:
             else:
                 label = action._usage_metavar()
                 rows = positional_rows
+            if action._help_group is not None:
+                rows = group_rows.get(action._help_group)
+                if rows is None:
+                    rows = []
+                    group_rows[action._help_group] = rows
             rows.append((label, action.help))
             width = max(width, len(label))
             if action is self._subparsers:
@@ -536,20 +682,29 @@ class ArgumentParser:
 
         # Keep a long label from widening every help row.
         width = min(width, 24)
+        # Rendering user-supplied text can mutate later sections.
+        groups = []
+        for group in self._argument_groups:
+            groups.append((group._index, group.title, group.description))
         lines = [self.format_usage()]
-        for section in (("positional arguments", positional_rows),
-                        ("options", option_rows)):
-            heading = section[0]
-            rows = section[1]
-            if rows:
-                lines.append("\n" + heading + ":\n")
-                for row in rows:
-                    label = row[0]
-                    help_text = row[1]
-                    line = "  " + label
-                    if help_text:
-                        line = line.ljust(width + 2) + "  " + str(help_text)
-                    lines.append(line + "\n")
+        description = self.description
+        epilog = self.epilog
+        if description is not None or epilog is not None or groups:
+            text_width = _help_text_width()
+            text = _format_help_text(description, self.prog, text_width)
+            if text:
+                lines.append("\n" + text + "\n")
+        _append_help_section(lines, "positional arguments", positional_rows, width)
+        _append_help_section(lines, "options", option_rows, width)
+        for group in groups:
+            text = None
+            if group[2] is not None:
+                text = _format_help_text(group[2], self.prog, text_width, "  ")
+            _append_help_section(lines, group[1], group_rows.get(group[0], ()), width, text)
+        if epilog is not None:
+            text = _format_help_text(epilog, self.prog, text_width)
+            if text:
+                lines.append("\n" + text + "\n")
         return "".join(lines)
 
     def _print_message(self, message, file):
@@ -614,7 +769,7 @@ class ArgumentParser:
             return _OPERAND
         return None
 
-    def _consume_option(self, argv, kinds, index, extras, namespace, seen):
+    def _consume_option(self, argv, kinds, index, extras, namespace, seen, memberships):
         option = kinds[index]
         if option is None:
             extras.append(argv[index])
@@ -665,16 +820,28 @@ class ArgumentParser:
                     offset += 1
 
         for action_values in pending:
-            self._take(action_values[0], action_values[1], namespace, seen)
+            self._take(action_values[0], action_values[1], namespace, seen, memberships)
         return stop
 
-    def _take(self, action, tokens, namespace, seen):
+    def _take(self, action, tokens, namespace, seen, memberships=None):
         if action is self._help_action:
             self.print_help()
             self.exit()
             return
-        seen[action._index] = True
+        index = action._index
         value = action._value(tokens)
+        if not self._exclusive_groups or action.option_strings or tokens:
+            seen[index] = True
+            if memberships is not None:
+                membership = memberships.get(index)
+                if membership is not None:
+                    for other in membership[1]:
+                        if other is not action and seen.get(other._index, False):
+                            raise ArgumentError(action, "not allowed with argument " + other._name())
+        elif index not in seen:
+            # The action ran, but a zero-value flag can lose its option
+            # strings during a callback and cease to count for its group.
+            seen[index] = False
         setattr(namespace, action.dest, value)
 
     def _consume_positionals(self, positionals, argv, kinds, start, end, positional,
@@ -727,6 +894,9 @@ class ArgumentParser:
         return _parse(self, args, namespace, allow_extras=True)
 
     def _parse_args(self, argv, namespace):
+        # Converters may register new options. Conflict membership is fixed for
+        # this parse, while required groups are checked against the final schema.
+        memberships = self._exclusive_memberships() if self._exclusive_groups else None
         kinds = []
         after_delimiter = False
         for token in argv:
@@ -739,6 +909,8 @@ class ArgumentParser:
                 kinds.append(self._classify(token))
 
         positionals = self._positionals[:]
+        # Keys track processed actions for defaults and individual requirements.
+        # Group checks use the value to distinguish explicit use.
         seen = {}
         extras = []
         index = 0
@@ -758,7 +930,7 @@ class ArgumentParser:
                     index = end
             else:
                 index = self._consume_option(argv, kinds, index, extras,
-                                             namespace, seen)
+                                             namespace, seen, memberships)
         self._consume_positionals(positionals, argv, kinds, index, index, positional,
                                   namespace, seen, extras)
 
@@ -776,4 +948,18 @@ class ArgumentParser:
         if required:
             raise ArgumentError(None, "the following arguments are required: "
                                 + ", ".join(required))
+        if not self._exclusive_groups:
+            return extras
+        for group in self._exclusive_groups:
+            if not group.required:
+                continue
+            for action in group._actions:
+                if seen.get(action._index, False):
+                    break
+            else:
+                names = []
+                for action in group._actions:
+                    names.append(action._name())
+                raise ArgumentError(None, "one of the arguments "
+                                    + " ".join(names) + " is required")
         return extras

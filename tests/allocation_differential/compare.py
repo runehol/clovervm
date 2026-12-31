@@ -50,7 +50,7 @@ def canonical_physical(location, ty, cells, spills=()):
         return slot
     if cells[index]["size"] != width:
         raise ValueError(f"invalid fixed cell for {ty}: {location}")
-    return ("stack", cells[index]["byte_offset"], width)
+    return ("stack", cells[index]["kind"], cells[index]["byte_offset"], width)
 
 
 def canonical_location(location, ty, cells):
@@ -173,15 +173,8 @@ def canonical_publication(report, bundles, cells):
         return None
 
     spills = {loc for loc in locations if loc[0] == "spill"}
-    error = None
     if any(size != 8 for _, size, _ in spills):
         error = "unsupported_spill_width"
-    elif spills:
-        end = max((c["byte_offset"] + c["size"] for c in cells), default=0)
-        base = (max(0, end) + 7) // 8 * 8
-        if any(base + 8 * index >= 2**31 for _, _, index in spills):
-            error = "frame_offset_overflow"
-    if error:
         if fields != {"publication_error"} or report["publication_error"] != error:
             raise ValueError(f"expected publication error {error}")
         return None

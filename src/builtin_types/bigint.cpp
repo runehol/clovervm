@@ -1342,6 +1342,43 @@ namespace cl
                                     normalization_shift);
     }
 
+    Expected<Value> bigint_nearest_quotient(ThreadState *thread,
+                                            ConstBigIntView dividend,
+                                            ConstBigIntView divisor)
+    {
+        const signum_t sign = dividend.signum;
+        BigIntScratch quotient_scratch(dividend.n_digits);
+        BigIntScratch remainder_scratch(divisor.n_digits);
+        MutableBigIntView quotient = quotient_scratch.mutable_view();
+        MutableBigIntView remainder = remainder_scratch.mutable_view();
+        bigint_abs_divmod_into(&quotient, &remainder, abs_bigint_view(dividend),
+                               divisor);
+        if(remainder.signum != 0)
+        {
+            BigIntScratch complement_scratch(divisor.n_digits);
+            MutableBigIntView complement = complement_scratch.mutable_view();
+            bigint_abs_sub_into(&complement, divisor, remainder.view());
+            int comparison =
+                compare_bigint_abs(remainder.view(), complement.view());
+            if(comparison > 0 ||
+               (comparison == 0 && bigint_is_odd(quotient.view())))
+            {
+                constexpr digit_t one = 1;
+                BigIntScratch rounded_scratch(
+                    std::max<size_t>(quotient.n_digits, 1) + 1);
+                MutableBigIntView rounded = rounded_scratch.mutable_view();
+                bigint_abs_add_into(&rounded, quotient.view(), {1, 1, &one});
+                rounded.signum = sign;
+                return finalize_bigint(thread, rounded.view());
+            }
+        }
+        if(quotient.n_digits != 0)
+        {
+            quotient.signum = sign;
+        }
+        return finalize_bigint(thread, quotient.view());
+    }
+
     Expected<double> bigint_true_divide(ThreadState *thread,
                                         ConstBigIntView numerator,
                                         ConstBigIntView denominator)
@@ -1566,6 +1603,27 @@ namespace cl
         }
 
         return finalize_bigint(thread, result.view());
+    }
+
+    Expected<Value> bigint_pow10(ThreadState *thread, uint64_t exponent)
+    {
+        // Powers through 10**18 fit in int64_t and cover the common small
+        // precisions without constructing exponentiation work buffers.
+        if(exponent <= 18)
+        {
+            int64_t power = 1;
+            for(uint64_t i = 0; i < exponent; ++i)
+            {
+                power *= 10;
+            }
+            return int_value_from_int64(thread, power);
+        }
+        constexpr digit_t ten = 10;
+        const digit_t digits[] = {static_cast<digit_t>(exponent),
+                                  static_cast<digit_t>(exponent >> kDigitBits)};
+        const ConstBigIntView exponent_view{digits[1] == 0 ? 1u : 2u, 1,
+                                            digits};
+        return bigint_pow_nonnegative(thread, {1, 1, &ten}, exponent_view);
     }
 
     static bool bigint_view_is_one(ConstBigIntView view)

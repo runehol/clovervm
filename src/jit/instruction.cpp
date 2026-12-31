@@ -37,6 +37,45 @@ namespace cl::jit
         return entry().slot(index);
     }
 
+    const Instruction::Slot *
+    Instruction::indirect_attribute_words(size_t index, size_t width) const
+    {
+        const uint32_t offset = slot(IndirectAttributeSlot);
+        return storage_->instruction_operands(offset, index + width).data() +
+               index;
+    }
+
+    Instruction::Slot
+    Instruction::attribute_word(uint8_t index,
+                                const InstructionFamilyMetadata &metadata) const
+    {
+        assert(index != InstructionFamilyMetadata::NoAttributeSlot);
+        if(metadata.attributes_are_indirect)
+            return *indirect_attribute_words(index, 1);
+        return slot(index);
+    }
+
+    ReferenceMapId Instruction::reference_map_id() const
+    {
+        const auto &metadata = instruction_kind_metadata(kind());
+        return ReferenceMapId(
+            attribute_word(metadata.reference_map_id_slot, metadata));
+    }
+
+    SideExitRegionId Instruction::side_exit_region() const
+    {
+        const auto &metadata = instruction_kind_metadata(kind());
+        return SideExitRegionId(
+            attribute_word(metadata.side_exit_region_slot, metadata));
+    }
+
+    ProgramValueRefRange Instruction::side_exit_arguments() const
+    {
+        const uint32_t first = side_exit_argument_start();
+        assert(first != InstructionFamilyMetadata::NoSideExitArguments);
+        return ProgramValueRefRange(*this, first, operand_count() - first);
+    }
+
     Instruction::Slot Instruction::operand_word(size_t index) const
     {
         assert(index < operand_count());
@@ -53,9 +92,11 @@ namespace cl::jit
         InstructionFamilyMetadata make_instruction_family_metadata(
             IRLevelMask allowed_ir_levels, InstructionResultInfo result,
             EffectProfile must_effects, EffectProfile may_effects,
-            uint32_t side_exit_argument_start, uint8_t fixed_operand_count,
+            uint32_t side_exit_argument_start, uint8_t side_exit_region_slot,
+            uint8_t reference_map_id_slot, uint8_t fixed_operand_count,
             uint8_t attribute_count, uint8_t inline_slot_count,
-            bool has_variadic_operands, bool operands_are_indirect)
+            bool has_variadic_operands, bool operands_are_indirect,
+            bool attributes_are_indirect)
         {
             assert(inline_slot_count <= Instruction::InlineSlotCount);
             assert(has_effects(may_effects, must_effects));
@@ -65,6 +106,10 @@ namespace cl::jit
                    has_effects(must_effects, EffectProfile::ControlFlow));
             assert(!has_effects(may_effects, EffectProfile::TerminateBlock) ||
                    has_effects(may_effects, EffectProfile::ControlFlow));
+            assert((side_exit_region_slot !=
+                    InstructionFamilyMetadata::NoAttributeSlot) ==
+                   (side_exit_argument_start !=
+                    InstructionFamilyMetadata::NoSideExitArguments));
             assert(side_exit_argument_start ==
                        InstructionFamilyMetadata::NoSideExitArguments ||
                    (has_variadic_operands &&
@@ -74,11 +119,14 @@ namespace cl::jit
                     may_effects,
                     result.definition_kind,
                     side_exit_argument_start,
+                    side_exit_region_slot,
+                    reference_map_id_slot,
                     fixed_operand_count,
                     attribute_count,
                     inline_slot_count,
                     has_variadic_operands,
-                    operands_are_indirect};
+                    operands_are_indirect,
+                    attributes_are_indirect};
         }
 
         InstructionFamilyMetadata
@@ -98,6 +146,10 @@ namespace cl::jit
     (InstructionEffectBounds{EffectProfile::must_effects,                      \
                              EffectProfile::may_first |                        \
                                  EffectProfile::may_second})
+#define CL_JIT_EFFECT_BOUNDS_MAY_THREE(must_effects, first, second, third)     \
+    (InstructionEffectBounds{EffectProfile::must_effects,                      \
+                             EffectProfile::first | EffectProfile::second |    \
+                                 EffectProfile::third})
 #define CL_JIT_EXACT_EFFECTS_TWO(first, second)                                \
     (InstructionEffectBounds{EffectProfile::first | EffectProfile::second,     \
                              EffectProfile::first | EffectProfile::second})
@@ -151,8 +203,13 @@ namespace cl::jit
             return make_instruction_family_metadata(                           \
                 ir_levels, result, (effects).must_effects,                     \
                 (effects).may_effects, side_exit_argument_start,               \
+                InstructionFamilyMetadata::side_exit_region_slot_for<          \
+                    name##Instruction>(),                                      \
+                InstructionFamilyMetadata::reference_map_id_slot_for<          \
+                    name##Instruction>(),                                      \
                 fixed_operand_count, attribute_count, inline_slot_count,       \
-                has_variadic_operands, operands_are_indirect);                 \
+                has_variadic_operands, operands_are_indirect,                  \
+                name##Instruction::AttributesAreIndirect);                     \
         }
 #define CL_JIT_INSTRUCTION(name, ir_levels, result, effects, operands,         \
                            attributes)                                         \
@@ -172,6 +229,7 @@ namespace cl::jit
 #undef CL_JIT_COUNT_FIXED_OPERAND
 #undef CL_JIT_EXACT_EFFECTS_THREE
 #undef CL_JIT_EXACT_EFFECTS_TWO
+#undef CL_JIT_EFFECT_BOUNDS_MAY_THREE
 #undef CL_JIT_EFFECT_BOUNDS_MAY_TWO
 #undef CL_JIT_EFFECT_BOUNDS
 #undef CL_JIT_RESULT

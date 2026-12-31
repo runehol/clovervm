@@ -23,8 +23,7 @@ if hasattr(json, "_MAX_DEPTH"):
         else:
             assert False
 
-    for options in ({"strict": True}, {"strict": False}, {"cls": None},
-                    {"parse_constant": None}, {"object_pairs_hook": None}):
+    for options in ({"strict": True}, {"strict": False}, {"cls": None}):
         try:
             json.JSONDecoder(**options)
         except TypeError:
@@ -44,6 +43,17 @@ if hasattr(json, "_MAX_DEPTH"):
     else:
         assert False
 
+    class CustomEndDecoder(json.JSONDecoder):
+        def raw_decode(self, s, idx=0):
+            return None, CustomOffset()
+
+    try:
+        CustomEndDecoder().decode("")
+    except TypeError:
+        pass
+    else:
+        assert False
+
     stopping_error = StopIteration(7)
 
     def stop(token):
@@ -55,6 +65,26 @@ if hasattr(json, "_MAX_DEPTH"):
         assert error is stopping_error
     else:
         assert False
+
+    class Reader:
+        def __init__(self, text):
+            self.text = text
+
+        def read(self):
+            return self.text
+
+    for case in (("object_pairs_hook", "[{}]"), ("parse_constant", "[NaN]")):
+        options = {case[0]: stop}
+        text = case[1]
+        for entry in ((json.loads, text), (json.load, Reader(text))):
+            decode = entry[0]
+            source = entry[1]
+            try:
+                decode(source, **options)
+            except StopIteration as error:
+                assert error is stopping_error
+            else:
+                assert False
 
     limit = json._MAX_DEPTH
     nested_text = repeat("[", limit) + "0" + repeat("]", limit)

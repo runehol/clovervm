@@ -35,10 +35,13 @@ def copyfileobj(fsrc, fdst, length=0):
         write(chunk)
 
 
-def _check_path(path):
+def _check_path_type(path):
     if not isinstance(path, str):
         raise TypeError("shutil requires string paths")
-    # The POSIX os helpers pass UTF-8 paths to C string APIs.
+
+
+def _check_copy_path(path):
+    _check_path_type(path)
     if str.find(path, "\x00") != -1:
         raise ValueError("embedded null character in path")
 
@@ -64,8 +67,9 @@ def copyfile(src, dst, *, follow_symlinks=True):
 
     With follow_symlinks=False, a symbolic link source raises NotImplementedError.
     """
-    _check_path(src)
-    _check_path(dst)
+    # Validate both operands before the first filesystem lookup.
+    _check_copy_path(src)
+    _check_copy_path(dst)
     if _samefile(src, dst):
         raise SameFileError("".join((repr(src), " and ", repr(dst), " are the same file")))
     _check_fifo(src)
@@ -73,12 +77,10 @@ def copyfile(src, dst, *, follow_symlinks=True):
     if not follow_symlinks and os.path.islink(src):
         raise NotImplementedError("shutil cannot recreate symbolic links")
 
-    with io.FileIO(src, "rb") as fsrc:
+    with io.open(src, "rb", buffering=0) as fsrc:
         try:
-            # Own the raw destination even if BufferedWriter construction fails.
-            with io.FileIO(dst, "wb") as raw:
-                with io.BufferedWriter(raw) as fdst:
-                    copyfileobj(fsrc, fdst)
+            with io.open(dst, "wb") as fdst:
+                copyfileobj(fsrc, fdst)
         except IsADirectoryError:
             if not os.path.exists(dst):
                 raise FileNotFoundError("".join(("Directory does not exist: ", str(dst))))
@@ -88,9 +90,9 @@ def copyfile(src, dst, *, follow_symlinks=True):
 
 def copy(src, dst, *, follow_symlinks=True):
     """Copy file contents and mode bits, resolving a directory destination."""
-    # Validate before basename/join and before isdir can inspect the C prefix.
-    _check_path(src)
-    _check_path(dst)
+    # Validate both operands before resolving a directory destination.
+    _check_copy_path(src)
+    _check_copy_path(dst)
     if os.path.isdir(dst):
         dst = os.path.join(dst, os.path.basename(src))
     copyfile(src, dst, follow_symlinks=follow_symlinks)
@@ -99,11 +101,7 @@ def copy(src, dst, *, follow_symlinks=True):
 
 
 def _mode_islink(path):
-    try:
-        _check_path(path)
-    except ValueError:
-        # A failed link probe leaves the error to the subsequent stat or chmod.
-        return False
+    _check_path_type(path)
     return os.path.islink(path)
 
 
@@ -121,10 +119,10 @@ def copymode(src, dst, *, follow_symlinks=True):
         return
 
     chmod_path = os.chmod
-    _check_path(src)
+    _check_path_type(src)
     mode = os.stat(src)[stat.ST_MODE]
     mode = stat.S_IMODE(mode)
-    _check_path(dst)
+    _check_path_type(dst)
     chmod_path(dst, mode)
 
 
@@ -159,9 +157,6 @@ def which(cmd, mode=os.F_OK | os.X_OK, path=None):
             continue
         seen[directory] = None
         candidate = os.path.join(directory, name)
-        # Native POSIX calls would inspect the prefix before an embedded NUL.
-        if str.find(candidate, "\x00") != -1:
-            continue
         # access() uses real IDs and can succeed even if stat() fails.
         try:
             os.stat(candidate)
