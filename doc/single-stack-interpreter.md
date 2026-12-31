@@ -622,20 +622,75 @@ A Python recursion limit alone cannot bound C++ stack consumption.
 
 ## Exceptions and machine return addresses
 
-Keep [the existing exception-table search](../src/runtime/interpreter.cpp#L620-L653).
-It checks the raising instruction, then each caller's call site using the
-saved continuation PC minus one byte. An in-frame catch discards no Python
-frames. If D raises through C and B into A, find A first, then transfer
-directly to its handler. Do not make every successful return test an
-exception marker.
+Search for the innermost applicable handler or cleanup before discarding
+frames. Each frame kind supplies its own lookup key.
 
-The search determines the logical target. The search handler releases its
-temporary storage by tail-calling assembly. That routine restores the
-target SP, FP, interpreter registers and machine continuation. In the
-AArch64 sketch, B's saved machine address identifies A's normal resume
-site. On an exceptional transfer, resume A at its handler bytecode instead.
-A's own saved LR remains intact for its eventual return. Never skip live
-C++ cleanup or a native entry boundary.
+| Frame | Raising here | Suspended at a call |
+|---|---|---|
+| Interpreted | Raising bytecode PC | Saved bytecode continuation minus one byte, as in the [current search](../src/runtime/interpreter.cpp#L620-L653) |
+| Compiled | Raising machine PC | Machine return PC recorded for that call |
+
+If D raises through C and B into A, B's saved return address identifies
+the call site in compiled A. The unwinder looks up A's exceptional
+destination there. It can skip frames without a local handler or cleanup,
+but must respect native entry boundaries and C++ cleanup. Assembly
+restores the target machine state for the transfer, preserving A's own
+incoming link for its eventual return. Ordinary returns need no exception
+check.
+
+### Exceptional side exits
+
+**The raising instruction owns the exceptional snapshot.** At compilation
+time, use the [bytecode exception table](../src/bytecode/code_object.h#L704-L715)
+to find the local handler PC. Capture the interpreter state required at
+that entry for each operation that can raise or propagate an exception
+there. This includes explicit raises, Python calls and any future native
+handler calls that can raise. A guard that exits before the operation
+executes can simply resume at the original bytecode.
+
+```python
+def f(x, a, b, g):
+    try:
+        x = a + b
+        return g(x)
+    except ValueError:
+        return x
+```
+
+If the addition raises, the assignment has yet to happen. If the call
+raises, the handler sees the new `x`. Both sites target the same handler
+PC but need different recovery inputs. Even identical values can occupy
+different physical locations at the two sites.
+
+Lower each snapshot to [side-exit arguments](../src/jit/side_exit_lowering.cpp#L153-L191)
+on its instruction. This makes handler-only uses visible to allocation
+without adding a control-flow edge to a compiled handler. At a call, keep
+those inputs recoverable across clobbers and collection. A
+[Late use](../src/jit/aarch64_allocation_constraints.cpp#L215-L242)
+can force a spill when the call destroys all candidate registers. Any
+register used for recovery must be recoverable by the unwinder. Include
+live tagged spill slots in the call's reference map.
+
+Initially, each compiled exception-table entry selects a transition
+program using the source's allocated locations. Run it to reconstruct
+the interpreter frame and enter the handler bytecode with the exception
+still pending. The handler performs Python exception matching and cleanup.
+Never replay the raising operation. A direct raise can select its known
+exit immediately.
+
+### Future compiled landing pads
+
+Keep the snapshot's logical destination independent of how the handler
+executes. A [compiled handler entry](../src/jit/core_bytecode_translator.cpp#L24-L31)
+could specify the locations and representations of its live parameters.
+Generate a landing pad for each source that needs one. Resolve parallel
+moves from the snapshot's allocated inputs into those parameters, perform
+any required representation conversions and branch to the shared handler.
+Keep interpreter recovery available when a conversion cannot be guaranteed.
+
+The same PC lookup could select a machine address for either a transition
+thunk or a compiled landing pad. The unwinder would use the same search
+in both cases.
 
 ### Apple Silicon and other AArch64 targets
 
@@ -735,7 +790,8 @@ walkability of each platform's native call paths.
 | Operand recovery | Check immediate receivers, reflected and unbound operators, retries, descriptors, property getters and method loads. Compare callback counts, argument order and tracing. |
 | Reservation | Cover zero and odd arities, defaults, keywords and expansion. Compare binding and parameter addresses. Check SP after failed binding, stack exhaustion and both return paths. Force a collection request during binding. |
 | JIT | Inspect both sides of a frameless call. Force a guard exit, collect after recovery and return. Repeat with displaced FPs, spills overlapping the new header and both growing and shrinking frames. |
-| Walking and exceptions | Exercise recursive native callbacks, an opaque boundary, cleanup handlers, re-raise and return after a catch. Test protected return counts around 255, 256 and 510 on enabled hardware. |
+| Exceptional exits | Raise before and after assigning a local under one handler. Force collection in a nested call, recover a handler-only value and verify the call runs once. Check explicit raise, cleanup and re-raise across mixed frames. |
+| Walking and returns | Exercise recursive native callbacks, an opaque boundary and return after a catch. Test protected return counts around 255, 256 and 510 on enabled hardware. |
 | Performance | Compare matched Release runs for short calls, recursion, native helpers, spills, code size and JIT transitions. Measure the cached indirect branch against today's fixed-arity path. |
 
 Keep the regular Debug checks, opcode frame checks and separate Release
