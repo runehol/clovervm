@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <climits>
+#include <cstdio>
 #include <fcntl.h>
 #include <limits>
 #include <sys/stat.h>
@@ -106,6 +107,25 @@ namespace cl
         }
         while(result < 0 && errno == EINTR);
         return {result, result < 0 ? errno : 0};
+    }
+
+    void write_process_stderr(std::span<const uint8_t> bytes)
+    {
+        int fd = fileno(stderr);
+        if(fd < 0)
+            return;
+
+        // The host may have buffered wide-character output on stderr.
+        // Flush it before bypassing the FILE's orientation.
+        std::fflush(stderr);
+        while(!bytes.empty())
+        {
+            FileResult result =
+                platform_file_write(fd, bytes.data(), bytes.size());
+            if(result.value <= 0)
+                break;
+            bytes = bytes.subspan(static_cast<size_t>(result.value));
+        }
     }
 
     bool platform_file_seek_whence_is_valid(int whence)

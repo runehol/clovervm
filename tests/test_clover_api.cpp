@@ -600,7 +600,7 @@ TEST(CloverApi, SystemExitReportingIsIndependentOfTheExitCodePointer)
     clover_vm_destroy(vm);
 }
 
-TEST(CloverApi, SystemExitCanReportToWideOrientedProcessStderr)
+TEST(CloverApi, CanReportDiagnosticsToWideOrientedProcessStderr)
 {
     ASSERT_EXIT(
         {
@@ -631,14 +631,20 @@ TEST(CloverApi, SystemExitCanReportToWideOrientedProcessStderr)
                                     0, &code) != CLOVER_STATUS_OK ||
                code != 1)
                 _exit(3);
+            if(clover_vm_run_string(
+                   vm, "raise ValueError('caf\\u00e9:' + chr(55296) + '!')", 0,
+                   &code) != CLOVER_STATUS_ERROR ||
+               code != 1 || std::fwide(stream, 0) <= 0)
+                _exit(4);
             clover_vm_destroy(vm);
 
-            const char expected[] = "earlier\ncaf\xc3\xa9\n";
+            const char expected[] =
+                "earlier\ncaf\xc3\xa9\nValueError: caf\xc3\xa9:\\ud800!\n";
             char actual[sizeof(expected)];
             if(pread(fileno(stream), actual, sizeof(actual), 0) !=
                    sizeof(expected) - 1 ||
                std::memcmp(actual, expected, sizeof(expected) - 1) != 0)
-                _exit(4);
+                _exit(5);
             _exit(0);
         },
         ::testing::ExitedWithCode(0), "");

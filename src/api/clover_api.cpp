@@ -9,17 +9,21 @@
 #include "compiler/source_text.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
+#include "platform/file_io.h"
 #include "runtime/exception_object.h"
 #include "runtime/system_exit.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
 #include <csignal>
+#include <cstdint>
 #include <cstring>
 #include <fmt/core.h>
 #include <iostream>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -43,6 +47,34 @@ namespace
         return cl::unicode::decode_utf8_c_string(str);
     }
 
+    void report_pending_python_exception(cl::ThreadState *thread)
+    {
+        const std::wstring formatted =
+            cl::format_pending_python_exception(thread);
+        const std::wstring_view text(formatted);
+        std::string message;
+        size_t start = 0;
+        for(size_t index = 0; index < text.size(); ++index)
+        {
+            uint32_t codepoint = static_cast<uint32_t>(text[index]);
+            if(codepoint < 0xd800 || codepoint > 0xdfff)
+                continue;
+
+            // Python strings may contain surrogates. Escape them so the
+            // host still receives a valid UTF-8 diagnostic.
+            message +=
+                cl::unicode::encode_utf8(text.substr(start, index - start));
+            fmt::format_to(std::back_inserter(message), "\\u{:04x}", codepoint);
+            start = index + 1;
+        }
+        message += cl::unicode::encode_utf8(text.substr(start));
+        message += '\n';
+        cl::write_process_stderr(
+            {reinterpret_cast<const uint8_t *>(message.data()),
+             message.size()});
+        thread->clear_pending_exception();
+    }
+
     clover_status run_code_object(cl::ThreadState *thread, cl::CodeObject *code,
                                   bool print_bytecode,
                                   clover_system_exit_output output,
@@ -58,8 +90,7 @@ namespace
         {
             if(cl::consume_system_exit(*thread, output, exit_code))
                 return CLOVER_STATUS_OK;
-            std::wcerr << cl::format_pending_python_exception(thread) << L"\n";
-            thread->clear_pending_exception();
+            report_pending_python_exception(thread);
             return CLOVER_STATUS_ERROR;
         }
         if(exit_code != nullptr)
@@ -97,8 +128,7 @@ namespace
             file_contents->c_str(), cl::StartRule::File, filename->c_str());
         if(code.has_exception())
         {
-            std::wcerr << cl::format_pending_python_exception(thread) << L"\n";
-            thread->clear_pending_exception();
+            report_pending_python_exception(thread);
             return CLOVER_STATUS_ERROR;
         }
         return run_code_object(thread, code.value(), print_bytecode,
@@ -126,8 +156,7 @@ namespace
             thread->compile(source_text->c_str(), cl::StartRule::File);
         if(code.has_exception())
         {
-            std::wcerr << cl::format_pending_python_exception(thread) << L"\n";
-            thread->clear_pending_exception();
+            report_pending_python_exception(thread);
             return CLOVER_STATUS_ERROR;
         }
         return run_code_object(thread, code.value(), print_bytecode,
