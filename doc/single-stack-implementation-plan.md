@@ -179,17 +179,36 @@ The Linux ARM64 check can run alongside stub development.
   the FP and code pointer arguments. Compare optimized opcode and binder
   instructions with a pointer-only control. See the
   [tagged operand probe](#tagged-operand-probe).
-- [ ] Add operator and descriptor pairs. Resolve the target before the
-  first tail transfer. Preserve transient operands and the original
-  instruction PC across it.
+- [ ] Add one [shared implicit call pair](single-stack-interpreter.md#shared-three-register-calling-convention),
+  `reserve_implicit` and `op_bind_implicit`. Resolve the target, normalize
+  zero to three supplied arguments and validate arity. Pack them in
+  `x20`, `x21` and `x24` with trailing `not_present`. Pass the resolved
+  function in `x23` and the thread in `x25`.
+- [ ] Save implicit retry or completion state and the caller's bytecode
+  continuation before the first `musttail`. Check reflected and unbound
+  operators, immediate operands, ternary power, `NotImplemented` retries
+  and short-circuit truth tests after collection.
+- [ ] Check instance, metaclass and class-object getters, exact properties
+  and `FinishLoadMethod`. Count `None` as supplied. Keep callable getters
+  with a distinct receiver on generic re-entry and `__exit__` on the
+  caller's positional window. Verify lookup runs once.
 - [ ] Generate native reservation stubs from the
   [shared list](single-stack-interpreter.md#a-shared-list-of-reservation-entries).
   Switch cache entries and both mapping directions to the reservation
   labels when enabling native-stack dispatch on each port.
-- [ ] Reserve the padded output unconditionally. Keep Python re-entry and
-  serviced safepoints out of reservation, binding and transfer. Save the
-  caller's next PC after successful binding. Check SP restoration and
-  error attribution on failure before and after the machine call.
+- [ ] Reserve the padded parameter vector unconditionally. On failure,
+  restore SP and attribute the error to the original PC in `x22`, including
+  a wide instruction. On success, `reserve_implicit` replaces `x22` with
+  the destination vector before branching to the binder.
+- [ ] Decode the two opaque operands with `std::bit_cast<Value>` and count
+  supplied arguments from the trailing sentinels. Reuse positional binding
+  for defaults, `*args` and `**kwargs`. Verify the implicit binder needs
+  no bytecode decode and reaches the ordinary second `musttail` even for
+  zero parameters. Keep binding infallible and defer serviced safepoints
+  and Python re-entry through transfer.
+- [ ] Verify ordinary binders save the caller's next PC after binding.
+  Check SP restoration and error attribution if entry fails after the
+  machine call.
 - [ ] Implement the shared call stub and interpreter entry. Adopt the
   vector in place, initialize bytecode state and install the marker.
   Poll after `Enter` clears the slots and again on interpreter resume.
@@ -291,7 +310,7 @@ pads and fused binders can follow independently.
 
 | Needed by | Decision and evidence |
 |---|---|
-| Stage 3a | Recover the exact instruction PC after failed entry and transport both transient operands for dynamic getters. Test a wide failing call and a getter with a distinct receiver. |
+| Stage 3a | Decide how to recover the exact instruction PC after failed entry. Test a wide failing call. |
 | Stage 3b | Establish native walkability and cleanup headroom on each ABI. Demonstrate collection across callbacks and an unwind near the stack limit. |
 | Stage 4 | Specify entry publication and invalidation, and preservation of a frameless caller's live state during a collecting slow path. Test replacement during suspension and collection with live register arguments. |
 

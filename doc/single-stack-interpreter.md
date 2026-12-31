@@ -22,7 +22,7 @@ caller reaches the same machine call through two `musttail` transfers.
 ```text
 C++ opcode       Resolve the function and select the binding strategy
     musttail →   Reserve outgoing slots in assembly
-    branch   →   Bind in C++ and save the caller's bytecode continuation
+    branch   →   Bind supplied arguments and defaults in C++
     musttail →   Call the target entry from the shared assembly stub
         ├─ Interpreted entry adopts the slots and builds the rest of the frame
         └─ JIT entry loads registers and releases the slots for a register call
@@ -68,9 +68,11 @@ state, including an empty PC sentinel. `Enter` initializes both continuation
 slots to `not_present` before its first poll. With `slots = fp - 3`, existing
 continuations can still use `slots[0]` and `slots[-1]`.
 
-An active frame gets its PC from the safepoint context. When
-A calls B, A's binder writes the continuation to A's `fp[-1]` after binding
-succeeds. A overwrites it on the next call. There is no clearing store on
+An active frame gets its PC from the safepoint context. A suspended caller
+keeps its continuation in its own `fp[-1]`. Ordinary call binders save it
+after binding. For [implicit calls](#shared-three-register-calling-convention),
+the opcode saves it before the first `musttail`, while it still has the
+caller FP. The next call overwrites it. There is no clearing store on
 return. The code object remains a tagged root throughout.
 
 Compiled frames can omit all four interpreter-only words. A frameless leaf can also
@@ -184,7 +186,7 @@ def caller(x, y):
 ### 1. Reserve and bind
 
 The [guard](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L6095-L6123) succeeds. The
-cached entry is `reserve_exact` and `receiver` is `not_present`.
+cached entry is `reserve_fixed` and `receiver` is `not_present`.
 
 ```cpp
 MUSTTAIL return cache.adaptation_entry(receiver, fp, pc, &cache,
@@ -192,7 +194,7 @@ MUSTTAIL return cache.adaptation_entry(receiver, fp, pc, &cache,
 ```
 
 The stub loads the function through the cache, checks space, subtracts
-16 bytes from SP and branches to `bind_exact`. The binder reads `x` then
+16 bytes from SP and branches to `op_adapt_fixed`. The binder reads `x` then
 `y` from descending temporaries and writes them in ascending order
 starting at the low end of the reservation. It saves the caller's next bytecode PC and makes the second
 transfer.
@@ -343,11 +345,13 @@ expose live roots before collection, consistent with
 Both transfers use the [opcode signature](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L73-L103)
 and its `preserve_none` calling convention so Clang can enforce `musttail`.
 The [AArch64 register assignments](../src/jit/aarch64_jit_entry.S#L9-L24)
-stay fixed while their contents change.
+stay fixed while their contents change. The table shows ordinary calls.
+[Implicit calls](#shared-three-register-calling-convention) change the first
+transfer and rejoin the ordinary convention at the second.
 
 | Register | C++ type | Opcode dispatch | First `musttail` to reservation | Second `musttail` to execution |
 |---|---|---|---|---|
-| `x20` | `Value` | Accumulator | Transient operand or `not_present` | Tagged target function |
+| `x20` | `Value` | Accumulator | Receiver or `not_present` | Tagged target function |
 | `x21` | `Value *` | Frame pointer | Caller FP | Argument vector base, including for zero parameters |
 | `x22` | `const uint8_t *` | Bytecode PC | Current instruction PC | Null |
 | `x23` | `void *` | Dispatch table | Borrowed cache for guarded positional, keyword and expanded calls, resolved `Function *` for other paths | Dispatch table |
@@ -492,8 +496,8 @@ and loop polls ensure repeated leaf calls cannot defer collection
 indefinitely.
 
 After validation, fill the reserved slots from the source operands,
-defaults, `*args` and `**kwargs`. The binder saves the bytecode continuation,
-tags the resolved function and reloads the active dispatch table pointer
+defaults, `*args` and `**kwargs`. Both binder paths tag the resolved
+function and reload the active dispatch table pointer
 from [ThreadState](../src/runtime/thread_state.h). Switching tracing selects
 the table once. The error path also needs the active table.
 
@@ -501,12 +505,11 @@ The target signature gives the logical argument count. Passing a known
 count explicitly is optional. Interpreter-only ports always use the
 generic interpreted entry.
 
-If reservation, binding or entry fails, restore the caller's original SP
-and propagate at the call site. Account for any machine return already
-pushed. Before the second transfer `x22` holds the raising PC. Afterwards
-only the saved continuation is guaranteed. Its preceding byte locates
-the protected range, but recovering an exact instruction start for error
-reporting remains open.
+On reservation failure, restore the caller's original SP and propagate
+using the instruction PC still in `x22`. For an entry failure, account for
+any machine return already pushed. Only the saved continuation is then
+guaranteed. Its preceding byte locates the protected range. Recovering an
+exact instruction start for error reporting remains open.
 
 ### A shared list of reservation entries
 
@@ -522,15 +525,16 @@ CL_RESERVATION(reserve_keyword_fixed, op_adapt_keyword_fixed)
 ```
 
 The list names the two expanded pairs separately because they use
-`Direct` and `General`. Operator and descriptor pairs will follow as
-their operand conventions are implemented.
+`Direct` and `General`. Operators and descriptor getters will share one
+additional pair, `CL_RESERVATION(reserve_implicit, op_bind_implicit)`.
 
 The interpreter declares both sides with C linkage and the six-argument
 handler convention. Managed-stack caches still point directly at the C++
 binders. On the native stack, each port will expand the list with an
-assembly macro that reserves slots and branches to the named binder,
-preserving all six inputs. Cache entries will then point at the reservation
-labels.
+assembly macro that reserves slots and branches to the named binder.
+Ordinary reservation stubs preserve all six inputs. Their cache entries
+will point at the reservation labels. The implicit stub replaces the PC
+with the destination pointer on success.
 
 A fixed branch target removes a second dispatch. One binder serves both
 execution tiers. If measurements warrant it, an exact two-argument stub
@@ -538,30 +542,74 @@ could fuse reservation and binding with a pre-indexed pair store. It must
 still reserve the slots, save the continuation and respect the same failure
 and rooting rules.
 
-### Recovering implicit call operands
+### Shared three-register calling convention
 
-For [ordinary and method calls](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L5944-L6002),
-pass the resolved receiver if present. The instruction identifies the
-other source slots and any keyword names. A receiver may be an immediate,
-so it travels as a tagged value. For the paths below, use the same slot
-for the one value that would otherwise disappear with the handler.
+A single `reserve_implicit` stub and `op_bind_implicit` binder serve managed
+operators, truth tests and descriptor getters with zero to three supplied
+positional arguments. The opcode resolves the function, reloads operands
+after any re-entry, applies reflection and receiver binding, and validates
+the supplied arity. It saves the retry or completion state and writes the
+bytecode continuation to the caller's `fp[-1]` **before the first
+`musttail`**. The binder never needs to decode the originating instruction.
 
-| Managed call | Transient value | Recovered by the C++ binder |
-|---|---|---|
-| Unary operator | Operand | Include it if the selected function takes a receiver |
-| Truth test via `__bool__` or `__len__` | Operand | Bind as for a unary operator. The caller keeps the truthiness continuation. |
-| Register binary operator | Accumulator operand | Read the other operand from the encoded caller slot |
-| Immediate binary operator | Non-immediate operand | Decode the immediate from the instruction |
-| Ternary power | Modulus | Read the other two operands from caller slots |
-| Descriptor getter on an instance or metaclass path | Selected descriptor | Read the receiver and derive its class |
-| Descriptor getter on a class-object path | Selected descriptor | Use `None` and the class receiver |
-| Exact property getter | Optional receiver of the resolved getter | Read the object being accessed from the caller slot |
+Pack the supplied arguments left to right. Fill unused trailing slots with
+`Value::not_present()` (shown as —). Python `None` counts as a supplied
+argument. Omit an unbound receiver and shift the remaining arguments left.
 
-**Operators.** Preserve the [selected operand order and receiver policy](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L2017-L2043).
-For a bound `a + b` call, the normal binder supplies `(a, b)` and the
-reflected binder supplies `(b, a)`. Omit the receiver for a target that
-does not bind one. The selected entry or a valid plan must preserve that
-choice even on an uncached path. Never repeat operator lookup to recover it.
+| Call | `x20` | `x21` | `x24` |
+|---|---|---|---|
+| Unary or truth test with receiver | operand | — | — |
+| Unary without receiver | — | — | — |
+| Binary or immediate | left | right | — |
+| Reflected binary | right | left | — |
+| Membership | container | needle | — |
+| Ternary power | base | exponent | modulus |
+| Instance or metaclass getter | descriptor | object | type(object) |
+| Class-object getter | descriptor | `None` | class |
+| Exact property getter | object | — | — |
+| Property getter with its own receiver | getter receiver | object | — |
+
+For example, a bound reflected binary call transfers `(right, left)`.
+The opcode has already saved the caller's continuation. The original
+instruction PC, including any width prefix, remains in `x22`.
+
+```cpp
+MUSTTAIL return reserve_implicit(
+    right, std::bit_cast<Value *>(left), pc, function,
+    std::bit_cast<CodeObject *>(Value::not_present()), thread);
+```
+
+| AArch64 | x86-64 | At reservation | At binder entry |
+|---|---|---|---|
+| `x20` | `r12` | Argument 0 | Unchanged |
+| `x21` | `r13` | Argument 1 as `Value *` bits | Unchanged |
+| `x22` | `r14` | Original instruction PC | Reserved vector base |
+| `x23` | `r15` | Resolved `Function *` | Unchanged |
+| `x24` | `rdi` | Argument 2 as `CodeObject *` bits | Unchanged |
+| `x25` | `rsi` | Thread | Unchanged |
+
+The two pointer slots carry opaque bits. Recover them with
+`std::bit_cast<Value>` and never dereference them. The
+[ABI probe](single-stack-implementation-plan.md#tagged-operand-probe)
+checks this transport. The machine FP still identifies the caller and
+its code object lives at `fp[-2]`.
+
+The stub reserves the padded **parameter** count from the resolved function,
+including space for defaults and variadic parameters. Only after reservation
+succeeds does it replace `x22` with the vector base, including for zero
+parameters. This gives C++ the destination independently of Clang's spills.
+
+The binder counts the supplied values from the trailing sentinels and uses
+the existing positional adaptation rules to fill the vector. Binding is
+infallible after validation. Packing `*args` or `**kwargs` may request a
+collection but cannot service one or re-enter Python. The binder then
+makes the ordinary second `musttail` with the tagged function in `x20`,
+the vector in `x21`, active dispatch in `x23`, and null PC and code slots.
+Tier selection stays in the shared call path.
+
+**Operators.** Select operand order once, including for uncached calls.
+Decode immediates before transfer. For reflected ternary power, exchange
+the first two operands and keep the modulus last.
 
 The binding continuation and the bytecode continuation serve different
 purposes. Before replacing the accumulator, preserve the
@@ -582,18 +630,17 @@ original conversion. For `x or y`, if `x.__len__()` returns 1, reload
 and return the original `x` even after a moving collection. The same
 integer result from `x.__bool__()` raises `TypeError`.
 
-**Descriptors.** Replace the [local argument array](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L3052-L3088)
-with the selected descriptor in the transient slot. Reconstruct the
-[existing getter arguments](../src/object_model/attr.cpp#L770-L792) in
-order, either `(descriptor, receiver, type(receiver))` or
-`(descriptor, None, receiver)`. Preserve the existing method-load
-continuation where required. The [exact property path](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L3029-L3050)
-has already resolved the getter and needs its optional receiver instead.
-Do not invoke descriptor lookup twice.
+**Descriptors.** Construct the [getter arguments](../src/object_model/attr.cpp#L770-L792)
+once before transfer. Preserve `FinishLoadMethod` where required. An exact
+property passes the resolved getter's optional receiver followed by the
+object being accessed.
 
-Trusted native handlers keep their own paths. Check the one-value limit
-on uncached operators and dynamic getters. A [callable `__get__`](../tests/python/descriptor_callable_composition.py#L1-L16)
-can need both its own receiver and the selected descriptor.
+**Other paths.** Trusted native handlers keep their existing dispatch.
+A [callable `__get__`](../tests/python/descriptor_callable_composition.py#L1-L16)
+can require its own receiver plus three descriptor arguments. Keep that
+case on generic native re-entry. `CallSpecialMethod3` can pass four values
+to `__exit__` including the manager. Its arguments already occupy caller
+slots, so use the ordinary positional path.
 
 ## JIT frames and recovery
 
@@ -1064,8 +1111,7 @@ Repeat after a return, a side exit and a catch.
 - Specify entry-pointer publication and invalidation across version
   replacement. Define how a frameless compiled entry exposes register
   roots and preserves its return address on the poll's slow path.
-- Settle exact PC recovery after entry failure and operand transport for
-  dynamic getters that need two transient values.
+- Settle exact PC recovery after entry failure.
 - Account for [class bodies](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L5778-L5816)
   entered without a function, [caller introspection](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L7082-L7121)
   with the new header, and [tracing](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L7500-L7538)
@@ -1081,7 +1127,7 @@ Repeat after a return, a side exit and a catch.
 | Cache | Check size, tracing, hits, misses and invalidation. Change tier under a valid guard and verify the binder reaches the new target. |
 | Operand recovery | Check immediate receivers, reflected and unbound operators, retries, descriptors, property getters and method loads. Compare callback counts, argument order and tracing. |
 | Argument evaluation | Compare peak temporary counts with #438 and preserve evaluation order. Exercise an unaligned source away from the top of the frame, an empty span and collection during a later argument. Check the ascending destination against the original argument order. |
-| Reservation | Cover zero and odd arities, defaults, keywords and expansion. Compare binding and parameter addresses. Check SP after failed binding, stack exhaustion and both return paths. |
+| Reservation | Cover zero and odd arities, defaults, keywords and expansion. Compare binding and parameter addresses. Check SP after failed validation, stack exhaustion and both return paths. |
 | Safepoints | Request collection during binding and verify tier selection is unchanged. Check that interpreted and non-leaf compiled entries service it before the body runs. Verify the interpreter resume poll repairs a live tagged result returned by a poll-free leaf. |
 | Compiled leaves | Inspect non-allocating leaves for absence of entry and return polls. Verify a straight-line leaf has no polls and a looping leaf services a request on a backedge. Repeat direct calls to a poll-free leaf in a compiled loop and verify the caller services the request. |
 | JIT | Inspect both sides of a frameless call. Force a guard exit, collect after recovery and return. Repeat with displaced FPs, spills overlapping the new header and both growing and shrinking frames. |
