@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 namespace cl
 {
@@ -32,6 +33,10 @@ namespace cl
     bool platform_file_seek_whence_is_valid(int whence);
     FileResult platform_file_seek(int fd, int64_t offset, int whence);
     FileResult platform_file_close(int fd);
+
+    // Best-effort diagnostics to the host's stderr, independent of its
+    // stdio orientation.
+    void write_process_stderr(std::span<const uint8_t> bytes);
 }  // namespace cl
 
 #endif  // CL_PLATFORM_FILE_IO_H

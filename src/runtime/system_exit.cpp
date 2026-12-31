@@ -15,7 +15,6 @@
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
 #include <cstdio>
-#include <span>
 
 namespace cl
 {
@@ -28,26 +27,8 @@ namespace cl
             return execute_attribute_read(thread, stream, read);
         }
 
-        void write_process_stderr(std::span<const uint8_t> bytes)
-        {
-            int fd = fileno(stderr);
-            if(fd < 0)
-                return;
-
-            // The host may have buffered wide-character output on stderr.
-            // Flush it before bypassing the FILE's orientation.
-            std::fflush(stderr);
-            while(!bytes.empty())
-            {
-                auto result =
-                    platform_file_write(fd, bytes.data(), bytes.size());
-                if(result.value <= 0)
-                    break;
-                bytes = bytes.subspan(static_cast<size_t>(result.value));
-            }
-        }
-
-        void write_process_stderr(ThreadState &thread, TValue<String> text)
+        void write_text_to_process_stderr(ThreadState &thread,
+                                          TValue<String> text)
         {
             Value bytes = encode_string(&thread, text, CL_CODEC_UTF8);
             if(bytes.is_exception_marker())
@@ -79,7 +60,7 @@ namespace cl
                 if(!text.is_exception_marker())
                 {
                     if(use_process_stderr)
-                        write_process_stderr(
+                        write_text_to_process_stderr(
                             thread, TValue<String>::from_value_assumed(text));
                     else
                         (void)thread.call_value_positional(writer.raw_value(),
