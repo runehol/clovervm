@@ -37,7 +37,7 @@ namespace cl
         class JitCodeObject;
     }
 
-    enum class FunctionParameterFlags : uint32_t
+    enum class FunctionParameterFlags : uint8_t
     {
         None = 0,
         HasVarArgs = 1U << 0,
@@ -74,6 +74,8 @@ namespace cl
         uint64_t default_presence_mask = 0;
         bool has_required_keyword_only_parameters = false;
         FunctionParameterFlags parameter_flags = FunctionParameterFlags::None;
+        // Includes ABI padding. Set when the code object is finalized.
+        uint32_t argument_bytes = 0;
 
         bool has_varargs() const
         {
@@ -87,6 +89,8 @@ namespace cl
                 parameter_flags, FunctionParameterFlags::HasKwArgs);
         }
     };
+
+    static_assert(sizeof(FunctionSignature) == 40);
 
     struct FunctionCallSignature
     {
@@ -655,7 +659,8 @@ namespace cl
         // frame. Invocation can adopt it without a special case for zero arity.
         [[nodiscard]] Value *reserve_arguments(Value *caller_low) const
         {
-            return caller_low - get_padded_n_parameters();
+            return caller_low -
+                   function_signature.argument_bytes / sizeof(Value);
         }
 
         bool has_jit_code() const { return jit_code != nullptr; }

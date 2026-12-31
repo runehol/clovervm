@@ -984,6 +984,10 @@ TEST(Codegen, function_copies_hot_call_signature_from_code_object)
 
     EXPECT_EQ(function_code->function_signature.n_parameters,
               function->call_signature.function.n_parameters);
+    EXPECT_EQ(4 * sizeof(Value),
+              function_code->function_signature.argument_bytes);
+    EXPECT_EQ(function_code->function_signature.argument_bytes,
+              function->call_signature.function.argument_bytes);
     EXPECT_EQ(function_code->function_signature.n_positional_parameters,
               function->call_signature.function.n_positional_parameters);
     EXPECT_EQ(function_code->function_signature.n_pos_or_kw_parameters,
