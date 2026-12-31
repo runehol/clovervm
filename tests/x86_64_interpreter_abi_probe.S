@@ -1,3 +1,5 @@
+#include "interpreter_offsets.h"
+
 #if defined(__APPLE__)
 #define SYM(name) _##name
 #else
@@ -80,9 +82,27 @@ SYM(cl_probe_start_reservation):
 #undef CL_RESERVATION
 
 L_probe_reserved:
+    // The round trip uses the null cache of a prepared call.
+    testq %rdi, %rdi
+    jz SYM(cl_probe_bind_arguments)
     snapshot 72
     movq %rbp, %rsp
     popq %rbp
+    ret
+
+// The outer test caller records SP at the instant the production return
+// lands, before releasing its own argument area. Nested calls exercise
+// cl_interpreter_call and its real resume continuation.
+.globl SYM(cl_probe_round_trip)
+SYM(cl_probe_round_trip):
+    pushq %rbp
+    movq %rsp, %rbp
+    movl CL_FUNCTION_ARGUMENT_BYTES(%r12), %ecx
+    subq %rcx, %rsp
+    movq %rsp, %r13
+    call SYM(cl_interpreter_enter)
+    snapshot 144
+    leave
     ret
 
 // Stand in for the VM's C++ endpoints. Record machine state before any

@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <type_traits>
@@ -89,6 +90,150 @@ extern "C"
         recovered[1] = std::bit_cast<Value>(code);
         MUSTTAIL return cl_probe_transfer(acc, fp, pc, dispatch, code, thread);
     }
+
+    PRESERVE_NONE Value cl_probe_round_trip(PROBE_PARAMS);
+    PRESERVE_NONE Value cl_probe_body(PROBE_PARAMS);
+    PRESERVE_NONE Value cl_probe_reenter(PROBE_PARAMS);
+    extern const char cl_interpreter_marker;
+    PRESERVE_NONE Value cl_interpreter_enter(PROBE_PARAMS);
+    PRESERVE_NONE Value cl_interpreter_call(PROBE_PARAMS);
+    PRESERVE_NONE Value cl_interpreter_return(PROBE_PARAMS);
+    extern const char cl_interpreter_resume;
+
+#if defined(__x86_64__)
+    static constexpr uintptr_t probe_return_slot = 8;
+#else
+    static constexpr uintptr_t probe_return_slot = 0;
+#endif
+
+    [[noreturn]] static void probe_failure(const char *reason, uint32_t count)
+    {
+        std::fprintf(stderr, "Interpreter round trip (%u parameters): %s\n",
+                     count, reason);
+        std::abort();
+    }
+
+    // Stand-ins for the fields used by the call and entry stubs. A heap
+    // pointer's address already carries its tag, including in fp[-2].
+    struct ProbeCode
+    {
+        std::byte fields[CL_CODE_BELOW_FP_SLOTS + sizeof(uint32_t)]{};
+        uint32_t below;
+        uint32_t count;
+        ProbeCode *child = nullptr;
+        Value *frame = nullptr;
+        uintptr_t vector = 0;
+        uint8_t continuation = 0;
+        bool resumed = false;
+
+        void *function = nullptr;
+    };
+
+    // Place each stand-in at an address with the corresponding heap tag.
+    struct alignas(value_ptr_granularity) ProbeTarget
+    {
+        std::byte padding[value_collectible_ptr_tag]{};
+        ProbeCode code;
+        alignas(value_ptr_granularity)
+            std::byte storage[value_immortal_ptr_tag +
+                              CL_FUNCTION_ARGUMENT_BYTES + sizeof(uint32_t)]{};
+
+        ProbeTarget(uint32_t below, uint32_t count, ProbeCode *child = nullptr)
+            : code{{}, below, count, child}
+        {
+            ProbeCode *address = &code;
+            std::byte *function = storage + value_immortal_ptr_tag;
+            code.function = function;
+            auto *entry = &cl_interpreter_enter;
+            std::memcpy(code.fields + CL_CODE_CALL_ENTRY, &entry,
+                        sizeof(entry));
+            std::memcpy(code.fields + CL_CODE_BELOW_FP_SLOTS, &below,
+                        sizeof(below));
+            std::memcpy(function + CL_FUNCTION_CODE_OBJECT, &address,
+                        sizeof(address));
+            uint32_t bytes = ((count + 1) & ~1u) * sizeof(Value);
+            std::memcpy(function + CL_FUNCTION_ARGUMENT_BYTES, &bytes,
+                        sizeof(bytes));
+        }
+    };
+
+    static uintptr_t probe_dispatch;
+    static decltype(&cl_probe_body) probe_thread[] = {cl_probe_body,
+                                                      cl_probe_reenter};
+    static_assert(offsetof(ProbeTarget, code) == value_collectible_ptr_tag);
+    static_assert(CL_CODE_CALL_ENTRY + sizeof(&cl_interpreter_enter) <=
+                  CL_CODE_BELOW_FP_SLOTS);
+    static_assert(CL_FUNCTION_CODE_OBJECT + sizeof(ProbeCode *) <=
+                  CL_FUNCTION_ARGUMENT_BYTES);
+
+    static void check_frame(const uintptr_t (&row)[9], ProbeCode *code,
+                            Value *fp)
+    {
+        uintptr_t low = reinterpret_cast<uintptr_t>(fp - code->below);
+        if(low % 16 || row[6] + probe_return_slot != low ||
+           row[7] != reinterpret_cast<uintptr_t>(fp) ||
+           row[8] != reinterpret_cast<uintptr_t>(&cl_interpreter_marker) ||
+           std::bit_cast<ProbeCode *>(fp[-2]) != code)
+            probe_failure("frame extent, code or marker", code->count);
+    }
+
+    PRESERVE_NONE Value cl_probe_bind_arguments(PROBE_PARAMS)
+    {
+        auto *caller = std::bit_cast<ProbeCode *>(fp[-2]);
+        ProbeCode *callee = caller->child;
+        Value *args = fp - caller->below - ((callee->count + 1) & ~1u);
+        callee->vector = reinterpret_cast<uintptr_t>(args);
+        for(uint32_t i = 0; i < callee->count; ++i)
+            args[i] = Value::from_smi(10 + i);
+        fp[-1] = std::bit_cast<Value>(pc);
+        MUSTTAIL return cl_interpreter_call(std::bit_cast<Value>(dispatch),
+                                            args, nullptr, &probe_dispatch,
+                                            nullptr, thread);
+    }
+
+    PRESERVE_NONE Value cl_probe_body(PROBE_PARAMS)
+    {
+        auto *current = reinterpret_cast<ProbeCode *>(code);
+        current->frame = fp;
+        check_frame(cl_probe_frames[0], current, fp);
+        if(!fp[-1].is_not_present() ||
+           std::bit_cast<void *>(acc) != current->function ||
+           dispatch != &probe_dispatch ||
+           thread != reinterpret_cast<ThreadState *>(&probe_thread))
+            probe_failure("entry state", current->count);
+        if(current->vector)
+        {
+            if(current->vector != reinterpret_cast<uintptr_t>(fp + 2) ||
+               std::bit_cast<const char *>(fp[1]) != &cl_interpreter_resume)
+                probe_failure("argument adoption or return PC", current->count);
+            for(uint32_t i = 0; i < current->count; ++i)
+                if(!fp[2 + i].is_smi() || fp[2 + i].get_smi() != 10 + i)
+                    probe_failure("parameter", current->count);
+        }
+        if(current->child)
+        {
+            MUSTTAIL return reserve_fixed(
+                Value::not_present(), fp, &current->continuation,
+                current->child->function, nullptr, thread);
+        }
+        MUSTTAIL return cl_interpreter_return(Value::from_smi(40), fp, nullptr,
+                                              dispatch, code, thread);
+    }
+
+    PRESERVE_NONE Value cl_probe_reenter(PROBE_PARAMS)
+    {
+        auto *caller = reinterpret_cast<ProbeCode *>(code);
+        check_frame(cl_probe_frames[1], caller, fp);
+        if(!acc.is_smi() ||
+           thread != reinterpret_cast<ThreadState *>(&probe_thread) ||
+           fp != caller->frame ||
+           std::bit_cast<uint8_t *>(fp[-1]) != &caller->continuation)
+            probe_failure("return or caller cleanup", caller->child->count);
+        caller->resumed = true;
+        MUSTTAIL return cl_interpreter_return(
+            Value::from_smi(acc.get_smi() + 1), fp, nullptr, dispatch, code,
+            thread);
+    }
 #undef PROBE_PARAMS
 }
 
@@ -121,12 +266,7 @@ static int check_transfer(Value first, Value second)
     const char *fields[] = {"accumulator",   "frame argument", "PC", "dispatch",
                             "code",          "thread",         "SP", "FP",
                             "return address"};
-#if defined(__x86_64__)
-    constexpr uintptr_t return_slot = 8;
-#else
-    constexpr uintptr_t return_slot = 0;
-#endif
-    if((expected[6] + return_slot) % 16 != 0)
+    if((expected[6] + probe_return_slot) % 16 != 0)
     {
         std::fputs("Interpreter ABI mismatch: misaligned entry stack\n",
                    stderr);
@@ -254,6 +394,25 @@ static int check_reservation(const ReservationCase &test, uint32_t count,
     return 0;
 }
 
+static void check_round_trip(uint32_t outer, uint32_t inner)
+{
+    ProbeTarget leaf(4, inner);
+    ProbeTarget middle(10, outer, &leaf.code);
+    ProbeTarget root(6, outer, &middle.code);
+    Value result = cl_probe_round_trip(
+        std::bit_cast<Value>(root.code.function), nullptr, nullptr,
+        &probe_dispatch, reinterpret_cast<CodeObject *>(&root.code),
+        reinterpret_cast<ThreadState *>(&probe_thread));
+    const auto &returned = cl_probe_frames[2];
+    if(returned[6] !=
+           reinterpret_cast<uintptr_t>(root.code.frame) + 2 * sizeof(Value) ||
+       returned[6] + ((outer + 1) & ~1u) * sizeof(Value) != returned[7])
+        probe_failure("SP before caller cleanup", outer);
+    if(!root.code.resumed || !middle.code.resumed || !result.is_smi() ||
+       result.get_smi() != 42)
+        probe_failure("nested result", outer);
+}
+
 int main()
 {
     constexpr uint32_t padded_bytes[] = {0, 16, 16, 32, 32};
@@ -265,6 +424,10 @@ int main()
                 return 1;
         }
     }
+
+    for(uint32_t outer = 0; outer < std::size(padded_bytes); ++outer)
+        for(uint32_t inner = 0; inner < std::size(padded_bytes); ++inner)
+            check_round_trip(outer, inner);
 
     // Standalone probe: model both heap pointer tags with aligned storage.
     // The transport never dereferences these addresses.

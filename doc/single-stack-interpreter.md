@@ -213,7 +213,7 @@ MUSTTAIL return interpreter_call(function.raw_value(), first_bound_argument,
 
 The shared stub loads the code object through [the function](../src/object_model/function.h#L152)
 and calls `CodeObject::interpreter_call_entry` unconditionally. This
-executable pointer starts at `interpreter_enter` on every platform.
+executable pointer starts at `cl_interpreter_enter` on both native ports.
 A compiled version can replace it with its vector entry. Both entries
 accept the same bound argument vector. Closures sharing code share this
 pointer and the tiering budget, while the accumulator carries the exact
@@ -229,7 +229,7 @@ register survives and omit unwind directives.
 
 ```asm
 interpreter_call:
-    // Symbolic field loads omit any required pointer tag adjustments.
+    // Heap pointers already carry their tags in their addresses.
     ldr     x24, [x20, #function_code_object]
     ldr     x16, [x24, #interpreter_call_entry]
     blr     x16
@@ -237,12 +237,11 @@ interpreter_call:
     mov     x20, x0
     mov     x21, x29
     ldur    x24, [x29, #-16]       // Caller’s tagged CodeObject
-    // Untag x24 using the CodeObject representation.
     ldr     w10, [x24, #interpreter_below_fp_slots]
     sub     x11, x29, x10, lsl #3
     mov     sp, x11
     adr     x30, interpreter_marker
-    b       reenter_interpreter
+    b       op_resume_interpreter
 ```
 
 The address immediately after `blr` identifies the suspended interpreter
@@ -286,20 +285,23 @@ Lower addresses
 
 ```asm
     // x21 points to the first argument. x24 describes add.
-    ldrh    w11, [x24, #padded_ordinary_slots]  // L
-    sub     x12, sp, #48        // Full interpreted header
-    sub     x13, x12, x11, lsl #3
-    // Check proposed x13 against the usable stack limit.
-    // Prepare x14 = tagged callee CodeObject, x15 = empty PC sentinel.
     stp     x29, x30, [sp, #-16]!
     mov     x29, sp
-    stp     x14, x15, [sp, #-16]!
-    mov     sp, x13
+    ldr     w10, [x24, #interpreter_below_fp_slots]
+    sub     x11, x29, x10, lsl #3
+    mov     sp, x11
+    mov     x10, #2             // Empty PC sentinel
+    stp     x24, x10, [x29, #-16]
     mov     x21, x29
-    // Load the entry bytecode PC into x22 and select Enter via x23 in x16.
     adr     x30, interpreter_marker
-    br      x16
+    b       op_enter_interpreter
 ```
+
+Finalization guarantees that the first instruction is an unprefixed
+`Enter`. The [C++ endpoint](../src/runtime/interpreter.cpp#L3379) loads
+`code.data()` and runs the same inlined handler as ordinary dispatch.
+Assembly needs no knowledge of the vector layout. Tracing starts at the
+following bytecode, where the change of FP identifies the function entry.
 
 The paired stores replace [header initialization](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L448-L472).
 The function stays in the accumulator. [`Enter`](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L3492-L3515)
@@ -1037,20 +1039,21 @@ enablement from PAC support.
 
 `call` puts the genuine return PC exactly where the frame record needs
 it. Interpreted and framed compiled entries can start with the same two
-instructions. The interpreter then pushes its bytecode state and reserves
-the remaining slots. This sketch uses symbolic register names for the
-payloads and assumes register-only dispatch with `r11` available.
+instructions. The interpreter uses the full below-FP slot count and
+installs the dispatch marker below that area.
 
 ```asm
     push    rbp
     mov     rbp, rsp
-    push    empty_pc                // fp[-1]
-    push    tagged_code             // fp[-2]
-    sub     rsp, 16                 // Fixed continuation pair
-    sub     rsp, local_bytes        // 8 * L
+    mov     ecx, [rdi + interpreter_below_fp_slots]
+    neg     rcx
+    lea     rsp, [rbp + rcx*8]
+    mov     [rbp - 16], rdi
+    mov     qword ptr [rbp - 8], 2
+    mov     r13, rbp
     lea     r11, [rip + interpreter_marker]
     push    r11
-    jmp     rax                     // Selected opcode handler
+    jmp     op_enter_interpreter
 ```
 
 If the C++ handler establishes its own frame, its prologue pairs the
@@ -1093,13 +1096,12 @@ op_return:
     mov     r12, rax
     mov     r13, rbp
     mov     rdi, [rbp - 16]         // Caller’s tagged CodeObject
-    // Untag rdi using the CodeObject representation.
     mov     ecx, [rdi + interpreter_below_fp_slots]
     neg     rcx
     lea     rsp, [rbp + rcx*8]      // S
     lea     r11, [rip + interpreter_marker]
     push    r11
-    jmp     reenter_interpreter
+    jmp     op_resume_interpreter
 ```
 
 On [Windows x64](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention)

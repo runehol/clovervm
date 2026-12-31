@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Draft |
-| Implementation | Stage 2 complete on the managed stack, including positional, keyword and expanded calls. Stage 3a has eleven native reservation stubs. Live calls still use the managed stack. Linux ARM64 probe execution is pending before switching that port. |
+| Implementation | Stage 2 complete on the managed stack, including positional, keyword and expanded calls. Stage 3a probes the native reservation, call, entry, return and resume stubs. Live calls still use the managed stack. Linux ARM64 probe execution is pending before switching that port. |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
 | Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns walking and unwinding. The JIT owns compiled frames, maps and recovery. |
 | Validated against | [Design at 298bb202](https://github.com/runehol/clovervm/blob/298bb2022c3a2d0de73093b2ebada04256dbc0f7/doc/single-stack-interpreter.md) and [main at 7ed0c540](https://github.com/runehol/clovervm/commit/7ed0c5400b6af1f55ead562030c73b86fcecf644) (2026-12-31) |
@@ -226,22 +226,17 @@ The Linux ARM64 check can run alongside stub development.
   compiled execution on the second and unchanged binding metadata.
   Check explicit publication, disabled tiering, compilation refusal and
   the initialized frame at the threshold poll under forced collection.
-- [ ] Add `CodeObject::interpreter_call_entry` and initialize it to
-  `interpreter_enter`. Generate the field offsets for both architectures.
-  Have the shared call stub load the code object from the function and
-  call its entry directly, without checking the budget or JIT state.
-- [ ] Exercise a native interpreter round trip in the ABI probe before
-  switching live dispatch. Call the interpreter entry, adopt the bound
-  vector in place, initialize bytecode state and install the marker.
-- [ ] Implement [caller cleanup](single-stack-interpreter.md#4-return-through-the-saved-machine-address)
-  on both architectures. Return through the saved LR on AArch64 and use
-  [`leave` and `ret` on x86-64](single-stack-interpreter.md#x86-64) with
-  the genuine PC in its original slot. Derive SP from the restored caller
-  FP and `interpreter_below_fp_slots`, then reinstall the marker.
-- [ ] Probe nested calls with zero, odd and even arities. Check parameter
-  addresses, alignment, result, restored FP and exact SP before and after
-  caller cleanup. Check the x86-64 marker separately from the argument
-  area. Test normal returns with return protection enabled where supported.
+- [x] Initialize `CodeObject::interpreter_call_entry` at finalization on
+  both ports. Generate the function and code object offsets. Call the
+  executable pointer directly without checking tiering in assembly.
+- [x] Implement interpreter entry, return and [caller cleanup](single-stack-interpreter.md#4-return-through-the-saved-machine-address)
+  in the production stubs. Enter C++ directly at `op_enter_interpreter`.
+  Verify optimized code loads the bytecode pointer once and inlines
+  `Enter` without dispatching the initial opcode.
+- [x] Link the [native round-trip probe](#native-round-trip-probe) against
+  the production assembly. Test zero, odd and even arities, nested calls,
+  argument addresses, frame records, markers, results and SP restoration.
+- [ ] Test normal returns with return protection enabled where supported.
 - [ ] Integrate stack limits and required probing. On reservation failure,
   restore SP and attribute the error to the original PC in `x22`, including
   a wide instruction.
@@ -250,9 +245,10 @@ The Linux ARM64 check can run alongside stub development.
   second `musttail` to the native call stub for ordinary and implicit
   binders. Check SP restoration and error attribution if entry fails
   after the machine call.
-- [ ] Poll after `Enter` clears the slots and on interpreter resume after
-  caller cleanup. Pass the caller code object from the resume stub to C++
-  re-entry and verify the saved bytecode PC and result survive the poll.
+- [ ] With live native dispatch, verify the entry and resume polls, saved
+  bytecode PC and tagged result. Check that the first traced instruction
+  after `Enter` still reports the function entry. Update expectations
+  that currently include the initial `Enter` line.
 
 ### 3b. Walk, collect and unwind
 
@@ -419,8 +415,32 @@ stack from FP before returning to the harness.
 
 All eleven stubs passed on macOS ARM64 with Apple Clang 21 and GCC 16.2
 and on macOS x86-64 with Apple Clang 21 under Rosetta. The Linux assembly
-was cross-assembled for both targets. Live dispatch and the second transfer
-to the shared call stub remain separate checks.
+was cross-assembled for both targets.
+
+### Native round-trip probe
+
+The [C++ harness](../tests/interpreter_abi_probe.cpp) runs a caller, a
+middle function and a leaf with different frame extents. It tests all
+25 combinations of zero through four arguments on the two nested calls.
+Each call uses the production `reserve_fixed` stub with a null cache.
+The probe binder fills the reserved slots, saves the caller's continuation
+and tail-calls `cl_interpreter_call`. The stand-in function and code object
+use tagged addresses and the generated production offsets. The entry pointer
+targets `cl_interpreter_enter`.
+
+The [AArch64](../tests/aarch64_interpreter_abi_probe.S) and
+[x86-64](../tests/x86_64_interpreter_abi_probe.S) harnesses substitute
+the C++ endpoints. They record entry and resume state before a compiler
+prologue. The test body checks the marker, argument addresses and values,
+and the saved PC pointing to `cl_interpreter_resume`. It tail-calls the
+production `cl_interpreter_return`. The outer harness measures SP immediately
+after return, before cleanup. Both nested calls exercise production caller
+cleanup and verify restored FP, SP, continuation and result.
+
+Passed on macOS ARM64 with Apple Clang in Debug and Release and GCC 16
+at `-O0` and `-O3`, and on macOS x86-64 under Rosetta at `-O0` and in
+Release. The production and test assembly cross-assembled for both Linux
+targets. Linux execution and protected returns remain separate checks.
 
 ### Tagged operand probe
 
