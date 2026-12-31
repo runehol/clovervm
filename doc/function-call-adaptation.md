@@ -125,9 +125,19 @@ A `**kwargs` collector never absorbs excess positional arguments. Positional
 calls to such a signature allocate a fresh empty keyword dict. The full path
 packs extra positional arguments into a tuple.
 
-`FunctionCallInlineCache` guards callable identity, positional count, and any
-constructor lookup validity dependency. It stores the resolved Function,
-CodeObject, and adaptation tier.
+`FunctionCallInlineCache` guards callable identity or receiver shape, the
+supplied positional count and any lookup validity dependency. On a miss,
+the interpreter validates the receiver-adjusted arity before caching the
+resolved function, receiver binding and native adaptation entry. Both
+misses and hits tail-call that entry. The collector traces the function
+and guard references. The entry is a static handler address.
+
+The [adaptation list](../src/object_model/function_call_adaptation.def)
+defines both conversions between entries and `FunctionCallAdaptation`.
+Use `adaptation_kind` on a populated entry to inspect the binding strategy.
+The binder recovers the argument window from the call PC, obtains the
+code object from the function and checks for published JIT code after
+binding. Publishing a new tier leaves the cached binder valid.
 
 `KeywordCallInlineCache` stores a zero-based parameter index for each
 explicit keyword, plus `default_fill_start_slot` and the keyword count.

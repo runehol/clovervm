@@ -394,8 +394,8 @@ the interpreted callee adopt them or the JIT entry load and release them.
 Finish iterable expansion, mapping callbacks, string-subclass normalization
 and callable resolution before reservation. Reload any values repaired
 during re-entry. The function fixes the number of bound parameters,
-including defaults and collectors. Keep the actual function because two
-closures can share code.
+including parameters with defaults, `*args` and `**kwargs`. Keep the actual
+function because two closures can share code.
 
 At [cache construction](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L1304-L1339), use
 the guarded call shape and receiver-adjusted arity to select a reservation
@@ -423,7 +423,7 @@ call without a separate receiver, `src` points to the first argument at
 the high end of the source range. Copy `args[i] = src[-i]` with a signed
 index. This preserves argument order in one pass. For adapted calls,
 write each value directly to its bound destination, including the
-receiver, defaults and collectors.
+receiver, defaults, `*args` and `**kwargs`.
 
 For `N` bound parameters and `P` padded slots, reservation computes
 `args = caller_low - P` from the caller's fixed extent, independent of
@@ -456,8 +456,8 @@ alone cannot tell a native target which defaults the caller omitted.
 The [binding paths](function-call-adaptation.md) must guarantee **no Python
 re-entry or serviced safepoint from reservation through consumption**.
 Build local plans after reservation. [Expanded binding](../src/runtime/expanded_call.cpp#L149-L249)
-can request collection while allocating collectors. Compilation can also
-leave a request pending.
+can request collection while allocating the `*args` tuple or `**kwargs`
+dictionary. Compilation can also leave a request pending.
 
 **Both tiers poll at the end of `Enter` by default.** Keep
 [tier selection](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L1148-L1162)
@@ -483,7 +483,7 @@ and loop polls ensure repeated leaf calls cannot defer collection
 indefinitely.
 
 After validation, fill the reserved slots from the source operands,
-defaults and collectors. The binder saves the bytecode continuation,
+defaults, `*args` and `**kwargs`. The binder saves the bytecode continuation,
 retags the function from `x23` and reconstructs the dispatch table from
 the thread's [tracing mode](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L7591-L7603).
 The error path needs the correct dispatch table too.
@@ -1004,7 +1004,7 @@ continuation pair participates in the `Enter` clear.
   as `uint32_t(L) + 4`. Test `L = 0` and `L = 65,534`. The latter clears
   65,536 slots and reserves 65,538 below FP.
 - Cache zero-based argument indices for explicit and expanded keywords.
-  Reserve `UnmatchedKeyword` (`-1`) for the dictionary collector.
+  Reserve `UnmatchedKeyword` (`-1`) for keywords destined for `**kwargs`.
   For `def f(a, **kw)`,
   verify a cache hit on `f(a=1, x=2)` binds `a` at index zero and collects
   only `x` in `kw`.

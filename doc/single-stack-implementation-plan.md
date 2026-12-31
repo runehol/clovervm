@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Draft |
-| Implementation | Stage 2 frame layout, reservation and binding implemented on the managed stack. Cached adaptation entries remain open. Linux ARM64 probe execution is pending for stage 3. |
+| Implementation | Stage 2 frame layout, reservation, binding and cached positional entries implemented on the managed stack. Linux ARM64 probe execution is pending for stage 3. |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
 | Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns walking and unwinding. The JIT owns compiled frames, maps and recovery. |
 | Validated against | [Design at 298bb202](https://github.com/runehol/clovervm/blob/298bb2022c3a2d0de73093b2ebada04256dbc0f7/doc/single-stack-interpreter.md) and [main at 7ed0c540](https://github.com/runehol/clovervm/commit/7ed0c5400b6af1f55ead562030c73b86fcecf644) (2026-12-31) |
@@ -134,9 +134,12 @@ tests covering collection, native re-entry and side exits.
   binding. Verify that zero parameters preserve `caller_low`, reservation
   writes no slots and GC skips argument padding. Derive the callee FP
   after binding succeeds.
-- [ ] Cache the guarded function and adaptation entry. Check cache tracing,
-  invalidation and transitions between tiers. Exercise each binder with
-  the same inputs on a cache miss and a hit.
+- [x] Cache the guarded function and [positional adaptation entry](../src/runtime/positional_adaptation.h).
+  Tail-call the same binder on misses and hits for functions and methods.
+  Check GC repair, reselection after `__call__` invalidation and published
+  JIT entry through a warmed cache. Fixed and default binders enter without
+  a native frame on macOS ARM64. The full binder may use a native frame
+  to allocate the `*args` tuple or `**kwargs` dictionary.
 
 **Exit check.** Run the interpreter and AArch64 JIT suites while frames
 still live on the managed stack. Compare the same functions across tiers,
@@ -223,6 +226,11 @@ The remaining check can run in parallel with stage 2.
   Compare the generated code and repeat the round-trip and side-exit benchmarks.
 - [ ] Replace tests and documentation that assume separate stack storage.
   Repeat the stage 1 fixtures and Release measurements on each port.
+- [ ] Revisit operand decoding in the three positional binders. With native
+  SP and FP in place, check which registers are free across the first
+  `musttail`. Compare decoding the call again with passing the first argument
+  pointer, explicit count and return PC directly. Preserve the call site for
+  error reporting and repeat the positional call benchmarks.
 
 **Exit check.** Interpreter-only and JIT-enabled runs pass with no
 separate managed stack. A forced collection in the nested callback finds
@@ -344,6 +352,24 @@ and saves FP/LR at `sp + 112` in both builds. The new prologue adds
 `add x29, sp, #112`. The comparison did not isolate the cause of the
 slowdown. Code placement remains a hypothesis. Remeasure after the
 stage 2 binding changes and the stage 3 call switch.
+
+### Stage 2 positional cache dispatch
+
+Compared with `ffd8ae0e` on macOS ARM64, Release with JIT off. These are
+median CPU times over three repetitions of each filtered `run_benchmark`
+case with a one-second minimum. Speed change uses the formula above.
+
+| Benchmark | Before (µs) | After (µs) | Speed change |
+|---|---:|---:|---:|
+| RecursiveFibonacci/25 | 1796.1 | 1868.5 | −3.9% |
+| MethodCall/100000 | 813.9 | 841.8 | −3.3% |
+| FunctionDefaultParameter/100000 | 798.0 | 709.7 | +12.4% |
+| FunctionVarargs/100000 | 1714.4 | 1368.3 | +25.3% |
+
+The fixed-arity path gained an indirect tail transfer. Calls with defaults,
+`*args` or `**kwargs` now dispatch directly to specialized binders. These
+measurements include operand decoding and code placement, so they cannot
+isolate the cost of the branch. Repeat after adding native reservation stubs.
 
 ### Native callback baseline
 
