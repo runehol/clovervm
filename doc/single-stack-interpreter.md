@@ -590,12 +590,33 @@ returning to C++ can still exist without maintaining a second chain.
 | Caller identified by the return site | How to scan it |
 |---|---|
 | `interpreter_marker` or known interpreter resume site | Visit and repair the fixed tagged code slot, then use the code object's layout to locate parameters, locals, temporaries and any saved continuation value as in the [current walker](../src/memory/managed_frame_roots.h). Exclude raw PCs and native links. |
-| Compiled call site | Use the machine PC to select a precise reference map describing live roots and their writable locations. No fixed interpreter slots are required. |
+| Compiled call site | Look up the machine PC, mark the exact `JitCodeObject` live and visit the writable root locations in that version's reference map. |
 | Native code | Follow the native chain without treating arbitrary spills as tagged values. Visit [registered native roots](native-rooting-policies.md) independently. |
 
 Verify that every collecting path exposes the marked boundary or supplies
 explicit safepoint metadata, including paths where Clang omits a frame
 record. Reload repaired values after re-entry.
+
+### Lifetime of compiled code
+
+**The PC index is weak. Each active compiled frame is a strong root for
+the exact `JitCodeObject` it is executing.** Use the current safepoint PC for the top
+compiled frame and the saved return PC for each suspended compiled caller.
+Mark that version even when the reference map contains no live values.
+This requires no dedicated frame slot.
+
+Give each `JitCodeObject` a strong reference to its source `CodeObject`
+for interpreter recovery. Extend the [JIT scanner](../src/jit/jit_code_object.h#L56-L65)
+to visit that reference alongside the tagged pool constants. The
+[`CodeObject` scanner](../src/bytecode/code_object_strong_slots.h#L42-L53)
+already retains the installed version. The tracing collector can reclaim
+the cycle when it becomes unreachable.
+
+If version B replaces A while A is suspended, new calls can enter B.
+A's return PC must still resolve to A for its reference maps, exception
+table and transition programs. Keep A's weak index entry until A can be
+reclaimed, then invalidate it before freeing the metadata. The
+[code cache](jit-code-cache.md) can outlive both versions.
 
 ### Where native walking is reliable
 
@@ -790,6 +811,7 @@ walkability of each platform's native call paths.
 | Operand recovery | Check immediate receivers, reflected and unbound operators, retries, descriptors, property getters and method loads. Compare callback counts, argument order and tracing. |
 | Reservation | Cover zero and odd arities, defaults, keywords and expansion. Compare binding and parameter addresses. Check SP after failed binding, stack exhaustion and both return paths. Force a collection request during binding. |
 | JIT | Inspect both sides of a frameless call. Force a guard exit, collect after recovery and return. Repeat with displaced FPs, spills overlapping the new header and both growing and shrinking frames. |
+| Code lifetime | Suspend version A, install B and drop external references. Force full collection and verify A's PC still selects A. Resume, load a pool constant and side-exit to the source bytecode. Once A is unreachable, collect again and verify its PC no longer resolves. |
 | Exceptional exits | Raise before and after assigning a local under one handler. Force collection in a nested call, recover a handler-only value and verify the call runs once. Check explicit raise, cleanup and re-raise across mixed frames. |
 | Walking and returns | Exercise recursive native callbacks, an opaque boundary and return after a catch. Test protected return counts around 255, 256 and 510 on enabled hardware. |
 | Performance | Compare matched Release runs for short calls, recursion, native helpers, spills, code size and JIT transitions. Measure the cached indirect branch against today's fixed-arity path. |
