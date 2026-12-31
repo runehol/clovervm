@@ -812,6 +812,110 @@ check_variate_stream_and_errors()
 check_variate_callbacks_and_edges()
 
 
+def check_lognormvariate_stream_and_errors():
+    r = Random(2)
+    reference = Random(2)
+    cached = 2.5
+    r.setstate((3, r.getstate()[1], cached))
+    before = r.getstate()
+    raises(TypeError, r.lognormvariate)
+    raises(TypeError, r.lognormvariate, 1)
+    raises(TypeError, r.lognormvariate, 1, 2, 3)
+    raises(TypeError, r.lognormvariate, 1, mu=2, sigma=3)
+    raises(TypeError, r.lognormvariate, mean=1, sigma=2)
+    assert r.getstate() == before
+
+    # CPython 3.14.10, including two rejected pairs before the first result.
+    assert isclose(r.lognormvariate(sigma=-2, mu=3), 0.25671479507830786,
+                   rel_tol=1e-14)
+    for i in range(6):
+        reference.random()
+    assert r.getstate() == (3, reference.getstate()[1], cached)
+
+    r.seed(17)
+    reference.seed(17)
+    r.getrandbits(623 * 32)
+    reference.getrandbits(623 * 32)
+    assert isclose(r.lognormvariate(0, 1), 0.552437485125007, rel_tol=1e-14)
+    reference.random()
+    reference.random()
+    assert r.getstate() == reference.getstate()
+    assert r.getstate()[1][-1] == 3
+
+    r.seed(17)
+    before = r.getstate()
+    reference.seed(17)
+    reference.random()
+    reference.random()
+    after = reference.getstate()
+    for case in ((0, 1.0), (inf, inf), (-inf, 0.0), (-1000, 0.0)):
+        r.setstate(before)
+        result = Random.lognormvariate(self=r, mu=case[0], sigma=0)
+        assert result == case[1]
+        assert copysign(1, result) == 1.0
+        assert r.getstate() == after
+    r.setstate(before)
+    assert isnan(r.lognormvariate(nan, 0))
+    assert r.getstate() == after
+    for case in ((OverflowError, 1000, 0), (TypeError, None, 1), (TypeError, 0, None)):
+        r.setstate(before)
+        raises(case[0], r.lognormvariate, case[1], case[2])
+        assert r.getstate() == after
+
+
+def check_lognormvariate_callbacks():
+    events = []
+    original_exp = random_module._exp
+    marker = object()
+
+    def unexpected_exp(value):
+        raise AssertionError("unexpected exp call")
+
+    def record_exp(value):
+        events.append(("exp", value))
+        return original_exp(value)
+
+    class Override(Random):
+        def random(self):
+            raise AssertionError("unexpected draw")
+
+        def normalvariate(self, mu, sigma, /):
+            self.events.append(("normal", mu, sigma))
+            random_module._exp = self.replacement_exp
+            return 0
+
+    r = Override(17)
+    r.events = events
+    r.replacement_exp = unexpected_exp
+    before = r.getstate()
+    failure = ValueError("normal callback failed")
+
+    def fail(mu, sigma):
+        raise failure
+
+    try:
+        random_module._exp = record_exp
+        assert r.lognormvariate(sigma=None, mu=marker) == 1.0
+        assert events == [("normal", marker, None), ("exp", 0)]
+        r.normalvariate = fail
+        try:
+            r.lognormvariate(0, 1)
+        except ValueError as caught:
+            assert caught is failure
+        else:
+            raise AssertionError("normal callback exception did not propagate")
+    finally:
+        random_module._exp = original_exp
+
+    r.normalvariate = lambda mu, sigma: "not numeric"
+    raises(TypeError, r.lognormvariate, 0, 1)
+    assert r.getstate() == before
+
+
+check_lognormvariate_stream_and_errors()
+check_lognormvariate_callbacks()
+
+
 def check_randbytes():
     generator = Random(8675309)
     before = generator.getstate()
@@ -882,9 +986,9 @@ def mixed_module_draws(generator):
 
 def check_module_generator():
     exports = ("Random", "choice", "choices", "expovariate", "gauss", "getrandbits",
-               "getstate", "normalvariate", "randbytes", "randint", "random",
-               "randrange", "sample", "seed", "setstate", "shuffle", "triangular",
-               "uniform")
+               "getstate", "lognormvariate", "normalvariate", "randbytes", "randint",
+               "random", "randrange", "sample", "seed", "setstate", "shuffle",
+               "triangular", "uniform")
     assert random_module.__all__ == exports
     raises(NameError, lambda: _inst)
     raises(NameError, lambda: _random)
@@ -936,6 +1040,7 @@ def check_module_generator():
     assert getstate() == reference.getstate()
     assert expovariate(lambd=-2) == reference.expovariate(lambd=-2)
     assert normalvariate(sigma=2) == reference.normalvariate(sigma=2)
+    assert lognormvariate(2, sigma=1) == reference.lognormvariate(2, sigma=1)
     assert getstate() == reference.getstate()
 
 
