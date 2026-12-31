@@ -445,30 +445,28 @@ namespace cl
                       sizeof(Value) * kDefaultFactoryInlineSlotCount <=
                   kObjectCacheLineBytes - kObjectCacheLineStartOffset);
 
-    static ALWAYSINLINE void
-    initialize_frame_header(Value *new_fp, Value *previous_fp,
-                            CodeObject *return_code_object,
-                            const uint8_t *return_pc)
+    static ALWAYSINLINE void initialize_frame_header(Value *new_fp,
+                                                     Value *previous_fp,
+                                                     CodeObject *callee,
+                                                     const uint8_t *return_pc)
     {
-        // These are frame payload cells, not Python values. Keep real heap
-        // objects as tagged Values, and store raw VM pointers as integer bits.
+        previous_fp[FrameHeaderSavedPcOffset] =
+            encode_frame_payload_ptr(return_pc);
         new_fp[FrameHeaderPreviousFpOffset] =
             encode_frame_payload_ptr(previous_fp);
         new_fp[FrameHeaderCompiledReturnPcOffset] = Value::not_present();
-        new_fp[FrameHeaderReturnCodeObjectOffset] =
-            Value::from_oop(return_code_object);
-        new_fp[FrameHeaderReturnPcOffset] = encode_frame_payload_ptr(return_pc);
+        new_fp[FrameHeaderCodeObjectOffset] = Value::from_oop(callee);
+        new_fp[FrameHeaderSavedPcOffset] = Value::not_present();
     }
 
     static ALWAYSINLINE void restore_frame_header(Value *&fp,
                                                   const uint8_t *&pc,
                                                   CodeObject *&code_object)
     {
-        pc = decode_frame_payload_ptr<const uint8_t *>(
-            fp[FrameHeaderReturnPcOffset]);
-        code_object =
-            fp[FrameHeaderReturnCodeObjectOffset].get_ptr<CodeObject>();
         fp = decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
+        pc = decode_frame_payload_ptr<const uint8_t *>(
+            fp[FrameHeaderSavedPcOffset]);
+        code_object = fp[FrameHeaderCodeObjectOffset].get_ptr<CodeObject>();
     }
 
     static ALWAYSINLINE Value *continuation_slots(Value *fp,
@@ -1189,7 +1187,7 @@ namespace cl
         assert(is_stack_frame_aligned(new_fp));
         const uint8_t *return_pc = pc + instr_len;
 
-        initialize_frame_header(new_fp, fp, code_object, return_pc);
+        initialize_frame_header(new_fp, fp, target_code_object, return_pc);
 
         accumulator = function.raw_value();
 
@@ -1666,7 +1664,7 @@ namespace cl
         target_code_object->clear_interpreter_parameter_padding(new_fp);
         assert(is_stack_frame_aligned(new_fp));
         pc += instr_len;
-        initialize_frame_header(new_fp, fp, code_object, pc);
+        initialize_frame_header(new_fp, fp, target_code_object, pc);
 
         fp = new_fp;
         code_object = target_code_object;
@@ -7089,8 +7087,10 @@ namespace cl
             case RuntimeIntrinsic0::Globals:
                 {
                     CodeObject *caller_code_object =
-                        fp[FrameHeaderReturnCodeObjectOffset]
-                            .get_ptr<CodeObject>();
+                        decode_frame_payload_ptr<Value *>(
+                            fp[FrameHeaderPreviousFpOffset])
+                            [FrameHeaderCodeObjectOffset]
+                                .get_ptr<CodeObject>();
                     ModuleObject *caller_module =
                         caller_code_object->get_defining_module().extract();
                     accumulator =
@@ -7101,8 +7101,10 @@ namespace cl
             case RuntimeIntrinsic0::Locals:
                 {
                     CodeObject *caller_code_object =
-                        fp[FrameHeaderReturnCodeObjectOffset]
-                            .get_ptr<CodeObject>();
+                        decode_frame_payload_ptr<Value *>(
+                            fp[FrameHeaderPreviousFpOffset])
+                            [FrameHeaderCodeObjectOffset]
+                                .get_ptr<CodeObject>();
                     if(caller_code_object->local_scope != nullptr)
                     {
                         accumulator =
