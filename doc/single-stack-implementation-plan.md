@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Draft |
-| Implementation | Not started |
+| Implementation | Partial. Stage 1 regression tests complete. ABI investigation in progress. |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
 | Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns walking and unwinding. The JIT owns compiled frames, maps and recovery. |
 | Validated against | [Design at 298bb202](https://github.com/runehol/clovervm/blob/298bb2022c3a2d0de73093b2ebada04256dbc0f7/doc/single-stack-interpreter.md) and [main at 7ed0c540](https://github.com/runehol/clovervm/commit/7ed0c5400b6af1f55ead562030c73b86fcecf644) (2026-12-31) |
@@ -15,8 +15,8 @@ point interpreter-only ports and AArch64 JIT builds use the same stack
 for Python and C++. Stage 4 expands what compiled code can do.
 
 Use the [design](single-stack-interpreter.md) for the calling convention
-and frame diagrams. Check off each item when the change and its tests
-land. Record the implementing PR beside the item. The stages describe
+and frame diagrams. Check off each item when its checks pass and record
+the implementing PR beside it. The stages describe
 working repository states. Several changes must switch together even
 when their components can be developed and tested separately.
 
@@ -34,18 +34,29 @@ runtime still supplies the expected behavior. Keep the incremental
 positional and explicit keyword temporaries from #437 and #438.
 Include a nested call in a keyword value for both functions and methods.
 
-- [ ] In [interpreter tests](../tests/test_interpreter.cpp), exercise
+- [x] In [interpreter tests](../tests/test_interpreter.cpp#L9160-L9233), exercise
   `f(a, g(b, h(c, d)), e)` with collection during a later argument.
   Verify evaluation order, identity and receiver binding. Include zero
   arguments, defaults, keywords, expansion and failed binding.
-- [ ] Add the [first integration case](single-stack-interpreter.md#first-integration-experiment).
+  [PR #357](https://github.com/runehol/clovervm/pull/357) passed Debug
+  `all check` and eight focused Release tests.
+- [x] Add the [first integration case](single-stack-interpreter.md#first-integration-experiment).
   Interpreted A calls B, a spilling handler in B calls C++, and C++
   calls Python C. Force collection in C. Check the outer values after
   normal return and after an exception crosses back through C++ cleanup.
+  [PR #357](https://github.com/runehol/clovervm/pull/357) passed Debug
+  `all check` and ten focused Release tests, including both
+  [callback cases](../tests/test_interpreter.cpp#L8463-L8555).
 - [ ] Capture Release assembly for a spilling handler, a native helper
   call and both six-argument `musttail` transfers on each target ABI.
   Identify the live FP, return slot, stack alignment and thread register
   at each transfer. Follow [runtime instructions](../src/runtime/AGENTS.md).
+  On Apple arm64, [PR #357](https://github.com/runehol/clovervm/pull/357)
+  used Apple Clang 21, JIT off and [Release flags](../cmake/StandardProjectSettings.cmake#L26).
+  `op_call_intrinsic1` reserves 32 bytes, saves FP/LR at `sp + 16` and
+  spills the dispatch target at `sp + 8`. It restores SP before tail
+  dispatch but never sets `x29` to the saved pair. Verify marker visibility
+  through a native callback with frame pointers enabled.
 - [ ] Record matched Release baselines for fixed-arity and adapted calls,
   recursion, native callbacks and JIT transitions. Include code size,
   handler spill sizes and build configuration.

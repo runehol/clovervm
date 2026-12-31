@@ -8460,6 +8460,100 @@ TEST(Interpreter, native_entry_links_survive_nested_reentry)
     EXPECT_TRUE(idle.accumulator_or_not_present.is_not_present());
 }
 
+static Value native_call_and_cleanup(ThreadState *thread, Value callback)
+{
+    StackRoot<TValue<Function>> function(
+        thread, TValue<Function>::from_value_assumed(callback));
+    StackRoot<TValue<List>> token(thread, thread->make_object_value<List>());
+    const auto before =
+        thread->get_machine()->collection_statistics().full.count;
+    Value result =
+        thread->call_clovervm_function(function.value(), token.raw_value());
+    EXPECT_GT(thread->get_machine()->collection_statistics().full.count,
+              before);
+    // Make native cleanup visible to Python even on the exception path.
+    token.extract()->append(thread, Value::True());
+    return result;
+}
+
+static void check_native_callback(const wchar_t *source)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope active(context.thread());
+    CodeObject *code = context.compile_file(source);
+    store_global_to_module_for_test(
+        context, code, L"native_call",
+        make_intrinsic_function(&context.vm(), native_call_and_cleanup));
+    EXPECT_EQ(Value::True(), context.thread()->run_clovervm_code_object(code));
+    EXPECT_FALSE(context.thread()->has_pending_exception());
+}
+
+TEST(Interpreter, native_callback_preserves_suspended_callers_during_collection)
+{
+    check_native_callback(LR"(
+import gc
+
+def callback(token):
+    gc.collect()
+    return token
+
+def inner(outer_value):
+    saved = [outer_value]
+    token = native_call(callback)
+    assert token == [True]
+    return saved
+
+def outer():
+    value = []
+    saved = inner(value)
+    assert saved[0] is value
+
+outer()
+True
+)");
+}
+
+TEST(Interpreter, native_callback_cleans_up_before_python_unwinds_and_reenters)
+{
+    check_native_callback(LR"(
+import gc
+tokens = []
+failure = ValueError("callback")
+
+def fail(token):
+    tokens.append(token)
+    gc.collect()
+    raise failure
+
+def succeed(token):
+    gc.collect()
+    return token
+
+def inner(outer_value):
+    saved = [outer_value]
+    try:
+        native_call(fail)
+    finally:
+        assert tokens[0] == [True]
+        tokens[0].append(saved[0])
+
+def outer():
+    value = []
+    try:
+        inner(value)
+    except ValueError as caught:
+        assert caught is failure
+        assert tokens[0][1] is value
+    else:
+        raise AssertionError
+    fresh = native_call(succeed)
+    assert fresh is not tokens[0] and fresh == [True]
+
+outer()
+True
+)");
+}
+
 TEST(Interpreter,
      return_exception_marker_to_native_restores_clover_frame_frontier)
 {
