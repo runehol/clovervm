@@ -28,9 +28,9 @@ namespace cl::jit
     {
         const FrameLayout layout(1, 3, 3);
         EXPECT_EQ(8u, layout.frame_size_in_slots());
-        check_projection(layout, {StackLocationKind::IncomingParameter, 32},
-                         32);
-        check_projection(layout, {StackLocationKind::FrameHeader, 24}, 24);
+        check_projection(layout, {StackLocationKind::IncomingParameter, 16},
+                         16);
+        check_projection(layout, {StackLocationKind::FrameHeader, 8}, 8);
         check_projection(layout, {StackLocationKind::FrameHeader, 0}, 0);
         check_projection(layout, {StackLocationKind::SpillSlot, -8}, -8);
         check_projection(layout, {StackLocationKind::SpillSlot, -24}, -24);
@@ -48,8 +48,8 @@ namespace cl::jit
 
         const FrameLayout incoming(2, 0, 0);
         EXPECT_EQ(0u, incoming.frame_size_in_slots());
-        check_projection(incoming, {StackLocationKind::IncomingParameter, 40},
-                         40);
+        check_projection(incoming, {StackLocationKind::IncomingParameter, 24},
+                         24);
 
         const FrameLayout outgoing(0, 0, 2);
         EXPECT_EQ(2u, outgoing.frame_size_in_slots());
@@ -76,7 +76,7 @@ namespace cl::jit
         constexpr uint32_t slots = 1u << 28;
         constexpr int32_t lowest = std::numeric_limits<int32_t>::min();
         constexpr int32_t highest = std::numeric_limits<int32_t>::max() - 7;
-        const FrameLayout layout(slots - 4, 0, slots);
+        const FrameLayout layout(slots - 2, 0, slots);
         EXPECT_EQ(slots, layout.frame_size_in_slots());
         check_projection(
             layout, {StackLocationKind::IncomingParameter, highest}, highest);

@@ -58,9 +58,9 @@ class CampaignTests(unittest.TestCase):
             self.assertEqual(slot["byte_offset"] % 8, 0)
             index = slot["byte_offset"] // 8
             if slot["kind"] == "frame_header":
-                self.assertIn(index, range(4))
+                self.assertIn(index, range(2))
             elif slot["kind"] == "incoming_parameter":
-                self.assertIn(index, range(4, 2**28))
+                self.assertIn(index, range(2, 2**28))
             elif slot["kind"] == "spill_slot":
                 self.assertLess(index, 0)
                 spills = max(spills, -index)

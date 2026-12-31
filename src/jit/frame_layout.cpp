@@ -13,7 +13,7 @@ namespace cl::jit
     namespace
     {
         constexpr int64_t SlotBytes = sizeof(Value);
-        constexpr int64_t HeaderBytes = FrameHeaderSize * SlotBytes;
+        constexpr int64_t HeaderBytes = FrameAboveFpSlots * SlotBytes;
 
         // Keep both the spill base and the call-time SP 16-byte aligned.
         constexpr int64_t aligned_slots(int64_t slots)

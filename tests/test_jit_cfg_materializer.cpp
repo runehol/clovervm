@@ -119,13 +119,13 @@ namespace cl::jit
         std::vector<UnresolvedReferenceMap> maps(source->reference_map_count());
         maps[first.value()].locations = {
             PhysicalLocation::reg(x(1)),
-            PhysicalLocation::stack({StackLocationKind::IncomingParameter, 32}),
+            PhysicalLocation::stack({StackLocationKind::IncomingParameter, 16}),
             PhysicalLocation::stack(
                 {StackLocationKind::OutgoingCallArgument, 32})};
         maps[last.value()].locations = {
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -8})};
         const std::array first_roots{ResolvedLocation::reg(x(1)),
-                                     ResolvedLocation::stack(StackOffset(32)),
+                                     ResolvedLocation::stack(StackOffset(16)),
                                      ResolvedLocation::stack(StackOffset(-32))};
         const std::array last_roots{ResolvedLocation::stack(StackOffset(-8))};
         const auto output =
@@ -601,7 +601,7 @@ namespace cl::jit
         ControlFlowGraph *original = builder.finalize();
 
         const auto header =
-            PhysicalLocation::stack({StackLocationKind::FrameHeader, 16});
+            PhysicalLocation::stack({StackLocationKind::FrameHeader, 8});
         const auto reg = PhysicalLocation::reg(x(0));
         const ParallelTransfer store{
             {AllocationType::GPR64Tagged, reg, header}};
@@ -618,11 +618,11 @@ namespace cl::jit
             session, *original, schedule, scratch, FrameLayout(0, 0, 0), {});
         const Block *block = output.graph->normal_entry_block();
         ASSERT_EQ(2u, block->instructions().size());
-        expect_load(block->instruction_at(0), x(0), StackOffset(16));
+        expect_load(block->instruction_at(0), x(0), StackOffset(8));
         EXPECT_EQ(ret.id(), block->instruction_at(1).id());
     }
 
-    TEST(JitCfgMaterializer, JoinMustPreserveCallerCodeInFrameHeader)
+    TEST(JitCfgMaterializer, JoinMustPreserveReturnAddressInFrameHeader)
     {
         enum class Input
         {
@@ -653,7 +653,7 @@ namespace cl::jit
             ControlFlowGraph *original = builder.finalize();
 
             const auto header =
-                PhysicalLocation::stack({StackLocationKind::FrameHeader, 16});
+                PhysicalLocation::stack({StackLocationKind::FrameHeader, 8});
             const auto spill =
                 PhysicalLocation::stack({StackLocationKind::SpillSlot, -8});
             const ParallelTransfer identity{

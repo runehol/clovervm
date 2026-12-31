@@ -7,8 +7,8 @@ from hypothesis import strategies as st
 
 # Split the negative FP range evenly so both areas fit after alignment.
 STACK_CELLS = st.one_of(
-    st.tuples(st.just("incoming_parameter"), st.integers(4, 2**28 - 1)),
-    st.tuples(st.just("frame_header"), st.integers(0, 3)),
+    st.tuples(st.just("incoming_parameter"), st.integers(2, 2**28 - 1)),
+    st.tuples(st.just("frame_header"), st.integers(0, 1)),
     st.tuples(st.just("spill_slot"), st.integers(-(2**27), -1)),
     st.tuples(st.just("outgoing_call_argument"), st.integers(0, 2**27 - 1)),
 )

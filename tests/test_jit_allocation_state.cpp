@@ -199,7 +199,7 @@ namespace cl::jit::regalloc
                   second);
         EXPECT_EQ(-16, region.boundary());
 
-        for(int32_t i = 0; i < FrameHeaderSize; ++i)
+        for(int32_t i = 0; i < FrameAboveFpSlots; ++i)
         {
             const int32_t slot = FrameHeaderPreviousFpOffset + i;
             const StackExtent header{
