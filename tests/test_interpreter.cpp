@@ -374,7 +374,6 @@ static Value *prepare_clover_function_entry_adapter_frame(ThreadState *thread,
                                                           uint32_t n_args)
 {
     Value *adapter_fp = prepare_native_return_wrapper_frame(thread, *adapter);
-    adapter->clear_interpreter_parameter_padding(adapter_fp);
 
     auto set_parameter = [adapter_fp](uint32_t parameter_idx, Value value) {
         int32_t fp_offset = parameter_register(parameter_idx);

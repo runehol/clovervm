@@ -258,7 +258,6 @@ namespace cl
         Value *caller_low = clover_frame_frontier();
         Value *adapter_fp = adapter->interpreter_frame_pointer(caller_low);
         link_native_entry_frame(adapter_fp, adapter);
-        adapter->clear_interpreter_parameter_padding(adapter_fp);
 
         adapter_fp[parameter_register(0)] = callable;
         for(uint32_t arg_idx = 0; arg_idx < n_args; ++arg_idx)

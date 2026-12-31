@@ -176,7 +176,6 @@ namespace cl
                    native_handle_detail::frame_handle_cell_count +
                        FrameBelowFpSlots);
             thread->link_native_entry_frame(fp, layout);
-            layout->clear_interpreter_parameter_padding(fp);
             Value &module_slot = fp[parameter_register(0)];
             module_slot = Value::from_oop(module);
             clover_native_module_builder builder{thread, &module_slot};

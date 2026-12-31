@@ -95,12 +95,15 @@ TEST(PublishedRoots, FrameVisitorRewritesAliasedCellsAndSkipsPadding)
     Value *fp =
         layout->interpreter_frame_pointer(thread.clover_frame_sentinel());
     thread.link_native_entry_frame(fp, layout);
-    layout->clear_interpreter_parameter_padding(fp);
     fp[-6] = Value::not_present();
     TValue<Float> original(thread.make_object_value<Float>(1));
     TValue<Float> replacement(thread.make_object_value<Float>(2));
     Value &parameter = fp[parameter_register(0)];
     parameter = original.raw_value();
+    // A stale reference in the alignment word must neither be traced nor
+    // repaired.
+    Value &padding = fp[parameter_register(1)];
+    padding = original.raw_value();
     fp[-5] = original.raw_value();
 
     size_t visited = 0;
@@ -122,7 +125,7 @@ TEST(PublishedRoots, FrameVisitorRewritesAliasedCellsAndSkipsPadding)
     EXPECT_EQ(replacement.raw_value(), parameter);
     EXPECT_EQ(replacement.raw_value(), fp[-5]);
     EXPECT_EQ(Value::not_present(), fp[-6]);
-    EXPECT_EQ(Value::not_present(), fp[parameter_register(1)]);
+    EXPECT_EQ(original.raw_value(), padding);
     EXPECT_EQ(
         thread.clover_frame_sentinel(),
         decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]));

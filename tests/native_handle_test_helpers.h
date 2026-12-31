@@ -37,7 +37,6 @@ namespace cl::test
         assert(layout->interpreter_frame_low(fp) >=
                thread->clover_stack_begin());
         thread->link_native_entry_frame(fp, layout);
-        layout->clear_interpreter_parameter_padding(fp);
         fp[parameter_register(0)] = Value::None();
         context = make_extension_context(thread, fp);
         thread->publish_native_frame(fp, Value::from_oop(layout));

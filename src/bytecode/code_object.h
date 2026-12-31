@@ -656,15 +656,6 @@ namespace cl
             return caller_low - get_padded_n_parameters();
         }
 
-        void clear_interpreter_parameter_padding(Value *fp) const
-        {
-            if((function_signature.n_parameters & 1u) != 0)
-            {
-                fp[parameter_register(function_signature.n_parameters)] =
-                    Value::not_present();
-            }
-        }
-
         bool has_jit_code() const { return jit_code != nullptr; }
         jit::JitCodeObject *get_jit_code() const { return jit_code.extract(); }
         void publish_jit_code(jit::JitCodeObject *object);
