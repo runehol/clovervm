@@ -1328,10 +1328,9 @@ namespace cl
         ensure_write_barrier(thread, owner);
         cache.guard = target.guard;
         cache.function = target.function.extract();
-        cache.code_object = cache.function->code_object.extract();
+        cache.adaptation_entry = adaptation_entry(adaptation);
         cache.receiver_binding = target.receiver_binding;
         cache.n_args = n_args;
-        cache.adaptation = adaptation;
         return Expected<void>::ok();
     }
 
@@ -1719,46 +1718,6 @@ namespace cl
         return invoke_function(accumulator, thread, fp, pc, dispatch,
                                code_object, fun, target_code_object,
                                destination, instr_len);
-    }
-
-    static ALWAYSINLINE DispatchTableEntry
-    enter_fixed_positional_call_from_cache(Value &accumulator,
-                                           ThreadState *thread, Value *&fp,
-                                           const uint8_t *&pc, void *&dispatch,
-                                           CodeObject *&code_object,
-                                           FunctionCallInlineCache &cache,
-                                           PositionalCallArguments args,
-                                           uint32_t instr_len)
-    {
-        assert(cache.adaptation == FunctionCallAdaptation::FixedArity);
-        TValue<Function> function = TValue<Function>::from_oop(cache.function);
-        CodeObject *target_code_object = cache.code_object;
-        assert(target_code_object == function.extract()->code_object.extract());
-        Value *caller_low = code_object->interpreter_frame_low(fp);
-        Value *destination = target_code_object->reserve_arguments(caller_low);
-        copy_positional_arguments(destination, args, args.size());
-        return invoke_function(accumulator, thread, fp, pc, dispatch,
-                               code_object, function, target_code_object,
-                               destination, instr_len);
-    }
-
-    static ALWAYSINLINE DispatchTableEntry enter_positional_call_from_cache(
-        Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
-        void *&dispatch, CodeObject *&code_object,
-        FunctionCallInlineCache &cache, PositionalCallArguments args,
-        uint32_t instr_len)
-    {
-        if(likely(cache.adaptation == FunctionCallAdaptation::FixedArity))
-        {
-            return enter_fixed_positional_call_from_cache(
-                accumulator, thread, fp, pc, dispatch, code_object, cache, args,
-                instr_len);
-        }
-
-        TValue<Function> function = TValue<Function>::from_oop(cache.function);
-        return enter_function_frame_from_positional_args(
-            accumulator, thread, fp, pc, dispatch, code_object, function, args,
-            instr_len, cache.adaptation);
     }
 
     [[nodiscard]] static Expected<DispatchTableEntry>
@@ -6012,28 +5971,6 @@ namespace cl
     }
 
     template <const BytecodeFormatInfo &Layout>
-    NOINLINE static INTERP_CC Value op_call_positional_cached(PARAMS)
-    {
-        RegisterIndex first_arg_reg = read_operand<Layout, 1>(pc);
-        uint32_t n_args = read_operand<Layout, 2>(pc);
-        FunctionCallInlineCache &call_cache =
-            code_object->inline_caches
-                .function_call_caches[read_operand<Layout, 3>(pc)];
-        Value receiver =
-            call_receiver(fp[read_operand<Layout, 0>(pc)],
-                          call_cache.receiver_binding, Value::not_present());
-        DispatchTableEntry jit_entry = enter_positional_call_from_cache(
-            accumulator, thread, fp, pc, dispatch, code_object, call_cache,
-            {fp + first_arg_reg, n_args, receiver}, Layout.length());
-        if(jit_entry != nullptr)
-        {
-            MUSTTAIL return jit_entry(ARGS);
-        }
-        START(0);
-        COMPLETE();
-    }
-
-    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_call_positional_miss(PARAMS)
     {
         Value callable = fp[read_operand<Layout, 0>(pc)];
@@ -6050,7 +5987,10 @@ namespace cl
         }
         INTERP_TRY(build_and_populate_positional_call_cache(
             thread, code_object, cache, *target, n_args));
-        MUSTTAIL return op_call_positional_cached<Layout>(ARGS);
+        Value receiver = call_receiver(callable, cache.receiver_binding,
+                                       Value::not_present());
+        MUSTTAIL return cache.adaptation_entry(receiver, fp, pc, cache.function,
+                                               code_object, thread);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -6063,7 +6003,10 @@ namespace cl
                 .function_call_caches[read_operand<Layout, 3>(pc)];
         if(cache.guard.matches_shape(callable, n_args, cache.n_args))
         {
-            MUSTTAIL return op_call_positional_cached<Layout>(ARGS);
+            Value receiver = call_receiver(callable, cache.receiver_binding,
+                                           Value::not_present());
+            MUSTTAIL return cache.adaptation_entry(
+                receiver, fp, pc, cache.function, code_object, thread);
         }
         MUSTTAIL return op_call_positional_miss<Layout>(ARGS);
     }
@@ -6090,7 +6033,6 @@ namespace cl
     static INTERP_CC Value op_call_positional(PARAMS)
     {
         RegisterIndex callable_reg = read_operand<Layout, 0>(pc);
-        RegisterIndex first_arg_reg = read_operand<Layout, 1>(pc);
         uint32_t n_args = read_operand<Layout, 2>(pc);
         uint32_t cache_idx = read_operand<Layout, 3>(pc);
         Value fun = fp[callable_reg];
@@ -6101,19 +6043,9 @@ namespace cl
         {
             MUSTTAIL return op_call_positional_shape<Layout>(ARGS);
         }
-        if(unlikely(cache.adaptation != FunctionCallAdaptation::FixedArity))
-        {
-            MUSTTAIL return op_call_positional_cached<Layout>(ARGS);
-        }
-        DispatchTableEntry jit_entry = enter_fixed_positional_call_from_cache(
-            accumulator, thread, fp, pc, dispatch, code_object, cache,
-            {fp + first_arg_reg, n_args}, Layout.length());
-        if(jit_entry != nullptr)
-        {
-            MUSTTAIL return jit_entry(ARGS);
-        }
-        START(0);
-        COMPLETE();
+        assert(cache.receiver_binding == ReceiverBinding::None);
+        MUSTTAIL return cache.adaptation_entry(
+            Value::not_present(), fp, pc, cache.function, code_object, thread);
     }
 
     template <const BytecodeFormatInfo &Layout, ExpandedCallCacheUse CacheUse>
@@ -6339,9 +6271,8 @@ namespace cl
                     thread, code_object, cache, *target, n_args));
             }
             self = call_receiver(callable, cache.receiver_binding, self);
-            jit_entry = enter_positional_call_from_cache(
-                accumulator, thread, fp, pc, dispatch, code_object, cache,
-                {fp + first_arg_reg - 1, n_user_args, self}, Layout.length());
+            MUSTTAIL return cache.adaptation_entry(self, fp, pc, cache.function,
+                                                   code_object, thread);
         }
         else
         {
@@ -6394,21 +6325,13 @@ namespace cl
                 .function_call_caches[read_operand<Layout, 2>(pc)];
         if(unlikely(
                fp[first_arg_reg].is_not_present() ||
-               !cache.guard.matches_exact(fp[pair_reg], n_args, cache.n_args) ||
-               cache.adaptation != FunctionCallAdaptation::FixedArity))
+               !cache.guard.matches_exact(fp[pair_reg], n_args, cache.n_args)))
         {
             MUSTTAIL return op_call_method_slow<Layout, op>(ARGS);
         }
         assert(cache.receiver_binding == ReceiverBinding::None);
-        DispatchTableEntry jit_entry = enter_fixed_positional_call_from_cache(
-            accumulator, thread, fp, pc, dispatch, code_object, cache,
-            {fp + first_arg_reg, n_args}, Layout.length());
-        if(jit_entry != nullptr)
-        {
-            MUSTTAIL return jit_entry(ARGS);
-        }
-        START(0);
-        COMPLETE();
+        MUSTTAIL return cache.adaptation_entry(
+            fp[first_arg_reg], fp, pc, cache.function, code_object, thread);
     }
 
     template <const BytecodeFormatInfo &Layout>

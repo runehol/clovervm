@@ -17,6 +17,7 @@
 #include "object_model/vm_array.h"
 #include "runtime/call_target.h"
 #include "runtime/operator_dispatch.h"
+#include "runtime/positional_adaptation.h"
 #include "runtime/trusted_handler.h"
 #include <algorithm>
 #include <cassert>
@@ -237,9 +238,8 @@ namespace cl
     {
         CallTargetGuard guard;
         Function *function = nullptr;
-        CodeObject *code_object = nullptr;
+        AdaptationEntry adaptation_entry = nullptr;
         uint32_t n_args = UINT32_MAX;
-        FunctionCallAdaptation adaptation = FunctionCallAdaptation::FixedArity;
         ReceiverBinding receiver_binding = ReceiverBinding::None;
     };
 

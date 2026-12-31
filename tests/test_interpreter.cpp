@@ -16871,7 +16871,7 @@ pair
             EXPECT_EQ(CallTargetGuardKind::ExactCallable,
                       caches[index + i].guard.kind);
             EXPECT_EQ(FunctionCallAdaptation::FixedArity,
-                      caches[index + i].adaptation);
+                      adaptation_kind(caches[index + i].adaptation_entry));
         }
     }
 }

@@ -76,7 +76,6 @@ namespace cl::inline_cache_detail
     {
         visitor.target(cache.guard.identity);
         visitor.target(cache.function);
-        visitor.target(cache.code_object);
         visitor.target(cache.guard.validity_cell);
     }
 
