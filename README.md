@@ -71,7 +71,9 @@ ctest --test-dir build-release -L '^full$' -LE '^regular$' --output-on-failure
 Regular tests carry both labels; broad stress replays carry only `full`.
 Unfiltered CTest and direct `test_clovervm` execution also run the full suite.
 Pull requests and pushes to `main` run the regular suite in Debug and the full
-suite in Release with Clang and GCC.
+suite in Release with Clang on Ubuntu x64 and ARM64. CI enables automatic JIT
+tiering for both ARM64 builds and disables it for both x64 builds. Lean proofs
+and differential checks run on x64 Debug.
 
 For a [remembered-set verification run](doc/generational-copying-gc-implementation.md#remembered-set-verification),
 configure with `-DCLOVERVM_VERIFY_REMEMBERED_SETS=ON`. This diagnostic walks
