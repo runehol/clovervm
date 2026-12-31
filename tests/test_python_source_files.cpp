@@ -549,6 +549,16 @@ TEST(HeavyPythonSourceFiles, UnittestCleanupsSurviveEverySafepointReclamation)
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
+TEST(HeavyPythonSourceFiles, UnittestSkipsSurviveEverySafepointReclamation)
+{
+    std::wstring source =
+        read_source_file("tests/python/test_unittest_skips.py");
+    cl::test::VmTestContext context;
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
 TEST(HeavyPythonSourceFiles, RandomSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/test_random.py");
