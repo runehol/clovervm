@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Draft |
-| Implementation | Partial. Stage 1 regression tests and benchmarks complete. Port checks remain. |
+| Implementation | Stage 1 complete. Stage 2 can start on the managed stack. Linux ARM64 probe execution is pending for stage 3. |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
 | Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns walking and unwinding. The JIT owns compiled frames, maps and recovery. |
 | Validated against | [Design at 298bb202](https://github.com/runehol/clovervm/blob/298bb2022c3a2d0de73093b2ebada04256dbc0f7/doc/single-stack-interpreter.md) and [main at 7ed0c540](https://github.com/runehol/clovervm/commit/7ed0c5400b6af1f55ead562030c73b86fcecf644) (2026-12-31) |
@@ -23,16 +23,17 @@ when their components can be developed and tested separately.
 | Stage | Working state | Depends on |
 |---|---|---|
 | 1. Prepare | Tests and ABI probes cover the existing runtime | [#437](https://github.com/runehol/clovervm/pull/437) and [#438](https://github.com/runehol/clovervm/pull/438), merged |
-| 2. Change the layout | New interpreted slots and binding order on the existing managed stack | Layout and call tests from stage 1 |
-| 3. Switch stacks | Native SP owns all frames. GC and exceptions walk the new chain. | Stage 2 and port probes |
+| 2. Change the layout | New interpreted slots and binding order on the existing managed stack | Stage 1, complete |
+| 3. Switch stacks | Native SP owns all frames. GC and exceptions walk the new chain. | Stage 2 and [port verification](#port-verification) |
 | 4. Extend the JIT | Compiled frames can survive collection and call other compiled functions | Stage 3 and working PC maps |
 
 ## 1. Establish the baseline
 
-Start by extending the call and recovery tests while the existing
-runtime still supplies the expected behavior. Keep the incremental
-positional and explicit keyword temporaries from #437 and #438.
-Include a nested call in a keyword value for both functions and methods.
+The existing two-stack runtime provides the reference behavior for
+stage 2. Keep the incremental positional and explicit keyword temporaries
+from #437 and #438, including nested calls in keyword values for functions
+and methods. See the [baseline results](#baseline-results) for the ABI
+evidence, measurements and reproduction commands.
 
 - [x] In [interpreter tests](../tests/test_interpreter.cpp#L9160-L9233), exercise
   `f(a, g(b, h(c, d)), e)` with collection during a later argument.
@@ -58,15 +59,10 @@ Include a nested call in a keyword value for both functions and methods.
   probe's native helper through the opcode and binder on separate calls.
   Require the marker paired with the expected interpreter FP both times.
   [PR #357](https://github.com/runehol/clovervm/pull/357).
-- [ ] Capture Release assembly for a spilling handler, a native helper
-  call and both six-argument `musttail` transfers on each target ABI.
-  Identify the live FP, return slot, stack alignment and thread register
-  at each transfer. Follow [runtime instructions](../src/runtime/AGENTS.md).
-  On Apple arm64 with Apple Clang 21 and JIT off, Release
-  `op_call_intrinsic1` reserves 32 bytes, saves FP/LR at `sp + 16` and
-  spills the dispatch target at `sp + 8`. With frame pointers enabled,
-  `add x29, sp, #16` links the saved pair without increasing frame size.
-  The handler restores SP before tail dispatch.
+- [x] Capture [macOS ARM64 Release assembly](single-stack-macos-arm64.md)
+  for a spilling opcode, the native helper and both six-argument
+  `musttail` transfers. Identify FP, LR, SP alignment and the thread
+  register. [PR #357](https://github.com/runehol/clovervm/pull/357).
 - [x] Record [Release interpreter baselines](#release-interpreter-baseline)
   for fixed-arity and adapted calls and recursion. Include code size,
   handler spill sizes and build configuration. [PR #357](https://github.com/runehol/clovervm/pull/357).
@@ -80,8 +76,173 @@ Include a nested call in a keyword value for both functions and methods.
   normal compiled return and both interpreted controls. Check the resume PC.
   [PR #357](https://github.com/runehol/clovervm/pull/357).
 
-**Exit check.** The fixtures pass on the existing stack. Each port has
-a documented way to reach a handler with the expected SP and return slot.
+**Exit check.** The call and recovery fixtures pass on the managed
+stack. The ABI probe and matched Release baselines are in place.
+Stage 2 changes slot layout and binding while retaining that stack.
+
+## 2. Change interpreted frame layout and binding
+
+Keep the existing stack allocation while changing the layout. Land all
+readers and writers of the new offsets together. The physical machine
+call and return switch belongs to stage 3.
+
+- [ ] Update `CodeObject`, its builder, register decoding and scope layout
+  to the [six-word header](single-stack-interpreter.md#frame-layout-and-dispatch).
+  Parameters start at `fp[2]` and grow upwards. Locals start at `fp[-5]`
+  and grow downwards. Test indices 125/126 for parameters and 123/124
+  for locals, including wide instructions and continuation prefixes.
+- [ ] Put each activation's code and saved bytecode PC in its own frame.
+  Change call, resume, exception lookup, tracing and caller introspection
+  together. Have A call B then C and verify that each return and catch
+  uses the right site in A.
+- [ ] Make the continuation pair unconditional. Update `Enter`, free
+  variables, native handles and root scanning. Check zero and 65,534
+  ordinary slots, tagged operand repair, truthiness and operator retry.
+- [ ] Separate resolution from binding in `interpreter.cpp` and
+  `expanded_call.cpp`. Bind into an ascending, padded outgoing vector.
+  Check the [migration cases](single-stack-interpreter.md#frame-layout-dependencies)
+  for keyword offsets, the dictionary sentinel and implicit receivers.
+- [ ] Cache the guarded function and adaptation entry. Check cache tracing,
+  invalidation and transitions between tiers. Exercise each binder with
+  the same inputs on a cache miss and a hit.
+- [ ] Update JIT bytecode state, frame projections and transition moves
+  with the new offsets. Recover a single local across a padding clear.
+  Test overlapping moves and both signs of the FP delta in
+  [transition tests](../tests/test_aarch64_transition.cpp).
+  Decline JIT compilation if a recovery location cannot be encoded.
+
+**Exit check.** Run the interpreter and AArch64 JIT suites while frames
+still live on the managed stack. Compare the same functions across tiers,
+including side exits, exceptions and forced collection.
+
+## 3. Move execution and walking to the native stack
+
+Develop the stubs, walker and recovery paths against the same layout.
+Exercise the A → B → C++ → C case first. Switch dispatch on a port only
+when entry, exit, collection and exception transfer work together.
+
+### Port verification
+
+Before switching a port to native-stack dispatch, confirm that its
+[ABI probe](#abi-probe-results) runs with `preserve_none` active.
+The remaining check can run in parallel with stage 2.
+
+- [ ] Verify `check_interpreter_abi` runs and passes in both Debug and
+  Release on the [Ubuntu ARM64 runner](../.github/workflows/cmake-multi-platform.yml#L23-L31)
+  added by [#439](https://github.com/runehol/clovervm/pull/439).
+  Record the CI run here. Check the build log for the probe itself,
+  since the separate automatic JIT entry test exercises a different path.
+
+### 3a. Reserve, enter and return
+
+- [ ] Generate reservation labels and binder declarations from one
+  [shared list](single-stack-interpreter.md#a-shared-list-of-reservation-entries).
+  Resolve the target before the first tail transfer. Preserve transient
+  operands and the original instruction PC across it.
+- [ ] Reserve the padded output unconditionally. Keep Python re-entry and
+  serviced safepoints out of reservation, binding and transfer. Save the
+  caller's next PC after successful binding. Check SP restoration and
+  error attribution on failure before and after the machine call.
+- [ ] Implement the shared call stub and interpreter entry. Adopt the
+  vector in place, initialize bytecode state and install the marker.
+  Poll after `Enter` clears the slots and again on interpreter resume.
+  Verify parameter addresses, alignment and original SP after return.
+- [ ] Check [each ABI](single-stack-interpreter.md#platform-requirements).
+  Verify AArch64 LR preservation and x86-64 marker relocation for zero,
+  odd and even arities. Exercise applicable return protection, including
+  deep unwinds around 255 and 510 protected returns. Exclude synthetic
+  markers from those counts.
+
+### 3b. Walk, collect and unwind
+
+- [ ] Start at the current safepoint. Pair each saved FP with the return
+  PC identifying its caller. Verify marker installation after calls,
+  catches and side exits. Check native frame progress and stop at VM entry.
+- [ ] Allocate callbacks from the current native SP. Exercise both native
+  return epilogues, including malformed exception markers. Preserve C++
+  cleanup on the way to an outer Python handler.
+- [ ] Migrate [`Interpreter.native_poll_repairs_native_and_managed_roots`](https://github.com/runehol/clovervm/blob/7ed0c5400b6af1f55ead562030c73b86fcecf644/tests/test_interpreter.cpp#L9035-L9064).
+  Force a native poll without a callback. Check the helper's registered
+  root and the Python caller's alias after relocation. Repeat with nested
+  callbacks and an exception.
+- [ ] Verify class-body entry, extension initialization, tracing and
+  introspection. Identify any opaque native boundary that needs platform
+  unwinding or an adapter before allowing collection across it.
+- [ ] Exercise the general stack-limit policy on deep recursion and
+  exception cleanup. Keep recovery-specific checks out of compiled entry.
+
+### 3c. Preserve the existing JIT capability
+
+- [ ] Switch AArch64 vector entry and side exits with the interpreter.
+  Pass the function in `x20` and up to eight arguments in `x0–x7`.
+  Release the vector before entering compiled code. Test two closures
+  sharing code and a side exit at `CopyFreeVars`.
+- [ ] Express spill sources relative to the destination interpreter FP.
+  Preserve the incoming link, restore the continuation pair and resume
+  with the marker installed. Test growing, shrinking and frameless cases.
+- [ ] Keep managed calls and serviced safepoints out of compiled code
+  for this stage. A request during binding leaves tier selection unchanged.
+  Verify service on interpreter re-entry after return or side exit.
+
+### 3d. Remove the old stack
+
+- [ ] Remove managed stack allocation, sentinel and published frontier,
+  including `clover_frame_frontier`, `link_native_entry_frame` and
+  `restore_native_caller`. Audit remaining publication users for actual
+  safepoint and native rooting needs.
+- [ ] Replace tests and documentation that assume separate stack storage.
+  Repeat the stage 1 fixtures and Release measurements on each port.
+
+**Exit check.** Interpreter-only and JIT-enabled runs pass with no
+separate managed stack. A forced collection in the nested callback finds
+both interpreted frames. Normal return, catch and side exit all restore
+the expected SP. This is the migration milestone.
+
+## 4. Enable compiled safepoints and direct calls
+
+- [ ] Emit reference maps and index machine PCs weakly. Trace each active
+  `JitCodeObject`, its source and its exact direct targets. Run both
+  [version replacement tests](single-stack-interpreter.md#verification).
+- [ ] Implement compiled polling with writable roots and a preserved
+  return address. Inspect a straight-line non-allocating leaf for zero
+  polls and a looping leaf for backedge polls only.
+- [ ] Enable supported direct managed calls with the same `x20` contract.
+  Repeat the nested callback case with compiled A. Collect while A is
+  suspended and verify that the repaired values survive return.
+- [ ] Side-exit before unsupported raising operations. Verify the
+  interpreter executes the operation once and reaches the right handler.
+
+**Exit check.** Each collecting path identifies the exact compiled version
+and repairs live values. A raising operation executes once, including
+when recovery transfers control to an interpreted handler.
+
+**Deferred work.** Before compiling calls with local handlers, resolve
+the [operand representation](single-stack-interpreter.md#deferred-decision-on-call-operands)
+and test a handler-only value across a clobbering call. Generated landing
+pads and fused binders can follow independently.
+
+## Decisions to close before enabling each path
+
+| Needed by | Decision and evidence |
+|---|---|
+| Stage 3a | Recover the exact instruction PC after failed entry and transport both transient operands for dynamic getters. Test a wide failing call and a getter with a distinct receiver. |
+| Stage 3b | Establish native walkability and cleanup headroom on each ABI. Demonstrate collection across callbacks and an unwind near the stack limit. |
+| Stage 4 | Specify entry publication and invalidation, and preservation of a frameless caller's live state during a collecting slow path. Test replacement during suspension and collection with live register arguments. |
+
+## Verification for implementation changes
+
+- [ ] Run `ninja -C build-debug all check` for each implementation change.
+  Exercise ordinary execution with `CLOVERVM_ENABLE_JIT=OFF` and repeat
+  with `CLOVERVM_ENABLE_JIT=ON` on native AArch64.
+- [ ] Run forced-reclamation fixtures separately with
+  `build-release/tests/test_clovervm`. Run
+  `cmake --build build-release --target check_opcode_frames` for dispatch
+  and frame changes.
+- [ ] Compare matched Release runs using
+  `cmake --build build-release --target run_benchmark`. Record regressions
+  and assembly differences alongside the relevant checklist item.
+
+## Baseline results
 
 ### ABI probe results
 
@@ -94,17 +255,26 @@ The probe checks all six argument registers, SP, FP and marker at entry,
 after the indirect `musttail` and after the direct `musttail`. The final
 stub discards the marker and returns the updated accumulator to C++.
 
-| Executed on macOS | Arguments in order, thread last | Entry alignment and return | Release tail transfers |
-|---|---|---|---|
-| Apple Clang 21 and GCC 16.2, arm64 | `x20–x25` | SP aligned to 16, LR in `x30`, result in `x0` | Release 32 bytes before `br` and `b` |
-| Apple Clang 21, x86-64 under Rosetta | `r12–r15, rdi, rsi` | RSP + 8 aligned to 16, return PC at [RSP], result in `rax` | Release 16 bytes and pop RBP before each `jmp` |
+| Platform | Compiler | Probe and live marker walk |
+|---|---|---|
+| macOS ARM64 | Apple Clang 21 and GCC 16.2 | Passed at `-O0` and `-O3` |
+| macOS x86-64 under Rosetta | Apple Clang 21 | Passed at `-O0` and `-O3` |
+| Linux x86-64 | Clang 22 on Ubuntu and GCC 16 on Fedora 44 | Passed in [Debug and Release CI at 34f4e5c1](https://github.com/runehol/clovervm/actions/runs/52966891887) |
+| Linux ARM64 | Clang | ELF assembly succeeded. [Native execution pending](#port-verification). |
 
-All three passed at `-O0` and `-O3` with frame pointers enabled. With
-`-O3 -fomit-frame-pointer`, both Clang targets missed the marker on both
-calls despite restoring the registers at the tail transfers. Both
-assembly variants assembled as Linux ELF objects. Linux execution remains
-unverified. The probe leaves the outgoing reservation empty. Stage 3
-covers real callbacks and marker relocation during reservation.
+On ARM64 the six arguments occupy `x20–x25`, with the thread last.
+SP is 16-byte aligned, LR is in `x30` and the result is in `x0`.
+On x86-64 the arguments occupy `r12–r15, rdi, rsi`. At handler entry
+`rsp + 8` is 16-byte aligned, the return PC is at `[rsp]` and the
+result is in `rax`.
+
+In the [macOS ARM64 capture](single-stack-macos-arm64.md), Release
+`op_call_intrinsic1` reserves 32 bytes and spills its dispatch target at
+`sp + 8`. Enabling frame pointers links the saved pair at `sp + 16`
+without enlarging the frame. With `-O3 -fomit-frame-pointer`, both macOS
+Clang targets missed the marker on both calls despite restoring the
+registers at the tail transfers. Stage 3 covers nonempty reservations,
+marker relocation and real callbacks on the native stack.
 
 ### Release interpreter baseline
 
@@ -236,153 +406,3 @@ the same M4. After warm-up, Debug and Release traces showed both
 interpreted targets starting at `Enter`. Compiled integer calls returned
 directly to the caller's `InPlaceAdd`. Compiled boolean calls resumed
 at `Add` (bytecode offset 5), skipping `Enter` and `Ldar`.
-
-## 2. Change interpreted frame layout and binding
-
-Keep the existing stack allocation while changing the layout. Land all
-readers and writers of the new offsets together. The physical machine
-call and return switch belongs to stage 3.
-
-- [ ] Update `CodeObject`, its builder, register decoding and scope layout
-  to the [six-word header](single-stack-interpreter.md#frame-layout-and-dispatch).
-  Parameters start at `fp[2]` and grow upwards. Locals start at `fp[-5]`
-  and grow downwards. Test indices 125/126 for parameters and 123/124
-  for locals, including wide instructions and continuation prefixes.
-- [ ] Put each activation's code and saved bytecode PC in its own frame.
-  Change call, resume, exception lookup, tracing and caller introspection
-  together. Have A call B then C and verify that each return and catch
-  uses the right site in A.
-- [ ] Make the continuation pair unconditional. Update `Enter`, free
-  variables, native handles and root scanning. Check zero and 65,534
-  ordinary slots, tagged operand repair, truthiness and operator retry.
-- [ ] Separate resolution from binding in `interpreter.cpp` and
-  `expanded_call.cpp`. Bind into an ascending, padded outgoing vector.
-  Check the [migration cases](single-stack-interpreter.md#frame-layout-dependencies)
-  for keyword offsets, the dictionary sentinel and implicit receivers.
-- [ ] Cache the guarded function and adaptation entry. Check cache tracing,
-  invalidation and transitions between tiers. Exercise each binder with
-  the same inputs on a cache miss and a hit.
-- [ ] Update JIT bytecode state, frame projections and transition moves
-  with the new offsets. Recover a single local across a padding clear.
-  Test overlapping moves and both signs of the FP delta in
-  [transition tests](../tests/test_aarch64_transition.cpp).
-  Decline JIT compilation if a recovery location cannot be encoded.
-
-**Exit check.** Run the interpreter and AArch64 JIT suites while frames
-still live on the managed stack. Compare the same functions across tiers,
-including side exits, exceptions and forced collection.
-
-## 3. Move execution and walking to the native stack
-
-Develop the stubs, walker and recovery paths against the same layout.
-Exercise the A → B → C++ → C case first. Switch dispatch on a port only
-when entry, exit, collection and exception transfer work together.
-
-### 3a. Reserve, enter and return
-
-- [ ] Generate reservation labels and binder declarations from one
-  [shared list](single-stack-interpreter.md#a-shared-list-of-reservation-entries).
-  Resolve the target before the first tail transfer. Preserve transient
-  operands and the original instruction PC across it.
-- [ ] Reserve the padded output unconditionally. Keep Python re-entry and
-  serviced safepoints out of reservation, binding and transfer. Save the
-  caller's next PC after successful binding. Check SP restoration and
-  error attribution on failure before and after the machine call.
-- [ ] Implement the shared call stub and interpreter entry. Adopt the
-  vector in place, initialize bytecode state and install the marker.
-  Poll after `Enter` clears the slots and again on interpreter resume.
-  Verify parameter addresses, alignment and original SP after return.
-- [ ] Check [each ABI](single-stack-interpreter.md#platform-requirements).
-  Verify AArch64 LR preservation and x86-64 marker relocation for zero,
-  odd and even arities. Exercise applicable return protection, including
-  deep unwinds around 255 and 510 protected returns. Exclude synthetic
-  markers from those counts.
-
-### 3b. Walk, collect and unwind
-
-- [ ] Start at the current safepoint. Pair each saved FP with the return
-  PC identifying its caller. Verify marker installation after calls,
-  catches and side exits. Check native frame progress and stop at VM entry.
-- [ ] Allocate callbacks from the current native SP. Exercise both native
-  return epilogues, including malformed exception markers. Preserve C++
-  cleanup on the way to an outer Python handler.
-- [ ] Migrate [`Interpreter.native_poll_repairs_native_and_managed_roots`](https://github.com/runehol/clovervm/blob/7ed0c5400b6af1f55ead562030c73b86fcecf644/tests/test_interpreter.cpp#L9035-L9064).
-  Force a native poll without a callback. Check the helper's registered
-  root and the Python caller's alias after relocation. Repeat with nested
-  callbacks and an exception.
-- [ ] Verify class-body entry, extension initialization, tracing and
-  introspection. Identify any opaque native boundary that needs platform
-  unwinding or an adapter before allowing collection across it.
-- [ ] Exercise the general stack-limit policy on deep recursion and
-  exception cleanup. Keep recovery-specific checks out of compiled entry.
-
-### 3c. Preserve the existing JIT capability
-
-- [ ] Switch AArch64 vector entry and side exits with the interpreter.
-  Pass the function in `x20` and up to eight arguments in `x0–x7`.
-  Release the vector before entering compiled code. Test two closures
-  sharing code and a side exit at `CopyFreeVars`.
-- [ ] Express spill sources relative to the destination interpreter FP.
-  Preserve the incoming link, restore the continuation pair and resume
-  with the marker installed. Test growing, shrinking and frameless cases.
-- [ ] Keep managed calls and serviced safepoints out of compiled code
-  for this stage. A request during binding leaves tier selection unchanged.
-  Verify service on interpreter re-entry after return or side exit.
-
-### 3d. Remove the old stack
-
-- [ ] Remove managed stack allocation, sentinel and published frontier,
-  including `clover_frame_frontier`, `link_native_entry_frame` and
-  `restore_native_caller`. Audit remaining publication users for actual
-  safepoint and native rooting needs.
-- [ ] Replace tests and documentation that assume separate stack storage.
-  Repeat the stage 1 fixtures and Release measurements on each port.
-
-**Exit check.** Interpreter-only and JIT-enabled runs pass with no
-separate managed stack. A forced collection in the nested callback finds
-both interpreted frames. Normal return, catch and side exit all restore
-the expected SP. This is the migration milestone.
-
-## 4. Enable compiled safepoints and direct calls
-
-- [ ] Emit reference maps and index machine PCs weakly. Trace each active
-  `JitCodeObject`, its source and its exact direct targets. Run both
-  [version replacement tests](single-stack-interpreter.md#verification).
-- [ ] Implement compiled polling with writable roots and a preserved
-  return address. Inspect a straight-line non-allocating leaf for zero
-  polls and a looping leaf for backedge polls only.
-- [ ] Enable supported direct managed calls with the same `x20` contract.
-  Repeat the nested callback case with compiled A. Collect while A is
-  suspended and verify that the repaired values survive return.
-- [ ] Side-exit before unsupported raising operations. Verify the
-  interpreter executes the operation once and reaches the right handler.
-
-**Exit check.** Each collecting path identifies the exact compiled version
-and repairs live values. A raising operation executes once, including
-when recovery transfers control to an interpreted handler.
-
-**Deferred work.** Before compiling calls with local handlers, resolve
-the [operand representation](single-stack-interpreter.md#deferred-decision-on-call-operands)
-and test a handler-only value across a clobbering call. Generated landing
-pads and fused binders can follow independently.
-
-## Decisions to close before enabling each path
-
-| Needed by | Decision and evidence |
-|---|---|
-| Stage 3a | Recover the exact instruction PC after failed entry and transport both transient operands for dynamic getters. Test a wide failing call and a getter with a distinct receiver. |
-| Stage 3b | Establish native walkability and cleanup headroom on each ABI. Demonstrate collection across callbacks and an unwind near the stack limit. |
-| Stage 4 | Specify entry publication and invalidation, and preservation of a frameless caller's live state during a collecting slow path. Test replacement during suspension and collection with live register arguments. |
-
-## Verification for implementation changes
-
-- [ ] Run `ninja -C build-debug all check` for each implementation change.
-  Exercise ordinary execution with `CLOVERVM_ENABLE_JIT=OFF` and repeat
-  with `CLOVERVM_ENABLE_JIT=ON` on native AArch64.
-- [ ] Run forced-reclamation fixtures separately with
-  `build-release/tests/test_clovervm`. Run
-  `cmake --build build-release --target check_opcode_frames` for dispatch
-  and frame changes.
-- [ ] Compare matched Release runs using
-  `cmake --build build-release --target run_benchmark`. Record regressions
-  and assembly differences alongside the relevant checklist item.
