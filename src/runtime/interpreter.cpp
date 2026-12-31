@@ -7584,12 +7584,16 @@ namespace cl
 
     DispatchTable trace_dispatch_table = make_trace_dispatch_table();
 
+    static ALWAYSINLINE DispatchTable *active_dispatch(ThreadState *thread)
+    {
+        return thread->trace_interpreter_instructions() ? &trace_dispatch_table
+                                                        : &dispatch_table;
+    }
+
     extern "C" INTERP_CC Value cl_aarch64_jit_reenter_interpreter(PARAMS)
     {
         load_bytecode_state(fp, pc, code_object);
-        DispatchTable *active_dispatch_table =
-            thread->trace_interpreter_instructions() ? &trace_dispatch_table
-                                                     : &dispatch_table;
+        DispatchTable *active_dispatch_table = active_dispatch(thread);
         dispatch = reinterpret_cast<void *>(active_dispatch_table);
         if(unlikely(thread->safepoint_requested()))
         {
@@ -7605,9 +7609,7 @@ namespace cl
     {
         assert(is_stack_frame_aligned(fp));
         const uint8_t *pc = &code_object->code[start_pc];
-        DispatchTable *active_dispatch_table =
-            thread->trace_interpreter_instructions() ? &trace_dispatch_table
-                                                     : &dispatch_table;
+        DispatchTable *active_dispatch_table = active_dispatch(thread);
         void *dispatch = reinterpret_cast<void *>(active_dispatch_table);
         Value accumulator = Value::from_smi(0);  // init accumulator to 0
 
