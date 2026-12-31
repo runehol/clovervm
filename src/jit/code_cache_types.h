@@ -27,6 +27,10 @@ namespace cl::jit
             assert(execute_address.offset_within(4) == 0);
         }
 
+        static constexpr size_t execute_address_offset()
+        {
+            return offsetof(CodeSlice, execute_address_);
+        }
         MachineAddress execute_address() const { return execute_address_; }
         size_t capacity() const { return capacity_; }
 
