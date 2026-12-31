@@ -1334,43 +1334,6 @@ namespace cl
         return Expected<void>::ok();
     }
 
-    static ALWAYSINLINE void
-    populate_keyword_call_cache(KeywordCallInlineCache &cache,
-                                const CallTargetDescriptor &target,
-                                uint32_t n_pos_args, uint32_t n_kw_args,
-                                uint32_t default_fill_start_slot,
-                                std::unique_ptr<int32_t[]> keyword_destinations)
-    {
-        TValue<Function> fun = target.function;
-        cache.guard = target.guard;
-        cache.function = fun.extract();
-        cache.code_object = cache.function->code_object.extract();
-        cache.receiver_binding = target.receiver_binding;
-        assert(n_pos_args <= UINT16_MAX);
-        cache.n_pos_args = uint16_t(n_pos_args);
-        assert(n_kw_args <= UINT16_MAX);
-        cache.n_kw_args = uint16_t(n_kw_args);
-        assert(default_fill_start_slot <= UINT16_MAX);
-        cache.default_fill_start_slot = uint16_t(default_fill_start_slot);
-        if(fun.extract()->has_varargs() || fun.extract()->has_kwargs())
-        {
-            cache.adaptation = FunctionCallAdaptation::Full;
-        }
-        else if(fun.extract()->default_parameters.value().has_value())
-        {
-            cache.adaptation = FunctionCallAdaptation::Defaultable;
-        }
-        else if(is_fixed_arity_function(fun))
-        {
-            cache.adaptation = FunctionCallAdaptation::FixedArity;
-        }
-        else
-        {
-            cache.adaptation = FunctionCallAdaptation::Defaultable;
-        }
-        cache.keyword_destinations = std::move(keyword_destinations);
-    }
-
     static uint32_t
     default_fill_start_slot_for_keyword_call(TValue<Function> fun,
                                              uint32_t n_pos_args)
@@ -1381,12 +1344,13 @@ namespace cl
                                                : first_default_slot;
     }
 
-    static Expected<void> build_and_populate_keyword_call_cache(
-        ThreadState *thread, CodeObject *owner, KeywordCallInlineCache &cache,
-        const CallTargetDescriptor &target, Value keyword_names_value,
-        uint32_t n_pos_args, uint32_t n_kw_args)
+    static Expected<FunctionCallAdaptation>
+    build_keyword_call_plan(ThreadState *thread, KeywordCallInlineCache &cache,
+                            const CallTargetDescriptor &target,
+                            Value keyword_names_value, uint32_t n_pos_args,
+                            uint32_t n_kw_args)
     {
-        KeywordCallInlineCache candidate;
+        using Result = Expected<FunctionCallAdaptation>;
         TValue<Function> fun = target.function;
         Function *function = fun.extract();
         FunctionSignature signature = function->call_signature.function;
@@ -1395,8 +1359,8 @@ namespace cl
         if(n_bound_pos_args > signature.n_positional_parameters &&
            !signature.has_varargs())
         {
-            return Expected<void>::raise_exception(
-                thread, L"TypeError", L"wrong number of arguments");
+            return Result::raise_exception(thread, L"TypeError",
+                                           L"wrong number of arguments");
         }
 
         TValue<Tuple> keyword_names =
@@ -1425,8 +1389,8 @@ namespace cl
                 if(keyword_names.extract()->item_unchecked(prev_idx) ==
                    keyword_name)
                 {
-                    return Expected<void>::raise_exception(
-                        thread, L"TypeError", L"invalid keyword argument");
+                    return Result::raise_exception(thread, L"TypeError",
+                                                   L"invalid keyword argument");
                 }
             }
 
@@ -1445,16 +1409,16 @@ namespace cl
             {
                 if(!signature.has_kwargs())
                 {
-                    return Expected<void>::raise_exception(
-                        thread, L"TypeError", L"invalid keyword argument");
+                    return Result::raise_exception(thread, L"TypeError",
+                                                   L"invalid keyword argument");
                 }
                 keyword_destinations[kw_idx] = UnmatchedKeyword;
                 continue;
             }
             if(filled[parameter_idx])
             {
-                return Expected<void>::raise_exception(
-                    thread, L"TypeError", L"invalid keyword argument");
+                return Result::raise_exception(thread, L"TypeError",
+                                               L"invalid keyword argument");
             }
 
             filled[parameter_idx] = true;
@@ -1481,18 +1445,42 @@ namespace cl
             }
             if(!function->has_default_for_parameter(parameter_idx))
             {
-                return Expected<void>::raise_exception(
-                    thread, L"TypeError", L"wrong number of arguments");
+                return Result::raise_exception(thread, L"TypeError",
+                                               L"wrong number of arguments");
             }
         }
 
         uint32_t default_fill_start_slot =
             default_fill_start_slot_for_keyword_call(fun, n_filled_by_position);
-        populate_keyword_call_cache(candidate, target, n_pos_args, n_kw_args,
-                                    default_fill_start_slot,
-                                    std::move(keyword_destinations));
-        if(owner != nullptr)
-            ensure_write_barrier(thread, owner);
+        cache.guard = target.guard;
+        cache.function = fun.extract();
+        cache.code_object = cache.function->code_object.extract();
+        cache.receiver_binding = target.receiver_binding;
+        assert(n_pos_args <= UINT16_MAX);
+        cache.n_pos_args = uint16_t(n_pos_args);
+        assert(n_kw_args <= UINT16_MAX);
+        cache.n_kw_args = uint16_t(n_kw_args);
+        assert(default_fill_start_slot <= UINT16_MAX);
+        cache.default_fill_start_slot = uint16_t(default_fill_start_slot);
+        cache.keyword_destinations = std::move(keyword_destinations);
+        if(function->has_varargs() || function->has_kwargs())
+            return Result::ok(FunctionCallAdaptation::Full);
+        if(function->default_parameters.value().has_value() ||
+           !is_fixed_arity_function(fun))
+            return Result::ok(FunctionCallAdaptation::Defaultable);
+        return Result::ok(FunctionCallAdaptation::FixedArity);
+    }
+
+    static Expected<void> build_and_populate_keyword_call_cache(
+        ThreadState *thread, CodeObject *owner, KeywordCallInlineCache &cache,
+        const CallTargetDescriptor &target, Value keyword_names_value,
+        uint32_t n_pos_args, uint32_t n_kw_args)
+    {
+        KeywordCallInlineCache candidate;
+        candidate.adaptation = CL_TRY(build_keyword_call_plan(
+            thread, candidate, target, keyword_names_value, n_pos_args,
+            n_kw_args));
+        ensure_write_barrier(thread, owner);
         cache = std::move(candidate);
         return Expected<void>::ok();
     }
@@ -1738,9 +1726,10 @@ namespace cl
 
     static ALWAYSINLINE void bind_keyword_arguments(
         ThreadState *thread, TValue<Function> fun,
-        const KeywordCallInlineCache &cache, PositionalCallArguments args,
-        const Value *first_keyword, uint32_t n_kw_args, CodeObject *caller_code,
-        uint32_t keyword_names_idx, Value *destination)
+        const KeywordCallInlineCache &cache, FunctionCallAdaptation adaptation,
+        PositionalCallArguments args, const Value *first_keyword,
+        uint32_t n_kw_args, CodeObject *caller_code, uint32_t keyword_names_idx,
+        Value *destination)
     {
         uint32_t n_positional = std::min<uint32_t>(
             args.size(),
@@ -1749,7 +1738,7 @@ namespace cl
         Tuple *varargs = nullptr;
         Dict *kwargs = nullptr;
         assert(n_kw_args == 0 || cache.keyword_destinations != nullptr);
-        if(unlikely(cache.adaptation == FunctionCallAdaptation::Full))
+        if(unlikely(adaptation == FunctionCallAdaptation::Full))
         {
             if(fun.extract()->has_varargs())
             {
@@ -1775,7 +1764,7 @@ namespace cl
                 }
             }
         }
-        if(cache.adaptation != FunctionCallAdaptation::FixedArity &&
+        if(adaptation != FunctionCallAdaptation::FixedArity &&
            fun.extract()->default_parameters.value().has_value())
         {
             initialize_default_parameters_from_slot(
@@ -1806,18 +1795,19 @@ namespace cl
     enter_function_frame_from_keyword_args(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object,
-        KeywordCallInlineCache &cache, PositionalCallArguments args,
-        RegisterIndex first_kw_value_reg, uint32_t n_kw_args,
-        uint32_t keyword_names_idx, uint32_t instr_len)
+        const KeywordCallInlineCache &cache, FunctionCallAdaptation adaptation,
+        PositionalCallArguments args, RegisterIndex first_kw_value_reg,
+        uint32_t n_kw_args, uint32_t keyword_names_idx, uint32_t instr_len)
     {
         TValue<Function> fun = TValue<Function>::from_oop(cache.function);
         Value *caller_low = code_object->interpreter_frame_low(fp);
-        Value *destination = cache.code_object->reserve_arguments(caller_low);
-        bind_keyword_arguments(thread, fun, cache, args,
+        CodeObject *target = fun.extract()->code_object.extract();
+        Value *destination = target->reserve_arguments(caller_low);
+        bind_keyword_arguments(thread, fun, cache, adaptation, args,
                                fp + first_kw_value_reg, n_kw_args, code_object,
                                keyword_names_idx, destination);
         return invoke_function(accumulator, thread, fp, pc, dispatch,
-                               code_object, fun, cache.code_object, destination,
+                               code_object, fun, target, destination,
                                instr_len);
     }
 
@@ -5936,15 +5926,15 @@ namespace cl
                 read_operand<Layout, count_idx + 3>(pc);
             CallTargetDescriptor binding{target.function, {}};
             KeywordCallInlineCache named;
-            CL_TRY(build_and_populate_keyword_call_cache(
-                thread, nullptr, named, binding,
+            FunctionCallAdaptation adaptation = CL_TRY(build_keyword_call_plan(
+                thread, named, binding,
                 code_object->constant_table[keyword_names_idx].value(),
                 args.size(), n_kw_args));
             return Expected<DispatchTableEntry>::ok(
                 enter_function_frame_from_keyword_args(
                     accumulator, thread, fp, pc, dispatch, code_object, named,
-                    args, first_kw_value_reg, n_kw_args, keyword_names_idx,
-                    Layout.length()));
+                    adaptation, args, first_kw_value_reg, n_kw_args,
+                    keyword_names_idx, Layout.length()));
         }
         else
         {
@@ -6160,8 +6150,8 @@ namespace cl
                           cache.receiver_binding, Value::not_present());
         DispatchTableEntry jit_entry = enter_function_frame_from_keyword_args(
             accumulator, thread, fp, pc, dispatch, code_object, cache,
-            {fp + first_arg_reg, n_pos_args, receiver}, first_kw_value_reg,
-            n_kw_args, keyword_names_idx, Layout.length());
+            cache.adaptation, {fp + first_arg_reg, n_pos_args, receiver},
+            first_kw_value_reg, n_kw_args, keyword_names_idx, Layout.length());
         if(jit_entry != nullptr)
         {
             MUSTTAIL return jit_entry(ARGS);
@@ -6231,8 +6221,8 @@ namespace cl
 
         DispatchTableEntry jit_entry = enter_function_frame_from_keyword_args(
             accumulator, thread, fp, pc, dispatch, code_object, cache,
-            {fp + first_arg_reg, n_pos_args}, first_kw_value_reg, n_kw_args,
-            keyword_names_idx, Layout.length());
+            cache.adaptation, {fp + first_arg_reg, n_pos_args},
+            first_kw_value_reg, n_kw_args, keyword_names_idx, Layout.length());
         if(jit_entry != nullptr)
         {
             MUSTTAIL return jit_entry(ARGS);
@@ -6302,8 +6292,9 @@ namespace cl
             self = call_receiver(callable, cache.receiver_binding, self);
             jit_entry = enter_function_frame_from_keyword_args(
                 accumulator, thread, fp, pc, dispatch, code_object, cache,
-                {fp + first_arg_reg - 1, n_user_args, self}, first_kw_value_reg,
-                n_kw_args, keyword_names_idx, Layout.length());
+                cache.adaptation, {fp + first_arg_reg - 1, n_user_args, self},
+                first_kw_value_reg, n_kw_args, keyword_names_idx,
+                Layout.length());
         }
         if(jit_entry != nullptr)
         {
@@ -6354,9 +6345,9 @@ namespace cl
         assert(cache.receiver_binding == ReceiverBinding::None);
         DispatchTableEntry jit_entry = enter_function_frame_from_keyword_args(
             accumulator, thread, fp, pc, dispatch, code_object, cache,
-            {fp + first_arg_reg, n_pos_args}, read_operand<Layout, 2>(pc),
-            read_operand<Layout, 3>(pc), read_operand<Layout, 4>(pc),
-            Layout.length());
+            cache.adaptation, {fp + first_arg_reg, n_pos_args},
+            read_operand<Layout, 2>(pc), read_operand<Layout, 3>(pc),
+            read_operand<Layout, 4>(pc), Layout.length());
         if(jit_entry != nullptr)
         {
             MUSTTAIL return jit_entry(ARGS);
