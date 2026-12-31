@@ -175,6 +175,10 @@ The Linux ARM64 check can run alongside stub development.
   [shared list](../src/runtime/call_reservation.def). The six positional
   and keyword pairs derive from the adaptation strategies. The two
   expanded pairs are explicit. [PR #357](https://github.com/runehol/clovervm/pull/357).
+- [x] Verify that two tagged operands survive the first `musttail` in
+  the FP and code pointer arguments. Compare optimized opcode and binder
+  instructions with a pointer-only control. See the
+  [tagged operand probe](#tagged-operand-probe).
 - [ ] Add operator and descriptor pairs. Resolve the target before the
   first tail transfer. Preserve transient operands and the original
   instruction PC across it.
@@ -337,6 +341,25 @@ without enlarging the frame. With `-O3 -fomit-frame-pointer`, both macOS
 Clang targets missed the marker on both calls despite restoring the
 registers at the tail transfers. Stage 3 covers nonempty reservations,
 marker relocation and real callbacks on the native stack.
+
+### Tagged operand probe
+
+The [probe opcode](../tests/interpreter_abi_probe.cpp) loads two `Value`s
+and uses `std::bit_cast` to pass them in the `Value *` and `CodeObject *`
+arguments. The binder converts them back and writes both results to
+caller-owned storage. Assembly records the bits at reservation and transfer.
+Each slot carries zero, negative and boundary SMIs, `None`, `not_present`
+and both heap pointer tags modeled with aligned storage. The probe never
+dereferences the transported bits.
+
+On macOS, the probe passed at `-O0` and `-O3` with Apple Clang 21 and
+GCC 16 on ARM64 and Apple Clang 21 under Rosetta on x86-64. For each
+compiler and target, the optimized opcode and binder disassemblies matched
+a control loading and storing a pair of typed pointers directly. On ARM64,
+Apple Clang emitted `ldp x8, x24, [x21]` and `mov x21, x8` to load the
+operands, then `stp x21, x24, [x23]` to record them. The casts added no
+instructions. This is a target ABI observation. The build probe checks
+the runtime round trip whenever it runs.
 
 ### Release interpreter baseline
 

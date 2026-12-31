@@ -1,9 +1,11 @@
 #include "jit/aarch64_jit_entry.h"
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <type_traits>
 
 using namespace cl;
@@ -62,12 +64,19 @@ extern "C"
     PRESERVE_NONE Value cl_probe_opcode(PROBE_PARAMS)
     {
         native_step(&acc.as.integer);
-        MUSTTAIL return reservation(acc, fp, pc, dispatch, code, thread);
+        // Model the first tail transfer of an implicit call. Both pointer
+        // slots carry opaque tagged bits until the binder decodes them.
+        MUSTTAIL return reservation(acc, std::bit_cast<Value *>(fp[0]), pc,
+                                    dispatch,
+                                    std::bit_cast<CodeObject *>(fp[1]), thread);
     }
 
     PRESERVE_NONE Value cl_probe_binder(PROBE_PARAMS)
     {
         native_step(&acc.as.integer);
+        auto *recovered = static_cast<Value *>(dispatch);
+        recovered[0] = std::bit_cast<Value>(fp);
+        recovered[1] = std::bit_cast<Value>(code);
         MUSTTAIL return cl_probe_transfer(acc, fp, pc, dispatch, code, thread);
     }
 #undef PROBE_PARAMS
@@ -76,23 +85,23 @@ extern "C"
 static_assert(std::is_same_v<decltype(&cl_probe_start),
                              jit::AArch64StandaloneJitEntryThunk>);
 
-int main()
+static int check_transfer(Value first, Value second)
 {
-    // Opaque, distinct pointer sentinels. Neither side dereferences them.
+    marker_hits = 0;
     Value acc = Value::from_smi(1);
-    Value fp{};
+    Value operands[] = {first, second};
+    Value recovered[] = {second, first};
     uint8_t pc = 0;
-    uintptr_t dispatch = 0;
     uintptr_t code = 0;
     uintptr_t thread = 0;
-    Value result = cl_probe_start(acc, &fp, &pc, &dispatch,
+    Value result = cl_probe_start(acc, operands, &pc, recovered,
                                   reinterpret_cast<CodeObject *>(&code),
                                   reinterpret_cast<ThreadState *>(&thread));
 
     const uintptr_t expected[] = {static_cast<uintptr_t>(acc.as.integer),
-                                  reinterpret_cast<uintptr_t>(&fp),
+                                  reinterpret_cast<uintptr_t>(operands),
                                   reinterpret_cast<uintptr_t>(&pc),
-                                  reinterpret_cast<uintptr_t>(&dispatch),
+                                  reinterpret_cast<uintptr_t>(recovered),
                                   reinterpret_cast<uintptr_t>(&code),
                                   reinterpret_cast<uintptr_t>(&thread),
                                   cl_probe_frames[0][6],
@@ -118,6 +127,10 @@ int main()
         for(size_t field = 0; field < 9; ++field)
         {
             uintptr_t word = expected[field] + (field == 0 ? 8 * stage : 0);
+            if(stage != 0 && field == 1)
+                word = std::bit_cast<uintptr_t>(first);
+            if(stage != 0 && field == 4)
+                word = std::bit_cast<uintptr_t>(second);
             if(cl_probe_frames[stage][field] != word)
             {
                 std::fprintf(stderr,
@@ -127,6 +140,12 @@ int main()
                 return 1;
             }
         }
+    }
+    if(recovered[0] != first || recovered[1] != second)
+    {
+        std::fputs("Interpreter ABI mismatch: tagged operand recovery\n",
+                   stderr);
+        return 1;
     }
     if(marker_hits != 2)
     {
@@ -140,6 +159,28 @@ int main()
     {
         std::fputs("Interpreter ABI mismatch: return value\n", stderr);
         return 1;
+    }
+    return 0;
+}
+
+int main()
+{
+    // Standalone probe: model both heap pointer tags with aligned storage.
+    // The transport never dereferences these addresses.
+    alignas(value_ptr_granularity) std::byte storage[value_ptr_granularity];
+    const Value values[] = {
+        Value::from_smi(0),
+        Value::from_smi(-1),
+        Value::from_smi(value_smi_min),
+        Value::from_smi(value_smi_max),
+        Value::None(),
+        Value::not_present(),
+        std::bit_cast<Value>(storage + value_immortal_ptr_tag),
+        std::bit_cast<Value>(storage + value_collectible_ptr_tag)};
+    for(size_t i = 0; i < std::size(values); ++i)
+    {
+        if(check_transfer(values[i], values[(i + 1) % std::size(values)]))
+            return 1;
     }
     return 0;
 }
