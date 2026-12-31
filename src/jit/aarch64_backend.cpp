@@ -2,7 +2,6 @@
 
 #include "jit/aarch64_allocation_constraints.h"
 #include "jit/aarch64_cfg_emitter.h"
-#include "jit/aarch64_link_register_preservation.h"
 #include "jit/aarch64_stubs.h"
 #include "jit/compilation_session.h"
 #include "jit/emission_assignments.h"
@@ -30,7 +29,6 @@ namespace cl::jit
                 std::move(lowering).error());
         }
         assert(graph.ir_level() == IRLevel::MachineSSA);
-        insert_aarch64_link_register_preservation(session, graph);
 
         if(options.observer != nullptr)
         {

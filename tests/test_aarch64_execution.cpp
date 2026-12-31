@@ -7,7 +7,6 @@
 #include "jit/aarch64_backend.h"
 #include "jit/aarch64_cfg_emitter.h"
 #include "jit/aarch64_jit_entry.h"
-#include "jit/aarch64_link_register_preservation.h"
 #include "jit/aarch64_stubs.h"
 #include "jit/aarch64_transition.h"
 #include "jit/block_order.h"
@@ -798,7 +797,6 @@ def delete_equality():
             entry, TaggedValueRef(value));
         ControlFlowGraph *graph = builder.finalize();
 
-        insert_aarch64_link_register_preservation(session, *graph);
         auto constraints_result = make_aarch64_allocation_constraints(*graph);
         ASSERT_TRUE(constraints_result);
         const AllocationConstraints &constraints = constraints_result.value();
@@ -807,15 +805,11 @@ def delete_equality():
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const Block *block = output.graph->normal_entry_block();
-        ASSERT_EQ(4u, block->instructions().size());
-        EXPECT_EQ(InstructionKind::SaveLinkRegisterToFrame,
-                  block->instruction_at(0).kind());
-        Instruction poll = block->instruction_at(1);
+        ASSERT_EQ(2u, block->instructions().size());
+        Instruction poll = block->instruction_at(0);
         ASSERT_EQ(InstructionKind::PollWithRefMap, poll.kind());
         EXPECT_EQ(id, poll.reference_map_id());
-        EXPECT_EQ(InstructionKind::RestoreLinkRegisterFromFrame,
-                  block->instruction_at(2).kind());
-        EXPECT_EQ(InstructionKind::BareReturn, block->instruction_at(3).kind());
+        EXPECT_EQ(InstructionKind::BareReturn, block->instruction_at(1).kind());
         const auto roots = output.graph->reference_map(id);
         ASSERT_EQ(1u, roots.size());
         EXPECT_EQ(ResolvedLocation::reg(x0), roots.front());
@@ -853,7 +847,6 @@ def delete_equality():
                 entry, TaggedValueRef(boxed));
             ControlFlowGraph *graph = builder.finalize();
 
-            insert_aarch64_link_register_preservation(session, *graph);
             auto constraints_result =
                 make_aarch64_allocation_constraints(*graph);
             ASSERT_TRUE(constraints_result);
@@ -3848,12 +3841,8 @@ def replace_equal():
         ASSERT_EQ(1u, roots.size());
         ASSERT_FALSE(roots.front().is_register());
         EXPECT_EQ(StackOffset(-8), roots.front().stack());
-        EXPECT_EQ(InstructionKind::SaveLinkRegisterToFrame,
-                  entry->instruction_at(0).kind());
         EXPECT_EQ(InstructionKind::NativeCallWithRefMap,
-                  entry->instruction_at(1).kind());
-        EXPECT_EQ(InstructionKind::RestoreLinkRegisterFromFrame,
-                  entry->instruction_at(2).kind());
+                  entry->instruction_at(0).kind());
 
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(machine, output.assignments,
@@ -4332,7 +4321,6 @@ def replace_equal():
                 region->id());
         append_polled_call(builder, entry, target.get(), TaggedValueRef(value));
         auto *graph = builder.finalize();
-        insert_aarch64_link_register_preservation(session, *graph);
         auto platform = make_aarch64_allocation_constraints(*graph);
         ASSERT_TRUE(platform);
         auto overrides = platform.value().instruction_overrides();
@@ -4460,7 +4448,6 @@ def replace_equal():
         append_polled_call(builder, body, target.get(),
                            TaggedValueRef(parameter));
         auto *graph = builder.finalize();
-        insert_aarch64_link_register_preservation(session, *graph);
         auto platform = make_aarch64_allocation_constraints(*graph);
         ASSERT_TRUE(platform);
         auto overrides = platform.value().instruction_overrides();
@@ -4783,7 +4770,6 @@ def replace_equal():
             entry, TaggedValueRef(call));
         ControlFlowGraph *graph = builder.finalize();
 
-        insert_aarch64_link_register_preservation(session, *graph);
         auto constraints_result = make_aarch64_allocation_constraints(*graph);
         ASSERT_TRUE(constraints_result);
         const AllocationConstraints &constraints = constraints_result.value();
@@ -4963,29 +4949,29 @@ def replace_equal():
         ASSERT_TRUE(allocation);
         ASSERT_EQ(IRLevel::MachineSSA, graph->ir_level());
         ASSERT_EQ(2u, graph->reference_map_count());
-        ASSERT_EQ(8u, entry->instructions().size());
-        EXPECT_EQ(unbox.id(), entry->instruction_at(2).id());
+        ASSERT_EQ(6u, entry->instructions().size());
+        EXPECT_EQ(unbox.id(), entry->instruction_at(1).id());
         const auto &output = allocation.value();
         const ControlFlowGraph &machine = *output.graph;
         ASSERT_EQ(2u, machine.reference_map_count());
         const Block *block = machine.normal_entry_block();
-        ASSERT_EQ(8u, block->instructions().size());
-        EXPECT_EQ(unbox.id(), block->instruction_at(2).id());
+        ASSERT_EQ(6u, block->instructions().size());
+        EXPECT_EQ(unbox.id(), block->instruction_at(1).id());
         for(uint32_t i = 0; i < 2; ++i)
         {
             const ReferenceMapId id(i);
-            const Instruction poll = entry->instruction_at(1 + 2 * i);
+            const Instruction poll = entry->instruction_at(2 * i);
             ASSERT_EQ(InstructionKind::PollWithRefMap, poll.kind());
             EXPECT_TRUE(poll.may_enter_safepoint());
             EXPECT_EQ(id, poll.reference_map_id());
             EXPECT_TRUE(graph->reference_map(id).empty());
-            EXPECT_EQ(poll.id(), block->instruction_at(1 + 2 * i).id());
+            EXPECT_EQ(poll.id(), block->instruction_at(2 * i).id());
         }
         // Unboxing consumes the only tagged value before the second poll.
         EXPECT_EQ("poll_with_ref_map {reference_map_id = rm0 [x0]}",
-                  format_instruction(machine, block->instruction_at(1)));
+                  format_instruction(machine, block->instruction_at(0)));
         EXPECT_EQ("poll_with_ref_map {reference_map_id = rm1 []}",
-                  format_instruction(machine, block->instruction_at(3)));
+                  format_instruction(machine, block->instruction_at(2)));
     }
 
     TEST(AArch64Execution, CorePollPrecedesReturnRegisterCopy)
@@ -5005,12 +4991,12 @@ def replace_equal():
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const Block *block = output.graph->normal_entry_block();
-        ASSERT_EQ(5u, block->instructions().size());
+        ASSERT_EQ(3u, block->instructions().size());
         EXPECT_EQ("poll_with_ref_map {reference_map_id = rm0 [x1]}",
-                  format_instruction(*output.graph, block->instruction_at(1)));
+                  format_instruction(*output.graph, block->instruction_at(0)));
         ASSERT_EQ(InstructionKind::RegisterMove,
-                  block->instruction_at(3).kind());
-        auto move = block->instruction_at(3).as<RegisterMoveInstruction>();
+                  block->instruction_at(1).kind());
+        auto move = block->instruction_at(1).as<RegisterMoveInstruction>();
         EXPECT_EQ(x1, move.source());
         EXPECT_EQ(x0, move.destination());
     }
@@ -5545,7 +5531,6 @@ subtract(5.0, 2.0)
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(result));
         ControlFlowGraph *graph = builder.finalize();
-        insert_aarch64_link_register_preservation(session, *graph);
         auto constraints = make_aarch64_allocation_constraints(*graph);
         ASSERT_TRUE(constraints);
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
@@ -5603,7 +5588,6 @@ subtract(5.0, 2.0)
             entry, TaggedValueRef(result));
         ControlFlowGraph *graph = builder.finalize();
 
-        insert_aarch64_link_register_preservation(session, *graph);
         auto constraints_result = make_aarch64_allocation_constraints(*graph);
         ASSERT_TRUE(constraints_result);
         const AllocationConstraints &constraints = constraints_result.value();
@@ -5770,7 +5754,6 @@ subtract(5.0, 2.0)
             entry, TaggedValueRef(boxed));
         ControlFlowGraph *graph = builder.finalize();
 
-        insert_aarch64_link_register_preservation(session, *graph);
         auto constraints_result = make_aarch64_allocation_constraints(*graph);
         ASSERT_TRUE(constraints_result);
         const AllocationConstraints &constraints = constraints_result.value();

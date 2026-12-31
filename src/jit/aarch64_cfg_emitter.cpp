@@ -759,11 +759,6 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(SaveLinkRegisterToFrame)
-                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(
-                    RestoreLinkRegisterFromFrame)
-                    break; // The prologue and epilogue preserve LR.
-
                 CL_JIT_MACHINE_INSTRUCTION_CASE(NoSafepointCall,
                                                 call_instruction)
                 {

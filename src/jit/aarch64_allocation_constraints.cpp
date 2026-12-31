@@ -411,10 +411,6 @@ namespace cl::jit
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(ConditionalBranch)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
                         UnconditionalBranch)
-                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
-                        SaveLinkRegisterToFrame)
-                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
-                        RestoreLinkRegisterFromFrame)
                     {
                         if(!input_overrides.empty())
                         {
