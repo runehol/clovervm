@@ -443,18 +443,21 @@ namespace cl
                       sizeof(Value) * kDefaultFactoryInlineSlotCount <=
                   kObjectCacheLineBytes - kObjectCacheLineStartOffset);
 
-    static ALWAYSINLINE void initialize_frame_header(Value *new_fp,
-                                                     Value *previous_fp,
-                                                     CodeObject *callee,
-                                                     const uint8_t *return_pc)
+    static ALWAYSINLINE void enter_frame_from_bound_arguments(
+        Value *&fp, const uint8_t *&pc, CodeObject *&code_object,
+        CodeObject *callee, Value *destination, uint32_t instr_len)
     {
-        previous_fp[FrameHeaderSavedPcOffset] =
-            encode_frame_payload_ptr(return_pc);
-        new_fp[FrameHeaderPreviousFpOffset] =
-            encode_frame_payload_ptr(previous_fp);
+        Value *new_fp = destination - FrameAboveFpSlots;
+        assert(is_stack_frame_aligned(new_fp));
+        fp[FrameHeaderSavedPcOffset] = encode_frame_payload_ptr(pc + instr_len);
+        new_fp[FrameHeaderPreviousFpOffset] = encode_frame_payload_ptr(fp);
         new_fp[FrameHeaderCompiledReturnPcOffset] = Value::not_present();
         new_fp[FrameHeaderCodeObjectOffset] = Value::from_oop(callee);
         new_fp[FrameHeaderSavedPcOffset] = Value::not_present();
+
+        fp = new_fp;
+        code_object = callee;
+        pc = callee->code.data();
     }
 
     static ALWAYSINLINE void load_bytecode_state(Value *fp, const uint8_t *&pc,
@@ -1186,17 +1189,9 @@ namespace cl
         void *&dispatch, CodeObject *&code_object, TValue<Function> function,
         CodeObject *target_code_object, Value *destination, uint32_t instr_len)
     {
-        Value *new_fp = destination - FrameAboveFpSlots;
-        assert(is_stack_frame_aligned(new_fp));
-        const uint8_t *return_pc = pc + instr_len;
-
-        initialize_frame_header(new_fp, fp, target_code_object, return_pc);
-
+        enter_frame_from_bound_arguments(
+            fp, pc, code_object, target_code_object, destination, instr_len);
         accumulator = function.raw_value();
-
-        fp = new_fp;
-        code_object = target_code_object;
-        pc = code_object->code.data();
 
 #if defined(__aarch64__)
         jit::JitCodeObject *jit_code = code_object->get_jit_code();
@@ -1653,19 +1648,12 @@ namespace cl
         uint32_t instr_len)
     {
         Value *caller_low = code_object->interpreter_frame_low(fp);
-        Value *new_fp =
-            target_code_object->interpreter_frame_pointer(caller_low);
+        Value *destination = target_code_object->reserve_arguments(caller_low);
         uint32_t n_args = target_code_object->function_signature.n_parameters;
-        copy_positional_arguments(new_fp + parameter_register(0),
-                                  {fp + first_arg_reg, n_args}, n_args);
-        target_code_object->clear_interpreter_parameter_padding(new_fp);
-        assert(is_stack_frame_aligned(new_fp));
-        pc += instr_len;
-        initialize_frame_header(new_fp, fp, target_code_object, pc);
-
-        fp = new_fp;
-        code_object = target_code_object;
-        pc = code_object->code.data();
+        copy_positional_arguments(destination, {fp + first_arg_reg, n_args},
+                                  n_args);
+        enter_frame_from_bound_arguments(
+            fp, pc, code_object, target_code_object, destination, instr_len);
     }
 
     template <typename Arguments>
