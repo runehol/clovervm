@@ -276,10 +276,8 @@ namespace cl::jit
         for(size_t i = 0; i < code_object->function_signature.n_parameters; ++i)
             arguments.push_back(
                 builder.emplace_parameter<ParameterInstruction>(entry));
-        std::array<Instruction, FrameHeaderSize> frame_header = {
+        std::array<Instruction, FrameAboveFpSlots> frame_header = {
             builder.emplace_parameter<ParameterPointerInstruction>(entry),
-            builder.emplace_parameter<ParameterPointerInstruction>(entry),
-            builder.emplace_parameter<ParameterInstruction>(entry),
             builder.emplace_parameter<ParameterPointerInstruction>(entry),
         };
         ParameterInstruction accumulator =
@@ -306,7 +304,7 @@ namespace cl::jit
                 i < 8 ? PhysicalLocation::reg(x(static_cast<uint8_t>(i)))
                       : PhysicalLocation::stack(
                             {StackLocationKind::IncomingParameter,
-                             i == 8 ? 32 : 40});
+                             i == 8 ? 16 : 24});
             EXPECT_EQ(expected, result.requirement.fixed_location());
         }
 

@@ -61,7 +61,7 @@ namespace cl::jit
             {
                 size_t frame_header_index =
                     parameter_index - bytecode_state_order->n_parameters();
-                if(frame_header_index == FrameHeaderSize)
+                if(frame_header_index == FrameAboveFpSlots)
                 {
                     if(parameter.kind() != InstructionKind::Parameter)
                     {
@@ -74,7 +74,7 @@ namespace cl::jit
                                          LocationRequirement::fixed(
                                              PhysicalLocation::reg(gpr(20)))});
                 }
-                if(frame_header_index >= FrameHeaderSize)
+                if(frame_header_index >= FrameAboveFpSlots)
                 {
                     fatal("AArch64 bytecode entry has an unexpected "
                           "parameter");
@@ -82,10 +82,7 @@ namespace cl::jit
 
                 int32_t frame_offset =
                     FrameHeaderPreviousFpOffset + int32_t(frame_header_index);
-                bool pointer = frame_header_value_is_pointer(frame_offset);
-                if((pointer &&
-                    parameter.kind() != InstructionKind::ParameterPointer) ||
-                   (!pointer && parameter.kind() != InstructionKind::Parameter))
+                if(parameter.kind() != InstructionKind::ParameterPointer)
                 {
                     fatal("AArch64 bytecode frame-header parameter has the "
                           "wrong representation");
@@ -109,7 +106,7 @@ namespace cl::jit
             if(parameter_index >= PlatformIntegerArgumentRegisterCount)
             {
                 const size_t slot =
-                    FrameHeaderSize +
+                    FrameAboveFpSlots +
                     (parameter_index - PlatformIntegerArgumentRegisterCount);
                 const StackLocation incoming(
                     StackLocationKind::IncomingParameter,
@@ -358,7 +355,7 @@ namespace cl::jit
         constexpr size_t max_slot =
             std::numeric_limits<int32_t>::max() / sizeof(Value);
         constexpr size_t max_parameters = PlatformIntegerArgumentRegisterCount +
-                                          (max_slot + 1 - FrameHeaderSize);
+                                          (max_slot + 1 - FrameAboveFpSlots);
         const size_t parameter_count =
             graph.bytecode_state_order()
                 ? graph.bytecode_state_order()->n_parameters()

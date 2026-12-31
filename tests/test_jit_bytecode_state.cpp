@@ -29,40 +29,25 @@ namespace cl::jit
             CodeObject *code_object = nullptr;
         };
 
-        BytecodeValueLocation location(const CodeObject &code_object,
-                                       RegisterIndex register_index)
+        BytecodeValueLocation parameter(const CodeObject &, uint32_t index)
+        {
+            return BytecodeValueLocation::stack_slot(parameter_register(index));
+        }
+        BytecodeValueLocation local(const CodeObject &, uint32_t index)
+        {
+            return BytecodeValueLocation::stack_slot(local_register(index));
+        }
+        BytecodeValueLocation temporary(const CodeObject &code, uint32_t index)
         {
             return BytecodeValueLocation::stack_slot(
-                code_object.frame_offset_for_register(register_index));
-        }
-
-        BytecodeValueLocation parameter(const CodeObject &code_object,
-                                        uint32_t index)
-        {
-            return location(code_object, index);
-        }
-
-        BytecodeValueLocation local(const CodeObject &code_object,
-                                    uint32_t index)
-        {
-            return location(code_object, code_object.get_padded_n_parameters() +
-                                             FrameHeaderSize + index);
-        }
-
-        BytecodeValueLocation temporary(const CodeObject &code_object,
-                                        uint32_t index)
-        {
-            return location(code_object, code_object.get_padded_n_parameters() +
-                                             FrameHeaderSize +
-                                             code_object.n_locals + index);
+                local_register(code.n_locals + index));
         }
 
         BytecodeState<TestRef>
         make_entry_state(const BytecodeStateTracker<TestRef> &tracker)
         {
             std::array<TestRef, 3> parameters = {10, 11, 12};
-            std::array<TestRef, FrameHeaderSize> frame_header = {20, 21, 22,
-                                                                 23};
+            std::array<TestRef, FrameAboveFpSlots> frame_header = {20, 21};
             return tracker.make_entry_state(
                 std::span<const TestRef>(parameters),
                 std::span<const TestRef>(frame_header), 80, 90, 99);
@@ -90,9 +75,8 @@ namespace cl::jit
 
         std::span<const TestRef> values = tracker.values(state);
         EXPECT_EQ(80u, values[BytecodeStateOrder::AccumulatorPosition]);
-        EXPECT_EQ(99u, values[4]);
-        EXPECT_EQ(23u, values[5]);
-        EXPECT_EQ(20u, values[8]);
+        EXPECT_EQ(21u, values[4]);
+        EXPECT_EQ(20u, values[5]);
     }
 
     TEST(JitBytecodeState, UsesCanonicalDescendingStackOrder)
@@ -101,24 +85,16 @@ namespace cl::jit
         BytecodeStateTracker<TestRef> tracker(*fixture.code_object);
         const BytecodeStateOrder &order = tracker.order();
 
-        EXPECT_EQ(14u, order.size());
-        EXPECT_EQ(fixture.code_object->frame_offset_for_register(0),
-                  order.highest_frame_offset());
-        EXPECT_EQ(-5, order.lowest_frame_offset());
-        EXPECT_EQ(7, order.frame_offset_at(1));
-        EXPECT_EQ(6, order.frame_offset_at(2));
-        EXPECT_EQ(-5, order.frame_offset_at(13));
-
+        constexpr int32_t offsets[] = {4, 3, 2, 1, 0, -5, -6, -7, -8, -9};
+        EXPECT_EQ(1 + std::size(offsets), order.size());
+        EXPECT_EQ(4, order.highest_frame_offset());
+        EXPECT_EQ(-9, order.lowest_frame_offset());
         EXPECT_EQ(0u, order.position_for(BytecodeValueLocation::accumulator()));
-        EXPECT_EQ(1u, order.position_for(parameter(*fixture.code_object, 0)));
-        EXPECT_EQ(3u, order.position_for(parameter(*fixture.code_object, 2)));
-        EXPECT_EQ(4u, order.position_for_frame_offset(4));
-        EXPECT_EQ(5u,
-                  order.position_for_frame_offset(FrameHeaderReturnPcOffset));
-        EXPECT_EQ(8u,
-                  order.position_for_frame_offset(FrameHeaderPreviousFpOffset));
-        EXPECT_EQ(9u, order.position_for(local(*fixture.code_object, 0)));
-        EXPECT_EQ(11u, order.position_for(temporary(*fixture.code_object, 0)));
+        for(size_t i = 0; i < std::size(offsets); ++i)
+        {
+            EXPECT_EQ(offsets[i], order.frame_offset_at(i + 1));
+            EXPECT_EQ(i + 1, order.position_for_frame_offset(offsets[i]));
+        }
     }
 
     TEST(JitBytecodeState, MapsOnlyTemporarySlotsToTemporaryIndices)
@@ -149,11 +125,12 @@ namespace cl::jit
         BytecodeStateTracker<TestRef> tracker(*fixture.code_object);
         const BytecodeStateOrder &order = tracker.order();
 
-        EXPECT_EQ(FrameHeaderReturnPcOffset, order.highest_frame_offset());
-        EXPECT_EQ(10u, order.size());
-        EXPECT_EQ(FrameHeaderReturnPcOffset, order.frame_offset_at(1));
-        EXPECT_EQ(FrameHeaderPreviousFpOffset, order.frame_offset_at(4));
-        EXPECT_EQ(-1, order.frame_offset_at(5));
+        EXPECT_EQ(FrameHeaderCompiledReturnPcOffset,
+                  order.highest_frame_offset());
+        EXPECT_EQ(8u, order.size());
+        EXPECT_EQ(FrameHeaderCompiledReturnPcOffset, order.frame_offset_at(1));
+        EXPECT_EQ(FrameHeaderPreviousFpOffset, order.frame_offset_at(2));
+        EXPECT_EQ(-5, order.frame_offset_at(3));
     }
 
     TEST(JitBytecodeState, ReadsSourcesBeforeApplyingMultipleResults)
@@ -246,8 +223,8 @@ namespace cl::jit
     {
         StateFixture fixture;
         BytecodeStateTracker<TestRef> tracker(*fixture.code_object);
-        std::array<TestRef, 14> parameters = {1, 2, 3,  4,  5,  6,  7,
-                                              8, 9, 10, 11, 12, 13, 14};
+        std::array<TestRef, 11> parameters = {1, 2, 3, 4,  5, 6,
+                                              7, 8, 9, 10, 11};
 
         BytecodeState<TestRef> state = tracker.make_state_from_block_parameters(
             std::span<const TestRef>(parameters));
@@ -257,10 +234,10 @@ namespace cl::jit
                   (std::vector<TestRef>(arguments.begin(), arguments.end())));
         EXPECT_EQ(
             1u, tracker.value_at(state, BytecodeValueLocation::accumulator()));
-        EXPECT_EQ(4u,
+        EXPECT_EQ(2u,
                   tracker.value_at(state, parameter(*fixture.code_object, 2)));
-        EXPECT_EQ(11u, tracker.value_at(state, local(*fixture.code_object, 1)));
-        EXPECT_EQ(14u,
+        EXPECT_EQ(8u, tracker.value_at(state, local(*fixture.code_object, 1)));
+        EXPECT_EQ(11u,
                   tracker.value_at(state, temporary(*fixture.code_object, 2)));
     }
 
@@ -268,8 +245,8 @@ namespace cl::jit
     {
         StateFixture fixture;
         BytecodeStateTracker<TestRef> tracker(*fixture.code_object);
-        std::array<TestRef, 14> parameters = {1, 2, 3,  4,  5,  6,  7,
-                                              8, 9, 10, 11, 12, 13, 14};
+        std::array<TestRef, 11> parameters = {1, 2, 3, 4,  5, 6,
+                                              7, 8, 9, 10, 11};
         BytecodeState<TestRef> state = tracker.make_state_from_block_parameters(
             std::span<const TestRef>(parameters));
 
@@ -285,8 +262,7 @@ namespace cl::jit
                 StateFixture fixture;
                 BytecodeStateTracker<TestRef> tracker(*fixture.code_object);
                 std::array<TestRef, 2> parameters = {1, 2};
-                std::array<TestRef, FrameHeaderSize> frame_header = {20, 21, 22,
-                                                                     23};
+                std::array<TestRef, FrameAboveFpSlots> frame_header = {20, 21};
                 (void)tracker.make_entry_state(
                     std::span<const TestRef>(parameters),
                     std::span<const TestRef>(frame_header), 80, 90, 99);
@@ -311,7 +287,7 @@ namespace cl::jit
                 BytecodeStateTracker<TestRef> tracker(*fixture.code_object);
                 BytecodeState<TestRef> state = make_entry_state(tracker);
                 (void)tracker.value_at(state,
-                                       BytecodeValueLocation::stack_slot(-6));
+                                       BytecodeValueLocation::stack_slot(-4));
             }()),
             "frame offset is outside the state order");
 

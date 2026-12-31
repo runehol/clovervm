@@ -3936,7 +3936,7 @@ def replace_equal():
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
-        // The ninth argument at FP + 32 is dead. Only the tenth stays live.
+        // The ninth argument at FP + 16 is dead. Only the tenth stays live.
         for(size_t i = 0; i < 9; ++i)
             builder.emplace_parameter<ParameterInstruction>(entry);
         auto value = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -3952,7 +3952,7 @@ def replace_equal():
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &machine = *output.graph;
-        const StackOffset incoming(40);
+        const StackOffset incoming(24);
         ASSERT_EQ(2u, machine.reference_map_count());
         const auto instructions = machine.normal_entry_block()->instructions();
         for(auto kind: {InstructionKind::PollWithRefMap,
@@ -3974,7 +3974,7 @@ def replace_equal():
                                       &Instruction::kind);
         ASSERT_NE(instructions.end(), load);
         auto reload = (*load).as<RegisterLoadStackInstruction>();
-        EXPECT_EQ(StackOffset(40), reload.source());
+        EXPECT_EQ(StackOffset(24), reload.source());
         EXPECT_EQ(x0, reload.destination());
     }
 
@@ -4233,15 +4233,15 @@ def replace_equal():
         size_t next = 0;
         for(const char *fragment:
             {"poll_with_ref_map {reference_map_id = rm0 [x0, x1, x2, x3, "
-             "x4, x5, x6, x7, [fp + 32]]}",
+             "x4, x5, x6, x7, [fp + 16]]}",
              "managed_call_with_ref_map [",
              "%0@[fp - 32]] {compiled_target = jit0, "
              "interpreter_return_pc_offset = 7, reference_map_id = rm1 "
-             "[[fp - 8], [fp + 32]]}",
+             "[[fp - 8], [fp + 16]]}",
              "poll_with_ref_map {reference_map_id = rm2 [[fp - 8], "
-             "[fp + 32], x0]}",
+             "[fp + 16], x0]}",
              "native_call_with_ref_map [%9@x1] {target = <trusted_handler>, "
-             "reference_map_id = rm3 [[fp - 8], [fp + 32]]}",
+             "reference_map_id = rm3 [[fp - 8], [fp + 16]]}",
              "no_safepoint_call [%10@x1, %8@x2] {target = <trusted_handler>}",
              "managed_closure_call_with_ref_map %1@x20, [%11@x0, %8@x1] "
              "{compiled_target = jit1, interpreter_return_pc_offset = 23, "
@@ -4476,7 +4476,7 @@ def replace_equal():
             output.assignments.input(*first, 8));
         const auto roots = machine.reference_map((*first).reference_map_id());
         ASSERT_EQ(2u, roots.size());
-        const auto parameter = ResolvedLocation::stack(StackOffset(32));
+        const auto parameter = ResolvedLocation::stack(StackOffset(16));
         EXPECT_NE(roots.end(), std::ranges::find(roots, parameter));
         std::optional<StackOffset> spill_load;
         std::optional<StackOffset> incoming_load;

@@ -80,9 +80,9 @@ namespace cl::jit
         }
 
         std::vector<ProgramValueRef> frame_header;
-        frame_header.reserve(FrameHeaderSize);
+        frame_header.reserve(FrameAboveFpSlots);
         for(int32_t frame_offset = FrameHeaderPreviousFpOffset;
-            frame_offset <= FrameHeaderReturnPcOffset; ++frame_offset)
+            frame_offset <= FrameHeaderCompiledReturnPcOffset; ++frame_offset)
         {
             frame_header.push_back(emplace_state_parameter(
                 block, state_tracker_.order().position_for_frame_offset(
@@ -122,8 +122,7 @@ namespace cl::jit
         {
             int32_t frame_offset = order.frame_offset_at(state_position);
             if(frame_offset >= FrameHeaderPreviousFpOffset &&
-               frame_offset <= FrameHeaderReturnPcOffset &&
-               frame_header_value_is_pointer(frame_offset))
+               frame_offset <= FrameHeaderCompiledReturnPcOffset)
             {
                 return ProgramValueRef(
                     builder_.emplace_parameter<ParameterPointerInstruction>(
