@@ -1260,12 +1260,12 @@ namespace cl
         }
         if(!args.receiver.is_not_present())
         {
-            *destination-- = args.receiver;
+            *destination++ = args.receiver;
             --count;
         }
         for(uint32_t i = 0; i < count; ++i)
         {
-            destination[-int32_t(i)] = args.first[-int32_t(i)];
+            destination[i] = args.first[-int32_t(i)];
         }
     }
 
@@ -1280,7 +1280,7 @@ namespace cl
         }
         if(!args.receiver.is_not_present())
         {
-            *destination-- = args.receiver;
+            *destination++ = args.receiver;
             --count;
         }
         if constexpr(Count >= 1)
@@ -1294,7 +1294,7 @@ namespace cl
         {
             if(count == 2)
             {
-                destination[-1] = args.second;
+                destination[1] = args.second;
             }
         }
     }
@@ -1460,8 +1460,7 @@ namespace cl
             }
 
             filled[parameter_idx] = true;
-            keyword_dest_regs[kw_idx] =
-                target_code_object->frame_offset_for_register(parameter_idx);
+            keyword_dest_regs[kw_idx] = parameter_register(parameter_idx);
             assert(keyword_dest_regs[kw_idx] != KeywordDestKwargsDict);
         }
 
@@ -1508,7 +1507,6 @@ namespace cl
             fun.extract()->default_parameters.value();
         assert(maybe_defaults.has_value());
         TValue<Tuple> defaults = maybe_defaults.value();
-        CodeObject *target_code_object = fun.extract()->code_object.extract();
         uint32_t first_default_slot =
             fun.extract()->call_signature.function.first_default_slot;
         uint32_t default_end_slot =
@@ -1526,7 +1524,7 @@ namespace cl
         {
             uint32_t default_idx = param_idx - first_default_slot;
             assert(default_idx < defaults.extract()->size());
-            new_fp[target_code_object->frame_offset_for_register(param_idx)] =
+            new_fp[parameter_register(param_idx)] =
                 defaults.extract()->item_unchecked(default_idx);
         }
     }
@@ -1625,9 +1623,8 @@ namespace cl
     {
         uint32_t n_positional_parameters =
             fun.extract()->call_signature.function.n_positional_parameters;
-        CodeObject *target_code_object = fun.extract()->code_object.extract();
-        new_fp[target_code_object->frame_offset_for_register(
-            n_positional_parameters)] = varargs_tuple.raw_value();
+        new_fp[parameter_register(n_positional_parameters)] =
+            varargs_tuple.raw_value();
     }
 
     static ALWAYSINLINE uint32_t kwargs_parameter_idx(TValue<Function> fun)
@@ -1645,9 +1642,8 @@ namespace cl
                                                    TValue<Function> fun,
                                                    TValue<Dict> kwargs_dict)
     {
-        CodeObject *target_code_object = fun.extract()->code_object.extract();
-        new_fp[target_code_object->frame_offset_for_register(
-            kwargs_parameter_idx(fun))] = kwargs_dict.raw_value();
+        new_fp[parameter_register(kwargs_parameter_idx(fun))] =
+            kwargs_dict.raw_value();
     }
 
     static ALWAYSINLINE void enter_code_object_frame_from_prepared_args(
@@ -1659,8 +1655,8 @@ namespace cl
         Value *new_fp =
             target_code_object->interpreter_frame_pointer(caller_low);
         uint32_t n_args = target_code_object->function_signature.n_parameters;
-        copy_positional_arguments(caller_low - 1, {fp + first_arg_reg, n_args},
-                                  n_args);
+        copy_positional_arguments(new_fp + parameter_register(0),
+                                  {fp + first_arg_reg, n_args}, n_args);
         target_code_object->clear_interpreter_parameter_padding(new_fp);
         assert(is_stack_frame_aligned(new_fp));
         pc += instr_len;
@@ -1718,7 +1714,8 @@ namespace cl
         {
             initialize_missing_default_arguments(new_fp, fun, n_positional);
         }
-        copy_positional_arguments(caller_low - 1, args, n_positional);
+        copy_positional_arguments(new_fp + parameter_register(0), args,
+                                  n_positional);
         return invoke_function_at_new_fp(accumulator, thread, fp, pc, dispatch,
                                          code_object, fun, target_code_object,
                                          new_fp, instr_len);
@@ -1740,7 +1737,8 @@ namespace cl
         Value *caller_low = code_object->interpreter_frame_low(fp);
         Value *new_fp =
             target_code_object->interpreter_frame_pointer(caller_low);
-        copy_positional_arguments(caller_low - 1, args, args.size());
+        copy_positional_arguments(new_fp + parameter_register(0), args,
+                                  args.size());
         return invoke_function_at_new_fp(accumulator, thread, fp, pc, dispatch,
                                          code_object, function,
                                          target_code_object, new_fp, instr_len);
@@ -1843,7 +1841,8 @@ namespace cl
         {
             store_kwargs_argument(new_fp, fun, TValue<Dict>::from_oop(kwargs));
         }
-        copy_positional_arguments(caller_low - 1, args, n_positional);
+        copy_positional_arguments(new_fp + parameter_register(0), args,
+                                  n_positional);
         for(uint32_t idx = 0; idx < n_kw_args; ++idx)
         {
             int32_t dest = cache.keyword_dest_regs[idx];
@@ -1944,10 +1943,8 @@ namespace cl
         StackRoot<Value> live_prefix(thread, positional.prefix);
         if(mode == ExpandedCallMode::PureCollector && !positional.has_prefix())
         {
-            new_fp[target_code->frame_offset_for_register(0)] =
-                positional.tuple.raw_value();
-            new_fp[target_code->frame_offset_for_register(1)] =
-                keywords.raw_value();
+            new_fp[parameter_register(0)] = positional.tuple.raw_value();
+            new_fp[parameter_register(1)] = keywords.raw_value();
         }
         else if(CacheUse == ExpandedCallCacheUse::CallSite &&
                 cache.binding_plan != nullptr &&

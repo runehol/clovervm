@@ -209,10 +209,9 @@ namespace cl
         }
 
         // Finish allocating collectors before populating the outgoing window.
-        CodeObject *code = function.extract()->code_object.extract();
         for(uint32_t idx = 0; idx < positional_fills; ++idx)
         {
-            destination_fp[code->frame_offset_for_register(idx)] =
+            destination_fp[parameter_register(idx)] =
                 positional.item_unchecked(idx);
         }
         size_t keyword_idx = 0;
@@ -222,14 +221,13 @@ namespace cl
             uint32_t destination = plan.keyword_destinations[keyword_idx++];
             if(destination != ExpandedCallBindingPlan::UnmatchedKeyword)
             {
-                destination_fp[code->frame_offset_for_register(destination)] =
-                    entry.value;
+                destination_fp[parameter_register(destination)] = entry.value;
             }
         }
         assert(keyword_idx == plan.keyword_destinations.size());
         for(uint32_t slot: plan.default_slots)
         {
-            destination_fp[code->frame_offset_for_register(slot)] =
+            destination_fp[parameter_register(slot)] =
                 function.extract()
                     ->default_parameters.value()
                     .value()
@@ -238,14 +236,13 @@ namespace cl
         }
         if(signature.has_varargs())
         {
-            destination_fp[code->frame_offset_for_register(
+            destination_fp[parameter_register(
                 signature.n_positional_parameters)] =
                 varargs.value().value().raw_value();
         }
         if(signature.has_kwargs())
         {
-            destination_fp[code->frame_offset_for_register(
-                signature.n_parameters - 1)] =
+            destination_fp[parameter_register(signature.n_parameters - 1)] =
                 collector.value().value().raw_value();
         }
     }
