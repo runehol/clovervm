@@ -452,14 +452,23 @@ namespace cl
                       sizeof(Value) * kDefaultFactoryInlineSlotCount <=
                   kObjectCacheLineBytes - kObjectCacheLineStartOffset);
 
-    static ALWAYSINLINE void enter_frame_from_bound_arguments(
-        Value *&fp, const uint8_t *&pc, CodeObject *&code_object,
-        CodeObject *callee, Value *destination, uint32_t instr_len)
+    static ALWAYSINLINE Value *
+    link_managed_caller(Value *fp, const uint8_t *continuation_pc,
+                        Value *destination)
     {
         Value *new_fp = destination - FrameAboveFpSlots;
         assert(is_stack_frame_aligned(new_fp));
-        fp[FrameHeaderSavedPcOffset] = encode_frame_payload_ptr(pc + instr_len);
+        fp[FrameHeaderSavedPcOffset] =
+            encode_frame_payload_ptr(continuation_pc);
         new_fp[FrameHeaderPreviousFpOffset] = encode_frame_payload_ptr(fp);
+        return new_fp;
+    }
+
+    static ALWAYSINLINE void enter_linked_frame(Value *&fp, const uint8_t *&pc,
+                                                CodeObject *&code_object,
+                                                CodeObject *callee,
+                                                Value *new_fp)
+    {
         new_fp[FrameHeaderCompiledReturnPcOffset] = Value::not_present();
         new_fp[FrameHeaderCodeObjectOffset] = Value::from_oop(callee);
         new_fp[FrameHeaderSavedPcOffset] = Value::not_present();
@@ -1193,13 +1202,12 @@ namespace cl
     }
 #endif
 
-    static ALWAYSINLINE DispatchTableEntry invoke_function(
-        Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
-        void *&dispatch, CodeObject *&code_object, TValue<Function> function,
-        CodeObject *target_code_object, Value *destination, uint32_t instr_len)
+    static ALWAYSINLINE DispatchTableEntry invoke_linked_function(
+        Value &accumulator, Value *&fp, const uint8_t *&pc, void *&dispatch,
+        CodeObject *&code_object, TValue<Function> function,
+        CodeObject *target_code_object, Value *new_fp)
     {
-        enter_frame_from_bound_arguments(
-            fp, pc, code_object, target_code_object, destination, instr_len);
+        enter_linked_frame(fp, pc, code_object, target_code_object, new_fp);
         accumulator = function.raw_value();
 
 #if defined(__aarch64__)
@@ -1216,6 +1224,17 @@ namespace cl
 #else
         return nullptr;
 #endif
+    }
+
+    static ALWAYSINLINE DispatchTableEntry invoke_function(
+        Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
+        void *&dispatch, CodeObject *&code_object, TValue<Function> function,
+        CodeObject *target_code_object, Value *destination, uint32_t instr_len)
+    {
+        Value *new_fp = link_managed_caller(fp, pc + instr_len, destination);
+        return invoke_linked_function(accumulator, fp, pc, dispatch,
+                                      code_object, function, target_code_object,
+                                      new_fp);
     }
 
     static ALWAYSINLINE uint32_t bound_positional_count(uint32_t n_args,
@@ -1649,8 +1668,8 @@ namespace cl
         uint32_t n_args = target_code_object->function_signature.n_parameters;
         copy_positional_arguments(destination, {fp + first_arg_reg, n_args},
                                   n_args);
-        enter_frame_from_bound_arguments(
-            fp, pc, code_object, target_code_object, destination, instr_len);
+        Value *new_fp = link_managed_caller(fp, pc + instr_len, destination);
+        enter_linked_frame(fp, pc, code_object, target_code_object, new_fp);
     }
 
     template <typename Arguments>
