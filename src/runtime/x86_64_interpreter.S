@@ -8,8 +8,8 @@
 #define HIDDEN(name) .hidden name
 #endif
 
-// Successful reservation only. Keep live dispatch on the managed stack
-// until stack limits, failure recovery and native entry are in place.
+// Live dispatch stays on the managed stack until native walking and
+// failure recovery are in place.
 .text
 .p2align 2
 // Leave the return slot untouched. Binding cannot walk the stack or
@@ -38,6 +38,58 @@
 #include "runtime/call_reservation.def"
 #undef CL_IMPLICIT_RESERVATION
 #undef CL_RESERVATION
+
+// The second musttail supplies the tagged function and bound vector.
+// The instruction after the machine call identifies an interpreted caller.
+.globl SYM(cl_interpreter_call)
+HIDDEN(SYM(cl_interpreter_call))
+SYM(cl_interpreter_call):
+    addq $8, %rsp                 // Discard the unused binder return slot.
+    movq CL_FUNCTION_CODE_OBJECT(%r12), %rdi
+    call *CL_CODE_CALL_ENTRY(%rdi)
+.globl SYM(cl_interpreter_resume)
+HIDDEN(SYM(cl_interpreter_resume))
+SYM(cl_interpreter_resume):
+    movq %rax, %r12
+    movq %rbp, %r13
+    movq -16(%rbp), %rdi
+    movl CL_CODE_BELOW_FP_SLOTS(%rdi), %ecx
+    negq %rcx
+    leaq (%rbp,%rcx,8), %rsp
+    leaq SYM(cl_interpreter_marker)(%rip), %r11
+    pushq %r11
+    jmp SYM(op_resume_interpreter)
+
+// Adopt the vector above the machine record. The C++ Enter handler
+// initializes the ordinary slots and continuation pair before polling.
+.globl SYM(cl_interpreter_enter)
+HIDDEN(SYM(cl_interpreter_enter))
+SYM(cl_interpreter_enter):
+    pushq %rbp
+    movq %rsp, %rbp
+    movl CL_CODE_BELOW_FP_SLOTS(%rdi), %ecx
+    negq %rcx
+    leaq (%rbp,%rcx,8), %rsp
+    movq %rdi, -16(%rbp)
+    movq $2, -8(%rbp)            // Value::not_present()
+    movq %rbp, %r13
+    leaq SYM(cl_interpreter_marker)(%rip), %r11
+    pushq %r11
+    jmp SYM(op_enter_interpreter)
+
+// Leave the arguments in place. The caller restores its own stack extent.
+.globl SYM(cl_interpreter_return)
+HIDDEN(SYM(cl_interpreter_return))
+SYM(cl_interpreter_return):
+    movq %r12, %rax
+    movq %rbp, %rsp
+    popq %rbp
+    ret
+
+.globl SYM(cl_interpreter_marker)
+HIDDEN(SYM(cl_interpreter_marker))
+SYM(cl_interpreter_marker):
+    ud2
 
 #if defined(__ELF__)
 .section .note.GNU-stack,"",%progbits

@@ -94,6 +94,20 @@ SYM(cl_probe_return_pc):
     mov x30, x9
     ret
 
+// Stand in for the VM's C++ endpoints. Record machine state before any
+// compiler prologue and tail-jump through the probe thread's callbacks.
+.globl SYM(op_enter_interpreter)
+SYM(op_enter_interpreter):
+    snapshot 0
+    ldr x9, [x25]
+    br x9
+
+.globl SYM(op_resume_interpreter)
+SYM(op_resume_interpreter):
+    snapshot 72
+    ldr x9, [x25, #8]
+    br x9
+
 .globl SYM(cl_probe_marker)
 #if defined(__ELF__)
 .hidden cl_probe_marker

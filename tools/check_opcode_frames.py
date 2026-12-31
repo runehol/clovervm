@@ -12,9 +12,9 @@ OPCODE_SYMBOL_RE = re.compile(
     r"^(?P<address>[0-9a-fA-F]+)\s+\S+\s+"
     r"(?P<demangled>(?:cl::Value )?cl::(?P<name>op_[A-Za-z0-9_]+)(?:<.+>)?\(.*\))$"
 )
-# Assembly calls binders by their C names. Mach-O prefixes them with "_".
-BINDER_SYMBOL_RE = re.compile(
-    r"^[0-9a-fA-F]+\s+[tT]\s+(?P<demangled>_?(?P<name>op_(?:adapt|bind)_[A-Za-z0-9_]+))$"
+# Assembly calls handlers by their C names. Mach-O prefixes them with "_".
+C_HANDLER_SYMBOL_RE = re.compile(
+    r"^[0-9a-fA-F]+\s+[tT]\s+(?P<demangled>_?(?P<name>op_(?:(?:adapt|bind)_[A-Za-z0-9_]+|(?:enter|resume)_interpreter)))$"
 )
 INSTRUCTION_RE = re.compile(
     r"^\s*(?:[0-9a-fA-F]+:)?\s*(?:[0-9a-fA-F]{8,16}\s+)?"
@@ -58,7 +58,7 @@ def find_opcode_symbols(binary: Path, nm: str) -> list[OpcodeSymbol]:
     for raw, demangled in zip(raw_symbols, demangled_symbols):
         if "(.cold" in demangled:
             continue
-        match = OPCODE_SYMBOL_RE.match(demangled) or BINDER_SYMBOL_RE.match(demangled)
+        match = OPCODE_SYMBOL_RE.match(demangled) or C_HANDLER_SYMBOL_RE.match(demangled)
         if not match:
             continue
         raw_parts = raw.split()

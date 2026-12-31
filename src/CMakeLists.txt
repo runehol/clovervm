@@ -477,6 +477,8 @@ endif()
 
 if(CL_ARCH)
     target_sources(libclovervm_objects PRIVATE runtime/${CL_ARCH}_interpreter.S)
+    set_property(SOURCE bytecode/code_object_builder.cpp APPEND PROPERTY
+        COMPILE_DEFINITIONS CL_HAS_INTERPRETER_STUBS)
 endif()
 
 if(APPLE AND CL_AARCH64)

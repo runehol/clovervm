@@ -8,8 +8,8 @@
 #define HIDDEN(name) .hidden name
 #endif
 
-// Successful reservation only. Keep live dispatch on the managed stack
-// until stack limits, failure recovery and native entry are in place.
+// Live dispatch stays on the managed stack until native walking and
+// failure recovery are in place.
 .text
 .p2align 2
 .macro reserve entry, binder
@@ -36,6 +36,56 @@
 #include "runtime/call_reservation.def"
 #undef CL_IMPLICIT_RESERVATION
 #undef CL_RESERVATION
+
+// The second musttail supplies the tagged function and bound vector.
+// The instruction after the machine call identifies an interpreted caller.
+.globl SYM(cl_interpreter_call)
+HIDDEN(SYM(cl_interpreter_call))
+SYM(cl_interpreter_call):
+    ldr x24, [x20, #CL_FUNCTION_CODE_OBJECT]
+    ldr x16, [x24, #CL_CODE_CALL_ENTRY]
+    blr x16
+.globl SYM(cl_interpreter_resume)
+HIDDEN(SYM(cl_interpreter_resume))
+SYM(cl_interpreter_resume):
+    mov x20, x0
+    mov x21, x29
+    ldur x24, [x29, #-16]
+    ldr w10, [x24, #CL_CODE_BELOW_FP_SLOTS]
+    sub x11, x29, x10, lsl #3
+    mov sp, x11
+    adr x30, SYM(cl_interpreter_marker)
+    b SYM(op_resume_interpreter)
+
+// Adopt the vector above the machine record. The C++ Enter handler
+// initializes the ordinary slots and continuation pair before polling.
+.globl SYM(cl_interpreter_enter)
+HIDDEN(SYM(cl_interpreter_enter))
+SYM(cl_interpreter_enter):
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    ldr w10, [x24, #CL_CODE_BELOW_FP_SLOTS]
+    sub x11, x29, x10, lsl #3
+    mov sp, x11
+    mov x10, #2                  // Value::not_present()
+    stp x24, x10, [x29, #-16]
+    mov x21, x29
+    adr x30, SYM(cl_interpreter_marker)
+    b SYM(op_enter_interpreter)
+
+// Leave the arguments in place. The caller restores its own stack extent.
+.globl SYM(cl_interpreter_return)
+HIDDEN(SYM(cl_interpreter_return))
+SYM(cl_interpreter_return):
+    mov x0, x20
+    mov sp, x29
+    ldp x29, x30, [sp], #16
+    ret
+
+.globl SYM(cl_interpreter_marker)
+HIDDEN(SYM(cl_interpreter_marker))
+SYM(cl_interpreter_marker):
+    brk #0
 
 #if defined(__ELF__)
 .section .note.GNU-stack,"",%progbits

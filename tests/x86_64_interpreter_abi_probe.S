@@ -85,6 +85,18 @@ L_probe_reserved:
     popq %rbp
     ret
 
+// Stand in for the VM's C++ endpoints. Record machine state before any
+// compiler prologue and tail-jump through the probe thread's callbacks.
+.globl SYM(op_enter_interpreter)
+SYM(op_enter_interpreter):
+    snapshot 0
+    jmp *(%rsi)
+
+.globl SYM(op_resume_interpreter)
+SYM(op_resume_interpreter):
+    snapshot 72
+    jmp *8(%rsi)
+
 .globl SYM(cl_probe_marker)
 #if defined(__ELF__)
 .hidden cl_probe_marker

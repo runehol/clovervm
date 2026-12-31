@@ -1077,7 +1077,7 @@ It exits by tail jump, so the stub need not copy the marker. The call stub
 discards the unused word before `call`. On reservation failure restore the
 original SP and marker before resuming dispatch or unwinding.
 
-The interpreted callee uses `leave` to discard its frame and restore RBP.
+The interpreted callee resets RSP to RBP and pops the caller's RBP.
 `ret` consumes the genuine PC exactly where `call` pushed it. A future
 x86-64 vector thunk can load register arguments and leave the vector
 in place too. Neither path needs to relocate the PC.
@@ -1085,7 +1085,8 @@ in place too. Neither path needs to relocate the PC.
 ```asm
 op_return:
     mov     rax, r12
-    leave
+    mov     rsp, rbp
+    pop     rbp
     ret
 
 .Lresume_interpreter:

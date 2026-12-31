@@ -79,6 +79,12 @@ namespace cl
 
     using DispatchTableEntry = Value(INTERP_CC *)(PARAMS);
 
+    // The native entry and resume stubs use the machine record at fp[0:2]
+    // and the tagged code and empty PC immediately below it.
+    static_assert(FrameHeaderPreviousFpOffset == 0 &&
+                  FrameHeaderCompiledReturnPcOffset == 1 &&
+                  FrameHeaderCodeObjectOffset == -2 &&
+                  FrameHeaderSavedPcOffset == -1 && value_not_present == 2);
     static_assert(CL_FUNCTION_ARGUMENT_BYTES ==
                   offsetof(Function, call_signature.function.argument_bytes));
     static_assert(sizeof(FunctionSignature::argument_bytes) == 4);
@@ -3334,7 +3340,7 @@ namespace cl
 // Prevent replacement of the slot stores with a fill helper.
 #pragma clang attribute push(__attribute__((no_builtin)), apply_to = function)
     template <const BytecodeFormatInfo &Layout>
-    static INTERP_CC Value op_enter(PARAMS)
+    static ALWAYSINLINE INTERP_CC Value op_enter(PARAMS)
     {
         START(Layout.length());
         int32_t n_slots = read_operand<Layout, 0>(pc);
@@ -3366,6 +3372,16 @@ namespace cl
             MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
         }
         COMPLETE();
+    }
+
+    // Finalization guarantees an unprefixed Enter. The next bytecode goes
+    // through the active dispatch table, including instruction tracing.
+    extern "C" INTERP_CC Value op_enter_interpreter(PARAMS)
+    {
+        pc = code_object->code.data();
+        assert(*pc == uint8_t(Bytecode::Enter));
+        MUSTTAIL return op_enter<bytecode_info(Bytecode::Enter).format_info()>(
+            ARGS);
     }
 #pragma clang attribute pop
 
@@ -7559,9 +7575,10 @@ namespace cl
         __builtin_unreachable();
     }
 
-    extern "C" INTERP_CC Value cl_aarch64_jit_reenter_interpreter(PARAMS)
+    extern "C" INTERP_CC Value op_resume_interpreter(PARAMS)
     {
-        load_bytecode_state(fp, pc, code_object);
+        pc = decode_frame_payload_ptr<const uint8_t *>(
+            fp[FrameHeaderSavedPcOffset]);
         DispatchTable *active_dispatch_table = thread->active_dispatch();
         dispatch = reinterpret_cast<void *>(active_dispatch_table);
         if(unlikely(thread->safepoint_requested()))
@@ -7571,6 +7588,12 @@ namespace cl
 
         DispatchTableEntry dispatch_fun = active_dispatch_table->table[*pc];
         MUSTTAIL return dispatch_fun(ARGS);
+    }
+
+    extern "C" INTERP_CC Value cl_aarch64_jit_reenter_interpreter(PARAMS)
+    {
+        code_object = fp[FrameHeaderCodeObjectOffset].get_ptr<CodeObject>();
+        MUSTTAIL return op_resume_interpreter(ARGS);
     }
 
     Value run_interpreter(Value *fp, CodeObject *code_object, uint32_t start_pc,

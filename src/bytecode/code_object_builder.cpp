@@ -13,6 +13,13 @@
 
 namespace cl
 {
+#ifdef CL_HAS_INTERPRETER_STUBS
+    extern "C" PRESERVE_NONE Value cl_interpreter_enter(Value, Value *,
+                                                        const uint8_t *, void *,
+                                                        CodeObject *,
+                                                        ThreadState *);
+#endif
+
     JumpTarget::~JumpTarget()
     {
         if(std::uncaught_exceptions() > 0 ||
@@ -1399,6 +1406,9 @@ namespace cl
         write_operand(code_obj->code.data(),
                       bytecode_info(Bytecode::Enter).format_info().operand(0),
                       n_slots);
+#ifdef CL_HAS_INTERPRETER_STUBS
+        code_obj->interpreter_call_entry = cl_interpreter_enter;
+#endif
         finalized = true;
         return Expected<CodeObject *>::ok(code_obj);
     }
