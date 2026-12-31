@@ -1,11 +1,13 @@
 #include "builtin_types/float.h"
 #include "bytecode/code_object_builder.h"
 #include "memory/managed_frame_roots.h"
+#include "runtime/exception_handling.h"
 #include "runtime/native_stack.h"
 #include "test_helpers.h"
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <iterator>
 
@@ -85,4 +87,35 @@ TEST(NativeStackDeathTest, RejectsBrokenLinks)
     EXPECT_DEATH(walk.visit_interpreted_frames(visit), "");
     record[0] = encode_frame_payload_ptr(std::end(record));
     EXPECT_DEATH(walk.visit_interpreted_frames(visit), "");
+}
+
+TEST(NativeStack, CountsOnlyCallsDiscardedBeforeTheCatchingFrame)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObject *code = context.compile_file(L"pass\n");
+    ASSERT_GE(code->code.size(), 3u);
+    const uint8_t *base = code->code.data();
+    code->exception_table = {{0, 1, 2}};
+
+    // Model recursive calls. Only the outermost call is protected. Its
+    // saved continuation is immediately past the protected range.
+    constexpr size_t depth = 511;
+    alignas(FrameAlignmentBytes) Value frames[depth + 1][FrameHeaderSize]{};
+    Value *outer = frames[depth] + FrameBelowFpSlots;
+    for(size_t i = 0; i <= depth; ++i)
+    {
+        Value *fp = frames[depth - i] + FrameBelowFpSlots;
+        fp[FrameHeaderCodeObjectOffset] = Value::from_oop(code);
+        fp[FrameHeaderSavedPcOffset] =
+            encode_frame_payload_ptr(base + (i == 0 ? 1 : 2));
+        if(i != 0)
+            fp[FrameHeaderPreviousFpOffset] = encode_frame_payload_ptr(
+                frames[depth - i + 1] + FrameBelowFpSlots);
+        ExceptionalTarget target =
+            resolve_exceptional_frame_exit(fp, i == 0 ? base : base + 1, code);
+        ASSERT_EQ(target.discarded_frames, i);
+        ASSERT_EQ(target.fp, outer);
+        ASSERT_EQ(target.interpreted_pc, base + 2);
+    }
 }

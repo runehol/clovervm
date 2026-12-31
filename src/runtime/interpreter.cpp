@@ -131,15 +131,11 @@ namespace cl
 #define A_OR_B_NOT_SMI()                                                       \
     (((a.as.integer | b.as.integer) & value_not_smi_mask) != 0)
 
-    [[maybe_unused]] static NOINLINE ExceptionalTarget
-    resolve_exceptional_frame_exit(ThreadState *thread, Value *fp,
-                                   const uint8_t *pc, CodeObject *code_object);
-
     NOINLINE INTERP_CC Value propagate_pending_exception(PARAMS)
     {
         assert(thread->has_pending_exception());
         ExceptionalTarget target =
-            resolve_exceptional_frame_exit(thread, fp, pc, code_object);
+            resolve_exceptional_frame_exit(fp, pc, code_object);
         fp = target.fp;
         code_object = target.code_object;
         pc = target.interpreted_pc;
@@ -536,12 +532,10 @@ namespace cl
         COMPLETE();
     }
 
-    [[maybe_unused]] static NOINLINE ExceptionalTarget
-    resolve_exceptional_frame_exit(ThreadState *thread, Value *fp,
-                                   const uint8_t *pc, CodeObject *code_object)
+    NOINLINE ExceptionalTarget resolve_exceptional_frame_exit(
+        Value *fp, const uint8_t *pc, CodeObject *code_object)
     {
-        assert(thread->has_pending_exception());
-
+        uintptr_t discarded_frames = 0;
         const uint8_t *continuation_pc = pc + 1;
         for(;;)
         {
@@ -563,10 +557,11 @@ namespace cl
                 return {
                     fp, code_object,
                     code_object->interpreted_pc_for_offset(entry->handler_pc),
-                    nullptr};
+                    discarded_frames};
             }
 
             restore_frame_header(fp, continuation_pc, code_object);
+            ++discarded_frames;
         }
     }
 
