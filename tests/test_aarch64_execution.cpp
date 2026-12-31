@@ -2313,7 +2313,7 @@ def run(): return reduce(subtract, [10, 2, 3])
         uint32_t slot = scope->register_slot_index_for_write(thread, name);
         builder.set_n_freevars(1);
         uint32_t copy_pc = builder.emit_copy_free_vars(0).value();
-        builder.emit_load_cell_checked(0, slot).value();
+        builder.emit_load_cell_checked(0, local_register(slot)).value();
         builder.emit_return(0).value();
         CodeObject *code = builder.finalize().value();
         auto compilation = compile_jit_code(*thread, *code);

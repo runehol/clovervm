@@ -289,8 +289,9 @@ namespace cl::jit
             scope,
             context.vm().get_or_create_interned_string_value(L"<snapshot>"));
         code.configure_positional_function(0);
-        RegisterIndex local = scope->register_slot_index_for_write(
-            context.thread(), interned_string(context.thread(), L"local"));
+        RegisterIndex local =
+            local_register(scope->register_slot_index_for_write(
+                context.thread(), interned_string(context.thread(), L"local")));
         JumpTarget handler(&code);
         {
             CodeObjectBuilder::TemporaryReg t(code, 2);
@@ -1197,10 +1198,8 @@ namespace cl::jit
                                            temporaries[0], temporaries[1])
                     .value();
             fixture.code_builder.emit_return(0).value();
-            first_offset =
-                fixture.code_builder.frame_offset_for_register(temporaries[0]);
-            second_offset =
-                fixture.code_builder.frame_offset_for_register(temporaries[1]);
+            first_offset = temporaries[0];
+            second_offset = temporaries[1];
         }
         ControlFlowGraph *graph = fixture.translate();
         Block *entry = graph->normal_entry_block();
@@ -1400,8 +1399,10 @@ namespace cl::jit
         TranslatorFixture fixture;
         fixture.code_builder.n_parameters() = 1;
         fixture.code_builder.n_positional_parameters() = 1;
-        fixture.code_builder.emit_ldar(0, 0).value();
-        fixture.code_builder.emit_operator_reg(0, Bytecode::Add, 0).value();
+        fixture.code_builder.emit_ldar(0, parameter_register(0)).value();
+        fixture.code_builder
+            .emit_operator_reg(0, Bytecode::Add, parameter_register(0))
+            .value();
         fixture.code_builder.emit_return(0).value();
 
         ControlFlowGraph *graph = fixture.translate();
@@ -1855,9 +1856,17 @@ namespace cl::jit
             CompilationSession session(*context.thread());
             auto graph_builder = GraphBuilder::core(session);
             code.configure_positional_function(method_call ? 4 : 3);
-            uint32_t call_pc =
-                method_call ? code.emit_call_method_expanded(0, 0, 2).value()
-                            : code.emit_call_expanded(0, 0, 1).value();
+            uint32_t call_pc;
+            {
+                CodeObjectBuilder::TemporaryReg args(code, code.n_parameters());
+                for(uint32_t i = 0; i < args.size(); ++i)
+                    code.emit_mov(0, args[i], parameter_register(i)).value();
+                call_pc =
+                    method_call
+                        ? code.emit_call_method_expanded(0, args[0], args[2])
+                              .value()
+                        : code.emit_call_expanded(0, args[0], args[1]).value();
+            }
             code.emit_return(0).value();
             CoreBytecodeTranslator translator(
                 context.vm(), *code.finalize().value(), graph_builder);
@@ -1927,7 +1936,7 @@ namespace cl::jit
         TranslatorFixture fixture;
         fixture.code_builder.n_parameters() = 1;
         fixture.code_builder.n_positional_parameters() = 1;
-        fixture.code_builder.emit_ldar(0, 0).value();
+        fixture.code_builder.emit_ldar(0, parameter_register(0)).value();
         fixture.code_builder.emit_to_bool(0).value();
         fixture.code_builder.emit_return(0).value();
 

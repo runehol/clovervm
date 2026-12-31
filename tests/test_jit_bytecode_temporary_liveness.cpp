@@ -37,8 +37,8 @@ namespace cl::jit
 
     TEST_F(JitBytecodeTemporaryLiveness, LocalsOnly)
     {
-        code.emit_mov_smi(0, 0, 1).value();
-        code.emit_ldar(0, 0).value();
+        code.emit_mov_smi(0, local_register(0), 1).value();
+        code.emit_ldar(0, local_register(0)).value();
         code.emit_return(0).value();
         CodeObject *object = code.finalize().value();
         ASSERT_EQ(0u, object->n_temporaries);
