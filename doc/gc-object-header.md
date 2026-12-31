@@ -22,7 +22,7 @@ byte 2 now holds generation.
 The current target platforms are little-endian, so the byte at offset zero also
 contains the low eight bits of a pointer stored over the header word. This
 representation requires 64-bit pointers and valid VM object-pointer encodings:
-32-byte allocation strides with address tag `0x08` or `0x10`. In particular,
+32-byte allocation strides with address tag `0x08`, `0x10` or `0x18`. In particular,
 the low three address bits are clear. These requirements must be
 checked explicitly when implemented; this is not an endian-neutral wire format.
 
@@ -57,8 +57,8 @@ auto generation = forwarded ? static_cast<HeapGenerationState>(state_byte & 0x03
 
 All bit numbers here are zero-based. The pointer-tag bits are bits four and
 five when counting from one; reusing their discriminator frees `0x04` for
-NonMoving. Normal headers must keep `0x18` clear. A forwarded target has exactly
-one valid pointer tag (`0x08` or `0x10`), not both. The broad discriminator tests
+NonMoving. Normal headers must keep `0x18` clear. A forwarded target has one of
+three pointer encodings (`0x08`, `0x10` or `0x18`). The broad discriminator tests
 for a pointer tag independently of generation validity; generation zero remains
 invalid in either form. Zero-filled storage is not a valid normal header.
 
@@ -74,7 +74,7 @@ std::memcpy(this, &encoded, sizeof(encoded));
 
 Reading uses `memcpy` into `uintptr_t`, clears only bits 0--1, and converts back to
 `HeapObject *`. All other pointer bits survive exactly, including address tags
-`0x10` and `0x08` and address bits 6--7. On a forwarded header those upper byte
+`0x18`, `0x10` and `0x08` and address bits 6--7. On a forwarded header those upper byte
 bits belong to the address. The accessor must not clear them.
 There is no inactive-union access or pointer-typed alias of normal fields.
 
@@ -87,7 +87,7 @@ Resolve forwarding before asking about the current logical object's placement.
 
 NonMoving is independent of generation, remembered state, native layout,
 immutability, and the pointer value's address tag. A collectible pointer keeps
-its `0x10` offset when copied to stable storage. Immortals use `0x08`.
+its `0x10` or `0x18` offset when copied to stable storage. Immortals use `0x08`.
 Non-moving objects still participate in tracing, weak liveness, and barriers.
 
 The VM sets NonMoving on every collectible object in stable storage and

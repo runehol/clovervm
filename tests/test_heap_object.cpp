@@ -137,10 +137,11 @@ TEST(HeapObjectHeader, ForwardingPreservesGenerationAndRecoversExactPointer)
     for(size_t offset = 0; offset < target_storage.size(); offset += 8)
     {
         // Synthetic aligned pointer values are never dereferenced.
-        // Only VM-tagged targets are admissible. Exercise both tags and all
+        // Only VM-tagged targets are admissible. Exercise all tags and all
         // higher low-byte address bits, including bits 6--7.
         uintptr_t tag = offset & value_tag_mask;
-        if(tag != value_collectible_ptr_tag && tag != value_immortal_ptr_tag)
+        if(tag != value_collectible_ptr_tag && tag != value_immortal_ptr_tag &&
+           tag != value_identity_ptr_tag)
         {
             continue;
         }
@@ -240,7 +241,7 @@ TEST(HeapObjectHeaderDeathTest, ForwardingRequiresAMovableSourceAndTaggedTarget)
     EXPECT_DEATH(source.install_forwarding_target(nullptr),
                  "target != nullptr");
     alignas(32) std::array<std::byte, 32> storage;
-    for(size_t offset: {size_t{0}, size_t{17}, size_t{24}})
+    for(size_t offset: {size_t{0}, size_t{17}, size_t{25}})
     {
         auto *invalid = reinterpret_cast<HeapObject *>(storage.data() + offset);
         EXPECT_DEATH(source.install_forwarding_target(invalid), "tag ==");
@@ -254,7 +255,7 @@ TEST(HeapObjectHeaderDeathTest, ForwardingRequiresAMovableSourceAndTaggedTarget)
 TEST(HeapObjectHeaderDeathTest, ForwardingTargetRejectsMalformedPointerTags)
 {
     HeapHeader source(NativeLayoutId::TestOnly);
-    for(uint8_t state: {uint8_t{0x19}, uint8_t{0x15}})
+    for(uint8_t state: {uint8_t{0x1d}, uint8_t{0x15}})
     {
         set_state_byte(source, state);
         EXPECT_TRUE(source.is_forwarded());

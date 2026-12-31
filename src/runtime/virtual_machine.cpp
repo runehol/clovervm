@@ -674,11 +674,10 @@ namespace cl
         return result;
     }
 
-    BumpSpace &VirtualMachine::make_young_space()
+    BumpSpace &VirtualMachine::make_young_space(size_t offset)
     {
         return *young_spaces.emplace_back(std::make_unique<BumpSpace>(
-            slab_pool, value_collectible_ptr_tag,
-            &collection_policy_.nursery_pressure()));
+            slab_pool, offset, &collection_policy_.nursery_pressure()));
     }
 
     StableHeap *VirtualMachine::make_stable_heap()
@@ -787,7 +786,10 @@ namespace cl
     void VirtualMachine::reset_young_spaces()
     {
         for(const auto &thread: threads)
+        {
             thread->young_allocator_.reset_after_collection();
+            thread->value_allocator_.reset_after_collection();
+        }
         for(const auto &space: young_spaces)
             if(space->is_retired())
                 space->release_retired_slabs();
@@ -804,7 +806,7 @@ namespace cl
 
             // The current old heap receives survivors and is never a source.
             gc::EvacuationSources sources(spaces);
-            gc::EvacuationDestinations destinations(old_heap,
+            gc::EvacuationDestinations destinations(old_heap, old_values,
                                                     *stable_heaps.front());
             auto placement = [](HeapObject *) {
                 return gc::CopyDestination::Old;
@@ -833,15 +835,18 @@ namespace cl
     {
         gc::StableSpaces selected(stable_heap_inventory());
         BumpHeap next_old(slab_pool, value_collectible_ptr_tag);
+        BumpHeap next_values(slab_pool, value_identity_ptr_tag);
         {
             std::vector<gc::EvacuationSource> spaces;
-            spaces.reserve(young_spaces.size() + 1);
+            spaces.reserve(young_spaces.size() + 2);
             for(const auto &young: young_spaces)
                 spaces.push_back({young.get(), HeapGenerationState::Young});
+            spaces.push_back({&old_values.space(), HeapGenerationState::Old});
             spaces.push_back({&old_heap.space(), HeapGenerationState::Old});
             gc::EvacuationSources sources(spaces);
-            gc::EvacuationDestinations destinations(
-                next_old, *stable_heaps.front(), &sample.promoted_bytes);
+            gc::EvacuationDestinations destinations(next_old, next_values,
+                                                    *stable_heaps.front(),
+                                                    &sample.promoted_bytes);
             auto placement = [](HeapObject *) {
                 return gc::CopyDestination::Old;
             };
@@ -861,8 +866,9 @@ namespace cl
         // The source flags are clear and all source borrows have ended.
         // Size the spare destination before returning the source slabs.
         slab_pool.set_full_collection_cache_target(
-            next_old.ordinary_slab_count());
+            next_old.ordinary_slab_count() + next_values.ordinary_slab_count());
         old_heap = std::move(next_old);
+        old_values = std::move(next_values);
         reset_young_spaces();
     }
 
@@ -893,7 +899,8 @@ namespace cl
             sample.young_allocated_bytes += space->accounted_bytes();
         for(const auto &thread: threads)
             sample.young_allocated_bytes +=
-                thread->young_allocator_.active_bytes();
+                thread->young_allocator_.active_bytes() +
+                thread->value_allocator_.active_bytes();
         for(const auto &heap: stable_heaps)
             sample.stable_allocated_bytes += heap->allocated_bytes();
         sample.stable_allocated_bytes -=
@@ -906,20 +913,19 @@ namespace cl
         auto start = CollectionClock::now();
         if(kind == CollectionKind::Minor)
         {
-            auto before = old_heap.bytes_used();
+            auto before = old_bytes();
             run_minor_collection(start);
-            sample.promoted_bytes = old_heap.bytes_used() - before;
+            sample.promoted_bytes = old_bytes() - before;
         }
         else
         {
             assert(kind == CollectionKind::Full);
             run_full_collection(sample, start);
-            sample.old_copied_bytes =
-                old_heap.bytes_used() - sample.promoted_bytes;
+            sample.old_copied_bytes = old_bytes() - sample.promoted_bytes;
         }
         sample.collection_duration =
             duration_cast<nanoseconds>(CollectionClock::now() - start);
-        sample.old_bytes_after = old_heap.bytes_used();
+        sample.old_bytes_after = old_bytes();
         for(const auto &heap: stable_heaps)
             sample.stable_bytes_after += heap->bytes_used();
         collection_policy_.completed(sample);

@@ -9,6 +9,7 @@
 #include "object_model/attribute_descriptor.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
+#include "object_model/identity.h"
 #include "object_model/native_function.h"
 #include "object_model/overflow_slots.h"
 #include "object_model/shape.h"
@@ -186,7 +187,7 @@ namespace cl
             return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"object.__eq__ expects an object receiver");
         }
-        return self == other ? Value::True() : Value::NotImplemented();
+        return python_is(self, other) ? Value::True() : Value::NotImplemented();
     }
 
     [[nodiscard]] static Value

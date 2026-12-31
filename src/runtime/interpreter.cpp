@@ -1,4 +1,5 @@
 #include "runtime/interpreter.h"
+#include "object_model/identity.h"
 #include "runtime/expanded_call.h"
 
 #include "api/extension_handle.h"
@@ -4328,8 +4329,7 @@ namespace cl
         Value a = fp[reg];
         Value b = accumulator;
 
-        accumulator =
-            (a.as.integer == b.as.integer) ? Value::True() : Value::False();
+        accumulator = python_is(a, b) ? Value::True() : Value::False();
         COMPLETE();
     }
 
@@ -4340,8 +4340,7 @@ namespace cl
         RegisterIndex reg = read_operand<Layout, 0>(pc);
         Value a = fp[reg];
         Value b = accumulator;
-        accumulator =
-            (a.as.integer != b.as.integer) ? Value::True() : Value::False();
+        accumulator = !python_is(a, b) ? Value::True() : Value::False();
         COMPLETE();
     }
 

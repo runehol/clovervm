@@ -145,7 +145,8 @@ namespace cl::jit
             return result;
         }
 
-        size_t first_conditional_branch_index(const PublishedCode &code)
+        size_t conditional_branch_index(const PublishedCode &code,
+                                        size_t skip = 0)
         {
             const void *instructions = reinterpret_cast<const void *>(
                 code.entry().bits_for_indirect_target());
@@ -156,6 +157,11 @@ namespace cl::jit
                 if((instruction_at(instructions, index) & 0xff000010u) ==
                    0x54000000u)
                 {
+                    if(skip != 0)
+                    {
+                        --skip;
+                        continue;
+                    }
                     return index;
                 }
             }
@@ -467,7 +473,7 @@ def delete_equality():
         Call call = reinterpret_cast<Call>(
             code.value().code.execute_address().bits_for_indirect_target());
 
-        YoungBumpAllocator &young = thread->young_allocator_for_testing();
+        YoungBumpAllocator &young = thread->value_allocator_for_testing();
         constexpr size_t capacity = DefaultSlabSize - value_ptr_granularity;
         for(size_t i = 0; i <= capacity / sizeof(Float) &&
                           young.active_bytes() != capacity - sizeof(Float);
@@ -1176,7 +1182,7 @@ def delete_equality():
             EXPECT_EQ(0x14000000u | offset, instruction_at(instructions, from));
         };
         expect_jump(words - 2, 0);
-        expect_jump(words - 1, first_conditional_branch_index(code) + 1);
+        expect_jump(words - 1, conditional_branch_index(code) + 1);
         EXPECT_EQ(static_cast<uint64_t>(Value::True().as.integer),
                   execute_published_jit(
                       code, {static_cast<uint64_t>(Value::True().as.integer)}));
@@ -2991,6 +2997,39 @@ invoke(100, 0)
                   fixture.call(L"is_same", Value::None(), Value::True()));
     }
 
+    TEST(AArch64Execution, FloatIdentityComparesAllBitsInValuesAndBranches)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def same(a, b):
+    return a is b
+def different(a, b):
+    if a is not b:
+        return 1
+    return 0
+)");
+        ASSERT_TRUE(fixture.jit_compile(L"same"));
+        ASSERT_TRUE(fixture.jit_compile(L"different"));
+        ThreadState *thread = fixture.thread();
+        auto box = [&](uint64_t bits) {
+            return thread->make_object_value<Float>(
+                std::bit_cast<double>(bits));
+        };
+        constexpr uint64_t nan = 0x7ff8000000000042;
+        StackRoot<TValue<Float>> lhs(thread, box(nan));
+        for(uint64_t bits:
+            {nan, uint64_t(nan + 1), uint64_t(nan | (uint64_t{1} << 63))})
+        {
+            StackRoot<TValue<Float>> rhs(thread, box(bits));
+            ASSERT_NE(lhs.raw_value(), rhs.raw_value());
+            EXPECT_EQ(bits == nan ? Value::True() : Value::False(),
+                      fixture.call(L"same", lhs.raw_value(), rhs.raw_value()));
+            EXPECT_EQ(
+                Value::from_smi(bits != nan),
+                fixture.call(L"different", lhs.raw_value(), rhs.raw_value()));
+        }
+    }
+
     TEST(AArch64Execution, CompilesPythonIsNot)
     {
         PythonJitExecutionFixture fixture;
@@ -3307,7 +3346,7 @@ def replace_equal():
     TEST(AArch64Execution, PreservesFloatIdentityAcrossBranches)
     {
         PythonJitExecutionFixture fixture;
-        fixture.execute_module(L"def distinct(a, b, flag):\n"
+        fixture.execute_module(L"def recomputed(a, b, flag):\n"
                                L"    if flag is True:\n"
                                L"        x = a + b\n"
                                L"        y = a + b\n"
@@ -3334,22 +3373,20 @@ def replace_equal():
         StackRoot<TValue<Float>> rhs(
             fixture.thread(), fixture.thread()->make_object_value<Float>(1.25));
 
-        EXPECT_EQ(Value::False(), fixture.call(L"distinct", lhs.raw_value(),
-                                               rhs.raw_value(), Value::True()));
-        EXPECT_EQ(Value::False(),
-                  fixture.call(L"distinct", lhs.raw_value(), rhs.raw_value(),
-                               Value::False()));
+        EXPECT_EQ(Value::True(), fixture.call(L"recomputed", lhs.raw_value(),
+                                              rhs.raw_value(), Value::True()));
+        EXPECT_EQ(Value::True(), fixture.call(L"recomputed", lhs.raw_value(),
+                                              rhs.raw_value(), Value::False()));
         EXPECT_EQ(Value::True(), fixture.call(L"aliased", lhs.raw_value(),
                                               rhs.raw_value(), Value::True()));
         EXPECT_EQ(Value::True(), fixture.call(L"aliased", lhs.raw_value(),
                                               rhs.raw_value(), Value::False()));
 
-        ASSERT_TRUE(fixture.jit_compile(L"distinct"));
-        EXPECT_EQ(Value::False(), fixture.call(L"distinct", lhs.raw_value(),
-                                               rhs.raw_value(), Value::True()));
-        EXPECT_EQ(Value::False(),
-                  fixture.call(L"distinct", lhs.raw_value(), rhs.raw_value(),
-                               Value::False()));
+        ASSERT_TRUE(fixture.jit_compile(L"recomputed"));
+        EXPECT_EQ(Value::True(), fixture.call(L"recomputed", lhs.raw_value(),
+                                              rhs.raw_value(), Value::True()));
+        EXPECT_EQ(Value::True(), fixture.call(L"recomputed", lhs.raw_value(),
+                                              rhs.raw_value(), Value::False()));
 
         ASSERT_TRUE(fixture.jit_compile(L"aliased"));
         EXPECT_EQ(Value::True(), fixture.call(L"aliased", lhs.raw_value(),
@@ -3426,7 +3463,8 @@ def replace_equal():
             void on_machine_code(const PublishedCode &code) override
             {
                 EXPECT_FALSE(machine.empty());
-                first_conditional_branch = first_conditional_branch_index(code);
+                // Skip the two local branches in the identity predicate.
+                comparison_branch = conditional_branch_index(code, 2);
                 emitted_unconditional_branch_count =
                     unconditional_branch_count(code);
             }
@@ -3437,7 +3475,7 @@ def replace_equal():
             size_t move_count = 0;
             size_t machine_unconditional_branch_count = 0;
             size_t emitted_unconditional_branch_count = 0;
-            size_t first_conditional_branch = 0;
+            size_t comparison_branch = 0;
         };
 
         PythonJitExecutionFixture fixture;
@@ -3457,7 +3495,7 @@ def replace_equal():
         EXPECT_EQ(2u, observer.move_count);
         EXPECT_EQ(1u, observer.machine_unconditional_branch_count);
         EXPECT_EQ(0u, observer.emitted_unconditional_branch_count);
-        EXPECT_EQ(1u, observer.first_conditional_branch);
+        EXPECT_EQ(9u, observer.comparison_branch);
 
         Value if_true = Value::from_smi(19);
         Value if_false = Value::from_smi(23);
@@ -3474,10 +3512,11 @@ def replace_equal():
         public:
             void on_machine_code(const PublishedCode &code) override
             {
-                first_conditional_branch = first_conditional_branch_index(code);
+                // Skip the two local branches in the identity predicate.
+                comparison_branch = conditional_branch_index(code, 2);
             }
 
-            size_t first_conditional_branch = 0;
+            size_t comparison_branch = 0;
         };
 
         PythonJitExecutionFixture fixture;
@@ -3489,7 +3528,7 @@ def replace_equal():
         Observer observer;
         ASSERT_TRUE(
             fixture.jit_compile(L"choose", JitCompilerOptions{&observer}));
-        EXPECT_EQ(4u, observer.first_conditional_branch);
+        EXPECT_EQ(12u, observer.comparison_branch);
 
         Value fallback = Value::from_smi(23);
         EXPECT_EQ(fallback, fixture.call(L"choose", Value::None(),
@@ -5173,7 +5212,7 @@ def replace_equal():
                                       no_runtime_targets());
             ASSERT_TRUE(emission);
             const PublishedCode &code = emission.value();
-            size_t index = first_conditional_branch_index(code);
+            size_t index = conditional_branch_index(code, 2);
             if(use == Use::MovedCondition)
             {
                 ASSERT_EQ(InstructionKind::RegisterMove,
@@ -5181,9 +5220,10 @@ def replace_equal():
                 ASSERT_EQ(ResolvedLocation::reg(x3),
                           assignments.input(terminal,
                                             terminal.condition_operand_index));
-                // CMP, boolean materialization, MOV, TST, branch. The old
-                // register still holds the same value, so check TST's Rn.
-                ASSERT_EQ(6u, index);
+                // Identity comparison, boolean materialization, MOV, TST,
+                // branch. The old register still holds the same value, so check
+                // TST's Rn.
+                ASSERT_EQ(14u, index);
                 const void *instructions = reinterpret_cast<const void *>(
                     code.entry().bits_for_indirect_target());
                 EXPECT_EQ(x3.number(),
@@ -5191,7 +5231,7 @@ def replace_equal():
             }
             else
             {
-                EXPECT_EQ(use == Use::BranchOnly ? 1u : 4u, index);
+                EXPECT_EQ(use == Use::BranchOnly ? 9u : 12u, index);
             }
             uint64_t a = static_cast<uint64_t>(Value::from_smi(7).as.integer);
             uint64_t b = static_cast<uint64_t>(Value::from_smi(8).as.integer);

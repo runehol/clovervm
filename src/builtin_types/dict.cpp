@@ -10,6 +10,7 @@
 #include "memory/root.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
+#include "object_model/identity.h"
 #include "object_model/native_function.h"
 #include "object_model/property_storage.h"
 #include "object_model/shape.h"
@@ -2324,7 +2325,7 @@ namespace cl
                 Entry entry = items[entry_status];
                 if(entry.hash == hash_smi)
                 {
-                    if(entry.key == key)
+                    if(python_is(entry.key, key))
                     {
                         return Expected<size_t>::ok(probe.hash_idx);
                     }
@@ -2384,7 +2385,7 @@ namespace cl
                 Entry entry = items[entry_status];
                 if(entry.hash == hash_smi)
                 {
-                    if(entry.key == key)
+                    if(python_is(entry.key, key))
                     {
                         return Expected<int32_t>::ok(entry_status);
                     }
@@ -2440,7 +2441,7 @@ namespace cl
                 Entry entry = items[entry_status];
                 if(entry.hash == hash_smi)
                 {
-                    if(entry.key == key)
+                    if(python_is(entry.key, key))
                     {
                         return Expected<int64_t>::ok(
                             static_cast<int64_t>(probe.hash_idx));

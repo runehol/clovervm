@@ -10,8 +10,12 @@
 | Validated against | Collection and allocation policy at `b47c67f1` |
 | Supersedes | N/A |
 
-The VM uses one young bump heap per thread for movable collectible allocations
-and a shared old bump heap for survivors. Collectible layouts that require a
+The prototype uses two young bump spaces per thread and two shared old
+bump heaps per VM. One of each pair holds exact builtin floats at offset 24.
+The other holds ordinary movable objects, including float subclasses, at
+offset 16. See
+[D-0023](decision-log.md#d-0023-use-binary64-bits-for-exact-float-identity).
+Collectible layouts that require a
 fixed address use `StableHeap`. Immortals use a separate bump heap. The
 [collection policy](generational-copying-gc.md#heap-ownership-and-allocation)
 specifies which heaps supply sources and destinations.
@@ -24,9 +28,11 @@ slabs for reuse. The allocator that takes a slab from the pool
 calls `initialize_bump` or `initialize_stable` before using it.
 
 `StableHeap` uses the collectible offset (16 bytes, `value_collectible_ptr_tag`)
-for ordinary and dedicated slabs. The VM passes the immortal offset (8 bytes,
+for ordinary and dedicated slabs. A separate 32-byte stable size class
+preserves offset 24 when copying an exact float to stable storage.
+The VM passes the immortal offset (8 bytes,
 `value_immortal_ptr_tag`) to its shared, lazily created `BumpHeap`. These
-[offsets](value-representation.md#tag-table) describe storage lifetime.
+[offsets](value-representation.md#tag-table) encode storage class and value identity.
 The VM serializes immortal slab acquisition and byte reservation.
 Object construction runs after releasing the mutex. The ordinary and immortal allocators share
 one VM slab pool.
@@ -73,9 +79,11 @@ adding a dispatch to the allocation path.
 ## Moving heap
 
 Each allocator acquires an ordinary slab on construction. A thread embeds
-its young [cursor](../src/memory/bump_cursor.h) and borrows a VM-owned
-`BumpSpace`. Old and immortal [heaps](../src/memory/bump_heap.h) embed
-both. The space holds the slab inventory and the identity of the current
+two young [cursors](../src/memory/bump_cursor.h), each borrowing a VM-owned
+`BumpSpace`. The extra cursor retains one additional 64 KiB slab per live
+thread. The corresponding old heap retains another per VM.
+Old and immortal [heaps](../src/memory/bump_heap.h) embed both the cursor
+and its space. The space holds the slab inventory and the identity of the current
 ordinary slab. Only the cursor holds its allocation position and limit.
 
 Small reservations advance the cursor inline. On refill, the space accounts
@@ -86,7 +94,7 @@ Thread exit adds the final extent to the space's total and discards the
 cursor. Collection sums the accounted bytes of every young space and the
 active extents of live threads.
 
-Young and old heaps both use the collectible offset. Young and stable
+Young and old spaces preserve the same two offsets. Young and stable
 slab acquisitions charge separate VM-wide 4 MiB budgets. Old and immortal
 heaps charge neither. A minor resets only nursery pressure. A full
 collection resets both. Cursor advances within a slab incur no charge.
@@ -103,8 +111,9 @@ has copied the survivors and completed strong and weak reference repair, the
 VM resets each live nursery in place. It keeps the ordinary cursor slab
 without charging it again and releases the remaining slabs. The VM
 releases all nursery slabs of retired threads. Individual objects need no separate
-release step. A minor appends survivors to the old heap. A full collection
-also evacuates the old heap and retires its source slabs.
+release step. A minor appends each survivor to the old heap matching its
+pointer tag. A full collection evacuates both old heaps into a fresh pair
+and retires both source inventories.
 
 ## Stable heap
 

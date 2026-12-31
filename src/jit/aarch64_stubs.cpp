@@ -61,6 +61,7 @@ namespace cl::jit
             // Only the canonical class's permanently rooted, nonmoving shape
             // survives here. Never retain the representative young object.
             Float *sample = thread.make_object_raw<Float>(0.0);
+            assert(Value::from_oop(sample).is_value_identity_ptr());
             assert(!sample->is_forwarded() && !sample->is_non_moving() &&
                    is_young(sample->generation_state()));
             assert(sample->get_shape() ==
@@ -72,12 +73,12 @@ namespace cl::jit
             std::memcpy(words, sample, sizeof(words));
             constexpr XRegister result(0), header(16), temp(17),
                 ts = AArch64ThreadStateRegister;
-            constexpr size_t current = ThreadState::young_cursor_offset() +
+            constexpr size_t current = ThreadState::value_cursor_offset() +
                                        BumpCursor::current_offset();
             constexpr size_t end =
-                ThreadState::young_cursor_offset() + BumpCursor::end_offset();
+                ThreadState::value_cursor_offset() + BumpCursor::end_offset();
             Label slow = a.emitter().make_label();
-            // Both bounds have the collectible tag and differ by whole
+            // Both bounds have the value-identity tag and differ by whole
             // granules.
             a.ldr(result, ts, current);
             a.ldr(temp, ts, end);

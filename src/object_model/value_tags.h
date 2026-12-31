@@ -16,7 +16,7 @@ namespace cl
       The tag bits are divided as follows:
 
           bit 4 (0x10): collectible pointer
-          bit 3 (0x08): immortal pointer
+          bit 3 (0x08): immortal if bit 4 is clear, value identity otherwise
           bit 2 (0x04): boolean tag
           bits 1-0:    other special values
 
@@ -35,13 +35,15 @@ namespace cl
           0x25: NotImplemented
           0x26: Ellipsis
           0x08: immortal pointer
-          0x10: collectible pointer
+          0x10: ordinary collectible pointer
+          0x18: collectible value-identity pointer (exact builtin Float)
     */
     static constexpr uint64_t value_tag_bits = 5;
     static constexpr uint64_t value_tag_mask = 0x1f;
     static constexpr uint64_t value_ptr_granularity = value_tag_mask + 1;
     static constexpr uint64_t value_collectible_ptr_tag = 0x10;
     static constexpr uint64_t value_immortal_ptr_tag = 0x08;
+    static constexpr uint64_t value_identity_ptr_tag = 0x18;
     static constexpr uint64_t value_special_mask = 0x07;
     static constexpr uint64_t value_boolean_tag = 0x04;
     static constexpr uint64_t value_none = 0x01;
@@ -52,6 +54,7 @@ namespace cl
     static constexpr uint64_t value_truthy_mask = 0xffffffffffffffe0ull;
     static constexpr uint64_t value_ptr_mask =
         value_collectible_ptr_tag | value_immortal_ptr_tag;
+    static_assert(value_identity_ptr_tag == value_ptr_mask);
     static constexpr uint64_t value_not_smi_mask = value_tag_mask;
     static constexpr uint64_t value_not_smi_or_boolean_mask =
         value_tag_mask & ~value_boolean_tag;

@@ -614,14 +614,28 @@ forms. Other math functions, including `log2`/`log10` conversion and broader
 math prerequisites for the builtin numeric subset used by
 `statistics.geometric_mean`.
 
+### Exact float identity
+
+CloverVM follows [PyPy's float identity rule](https://doc.pypy.org/cpython_differences.html#object-identity-of-primitive-values-is-and-id).
+Two exact floats with identical binary64 bits are identical even if allocated
+separately. Signed zeros are distinct under `is` and equal under `==`.
+Float subclasses retain allocation identity. CloverVM has no builtin `id()`.
+
+For `a = float("nan")` and `b = float("nan")` with matching bits, numeric
+equality is false in both VMs. CPython gives the two objects different
+identities. CloverVM reports `a is b` and `a in [b]`, stores one key in
+`{a: 1, b: 2}` and returns only the NaN mode for `statistics.multimode([a, b, 1])`.
+CPython retains two keys and all three modes. Different NaN signs or payloads
+still give different identities. The C API `clover_is` follows Python identity.
+
 ### Float NaNs use a canonical hash
 
 All builtin float NaNs hash to `0x02e3779b97f4a7c1`, regardless of sign, payload,
 or object address. This avoids common small-integer, boolean, zero, and infinity
 hashes and keeps hashes stable across relocation without extra object
 storage. Float subclasses inherit this behavior unless they override `__hash__`.
-Distinct NaN objects remain distinct dictionary keys; lookup checks identity
-before numeric equality. Tuples containing NaNs inherit the hash collisions.
+Dictionary lookup checks bit identity for exact NaNs before numeric equality.
+Tuples containing NaNs inherit the hash collisions.
 
 Modern CPython instead uses an object-identity hash for NaNs. CloverVM accepts
 collisions, including potentially quadratic insertion for many distinct NaN

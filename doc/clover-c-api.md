@@ -358,8 +358,8 @@ Conversion helpers set a pending exception on failure and return
 `clover_propagate_error(ctx)`.
 
 `clover_is` compares the underlying managed values for Python `is`
-identity. It must not compare handle storage addresses once handles become
-indirect.
+identity. Exact builtin floats compare by all binary64 bits, including NaN
+payloads and the sign of zero. Handle storage addresses play no role.
 
 ### Masked integer conversion and read-only byte borrowing
 

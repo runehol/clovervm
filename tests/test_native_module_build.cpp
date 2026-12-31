@@ -565,6 +565,19 @@ TEST(NativeModuleBuild, ImportingNativeExtensionPopulatesModuleGlobals)
               context.thread()->call_clovervm_function(
                   is_identical_function.value(), first_string, second_string));
 
+    Value left_nan =
+        context.thread()
+            ->make_object_value<Float>(std::numeric_limits<double>::quiet_NaN())
+            .raw_value();
+    Value right_nan =
+        context.thread()
+            ->make_object_value<Float>(std::numeric_limits<double>::quiet_NaN())
+            .raw_value();
+    ASSERT_NE(left_nan, right_nan);
+    EXPECT_EQ(Value::from_smi(1),
+              context.thread()->call_clovervm_function(
+                  is_identical_function.value(), left_nan, right_nan));
+
     TValue<String> double_constant_name =
         context.vm().get_or_create_interned_string_value(L"double_constant");
     Value double_constant =
@@ -823,12 +836,12 @@ TEST(NativeModuleBuild, BorrowedHandlesFollowSlotRewritesAcrossReentry)
     ASSERT_FALSE(extension.has_exception());
     StackRoot<TValue<Float>> original(thread,
                                       thread->make_object_value<Float>(1.0));
-    StackRoot<TValue<CodeObject>> replacement(
-        thread, test::make_stable_test_code(*thread));
-    EXPECT_EQ(replacement.raw_value(),
-              thread->call_clovervm_function(
-                  extension.value(), original.raw_value(), callback.value(),
-                  replacement.raw_value()));
+    StackRoot<TValue<Float>> replacement(thread,
+                                         thread->make_object_value<Float>(4.0));
+    Value result = thread->call_clovervm_function(
+        extension.value(), original.raw_value(), callback.value(),
+        replacement.raw_value());
+    EXPECT_EQ(replacement.raw_value(), result);
 }
 
 TEST(NativeModuleBuild, ExtensionCallCanOverflowIndirectHandleStorage)

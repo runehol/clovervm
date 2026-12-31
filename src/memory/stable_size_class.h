@@ -2,6 +2,7 @@
 #define CL_STABLE_SIZE_CLASS_H
 
 #include "memory/slab_allocator.h"
+#include "object_model/value_tags.h"
 
 #include <absl/functional/function_ref.h>
 
@@ -20,7 +21,8 @@ namespace cl
     {
     public:
         StableSizeClass(SlabPool &pool, size_t stride,
-                        AllocationPressure *pressure = nullptr);
+                        AllocationPressure *pressure = nullptr,
+                        size_t offset = value_collectible_ptr_tag);
         ~StableSizeClass();
 
         StableSizeClass(const StableSizeClass &) = delete;
@@ -55,6 +57,7 @@ namespace cl
         SlabPool &pool;
         AllocationPressure *pressure;
         size_t stride;
+        size_t offset;
         std::vector<SlabAllocator *> slabs;
         std::vector<SlabAllocator *> available_slabs;
         SlabAllocator *current_slab = nullptr;

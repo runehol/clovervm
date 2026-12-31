@@ -807,15 +807,15 @@ The iterator fallback calls a VM-owned hidden Python helper that performs:
 
 ```python
 for item in container:
-    if item == needle:
+    if item is needle or item == needle:
         return True
 return False
 ```
 
 The sequence fallback is selected only when `__iter__` is missing and
 `__getitem__` is present. It calls a separate VM-owned hidden helper that
-indexes from zero until `IndexError` or `StopIteration`, comparing each item
-with ordinary equality. If `__iter__` exists and raises at runtime, membership
+indexes from zero until `IndexError` or `StopIteration`, checking Python identity
+before ordinary equality for each item. If `__iter__` exists and raises at runtime, membership
 does not fall through to sequence indexing.
 
 The VM captures both helpers during bootstrap and deletes their names from the

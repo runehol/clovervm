@@ -43,11 +43,12 @@ TEST(GCEvacuationDestinations, PreparesHeadersAndPreservesExactFloatPayloads)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
     SlabPool pool;
-    BumpHeap sources(pool, value_collectible_ptr_tag);
+    BumpHeap sources(pool, value_identity_ptr_tag);
     BumpHeap old(pool, value_collectible_ptr_tag);
+    BumpHeap values(pool, value_identity_ptr_tag);
     StableHeap non_moving(pool);
     auto cleanup = test::retire_stable_on_exit(non_moving);
-    EvacuationDestinations destinations(old, non_moving);
+    EvacuationDestinations destinations(old, values, non_moving);
     for(uint64_t bits:
         {uint64_t{0}, uint64_t{0x8000000000000000},
          uint64_t{0x3ff8000000000000}, uint64_t{1},
@@ -70,6 +71,7 @@ TEST(GCEvacuationDestinations, PreparesHeadersAndPreservesExactFloatPayloads)
             for(Float *copy: {ordinary, fixed})
             {
                 EXPECT_NE(source, copy);
+                EXPECT_TRUE(heap_ptr_has_value_identity(copy));
                 EXPECT_EQ(bits, std::bit_cast<uint64_t>(copy->value()));
                 EXPECT_EQ(HeapGenerationState::Old, copy->generation_state());
                 EXPECT_EQ(copy == fixed, copy->is_non_moving());
@@ -82,10 +84,10 @@ TEST(GCEvacuationDestinations, PreparesHeadersAndPreservesExactFloatPayloads)
                                              sizeof(HeapObject),
                                          sizeof(Float) - sizeof(HeapObject)));
             }
-            EXPECT_TRUE(contains_address(old, ordinary));
+            EXPECT_TRUE(contains_address(values, ordinary));
             EXPECT_FALSE(contains_address(non_moving, ordinary));
             EXPECT_TRUE(contains_address(non_moving, fixed));
-            EXPECT_FALSE(contains_address(old, fixed));
+            EXPECT_FALSE(contains_address(values, fixed));
             EXPECT_EQ(0, std::memcmp(before.data(), source, before.size()));
         }
     }
@@ -109,9 +111,10 @@ TEST(GCEvacuationDestinations, CopiesDynamicExtents)
         }
         {
             BumpHeap old(pool, value_collectible_ptr_tag);
+            BumpHeap values(pool, value_identity_ptr_tag);
             StableHeap non_moving(pool);
             auto cleanup = test::retire_stable_on_exit(non_moving);
-            EvacuationDestinations destinations(old, non_moving);
+            EvacuationDestinations destinations(old, values, non_moving);
             auto *ordinary =
                 static_cast<Tuple *>(destinations.copy_to_old(source));
             auto *fixed =
@@ -144,19 +147,20 @@ TEST(GCEvacuationDestinations, BorrowsPopulatedSpacesAcrossGrowthAndTeardown)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
     SlabPool pool;
-    BumpHeap sources(pool, value_collectible_ptr_tag);
+    BumpHeap sources(pool, value_identity_ptr_tag);
     auto *source =
         construct_object<Float>(sources, context.vm().float_class(), 1.5);
     OverflowSlots *overflow =
         context.thread()->make_internal_raw<OverflowSlots>(0u, 2u);
     source->overflow_storage = overflow;
     BumpHeap old(pool, value_collectible_ptr_tag);
+    BumpHeap values(pool, value_identity_ptr_tag);
     StableHeap non_moving(pool);
     auto cleanup = test::retire_stable_on_exit(non_moving);
     Float *first_old;
     Float *first_fixed;
     {
-        EvacuationDestinations first(old, non_moving);
+        EvacuationDestinations first(old, values, non_moving);
         first_old = static_cast<Float *>(first.copy_to_old(source));
         first_fixed = static_cast<Float *>(first.copy_to_stable(source));
     }
@@ -165,17 +169,17 @@ TEST(GCEvacuationDestinations, BorrowsPopulatedSpacesAcrossGrowthAndTeardown)
     std::memcpy(before_old.data(), first_old, before_old.size());
     std::memcpy(before_fixed.data(), first_fixed, before_fixed.size());
     {
-        EvacuationDestinations next(old, non_moving);
+        EvacuationDestinations next(old, values, non_moving);
         for(size_t index = 0; index < 3; ++index)
         {
             // Force new mappings, without constructing additional VM objects.
-            (void)old.allocate(DefaultSlabSize + 1);
+            (void)values.allocate(DefaultSlabSize + 1);
             (void)non_moving.allocate(DefaultSlabSize + 1);
             HeapObject *ordinary = next.copy_to_old(source);
             HeapObject *fixed = next.copy_to_stable(source);
             EXPECT_NE(first_old, ordinary);
             EXPECT_NE(first_fixed, fixed);
-            EXPECT_TRUE(contains_address(old, ordinary));
+            EXPECT_TRUE(contains_address(values, ordinary));
             EXPECT_TRUE(contains_address(non_moving, fixed));
         }
     }

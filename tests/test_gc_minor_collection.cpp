@@ -59,6 +59,8 @@ namespace
     {
         auto check = [&] {
             for(auto *heap: {&thread->young_allocator_for_testing().space(),
+                             &thread->value_allocator_for_testing().space(),
+                             &vm.old_values_for_testing().space(),
                              &vm.old_heap_for_testing().space()})
                 heap->visit_slabs([](const SlabAllocator &slab) {
                     EXPECT_EQ(EvacuationSourceKind::None,
@@ -973,6 +975,9 @@ def replace(exc, value):
         ASSERT_TRUE(context.collect_at_safepoint());
         for(int live_threads: {1, 2})
         {
+            // Acquire both threads' nursery slabs before measuring stable
+            // pressure.
+            auto *fresh = vm.make_new_thread();
             auto *other = vm.make_new_thread();
             vm.set_allocation_budget_for_testing(2 * DefaultSlabSize);
             // The new thread's first stable slot acquires a fresh slab.
@@ -991,7 +996,6 @@ def replace(exc, value):
             }
 
             // A second stable slab crosses only if the first charge survived.
-            auto *fresh = vm.make_new_thread();
             ASSERT_FALSE(vm.safepoint_requests().pending());
             (void)fresh->make_internal_raw<HandleChunk>();
             ASSERT_TRUE(vm.safepoint_requests().requested(

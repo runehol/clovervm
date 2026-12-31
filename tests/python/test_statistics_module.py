@@ -90,7 +90,9 @@ for function in (s.mode, s.multimode):
     raises(TypeError, function, [{}])
 
 nan = float("nan")
-other_nan = float("nan")
+same_bits = float("nan")
+assert s.multimode([nan, same_bits, 1]) == [nan]
+other_nan = -nan
 assert s.mode([nan, nan, 1]) is nan
 assert s.mode([nan, other_nan, 1]) is nan
 result = s.multimode([nan, other_nan, 1])

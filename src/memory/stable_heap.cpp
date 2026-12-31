@@ -29,6 +29,7 @@ namespace cl
 
     StableHeap::StableHeap(SlabPool &pool, AllocationPressure *pressure)
         : pool(pool), pressure(pressure),
+          values(pool, MinStride, pressure, value_identity_ptr_tag),
           classes([&pool,
                    pressure]<size_t... Index>(std::index_sequence<Index...>) {
               return std::array<StableSizeClass, ClassCount>{
@@ -60,6 +61,7 @@ namespace cl
     void StableHeap::visit_slabs(
         absl::FunctionRef<void(const SlabAllocator &)> visitor) const
     {
+        values.visit_slabs(visitor);
         for(const StableSizeClass &size_class: classes)
         {
             size_class.visit_slabs(visitor);
@@ -73,6 +75,7 @@ namespace cl
     void StableHeap::visit_mutable_slabs(
         absl::FunctionRef<void(SlabAllocator &)> visitor)
     {
+        values.visit_mutable_slabs(visitor);
         for(StableSizeClass &size_class: classes)
         {
             size_class.visit_mutable_slabs(visitor);
@@ -89,6 +92,7 @@ namespace cl
         {
             retired_bytes_ += size_class.apply_sweep();
         }
+        retired_bytes_ += values.apply_sweep();
         std::erase_if(oversized_slabs, [&](SlabAllocator *slab) {
             if(!slab->is_participating_in_collection())
             {

@@ -64,7 +64,8 @@ for fn in (equal, unequal, slice.__eq__, slice.__ne__):
 
 nan = float('nan')
 assert slice(nan) == slice(nan)
-assert slice(nan) != slice(float('nan'))
+assert slice(nan) == slice(float('nan'))
+assert slice(nan) != slice(-nan)
 shared = object()
 assert slice(shared) == slice(shared)
 assert slice(object()) != slice(object())

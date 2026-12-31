@@ -72,6 +72,7 @@ rationale that remains clear from those sources.
 | D-0020 | Separate allocation type from storage identity | Accepted |
 | D-0021 | Allow one mutator per isolate and multiple isolates per process | Accepted |
 | D-0022 | Keep managed allocation non-collecting and poll cooperatively | Accepted |
+| D-0023 | Use binary64 bits for exact float identity | Experimental |
 
 ## D-0001: Compile Whole Functions Rather Than Hot Traces
 
@@ -1343,3 +1344,44 @@ demonstrated at allocation sites.
 - [Native rooting policies](native-rooting-policies.md#choosing-a-root)
 - [Native safepoint poll](../src/runtime/thread_state.h)
 - [CloverLint allocation loops](../tools/cloverlint/DESIGN.md#allocation-loops)
+
+## D-0023: Use Binary64 Bits for Exact Float Identity
+
+**Status:** Experimental
+
+**Recorded:** 2026-12-30
+
+Two exact builtin floats have the same Python identity if and only if their
+stored IEEE 754 binary64 bits match. This follows [PyPy's float identity
+rule](https://doc.pypy.org/cpython_differences.html#object-identity-of-primitive-values-is-and-id).
+Float subclasses keep allocation identity. Numeric comparisons and hashing
+retain their existing rules.
+
+A JIT can carry an exact float across a join or recover it from a side exit
+without retaining a particular box. The cost is a deliberate difference from
+CPython for independently created floats, especially NaNs. Identical NaN
+bits denote one dictionary key and one group in statistics counting, even
+though numeric equality is false. Different signs or payloads remain distinct.
+
+The prototype reserves pointer encoding `0x18` for collectible values with
+value identity. Only exact floats use it. Offset-24 allocation and
+tag-preserving evacuation keep pointers directly dereferenceable. After
+raw equality fails, testing both pointer bits in the intersection of the
+operands rejects all other pairs without reading either object. A shape
+check would load metadata for unrelated objects. Interning would add a
+lookup to float construction.
+
+The prototype uses separate bump heaps. Revisit that choice if partially
+occupied slabs or extra nursery pressure cost more than the avoided loads.
+The identity rule can survive a change of allocator.
+
+Physical reference comparisons remain available to the collector and VM.
+Any extension of this tag to another type must revise both the runtime and
+generated comparison before admitting that type. A future `id()` must agree
+with this rule.
+
+### References
+
+- [Value representation](value-representation.md#heap-pointers)
+- [Python differences](python-deviations.md#exact-float-identity)
+- [Semantic IR plan](jit-semantic-ir-virtual-representations.md#identity-and-materialization)

@@ -113,10 +113,12 @@ namespace cl::jit
         tagged_value_set_bit(value_not_implemented) |
         tagged_value_set_bit(value_ellipsis) |
         tagged_value_set_bit(value_immortal_ptr_tag) |
-        tagged_value_set_bit(value_collectible_ptr_tag);
+        tagged_value_set_bit(value_collectible_ptr_tag) |
+        tagged_value_set_bit(value_identity_ptr_tag);
     constexpr uint32_t pointer_tagged_value_set_bits =
         tagged_value_set_bit(value_immortal_ptr_tag) |
-        tagged_value_set_bit(value_collectible_ptr_tag);
+        tagged_value_set_bit(value_collectible_ptr_tag) |
+        tagged_value_set_bit(value_identity_ptr_tag);
 
     class TaggedValueSet
     {

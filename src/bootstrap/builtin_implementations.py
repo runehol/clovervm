@@ -259,7 +259,7 @@ def _clover_dict_new(cls, *args, **kwargs):
 
 def _clover_iter_membership_fallback(container, needle):
     for item in container:
-        if item == needle:
+        if item is needle or item == needle:
             return True
     return False
 
@@ -285,7 +285,7 @@ def _clover_sequence_membership_fallback(container, needle):
             return False
         except StopIteration:
             return False
-        if item == needle:
+        if item is needle or item == needle:
             return True
         idx += 1
 

@@ -911,10 +911,12 @@ TEST(SlabPool, FullCollectionResizesCacheWithLiveOrdinarySlabs)
         ASSERT_TRUE(context.collect_at_safepoint());
         ASSERT_TRUE(context.collect_at_safepoint());
         size_t ordinary = 0;
-        vm.old_heap_for_testing().visit_slabs([&](SlabAllocator &slab) {
-            if(slab.size() == DefaultSlabSize)
-                ++ordinary;
-        });
+        for(auto *heap:
+            {&vm.old_heap_for_testing(), &vm.old_values_for_testing()})
+            heap->visit_slabs([&](SlabAllocator &slab) {
+                if(slab.size() == DefaultSlabSize)
+                    ++ordinary;
+            });
         ASSERT_GT(ordinary, floor);
         EXPECT_EQ(ordinary, pool.empty_slab_cache_size_for_testing());
     }

@@ -3,6 +3,7 @@
 #include "memory/bump_heap.h"
 #include "memory/heap_object_copy.h"
 #include "object_model/heap_object.h"
+#include "object_model/heap_ptr.h"
 
 #include <cassert>
 
@@ -14,11 +15,13 @@ namespace cl::gc
         assert(source != nullptr && !source->is_non_moving());
         bool promoted = promoted_bytes_ && source->generation_state() ==
                                                HeapGenerationState::Young;
-        size_t before = promoted ? old_.bytes_used() : 0;
-        HeapObject *copy = copy_object_bytes(&old_, source);
+        BumpHeap &destination =
+            heap_ptr_has_value_identity(source) ? values_ : old_;
+        size_t before = promoted ? destination.bytes_used() : 0;
+        HeapObject *copy = copy_object_bytes(&destination, source);
         // The cursor delta includes padding and any uncopied object tail.
         if(promoted)
-            *promoted_bytes_ += old_.bytes_used() - before;
+            *promoted_bytes_ += destination.bytes_used() - before;
         copy->set_generation_state(HeapGenerationState::Old);
         return copy;
     }

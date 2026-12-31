@@ -708,12 +708,15 @@ for value in (first, second, float('nan'), float('inf') - float('inf')):
 class F(float):
     pass
 assert hash(F(second)) == nan_hash
-assert first is not second
+assert (first is second) is same_bits
+assert first is float('nan')
+if same_bits:
+    second = -first
 values = {first: 1, second: 2}
 assert len(values) == 2
 assert values[first] == 1
 assert values[second] == 2
-assert float('nan') not in values
+assert values[float('nan')] == 1
 values[first] = 3
 assert len(values) == 2
 assert values[first] == 3
@@ -722,7 +725,7 @@ assert first in values
 assert second not in values
 keys = []
 for i in range(40):
-    keys.append(float('nan'))
+    keys.append(F(float('nan')))
 values = {}
 for i in range(len(keys)):
     values[keys[i]] = i
@@ -743,6 +746,17 @@ True
             0xfff0000000000001ULL};
         for(uint64_t bits: nan_patterns)
         {
+            ASSERT_TRUE(
+                code->get_defining_module()
+                    .extract()
+                    ->set_own_property(
+                        context.thread(),
+                        interned_string(context.thread(), L"same_bits"),
+                        bits == std::bit_cast<uint64_t>(
+                                    std::numeric_limits<double>::quiet_NaN())
+                            ? Value::True()
+                            : Value::False())
+                    .value());
             for(const wchar_t *name: {L"first", L"second"})
             {
                 double number = name == std::wstring_view(L"first")

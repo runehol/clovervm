@@ -238,13 +238,43 @@ namespace cl::jit
 
         AArch64Condition
         emit_is_comparison(AArch64MacroAssembler &assembler,
+                           const ControlFlowGraph &graph,
                            const EffectiveAssignments &assignments,
                            IsComparisonInstruction comparison)
         {
-            assembler.cmp(gpr(assignments.input(comparison,
-                                                comparison.lhs_operand_index)),
-                          gpr(assignments.input(comparison,
-                                                comparison.rhs_operand_index)));
+            XRegister lhs = gpr(
+                assignments.input(comparison, comparison.lhs_operand_index));
+            XRegister rhs = gpr(
+                assignments.input(comparison, comparison.rhs_operand_index));
+            assembler.cmp(lhs, rhs);
+            auto may_have_value_identity = [&](TaggedValueRef ref) {
+                Instruction def =
+                    graph.storage()->instruction(ref.instruction_id());
+                return def.kind() != InstructionKind::Const ||
+                       def.as<ConstInstruction>()
+                           .constant()
+                           .is_value_identity_ptr();
+            };
+            if(may_have_value_identity(comparison.lhs()) &&
+               may_have_value_identity(comparison.rhs()))
+            {
+                // Mirror python_is. Both early branches leave Z set to the
+                // answer. Read lhs first, since the result may reuse either
+                // input.
+                Label done = assembler.emitter().make_label();
+                XRegister temp = gpr(assignments.temporary(comparison.id(), 0));
+                XRegister result = gpr(assignments.result(comparison.id()));
+                assembler.b(AArch64Condition::Equal, done);
+                assembler.emit_logical_reg(LogicalOp::And, temp, lhs, rhs);
+                assembler.emit_logical_imm(LogicalOp::And, temp, temp,
+                                           value_ptr_mask);
+                assembler.cmp(temp, value_identity_ptr_tag);
+                assembler.b(AArch64Condition::NotEqual, done);
+                assembler.ldr(temp, lhs, Float::value_offset());
+                assembler.ldr(result, rhs, Float::value_offset());
+                assembler.cmp(temp, result);
+                assembler.emitter().resolve(done);
+            }
             switch(comparison.subkind())
             {
                 case IsComparisonSubkind::Is:
@@ -598,8 +628,8 @@ namespace cl::jit
 
                 CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(IsComparison, comparison)
                 {
-                    AArch64Condition true_condition =
-                        emit_is_comparison(assembler, assignments, comparison);
+                    AArch64Condition true_condition = emit_is_comparison(
+                        assembler, graph, assignments, comparison);
                     emit_tagged_boolean_from_flags(assembler, assignments,
                                                    true_condition, instruction);
                     break;
@@ -1013,7 +1043,7 @@ namespace cl::jit
                         IsComparisonInstruction comparison =
                             instruction.as<IsComparisonInstruction>();
                         true_condition = emit_is_comparison(
-                            assembler, assignments, comparison);
+                            assembler, graph, assignments, comparison);
                     }
                     else if(BinaryComparisonSMIInstruction::accepts_kind(
                                 instruction.kind()))

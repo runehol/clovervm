@@ -172,8 +172,9 @@ float-specific child `Value`s. It remains a boxed pointer value at runtime;
 mixed numeric adaptation, Python-visible arithmetic, comparison, and result
 construction belong to the float builtin's native and trusted handlers rather
 than to `Value` tagging or the generic object model. Compiled code may use an
-explicit unboxed F64 representation internally, but boxing remains required at
-Python-visible identity boundaries.
+explicit unboxed F64 representation internally. Exact builtin float identity
+depends on all binary64 bits, so reboxing preserves identity. Float subclasses
+use ordinary allocation identity. See [value representation](value-representation.md#tag-table).
 
 Arbitrary-size integer representation and SMI transitions are documented in
 [BigInt Representation And Arithmetic](bigint.md).
