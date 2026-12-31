@@ -1810,115 +1810,96 @@ namespace cl
                                instr_len);
     }
 
+    static bool accepts_expanded_containers(TValue<Function> function)
+    {
+        const FunctionSignature &signature =
+            function.extract()->call_signature.function;
+        return signature.has_varargs() && signature.has_kwargs() &&
+               signature.n_positional_parameters == 0 &&
+               signature.n_kwonly_parameters == 0;
+    }
+
     static void populate_expanded_call_cache(ThreadState *thread,
                                              CodeObject *owner,
                                              ExpandedCallInlineCache &cache,
                                              const CallTargetDescriptor &target)
     {
-        const FunctionSignature signature =
-            target.function.extract()->call_signature.function;
-        if(owner != nullptr)
-            ensure_write_barrier(thread, owner);
+        ensure_write_barrier(thread, owner);
         cache.guard = target.guard;
         cache.function = target.function.extract();
         cache.receiver_binding = target.receiver_binding;
         cache.binding_plan.reset();
-        cache.mode = signature.has_varargs() && signature.has_kwargs() &&
-                             signature.n_positional_parameters == 0 &&
-                             signature.n_kwonly_parameters == 0
+        cache.mode = accepts_expanded_containers(target.function)
                          ? ExpandedCallMode::PureCollector
                          : ExpandedCallMode::General;
     }
 
-    static void install_expanded_call_binding_plan(
-        ThreadState *thread, CodeObject *owner, ExpandedCallInlineCache &cache,
-        std::unique_ptr<ExpandedCallCachedPlan> plan)
+    struct ExpandedArguments
     {
-        ensure_write_barrier(thread, owner);
-        cache.binding_plan = std::move(plan);
-    }
-
-    enum class ExpandedCallCacheUse
-    {
-        CallSite,
-        Temporary,
+        ExpandedCallPositionalArguments positional;
+        TValue<Dict> keywords;
     };
 
-    // Keep plan construction out of the width-specialized call handlers.
-    template <ExpandedCallCacheUse CacheUse>
-    [[nodiscard]] NOINLINE static Expected<void>
-    bind_expanded_call_on_miss(ThreadState *thread, CodeObject *code_object,
-                               ExpandedCallInlineCache &cache,
-                               const StackRoot<TValue<Function>> &function,
-                               ExpandedCallPositionalArguments positional,
-                               TValue<Dict> keywords, Value *destination)
+    static ALWAYSINLINE ExpandedArguments
+    expanded_arguments(Value *fp, RegisterIndex containers, Value receiver)
     {
+        return {{TValue<Tuple>::from_value_assumed(fp[containers]), receiver},
+                TValue<Dict>::from_value_assumed(fp[containers - 1])};
+    }
+
+    [[nodiscard]] NOINLINE static Expected<void>
+    ensure_expanded_binding_plan(ThreadState *thread, CodeObject *owner,
+                                 ExpandedCallInlineCache &cache,
+                                 ExpandedArguments args)
+    {
+        uint32_t count = uint32_t(args.positional.size());
+        if(cache.binding_plan != nullptr &&
+           expanded_call_cached_plan_matches(thread, *cache.binding_plan, count,
+                                             args.keywords))
+            return Expected<void>::ok();
+
         ExpandedCallBindingPlan plan = CL_TRY(build_expanded_call_binding_plan(
-            thread, function.value(), uint32_t(positional.size()), keywords));
-        const ExpandedCallBindingPlan *binding_plan = &plan;
-        if constexpr(CacheUse == ExpandedCallCacheUse::CallSite)
-        {
-            assert(cache.guard.kind != CallTargetGuardKind::Empty);
-            install_expanded_call_binding_plan(
-                thread, code_object, cache,
-                make_expanded_call_cache_entry(thread,
-                                               uint32_t(positional.size()),
-                                               keywords, std::move(plan)));
-            binding_plan = &cache.binding_plan->plan;
-        }
-        apply_expanded_call_binding_plan(thread, function.value(), positional,
-                                         keywords, *binding_plan, destination);
+            thread, TValue<Function>::from_oop(cache.function), count,
+            args.keywords));
+        auto replacement = make_expanded_call_cache_entry(
+            thread, count, args.keywords, std::move(plan));
+        ensure_write_barrier(thread, owner);
+        cache.binding_plan = std::move(replacement);
         return Expected<void>::ok();
     }
 
-    template <ExpandedCallCacheUse CacheUse>
-    static ALWAYSINLINE Expected<void> enter_function_frame_from_expanded_args(
+    // A null plan means both input containers are already the bound values.
+    static ALWAYSINLINE DispatchTableEntry enter_validated_expanded_call(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
-        void *&dispatch, CodeObject *&code_object,
-        ExpandedCallInlineCache &cache,
-        ExpandedCallPositionalArguments positional, TValue<Dict> keywords,
-        uint32_t instr_len, DispatchTableEntry &jit_entry)
+        void *&dispatch, CodeObject *&code_object, TValue<Function> function,
+        ExpandedArguments args, const ExpandedCallBindingPlan *plan,
+        uint32_t instr_len)
     {
-        if(unlikely(keywords.extract()->get_shape() !=
-                    thread->get_exact_dict_string_key_shape()))
+        CodeObject *target = function.extract()->code_object.extract();
+        Value *destination =
+            target->reserve_arguments(code_object->interpreter_frame_low(fp));
+        if(plan == nullptr)
         {
-            return Expected<void>::raise_exception(thread, L"TypeError",
-                                                   L"keywords must be strings");
-        }
-
-        // Keep the target and receiver alive through collector allocation.
-        StackRoot<TValue<Function>> function(
-            thread, TValue<Function>::from_oop(cache.function));
-        ExpandedCallMode mode = cache.mode;
-        CodeObject *target_code = function.extract()->code_object.extract();
-        Value *caller_low = code_object->interpreter_frame_low(fp);
-        Value *destination = target_code->reserve_arguments(caller_low);
-        StackRoot<Value> live_prefix(thread, positional.prefix);
-        if(mode == ExpandedCallMode::PureCollector && !positional.has_prefix())
-        {
-            destination[0] = positional.tuple.raw_value();
-            destination[1] = keywords.raw_value();
-        }
-        else if(CacheUse == ExpandedCallCacheUse::CallSite &&
-                cache.binding_plan != nullptr &&
-                expanded_call_cached_plan_matches(thread, *cache.binding_plan,
-                                                  uint32_t(positional.size()),
-                                                  keywords))
-        {
-            apply_expanded_call_binding_plan(
-                thread, function.value(), positional, keywords,
-                cache.binding_plan->plan, destination);
+            assert(!args.positional.has_prefix() &&
+                   accepts_expanded_containers(function));
+            destination[0] = args.positional.tuple.raw_value();
+            destination[1] = args.keywords.raw_value();
         }
         else
         {
-            CL_TRY(bind_expanded_call_on_miss<CacheUse>(
-                thread, code_object, cache, function, positional, keywords,
-                destination));
+            // The caller frame holds the tuple and dictionary. Keep the
+            // resolved function and receiver live while packing *args and
+            // **kwargs.
+            StackRoot<TValue<Function>> live_function(thread, function);
+            StackRoot<Value> live_prefix(thread, args.positional.prefix);
+            apply_expanded_call_binding_plan(thread, live_function.value(),
+                                             args.positional, args.keywords,
+                                             *plan, destination);
+            function = live_function.value();
         }
-        jit_entry = invoke_function(accumulator, thread, fp, pc, dispatch,
-                                    code_object, function.value(), target_code,
-                                    destination, instr_len);
-        return Expected<void>::ok();
+        return invoke_function(accumulator, thread, fp, pc, dispatch,
+                               code_object, function, target, destination,
+                               instr_len);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -6037,31 +6018,26 @@ namespace cl
                                                &cache, code_object, thread);
     }
 
-    template <const BytecodeFormatInfo &Layout, ExpandedCallCacheUse CacheUse>
-    [[nodiscard]] ALWAYSINLINE static Expected<DispatchTableEntry>
-    enter_resolved_expanded_call(Value &accumulator, ThreadState *thread,
-                                 Value *&fp, const uint8_t *&pc,
-                                 void *&dispatch, CodeObject *&code_object,
-                                 ExpandedCallInlineCache &cache, Value receiver)
+    template <const BytecodeFormatInfo &Layout>
+    [[nodiscard]] static Expected<ExpandedArguments>
+    prepare_expanded_arguments(ThreadState *thread, Value *fp,
+                               const uint8_t *pc, CodeObject *code_object,
+                               Value receiver)
     {
-        RegisterIndex containers_reg = read_operand<Layout, 1>(pc);
-        TValue<Tuple> positional =
-            TValue<Tuple>::from_value_assumed(fp[containers_reg]);
-        TValue<Dict> keywords =
-            TValue<Dict>::from_value_assumed(fp[containers_reg - 1]);
-        assert(positional.extract()->get_shape() ==
+        ExpandedArguments args =
+            expanded_arguments(fp, read_operand<Layout, 1>(pc), receiver);
+        assert(args.positional.tuple.extract()->get_shape() ==
                thread->get_exact_tuple_shape());
-        assert(keywords.extract()->get_shape() ==
+        assert(args.keywords.extract()->get_shape() ==
                    thread->get_exact_dict_string_key_shape() ||
-               keywords.extract()->get_shape() ==
+               args.keywords.extract()->get_shape() ==
                    thread->get_exact_dict_general_shape());
         publish_native_frame(thread, fp, code_object);
-        DispatchTableEntry jit_entry = nullptr;
-        CL_TRY(enter_function_frame_from_expanded_args<CacheUse>(
-            accumulator, thread, fp, pc, dispatch, code_object, cache,
-            ExpandedCallPositionalArguments{positional, receiver}, keywords,
-            Layout.length(), jit_entry));
-        return Expected<DispatchTableEntry>::ok(jit_entry);
+        if(unlikely(args.keywords.extract()->get_shape() !=
+                    thread->get_exact_dict_string_key_shape()))
+            return Expected<ExpandedArguments>::raise_exception(
+                thread, L"TypeError", L"keywords must be strings");
+        return Expected<ExpandedArguments>::ok(args);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -6073,14 +6049,19 @@ namespace cl
     {
         ResolvedCallTarget resolved = CL_TRY(resolve_call_with_reentry(
             thread, fp, pc, code_object, accumulator, callable));
-        ExpandedCallInlineCache uncached;
-        populate_expanded_call_cache(
-            thread, nullptr, uncached,
-            CallTargetDescriptor{resolved.function, {}});
-        return enter_resolved_expanded_call<Layout,
-                                            ExpandedCallCacheUse::Temporary>(
-            accumulator, thread, fp, pc, dispatch, code_object, uncached,
-            resolved.receiver);
+        ExpandedArguments args = CL_TRY(prepare_expanded_arguments<Layout>(
+            thread, fp, pc, code_object, resolved.receiver));
+        std::optional<ExpandedCallBindingPlan> plan;
+        if(args.positional.has_prefix() ||
+           !accepts_expanded_containers(resolved.function))
+        {
+            plan = CL_TRY(build_expanded_call_binding_plan(
+                thread, resolved.function, uint32_t(args.positional.size()),
+                args.keywords));
+        }
+        return Expected<DispatchTableEntry>::ok(enter_validated_expanded_call(
+            accumulator, thread, fp, pc, dispatch, code_object,
+            resolved.function, args, plan ? &*plan : nullptr, Layout.length()));
     }
 
     template <const BytecodeFormatInfo &Layout, Bytecode Op>
@@ -6111,10 +6092,20 @@ namespace cl
         }
 
         receiver = call_receiver(callable, cache.receiver_binding, receiver);
-        return enter_resolved_expanded_call<Layout,
-                                            ExpandedCallCacheUse::CallSite>(
-            accumulator, thread, fp, pc, dispatch, code_object, cache,
-            receiver);
+        ExpandedArguments args = CL_TRY(prepare_expanded_arguments<Layout>(
+            thread, fp, pc, code_object, receiver));
+        const ExpandedCallBindingPlan *plan = nullptr;
+        if(cache.mode == ExpandedCallMode::General ||
+           args.positional.has_prefix())
+        {
+            CL_TRY(
+                ensure_expanded_binding_plan(thread, code_object, cache, args));
+            plan = &cache.binding_plan->plan;
+        }
+        return Expected<DispatchTableEntry>::ok(enter_validated_expanded_call(
+            accumulator, thread, fp, pc, dispatch, code_object,
+            TValue<Function>::from_oop(cache.function), args, plan,
+            Layout.length()));
     }
 
     template <const BytecodeFormatInfo &Layout, Bytecode Op>
