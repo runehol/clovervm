@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Draft |
-| Implementation | Stage 1 complete. Stage 2 can start on the managed stack. Linux ARM64 probe execution is pending for stage 3. |
+| Implementation | Stage 2 frame layout implemented on the managed stack. Binding and cache changes remain open. Linux ARM64 probe execution is pending for stage 3. |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
 | Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns walking and unwinding. The JIT owns compiled frames, maps and recovery. |
 | Validated against | [Design at 298bb202](https://github.com/runehol/clovervm/blob/298bb2022c3a2d0de73093b2ebada04256dbc0f7/doc/single-stack-interpreter.md) and [main at 7ed0c540](https://github.com/runehol/clovervm/commit/7ed0c5400b6af1f55ead562030c73b86fcecf644) (2026-12-31) |
@@ -86,34 +86,46 @@ Keep the existing stack allocation while changing the layout. Land all
 readers and writers of the new offsets together. The physical machine
 call and return switch belongs to stage 3.
 
-- [ ] Split the [six-word header](single-stack-interpreter.md#frame-layout-and-dispatch)
+[PR #357](https://github.com/runehol/clovervm/pull/357) implements the
+frame layout across both tiers. The combined change passed Debug
+`all check`, the Release opcode-frame check and nine focused Release
+tests covering collection, native re-entry and side exits.
+
+- [x] Split the [six-word header](single-stack-interpreter.md#frame-layout-and-dispatch)
   into two machine slots at and above FP and four fixed slots below it.
   Widen `CodeObject::interpreter_below_fp_slots` to `uint32_t`. Keep the
   16-bit `Enter` operand limited to padded ordinary slots.
-- [ ] Use [signed FP offsets as bytecode register numbers](single-stack-interpreter.md#bytecode-registers-are-frame-offsets).
+- [x] Use [signed FP offsets as bytecode register numbers](single-stack-interpreter.md#bytecode-registers-are-frame-offsets).
   Keep scope indices dense and independent of frame padding and header
   slots. Assign parameter `i` to `2 + i` and local `j` to `-5 - j`.
   Start temporaries at `-5 - n_locals` and allocate downwards.
-- [ ] Remove `frame_offset_for_register()` and `register_for_frame_offset()`
+- [x] Remove `frame_offset_for_register()` and `register_for_frame_offset()`
   and migrate their callers. Emit and decode signed operands directly.
   Keep `p0` and `r0` display names. Verify `Ldar0` and `Star0` both address
   `fp[-5]`.
-- [ ] Enforce descending temporary ranges in the bytecode builder. Assert
+- [x] Enforce descending temporary ranges in the bytecode builder. Assert
   that every nonempty explicit range fits within allocated temporaries.
   Use `first - i` for reads and writes in codegen, synthetic bytecode,
   bytecode effects and handlers. Test an empty argument window, a method
   pair and the three `DictNextEntry` outputs. Check implicit parameter
   ranges ascend and implicit local ranges descend.
-- [ ] Test narrow and wide operands at `p125`/+127, `p126`/+128,
+- [x] Test narrow and wide operands at `p125`/+127, `p126`/+128,
   `r123`/−128 and `r124`/−129. Check continuation prefixes and retry PCs.
   Verify that adding a parameter leaves local register numbers unchanged.
-- [ ] Put each activation's code and saved bytecode PC in its own frame.
+- [x] Put each activation's code and saved bytecode PC in its own frame.
   Change call, resume, exception lookup, tracing and caller introspection
   together. Have A call B then C and verify that each return and catch
   uses the right site in A.
-- [ ] Make the continuation pair unconditional. Update `Enter`, free
+- [x] Make the continuation pair unconditional. Update `Enter`, free
   variables, native handles and root scanning. Check zero and 65,534
   ordinary slots, tagged operand repair, truthiness and operator retry.
+- [x] Use bytecode register numbers directly as interpreter slot offsets
+  in JIT snapshots. With both tiers sharing FP, consume overlapping spill
+  sources before restoring the four interpreter slots. Test recovery of a
+  single local across a padding clear. Decline compilation if the ordinary
+  slots exceed the signed recovery offset range.
+- [ ] When a transition changes FP, test both signs of the FP delta in
+  [transition tests](../tests/test_aarch64_transition.cpp).
 - [ ] Separate resolution from binding in `interpreter.cpp` and
   `expanded_call.cpp`. Bind into an ascending, padded outgoing vector.
   Check the [migration cases](single-stack-interpreter.md#frame-layout-dependencies)
@@ -121,12 +133,6 @@ call and return switch belongs to stage 3.
 - [ ] Cache the guarded function and adaptation entry. Check cache tracing,
   invalidation and transitions between tiers. Exercise each binder with
   the same inputs on a cache miss and a hit.
-- [ ] Use bytecode register numbers directly as interpreter slot offsets
-  in JIT snapshots. Update frame projections and transition moves.
-  Recover a single local across a padding clear.
-  Test overlapping moves and both signs of the FP delta in
-  [transition tests](../tests/test_aarch64_transition.cpp).
-  Decline JIT compilation if a recovery location cannot be encoded.
 
 **Exit check.** Run the interpreter and AArch64 JIT suites while frames
 still live on the managed stack. Compare the same functions across tiers,
@@ -207,6 +213,10 @@ The remaining check can run in parallel with stage 2.
   including `clover_frame_frontier`, `link_native_entry_frame` and
   `restore_native_caller`. Audit remaining publication users for actual
   safepoint and native rooting needs.
+- [ ] Once the native-stack paths are in place, review JIT entry, normal
+  return and side exit together. Look for shared setup and teardown, redundant
+  register moves and state that no longer needs to cross the assembly boundary.
+  Compare the generated code and repeat the round-trip and side-exit benchmarks.
 - [ ] Replace tests and documentation that assume separate stack storage.
   Repeat the stage 1 fixtures and Release measurements on each port.
 

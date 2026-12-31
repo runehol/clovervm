@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Investigation |
 | Status | Draft |
-| Implementation | Single-stack migration not started. Incremental positional and explicit keyword allocation landed in [#437](https://github.com/runehol/clovervm/pull/437) and [#438](https://github.com/runehol/clovervm/pull/438). |
+| Implementation | The new frame layout runs on the managed stack in [#357](https://github.com/runehol/clovervm/pull/357). Incremental positional and explicit keyword allocation landed in [#437](https://github.com/runehol/clovervm/pull/437) and [#438](https://github.com/runehol/clovervm/pull/438). |
 | Scope | One native stack for Python frames, C++ and any generated code on every supported platform, with AArch64 and x86-64 examples |
 | Owning layers | The interpreter owns Python calls and dispatch. Assembly routines own physical stack transitions. The JIT owns compiled frames and recovery. The runtime owns exception search, native entry and root publication. |
 | Validated against | [`main` at `7ed0c540`](https://github.com/runehol/clovervm/commit/7ed0c5400b6af1f55ead562030c73b86fcecf644) (2026-12-31). Assembly sketches and the proposed ABI remain unimplemented. |
@@ -48,7 +48,7 @@ groups the changes that must agree on the frame layout.
 engines.** Stack arguments go above it. Each activation owns the storage
 below FP. Every interpreted frame has a **six-word header** including
 the machine record, bytecode state and a fixed continuation pair.
-Compared with the [current four-word header](../src/bytecode/code_object.h#L505-L509)
+Compared with the [previous four-word header](https://github.com/runehol/clovervm/blob/7ed0c5400b6af1f55ead562030c73b86fcecf644/src/bytecode/code_object.h#L505-L509)
 and optional pair, this costs 16 extra bytes only for interpreted frames
 that previously omitted the pair.
 
@@ -963,9 +963,8 @@ Track the work and verification for each stage in the
 
 ### Frame layout dependencies
 
-Separate the two-word machine record from the four interpreter-only slots
-wherever [frame arithmetic](../src/bytecode/code_object.h#L606-L642)
-currently uses a single header size. Above FP count the record and padded
+The [frame layout](../src/bytecode/code_object.h#L505-L530) separates the
+two-word machine record from the four interpreter-only slots. Above FP count the record and padded
 arguments. Below FP include both fixed pairs in the extent. Only the
 continuation pair participates in the `Enter` clear.
 
