@@ -3,6 +3,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_executable(bench_clovervm
     bench_collectible_write.cpp
     bench_interpreter.cpp
+    bench_jit_round_trip.cpp
     bench_native_callback.cpp
     builtin_lookup.cpp
     class_attribute_read.cpp

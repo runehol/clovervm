@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Draft |
-| Implementation | Partial. Stage 1 regression tests and interpreter benchmarks complete. Port checks and JIT transition benchmarks remain. |
+| Implementation | Partial. Stage 1 regression tests and interpreter benchmarks complete. Port checks, JIT side exits and standalone entry measurements remain. |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
 | Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns walking and unwinding. The JIT owns compiled frames, maps and recovery. |
 | Validated against | [Design at 298bb202](https://github.com/runehol/clovervm/blob/298bb2022c3a2d0de73093b2ebada04256dbc0f7/doc/single-stack-interpreter.md) and [main at 7ed0c540](https://github.com/runehol/clovervm/commit/7ed0c5400b6af1f55ead562030c73b86fcecf644) (2026-12-31) |
@@ -73,8 +73,11 @@ Include a nested call in a keyword value for both functions and methods.
 - [x] Measure [native callbacks](#native-callback-baseline) and confirm
   all three call paths in separate stack samples.
   [PR #357](https://github.com/runehol/clovervm/pull/357).
-- [ ] Measure JIT transitions and verify compiled entry and exit on each
-  timed path.
+- [x] Compare [interpreted and compiled round trips](#jit-round-trip-baseline)
+  at 0, 1, 2, 4 and 8 arguments. Verify normal return at every arity.
+  [PR #357](https://github.com/runehol/clovervm/pull/357).
+- [ ] Measure JIT side exits and standalone native entry separately.
+  Verify the execution path for each case.
 
 **Exit check.** The fixtures pass on the existing stack. Each port has
 a documented way to reach a handler with the expected SP and return slot.
@@ -167,6 +170,44 @@ includes the common loop and one outer VM entry per batch.
 build-release/benchmark/bench_clovervm --benchmark_filter='^BM_NativeCallback/' \
     --benchmark_min_time=1s --benchmark_repetitions=5 \
     --benchmark_enable_random_interleaving=true
+```
+
+### JIT round-trip baseline
+
+[BM_JitRoundTrip](../benchmark/bench_jit_round_trip.cpp) keeps the driver
+interpreted on AArch64. Each pair uses the same Python source. The
+compiled case explicitly publishes the leaf before warm-up. The leaf
+returns its last argument, or 42 at arity zero. Every batch checks the
+sum of 100,000 results.
+
+Median CPU time per call includes the loop, argument preparation, call,
+return and addition in the caller. Compare tiers within a row. Increasing
+arity also increases the caller's work. These timings cannot isolate
+the entry thunk alone.
+
+| Arguments | Interpreted (ns) | Compiled (ns) | Speed change | Compiled body (bytes) |
+|---:|---:|---:|---:|---:|
+| 0 | 5.098 | 4.968 | +2.60% | 20 |
+| 1 | 6.008 | 5.620 | +6.90% | 16 |
+| 2 | 6.282 | 6.064 | +3.60% | 20 |
+| 4 | 7.551 | 7.431 | +1.62% | 20 |
+| 8 | 9.640 | 9.707 | −0.69% | 20 |
+
+All five compiled bodies reserved zero frame slots. The same Apple M4
+Release build had automatic tiering disabled. CPU affinity was unavailable.
+Treat the small difference at eight arguments with caution.
+
+For the untimed path check, inspect two calls per case. In both Debug
+and Release the interpreted controls entered `target` twice and the
+compiled calls resumed at `InPlaceAdd` in `run` without executing target
+bytecode. Run the five interleaved timing repetitions with tracing off.
+
+```sh
+bin=build-release/benchmark/bench_clovervm
+CLOVERVM_BENCHMARK_JIT_TRACE=1 "$bin" --benchmark_filter='^BM_JitRoundTrip/' \
+    --benchmark_min_time=1x
+"$bin" --benchmark_filter='^BM_JitRoundTrip/' --benchmark_min_time=1s \
+    --benchmark_repetitions=5 --benchmark_enable_random_interleaving=true
 ```
 
 ## 2. Change interpreted frame layout and binding
