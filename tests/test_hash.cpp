@@ -49,6 +49,89 @@ namespace
     }
 }  // namespace
 
+TEST(Hash, ClassesUseMetaclassHash)
+{
+    test::FileRunner runner(LR"PY(
+class Plain:
+    pass
+
+class Explicit:
+    def __hash__(self):
+        return 123
+
+class Disabled:
+    __hash__ = None
+
+for cls in (int, RuntimeWarning, Plain, Explicit, Disabled, type):
+    result = hash(cls)
+    assert isinstance(result, int)
+    assert result == type.__hash__(cls)
+    assert result == hash(cls)
+
+assert hash(Explicit()) == 123
+for instance in (Plain(), Disabled()):
+    try:
+        hash(instance)
+    except TypeError:
+        pass
+    else:
+        assert False
+
+try:
+    type.__hash__(1)
+except TypeError:
+    pass
+else:
+    assert False
+42
+)PY");
+    EXPECT_EQ(Value::from_smi(42), runner.return_value);
+}
+
+TEST(Hash, WarningRegistryClassKeysSurviveMinorAndFullCollection)
+{
+    test::VmTestContext context;
+    VirtualMachine &vm = context.vm();
+    vm.set_allocation_budget_for_testing(0);
+    ASSERT_TRUE(context.collect_at_safepoint());
+    const auto minor_before = vm.collection_statistics().minor.count;
+    const auto full_before = vm.collection_statistics().full.count;
+
+    Value result = context.run_file(LR"PY(
+import gc
+
+def make_category():
+    class Category(RuntimeWarning):
+        pass
+    return Category
+
+first = make_category()
+second = make_category()
+assert first.__name__ == second.__name__
+assert first != second
+
+builtin = RuntimeWarning
+registry = {('message', first): 1, ('message', first, 7): 2,
+            ('message', second): 3, ('message', second, 7): 4,
+            ('message', builtin): 5, ('message', builtin, 7): 6}
+hashes = (hash(first), hash(second), hash(builtin))
+first.extra = True
+for generation in (0, 2):
+    gc.collect(generation)
+    assert (hash(first), hash(second), hash(builtin)) == hashes
+    assert registry[('message', first)] == 1
+    assert registry[('message', first, 7)] == 2
+    assert registry[('message', second)] == 3
+    assert registry[('message', second, 7)] == 4
+    assert registry[('message', builtin)] == 5
+    assert registry[('message', builtin, 7)] == 6
+42
+)PY");
+    EXPECT_EQ(Value::from_smi(42), result);
+    EXPECT_EQ(minor_before + 1, vm.collection_statistics().minor.count);
+    EXPECT_EQ(full_before + 1, vm.collection_statistics().full.count);
+}
+
 TEST(Hash, NoneHashResolverGuardsReceiverAndArity)
 {
     test::VmTestContext context;

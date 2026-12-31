@@ -1,4 +1,5 @@
 #include "object_model/class_object.h"
+#include "builtin_types/hash.h"
 #include "builtin_types/io_base.h"
 #include "builtin_types/property.h"
 #include "builtin_types/str.h"
@@ -8,6 +9,8 @@
 #include "object_model/attr.h"
 #include "object_model/constructor_thunk.h"
 #include "object_model/function.h"
+#include "object_model/native_function.h"
+#include "object_model/shape_key.h"
 #include "runtime/runtime_helpers.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
@@ -573,6 +576,69 @@ namespace cl
         cls->install_bootstrap_class(vm->get_default_thread(), cls);
         return builtin_class_definition(cls, native_layout_ids,
                                         BuiltinsVisibility::Public);
+    }
+
+    static Value type_hash(TValue<ClassObject> cls)
+    {
+        // The instance root shape is installed before the class is exposed.
+        // Unlike the class itself, it stays at the same address through GC.
+        const Shape *root = cls.extract()->get_instance_root_shape();
+        const auto address = reinterpret_cast<uintptr_t>(root);
+        return canonicalize_nonnegative_raw_hash(address >> value_tag_bits)
+            .raw_value();
+    }
+
+    [[nodiscard]] static Value native_type_hash(ThreadState *thread, Value self)
+    {
+        if(!has_native_layout<ClassObject>(self))
+        {
+            return thread->set_pending_builtin_exception_string(
+                L"TypeError", L"type.__hash__ expects a class receiver");
+        }
+        return type_hash(TValue<ClassObject>::from_value_assumed(self));
+    }
+
+    static Value trusted_type_hash(ThreadState *, Value self)
+    {
+        return type_hash(TValue<ClassObject>::from_value_assumed(self));
+    }
+
+    using TypeHashHandler =
+        TrustedHandlerDefinition<trusted_type_hash,
+                                 TrustedHandlerEffects::None>;
+
+    class TypeHashResolver final
+        : public TrustedHandlerResolverBase<TypeHashHandler>
+    {
+    public:
+        static TrustedResolution resolve(VirtualMachine *vm, ShapeKey receiver,
+                                         ShapeKey,
+                                         TrustedHandlerOperandOrder order,
+                                         TrustedHandlerArity arity)
+        {
+            if(arity != TrustedHandlerArity::Unary ||
+               order != TrustedHandlerOperandOrder::Normal ||
+               receiver.is_inline() ||
+               vm->shape_for_key(receiver)->get_class() != vm->type_class())
+            {
+                return TrustedResolution::no_trusted_handler_call_untrusted();
+            }
+            return TypeHashHandler::resolution();
+        }
+    };
+
+    void install_type_class_methods(VirtualMachine *vm)
+    {
+        const BuiltinIntrinsicMethod methods[] = {
+            with_trusted_handler_resolver<TypeHashResolver>(
+                vm, builtin_intrinsic_method(L"__hash__", native_type_hash,
+                                             L"Return hash(self).")),
+        };
+        unwrap_bootstrap_expected(
+            vm,
+            install_builtin_intrinsic_methods(vm, vm->type_class(), methods,
+                                              std::size(methods)),
+            "installing type intrinsic methods");
     }
 
     void ClassObject::install_instance_root_shape_from_builder(
