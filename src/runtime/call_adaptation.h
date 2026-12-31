@@ -1,5 +1,5 @@
-#ifndef CL_POSITIONAL_ADAPTATION_H
-#define CL_POSITIONAL_ADAPTATION_H
+#ifndef CL_CALL_ADAPTATION_H
+#define CL_CALL_ADAPTATION_H
 
 #include "object_model/function_call_adaptation.h"
 #include "util/compiler.h"
@@ -17,7 +17,7 @@ namespace cl
                                                    const uint8_t *, void *,
                                                    CodeObject *, ThreadState *);
 
-    AdaptationEntry adaptation_entry(FunctionCallAdaptation kind);
+    AdaptationEntry positional_adaptation_entry(FunctionCallAdaptation kind);
     // Only valid for a populated positional cache.
     FunctionCallAdaptation adaptation_kind(AdaptationEntry entry);
 }  // namespace cl

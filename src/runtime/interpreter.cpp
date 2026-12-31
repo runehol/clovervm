@@ -33,6 +33,7 @@
 #include "object_model/static_method.h"
 #include "object_model/validity_cell.h"
 #include "object_model/value.h"
+#include "runtime/call_adaptation.h"
 #include "runtime/call_target.h"
 #include "runtime/exception_handling.h"
 #include "runtime/exception_object.h"
@@ -40,7 +41,6 @@
 #include "runtime/operator_frame.h"
 #include "runtime/operator_walk.h"
 #include "runtime/os_error.h"
-#include "runtime/positional_adaptation.h"
 #include "runtime/protocol_helper_functions.h"
 #include "runtime/runtime_helpers.h"
 #include "runtime/thread_state.h"
@@ -1328,7 +1328,7 @@ namespace cl
         ensure_write_barrier(thread, owner);
         cache.guard = target.guard;
         cache.function = target.function.extract();
-        cache.adaptation_entry = adaptation_entry(adaptation);
+        cache.adaptation_entry = positional_adaptation_entry(adaptation);
         cache.receiver_binding = target.receiver_binding;
         cache.n_args = n_args;
         return Expected<void>::ok();
@@ -7589,7 +7589,7 @@ namespace cl
 #include "object_model/function_call_adaptation.def"
 #undef CL_FUNCTION_CALL_ADAPTATION
 
-    AdaptationEntry adaptation_entry(FunctionCallAdaptation kind)
+    AdaptationEntry positional_adaptation_entry(FunctionCallAdaptation kind)
     {
         switch(kind)
         {

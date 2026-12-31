@@ -15,9 +15,9 @@
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
 #include "object_model/vm_array.h"
+#include "runtime/call_adaptation.h"
 #include "runtime/call_target.h"
 #include "runtime/operator_dispatch.h"
-#include "runtime/positional_adaptation.h"
 #include "runtime/trusted_handler.h"
 #include <algorithm>
 #include <cassert>

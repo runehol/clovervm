@@ -134,7 +134,7 @@ tests covering collection, native re-entry and side exits.
   binding. Verify that zero parameters preserve `caller_low`, reservation
   writes no slots and GC skips argument padding. Derive the callee FP
   after binding succeeds.
-- [x] Cache the guarded function and [positional adaptation entry](../src/runtime/positional_adaptation.h).
+- [x] Cache the guarded function and [positional adaptation entry](../src/runtime/call_adaptation.h).
   Tail-call the same binder on misses and hits for functions and methods.
   Check GC repair, reselection after `__call__` invalidation and published
   JIT entry through a warmed cache. Fixed and default binders enter without

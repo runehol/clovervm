@@ -1476,7 +1476,8 @@ invoke
                 Value::from_smi(pass == 0 ? change : 0));
             ASSERT_EQ(Value::from_smi(expected), result);
             EXPECT_EQ(ReceiverBinding::PrependCallable, cache.receiver_binding);
-            ASSERT_EQ(adaptation_entry(kind), cache.adaptation_entry);
+            ASSERT_EQ(positional_adaptation_entry(kind),
+                      cache.adaptation_entry);
             EXPECT_EQ(kind, adaptation_kind(cache.adaptation_entry));
         }
     };

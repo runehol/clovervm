@@ -188,7 +188,7 @@ namespace
             call.guard = CallTargetGuard::exact(old_function, old_cell);
             call.function = old_function;
             call.adaptation_entry =
-                adaptation_entry(FunctionCallAdaptation::FixedArity);
+                positional_adaptation_entry(FunctionCallAdaptation::FixedArity);
             call.n_args = 3;
             caches.keyword_call_caches.resize(1);
             auto &keyword = caches.keyword_call_caches[0];
@@ -336,7 +336,7 @@ TEST_F(WeakReferenceProcessing, RepairsAllCacheFamiliesWithoutOwnershipChanges)
     const auto &call = caches.function_call_caches[0];
     EXPECT_EQ(new_function, call.guard.identity);
     EXPECT_EQ(new_function, call.function);
-    EXPECT_EQ(adaptation_entry(FunctionCallAdaptation::FixedArity),
+    EXPECT_EQ(positional_adaptation_entry(FunctionCallAdaptation::FixedArity),
               call.adaptation_entry);
     EXPECT_EQ(new_cell, call.guard.validity_cell);
     EXPECT_EQ(3u, call.n_args);
