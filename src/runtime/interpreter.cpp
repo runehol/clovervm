@@ -135,6 +135,18 @@ namespace cl
     resolve_exceptional_frame_exit(ThreadState *thread, Value *fp,
                                    const uint8_t *pc, CodeObject *code_object);
 
+    NOINLINE INTERP_CC Value propagate_pending_exception(PARAMS)
+    {
+        assert(thread->has_pending_exception());
+        ExceptionalTarget target =
+            resolve_exceptional_frame_exit(thread, fp, pc, code_object);
+        fp = target.fp;
+        code_object = target.code_object;
+        pc = target.interpreted_pc;
+        START(0);
+        COMPLETE();
+    }
+
     static std::wstring format_name_error_message(TValue<String> name)
     {
         String *str = name.extract();
@@ -149,131 +161,66 @@ namespace cl
     {
         (void)thread->set_pending_builtin_exception_string(L"SystemError",
                                                            L"Unknown opcode");
-        ExceptionalTarget target =
-            resolve_exceptional_frame_exit(thread, fp, pc, code_object);
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
-    }
-
-    static NOINLINE ExceptionalTarget
-    set_builtin_exception_and_resolve_frame_exit(ThreadState *thread, Value *fp,
-                                                 const uint8_t *pc,
-                                                 CodeObject *code_object,
-                                                 const wchar_t *type_name,
-                                                 const wchar_t *message)
-    {
-        (void)thread->set_pending_builtin_exception_string(type_name, message);
-        return resolve_exceptional_frame_exit(thread, fp, pc, code_object);
-    }
-
-    static NOINLINE ExceptionalTarget set_name_error_and_resolve_frame_exit(
-        ThreadState *thread, Value *fp, const uint8_t *pc,
-        CodeObject *code_object, TValue<String> name)
-    {
-        std::wstring message = format_name_error_message(name);
-        (void)thread->set_pending_builtin_exception_string(L"NameError",
-                                                           message.c_str());
-        return resolve_exceptional_frame_exit(thread, fp, pc, code_object);
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE INTERP_CC Value raise_value_error_negative_shift_count(PARAMS)
     {
-        ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
-            thread, fp, pc, code_object, L"ValueError",
-            L"negative shift count");
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        (void)thread->set_pending_builtin_exception_string(
+            L"ValueError", L"negative shift count");
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE INTERP_CC Value raise_overflow_error(PARAMS)
     {
-        ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
-            thread, fp, pc, code_object, L"OverflowError", L"integer overflow");
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        (void)thread->set_pending_builtin_exception_string(L"OverflowError",
+                                                           L"integer overflow");
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE INTERP_CC Value zero_division_error(PARAMS)
     {
-        ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
-            thread, fp, pc, code_object, L"ZeroDivisionError",
-            L"division by zero");
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        (void)thread->set_pending_builtin_exception_string(L"ZeroDivisionError",
+                                                           L"division by zero");
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE INTERP_CC Value unsupported_shift_error(PARAMS)
     {
-        ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
-            thread, fp, pc, code_object, L"TypeError",
-            L"unsupported operand type(s) for shift");
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        (void)thread->set_pending_builtin_exception_string(
+            L"TypeError", L"unsupported operand type(s) for shift");
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE INTERP_CC Value invalid_range_iteration_state_error(PARAMS)
     {
-        ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
-            thread, fp, pc, code_object, L"SystemError",
-            L"invalid range iteration state");
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        (void)thread->set_pending_builtin_exception_string(
+            L"SystemError", L"invalid range iteration state");
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE INTERP_CC Value active_exception_required_system_error(PARAMS)
     {
-        ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
-            thread, fp, pc, code_object, L"SystemError",
-            L"active exception required");
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        (void)thread->set_pending_builtin_exception_string(
+            L"SystemError", L"active exception required");
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE INTERP_CC Value exception_handler_type_error(PARAMS)
     {
-        ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
-            thread, fp, pc, code_object, L"TypeError",
+        (void)thread->set_pending_builtin_exception_string(
+            L"TypeError",
             L"catching classes that do not inherit from BaseException is not "
             L"implemented yet");
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE INTERP_CC Value
     exception_marker_without_pending_exception_system_error(PARAMS)
     {
-        ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
-            thread, fp, pc, code_object, L"SystemError",
-            L"exception marker without pending exception");
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        (void)thread->set_pending_builtin_exception_string(
+            L"SystemError", L"exception marker without pending exception");
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE INTERP_CC Value
@@ -307,16 +254,10 @@ namespace cl
             message.append(name.extract()->data,
                            size_t(name.extract()->count.extract()));
             message += L"' where it is not associated with a value";
-            ExceptionalTarget target =
-                set_builtin_exception_and_resolve_frame_exit(
-                    thread, fp, pc, code_object, L"UnboundLocalError",
-                    message.c_str());
-            fp = target.fp;
-            code_object = target.code_object;
-            pc = target.interpreted_pc;
+            (void)thread->set_pending_builtin_exception_string(
+                L"UnboundLocalError", message.c_str());
         }
-        START(0);
-        COMPLETE();
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE INTERP_CC Value empty_cell_error(PARAMS)
@@ -338,15 +279,10 @@ namespace cl
                            size_t(name.extract()->count.extract()));
             message +=
                 L"' where it is not associated with a value in enclosing scope";
-            ExceptionalTarget target =
-                set_builtin_exception_and_resolve_frame_exit(
-                    thread, fp, pc, code_object, L"NameError", message.c_str());
-            fp = target.fp;
-            code_object = target.code_object;
-            pc = target.interpreted_pc;
+            (void)thread->set_pending_builtin_exception_string(L"NameError",
+                                                               message.c_str());
         }
-        START(0);
-        COMPLETE();
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE INTERP_CC Value module_global_name_error(PARAMS)
@@ -356,59 +292,30 @@ namespace cl
             uint32_t(read_operand(pc, header.layout().operand(0)));
         TValue<String> name = TValue<String>::from_value_assumed(
             code_object->constant_table[name_idx].value());
-        ExceptionalTarget target = set_name_error_and_resolve_frame_exit(
-            thread, fp, pc, code_object, name);
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        (void)thread->set_pending_builtin_exception_string(
+            L"NameError", format_name_error_message(name).c_str());
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE INTERP_CC Value module_global_assignment_error(PARAMS)
     {
-        ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
-            thread, fp, pc, code_object, L"NameError", L"cannot assign global");
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        (void)thread->set_pending_builtin_exception_string(
+            L"NameError", L"cannot assign global");
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE INTERP_CC Value attribute_error(PARAMS)
     {
-        ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
-            thread, fp, pc, code_object, L"AttributeError", L"");
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        (void)thread->set_pending_builtin_exception_string(L"AttributeError",
+                                                           L"");
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE INTERP_CC Value attribute_assignment_error(PARAMS)
     {
-        ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
-            thread, fp, pc, code_object, L"AttributeError",
-            L"cannot assign attribute");
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
-    }
-
-    NOINLINE INTERP_CC Value propagate_pending_exception(PARAMS)
-    {
-        assert(thread->has_pending_exception());
-        ExceptionalTarget target =
-            resolve_exceptional_frame_exit(thread, fp, pc, code_object);
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        (void)thread->set_pending_builtin_exception_string(
+            L"AttributeError", L"cannot assign attribute");
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
 // Unwrap an Expected-like result inside an opcode handler. Unlike CL_TRY, this
@@ -442,26 +349,16 @@ namespace cl
 
     NOINLINE INTERP_CC Value wrong_arity_error(PARAMS)
     {
-        ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
-            thread, fp, pc, code_object, L"TypeError",
-            L"wrong number of arguments");
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        (void)thread->set_pending_builtin_exception_string(
+            L"TypeError", L"wrong number of arguments");
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE INTERP_CC Value keyword_call_error(PARAMS)
     {
-        ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
-            thread, fp, pc, code_object, L"TypeError",
-            L"invalid keyword argument");
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        (void)thread->set_pending_builtin_exception_string(
+            L"TypeError", L"invalid keyword argument");
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     static constexpr size_t kObjectCacheLineBytes = 128;
@@ -754,50 +651,29 @@ namespace cl
 
     NOINLINE INTERP_CC Value not_iterator_error(PARAMS)
     {
-        ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
-            thread, fp, pc, code_object, L"TypeError",
-            L"object is not an iterator");
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        (void)thread->set_pending_builtin_exception_string(
+            L"TypeError", L"object is not an iterator");
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE INTERP_CC Value range_zero_step_error(PARAMS)
     {
-        ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
-            thread, fp, pc, code_object, L"ValueError",
-            L"range() arg 3 must not be zero");
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        (void)thread->set_pending_builtin_exception_string(
+            L"ValueError", L"range() arg 3 must not be zero");
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE INTERP_CC Value init_returned_non_none_error(PARAMS)
     {
-        ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
-            thread, fp, pc, code_object, L"TypeError",
-            L"__init__ should return None, not a value");
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        (void)thread->set_pending_builtin_exception_string(
+            L"TypeError", L"__init__ should return None, not a value");
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE INTERP_CC Value assertion_error(PARAMS)
     {
         (void)thread->set_pending_builtin_exception_none(L"AssertionError");
-        ExceptionalTarget target =
-            resolve_exceptional_frame_exit(thread, fp, pc, code_object);
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE INTERP_CC Value assertion_error_with_message(PARAMS)
@@ -810,13 +686,7 @@ namespace cl
                 INTERP_TRY(
                     TValue<String>::from_value_checked(thread, accumulator))
                     .raw_value()));
-        ExceptionalTarget target =
-            resolve_exceptional_frame_exit(thread, fp, pc, code_object);
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE static void materialize_pending_stop_iteration(ThreadState *thread)
@@ -935,13 +805,7 @@ namespace cl
             MUSTTAIL return active_exception_required_system_error(ARGS);
         }
 
-        ExceptionalTarget target =
-            resolve_exceptional_frame_exit(thread, fp, pc, code_object);
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE static TValue<Exception>
@@ -990,13 +854,7 @@ namespace cl
         (void)thread->set_pending_exception_object(
             make_raise_exception_object(thread, accumulator));
 
-        ExceptionalTarget target =
-            resolve_exceptional_frame_exit(thread, fp, pc, code_object);
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -1008,13 +866,7 @@ namespace cl
         INTERP_TRY(set_exception_context(thread, raised, fp[context_reg]));
         (void)thread->set_pending_exception_object(raised);
 
-        ExceptionalTarget target =
-            resolve_exceptional_frame_exit(thread, fp, pc, code_object);
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE INTERP_CC Value raise_bare(PARAMS)
@@ -1022,13 +874,7 @@ namespace cl
         (void)thread->set_pending_builtin_exception_string(
             L"RuntimeError", L"No active exception to reraise");
 
-        ExceptionalTarget target =
-            resolve_exceptional_frame_exit(thread, fp, pc, code_object);
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE static INTERP_CC Value overflow_path(PARAMS)
@@ -1167,25 +1013,16 @@ namespace cl
 
     NOINLINE static INTERP_CC Value op_sqrt_type_error(PARAMS)
     {
-        ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
-            thread, fp, pc, code_object, L"TypeError",
-            L"sqrt() argument must be int or float");
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        (void)thread->set_pending_builtin_exception_string(
+            L"TypeError", L"sqrt() argument must be int or float");
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     NOINLINE static INTERP_CC Value op_sqrt_domain_error(PARAMS)
     {
-        ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
-            thread, fp, pc, code_object, L"ValueError", L"math domain error");
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        (void)thread->set_pending_builtin_exception_string(
+            L"ValueError", L"math domain error");
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
 #if defined(__aarch64__)
@@ -1945,18 +1782,6 @@ namespace cl
         return reinterpret_cast<DispatchTable *>(dispatch)->table[pc[0]];
     }
 
-    static ALWAYSINLINE void
-    resolve_operator_pending_exception(ThreadState *thread, Value *&fp,
-                                       const uint8_t *&pc,
-                                       CodeObject *&code_object)
-    {
-        ExceptionalTarget target =
-            resolve_exceptional_frame_exit(thread, fp, pc, code_object);
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-    }
-
     static ALWAYSINLINE const uint8_t *
     binary_operator_pc_for_retry(const uint8_t *continuation_pc,
                                  OperandWidth width)
@@ -2115,9 +1940,7 @@ namespace cl
                     assert(!accumulator.is_not_implemented_singleton());
                     if(unlikely(accumulator.is_exception_marker()))
                     {
-                        resolve_operator_pending_exception(thread, fp, pc,
-                                                           code_object);
-                        return dispatch_entry_for_pc(dispatch, pc);
+                        return propagate_pending_exception;
                     }
                     pc = next_pc;
                     return dispatch_entry_for_pc(dispatch, pc);
@@ -2129,8 +1952,7 @@ namespace cl
                 return dispatch_entry_for_pc(dispatch, pc);
 
             case OperatorWalkStatus::PropagatePendingException:
-                resolve_operator_pending_exception(thread, fp, pc, code_object);
-                return dispatch_entry_for_pc(dispatch, pc);
+                return propagate_pending_exception;
         }
 
         __builtin_unreachable();
@@ -2167,9 +1989,7 @@ namespace cl
                     assert(!accumulator.is_not_implemented_singleton());
                     if(unlikely(accumulator.is_exception_marker()))
                     {
-                        resolve_operator_pending_exception(thread, fp, pc,
-                                                           code_object);
-                        return dispatch_entry_for_pc(dispatch, pc);
+                        return propagate_pending_exception;
                     }
                     pc = next_pc;
                     return dispatch_entry_for_pc(dispatch, pc);
@@ -2181,8 +2001,7 @@ namespace cl
                 return dispatch_entry_for_pc(dispatch, pc);
 
             case OperatorWalkStatus::PropagatePendingException:
-                resolve_operator_pending_exception(thread, fp, pc, code_object);
-                return dispatch_entry_for_pc(dispatch, pc);
+                return propagate_pending_exception;
         }
 
         __builtin_unreachable();
@@ -2234,9 +2053,7 @@ namespace cl
                         thread, operand0);
                     if(unlikely(accumulator.is_exception_marker()))
                     {
-                        resolve_operator_pending_exception(thread, fp, pc,
-                                                           code_object);
-                        return dispatch_entry_for_pc(dispatch, pc);
+                        return propagate_pending_exception;
                     }
                     pc = next_pc;
                     return dispatch_entry_for_pc(dispatch, pc);
@@ -2248,8 +2065,7 @@ namespace cl
                 return dispatch_entry_for_pc(dispatch, pc);
 
             case OperatorWalkStatus::PropagatePendingException:
-                resolve_operator_pending_exception(thread, fp, pc, code_object);
-                return dispatch_entry_for_pc(dispatch, pc);
+                return propagate_pending_exception;
         }
 
         __builtin_unreachable();
@@ -2280,9 +2096,7 @@ namespace cl
                         thread, container, needle);
                     if(unlikely(accumulator.is_exception_marker()))
                     {
-                        resolve_operator_pending_exception(thread, fp, pc,
-                                                           code_object);
-                        return dispatch_entry_for_pc(dispatch, pc);
+                        return propagate_pending_exception;
                     }
                     pc = next_pc;
                     return dispatch_entry_for_pc(dispatch, pc);
@@ -2294,8 +2108,7 @@ namespace cl
                 return dispatch_entry_for_pc(dispatch, pc);
 
             case OperatorWalkStatus::PropagatePendingException:
-                resolve_operator_pending_exception(thread, fp, pc, code_object);
-                return dispatch_entry_for_pc(dispatch, pc);
+                return propagate_pending_exception;
         }
 
         __builtin_unreachable();
@@ -2382,9 +2195,7 @@ namespace cl
                 assert(!accumulator.is_not_implemented_singleton());
                 if(unlikely(accumulator.is_exception_marker()))
                 {
-                    resolve_operator_pending_exception(thread, fp, pc,
-                                                       code_object);
-                    return dispatch_entry_for_pc(dispatch, pc);
+                    return propagate_pending_exception;
                 }
                 pc = next_pc;
                 return dispatch_entry_for_pc(dispatch, pc);
@@ -2442,9 +2253,7 @@ namespace cl
                 assert(!accumulator.is_not_implemented_singleton());
                 if(unlikely(accumulator.is_exception_marker()))
                 {
-                    resolve_operator_pending_exception(thread, fp, pc,
-                                                       code_object);
-                    return dispatch_entry_for_pc(dispatch, pc);
+                    return propagate_pending_exception;
                 }
                 pc = next_pc;
                 return dispatch_entry_for_pc(dispatch, pc);
@@ -2490,9 +2299,7 @@ namespace cl
                     cache.trusted_handler.binary(thread, operand0, operand1);
                 if(unlikely(accumulator.is_exception_marker()))
                 {
-                    resolve_operator_pending_exception(thread, fp, pc,
-                                                       code_object);
-                    return dispatch_entry_for_pc(dispatch, pc);
+                    return propagate_pending_exception;
                 }
                 pc = next_pc;
                 return dispatch_entry_for_pc(dispatch, pc);
@@ -2536,9 +2343,7 @@ namespace cl
                                                             operand1, operand2);
                 if(unlikely(accumulator.is_exception_marker()))
                 {
-                    resolve_operator_pending_exception(thread, fp, pc,
-                                                       code_object);
-                    return dispatch_entry_for_pc(dispatch, pc);
+                    return propagate_pending_exception;
                 }
                 pc = next_pc;
                 return dispatch_entry_for_pc(dispatch, pc);
@@ -2613,9 +2418,7 @@ namespace cl
                 accumulator = cache.trusted_handler.unary(thread, operand0);
                 if(unlikely(accumulator.is_exception_marker()))
                 {
-                    resolve_operator_pending_exception(thread, fp, pc,
-                                                       code_object);
-                    return dispatch_entry_for_pc(dispatch, pc);
+                    return propagate_pending_exception;
                 }
                 pc = next_pc;
                 return dispatch_entry_for_pc(dispatch, pc);
@@ -2648,9 +2451,7 @@ namespace cl
                     cache.trusted_handler.binary(thread, container, needle);
                 if(unlikely(accumulator.is_exception_marker()))
                 {
-                    resolve_operator_pending_exception(thread, fp, pc,
-                                                       code_object);
-                    return dispatch_entry_for_pc(dispatch, pc);
+                    return propagate_pending_exception;
                 }
                 pc = next_pc;
                 return dispatch_entry_for_pc(dispatch, pc);
@@ -5091,14 +4892,10 @@ namespace cl
 
     NOINLINE static INTERP_CC Value incompatible_instance_storage(PARAMS)
     {
-        ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
-            thread, fp, pc, code_object, L"TypeError",
+        (void)thread->set_pending_builtin_exception_string(
+            L"TypeError",
             L"native instance layout requires a builtin allocator");
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -5612,13 +5409,7 @@ namespace cl
         if(unlikely(dict.has_exception()))
         {
             accumulator = Value::None();
-            ExceptionalTarget target =
-                resolve_exceptional_frame_exit(thread, fp, pc, code_object);
-            fp = target.fp;
-            code_object = target.code_object;
-            pc = target.interpreted_pc;
-            START(0);
-            COMPLETE();
+            MUSTTAIL return propagate_pending_exception(ARGS);
         }
         accumulator = dict.value().raw_value();
         COMPLETE();
@@ -5631,13 +5422,7 @@ namespace cl
             build_class_from_frame(thread, fp, code_object);
         if(unlikely(built_class.has_exception()))
         {
-            ExceptionalTarget target =
-                resolve_exceptional_frame_exit(thread, fp, pc, code_object);
-            fp = target.fp;
-            code_object = target.code_object;
-            pc = target.interpreted_pc;
-            START(0);
-            COMPLETE();
+            MUSTTAIL return propagate_pending_exception(ARGS);
         }
         accumulator = built_class.value();
 
@@ -6357,13 +6142,7 @@ namespace cl
                 code_object->constant_table[missing_exception_message_idx]
                     .value());
             (void)thread->set_pending_exception_string(exception_type, message);
-            ExceptionalTarget target =
-                resolve_exceptional_frame_exit(thread, fp, pc, code_object);
-            fp = target.fp;
-            code_object = target.code_object;
-            pc = target.interpreted_pc;
-            START(0);
-            COMPLETE();
+            MUSTTAIL return propagate_pending_exception(ARGS);
         }
         if(unlikely(target_status ==
                         MethodCallTargetStatus::RequiresDescriptorDispatch ||
@@ -6442,13 +6221,7 @@ namespace cl
                     thread, entry, fp, receiver_reg, receiver);
                 if(unlikely(accumulator.is_exception_marker()))
                 {
-                    ExceptionalTarget target = resolve_exceptional_frame_exit(
-                        thread, fp, pc, code_object);
-                    fp = target.fp;
-                    code_object = target.code_object;
-                    pc = target.interpreted_pc;
-                    START(0);
-                    COMPLETE();
+                    MUSTTAIL return propagate_pending_exception(ARGS);
                 }
                 pc += Layout.length();
                 START(0);
@@ -6493,13 +6266,7 @@ namespace cl
             thread, cache, fp, receiver_reg, receiver);
         if(unlikely(accumulator.is_exception_marker()))
         {
-            ExceptionalTarget target =
-                resolve_exceptional_frame_exit(thread, fp, pc, code_object);
-            fp = target.fp;
-            code_object = target.code_object;
-            pc = target.interpreted_pc;
-            START(0);
-            COMPLETE();
+            MUSTTAIL return propagate_pending_exception(ARGS);
         }
         pc += Layout.length();
         START(0);
@@ -7184,13 +6951,7 @@ namespace cl
                 ARGS);
         }
 
-        ExceptionalTarget target =
-            resolve_exceptional_frame_exit(thread, fp, pc, code_object);
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
     template <const BytecodeFormatInfo &>
