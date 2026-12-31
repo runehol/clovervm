@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Draft |
-| Implementation | Partial. Stage 1 regression tests and interpreter benchmarks complete. Port checks, JIT side exits and standalone entry measurements remain. |
+| Implementation | Partial. Stage 1 regression tests and interpreter benchmarks complete. Port checks and standalone entry measurements remain. |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
 | Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns walking and unwinding. The JIT owns compiled frames, maps and recovery. |
 | Validated against | [Design at 298bb202](https://github.com/runehol/clovervm/blob/298bb2022c3a2d0de73093b2ebada04256dbc0f7/doc/single-stack-interpreter.md) and [main at 7ed0c540](https://github.com/runehol/clovervm/commit/7ed0c5400b6af1f55ead562030c73b86fcecf644) (2026-12-31) |
@@ -76,8 +76,10 @@ Include a nested call in a keyword value for both functions and methods.
 - [x] Compare [interpreted and compiled round trips](#jit-round-trip-baseline)
   at 0, 1, 2, 4 and 8 arguments. Verify normal return at every arity.
   [PR #357](https://github.com/runehol/clovervm/pull/357).
-- [ ] Measure JIT side exits and standalone native entry separately.
-  Verify the execution path for each case.
+- [x] Measure a [failed integer guard](#jit-side-exit-baseline) against
+  normal compiled return and both interpreted controls. Check the resume PC.
+  [PR #357](https://github.com/runehol/clovervm/pull/357).
+- [ ] Measure standalone native entry and verify the execution path.
 
 **Exit check.** The fixtures pass on the existing stack. Each port has
 a documented way to reach a handler with the expected SP and return slot.
@@ -209,6 +211,32 @@ CLOVERVM_BENCHMARK_JIT_TRACE=1 "$bin" --benchmark_filter='^BM_JitRoundTrip/' \
 "$bin" --benchmark_filter='^BM_JitRoundTrip/' --benchmark_min_time=1s \
     --benchmark_repetitions=5 --benchmark_enable_random_interleaving=true
 ```
+
+### JIT side-exit baseline
+
+[BM_JitSideExit](../benchmark/bench_jit_round_trip.cpp) uses the same
+interpreted loop and `target(x, y)` returning `x + y` in all four cases.
+Warm the target with `(40, 2)` before publishing compiled code. Each
+batch sums 100,000 results and checks for 4,200,000 or 4,100,000.
+Both compiled bodies were 56 bytes with zero frame slots.
+
+| Input | Interpreted (ns/call) | Compiled entry (ns/call) | Compiled minus interpreted |
+|---|---:|---:|---:|
+| `(40, 2)` | 6.657 | 6.093 | −0.565 ns |
+| `(40, True)` | 13.674 | 19.718 | +6.044 ns |
+
+The failed guard cost **6.04 ns per call** over interpreting the same
+boolean input. The compiled path went from a 0.56 ns advantage to a
+6.04 ns penalty, a 6.61 ns swing using unrounded medians. These are
+end-to-end differences including the resumed arithmetic. They do not
+isolate the transition executor.
+
+Use the round-trip commands above with `^BM_JitSideExit/` as the filter.
+The table reports median CPU time over five interleaved Release runs on
+the same M4. After warm-up, Debug and Release traces showed both
+interpreted targets starting at `Enter`. Compiled integer calls returned
+directly to the caller's `InPlaceAdd`. Compiled boolean calls resumed
+at `Add` (bytecode offset 5), skipping `Enter` and `Ldar`.
 
 ## 2. Change interpreted frame layout and binding
 

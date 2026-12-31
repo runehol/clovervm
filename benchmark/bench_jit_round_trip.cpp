@@ -58,7 +58,29 @@ namespace
                L"(run, target)\n";
     }
 
-    void BM_JitRoundTrip(benchmark::State &state, Tier tier)
+    enum class Workload
+    {
+        RoundTrip,
+        IntegerAdd,
+        BooleanAdd
+    };
+
+    // Both inputs use identical bytecode. Only the value passed to run changes.
+    constexpr wchar_t add_source[] = LR"(
+def target(x, y):
+    return x + y
+
+def run(target, n, y):
+    total = 0
+    for i in range(n):
+        total += target(40, y)
+    return total
+
+(run, target)
+)";
+
+    void run_jit_benchmark(benchmark::State &state, Tier tier,
+                           Workload workload)
     {
         VirtualMachine vm;
         ThreadState *thread = vm.get_default_thread();
@@ -69,7 +91,9 @@ namespace
                     .c_str());
         };
 
-        const std::wstring source = round_trip_source(state.range(0));
+        const bool addition = workload != Workload::RoundTrip;
+        const std::wstring source =
+            addition ? add_source : round_trip_source(state.range(0));
         Expected<CodeObject *> compiled =
             thread->compile(source.c_str(), StartRule::File);
         if(compiled.has_exception())
@@ -89,6 +113,17 @@ namespace
         run.value().extract()->code_object.extract()->jit_tiering_budget = 0;
         CodeObject *code = target.value().extract()->code_object.extract();
         code->jit_tiering_budget = 0;
+        // Give the compiler the same integer feedback in both addition cases.
+        // The first boolean reaches the target only after publication.
+        if(addition)
+        {
+            Value warm = thread->call_clovervm_function(
+                target.value(), Value::from_smi(40), Value::from_smi(2));
+            if(warm.is_exception_marker())
+                return report_exception();
+            if(warm != Value::from_smi(42))
+                return state.SkipWithError("incorrect integer warm-up result");
+        }
         if(tier == Tier::Compiled)
         {
             auto jit_code = jit::compile_jit_code(*thread, *code);
@@ -102,10 +137,19 @@ namespace
                 jit_code.value()->frame_layout().frame_size_in_slots();
         }
 
+        const Value rhs = workload == Workload::BooleanAdd ? Value::True()
+                                                           : Value::from_smi(2);
+        const int64_t expected = workload == Workload::BooleanAdd ? 41 : 42;
         auto run_batch = [&](int64_t n) {
-            Value result = thread->call_clovervm_function(
-                run.value(), target.value().raw_value(), Value::from_smi(n));
-            if(result == Value::from_smi(42 * n))
+            Value result =
+                addition
+                    ? thread->call_clovervm_function(run.value(),
+                                                     target.value().raw_value(),
+                                                     Value::from_smi(n), rhs)
+                    : thread->call_clovervm_function(run.value(),
+                                                     target.value().raw_value(),
+                                                     Value::from_smi(n));
+            if(result == Value::from_smi(expected * n))
                 return true;
             if(result.is_exception_marker())
                 report_exception();
@@ -114,8 +158,12 @@ namespace
             return false;
         };
 
-        // Trace only a short untimed batch. An interpreted call enters target,
-        // while a normal compiled return resumes directly in run.
+        // Trace steady-state calls after warm-up. Check the first target
+        // opcode: Enter for interpretation, Add for a failed integer guard.
+        // A normal compiled return resumes directly in run.
+        constexpr int64_t calls = 100000;
+        if(!run_batch(calls))
+            return;
         const char *trace = std::getenv("CLOVERVM_BENCHMARK_JIT_TRACE");
         if(trace != nullptr && std::string_view(trace) == "1")
         {
@@ -126,9 +174,6 @@ namespace
                 return;
         }
 
-        constexpr int64_t calls = 100000;
-        if(!run_batch(calls))
-            return;
         for(auto _: state)
         {
             if(!run_batch(calls))
@@ -140,6 +185,25 @@ namespace
             return state.SkipWithError("unexpected tier in JIT round trip");
         state.SetItemsProcessed(state.iterations() * calls);
     }
+
+    void BM_JitRoundTrip(benchmark::State &state, Tier tier)
+    {
+        run_jit_benchmark(state, tier, Workload::RoundTrip);
+    }
+
+    void BM_JitSideExit(benchmark::State &state, Tier tier, Workload workload)
+    {
+        run_jit_benchmark(state, tier, workload);
+    }
+
+    BENCHMARK_CAPTURE(BM_JitSideExit, InterpretedInteger, Tier::Interpreted,
+                      Workload::IntegerAdd);
+    BENCHMARK_CAPTURE(BM_JitSideExit, CompiledInteger, Tier::Compiled,
+                      Workload::IntegerAdd);
+    BENCHMARK_CAPTURE(BM_JitSideExit, InterpretedBoolean, Tier::Interpreted,
+                      Workload::BooleanAdd);
+    BENCHMARK_CAPTURE(BM_JitSideExit, CompiledBoolean, Tier::Compiled,
+                      Workload::BooleanAdd);
 
     BENCHMARK_CAPTURE(BM_JitRoundTrip, Interpreted, Tier::Interpreted)
         ->Arg(0)
