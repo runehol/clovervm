@@ -765,6 +765,27 @@ Remaining families outside this slice are `UnicodeTranslateError`,
 paths. Full chaining behavior, explicit `raise ... from`, traceback objects,
 and signal handling remain separate work.
 
+### Explicit warning locations
+
+`warnings.warn_explicit` accepts a source filename and signed 32-bit integer
+line number. It accepts an existing `Warning` instance or constructs one from
+a `Warning` subclass and a message. Custom index coercion and the CPython
+extension's behavior for categories outside the warning hierarchy are outside
+the supported surface.
+
+`simplefilter` and `resetwarnings` govern explicit emissions. The first
+matching category and line filter determines the action. A supplied registry
+keeps repeat suppression across calls and refreshes on a filter change. For
+`once`, calls without a registry share a module-level registry. The filter list
+uses empty message patterns and exact module names for its built-in filters.
+Pattern filters and startup options are pending.
+
+`showwarning` writes to the current `sys.stderr` or a supplied stream.
+`formatwarning` can include a supplied line of source. Automatic source lookup
+and allocation diagnostics are pending, so `module_globals` and `source` do not
+provide additional output. Caller-based `warn` requires runtime caller
+information. `catch_warnings` and runtime-generated warnings are pending.
+
 ### One-shot text codecs are limited to UTF-8 and Latin-1
 
 `str.encode` and `bytes.decode` support UTF-8 and Latin-1, their standard aliases,
