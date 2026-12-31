@@ -7572,10 +7572,73 @@ namespace cl
         COMPLETE();
     }
 
-#define CL_FUNCTION_CALL_ADAPTATION(name, handler)                             \
-    static INTERP_CC Value handler(PARAMS)                                     \
+    struct KeywordOperands
+    {
+        RegisterIndex first;
+        uint32_t count;
+        RegisterIndex first_keyword;
+        uint32_t names;
+        uint32_t length;
+    };
+
+    template <OperandWidth Width>
+    static ALWAYSINLINE KeywordOperands keyword_operands(const uint8_t *pc)
+    {
+        if(read_opcode<Width>(pc) == Bytecode::CallKeyword)
+        {
+            constexpr auto &layout =
+                bytecode_info(Bytecode::CallKeyword).format_info(Width);
+            return {read_operand<layout, 1>(pc), read_operand<layout, 2>(pc),
+                    read_operand<layout, 3>(pc), read_operand<layout, 5>(pc),
+                    layout.length()};
+        }
+        assert(read_opcode<Width>(pc) == Bytecode::CallMethodKeyword);
+        constexpr auto &layout =
+            bytecode_info(Bytecode::CallMethodKeyword).format_info(Width);
+        // The explicit positional count excludes the receiver in the
+        // accumulator.
+        return {read_operand<layout, 0>(pc) - 2, read_operand<layout, 1>(pc),
+                read_operand<layout, 2>(pc), read_operand<layout, 4>(pc),
+                layout.length()};
+    }
+
+    static ALWAYSINLINE KeywordOperands keyword_operands(const uint8_t *pc)
+    {
+        if(likely(!is_width_prefix(Bytecode(*pc))))
+            return keyword_operands<OperandWidth::Default>(pc);
+        return Bytecode(*pc) == Bytecode::Wide16
+                   ? keyword_operands<OperandWidth::Wide16>(pc)
+                   : keyword_operands<OperandWidth::Wide32>(pc);
+    }
+
+    template <FunctionCallAdaptation Kind>
+    static ALWAYSINLINE INTERP_CC Value adapt_keyword(PARAMS)
+    {
+        const auto &cache =
+            *static_cast<const KeywordCallInlineCache *>(dispatch);
+        dispatch = active_dispatch(thread);
+        KeywordOperands operands = keyword_operands(pc);
+        DispatchTableEntry jit_entry = enter_function_frame_from_keyword_args(
+            accumulator, thread, fp, pc, dispatch, code_object, cache, Kind,
+            {fp + operands.first, operands.count, accumulator},
+            operands.first_keyword, cache.n_kw_args, operands.names,
+            operands.length);
+        if(jit_entry != nullptr)
+        {
+            MUSTTAIL return jit_entry(ARGS);
+        }
+        START(0);
+        COMPLETE();
+    }
+
+#define CL_FUNCTION_CALL_ADAPTATION(name, positional, keyword)                 \
+    static INTERP_CC Value positional(PARAMS)                                  \
     {                                                                          \
         MUSTTAIL return adapt_positional<FunctionCallAdaptation::name>(ARGS);  \
+    }                                                                          \
+    static INTERP_CC Value keyword(PARAMS)                                     \
+    {                                                                          \
+        MUSTTAIL return adapt_keyword<FunctionCallAdaptation::name>(ARGS);     \
     }
 #include "object_model/function_call_adaptation.def"
 #undef CL_FUNCTION_CALL_ADAPTATION
@@ -7584,9 +7647,22 @@ namespace cl
     {
         switch(kind)
         {
-#define CL_FUNCTION_CALL_ADAPTATION(name, handler)                             \
+#define CL_FUNCTION_CALL_ADAPTATION(name, positional, keyword)                 \
     case FunctionCallAdaptation::name:                                         \
-        return handler;
+        return positional;
+#include "object_model/function_call_adaptation.def"
+#undef CL_FUNCTION_CALL_ADAPTATION
+        }
+        __builtin_unreachable();
+    }
+
+    AdaptationEntry keyword_adaptation_entry(FunctionCallAdaptation kind)
+    {
+        switch(kind)
+        {
+#define CL_FUNCTION_CALL_ADAPTATION(name, positional, keyword)                 \
+    case FunctionCallAdaptation::name:                                         \
+        return keyword;
 #include "object_model/function_call_adaptation.def"
 #undef CL_FUNCTION_CALL_ADAPTATION
         }
@@ -7595,12 +7671,12 @@ namespace cl
 
     FunctionCallAdaptation adaptation_kind(AdaptationEntry entry)
     {
-#define CL_FUNCTION_CALL_ADAPTATION(name, handler)                             \
-    if(entry == handler)                                                       \
+#define CL_FUNCTION_CALL_ADAPTATION(name, positional, keyword)                 \
+    if(entry == positional || entry == keyword)                                \
         return FunctionCallAdaptation::name;
 #include "object_model/function_call_adaptation.def"
 #undef CL_FUNCTION_CALL_ADAPTATION
-        assert(false && "unknown positional adaptation entry");
+        assert(false && "unknown call adaptation entry");
         __builtin_unreachable();
     }
 

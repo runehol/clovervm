@@ -1,3 +1,3 @@
-CL_FUNCTION_CALL_ADAPTATION(FixedArity, op_adapt_fixed)
-CL_FUNCTION_CALL_ADAPTATION(Defaultable, op_adapt_defaults)
-CL_FUNCTION_CALL_ADAPTATION(Full, op_adapt_full)
+CL_FUNCTION_CALL_ADAPTATION(FixedArity, op_adapt_fixed, op_adapt_keyword_fixed)
+CL_FUNCTION_CALL_ADAPTATION(Defaultable, op_adapt_defaults, op_adapt_keyword_defaults)
+CL_FUNCTION_CALL_ADAPTATION(Full, op_adapt_full, op_adapt_keyword_full)
