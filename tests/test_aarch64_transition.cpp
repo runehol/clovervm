@@ -359,8 +359,14 @@ namespace cl::jit
             ASSERT_EQ(separate_exits ? 2u : 1u, exits.size());
             ASSERT_EQ(change == Change::ForwardedName ? 1u : 2u,
                       targets.size());
-            EXPECT_EQ(exits.front(), targets.front());
-            EXPECT_EQ(exits.back(), targets.back());
+            // Each cold block reserves its recovery area before loading
+            // the transition program. Branches must reach the same block
+            // exactly when the two guards share a binding.
+            EXPECT_EQ(separate_exits, targets.front() != targets.back());
+            EXPECT_LE(targets.front(), exits.front());
+            EXPECT_LE(targets.back(), exits.back());
+            if(separate_exits)
+                EXPECT_GT(targets.back(), exits.front());
         };
         check(Change::ForwardedName, CodeCache::DefaultSlabSize);
         check(Change::CheckedClass, CodeCache::DefaultSlabSize);

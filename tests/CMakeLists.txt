@@ -255,7 +255,7 @@ if(CL_ARCH)
 endif()
 
 if(CL_AARCH64)
-	target_sources(test_clovervm PRIVATE test_aarch64_execution.cpp)
+	target_sources(test_clovervm PRIVATE test_aarch64_execution.cpp aarch64_test_entry.S)
 endif()
 
 if(APPLE AND CL_AARCH64)
