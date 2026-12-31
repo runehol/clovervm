@@ -10,6 +10,10 @@
 | Validated against | `f97258db` (2026-12-04) |
 | Supersedes | The overlapping frame placement and parameter-slot reuse in the [previous contract](https://github.com/runehol/clovervm/blob/5a0470ef/doc/function-calling-convention.md#call-argument-windows) |
 
+For the updated frame offsets and return convention, see the
+[Stage 2 layout](single-stack-interpreter.md#frame-layout-and-dispatch).
+The frame diagrams below predate that migration.
+
 This document defines CloverVM's managed frame and call conventions. It focuses
 on the layout and transition rules shared by the interpreter, runtime-generated
 thunks, native boundary adapters, and compiled managed code. Opcode
@@ -51,8 +55,8 @@ number increases.
 
 Physical parameter storage is padded to the native ABI alignment. With the
 current 8-byte `Value` and 16-byte alignment, an odd parameter count reserves
-one padding slot. Padding is not a logical Python parameter and must never be
-treated as one by binding or introspection.
+one padding slot. Its contents are unspecified. Binding, introspection and
+GC use the logical count and skip this slot.
 
 ## Frame Header
 
@@ -137,8 +141,8 @@ After adaptation, frame entry:
 
 1. Derive the callee frame pointer from the caller's fixed low address and
    the target's padded parameter count.
-2. Write parameters into the callee's slots, initialize padding, and save the
-   caller FP, return code object, and continuation PC in the callee's header.
+2. Leave argument padding untouched. Save the continuation PC in the
+   caller and initialize the callee's header around the bound vector.
 3. Dispatch to `Enter #n_slots` or to the eligible published AArch64 entry
    thunk. The compiled path uses the same callee frame and binding.
 
@@ -157,7 +161,7 @@ when the clear count is zero. It publishes the initialized frame and live
 accumulator with the resume PC after `Enter`. A pending safepoint uses this
 path even if an otherwise eligible compiled body is published. Compiled
 execution represents uninitialized logical slots in its entry state. Side
-exits restore that state and initialize padding and continuation slots before
+exits restore that state and initialize below-FP padding and continuations before
 interpreter re-entry can poll.
 
 ### Method Calls
@@ -265,9 +269,10 @@ registers around generated execution; they do not switch stacks. Nested
 re-entry links a new managed activation to the published frontier while nesting
 normally on the native stack.
 
-The existing reclaimer scans the contiguous published managed range. Cleared
-padding and encoded frame metadata are safe to scan as tagged words. The host
-stack stays outside that scan.
+The [managed frame walker](../src/memory/managed_frame_roots.h) visits
+each frame's logical parameters, locals, temporaries, saved operand and
+code object. It skips padding and raw frame metadata. The host stack
+stays outside that scan.
 
 A later generated interpreter and mixed-stack walker may move managed Python
 frames onto the ordinary platform stack. That migration requires exact frame
@@ -296,8 +301,8 @@ calling convention used to bring up the JIT.
 - Generated managed code addresses durable frame state through the fixed
   managed-frame register and never places managed values, spills, or outgoing
   managed call windows on the native stack.
-- The contiguous scan covers the published live extent. Padding is initialized
-  and raw frame payloads use the prescribed encoding.
+- The frame walker skips alignment padding. Raw frame payloads use the
+  prescribed encoding.
 - Changes to header layout, register encoding, alignment, or entry/return shape
   are coordinated across codegen, interpreter, JIT lowering, unwinding,
   safepoints, native boundaries, and tests.

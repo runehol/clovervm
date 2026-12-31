@@ -348,7 +348,7 @@ stay fixed while their contents change.
 | Register | C++ type | Opcode dispatch | First `musttail` to reservation | Second `musttail` to execution |
 |---|---|---|---|---|
 | `x20` | `Value` | Accumulator | Transient operand or `not_present` | Tagged target function |
-| `x21` | `Value *` | Frame pointer | Caller FP | First bound argument or null |
+| `x21` | `Value *` | Frame pointer | Caller FP | Argument vector base, including for zero parameters |
 | `x22` | `const uint8_t *` | Bytecode PC | Current instruction PC | Null |
 | `x23` | `void *` | Dispatch table | Borrowed resolved `Function *` | Dispatch table |
 | `x24` | `CodeObject *` | Active code | Caller code | Null |
@@ -425,11 +425,18 @@ index. This preserves argument order in one pass. For adapted calls,
 write each value directly to its bound destination, including the
 receiver, defaults and collectors.
 
-For `N` bound parameters and `P` padded slots, the binder computes
-`args = code_object->interpreter_frame_low(fp) - P` from the caller's
-fixed extent, independent of Clang's spills. For zero parameters reserve
-nothing and pass null. Set any high-end padding at `args[N]` to
-`not_present` and exclude it from the count and root scan.
+For `N` bound parameters and `P` padded slots, reservation computes
+`args = caller_low - P` from the caller's fixed extent, independent of
+Clang's spills. Reservation writes no slots. For odd arities the alignment
+word at `args[N]` has unspecified contents. Exclude it from binding,
+snapshots and root scans. A paired AArch64 load may read that word into
+an unused argument register.
+
+For zero parameters, reservation returns `caller_low` unchanged and writes
+nothing. The empty vector still identifies where to build the frame.
+On the managed stack, invocation adopts the bound vector by setting
+`new_fp = args - FrameAboveFpSlots` for every arity. On the native stack,
+a zero-slot reservation leaves SP unchanged.
 
 | Consumer | Location of bound parameter i |
 |---|---|
