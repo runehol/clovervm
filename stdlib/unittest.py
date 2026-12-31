@@ -17,8 +17,8 @@ Legacy results without addSkip receive addSuccess without a warning.
 
 Assertions use minimal messages: failures pass msg unchanged to fail(), even
 for invalid container arguments. There are no generated diffs, longMessage or
-maxDiff handling. Typed list/tuple equality shares a private helper; generic
-assertSequenceEqual is not provided.
+maxDiff handling. Sequence equality accepts one optional class constraint and
+indexes only when matching items could make different sequence types equal.
 
 Subclass and attribute assertions use the existing issubclass/hasattr subset:
 stored classes, class tuples and stored attributes, without subclass or
@@ -30,6 +30,8 @@ and inherit their supported candidate types. On AttributeError or TypeError,
 a text/binary family mismatch is reported as an assertion failure. Diagnostic
 tuple retries after a negative match, repr calls and attribute reads are omitted.
 """
+
+from builtins import __clover_runtime_type__ as _runtime_type
 
 
 def _check_tail_types(case, s, candidate, msg):
@@ -300,30 +302,66 @@ class TestCase:
         if not a >= b:
             self.fail(msg)
 
-    def _assertTypedSequenceEqual(self, seq1, seq2, seq_type, msg):
-        if not isinstance(seq1, seq_type):
-            self.fail(msg)
-        if not isinstance(seq2, seq_type):
-            self.fail(msg)
-        # Like CPython, check lengths before invoking sequence equality.
-        # Rich diagnostic indexing and formatting are outside this subset.
+    def _assertSequenceEqual(self, seq1, seq2, msg, seq_type,
+                             stop_on_type_mismatch):
+        # The typed wrappers retain their handling of returning fail overrides.
+        if seq_type is not None:
+            if not isinstance(seq1, seq_type):
+                self.fail(msg)
+                if stop_on_type_mismatch:
+                    return
+            if not isinstance(seq2, seq_type):
+                self.fail(msg)
+                if stop_on_type_mismatch:
+                    return
+
         try:
-            len(seq1)
-            len(seq2)
+            len1 = len(seq1)
+            len2 = len(seq2)
         except TypeError:
             self.fail(msg)
             return
         except NotImplementedError:
             self.fail(msg)
             return
-        if not seq1 == seq2:
-            self.fail(msg)
+        if seq1 == seq2:
+            return
+
+        # Only this case can succeed by comparing items. Other item reads
+        # would serve only to generate a diagnostic.
+        if (seq_type is None and len1 == len2
+                and _runtime_type(seq1) is not _runtime_type(seq2)):
+            for index in range(len1):
+                try:
+                    item1 = seq1[index]
+                    item2 = seq2[index]
+                except TypeError:
+                    break
+                except IndexError:
+                    break
+                except NotImplementedError:
+                    break
+                if item1 != item2:
+                    break
+            else:
+                # An item callback can change an operand's runtime type.
+                if _runtime_type(seq1) is not _runtime_type(seq2):
+                    return
+
+        self.fail(msg)
+
+    def assertSequenceEqual(self, seq1, seq2, msg=None, seq_type=None):
+        """Assert that two ordered sequences compare equal."""
+        if seq_type is not None and not isinstance(seq_type, type):
+            raise TypeError("seq_type must be a type or None")
+        self._assertSequenceEqual(seq1, seq2, msg, seq_type,
+                                  stop_on_type_mismatch=True)
 
     def assertListEqual(self, list1, list2, msg=None):
-        self._assertTypedSequenceEqual(list1, list2, list, msg)
+        self._assertSequenceEqual(list1, list2, msg, list, False)
 
     def assertTupleEqual(self, tuple1, tuple2, msg=None):
-        self._assertTypedSequenceEqual(tuple1, tuple2, tuple, msg)
+        self._assertSequenceEqual(tuple1, tuple2, msg, tuple, False)
 
     def assertDictEqual(self, d1, d2, msg=None):
         if not isinstance(d1, dict):
