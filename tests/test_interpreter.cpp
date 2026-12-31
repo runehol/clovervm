@@ -1433,6 +1433,58 @@ check(obj.collect, obj)
 )"));
 }
 
+TEST(Interpreter, positional_cache_reselects_binder_after_call_invalidation)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    StackRoot<> invoke(thread, context.run_file(LR"(
+class Callable:
+    def __call__(self, x):
+        return self.base + x
+
+obj = Callable()
+obj.base = 40
+
+def defaults(self, x, y=1):
+    return self.base + x + y
+
+def full(self, *args):
+    return self.base + args[0] + 2
+
+def invoke(change):
+    if change == 1:
+        Callable.__call__ = defaults
+    elif change == 2:
+        Callable.__call__ = full
+    return obj(2)
+
+invoke
+)"));
+    ASSERT_TRUE(has_native_layout<Function>(invoke.value()));
+    auto &caches = native_cast<Function>(invoke.value())
+                       ->code_object.extract()
+                       ->inline_caches.function_call_caches;
+    ASSERT_EQ(1u, caches.size());
+    const auto &cache = caches.front();
+    EXPECT_EQ(nullptr, cache.adaptation_entry);
+
+    auto check = [&](int change, FunctionCallAdaptation kind, int expected) {
+        for(int pass = 0; pass < 2; ++pass)
+        {
+            Value result = thread->call_clovervm_function(
+                TValue<Function>::from_value_assumed(invoke.value()),
+                Value::from_smi(pass == 0 ? change : 0));
+            ASSERT_EQ(Value::from_smi(expected), result);
+            EXPECT_EQ(ReceiverBinding::PrependCallable, cache.receiver_binding);
+            ASSERT_EQ(adaptation_entry(kind), cache.adaptation_entry);
+            EXPECT_EQ(kind, adaptation_kind(cache.adaptation_entry));
+        }
+    };
+    check(0, FunctionCallAdaptation::FixedArity, 42);
+    check(1, FunctionCallAdaptation::Defaultable, 43);
+    check(2, FunctionCallAdaptation::Full, 44);
+}
+
 TEST(Interpreter, keyword_cache_distinguishes_parameter_zero_from_kwargs)
 {
     test::VmTestContext context;

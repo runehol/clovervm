@@ -2062,6 +2062,13 @@ def augmented_xor_immediate(a):
         PythonJitExecutionFixture fixture;
         fixture.execute_module(L"def target(value): return value\n"
                                L"def caller(): return target(42)\n");
+        // Warm the positional cache while the target is still interpreted.
+        ASSERT_EQ(Value::from_smi(42), fixture.call(L"caller"));
+        const auto &caches =
+            fixture.code_object(L"caller")->inline_caches.function_call_caches;
+        ASSERT_EQ(1u, caches.size());
+        AdaptationEntry entry = caches.front().adaptation_entry;
+        ASSERT_NE(nullptr, entry);
         ASSERT_TRUE(fixture.jit_compile(L"target"));
         ASSERT_TRUE(fixture.is_jit_compiled(L"target"));
 
@@ -2075,9 +2082,10 @@ def augmented_xor_immediate(a):
         fixture.thread()->get_machine()->stop_forcing_safepoints();
         fixture.thread()->get_machine()->clear_safepoint_request();
 
+        EXPECT_EQ(entry, caches.front().adaptation_entry);
+        EXPECT_NE(std::string::npos, trace.find(">>> enter caller\n")) << trace;
         EXPECT_EQ(Value::from_smi(42), result);
-        EXPECT_EQ(std::string::npos,
-                  trace.find(">>> enter target\n    0 Enter"));
+        EXPECT_EQ(std::string::npos, trace.find(">>> enter target\n")) << trace;
     }
 
     TEST(AArch64Execution, DeclinesUnencodableRecoveryFrame)
