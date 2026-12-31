@@ -469,11 +469,9 @@ namespace cl
         code_object = fp[FrameHeaderCodeObjectOffset].get_ptr<CodeObject>();
     }
 
-    static ALWAYSINLINE Value *continuation_slots(Value *fp,
-                                                  CodeObject *code_object)
+    static ALWAYSINLINE Value *continuation_slots(Value *fp)
     {
-        assert(code_object->has_continuation_slots());
-        return code_object->interpreter_frame_low(fp) + 1;
+        return fp + FrameHeaderContinuationOffset;
     }
 
     static ALWAYSINLINE void publish_native_frame(ThreadState *thread,
@@ -2102,8 +2100,7 @@ namespace cl
 
         if constexpr(Policy == NotImplementedPolicy::ContinueWalk)
             setup_operator_continuation_prefix(
-                continuation_slots(fp, code_object), descriptor.resume_index,
-                operand2);
+                continuation_slots(fp), descriptor.resume_index, operand2);
         bool reflected = operator_step_action_is_reflected(descriptor.action);
         Value other = reflected ? operand0 : operand1;
         Value self = entry.has_self ? (reflected ? operand1 : operand0)
@@ -2134,9 +2131,8 @@ namespace cl
         assert(entry.resume_index != UINT32_MAX);
 
         if constexpr(Policy == NotImplementedPolicy::ContinueWalk)
-            setup_operator_continuation_prefix(
-                continuation_slots(fp, code_object), entry.resume_index,
-                operand2);
+            setup_operator_continuation_prefix(continuation_slots(fp),
+                                               entry.resume_index, operand2);
         bool reflected = entry.reflected_untrusted_call;
         Value other = reflected ? operand0 : operand1;
         Value self = entry.has_self ? (reflected ? operand1 : operand0)
@@ -2207,9 +2203,9 @@ namespace cl
                 install_operator_cache_if_cacheable(thread, code_object, cache,
                                                     descriptor);
                 if constexpr(Policy == NotImplementedPolicy::ContinueWalk)
-                    setup_operator_continuation_prefix(
-                        continuation_slots(fp, code_object),
-                        descriptor.resume_index, saved_operand);
+                    setup_operator_continuation_prefix(continuation_slots(fp),
+                                                       descriptor.resume_index,
+                                                       saved_operand);
                 return enter_binary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object,
                     descriptor, operand0, operand1, continuation_pc);
@@ -2535,8 +2531,7 @@ namespace cl
                 // The accumulator holds the left operand for immediates
                 // and the right operand for register forms.
                 setup_operator_continuation_prefix(
-                    continuation_slots(fp, code_object), cache.resume_index,
-                    accumulator);
+                    continuation_slots(fp), cache.resume_index, accumulator);
                 return enter_cached_binary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object, cache,
                     operand0, operand1, continuation_pc);
@@ -2824,7 +2819,7 @@ namespace cl
         BytecodeHeader head = read_bytecode_header(operator_pc);
         assert(head.width == continuation.width);
         OperatorDispatchTableId table_id = binary_operator_table(head.opcode);
-        Value *prefix = continuation_slots(fp, code_object);
+        Value *prefix = continuation_slots(fp);
         uint32_t resume_index = read_operator_continuation_resume_index(prefix);
 
         const auto [operand0, operand1] =
@@ -2837,7 +2832,7 @@ namespace cl
                 Value::not_present(), {fp, pc, code_object, accumulator});
         // The accumulator now holds NotImplemented. Reload the saved
         // operand after descriptor binding, including for a further retry.
-        Value saved_operand = continuation_slots(fp, code_object)[-1];
+        Value saved_operand = continuation_slots(fp)[-1];
         const auto [left, right] = read_binary_operator_operands(
             fp, pc + operator_offset, head, saved_operand);
         DispatchTableEntry next_dispatch_fun =
@@ -2862,7 +2857,7 @@ namespace cl
             RegisterIndex(read_operand(operator_pc, layout.operand(0)));
         RegisterIndex exponent_reg =
             RegisterIndex(read_operand(operator_pc, layout.operand(1)));
-        Value *prefix = continuation_slots(fp, code_object);
+        Value *prefix = continuation_slots(fp);
         uint32_t resume_index = read_operator_continuation_resume_index(prefix);
         OperatorWalkDescriptor descriptor =
             walk_operator_table<NotImplementedPolicy::ContinueWalk>(
@@ -2874,8 +2869,8 @@ namespace cl
         DispatchTableEntry target = dispatch_ternary_operator_walk_result<
             NotImplementedPolicy::ContinueWalk>(
             thread, fp, pc, dispatch, code_object, accumulator, fp[base_reg],
-            fp[exponent_reg], continuation_slots(fp, code_object)[-1],
-            descriptor, pc, pc + continuation.layout().length(), nullptr);
+            fp[exponent_reg], continuation_slots(fp)[-1], descriptor, pc,
+            pc + continuation.layout().length(), nullptr);
         MUSTTAIL return target(ARGS);
     }
 
@@ -3490,7 +3485,8 @@ namespace cl
         START(Layout.length());
         int32_t n_slots = read_operand<Layout, 0>(pc);
         assert((n_slots & 1) == 0);
-        Value *slots = fp - n_slots;
+        Value *slots = fp - FrameBelowFpSlots - n_slots;
+        n_slots += 2;  // Also clear the continuation pair.
         Value empty;
         empty.as.integer = value_not_present;
 #pragma clang loop vectorize(disable) interleave(disable) unroll(disable)
@@ -4926,7 +4922,7 @@ namespace cl
         const OperatorInlineCache &entry, Value saved_receiver,
         uint32_t instr_len)
     {
-        Value *slots = continuation_slots(fp, code_object);
+        Value *slots = continuation_slots(fp);
         slots[0] = Value::from_smi(int64_t(entry.truth_result_kind));
         slots[-1] = saved_receiver;
         Value self = entry.has_self ? accumulator : Value::not_present();
@@ -5046,7 +5042,7 @@ namespace cl
             // A short-circuit jump needs the original operand even if the
             // handler moves it. Use the same scanned slot as managed calls.
             if constexpr(preserve_receiver)
-                continuation_slots(fp, code_object)[-1] = receiver;
+                continuation_slots(fp)[-1] = receiver;
             publish_native_frame(thread, fp, code_object);
             Value result = entry.trusted_handler.unary(thread, receiver);
             if(!result.is_exception_marker())
@@ -5054,7 +5050,7 @@ namespace cl
                                                     entry.truth_result_kind);
             if constexpr(preserve_receiver)
             {
-                Value &saved = continuation_slots(fp, code_object)[-1];
+                Value &saved = continuation_slots(fp)[-1];
                 receiver = saved;
                 saved = Value::not_present();
             }
@@ -5077,7 +5073,7 @@ namespace cl
     template <const BytecodeFormatInfo &Layout, TruthinessCompletion Completion>
     NOINLINE static INTERP_CC Value op_finish_truthiness(PARAMS)
     {
-        Value *slots = continuation_slots(fp, code_object);
+        Value *slots = continuation_slots(fp);
         Value saved_kind = slots[0];
         assert(saved_kind.is_smi());
         assert(saved_kind.get_smi() == int64_t(TruthResultKind::Bool) ||
