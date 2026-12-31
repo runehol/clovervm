@@ -677,6 +677,19 @@ TEST(Codegen, function_keyword_call)
     EXPECT_EQ(expected, actual);
 }
 
+TEST(Codegen, empty_positional_spans_reuse_the_callable_register)
+{
+    test::VmTestContext context;
+    CodeObject *plain = context.compile_file(L"f()\n");
+    EXPECT_EQ(1u, plain->n_temporaries);
+
+    CodeObject *keyword = context.compile_file(L"f(x=1)\n");
+    EXPECT_EQ(2u, keyword->n_temporaries);
+    EXPECT_NE(std::string::npos,
+              fmt::to_string(*keyword).find(
+                  "CallKeyword r0, {r0:0}, kw_values={r1:1}"));
+}
+
 TEST(Codegen, function_defaults_use_create_function_with_defaults)
 {
     const wchar_t *test_case = L"def f(a, b=2):\n"
@@ -1327,7 +1340,7 @@ TEST(Codegen, function_implicit_return_none)
         "    3 CreateFunction c[0]\n"
         "    5 StaGlobal c[1], module_global_mutation_ic[0]\n"
         "    8 LdaGlobalTo c[1], module_global_read_ic[0], r0\n"
-        "   12 CallPositional r0, {r1:0}, call_ic[0]\n"
+        "   12 CallPositional r0, {r0:0}, call_ic[0]\n"
         "   17 Return\n"
         "Constant 0: Code object:\n"
         "    0 Enter #2\n"
@@ -1804,9 +1817,9 @@ TEST(Codegen, slice_subscript_store_evaluates_rhs_before_slice_fields)
                                L"    obj[start():stop()] = value()\n";
 
     std::string actual = bytecode_str_from_file(test_case);
-    size_t value_call = actual.find("CallPositional r0, {r1:0}");
-    size_t start_call = actual.find("CallPositional r2, {r3:0}, call_ic[1]");
-    size_t stop_call = actual.find("CallPositional r2, {r3:0}, call_ic[2]");
+    size_t value_call = actual.find("CallPositional r0, {r0:0}");
+    size_t start_call = actual.find("CallPositional r2, {r2:0}, call_ic[1]");
+    size_t stop_call = actual.find("CallPositional r2, {r2:0}, call_ic[2]");
     size_t slice_create = actual.find("CreateBinarySlice");
     size_t set_item = actual.find("SetItem p0");
 

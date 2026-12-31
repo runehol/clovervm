@@ -1865,8 +1865,7 @@ namespace cl
 
                 TemporaryReg keyword_value_regs(
                     *code_obj, std::max<uint32_t>(n_kw_args, 1));
-                TemporaryReg call_args(*code_obj,
-                                       std::max<uint32_t>(n_pos_args, 1));
+                TemporaryReg call_args(*code_obj, n_pos_args);
                 n_pos_args = 0;
                 for(int32_t arg: args)
                 {
@@ -1901,20 +1900,25 @@ namespace cl
                 assert(kw_arg_idx == n_kw_args);
                 uint32_t keyword_names_idx = CL_TRY(
                     code_obj->allocate_constant(keyword_names.raw_value()));
+                RegisterIndex first_arg =
+                    n_pos_args == 0 ? callable_reg[0] : call_args[0];
                 CL_TRY(code_obj->emit_call_keyword(
-                    source_offset, callable_reg[0], call_args[0], n_pos_args,
+                    source_offset, callable_reg[0], first_arg, n_pos_args,
                     keyword_value_regs[0], n_kw_args, keyword_names_idx));
                 return Expected<void>::ok();
             }
 
-            TemporaryReg call_args(*code_obj, std::max<size_t>(args.size(), 1));
+            TemporaryReg call_args(*code_obj, args.size());
             for(size_t i = 0; i < args.size(); ++i)
             {
                 CL_TRY(codegen_node_into_specific_register(
                     call_argument_value(args[i]), call_args[i]));
             }
+            // Even an empty span needs a valid register operand for decoding.
+            RegisterIndex first_arg =
+                args.empty() ? callable_reg[0] : call_args[0];
             CL_TRY(code_obj->emit_call_positional(
-                source_offset, callable_reg[0], call_args[0], args.size()));
+                source_offset, callable_reg[0], first_arg, args.size()));
             return Expected<void>::ok();
         }
 

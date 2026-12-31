@@ -1333,6 +1333,25 @@ TEST(Interpreter, function_wrong_arity_unwinds_nested_frames)
                         L"TypeError", L"wrong number of arguments");
 }
 
+TEST(Interpreter, empty_positional_spans_preserve_bound_receiver_and_defaults)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+class Receiver:
+    def collect(self, value=7, *args):
+        return self, value, args
+
+def check(bound, receiver):
+    assert bound() == (receiver, 7, ())
+    assert bound(value=8) == (receiver, 8, ())
+    return bound(value=bound()) == (receiver, (receiver, 7, ()), ())
+
+obj = Receiver()
+assert check(obj.collect, obj)
+check(obj.collect, obj)
+)"));
+}
+
 TEST(Interpreter, function_keyword_call_rejects_keyword_only_as_positional)
 {
     expect_python_error(L"def f(a, *, b=2):\n"
@@ -8437,6 +8456,9 @@ TEST(Interpreter, clover_function_entry_adapter_returns_pending_exception)
         test_context.vm()
             .clover_function_entry_adapter(test_context.thread(), 0)
             .value();
+    EXPECT_EQ(1u, adapter->n_temporaries);
+    EXPECT_NE(std::string::npos,
+              fmt::to_string(*adapter).find("CallPositional r0, {r0:0}"));
     Value *caller_fp = test_context.thread()->clover_frame_frontier();
     Value *adapter_fp = prepare_clover_function_entry_adapter_frame(
         test_context.thread(), adapter, function, nullptr, 0);

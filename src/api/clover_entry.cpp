@@ -6,7 +6,6 @@
 #include "compiler/scope.h"
 #include "runtime/runtime_helpers.h"
 #include "runtime/virtual_machine.h"
-#include <algorithm>
 
 namespace cl
 {
@@ -48,8 +47,7 @@ namespace cl
             CodeObjectBuilder::TemporaryReg callable_reg(code);
             CL_TRY(code.emit_mov(0, callable_reg[0], 0));
 
-            CodeObjectBuilder::TemporaryReg call_args(
-                code, std::max<uint32_t>(n_args, 1));
+            CodeObjectBuilder::TemporaryReg call_args(code, n_args);
             for(uint32_t arg_idx = 0; arg_idx < n_args; ++arg_idx)
             {
                 CL_TRY(code.emit_mov(0, call_args[arg_idx], arg_idx + 1));
@@ -57,7 +55,9 @@ namespace cl
 
             JumpTarget handler(&code);
             ExceptionTableRangeBuilder range(&code, handler);
-            CL_TRY(code.emit_call_positional(0, callable_reg[0], call_args[0],
+            RegisterIndex first_arg =
+                n_args == 0 ? callable_reg[0] : call_args[0];
+            CL_TRY(code.emit_call_positional(0, callable_reg[0], first_arg,
                                              uint8_t(n_args)));
             range.close();
             CL_TRY(code.emit_return_to_native(0));
