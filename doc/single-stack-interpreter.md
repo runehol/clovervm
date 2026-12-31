@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Investigation |
 | Status | Draft |
-| Implementation | Single-stack migration not started. Incremental positional argument allocation merged separately in [PR #437](https://github.com/runehol/clovervm/pull/437). |
+| Implementation | Single-stack migration not started. Incremental positional and explicit keyword allocation landed in [#437](https://github.com/runehol/clovervm/pull/437) and [#438](https://github.com/runehol/clovervm/pull/438). |
 | Scope | One native stack for Python frames, C++ and any generated code on every supported platform, with AArch64 and x86-64 examples |
 | Owning layers | The interpreter owns Python calls and dispatch. Assembly routines own physical stack transitions. The JIT owns compiled frames and recovery. The runtime owns exception search, native entry and root publication. |
-| Validated against | [`main` at `5e7fd917`](https://github.com/runehol/clovervm/commit/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4) (2026-12-31). Assembly sketches and the proposed ABI remain unimplemented. |
+| Validated against | [`main` at `7ed0c540`](https://github.com/runehol/clovervm/commit/7ed0c5400b6af1f55ead562030c73b86fcecf644) (2026-12-31). Assembly sketches and the proposed ABI remain unimplemented. |
 | Supersedes | N/A |
 
 Use the native stack for Python, C++ and compiled frames on every port,
@@ -320,11 +320,12 @@ stay fixed while their contents change.
 
 [PR #437](https://github.com/runehol/clovervm/pull/437) adopted V8's
 [incremental allocation](https://chromium.googlesource.com/v8/v8/+/refs/heads/main/src/interpreter/bytecode-generator.cc#9372)
-for positional calls. The compiler grows a contiguous, descending range
-as each [argument produces its result](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/compiler/codegen.cpp#L1912-L1924).
-[Method calls](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/compiler/codegen.cpp#L1842-L1853)
-save the callable and receiver first. This changes compile-time temporary
-allocation. Evaluating each argument requires no adjustment to SP.
+for positional calls. [PR #438](https://github.com/runehol/clovervm/pull/438)
+extended it to explicit keywords. The [compiler](https://github.com/runehol/clovervm/blob/7ed0c5400b6af1f55ead562030c73b86fcecf644/src/compiler/codegen.cpp#L1774-L1834)
+saves the callable and any method receiver slot, then appends each result
+to a descending range. Positional values come first, followed by keyword
+values in source order. The bytecode addresses the two spans separately.
+Evaluating each argument requires no adjustment to SP.
 
 For `f(a, g(b, h(c, d)), e)`, nested calls reuse slots that the outer
 call has yet to claim. Reading from high to low addresses and showing
@@ -338,9 +339,8 @@ only positional argument temporaries gives the following sequence.
 
 The source range no longer needs frame alignment or a position at the
 top of the temporary stack. Frame alignment still applies. An empty
-positional range can use the callable as its bytecode operand. Keyword
-calls still reserve their ranges up front. Expanded calls retain their
-containers and evaluation order. Removing the unused outgoing register
+positional range can use the callable as its bytecode operand.
+Expanded calls retain their containers and evaluation order. Removing the unused outgoing register
 shortened `CallExpanded` and `CallMethodExpanded` from five bytes to four.
 
 ### Proposed outgoing parameters
@@ -350,7 +350,6 @@ still copies positional arguments downwards into a separate managed frame.
 The single-stack migration changes the destination. Reserve aligned native
 stack space once the function is known, bind into ascending slots and let
 the interpreted callee adopt them or the JIT entry load and release them.
-Incremental allocation for keyword calls is independent of this change.
 
 ### Resolve and select the reservation entry
 
@@ -885,8 +884,8 @@ adjustments, as in [glibc's longjmp](https://codebrowser.dev/glibc/glibc/sysdeps
 Track the work and verification for each stage in the
 [single-stack implementation plan](single-stack-implementation-plan.md).
 
-1. **Prepare independently.** Keep the caller temporaries from #437. Test the
-   reservation and binder pairs, frame projections, recovery moves and
+1. **Prepare independently.** Keep the caller temporaries from #437 and #438.
+   Test the reservation and binder pairs, frame projections, recovery moves and
    version lookup in isolation. Probe each port's handler prologues and
    tail transfers before relying on them for collection.
 2. **Migrate the frame layout together.** Change the producers and
@@ -905,7 +904,7 @@ Track the work and verification for each stage in the
    start the walk from the collector's native frame without a Python
    callback or prior publication of a managed frame. Follow the native
    chain to the managed caller and visit registered native roots separately.
-   Keep the [native poll regression test](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/tests/test_interpreter.cpp#L9028-L9057).
+   Keep the [native poll regression test](https://github.com/runehol/clovervm/blob/7ed0c5400b6af1f55ead562030c73b86fcecf644/tests/test_interpreter.cpp#L9035-L9064).
    Replace its sentinel check with a walk to the outer VM entry and verify
    that collection repairs both the helper's root and the caller's alias.
    Switch JIT entry and side-exit thunks with the interpreter on JIT ports.
@@ -936,7 +935,7 @@ continuation pair participates in the `Enter` clear.
   by region. Parameter index `i` encodes as `2 + i`. Local or temporary
   index `j`, counting from the first local, encodes as `-5 - j`. Handlers
   still use `fp[reg]`. Audit consecutive-register operations for direction
-  and test the [width selector](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/bytecode/code_object_builder.cpp#L1451-L1487)
+  and test the [width selector](https://github.com/runehol/clovervm/blob/7ed0c5400b6af1f55ead562030c73b86fcecf644/src/bytecode/code_object_builder.cpp#L1467-L1503)
   at both signed byte boundaries. The default width reaches 126 parameters
   and 124 locals or temporaries. Larger offsets use wide operands.
   Preserve the width and prefix PC when recovering an operator for retry.
@@ -1024,7 +1023,7 @@ Repeat after a return, a side exit and a catch.
 | Portability | Verify every generated reservation label and binder. Exercise interpreter-only recursion, callbacks and exception transfer on each ABI. |
 | Cache | Check size, tracing, hits, misses and invalidation. Change tier under a valid guard and verify the binder reaches the new target. |
 | Operand recovery | Check immediate receivers, reflected and unbound operators, retries, descriptors, property getters and method loads. Compare callback counts, argument order and tracing. |
-| Argument evaluation | Compare peak temporary counts with #437 and preserve evaluation order. Exercise an unaligned source away from the top of the frame, an empty span and collection during a later argument. Check the ascending destination against the original argument order. |
+| Argument evaluation | Compare peak temporary counts with #438 and preserve evaluation order. Exercise an unaligned source away from the top of the frame, an empty span and collection during a later argument. Check the ascending destination against the original argument order. |
 | Reservation | Cover zero and odd arities, defaults, keywords and expansion. Compare binding and parameter addresses. Check SP after failed binding, stack exhaustion and both return paths. |
 | Safepoints | Request collection during binding and verify tier selection is unchanged. Check that interpreted and non-leaf compiled entries service it before the body runs. Verify the interpreter resume poll repairs a live tagged result returned by a poll-free leaf. |
 | Compiled leaves | Inspect non-allocating leaves for absence of entry and return polls. Verify a straight-line leaf has no polls and a looping leaf services a request on a backedge. Repeat direct calls to a poll-free leaf in a compiled loop and verify the caller services the request. |

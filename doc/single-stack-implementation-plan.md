@@ -7,7 +7,7 @@
 | Implementation | Not started |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
 | Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns walking and unwinding. The JIT owns compiled frames, maps and recovery. |
-| Validated against | [Design at 298bb202](https://github.com/runehol/clovervm/blob/298bb2022c3a2d0de73093b2ebada04256dbc0f7/doc/single-stack-interpreter.md) and [main at 5e7fd917](https://github.com/runehol/clovervm/commit/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4) (2026-12-31) |
+| Validated against | [Design at 298bb202](https://github.com/runehol/clovervm/blob/298bb2022c3a2d0de73093b2ebada04256dbc0f7/doc/single-stack-interpreter.md) and [main at 7ed0c540](https://github.com/runehol/clovervm/commit/7ed0c5400b6af1f55ead562030c73b86fcecf644) (2026-12-31) |
 | Supersedes | N/A |
 
 **The single-stack migration is complete at the end of stage 3.** At that
@@ -22,7 +22,7 @@ when their components can be developed and tested separately.
 
 | Stage | Working state | Depends on |
 |---|---|---|
-| 1. Prepare | Tests and ABI probes cover the existing runtime | [PR #437](https://github.com/runehol/clovervm/pull/437), merged |
+| 1. Prepare | Tests and ABI probes cover the existing runtime | [#437](https://github.com/runehol/clovervm/pull/437) and [#438](https://github.com/runehol/clovervm/pull/438), merged |
 | 2. Change the layout | New interpreted slots and binding order on the existing managed stack | Layout and call tests from stage 1 |
 | 3. Switch stacks | Native SP owns all frames. GC and exceptions walk the new chain. | Stage 2 and port probes |
 | 4. Extend the JIT | Compiled frames can survive collection and call other compiled functions | Stage 3 and working PC maps |
@@ -31,9 +31,8 @@ when their components can be developed and tested separately.
 
 Start by extending the call and recovery tests while the existing
 runtime still supplies the expected behavior. Keep the incremental
-positional temporaries from #437. Start implementation from a revision
-that includes #437 and the native poll fixture. The design PR's branch
-predates both.
+positional and explicit keyword temporaries from #437 and #438.
+Include a nested call in a keyword value for both functions and methods.
 
 - [ ] In [interpreter tests](../tests/test_interpreter.cpp), exercise
   `f(a, g(b, h(c, d)), e)` with collection during a later argument.
@@ -123,7 +122,7 @@ when entry, exit, collection and exception transfer work together.
 - [ ] Allocate callbacks from the current native SP. Exercise both native
   return epilogues, including malformed exception markers. Preserve C++
   cleanup on the way to an outer Python handler.
-- [ ] Migrate [`Interpreter.native_poll_repairs_native_and_managed_roots`](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/tests/test_interpreter.cpp#L9028-L9057).
+- [ ] Migrate [`Interpreter.native_poll_repairs_native_and_managed_roots`](https://github.com/runehol/clovervm/blob/7ed0c5400b6af1f55ead562030c73b86fcecf644/tests/test_interpreter.cpp#L9035-L9064).
   Force a native poll without a callback. Check the helper's registered
   root and the Python caller's alias after relocation. Repeat with nested
   callbacks and an exception.
