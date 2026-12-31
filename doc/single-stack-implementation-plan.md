@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Draft |
-| Implementation | Stage 2 frame layout, reservation, binding and cached positional and keyword entries implemented on the managed stack. Linux ARM64 probe execution is pending for stage 3. |
+| Implementation | Stage 2 complete on the managed stack, including positional, keyword and expanded calls. Next up is Stage 3a. Linux ARM64 probe execution is pending before switching that port. |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
 | Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns walking and unwinding. The JIT owns compiled frames, maps and recovery. |
 | Validated against | [Design at 298bb202](https://github.com/runehol/clovervm/blob/298bb2022c3a2d0de73093b2ebada04256dbc0f7/doc/single-stack-interpreter.md) and [main at 7ed0c540](https://github.com/runehol/clovervm/commit/7ed0c5400b6af1f55ead562030c73b86fcecf644) (2026-12-31) |
@@ -124,8 +124,6 @@ tests covering collection, native re-entry and side exits.
   sources before restoring the four interpreter slots. Test recovery of a
   single local across a padding clear. Decline compilation if the ordinary
   slots exceed the signed recovery offset range.
-- [ ] When a transition changes FP, test both signs of the FP delta in
-  [transition tests](../tests/test_aarch64_transition.cpp).
 - [x] Bind positional, keyword and expanded calls into a zero-based vector.
   Check the [migration cases](single-stack-interpreter.md#frame-layout-dependencies)
   for parameter zero, the dictionary sentinel and implicit receivers.
@@ -163,7 +161,7 @@ when entry, exit, collection and exception transfer work together.
 
 Before switching a port to native-stack dispatch, confirm that its
 [ABI probe](#abi-probe-results) runs with `preserve_none` active.
-The remaining check can run in parallel with stage 2.
+The Linux ARM64 check can run alongside stub development.
 
 - [ ] Verify `check_interpreter_abi` runs and passes in both Debug and
   Release on the [Ubuntu ARM64 runner](../.github/workflows/cmake-multi-platform.yml#L23-L31)
@@ -187,15 +185,14 @@ The remaining check can run in parallel with stage 2.
   Verify parameter addresses, alignment and original SP after return.
 - [ ] Check [each ABI](single-stack-interpreter.md#platform-requirements).
   Verify AArch64 LR preservation and x86-64 marker relocation for zero,
-  odd and even arities. Exercise applicable return protection, including
-  deep unwinds around 255 and 510 protected returns. Exclude synthetic
-  markers from those counts.
+  odd and even arities. Check normal returns with return protection enabled
+  where supported.
 
 ### 3b. Walk, collect and unwind
 
 - [ ] Start at the current safepoint. Pair each saved FP with the return
   PC identifying its caller. Verify marker installation after calls,
-  catches and side exits. Check native frame progress and stop at VM entry.
+  returns and catches. Check native frame progress and stop at VM entry.
 - [ ] Allocate callbacks from the current native SP. Exercise both native
   return epilogues, including malformed exception markers. Preserve C++
   cleanup on the way to an outer Python handler.
@@ -208,6 +205,9 @@ The remaining check can run in parallel with stage 2.
   unwinding or an adapter before allowing collection across it.
 - [ ] Exercise the general stack-limit policy on deep recursion and
   exception cleanup. Keep recovery-specific checks out of compiled entry.
+- [ ] On hardware with return protection enabled, test deep exception
+  unwinds around 255, 256 and 510 protected returns. Exclude synthetic
+  markers from those counts.
 
 ### 3c. Preserve the existing JIT capability
 
@@ -218,6 +218,9 @@ The remaining check can run in parallel with stage 2.
 - [ ] Express spill sources relative to the destination interpreter FP.
   Preserve the incoming link, restore the continuation pair and resume
   with the marker installed. Test growing, shrinking and frameless cases.
+- [ ] When a side exit changes FP, cover both positive and negative FP
+  deltas in the [transition tests](../tests/test_aarch64_transition.cpp).
+  Walk the resumed frame and verify the marker selects the interpreter layout.
 - [ ] Keep managed calls and serviced safepoints out of compiled code
   for this stage. A request during binding leaves tier selection unchanged.
   Verify service on interpreter re-entry after return or side exit.
@@ -248,14 +251,19 @@ the expected SP. This is the migration milestone.
 ## 4. Enable compiled safepoints and direct calls
 
 - [ ] Emit reference maps and index machine PCs weakly. Trace each active
-  `JitCodeObject`, its source and its exact direct targets. Run both
-  [version replacement tests](single-stack-interpreter.md#verification).
+  `JitCodeObject` and its source.
 - [ ] Implement compiled polling with writable roots and a preserved
   return address. Inspect a straight-line non-allocating leaf for zero
   polls and a looping leaf for backedge polls only.
-- [ ] Enable supported direct managed calls with the same `x20` contract.
-  Repeat the nested callback case with compiled A. Collect while A is
-  suspended and verify that the repaired values survive return.
+- [ ] Run the [code lifetime test](single-stack-interpreter.md#verification).
+  Replace a suspended version and collect at a compiled safepoint. Check
+  that its PC still resolves until the version becomes unreachable.
+- [ ] Trace each compiled caller’s exact direct targets and enable supported
+  direct managed calls with the same `x20` contract. Repeat the nested
+  callback case with compiled A. Collect while A is suspended and verify
+  that the repaired values survive return.
+- [ ] Run the [direct call lifetime test](single-stack-interpreter.md#verification)
+  with a replaced target kept alive only by its caller.
 - [ ] Side-exit before unsupported raising operations. Verify the
   interpreter executes the operation once and reaches the right handler.
 
