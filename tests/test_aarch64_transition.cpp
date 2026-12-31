@@ -423,9 +423,9 @@ namespace cl::jit
         execution.register_file()[0] = word_for(Value::from_smi(12));
         execution.register_file()[1] = word_for(Value::from_smi(73));
         std::array<Value, 64> stack{};
-        const InterpreterResumeState *resume = cl_execute_transition_program(
-            vm.thread(), program, stack.data() + 32);
-        EXPECT_EQ(Value::from_smi(73), resume->accumulator);
+        Value result = cl_execute_transition_program(vm.thread(), program,
+                                                     stack.data() + 32);
+        EXPECT_EQ(Value::from_smi(73), result);
     }
 
     TEST(AArch64Transition, MachineRecoveryBoxesSpilledF64)
@@ -520,11 +520,10 @@ namespace cl::jit
         write_transition_input(TransitionLocation::stack(spill_offset),
                                std::bit_cast<uint64_t>(expected),
                                execution.register_file(), fp);
-        const InterpreterResumeState *resume =
+        Value result =
             cl_execute_transition_program(vm.thread(), program.data(), fp);
-        ASSERT_TRUE(has_native_layout<Float>(resume->accumulator));
-        EXPECT_DOUBLE_EQ(expected,
-                         native_cast<Float>(resume->accumulator)->value());
+        ASSERT_TRUE(has_native_layout<Float>(result));
+        EXPECT_DOUBLE_EQ(expected, native_cast<Float>(result)->value());
     }
 
     TEST(AArch64Transition,
@@ -607,12 +606,16 @@ namespace cl::jit
             vm.thread()->transition_execution_context();
         std::ranges::copy(register_file,
                           execution_context.register_file().begin());
-        const InterpreterResumeState *resume = cl_execute_transition_program(
+        Value result = cl_execute_transition_program(
             vm.thread(), program.data(), frame_pointer);
 
-        EXPECT_EQ(expected_value, resume->accumulator);
-        EXPECT_EQ(code_object, resume->code_object);
-        EXPECT_EQ(code_object->code.data(), resume->pc);
+        EXPECT_EQ(expected_value, result);
+        EXPECT_EQ(
+            code_object,
+            frame_pointer[FrameHeaderCodeObjectOffset].get_ptr<CodeObject>());
+        EXPECT_EQ(code_object->code.data(),
+                  decode_frame_payload_ptr<const uint8_t *>(
+                      frame_pointer[FrameHeaderSavedPcOffset]));
         for(size_t position = BytecodeStateOrder::FirstFramePosition;
             position < state_order.size(); ++position)
         {

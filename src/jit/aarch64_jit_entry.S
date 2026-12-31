@@ -161,8 +161,8 @@ CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_8):
 // address in x16 and branch here while the compiled value registers are still
 // live. The thunk captures those allocator-visible values in the active
 // ThreadState, executes the transition against the current managed frame, and
-// rebuilds the fixed interpreter state from the returned resume record. A side
-// exit remains in the current managed function: it does not pop x21's frame.
+// passes the recovered accumulator to C++ reentry. The current frame in x21
+// now holds the recovered code object and PC.
 // Finally, the thunk removes the native-stack record established by the
 // interpreter-to-JIT entry thunk and tail-calls interpreter dispatch directly.
 //
@@ -204,17 +204,13 @@ CL_ASM_SYMBOL(cl_aarch64_jit_side_exit):
     stp d28, d29, [x25, #480]
 
     // Execute x16's transition program against the current managed frame. The
-    // executor returns a pointer to context-owned InterpreterResumeState.
+    // executor returns the recovered tagged accumulator in x0.
     mov x0, x25  // ThreadState *
     mov x1, x16  // const TransitionInstruction * selected by the side exit
     mov x2, x21  // Value * for the current managed frame
     bl CL_ASM_SYMBOL(cl_execute_transition_program)
 
-    // x0 is the returned context-owned InterpreterResumeState *.
-    ldr x20, [x0, #0]   // recovered tagged interpreter accumulator
-    ldr x22, [x0, #8]   // recovered interpreter bytecode PC
-    ldr x24, [x0, #16]  // authoritative CodeObject * named by the program
-
+    mov x20, x0
     // Discard the entry thunk's outstanding compiled-call frame, restore its
     // native caller, and resume the interpreter inside the current function.
     ldr x30, [sp], #16

@@ -2255,7 +2255,9 @@ def run(): return reduce(subtract, [10, 2, 3])
                 EXPECT_EQ(fp - code->get_interpreter_below_fp_slots(),
                           record.frame_low());
                 for(Value *slot = record.frame_low();
-                    slot < fp - code->n_locals - code->n_temporaries; ++slot)
+                    slot < fp - FrameBelowFpSlots - code->n_locals -
+                               code->n_temporaries;
+                    ++slot)
                 {
                     EXPECT_EQ(Value::not_present(), *slot);
                 }
@@ -2417,34 +2419,35 @@ def run(fail):
                 EXPECT_EQ(fp - code->get_interpreter_below_fp_slots(),
                           record.frame_low());
                 for(Value *slot = record.frame_low();
-                    slot < fp - code->n_locals - code->n_temporaries; ++slot)
+                    slot < fp - FrameBelowFpSlots - code->n_locals -
+                               code->n_temporaries;
+                    ++slot)
                 {
                     EXPECT_EQ(Value::not_present(), *slot);
                 }
-                auto *caller =
-                    fp[FrameHeaderReturnCodeObjectOffset].get_ptr<CodeObject>();
-                ASSERT_EQ(observation.caller, caller);
                 Value *caller_fp = decode_frame_payload_ptr<Value *>(
                     fp[FrameHeaderPreviousFpOffset]);
+                auto *caller = caller_fp[FrameHeaderCodeObjectOffset]
+                                   .get_ptr<CodeObject>();
+                ASSERT_EQ(observation.caller, caller);
                 const uint8_t *return_pc =
                     decode_frame_payload_ptr<const uint8_t *>(
-                        fp[FrameHeaderReturnPcOffset]);
+                        caller_fp[FrameHeaderSavedPcOffset]);
                 EXPECT_EQ(Bytecode::CheckOperatorNotImplemented,
                           Bytecode(*return_pc));
-                ASSERT_TRUE(caller->has_continuation_slots());
                 Value *caller_low =
                     caller_fp - caller->get_interpreter_below_fp_slots();
-                EXPECT_EQ(caller_low, fp + FrameHeaderSize +
+                EXPECT_EQ(caller_low, fp + FrameAboveFpSlots +
                                           code->get_padded_n_parameters());
-                EXPECT_TRUE(caller_low[1].is_smi());
-                EXPECT_EQ(caller_fp[caller->frame_offset_for_register(0)],
-                          caller_low[0]);
+                EXPECT_TRUE(caller_fp[FrameHeaderContinuationOffset].is_smi());
+                EXPECT_EQ(caller_fp[parameter_register(0)],
+                          caller_fp[FrameHeaderSavedOperandOffset]);
                 RegisterIndex held_reg =
                     caller->get_local_scope_ptr()->lookup_slot_index_local(
                         interned_string(current_thread, L"held"));
                 ASSERT_GE(held_reg, 0);
                 Value held =
-                    caller_fp[caller->frame_offset_for_register(held_reg)];
+                    caller_fp[caller->register_for_scope_slot(held_reg)];
                 ASSERT_TRUE(held.is_collectible_ptr());
                 auto roots = cl::test::collect_thread_roots(*current_thread);
                 EXPECT_TRUE(roots.contains(held.as.ptr));

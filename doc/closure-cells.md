@@ -489,7 +489,7 @@ entry x20 contains Function
   -> tagged entry SSA parameter
   -> state.accumulator
   -> Snapshot captures the current accumulator value
-  -> transition program materializes InterpreterResumeState.accumulator
+  -> transition executor returns the recovered accumulator in x0
   -> side-exit thunk restores the recovered value into x20
   -> interpreter resumes at the snapshot's bytecode PC
 ```

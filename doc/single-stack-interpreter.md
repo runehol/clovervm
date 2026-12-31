@@ -217,15 +217,16 @@ interpreter_call:
     blr     x16
 .Lresume_interpreter:
     adr     x30, interpreter_marker
-    ldp     x24, x22, [x29, #-16]
-    // Decode both payloads and reconstruct dispatch in x23.
     mov     x21, x29
     mov     x20, x0
-    b       resume_after_interpreted_call
+    b       reenter_interpreter
 ```
 
 The address immediately after `blr` identifies the suspended interpreter
-caller. Either target returns its tagged result in `x0`.
+caller. Either target returns its tagged result in `x0`. C++ re-entry loads
+the code object and bytecode PC from the frame in `x21` and restores dispatch.
+A side exit uses the same entry with the reconstructed current frame and
+the recovered accumulator.
 
 ### 3. Adopt the argument area and enter the interpreter
 

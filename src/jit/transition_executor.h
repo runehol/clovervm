@@ -18,22 +18,7 @@ namespace cl
 
 namespace cl::jit
 {
-    struct InterpreterResumeState
-    {
-        Value accumulator;
-        const uint8_t *pc;
-        CodeObject *code_object;
-    };
-
-    static_assert(std::is_standard_layout_v<InterpreterResumeState>);
-    static_assert(offsetof(InterpreterResumeState, accumulator) == 0);
-    static_assert(offsetof(InterpreterResumeState, pc) == 8);
-    static_assert(offsetof(InterpreterResumeState, code_object) == 16);
-    static_assert(sizeof(InterpreterResumeState) == 24);
-
-    class TransitionExecutionContext;
-
-    extern "C" const InterpreterResumeState *
+    extern "C" Value
     cl_execute_transition_program(ThreadState *thread,
                                   const TransitionInstruction *program,
                                   Value *frame_pointer);
@@ -61,12 +46,7 @@ namespace cl::jit
         static constexpr size_t register_file_offset();
 
     private:
-        friend const InterpreterResumeState *
-        cl_execute_transition_program(ThreadState *,
-                                      const TransitionInstruction *, Value *);
-
         std::array<uint64_t, RegisterFileSlotCount> register_file_{};
-        InterpreterResumeState interpreter_resume_state_{};
         std::vector<uint64_t> scratch_;
     };
 
