@@ -333,11 +333,7 @@ namespace cl
             CL_TRY(code.emit_list_extend(0, containers[0]));
             CL_TRY(code.emit_list_to_tuple(0, containers[0]));
             CL_TRY(code.emit_mov(0, containers[1], 1));
-            {
-                CodeObjectBuilder::TemporaryReg outgoing(code);
-                CL_TRY(code.emit_call_expanded(0, callable[0], containers[0],
-                                               outgoing[0]));
-            }
+            CL_TRY(code.emit_call_expanded(0, callable[0], containers[0]));
             CL_TRY(code.emit_check_init_returned_none(0));
             CL_TRY(code.emit_ldar(0, instance[0]));
             CL_TRY(code.emit_return(0));
@@ -436,11 +432,7 @@ namespace cl
             CL_TRY(code.emit_list_extend(0, containers[0]));
             CL_TRY(code.emit_list_to_tuple(0, containers[0]));
             CL_TRY(code.emit_mov(0, containers[1], 1));
-            {
-                CodeObjectBuilder::TemporaryReg outgoing(code);
-                CL_TRY(code.emit_call_expanded(0, callable[0], containers[0],
-                                               outgoing[0]));
-            }
+            CL_TRY(code.emit_call_expanded(0, callable[0], containers[0]));
             CL_TRY(code.emit_check_init_returned_none(0));
             CL_TRY(code.emit_ldar(0, instance[0]));
             CL_TRY(code.emit_return(0));
@@ -505,11 +497,7 @@ namespace cl
             CL_TRY(code.emit_list_extend(0, containers[0]));
             CL_TRY(code.emit_list_to_tuple(0, containers[0]));
             CL_TRY(code.emit_mov(0, containers[1], 1));
-            {
-                CodeObjectBuilder::TemporaryReg outgoing(code);
-                CL_TRY(code.emit_call_expanded(0, callable[0], containers[0],
-                                               outgoing[0]));
-            }
+            CL_TRY(code.emit_call_expanded(0, callable[0], containers[0]));
             CL_TRY(code.emit_check_init_returned_none(0));
             CL_TRY(code.emit_ldar(0, instance[0]));
             CL_TRY(code.emit_return(0));

@@ -2495,11 +2495,11 @@ TEST(Codegen, trusted_intrinsics_still_reject_expanded_arguments)
         L"__clover_to_exact_tuple__ does not accept keyword arguments");
 }
 
-TEST(Codegen,
-     expanded_calls_keep_transport_adjacent_and_outside_outgoing_window)
+TEST(Codegen, expanded_calls_keep_transport_adjacent)
 {
     test::VmTestContext context;
     CodeObject *code = context.compile_file(L"f(*source, **keys)");
+    EXPECT_EQ(3u, code->n_temporaries);
     bool found = false;
     for(uint32_t pc = 0; pc < code->size();)
     {
@@ -2508,12 +2508,10 @@ TEST(Codegen,
         if(instruction.semantic_opcode() != Bytecode::CallExpanded)
             continue;
         found = true;
-        ASSERT_EQ(4u, instruction.operands().size());
+        ASSERT_EQ(3u, instruction.operands().size());
         RegisterIndex callable = instruction.operands()[0].value;
         RegisterIndex containers = instruction.operands()[1].value;
-        RegisterIndex outgoing = instruction.operands()[2].value;
-        EXPECT_LT(callable, outgoing);
-        EXPECT_LT(containers + 1, outgoing);
+        EXPECT_LT(callable, containers);
         ASSERT_EQ(3u, instruction.sources().size());
         EXPECT_EQ(code->frame_offset_for_register(containers),
                   instruction.sources()[1].frame_offset);
@@ -2830,6 +2828,7 @@ TEST(Codegen, expanded_methods_use_saved_pair_with_adjacent_transport)
 {
     test::VmTestContext context;
     CodeObject *code = context.compile_file(L"obj.method(*source, **keys)");
+    EXPECT_EQ(4u, code->n_temporaries);
     std::optional<RegisterIndex> pair;
     bool found_call = false;
     BytecodeDecoder decoder(*code);
@@ -2848,16 +2847,14 @@ TEST(Codegen, expanded_methods_use_saved_pair_with_adjacent_transport)
                 continue;
             found_call = true;
             ASSERT_TRUE(pair.has_value());
-            ASSERT_EQ(4u, instruction.operands().size());
-            EXPECT_EQ(5u,
+            ASSERT_EQ(3u, instruction.operands().size());
+            EXPECT_EQ(4u,
                       instruction.next_pc_offset() - instruction.pc_offset());
             EXPECT_EQ(*pair, instruction.operands()[0].value);
             EXPECT_EQ(BytecodeOperandKind::ExpandedCallCache,
-                      instruction.operands()[3].kind);
+                      instruction.operands()[2].kind);
             RegisterIndex containers = instruction.operands()[1].value;
-            RegisterIndex outgoing = instruction.operands()[2].value;
             EXPECT_LT(*pair + 1, containers);
-            EXPECT_LT(containers + 1, outgoing);
             ASSERT_EQ(4u, instruction.sources().size());
             EXPECT_EQ(code->frame_offset_for_register(containers),
                       instruction.sources()[2].frame_offset);

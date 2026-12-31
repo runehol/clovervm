@@ -295,7 +295,9 @@ namespace cl
         // Callees copy arguments into their own frames. The source span
         // can sit anywhere within the caller's allocated registers.
         assert(first_arg_reg >= 0);
-        assert(int64_t(first_arg_reg) + n_call_arg_regs <= temporary_reg);
+        // Parameter-only callers may never reserve a temporary.
+        assert(int64_t(first_arg_reg) + n_call_arg_regs <=
+               std::max(first_temporary_reg(), temporary_reg));
     }
 
     void CodeObjectBuilder::reserve_parameter_slots_and_frame_header()
@@ -1225,36 +1227,36 @@ namespace cl
                                 {uint8_t(intrinsic)});
     }
 
-    Expected<uint32_t> CodeObjectBuilder::emit_call_expanded(
-        uint32_t source_offset, RegisterIndex callable_reg,
-        RegisterIndex containers_reg, RegisterIndex first_arg_reg)
+    Expected<uint32_t>
+    CodeObjectBuilder::emit_call_expanded(uint32_t source_offset,
+                                          RegisterIndex callable_reg,
+                                          RegisterIndex containers_reg)
     {
-        assert(callable_reg < first_arg_reg);
+        assert_call_args_in_bounds(callable_reg, 1);
         return emit_expanded_call(Bytecode::CallExpanded, source_offset,
-                                  callable_reg, containers_reg, first_arg_reg);
+                                  callable_reg, containers_reg);
     }
 
-    Expected<uint32_t> CodeObjectBuilder::emit_call_method_expanded(
-        uint32_t source_offset, RegisterIndex pair_reg,
-        RegisterIndex containers_reg, RegisterIndex first_arg_reg)
+    Expected<uint32_t>
+    CodeObjectBuilder::emit_call_method_expanded(uint32_t source_offset,
+                                                 RegisterIndex pair_reg,
+                                                 RegisterIndex containers_reg)
     {
-        assert(pair_reg + 1 < first_arg_reg);
+        assert_call_args_in_bounds(pair_reg, 2);
         assert(pair_reg + 1 < containers_reg || containers_reg + 1 < pair_reg);
         return emit_expanded_call(Bytecode::CallMethodExpanded, source_offset,
-                                  pair_reg, containers_reg, first_arg_reg);
+                                  pair_reg, containers_reg);
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_expanded_call(
         Bytecode opcode, uint32_t source_offset, RegisterIndex target_reg,
-        RegisterIndex containers_reg, RegisterIndex first_arg_reg)
+        RegisterIndex containers_reg)
     {
-        assert_call_args_in_bounds(first_arg_reg, 1);
-        assert(containers_reg + 1 < first_arg_reg);
+        assert_call_args_in_bounds(containers_reg, 2);
         uint32_t cache_idx = CL_TRY(
             allocate_cache(code_obj->inline_caches.expanded_call_caches));
-        return emit_instruction(
-            source_offset, opcode,
-            {target_reg, containers_reg, first_arg_reg, cache_idx});
+        return emit_instruction(source_offset, opcode,
+                                {target_reg, containers_reg, cache_idx});
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_call_positional(

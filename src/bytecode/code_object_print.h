@@ -352,10 +352,8 @@ template <> struct fmt::formatter<cl::CodeObject>
                     print(0);
                 fmt::format_to(out, ", containers=");
                 print(1);
-                fmt::format_to(out, ", first_arg=");
-                print(2);
                 fmt::format_to(out, ", ");
-                print(3);
+                print(2);
                 break;
             case B::CallPositional:
             case B::CallMethodPositional:

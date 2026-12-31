@@ -1755,16 +1755,15 @@ namespace cl
                     code_obj->emit_to_exact_tuple(source_offset, positional));
                 CL_TRY(code_obj->emit_star(source_offset, positional));
             }
-            TemporaryReg outgoing(*code_obj);
             if(method_call)
             {
                 CL_TRY(code_obj->emit_call_method_expanded(
-                    source_offset, callable[0], containers[0], outgoing[0]));
+                    source_offset, callable[0], containers[0]));
             }
             else
             {
-                CL_TRY(code_obj->emit_call_expanded(
-                    source_offset, callable[0], containers[0], outgoing[0]));
+                CL_TRY(code_obj->emit_call_expanded(source_offset, callable[0],
+                                                    containers[0]));
             }
             return Expected<void>::ok();
         }

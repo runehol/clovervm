@@ -589,11 +589,11 @@ namespace cl
                                      RuntimeIntrinsic0 intrinsic);
         Expected<uint32_t> emit_call_expanded(uint32_t source_offset,
                                               RegisterIndex callable_reg,
-                                              RegisterIndex containers_reg,
-                                              RegisterIndex first_arg_reg);
-        Expected<uint32_t> emit_call_method_expanded(
-            uint32_t source_offset, RegisterIndex pair_reg,
-            RegisterIndex containers_reg, RegisterIndex first_arg_reg);
+                                              RegisterIndex containers_reg);
+        Expected<uint32_t>
+        emit_call_method_expanded(uint32_t source_offset,
+                                  RegisterIndex pair_reg,
+                                  RegisterIndex containers_reg);
         Expected<uint32_t> emit_call_positional(uint32_t source_offset,
                                                 RegisterIndex callable_reg,
                                                 RegisterIndex first_arg_reg,
@@ -652,8 +652,7 @@ namespace cl
         Expected<uint32_t> emit_expanded_call(Bytecode opcode,
                                               uint32_t source_offset,
                                               RegisterIndex target_reg,
-                                              RegisterIndex containers_reg,
-                                              RegisterIndex first_arg_reg);
+                                              RegisterIndex containers_reg);
         template <typename... Operands>
         Expected<uint32_t> emit_branch(uint32_t source_offset, Bytecode op,
                                        JumpTarget &target,

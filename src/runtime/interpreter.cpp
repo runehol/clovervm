@@ -6175,7 +6175,7 @@ namespace cl
                         CodeObject *&code_object)
     {
         RegisterIndex target_reg = read_operand<Layout, 0>(pc);
-        uint32_t cache_idx = read_operand<Layout, 3>(pc);
+        uint32_t cache_idx = read_operand<Layout, 2>(pc);
         Value callable = fp[target_reg];
         Value receiver = Op == Bytecode::CallMethodExpanded
                              ? fp[target_reg - 1]

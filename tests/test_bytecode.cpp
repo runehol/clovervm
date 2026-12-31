@@ -962,8 +962,7 @@ TEST(BytecodeBuilder, call_cache_indices_select_instruction_width)
                     .emit_call_keyword(0, regs[0], args[0], 1, regs[1], 0,
                                        names)
                     .value();
-                builder.emit_call_expanded(0, regs[0], regs[1], args[0])
-                    .value();
+                builder.emit_call_expanded(0, regs[0], regs[1]).value();
             }
         }
     }
