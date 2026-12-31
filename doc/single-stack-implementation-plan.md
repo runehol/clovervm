@@ -259,9 +259,10 @@ The Linux ARM64 check can run alongside stub development.
 
 - [x] Extract [single-frame root scanning](../src/memory/managed_frame_roots.h)
   from managed stack traversal. Preserve slot order and bounds checks.
-- [ ] Generate [outermost and recursive entry stubs](single-stack-interpreter.md#outermost-and-recursive-vm-entry)
-  from one macro per architecture. Verify that `cl_outermost_return` and
-  `cl_recursive_return` have distinct addresses after linking.
+- [x] Generate [outermost and recursive entry stubs](single-stack-interpreter.md#outermost-and-recursive-vm-entry)
+  from one macro per architecture. Reserve the adapter's precomputed
+  `argument_bytes` and copy the callable followed by the positional arguments.
+  Verify [both return addresses](#native-round-trip-probe) after linking.
 - [ ] Select the stub in C++ using `ThreadState::interpreter_active`.
   Check that the flag starts clear, stays set across nested callbacks
   and clears on normal and exceptional exit from the outermost call.
@@ -434,10 +435,13 @@ was cross-assembled for both targets.
 
 ### Native round-trip probe
 
-The [C++ harness](../tests/interpreter_abi_probe.cpp) runs a caller, a
-middle function and a leaf with different frame extents. It tests all
-25 combinations of zero through four arguments on the two nested calls.
-Each call uses the production `reserve_fixed` stub with a null cache.
+The [C++ harness](../tests/interpreter_abi_probe.cpp) calls both production
+native entry stubs with zero through seven positional arguments. It checks
+the callable, argument order, padded extent, initial accumulator and
+distinct saved return PCs. Each entry runs a caller, a middle function and
+a leaf with different frame extents. The two nested calls cover all
+25 combinations of zero through four arguments.
+Each nested call uses the production `reserve_fixed` stub with a null cache.
 The probe binder fills the reserved slots, saves the caller's continuation
 and tail-calls `cl_interpreter_call`. The stand-in function and code object
 use tagged addresses and the generated production offsets. The entry pointer
@@ -448,14 +452,12 @@ The [AArch64](../tests/aarch64_interpreter_abi_probe.S) and
 the C++ endpoints. They record entry and resume state before a compiler
 prologue. The test body checks the marker, argument addresses and values,
 and the saved PC pointing to `cl_interpreter_resume`. It tail-calls the
-production `cl_interpreter_return`. The outer harness measures SP immediately
-after return, before cleanup. Both nested calls exercise production caller
+production `cl_interpreter_return`. Both nested calls exercise production caller
 cleanup and verify restored FP, SP, continuation and result.
 
-Passed on macOS ARM64 with Apple Clang in Debug and Release and GCC 16
-at `-O0` and `-O3`, and on macOS x86-64 under Rosetta at `-O0` and in
-Release. The production and test assembly cross-assembled for both Linux
-targets. Linux execution and protected returns remain separate checks.
+The production native entry paths passed on macOS ARM64 with Apple Clang
+in Debug and Release and on macOS x86-64 under Rosetta in Release.
+Linux execution and protected returns remain separate checks.
 
 ### Tagged operand probe
 

@@ -90,21 +90,6 @@ L_probe_reserved:
     popq %rbp
     ret
 
-// The outer test caller records SP at the instant the production return
-// lands, before releasing its own argument area. Nested calls exercise
-// cl_interpreter_call and its real resume continuation.
-.globl SYM(cl_probe_round_trip)
-SYM(cl_probe_round_trip):
-    pushq %rbp
-    movq %rsp, %rbp
-    movl CL_FUNCTION_ARGUMENT_BYTES(%r12), %ecx
-    subq %rcx, %rsp
-    movq %rsp, %r13
-    call SYM(cl_interpreter_enter)
-    snapshot 144
-    leave
-    ret
-
 // Stand in for the VM's C++ endpoints. Record machine state before any
 // compiler prologue and tail-jump through the probe thread's callbacks.
 .globl SYM(op_enter_interpreter)

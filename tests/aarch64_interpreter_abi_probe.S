@@ -100,22 +100,6 @@ SYM(cl_probe_return_pc):
     mov x30, x9
     ret
 
-// The outer test caller records SP at the instant the production return
-// lands, before releasing its own argument area. Nested calls exercise
-// cl_interpreter_call and its real resume continuation.
-.globl SYM(cl_probe_round_trip)
-SYM(cl_probe_round_trip):
-    stp x29, x30, [sp, #-16]!
-    mov x29, sp
-    ldr w10, [x20, #CL_FUNCTION_ARGUMENT_BYTES]
-    sub sp, sp, x10
-    mov x21, sp
-    bl SYM(cl_interpreter_enter)
-    snapshot 144
-    mov sp, x29
-    ldp x29, x30, [sp], #16
-    ret
-
 // Stand in for the VM's C++ endpoints. Record machine state before any
 // compiler prologue and tail-jump through the probe thread's callbacks.
 .globl SYM(op_enter_interpreter)

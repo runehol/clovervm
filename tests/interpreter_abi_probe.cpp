@@ -1,5 +1,7 @@
+#include "api/clover_entry.h"
 #include "interpreter_offsets.h"
 #include "jit/aarch64_jit_entry.h"
+#include "runtime/interpreter.h"
 
 #include <bit>
 #include <cstddef>
@@ -91,7 +93,6 @@ extern "C"
         MUSTTAIL return cl_probe_transfer(acc, fp, pc, dispatch, code, thread);
     }
 
-    PRESERVE_NONE Value cl_probe_round_trip(PROBE_PARAMS);
     PRESERVE_NONE Value cl_probe_body(PROBE_PARAMS);
     PRESERVE_NONE Value cl_probe_reenter(PROBE_PARAMS);
     extern const char cl_interpreter_marker;
@@ -125,6 +126,7 @@ extern "C"
         uintptr_t vector = 0;
         uint8_t continuation = 0;
         bool resumed = false;
+        const char *native_return = nullptr;
 
         void *function = nullptr;
     };
@@ -152,6 +154,8 @@ extern "C"
             std::memcpy(function + CL_FUNCTION_CODE_OBJECT, &address,
                         sizeof(address));
             uint32_t bytes = ((count + 1) & ~1u) * sizeof(Value);
+            std::memcpy(code.fields + CL_CODE_ARGUMENT_BYTES, &bytes,
+                        sizeof(bytes));
             std::memcpy(function + CL_FUNCTION_ARGUMENT_BYTES, &bytes,
                         sizeof(bytes));
         }
@@ -196,14 +200,26 @@ extern "C"
         auto *current = reinterpret_cast<ProbeCode *>(code);
         current->frame = fp;
         check_frame(cl_probe_frames[0], current, fp);
-        if(!fp[-1].is_not_present() ||
-           std::bit_cast<void *>(acc) != current->function ||
-           dispatch != &probe_dispatch ||
+        if(!fp[-1].is_not_present() || dispatch != &probe_dispatch ||
            thread != reinterpret_cast<ThreadState *>(&probe_thread))
             probe_failure("entry state", current->count);
-        if(current->vector)
+        if(current->native_return)
         {
-            if(current->vector != reinterpret_cast<uintptr_t>(fp + 2) ||
+            if(!acc.is_smi() || acc.get_smi() != 0 ||
+               std::bit_cast<const char *>(fp[1]) != current->native_return ||
+               std::bit_cast<void *>(fp[2]) != current->function ||
+               std::bit_cast<Value *>(fp[0]) !=
+                   fp + 2 + ((current->count + 1) & ~1u))
+                probe_failure("native entry or argument extent",
+                              current->count);
+            for(uint32_t i = 1; i < current->count; ++i)
+                if(!fp[2 + i].is_smi() || fp[2 + i].get_smi() != 100 + i)
+                    probe_failure("native argument", current->count);
+        }
+        else
+        {
+            if(std::bit_cast<void *>(acc) != current->function ||
+               current->vector != reinterpret_cast<uintptr_t>(fp + 2) ||
                std::bit_cast<const char *>(fp[1]) != &cl_interpreter_resume)
                 probe_failure("argument adoption or return PC", current->count);
             for(uint32_t i = 0; i < current->count; ++i)
@@ -394,20 +410,21 @@ static int check_reservation(const ReservationCase &test, uint32_t count,
     return 0;
 }
 
-static void check_round_trip(uint32_t outer, uint32_t inner)
+static void check_round_trip(uint32_t outer, uint32_t inner,
+                             decltype(&cl_outermost_entry) entry,
+                             const char *continuation, uint32_t n_args)
 {
     ProbeTarget leaf(4, inner);
     ProbeTarget middle(10, outer, &leaf.code);
-    ProbeTarget root(6, outer, &middle.code);
-    Value result = cl_probe_round_trip(
-        std::bit_cast<Value>(root.code.function), nullptr, nullptr,
-        &probe_dispatch, reinterpret_cast<CodeObject *>(&root.code),
-        reinterpret_cast<ThreadState *>(&probe_thread));
-    const auto &returned = cl_probe_frames[2];
-    if(returned[6] !=
-           reinterpret_cast<uintptr_t>(root.code.frame) + 2 * sizeof(Value) ||
-       returned[6] + ((outer + 1) & ~1u) * sizeof(Value) != returned[7])
-        probe_failure("SP before caller cleanup", outer);
+    ProbeTarget root(6, n_args + 1, &middle.code);
+    root.code.native_return = continuation;
+    Value args[MaxCloverFunctionEntryAdapterArgs];
+    for(uint32_t i = 0; i < n_args; ++i)
+        args[i] = Value::from_smi(101 + i);
+    Value result = entry(std::bit_cast<Value>(root.code.function),
+                         n_args ? args : nullptr, n_args, &probe_dispatch,
+                         reinterpret_cast<CodeObject *>(&root.code),
+                         reinterpret_cast<ThreadState *>(&probe_thread));
     if(!root.code.resumed || !middle.code.resumed || !result.is_smi() ||
        result.get_smi() != 42)
         probe_failure("nested result", outer);
@@ -415,6 +432,11 @@ static void check_round_trip(uint32_t outer, uint32_t inner)
 
 int main()
 {
+    // Compare linked addresses, even if the compiler assumes distinct symbols.
+    const char *volatile outermost = &cl_outermost_return;
+    if(outermost == &cl_recursive_return)
+        probe_failure("merged native continuations", 0);
+
     constexpr uint32_t padded_bytes[] = {0, 16, 16, 32, 32};
     for(const ReservationCase &test: reservations)
     {
@@ -427,7 +449,13 @@ int main()
 
     for(uint32_t outer = 0; outer < std::size(padded_bytes); ++outer)
         for(uint32_t inner = 0; inner < std::size(padded_bytes); ++inner)
-            check_round_trip(outer, inner);
+            for(uint32_t n = 0; n <= MaxCloverFunctionEntryAdapterArgs; ++n)
+            {
+                check_round_trip(outer, inner, cl_outermost_entry,
+                                 &cl_outermost_return, n);
+                check_round_trip(outer, inner, cl_recursive_entry,
+                                 &cl_recursive_return, n);
+            }
 
     // Standalone probe: model both heap pointer tags with aligned storage.
     // The transport never dereferences these addresses.
