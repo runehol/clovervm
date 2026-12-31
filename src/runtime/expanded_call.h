@@ -86,7 +86,7 @@ namespace cl
     void apply_expanded_call_binding_plan(
         ThreadState *thread, TValue<Function> function,
         ExpandedCallPositionalArguments positional, TValue<Dict> keywords,
-        const ExpandedCallBindingPlan &plan, Value *destination_fp);
+        const ExpandedCallBindingPlan &plan, Value *destination);
 }  // namespace cl
 
 #endif  // CL_EXPANDED_CALL_H

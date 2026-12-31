@@ -164,7 +164,8 @@ Two adjacent logical registers hold the tuple and dict. With the current
 register encoding they are `fp[containers_reg]` and `fp[containers_reg - 1]`.
 The callable, optional receiver, and both containers stay in the caller. Both
 instructions encode a target register, the first transport register,
-and an expanded-call IC. The binder places the callee below the caller's frame.
+and an expanded-call IC. The interpreter supplies the binder with a pointer
+to the first outgoing argument below the caller’s frame.
 `CallExpanded` reads the callable from the target register. `CallMethodExpanded`
 also reads the receiver from the next logical register. The shared handler uses
 the container sizes for the argument counts and returns in the accumulator.
@@ -397,7 +398,7 @@ Function's current defaults tuple.
 `apply_expanded_call_binding_plan` constructs and roots collectors before
 writing outgoing parameters. It inserts leftover keywords with native
 string-keyed insertion, then copies positional and keyword values, current
-defaults, and collectors into the target's parameter slots.
+defaults, and collectors into the zero-based destination vector.
 
 | Collector action | Behavior |
 |---|---|

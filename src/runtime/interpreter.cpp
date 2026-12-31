@@ -1913,7 +1913,7 @@ namespace cl
                                ExpandedCallInlineCache &cache,
                                const StackRoot<TValue<Function>> &function,
                                ExpandedCallPositionalArguments positional,
-                               TValue<Dict> keywords, Value *new_fp)
+                               TValue<Dict> keywords, Value *destination)
     {
         ExpandedCallBindingPlan plan = CL_TRY(build_expanded_call_binding_plan(
             thread, function.value(), uint32_t(positional.size()), keywords));
@@ -1929,7 +1929,7 @@ namespace cl
             binding_plan = &cache.binding_plan->plan;
         }
         apply_expanded_call_binding_plan(thread, function.value(), positional,
-                                         keywords, *binding_plan, new_fp);
+                                         keywords, *binding_plan, destination);
         return Expected<void>::ok();
     }
 
@@ -1955,11 +1955,12 @@ namespace cl
         CodeObject *target_code = function.extract()->code_object.extract();
         Value *caller_low = code_object->interpreter_frame_low(fp);
         Value *new_fp = target_code->interpreter_frame_pointer(caller_low);
+        Value *destination = new_fp + parameter_register(0);
         StackRoot<Value> live_prefix(thread, positional.prefix);
         if(mode == ExpandedCallMode::PureCollector && !positional.has_prefix())
         {
-            new_fp[parameter_register(0)] = positional.tuple.raw_value();
-            new_fp[parameter_register(1)] = keywords.raw_value();
+            destination[0] = positional.tuple.raw_value();
+            destination[1] = keywords.raw_value();
         }
         else if(CacheUse == ExpandedCallCacheUse::CallSite &&
                 cache.binding_plan != nullptr &&
@@ -1967,15 +1968,15 @@ namespace cl
                                                   uint32_t(positional.size()),
                                                   keywords))
         {
-            apply_expanded_call_binding_plan(thread, function.value(),
-                                             positional, keywords,
-                                             cache.binding_plan->plan, new_fp);
+            apply_expanded_call_binding_plan(
+                thread, function.value(), positional, keywords,
+                cache.binding_plan->plan, destination);
         }
         else
         {
             CL_TRY(bind_expanded_call_on_miss<CacheUse>(
                 thread, code_object, cache, function, positional, keywords,
-                new_fp));
+                destination));
         }
         jit_entry = invoke_function_at_new_fp(
             accumulator, thread, fp, pc, dispatch, code_object,

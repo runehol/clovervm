@@ -87,6 +87,27 @@ def f(a, b=2, *args, c, d=4, **rest): pass
     EXPECT_EQ(3u, keywords().extract()->size());
 }
 
+TEST_F(ExpandedCallBinding, AppliesPlanToVectorWithoutFrameHeader)
+{
+    load(LR"(
+def f(a, b=2, *, c): pass
+(f, {'c': 3}, (1,))
+)");
+    auto plan = build(1);
+    ASSERT_FALSE(plan.has_exception());
+    Value output[] = {Value::None(), Value::None(), Value::None(),
+                      Value::None(), Value::None()};
+    apply_expanded_call_binding_plan(
+        context.thread(), function(),
+        {TValue<Tuple>::from_value_assumed(input(2))}, keywords(), plan.value(),
+        output);
+    EXPECT_EQ(Value::from_smi(1), output[0]);
+    EXPECT_EQ(Value::from_smi(2), output[1]);
+    EXPECT_EQ(Value::from_smi(3), output[2]);
+    EXPECT_EQ(Value::None(), output[3]);
+    EXPECT_EQ(Value::None(), output[4]);
+}
+
 TEST_F(ExpandedCallBinding, LargeSignaturesTrackDefaultsAndDuplicateKeywords)
 {
     load(LR"(
