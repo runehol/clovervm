@@ -14,7 +14,7 @@ OPCODE_SYMBOL_RE = re.compile(
 )
 # Assembly calls binders by their C names. Mach-O prefixes them with "_".
 BINDER_SYMBOL_RE = re.compile(
-    r"^[0-9a-fA-F]+\s+[tT]\s+(?P<demangled>_?(?P<name>op_adapt_[A-Za-z0-9_]+))$"
+    r"^[0-9a-fA-F]+\s+[tT]\s+(?P<demangled>_?(?P<name>op_(?:adapt|bind)_[A-Za-z0-9_]+))$"
 )
 INSTRUCTION_RE = re.compile(
     r"^\s*(?:[0-9a-fA-F]+:)?\s*(?:[0-9a-fA-F]{8,16}\s+)?"
