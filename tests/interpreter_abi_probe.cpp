@@ -1,6 +1,6 @@
 #include "api/clover_entry.h"
 #include "interpreter_offsets.h"
-#include "jit/aarch64_jit_entry.h"
+#include "runtime/call_adaptation.h"
 #include "runtime/interpreter.h"
 #include "runtime/native_stack.h"
 
@@ -325,8 +325,7 @@ extern "C"
 #undef PROBE_PARAMS
 }
 
-static_assert(std::is_same_v<decltype(&cl_probe_start),
-                             jit::AArch64StandaloneJitEntryThunk>);
+static_assert(std::is_same_v<decltype(&cl_probe_start), InterpreterEntry>);
 
 static int check_transfer(Value first, Value second)
 {

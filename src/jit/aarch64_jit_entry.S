@@ -26,68 +26,6 @@
 .text
 .p2align 2
 
-// Standalone entry thunks preserve the native return address, load the fixed
-// register-argument prefix from the managed frame, call compiled code through
-// x23, and return its x0 result directly to the native caller.
-//
-// Value PRESERVE_NONE cl_aarch64_standalone_enter_jit_N(
-//     Value accumulator, Value *frame_pointer, const uint8_t *interpreter_pc,
-//     void *compiled_entry, CodeObject *code_object, ThreadState *thread);
-.globl CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_0)
-CL_ASM_HIDDEN(cl_aarch64_standalone_enter_jit_0)
-CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_0):
-    str x30, [sp, #-16]!
-    mov x17, x23
-    blr x17
-    ldr x30, [sp], #16
-    ret
-
-.globl CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_2)
-CL_ASM_HIDDEN(cl_aarch64_standalone_enter_jit_2)
-CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_2):
-    str x30, [sp, #-16]!
-    mov x17, x23
-    ldp x0, x1, [x21, #16]
-    blr x17
-    ldr x30, [sp], #16
-    ret
-
-.globl CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_4)
-CL_ASM_HIDDEN(cl_aarch64_standalone_enter_jit_4)
-CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_4):
-    str x30, [sp, #-16]!
-    mov x17, x23
-    ldp x0, x1, [x21, #16]
-    ldp x2, x3, [x21, #32]
-    blr x17
-    ldr x30, [sp], #16
-    ret
-
-.globl CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_6)
-CL_ASM_HIDDEN(cl_aarch64_standalone_enter_jit_6)
-CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_6):
-    str x30, [sp, #-16]!
-    mov x17, x23
-    ldp x0, x1, [x21, #16]
-    ldp x2, x3, [x21, #32]
-    ldp x4, x5, [x21, #48]
-    blr x17
-    ldr x30, [sp], #16
-    ret
-
-.globl CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_8)
-CL_ASM_HIDDEN(cl_aarch64_standalone_enter_jit_8)
-CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_8):
-    str x30, [sp, #-16]!
-    mov x17, x23
-    ldp x0, x1, [x21, #16]
-    ldp x2, x3, [x21, #32]
-    ldp x4, x5, [x21, #48]
-    ldp x6, x7, [x21, #64]
-    blr x17
-    ldr x30, [sp], #16
-    ret
-
 // Interpreter-tail entry thunks preserve the native return address, load the
 // fixed register-argument prefix from the managed frame, and call compiled code
 // through x23. A normal compiled return is moved from x0 into the interpreter

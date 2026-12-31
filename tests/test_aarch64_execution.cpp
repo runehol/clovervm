@@ -5421,19 +5421,6 @@ calculate(5.0, 2.0)
         JitCodeObject *compiled = code->get_jit_code();
         EXPECT_TRUE(compiled->reference_maps().empty());
         ASSERT_EQ(0u, compiled->frame_layout().frame_size_in_slots());
-        alignas(16) std::array<Value, 64> frame;
-        frame.fill(Value::not_present());
-        Value *fp = frame.data() + 32;
-        fp[FrameHeaderPreviousFpOffset] =
-            encode_frame_payload_ptr(static_cast<Value *>(nullptr));
-        fp[parameter_register(0)] = lhs.raw_value();
-        fp[parameter_register(1)] = rhs.raw_value();
-        StackRoot<Value> result(thread, enter_aarch64_jit_from_native(
-                                            *thread, fp, *code, *compiled));
-        ASSERT_TRUE(has_native_layout<Float>(result.raw_value()));
-        EXPECT_DOUBLE_EQ(2.25, result.raw_value().get_ptr<Float>()->value());
-        EXPECT_EQ(Value::not_present(), fp[-1]);
-
         thread->get_machine()->clear_safepoint_request();
         thread->set_trace_interpreter_instructions(true);
         testing::internal::CaptureStderr();
