@@ -1390,6 +1390,31 @@ True
 )"));
 }
 
+TEST(Interpreter, descriptor_callable_binds_receiver_without_explicit_arguments)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+class Callable:
+    def __call__(self):
+        return self
+
+c = Callable()
+class Descriptor:
+    def __get__(self, obj, owner):
+        return c
+
+class Holder:
+    m = Descriptor()
+
+def invoke(holder):
+    return holder.m()
+
+holder = Holder()
+assert invoke(holder) is c
+invoke(holder) is c
+)"));
+}
+
 TEST(Interpreter, empty_positional_spans_preserve_bound_receiver_and_defaults)
 {
     test::VmTestContext context;

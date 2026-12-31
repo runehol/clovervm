@@ -1504,7 +1504,8 @@ namespace cl
     }
 
     static ALWAYSINLINE void
-    initialize_default_parameters_from_slot(Value *new_fp, TValue<Function> fun,
+    initialize_default_parameters_from_slot(Value *destination,
+                                            TValue<Function> fun,
                                             uint32_t default_fill_start_slot)
     {
         Optional<TValue<Tuple>> maybe_defaults =
@@ -1528,14 +1529,14 @@ namespace cl
         {
             uint32_t default_idx = param_idx - first_default_slot;
             assert(default_idx < defaults.extract()->size());
-            new_fp[parameter_register(param_idx)] =
+            destination[param_idx] =
                 defaults.extract()->item_unchecked(default_idx);
         }
     }
 
     static ALWAYSINLINE void
-    initialize_missing_default_arguments(Value *new_fp, TValue<Function> fun,
-                                         uint32_t n_args)
+    initialize_missing_default_arguments(Value *destination,
+                                         TValue<Function> fun, uint32_t n_args)
     {
         uint32_t n_supplied_positional_args =
             n_args < fun.extract()
@@ -1543,7 +1544,7 @@ namespace cl
                 ? n_args
                 : fun.extract()
                       ->call_signature.function.n_positional_parameters;
-        initialize_default_parameters_from_slot(new_fp, fun,
+        initialize_default_parameters_from_slot(destination, fun,
                                                 n_supplied_positional_args);
     }
 
@@ -1621,14 +1622,13 @@ namespace cl
             thread, args.receiver, args.first, args.second, n_fixed_args);
     }
 
-    static ALWAYSINLINE void store_varargs_argument(Value *new_fp,
+    static ALWAYSINLINE void store_varargs_argument(Value *destination,
                                                     TValue<Function> fun,
                                                     TValue<Tuple> varargs_tuple)
     {
         uint32_t n_positional_parameters =
             fun.extract()->call_signature.function.n_positional_parameters;
-        new_fp[parameter_register(n_positional_parameters)] =
-            varargs_tuple.raw_value();
+        destination[n_positional_parameters] = varargs_tuple.raw_value();
     }
 
     static ALWAYSINLINE uint32_t kwargs_parameter_idx(TValue<Function> fun)
@@ -1642,12 +1642,11 @@ namespace cl
         return thread->make_object_value<Dict>(thread);
     }
 
-    static ALWAYSINLINE void store_kwargs_argument(Value *new_fp,
+    static ALWAYSINLINE void store_kwargs_argument(Value *destination,
                                                    TValue<Function> fun,
                                                    TValue<Dict> kwargs_dict)
     {
-        new_fp[parameter_register(kwargs_parameter_idx(fun))] =
-            kwargs_dict.raw_value();
+        destination[kwargs_parameter_idx(fun)] = kwargs_dict.raw_value();
     }
 
     static ALWAYSINLINE void enter_code_object_frame_from_prepared_args(
@@ -1671,17 +1670,12 @@ namespace cl
         pc = code_object->code.data();
     }
 
-    template <typename Arguments = PositionalCallArguments>
-    static ALWAYSINLINE DispatchTableEntry
-    enter_function_frame_from_positional_args(
-        Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
-        void *&dispatch, CodeObject *&code_object, TValue<Function> fun,
-        Arguments args, uint32_t instr_len, FunctionCallAdaptation adaptation)
+    template <typename Arguments>
+    static ALWAYSINLINE void
+    bind_positional_arguments(ThreadState *thread, TValue<Function> fun,
+                              Arguments args, FunctionCallAdaptation adaptation,
+                              Value *destination)
     {
-        CodeObject *target_code_object = fun.extract()->code_object.extract();
-        Value *caller_low = code_object->interpreter_frame_low(fp);
-        Value *new_fp =
-            target_code_object->interpreter_frame_pointer(caller_low);
         uint32_t n_positional = std::min<uint32_t>(
             args.size(),
             fun.extract()->call_signature.function.n_positional_parameters);
@@ -1701,25 +1695,41 @@ namespace cl
             }
             if(fun.extract()->default_parameters.value().has_value())
             {
-                initialize_missing_default_arguments(new_fp, fun, n_positional);
+                initialize_missing_default_arguments(destination, fun,
+                                                     n_positional);
             }
             if(varargs != nullptr)
             {
-                store_varargs_argument(new_fp, fun,
+                store_varargs_argument(destination, fun,
                                        TValue<Tuple>::from_oop(varargs));
             }
             if(kwargs != nullptr)
             {
-                store_kwargs_argument(new_fp, fun,
+                store_kwargs_argument(destination, fun,
                                       TValue<Dict>::from_oop(kwargs));
             }
         }
         else if(adaptation == FunctionCallAdaptation::Defaultable)
         {
-            initialize_missing_default_arguments(new_fp, fun, n_positional);
+            initialize_missing_default_arguments(destination, fun,
+                                                 n_positional);
         }
-        copy_positional_arguments(new_fp + parameter_register(0), args,
-                                  n_positional);
+        copy_positional_arguments(destination, args, n_positional);
+    }
+
+    template <typename Arguments = PositionalCallArguments>
+    static ALWAYSINLINE DispatchTableEntry
+    enter_function_frame_from_positional_args(
+        Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
+        void *&dispatch, CodeObject *&code_object, TValue<Function> fun,
+        Arguments args, uint32_t instr_len, FunctionCallAdaptation adaptation)
+    {
+        CodeObject *target_code_object = fun.extract()->code_object.extract();
+        Value *caller_low = code_object->interpreter_frame_low(fp);
+        Value *new_fp =
+            target_code_object->interpreter_frame_pointer(caller_low);
+        bind_positional_arguments(thread, fun, args, adaptation,
+                                  new_fp + parameter_register(0));
         return invoke_function_at_new_fp(accumulator, thread, fp, pc, dispatch,
                                          code_object, fun, target_code_object,
                                          new_fp, instr_len);
@@ -1797,6 +1807,7 @@ namespace cl
         Value *caller_low = code_object->interpreter_frame_low(fp);
         Value *new_fp =
             cache.code_object->interpreter_frame_pointer(caller_low);
+        Value *destination = new_fp + parameter_register(0);
         uint32_t n_positional = std::min<uint32_t>(
             args.size(),
             fun.extract()->call_signature.function.n_positional_parameters);
@@ -1834,19 +1845,19 @@ namespace cl
            fun.extract()->default_parameters.value().has_value())
         {
             initialize_default_parameters_from_slot(
-                new_fp, fun, cache.default_fill_start_slot);
+                destination, fun, cache.default_fill_start_slot);
         }
         if(varargs != nullptr)
         {
-            store_varargs_argument(new_fp, fun,
+            store_varargs_argument(destination, fun,
                                    TValue<Tuple>::from_oop(varargs));
         }
         if(kwargs != nullptr)
         {
-            store_kwargs_argument(new_fp, fun, TValue<Dict>::from_oop(kwargs));
+            store_kwargs_argument(destination, fun,
+                                  TValue<Dict>::from_oop(kwargs));
         }
-        copy_positional_arguments(new_fp + parameter_register(0), args,
-                                  n_positional);
+        copy_positional_arguments(destination, args, n_positional);
         for(uint32_t idx = 0; idx < n_kw_args; ++idx)
         {
             int32_t dest = cache.keyword_dest_regs[idx];
