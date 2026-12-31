@@ -2,50 +2,41 @@
 #define CL_NATIVE_HANDLE_TEST_HELPERS_H
 
 #include "api/extension_handle.h"
-#include "bytecode/code_object.h"
 #include "runtime/thread_state.h"
-#include "runtime/virtual_machine.h"
-#include <cassert>
+#include <array>
+#include <optional>
 
 namespace cl::test
 {
-    // Gives test handles the same described stack frame as an initializer.
+    // Model the initial handle cells of an extension call without entering
+    // Python.
     class NativeHandleRootRegion
     {
     public:
-        explicit NativeHandleRootRegion(ThreadState *thread);
-        ~NativeHandleRootRegion();
-
+        explicit NativeHandleRootRegion(ThreadState *thread) : thread_(thread)
+        {
+            for(size_t i = 0; i < cells_.size(); ++i)
+            {
+                cells_[i] = Value::not_present();
+                roots_[i].emplace(thread, &cells_[i]);
+            }
+        }
         NativeHandleRootRegion(const NativeHandleRootRegion &) = delete;
         NativeHandleRootRegion &
         operator=(const NativeHandleRootRegion &) = delete;
 
-        clover_context make_context() const { return context; }
+        clover_context make_context()
+        {
+            return {thread_, cells_.data(), &cells_.back()};
+        }
 
     private:
-        ThreadState *thread;
-        Value *fp;
-        clover_context context;
+        ThreadState *thread_;
+        std::array<Value, native_handle_detail::frame_handle_cell_count> cells_;
+        std::array<std::optional<RegisteredBorrowedRoot<>>,
+                   native_handle_detail::frame_handle_cell_count>
+            roots_;
     };
-
-    inline NativeHandleRootRegion::NativeHandleRootRegion(ThreadState *_thread)
-        : thread(_thread), fp(nullptr), context{}
-    {
-        CodeObject *layout =
-            thread->get_machine()->native_module_initializer_layout().value();
-        fp = layout->interpreter_frame_pointer(thread->clover_frame_frontier());
-        assert(layout->interpreter_frame_low(fp) >=
-               thread->clover_stack_begin());
-        thread->link_native_entry_frame(fp, layout);
-        fp[parameter_register(0)] = Value::None();
-        context = make_extension_context(thread, fp);
-        thread->publish_native_frame(fp, Value::from_oop(layout));
-    }
-
-    inline NativeHandleRootRegion::~NativeHandleRootRegion()
-    {
-        thread->restore_native_caller(fp);
-    }
 }  // namespace cl::test
 
 #endif  // CL_NATIVE_HANDLE_TEST_HELPERS_H

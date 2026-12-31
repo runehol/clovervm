@@ -990,9 +990,7 @@ TEST(NativeHandle, PublishedFrameAndOverflowHandlesSurviveReclamation)
             (void)allocate_handle(&handle_context,
                                   Value::from_smi(int64_t(idx)));
         }
-        Value chunk_value =
-            *(thread->clover_frame_frontier() +
-              native_handle_detail::frame_handle_cell_count - 1);
+        Value chunk_value = *root_region.make_context().end;
         ASSERT_TRUE(chunk_value.is_collectible_ptr());
 
         auto overflow_code = test::make_stable_test_code(*thread);

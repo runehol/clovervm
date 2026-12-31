@@ -166,26 +166,16 @@ namespace cl
             clover_context *, clover_native_module_builder *)>(init_symbol);
         clover_status status;
         {
-            CodeObject *layout = CL_TRY(
-                thread->get_machine()->native_module_initializer_layout());
-            Value *previous_frontier = thread->clover_frame_frontier();
-            Value *fp = layout->interpreter_frame_pointer(previous_frontier);
-            [[maybe_unused]] Value *low = layout->interpreter_frame_low(fp);
-            assert(low >= thread->clover_stack_begin());
-            assert(layout->get_interpreter_below_fp_slots() ==
-                   native_handle_detail::frame_handle_cell_count +
-                       FrameBelowFpSlots);
-            thread->link_native_entry_frame(fp, layout);
-            Value &module_slot = fp[parameter_register(0)];
-            module_slot = Value::from_oop(module);
+            Value module_slot = Value::from_oop(module);
+            RegisteredBorrowedRoot<> module_root(thread, &module_slot);
             clover_native_module_builder builder{thread, &module_slot};
-            clover_context ctx = make_extension_context(thread, fp);
-
-            thread->publish_native_frame(fp, Value::from_oop(layout));
-
+            // Initializers have no interpreter frame. Root the handle chain
+            // directly and start with the usual overflow chunk.
+            Value head = Value::not_present();
+            RegisteredBorrowedRoot<> head_root(thread, &head);
+            clover_context ctx{thread, &head, &head};
+            native_handle_detail::advance_handle_chunk_slow(&ctx);
             status = init_function(&ctx, &builder);
-
-            thread->restore_native_caller(fp);
         }
         if(status == CLOVER_STATUS_OK)
         {
