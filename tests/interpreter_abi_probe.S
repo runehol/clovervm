@@ -5,7 +5,7 @@
 #endif
 
 // Record the six preserve_none arguments and the machine continuation at
-// each boundary. Never take a frame or consume the caller's return here.
+// each boundary inside the simulated interpreter activation.
 .text
 #if defined(__aarch64__)
 .macro snapshot offset
@@ -45,6 +45,18 @@
 .p2align 2
 .globl SYM(cl_probe_start)
 SYM(cl_probe_start):
+    // Keep the genuine return in the interpreter record. Give the C++
+    // handler a distinct return PC without issuing another machine call.
+#if defined(__aarch64__)
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    adr x30, SYM(cl_probe_marker)
+#else
+    pushq %rbp
+    movq %rsp, %rbp
+    leaq SYM(cl_probe_marker)(%rip), %r11
+    pushq %r11
+#endif
     snapshot 0
     TAIL SYM(cl_probe_opcode)
 
@@ -57,11 +69,38 @@ SYM(cl_probe_reserve):
 SYM(cl_probe_transfer):
     snapshot 144
 #if defined(__aarch64__)
+    ldp x29, x30, [sp], #16
     mov x0, x20
 #else
+    addq $8, %rsp  // Discard the synthetic marker.
+    popq %rbp
     movq %r12, %rax
 #endif
     ret
+
+#if defined(__aarch64__)
+// Compare the code address even when the handler signs its saved LR.
+// XPACLRI acts on a copy and is a hint on cores without pointer auth.
+.globl SYM(cl_probe_return_pc)
+SYM(cl_probe_return_pc):
+    mov x9, x30
+    mov x30, x0
+    hint #7  // xpaclri
+    mov x0, x30
+    mov x30, x9
+    ret
+#endif
+
+.globl SYM(cl_probe_marker)
+#if defined(__ELF__)
+.hidden cl_probe_marker
+#endif
+SYM(cl_probe_marker):
+#if defined(__aarch64__)
+    brk #0
+#else
+    ud2
+#endif
 
 #if defined(__ELF__)
 .section .note.GNU-stack,"",%progbits

@@ -17,6 +17,16 @@ include(cmake/StandardProjectSettings.cmake)
 # Link this 'library' to set the c++ standard / compile-time options requested
 add_library(project_options INTERFACE)
 target_compile_features(project_options INTERFACE c_std_11 cxx_std_20)
+# Native helpers must be able to walk through spilling interpreter handlers.
+target_compile_options(project_options INTERFACE
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-omit-frame-pointer>)
+
+# Pure tail dispatch needs no record. Keep Clang from pushing and popping
+# RBP on x86-64 handlers that cannot suspend inside a native call.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    target_compile_options(project_options INTERFACE
+        $<$<COMPILE_LANGUAGE:CXX>:-momit-leaf-frame-pointer>)
+endif()
 
 # Link this 'library' to use the warnings specified in CompilerWarnings.cmake
 add_library(project_warnings INTERFACE)

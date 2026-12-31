@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <type_traits>
 
 using namespace cl;
@@ -22,6 +23,12 @@ extern "C"
     PRESERVE_NONE Value cl_probe_reserve(PROBE_PARAMS);
     PRESERVE_NONE Value cl_probe_transfer(PROBE_PARAMS);
 
+    extern const char cl_probe_marker;
+#if defined(__aarch64__)
+    uintptr_t cl_probe_return_pc(uintptr_t saved_lr);
+#endif
+    static unsigned marker_hits = 0;
+
     // Model the cached indirect reservation target even in optimized builds.
     static auto *volatile reservation = &cl_probe_reserve;
 
@@ -30,6 +37,26 @@ extern "C"
     static NOINLINE void native_step(volatile long long *word)
     {
         *word = *word + 8;
+
+        // Follow the helper's saved FP to the spilling handler. Bound the
+        // second read to our own stack, excluding the interpreter record.
+        uintptr_t helper =
+            reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
+        uintptr_t handler;
+        std::memcpy(&handler, reinterpret_cast<void *>(helper),
+                    sizeof(handler));
+        if(handler < helper + 16 || handler > cl_probe_frames[0][7] - 16 ||
+           handler % 16 != 0)
+            return;
+
+        uintptr_t record[2];
+        std::memcpy(record, reinterpret_cast<void *>(handler), sizeof(record));
+#if defined(__aarch64__)
+        record[1] = cl_probe_return_pc(record[1]);
+#endif
+        if(record[0] == cl_probe_frames[0][7] &&
+           record[1] == reinterpret_cast<uintptr_t>(&cl_probe_marker))
+            ++marker_hits;
     }
 
     PRESERVE_NONE Value cl_probe_opcode(PROBE_PARAMS)
@@ -100,6 +127,14 @@ int main()
                 return 1;
             }
         }
+    }
+    if(marker_hits != 2)
+    {
+        std::fprintf(stderr,
+                     "Interpreter ABI mismatch: recovered marker and frame "
+                     "in %u of 2 native calls (check frame pointers)\n",
+                     marker_hits);
+        return 1;
     }
     if(result.as.integer != acc.as.integer + 16)
     {

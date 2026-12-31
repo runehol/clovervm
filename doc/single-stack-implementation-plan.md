@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Draft |
-| Implementation | Partial. Stage 1 regression tests complete. ABI investigation in progress. |
+| Implementation | Partial. Stage 1 regression tests and interpreter benchmarks complete. Port checks and transition benchmarks remain. |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
 | Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns walking and unwinding. The JIT owns compiled frames, maps and recovery. |
 | Validated against | [Design at 298bb202](https://github.com/runehol/clovervm/blob/298bb2022c3a2d0de73093b2ebada04256dbc0f7/doc/single-stack-interpreter.md) and [main at 7ed0c540](https://github.com/runehol/clovervm/commit/7ed0c5400b6af1f55ead562030c73b86fcecf644) (2026-12-31) |
@@ -53,42 +53,89 @@ Include a nested call in a keyword value for both functions and methods.
   x86-64 builds run `check_interpreter_abi` before compiling the VM.
   Cross-builds provide the `InterpreterABI` CTest for
   execution on the target. [PR #357](https://github.com/runehol/clovervm/pull/357).
+- [x] Enable [frame pointers](../CMakeLists.txt#L20-L29) for project C++
+  targets. Allow Clang to omit leaf records on x86-64. Walk from the
+  probe's native helper through the opcode and binder on separate calls.
+  Require the marker paired with the expected interpreter FP both times.
+  [PR #357](https://github.com/runehol/clovervm/pull/357).
 - [ ] Capture Release assembly for a spilling handler, a native helper
   call and both six-argument `musttail` transfers on each target ABI.
   Identify the live FP, return slot, stack alignment and thread register
   at each transfer. Follow [runtime instructions](../src/runtime/AGENTS.md).
-  On Apple arm64, [PR #357](https://github.com/runehol/clovervm/pull/357)
-  used Apple Clang 21, JIT off and [Release flags](../cmake/StandardProjectSettings.cmake#L26).
+  On Apple arm64 with Apple Clang 21 and JIT off, Release
   `op_call_intrinsic1` reserves 32 bytes, saves FP/LR at `sp + 16` and
-  spills the dispatch target at `sp + 8`. It restores SP before tail
-  dispatch but never sets `x29` to the saved pair. Recompiling with
-  `-fno-omit-frame-pointer` adds `add x29, sp, #16` with the same frame
-  size. Verify marker visibility through a native callback before using
-  the frame chain for GC.
-- [ ] Record matched Release baselines for fixed-arity and adapted calls,
-  recursion, native callbacks and JIT transitions. Include code size,
-  handler spill sizes and build configuration.
+  spills the dispatch target at `sp + 8`. With frame pointers enabled,
+  `add x29, sp, #16` links the saved pair without increasing frame size.
+  The handler restores SP before tail dispatch.
+- [x] Record [Release interpreter baselines](#release-interpreter-baseline)
+  for fixed-arity and adapted calls and recursion. Include code size,
+  handler spill sizes and build configuration. [PR #357](https://github.com/runehol/clovervm/pull/357).
+- [ ] Measure native callbacks and JIT transitions separately. Verify the
+  intended execution path before timing each crossing.
 
 **Exit check.** The fixtures pass on the existing stack. Each port has
 a documented way to reach a handler with the expected SP and return slot.
 
 ### ABI probe results
 
-The probe checks the six argument registers at entry, after an indirect
-`musttail` and after a direct `musttail`. Each C++ handler passes a local
-spill to a native helper. Both transfers must restore the incoming SP, FP
-and return address. The final stub returns the updated accumulator.
+The assembly entry saves the real return address in a simulated interpreter
+frame and installs a trapping marker in LR or the x86-64 return slot.
+Both C++ handlers pass a local spill to a native helper. While each
+handler is live, the helper follows its own saved FP and checks the
+handler's saved FP and return PC against the interpreter frame and marker.
+The probe checks all six argument registers, SP, FP and marker at entry,
+after the indirect `musttail` and after the direct `musttail`. The final
+stub discards the marker and returns the updated accumulator to C++.
 
 | Executed on macOS | Arguments in order, thread last | Entry alignment and return | Release tail transfers |
 |---|---|---|---|
 | Apple Clang 21 and GCC 16.2, arm64 | `x20–x25` | SP aligned to 16, LR in `x30`, result in `x0` | Release 32 bytes before `br` and `b` |
 | Apple Clang 21, x86-64 under Rosetta | `r12–r15, rdi, rsi` | RSP + 8 aligned to 16, return PC at [RSP], result in `rax` | Release 16 bytes and pop RBP before each `jmp` |
 
-All three passed at `-O0` and `-O3` with frame pointers both enabled and
-omitted. Swapping the code and thread registers in the arm64 checkpoint
-failed at entry. Both architecture variants assembled as Linux ELF
-objects. Execution on Linux and walking during the helper remain
-unverified. The probe leaves the outgoing reservation empty.
+All three passed at `-O0` and `-O3` with frame pointers enabled. With
+`-O3 -fomit-frame-pointer`, both Clang targets missed the marker on both
+calls despite restoring the registers at the tail transfers. Both
+assembly variants assembled as Linux ELF objects. Linux execution remains
+unverified. The probe leaves the outgoing reservation empty. Stage 3
+covers real callbacks and marker relocation during reservation.
+
+### Release interpreter baseline
+
+**Keep frame pointers enabled.** Across 121 benchmarks the geometric mean
+speed change was −0.14% and the median was −0.21%. The interpreter
+object's `__TEXT` grew from 277,608 to 279,676 bytes (+0.75%). Use the
+**After** column as the baseline when changing binding and dispatch.
+
+On an Apple M4 running macOS, build [d25523b5](https://github.com/runehol/clovervm/commit/d25523b5d491ce6a5f899f7711710fb600150f70)
+and the frame-pointer change with Apple Clang 21, Release `-O3`, JIT off.
+Run `PYTHON_JIT=0 cmake --build build-release --target run_benchmark`
+on each. The full runs used a one-second minimum, before then after.
+Repeat the 26 cases selected by a speed change of at least 4% in either
+direction or inclusion as a control, reversing build order. CPU affinity
+was unavailable. The suite averages exclude the repeat.
+
+Selected CPU times are in µs per benchmark iteration. Positive speed
+changes mean faster, calculated as `100 × (before / after − 1)`.
+The call cases each run 100,000 loop iterations.
+
+| Benchmark | Before (µs) | After (µs) | Speed change | Repeat |
+|---|---:|---:|---:|---:|
+| MethodCall | 762.33 | 738.71 | +3.20% | +2.94% |
+| FunctionDefaultParameter | 785.05 | 818.91 | −4.14% | +1.73% |
+| FunctionKeyword | 995.74 | 1,061.34 | −6.18% | −8.60% |
+| FunctionKeywordMixed | 911.43 | 1,071.89 | −14.97% | −15.55% |
+| FunctionKeywordDefault | 1,006.00 | 1,061.17 | −5.20% | −5.84% |
+| ExpandedCallKeywords3Direct | 960.84 | 1,041.44 | −7.74% | −5.99% |
+| FunctionDefaultVarargs | 1,260.52 | 1,187.21 | +6.17% | +4.59% |
+| RecursiveFibonacci/25 | 1,755.75 | 1,782.02 | −1.47% | −0.68% |
+| Richards | 710.55 | 703.67 | +0.98% | +1.23% |
+
+[FunctionKeywordMixed](../benchmark/function_keyword_mixed.py) calls
+`add3(i, c=2, b=3)`. Its warm `CallKeyword` handler reserves 128 bytes
+and saves FP/LR at `sp + 112` in both builds. The new prologue adds
+`add x29, sp, #112`. The comparison did not isolate the cause of the
+slowdown. Code placement remains a hypothesis. Remeasure after the
+stage 2 binding changes and the stage 3 call switch.
 
 ## 2. Change interpreted frame layout and binding
 
