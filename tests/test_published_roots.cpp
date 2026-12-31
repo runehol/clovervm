@@ -94,14 +94,14 @@ TEST(PublishedRoots, FrameVisitorRewritesAliasedCellsAndSkipsPadding)
     CodeObject *layout = builder.finalize().value();
     Value *fp =
         layout->interpreter_frame_pointer(thread.clover_frame_sentinel());
-    thread.link_native_entry_frame(fp);
+    thread.link_native_entry_frame(fp, layout);
     layout->clear_interpreter_parameter_padding(fp);
-    fp[-2] = Value::not_present();
+    fp[-6] = Value::not_present();
     TValue<Float> original(thread.make_object_value<Float>(1));
     TValue<Float> replacement(thread.make_object_value<Float>(2));
-    Value &parameter = fp[layout->frame_offset_for_register(0)];
+    Value &parameter = fp[parameter_register(0)];
     parameter = original.raw_value();
-    fp[-1] = original.raw_value();
+    fp[-5] = original.raw_value();
 
     size_t visited = 0;
     size_t rewritten = 0;
@@ -116,12 +116,13 @@ TEST(PublishedRoots, FrameVisitorRewritesAliasedCellsAndSkipsPadding)
             }
         });
 
-    EXPECT_EQ(3u, visited);  // Parameter, temporary, and caller code.
+    EXPECT_EQ(4u,
+              visited);  // Parameter, temporary, saved operand and own code.
     EXPECT_EQ(2u, rewritten);
     EXPECT_EQ(replacement.raw_value(), parameter);
-    EXPECT_EQ(replacement.raw_value(), fp[-1]);
-    EXPECT_EQ(Value::not_present(), fp[-2]);
-    EXPECT_EQ(Value::not_present(), fp[FrameHeaderSize]);
+    EXPECT_EQ(replacement.raw_value(), fp[-5]);
+    EXPECT_EQ(Value::not_present(), fp[-6]);
+    EXPECT_EQ(Value::not_present(), fp[parameter_register(1)]);
     EXPECT_EQ(
         thread.clover_frame_sentinel(),
         decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]));
