@@ -741,8 +741,7 @@ TEST(NativeLayoutDescriptor, FunctionsTraceTheirOwnClosureTuples)
     ThreadState::ActivationScope activation_scope(thread);
     auto code = make_one_freevar_code(context);
     ASSERT_EQ(1u, code.extract()->n_freevars);
-    uint32_t first_local_slot =
-        code.extract()->get_padded_n_parameters() + FrameHeaderSize;
+    uint32_t first_local_slot = code.extract()->function_signature.n_parameters;
     EXPECT_EQ(context.vm().get_or_create_interned_string_value(L"captured"),
               code.extract()->get_local_scope_ptr()->get_name_by_slot_index(
                   first_local_slot));

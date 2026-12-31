@@ -40,17 +40,21 @@ namespace cl
     {
         Value name = Value::None();
         BindingScope scope = BindingScope::Global;
-        RegisterIndex local_slot_idx = 0;
+        uint32_t local_slot_idx = 0;
         Presence initial_presence = Presence::Missing;
         // Required by checked accesses or GC-visible normal-flow joins.
         bool needs_entry_clear = false;
+        bool expression_assigned = false;
+        RegisterIndex reg = 0;
     };
 
     struct NameAccessAnalysis
     {
         BindingScope scope = BindingScope::Global;
         Presence presence = Presence::Maybe;
-        RegisterIndex slot_idx = 0;
+        RegisterIndex reg = 0;
+        // Copy the operand if a later expression could overwrite this local.
+        bool expression_assigned = false;
     };
 
     struct ScopeAnalysis
@@ -68,9 +72,6 @@ namespace cl
         std::vector<uint32_t> named_bindings_in_slot_order;
         std::vector<FreeBinding> free_bindings;
         AstChildren child_definitions;
-        // Indexed by local slot, including parameter slots. These locals must
-        // be copied when an evaluated operand is retained in a register.
-        std::vector<bool> expression_assigned_locals;
     };
 
     struct CompilationScopeAnalysis

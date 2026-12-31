@@ -33,7 +33,7 @@ namespace cl
         RegisterIndex register_index() const
         {
             assert(kind == BytecodeOperandKind::Register);
-            assert(value >= 0 && std::in_range<RegisterIndex>(value));
+            assert(std::in_range<RegisterIndex>(value));
             return RegisterIndex(value);
         }
     };

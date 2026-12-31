@@ -504,11 +504,32 @@ namespace cl
 
     static constexpr int32_t FrameHeaderPreviousFpOffset = 0;
     static constexpr int32_t FrameHeaderCompiledReturnPcOffset = 1;
-    static constexpr int32_t FrameHeaderReturnCodeObjectOffset = 2;
-    static constexpr int32_t FrameHeaderReturnPcOffset = 3;
-    static constexpr int32_t FrameHeaderSize = 4;
-    static_assert(FrameHeaderSize ==
-                  FrameHeaderReturnPcOffset - FrameHeaderPreviousFpOffset + 1);
+    static constexpr int32_t FrameHeaderSavedPcOffset = -1;
+    static constexpr int32_t FrameHeaderCodeObjectOffset = -2;
+    static constexpr int32_t FrameHeaderContinuationOffset = -3;
+    static constexpr int32_t FrameHeaderSavedOperandOffset = -4;
+    static constexpr int32_t FrameAboveFpSlots = 2;
+    static constexpr int32_t FrameBelowFpSlots = 4;
+    static constexpr int32_t FrameHeaderSize =
+        FrameAboveFpSlots + FrameBelowFpSlots;
+
+    constexpr RegisterIndex parameter_register(uint32_t index)
+    {
+        return FrameAboveFpSlots + int32_t(index);
+    }
+
+    constexpr RegisterIndex local_register(uint32_t index)
+    {
+        return -FrameBelowFpSlots - 1 - int32_t(index);
+    }
+
+    constexpr RegisterIndex register_for_scope_slot(uint32_t slot,
+                                                    uint32_t n_parameters)
+    {
+        return slot < n_parameters ? parameter_register(slot)
+                                   : local_register(slot - n_parameters);
+    }
+
     static constexpr uint32_t ClassBodyParameterCount = 2;
 
     static constexpr uintptr_t FrameAlignmentBytes = 16;
@@ -581,8 +602,8 @@ namespace cl
         // Free variables occupy the first named local slots after the header.
         uint32_t n_freevars = 0;
         uint32_t n_temporaries = 0;
-        uint32_t interpreter_above_fp_slots = FrameHeaderSize;
-        uint16_t interpreter_below_fp_slots = 0;
+        uint32_t interpreter_above_fp_slots = FrameAboveFpSlots;
+        uint32_t interpreter_below_fp_slots = FrameBelowFpSlots;
 
         Scope *get_local_scope_ptr() const { return local_scope.extract(); }
         TValue<ModuleObject> get_defining_module() const
@@ -623,12 +644,6 @@ namespace cl
             return fp - get_interpreter_below_fp_slots();
         }
 
-        bool has_continuation_slots() const
-        {
-            return interpreter_below_fp_slots >
-                   get_padded_n_ordinary_below_frame_slots();
-        }
-
         Value *interpreter_frame_pointer(Value *caller_low) const
         {
             return caller_low - interpreter_above_fp_slots;
@@ -638,7 +653,8 @@ namespace cl
         {
             if((function_signature.n_parameters & 1u) != 0)
             {
-                fp[FrameHeaderSize] = Value::not_present();
+                fp[parameter_register(function_signature.n_parameters)] =
+                    Value::not_present();
             }
         }
 
@@ -655,31 +671,19 @@ namespace cl
             return jit_tiering_budget-- == 1;
         }
 
-        int32_t frame_offset_for_register(RegisterIndex reg) const
+        RegisterIndex register_for_scope_slot(uint32_t slot) const
         {
-            assert(reg >= 0);
-            return int32_t(get_padded_n_parameters()) - 1 + FrameHeaderSize -
-                   reg;
+            return cl::register_for_scope_slot(slot,
+                                               function_signature.n_parameters);
         }
 
-        RegisterIndex register_for_frame_offset(int32_t offset) const
+        uint32_t scope_slot_for_register(RegisterIndex reg) const
         {
-            RegisterIndex reg = int32_t(get_padded_n_parameters()) - 1 +
-                                FrameHeaderSize - offset;
-            assert(reg >= 0);
-            assert(uint32_t(reg) <
-                   get_padded_n_parameters() + FrameHeaderSize +
-                       get_padded_n_ordinary_below_frame_slots());
-            return reg;
-        }
-
-        int32_t highest_parameter_offset() const
-        {
-            if(function_signature.n_parameters == 0)
-            {
-                return 0;
-            }
-            return int32_t(FrameHeaderSize + get_padded_n_parameters() - 1);
+            assert(reg >= parameter_register(0) || reg <= local_register(0));
+            return reg >= parameter_register(0)
+                       ? uint32_t(reg - parameter_register(0))
+                       : function_signature.n_parameters +
+                             uint32_t(local_register(0) - reg);
         }
 
         size_t size() const

@@ -86,7 +86,7 @@ void expect_trusted_builtin_compile_python_error(
 TEST(Codegen, simple2)
 {
     std::string expected = "Code object:\n"
-                           "    0 Enter #2\n"
+                           "    0 Enter #0\n"
                            "    3 LdaSmi 1\n"
                            "    5 LShiftSmi 4, operator_ic[0]\n"
                            "    9 AddSmi 3, operator_ic[1]\n"
@@ -101,7 +101,7 @@ TEST(Codegen, assignment2)
     std::string expected =
 
         "Code object:\n"
-        "    0 Enter #2\n"
+        "    0 Enter #0\n"
         "    3 LdaSmi 4\n"
         "    5 StaGlobal c[0], module_global_mutation_ic[0]\n"
         "    8 LdaGlobal c[0], module_global_read_ic[0]\n"
@@ -172,7 +172,7 @@ TEST(Codegen, attribute_augmented_assignment_selects_both_paired_forms)
 TEST(Codegen, interactive_expression_returns_value)
 {
     std::string expected = "Code object:\n"
-                           "    0 Enter #2\n"
+                           "    0 Enter #0\n"
                            "    3 LdaSmi 1\n"
                            "    5 AddSmi 2, operator_ic[0]\n"
                            "    9 Return\n";
@@ -184,7 +184,7 @@ TEST(Codegen, interactive_expression_returns_value)
 TEST(Codegen, binary_power_uses_cached_operator_bytecode)
 {
     std::string expected = "Code object:\n"
-                           "    0 Enter #2\n"
+                           "    0 Enter #0\n"
                            "    3 LdaSmi 2\n"
                            "    5 BinaryPowSmi 3, operator_ic[0]\n"
                            "    9 Return\n";
@@ -293,13 +293,13 @@ TEST(Codegen, temporary_register_indexing_tracks_range_growth)
         &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
         context.vm().get_or_create_interned_string_value(L"<registers>"));
     CodeObjectBuilder::TemporaryReg regs(builder, 2);
-    EXPECT_EQ(-1, builder.frame_offset_for_register(regs[0]));
-    EXPECT_EQ(-2, builder.frame_offset_for_register(regs[1]));
+    EXPECT_EQ(-5, regs[0]);
+    EXPECT_EQ(-6, regs[1]);
 #ifndef NDEBUG
     EXPECT_DEATH((void)regs[2], "index < n_regs");
 #endif
     RegisterIndex third = regs.append();
-    EXPECT_EQ(regs[1] + 1, third);
+    EXPECT_EQ(regs[1] - 1, third);
     EXPECT_EQ(third, regs[2]);
 }
 
@@ -312,11 +312,12 @@ TEST(Codegen, register_operands_round_trip_at_signed_byte_limits)
     CodeObjectBuilder builder(
         &context.vm(), nullptr, context.vm().global_builtins_module(), scope,
         context.vm().get_or_create_interned_string_value(L"<registers>"));
-    builder.configure_positional_function(123);  // Padded to 124.
+    builder.configure_positional_function(127);  // Padded to 128.
     uint32_t pc;
     {
         CodeObjectBuilder::TemporaryReg t(builder, 128);
-        pc = builder.emit_mov(0, t[127], 0).value();
+        pc = builder.emit_mov(0, t[123], parameter_register(125)).value();
+        builder.emit_mov(0, t[124], parameter_register(126)).value();
         builder.emit_return(0).value();
     }
     CodeObject *code = builder.finalize().value();
@@ -325,6 +326,31 @@ TEST(Codegen, register_operands_round_trip_at_signed_byte_limits)
     ASSERT_EQ(1u, mov.destinations().size());
     EXPECT_EQ(127, mov.sources()[0].frame_offset);
     EXPECT_EQ(-128, mov.destinations()[0].frame_offset);
+    EXPECT_EQ(OperandWidth::Default, mov.width());
+    auto wide = decode_instruction(*code, mov.next_pc_offset());
+    EXPECT_EQ(OperandWidth::Wide16, wide.width());
+    EXPECT_EQ(128, wide.sources()[0].frame_offset);
+    EXPECT_EQ(-129, wide.destinations()[0].frame_offset);
+}
+
+TEST(Codegen, adding_parameters_keeps_local_register_numbers)
+{
+    test::VmTestContext context;
+    for(const wchar_t *source: {L"def f():\n    x = 1\n    return x\n",
+                                L"def f(a):\n    x = 1\n    return x\n",
+                                L"def f(a, b):\n    x = 1\n    return x\n"})
+    {
+        CodeObject *code = context.compile_file(source)
+                               ->constant_table[0]
+                               .value()
+                               .get_ptr<CodeObject>();
+        auto store =
+            decode_instruction(*code, bytecode_length(Bytecode::Enter));
+        ASSERT_EQ(Bytecode::MovSmi, store.semantic_opcode());
+        EXPECT_EQ(-5, store.operands()[0].register_index());
+        EXPECT_EQ(code->function_signature.n_parameters + 1,
+                  code->get_local_scope_ptr()->size());
+    }
 }
 
 TEST(Codegen, mov_smi_widens_for_distant_local)
@@ -517,7 +543,7 @@ TEST(Codegen, if_elif_else)
     std::string expected =
 
         "Code object:\n"
-        "    0 Enter #2\n"
+        "    0 Enter #0\n"
         "    3 LdaGlobal c[0], module_global_read_ic[0]\n"
         "    6 JumpIfFalse operator_ic[0], 19\n"
         "   11 LdaSmi 1\n"
@@ -583,7 +609,7 @@ TEST(Codegen, while_else)
     std::string expected =
 
         "Code object:\n"
-        "    0 Enter #2\n"
+        "    0 Enter #0\n"
         "    3 LdaSmi 2\n"
         "    5 StaGlobal c[0], module_global_mutation_ic[0]\n"
         "    8 LdaSmi 0\n"
@@ -625,7 +651,7 @@ TEST(Codegen, function_multiple_parameters)
         "   21 CallPositional r0, {r1..r3}, call_ic[0]\n"
         "   26 Return\n"
         "Constant 0: Code object:\n"
-        "    0 Enter #4\n"
+        "    0 Enter #2\n"
         "    3 Ldar p1\n"
         "    5 Add p0, operator_ic[0]\n"
         "    9 Star0\n"
@@ -688,7 +714,7 @@ TEST(Codegen, function_keyword_call)
         "keyword_call_ic[0]\n"
         "   29 Return\n"
         "Constant 0: Code object:\n"
-        "    0 Enter #4\n"
+        "    0 Enter #2\n"
         "    3 Ldar p1\n"
         "    5 Add p0, operator_ic[0]\n"
         "    9 Star0\n"
@@ -754,7 +780,7 @@ TEST(Codegen, function_defaults_use_create_function_with_defaults)
         "   23 CallPositional r0, {r1:1}, call_ic[0]\n"
         "   28 Return\n"
         "Constant 0: Code object:\n"
-        "    0 Enter #2\n"
+        "    0 Enter #0\n"
         "    3 Ldar p1\n"
         "    5 Add p0, operator_ic[0]\n"
         "    9 Return\n"
@@ -791,7 +817,7 @@ TEST(Codegen, function_varargs_parameter_layout)
                            function_code->function_keyword_remap.name_at(1))));
     EXPECT_EQ(1u, function_code->function_keyword_remap.parameter_index_at(1));
     EXPECT_TRUE(function_code->has_varargs());
-    EXPECT_EQ(7, function_code->highest_parameter_offset());
+    EXPECT_EQ(6, function_code->interpreter_above_fp_slots);
 }
 
 static void collect_lexical_qualnames(const CodeObject &code,
@@ -996,31 +1022,31 @@ TEST(Codegen, parameter_frame_offsets_are_padded_to_abi_alignment)
     test::VmTestContext test_context;
     CodeObject *one_param = test_context.compile_file(L"def f(a):\n"
                                                       L"    return a\n");
-    EXPECT_EQ(5, one_param->constant_table[0]
+    EXPECT_EQ(4, one_param->constant_table[0]
                      .value()
                      .get_ptr<CodeObject>()
-                     ->highest_parameter_offset());
+                     ->interpreter_above_fp_slots);
 
     CodeObject *two_params = test_context.compile_file(L"def f(a, b):\n"
                                                        L"    return a\n");
-    EXPECT_EQ(5, two_params->constant_table[0]
+    EXPECT_EQ(4, two_params->constant_table[0]
                      .value()
                      .get_ptr<CodeObject>()
-                     ->highest_parameter_offset());
+                     ->interpreter_above_fp_slots);
 
     CodeObject *three_params = test_context.compile_file(L"def f(a, b, c):\n"
                                                          L"    return a\n");
-    EXPECT_EQ(7, three_params->constant_table[0]
+    EXPECT_EQ(6, three_params->constant_table[0]
                      .value()
                      .get_ptr<CodeObject>()
-                     ->highest_parameter_offset());
+                     ->interpreter_above_fp_slots);
 
     CodeObject *four_params = test_context.compile_file(L"def f(a, b, c, d):\n"
                                                         L"    return a\n");
-    EXPECT_EQ(7, four_params->constant_table[0]
+    EXPECT_EQ(6, four_params->constant_table[0]
                      .value()
                      .get_ptr<CodeObject>()
-                     ->highest_parameter_offset());
+                     ->interpreter_above_fp_slots);
 }
 
 TEST(Codegen, binary_expression_reuses_local_register_operand)
@@ -1036,7 +1062,7 @@ TEST(Codegen, binary_expression_reuses_local_register_operand)
         "    5 StaGlobal c[1], module_global_mutation_ic[0]\n"
         "    8 Return\n"
         "Constant 0: Code object:\n"
-        "    0 Enter #2\n"
+        "    0 Enter #0\n"
         "    3 Ldar p1\n"
         "    5 Add p0, operator_ic[0]\n"
         "    9 Return\n"
@@ -1062,7 +1088,7 @@ TEST(Codegen, comparison_reuses_local_register_operand)
         "    5 StaGlobal c[1], module_global_mutation_ic[0]\n"
         "    8 Return\n"
         "Constant 0: Code object:\n"
-        "    0 Enter #4\n"
+        "    0 Enter #2\n"
         "    3 Ldar p1\n"
         "    5 TestLess p0, operator_ic[0]\n"
         "    9 Return\n"
@@ -1093,7 +1119,7 @@ TEST(Codegen, equality_emits_paired_operator_check_byte)
         "    5 StaGlobal c[1], module_global_mutation_ic[0]\n"
         "    8 Return\n"
         "Constant 0: Code object:\n"
-        "    0 Enter #4\n"
+        "    0 Enter #2\n"
         "    3 Ldar p1\n"
         "    5 TestEqual p0, operator_ic[0]\n"
         "    9 Return\n"
@@ -1138,7 +1164,7 @@ TEST(Codegen, matmul_uses_cached_operator_without_smi_shortcut)
 TEST(Codegen, assert_statement_uses_explicit_failure_path)
 {
     std::string expected = "Code object:\n"
-                           "    0 Enter #2\n"
+                           "    0 Enter #0\n"
                            "    3 LdaFalse\n"
                            "    4 JumpIfTrue operator_ic[0], 10\n"
                            "    9 RaiseAssertionError\n"
@@ -1151,7 +1177,7 @@ TEST(Codegen, assert_statement_uses_explicit_failure_path)
 TEST(Codegen, assert_statement_message_is_only_evaluated_on_failure)
 {
     std::string expected = "Code object:\n"
-                           "    0 Enter #2\n"
+                           "    0 Enter #0\n"
                            "    3 LdaFalse\n"
                            "    4 JumpIfTrue operator_ic[0], 12\n"
                            "    9 LdaConstant c[0]\n"
@@ -1209,7 +1235,7 @@ TEST(Codegen, try_typed_except_checks_active_exception)
     std::string expected =
 
         "Code object:\n"
-        "    0 Enter #2\n"
+        "    0 Enter #0\n"
         "    3 LdaGlobal c[0], module_global_read_ic[0]\n"
         "    6 RaiseUnwind\n"
         "    7 Jump 29\n"
@@ -1240,7 +1266,7 @@ TEST(Codegen, try_typed_except_checks_active_exception)
 TEST(Codegen, bare_raise_in_handler_uses_saved_exception_register)
 {
     std::string expected = "Code object:\n"
-                           "    0 Enter #4\n"
+                           "    0 Enter #2\n"
                            "    3 LdaGlobal c[0], module_global_read_ic[0]\n"
                            "    6 RaiseUnwind\n"
                            "    7 Jump 27\n"
@@ -1268,7 +1294,7 @@ TEST(Codegen, bare_raise_in_handler_uses_saved_exception_register)
 TEST(Codegen, non_bare_raise_in_handler_uses_saved_context_register)
 {
     std::string expected = "Code object:\n"
-                           "    0 Enter #4\n"
+                           "    0 Enter #2\n"
                            "    3 LdaGlobal c[0], module_global_read_ic[0]\n"
                            "    6 RaiseUnwind\n"
                            "    7 Jump 30\n"
@@ -1930,7 +1956,7 @@ TEST(Codegen, subscript_augmented_assignment_evaluates_receiver_and_key_once)
         "    5 StaGlobal c[1], module_global_mutation_ic[0]\n"
         "    8 Return\n"
         "Constant 0: Code object:\n"
-        "    0 Enter #4\n"
+        "    0 Enter #2\n"
         "    3 GetItemFrom p0, p1, operator_ic[0]\n"
         "    7 InPlaceAddSmi 1, operator_ic[1]\n"
         "   11 Star0\n"
@@ -1950,7 +1976,7 @@ TEST(Codegen, direct_range_for_loop_uses_specialized_fast_path_with_fallback)
     std::string expected =
 
         "Code object:\n"
-        "    0 Enter #6\n"
+        "    0 Enter #4\n"
         "    3 LdaSmi 0\n"
         "    5 StaGlobal c[0], module_global_mutation_ic[0]\n"
         "    8 LdaGlobalTo c[1], module_global_read_ic[0], r0\n"
@@ -2015,7 +2041,7 @@ TEST(Codegen, local_augmented_assignment_in_loop_uses_dominating_binding)
               actual.find("   22 Ldar1\n"
                           "   23 InPlaceAdd r0, operator_ic[0]\n"
                           "   27 Star0\n"));
-    EXPECT_NE(std::string::npos, actual.find("    0 Enter #8"));
+    EXPECT_NE(std::string::npos, actual.find("    0 Enter #6"));
     EXPECT_EQ(std::string::npos, actual.find("LoadLocalChecked r0"));
 }
 
@@ -2047,7 +2073,7 @@ TEST(Codegen, non_direct_for_loop_uses_generic_iterator_protocol_calls)
     std::string expected =
 
         "Code object:\n"
-        "    0 Enter #4\n"
+        "    0 Enter #2\n"
         "    3 LdaGlobalTo c[0], module_global_read_ic[0], r0\n"
         "    7 MovSmi r1, 3\n"
         "   10 CallPositional r0, {r1:1}, call_ic[0]\n"
@@ -2341,7 +2367,7 @@ TEST(Codegen, user_clover_ternary_pow_name_is_ordinary_call)
 TEST(Codegen, conditional_expression_uses_existing_branches)
 {
     EXPECT_EQ("Code object:\n"
-              "    0 Enter #2\n"
+              "    0 Enter #0\n"
               "    3 LdaGlobal c[0], module_global_read_ic[0]\n"
               "    6 JumpIfFalse operator_ic[0], 16\n"
               "   11 LdaSmi 1\n"
@@ -2569,12 +2595,10 @@ TEST(Codegen, expanded_calls_keep_transport_adjacent)
         ASSERT_EQ(3u, instruction.operands().size());
         RegisterIndex callable = instruction.operands()[0].value;
         RegisterIndex containers = instruction.operands()[1].value;
-        EXPECT_LT(callable, containers);
+        EXPECT_GT(callable, containers);
         ASSERT_EQ(3u, instruction.sources().size());
-        EXPECT_EQ(code->frame_offset_for_register(containers),
-                  instruction.sources()[1].frame_offset);
-        EXPECT_EQ(code->frame_offset_for_register(containers + 1),
-                  instruction.sources()[2].frame_offset);
+        EXPECT_EQ(containers, instruction.sources()[1].frame_offset);
+        EXPECT_EQ(containers - 1, instruction.sources()[2].frame_offset);
         EXPECT_EQ(instruction.sources()[1].frame_offset - 1,
                   instruction.sources()[2].frame_offset);
     }
@@ -2659,7 +2683,7 @@ TEST(Codegen,
     EXPECT_EQ(std::string::npos, bytecode.find("Mov "));
 }
 
-TEST(Codegen, expression_assigned_nonparameter_local_uses_its_slot_mark)
+TEST(Codegen, expression_assigned_nonparameter_local_is_copied)
 {
     std::string bytecode = bytecode_str_from_file(L"def f(y):\n"
                                                   L"    x = 10\n"
@@ -2912,12 +2936,10 @@ TEST(Codegen, expanded_methods_use_saved_pair_with_adjacent_transport)
             EXPECT_EQ(BytecodeOperandKind::ExpandedCallCache,
                       instruction.operands()[2].kind);
             RegisterIndex containers = instruction.operands()[1].value;
-            EXPECT_LT(*pair + 1, containers);
+            EXPECT_GT(*pair - 1, containers);
             ASSERT_EQ(4u, instruction.sources().size());
-            EXPECT_EQ(code->frame_offset_for_register(containers),
-                      instruction.sources()[2].frame_offset);
-            EXPECT_EQ(code->frame_offset_for_register(containers + 1),
-                      instruction.sources()[3].frame_offset);
+            EXPECT_EQ(containers, instruction.sources()[2].frame_offset);
+            EXPECT_EQ(containers - 1, instruction.sources()[3].frame_offset);
             EXPECT_NE(nullptr, instruction.expanded_call_cache());
         }
     }

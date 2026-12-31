@@ -87,14 +87,6 @@ namespace cl
                         &InlineCacheTables::operator_caches);
     }
 
-    static BytecodeValueLocation
-    register_location(const CodeObject &code_object,
-                      RegisterIndex register_index)
-    {
-        return BytecodeValueLocation::stack_slot(
-            code_object.frame_offset_for_register(register_index));
-    }
-
     class BytecodeInstruction::EffectsBuilder
     {
     public:
@@ -140,45 +132,40 @@ namespace cl
 
         void source_parameters(uint32_t count)
         {
-            add_registers(instruction.sources_, 0, count);
+            for(uint32_t i = 0; i < count; ++i)
+                instruction.sources_.push_back(
+                    BytecodeValueLocation::stack_slot(parameter_register(i)));
         }
 
         void destination_ordinary_slots([[maybe_unused]] int64_t count)
         {
             // Padding and continuation storage have no logical registers.
-            assert(count == code_object.get_interpreter_below_fp_slots());
-            add_registers(instruction.destinations_,
-                          int32_t(code_object.get_padded_n_parameters()) +
-                              FrameHeaderSize,
+            assert(count ==
+                   code_object.get_padded_n_ordinary_below_frame_slots());
+            add_registers(instruction.destinations_, local_register(0),
                           code_object.n_locals + code_object.n_temporaries);
         }
 
         void source_locals(uint32_t count)
         {
-            RegisterIndex first_local =
-                int32_t(code_object.get_padded_n_parameters()) +
-                FrameHeaderSize;
+            RegisterIndex first_local = local_register(0);
             add_registers(instruction.sources_, first_local, count);
         }
 
         void destination_locals(uint32_t count)
         {
-            add_registers(instruction.destinations_,
-                          int32_t(code_object.get_padded_n_parameters()) +
-                              FrameHeaderSize,
-                          count);
+            add_registers(instruction.destinations_, local_register(0), count);
         }
 
     private:
         void add_registers(std::vector<BytecodeValueLocation> &locations,
                            RegisterIndex first_register, int64_t count)
         {
-            assert(first_register >= 0 && count >= 0 &&
-                   count <= INT32_MAX - first_register);
+            assert(count >= 0 && count <= INT32_MAX);
             for(RegisterIndex offset = 0; offset < count; ++offset)
             {
                 locations.push_back(
-                    register_location(code_object, first_register + offset));
+                    BytecodeValueLocation::stack_slot(first_register - offset));
             }
         }
 
@@ -823,11 +810,7 @@ namespace cl
         {
             const auto &field = layout.operand(idx);
             int64_t value = read_operand(pc, field);
-            if(field.kind == BytecodeOperandKind::Register)
-            {
-                value = code_object.register_for_frame_offset(int32_t(value));
-            }
-            else if(field.kind == BytecodeOperandKind::RelativeJumpI16)
+            if(field.kind == BytecodeOperandKind::RelativeJumpI16)
             {
                 assert(!instruction.jump_target_pc_offset_.has_value());
                 instruction.jump_target_pc_offset_ = jump_target_offset(
@@ -842,16 +825,14 @@ namespace cl
             int32_t fast_index = int32_t(opcode) - int32_t(Bytecode::Ldar0);
             instruction.semantic_opcode_ = Bytecode::Ldar;
             instruction.operands_.push_back(
-                {BytecodeOperandKind::Register,
-                 code_object.register_for_frame_offset(-fast_index - 1)});
+                {BytecodeOperandKind::Register, local_register(fast_index)});
         }
         else if(opcode >= Bytecode::Star0 && opcode <= Bytecode::Star15)
         {
             int32_t fast_index = int32_t(opcode) - int32_t(Bytecode::Star0);
             instruction.semantic_opcode_ = Bytecode::Star;
             instruction.operands_.push_back(
-                {BytecodeOperandKind::Register,
-                 code_object.register_for_frame_offset(-fast_index - 1)});
+                {BytecodeOperandKind::Register, local_register(fast_index)});
         }
 
         BytecodeInstruction::decode_value_effects(code_object, instruction);

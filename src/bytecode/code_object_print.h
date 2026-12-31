@@ -176,37 +176,34 @@ template <> struct fmt::formatter<cl::CodeObject>
     constexpr auto parse(format_parse_context &ctx) { return ctx.end(); }
 
     template <typename Out>
-    void print_reg(Out &out, const cl::CodeObject &code_obj,
-                   cl::RegisterIndex reg) const
+    void print_reg(Out &out, cl::RegisterIndex reg) const
     {
-        int32_t offset = code_obj.frame_offset_for_register(reg);
-        if(offset >= 0)
-            fmt::format_to(out, "p{}", reg);
+        if(reg >= cl::parameter_register(0))
+            fmt::format_to(out, "p{}", reg - cl::parameter_register(0));
         else
-            fmt::format_to(out, "r{}", -offset - 1);
+            fmt::format_to(out, "r{}", cl::local_register(0) - reg);
     }
 
     template <typename Out>
-    void print_reg_span(Out &out, const cl::CodeObject &code_obj,
-                        cl::RegisterIndex first_reg, int64_t count) const
+    void print_reg_span(Out &out, cl::RegisterIndex first_reg,
+                        int64_t count) const
     {
         fmt::format_to(out, "{{");
-        print_reg(out, code_obj, first_reg);
+        print_reg(out, first_reg);
         if(count < 2)
             fmt::format_to(out, ":{}", count);
         else
         {
             fmt::format_to(out, "..");
-            int64_t last_reg = first_reg + count - 1;
+            int64_t last_reg = first_reg - count + 1;
             assert(std::in_range<cl::RegisterIndex>(last_reg));
-            print_reg(out, code_obj, cl::RegisterIndex(last_reg));
+            print_reg(out, cl::RegisterIndex(last_reg));
         }
         fmt::format_to(out, "}}");
     }
 
     template <typename Out>
-    void print_operand(Out &out, const cl::CodeObject &code_obj,
-                       const cl::BytecodeInstruction &instruction,
+    void print_operand(Out &out, const cl::BytecodeInstruction &instruction,
                        size_t idx) const
     {
         using K = cl::BytecodeOperandKind;
@@ -215,7 +212,7 @@ template <> struct fmt::formatter<cl::CodeObject>
         switch(operand.kind)
         {
             case K::Register:
-                print_reg(out, code_obj, operand.register_index());
+                print_reg(out, operand.register_index());
                 break;
             case K::Constant:
                 fmt::format_to(out, "c[{}]", value);
@@ -294,12 +291,9 @@ template <> struct fmt::formatter<cl::CodeObject>
         fmt::format_to(out, "{}", opcode);
 
         const auto &operands = instruction.operands();
-        auto print = [&](size_t idx) {
-            print_operand(out, code_obj, instruction, idx);
-        };
+        auto print = [&](size_t idx) { print_operand(out, instruction, idx); };
         auto span = [&](size_t idx, int64_t count) {
-            print_reg_span(out, code_obj, operands[idx].register_index(),
-                           count);
+            print_reg_span(out, operands[idx].register_index(), count);
         };
         auto print_fields =
             [&](std::initializer_list<const char *> labels = {}) {
