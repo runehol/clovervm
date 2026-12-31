@@ -189,11 +189,12 @@ The [guard](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d
 cached entry is `reserve_fixed` and `receiver` is `not_present`.
 
 ```cpp
-MUSTTAIL return cache.adaptation_entry(receiver, fp, pc, &cache,
-                                       code_object, thread);
+MUSTTAIL return cache.adaptation_entry(
+    receiver, fp, pc, cache.function, std::bit_cast<CodeObject *>(&cache),
+    thread);
 ```
 
-The stub loads the function through the cache, checks space, subtracts
+The stub loads the padded byte count from the function, checks space, subtracts
 16 bytes from SP and branches to `op_adapt_fixed`. The binder reads `x` then
 `y` from descending temporaries and writes them in ascending order
 starting at the low end of the reservation. It saves the caller's next bytecode PC and makes the second
@@ -354,8 +355,8 @@ transfer and rejoin the ordinary convention at the second.
 | `x20` | `Value` | Accumulator | Receiver or `not_present` | Tagged target function |
 | `x21` | `Value *` | Frame pointer | Caller FP | Argument vector base, including for zero parameters |
 | `x22` | `const uint8_t *` | Bytecode PC | Current instruction PC | Null |
-| `x23` | `void *` | Dispatch table | Borrowed cache for guarded positional, keyword and expanded calls, resolved `Function *` for other paths | Dispatch table |
-| `x24` | `CodeObject *` | Active code | Caller code | Null |
+| `x23` | `void *` | Dispatch table | Resolved `Function *` | Dispatch table |
+| `x24` | `CodeObject *` | Active code | Borrowed cache pointer bits | Null |
 | `x25` | `ThreadState *` | Active thread | Active thread | Active thread |
 
 ### Caller temporaries on main
@@ -405,12 +406,18 @@ At [cache construction](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e
 the guarded call shape and receiver-adjusted arity to select a reservation
 entry. Expanded calls also validate the dynamic arguments on hits.
 
-For cached positional, explicit keyword and expanded calls, `x23` borrows
-the caller-owned cache until binding finishes. All three [cache layouts](../src/bytecode/code_object.h)
-place the resolved function at the same offset, checked at compile time.
-A reservation stub can read it without decoding the cache index. The
-keyword and expanded binders also read their plans through this pointer.
-Never pass a pointer to a handler's local plan across `musttail`.
+Every reservation stub receives the resolved function in `x23` (`r15`).
+It can read `call_signature.function.argument_bytes` directly, independent
+of the cache layout. Code-object finalization computes the padded byte
+count, which the function copies with its signature.
+
+For cached positional, explicit keyword and expanded calls, `x24` (`rdi`)
+borrows the caller-owned cache as opaque pointer bits. Keyword and expanded
+binders recover their plans with `std::bit_cast`. The positional binder
+needs only the function. All three recover the caller's code object from
+`fp[-2]` using the explicit FP in `x21` (`r13`), even when Clang creates
+a native frame. Never pass a pointer to a handler's local plan across
+`musttail`.
 
 The positional cache occupies 48 bytes. Keyword and expanded caches each
 occupy 56 bytes. GC traces the function and guard references. The native
@@ -607,7 +614,7 @@ The two pointer slots carry opaque bits. Recover them with
 checks this transport. The machine FP still identifies the caller and
 its code object lives at `fp[-2]`.
 
-The stub reserves the padded **parameter** count from the resolved function,
+The stub reserves the precomputed `argument_bytes` from the resolved function,
 including space for defaults and variadic parameters. Only after reservation
 succeeds does it replace `x22` with the vector base, including for zero
 parameters. This gives C++ the destination independently of Clang's spills.

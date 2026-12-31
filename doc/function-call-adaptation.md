@@ -133,11 +133,12 @@ misses and hits tail-call that entry. The collector traces the function
 and guard references. The entry is a static handler address.
 
 The [adaptation list](../src/object_model/function_call_adaptation.def)
-pairs each strategy with a positional and a keyword entry. Both receive
-a pointer to the caller's cache in the dispatch argument. Use
-`adaptation_kind` on either entry to recover the strategy. The binder
-decodes the source spans from the call PC and reads the function through
-the cache. It checks for published JIT code after binding, so a tier change
+generates positional, keyword and implicit entries for each strategy.
+Use `adaptation_kind` on a positional or keyword entry to recover the
+strategy. Both receive the function in the dispatch argument and the
+borrowed cache pointer in the code argument. The binder recovers the
+caller's code object from `fp[-2]` and decodes source spans from the call
+PC. It checks for published JIT code after binding, so a tier change
 leaves the cached entry valid.
 
 `KeywordCallInlineCache` also stores a zero-based destination for each
@@ -445,9 +446,10 @@ function, discards the old plan and selects an entry.
 entry pointer. Use `expanded_adaptation_kind(entry)` to recover the strategy
 from a populated cache.
 
-Both entries receive the effective receiver in the accumulator and borrow
-the caller's cache in the dispatch argument. They recover the container
-register and instruction length from the bytecode, reload the active
+Both entries receive the effective receiver in the accumulator, the
+function in the dispatch argument and the borrowed cache pointer in the
+code argument. They load the caller's code object from `fp[-2]`, decode the
+container register and instruction length from the bytecode, reload the active
 dispatch table and reserve the vector. When an uncached call needs a plan,
 the same handler validates and applies it so its address never crosses a
 tail call.

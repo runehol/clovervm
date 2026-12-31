@@ -139,8 +139,8 @@ tests covering collection, native re-entry and side exits.
   a native frame on macOS ARM64. The full binder may use a native frame
   to allocate the `*args` tuple or `**kwargs` dictionary.
 - [x] Pass the caller-owned cache across the first `musttail` for positional
-  and explicit keyword calls. Check the shared function offset, keyword
-  plan copying, GC repair, failed replacement and reuse after JIT publication.
+  and explicit keyword calls. Check keyword plan copying, GC repair,
+  failed replacement and reuse after JIT publication.
   Keep uncached keyword plans local to the generic handler.
 - [x] Select the [expanded entry](function-call-adaptation.md#expanded-call-ic)
   by signature and receiver presence. Validate keyword storage and any
@@ -199,6 +199,10 @@ The Linux ARM64 check can run alongside stub development.
   for defaults, `*args` and `**kwargs` without decoding bytecode. Keep
   binding infallible and defer serviced safepoints and Python re-entry
   through transfer. Cover [zero to three arguments](../tests/python/implicit_call_arguments.py).
+- [x] Precompute padded `argument_bytes` in `FunctionSignature` at code
+  finalization. Pass the resolved function in `x23` and the borrowed cache
+  in `x24` on ordinary cached calls. Keep the caller FP in `x21` so each
+  binder can recover the caller's code object from `fp[-2]`.
 - [ ] Generate native reservation stubs from the
   [shared list](single-stack-interpreter.md#a-shared-list-of-reservation-entries).
   Switch cache entries and both mapping directions to the reservation

@@ -1852,12 +1852,11 @@ namespace cl
     static ALWAYSINLINE DispatchTableEntry
     enter_function_frame_from_keyword_args(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
-        void *&dispatch, CodeObject *&code_object,
+        void *&dispatch, CodeObject *&code_object, TValue<Function> fun,
         const KeywordCallInlineCache &cache, FunctionCallAdaptation adaptation,
         PositionalCallArguments args, RegisterIndex first_kw_value_reg,
         uint32_t keyword_names_idx, uint32_t instr_len)
     {
-        TValue<Function> fun = TValue<Function>::from_oop(cache.function);
         Value *caller_low = code_object->interpreter_frame_low(fp);
         CodeObject *target = fun.extract()->code_object.extract();
         Value *destination = target->reserve_arguments(caller_low);
@@ -5862,9 +5861,9 @@ namespace cl
                 args.size(), n_kw_args));
             return Expected<DispatchTableEntry>::ok(
                 enter_function_frame_from_keyword_args(
-                    accumulator, thread, fp, pc, dispatch, code_object, named,
-                    adaptation, args, first_kw_value_reg, keyword_names_idx,
-                    Layout.length()));
+                    accumulator, thread, fp, pc, dispatch, code_object,
+                    target.function, named, adaptation, args,
+                    first_kw_value_reg, keyword_names_idx, Layout.length()));
         }
         else
         {
@@ -5909,8 +5908,9 @@ namespace cl
             thread, code_object, cache, *target, n_args));
         Value receiver = call_receiver(callable, cache.receiver_binding,
                                        Value::not_present());
-        MUSTTAIL return cache.adaptation_entry(receiver, fp, pc, &cache,
-                                               code_object, thread);
+        MUSTTAIL return cache.adaptation_entry(
+            receiver, fp, pc, cache.function,
+            std::bit_cast<CodeObject *>(&cache), thread);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -5925,8 +5925,9 @@ namespace cl
         {
             Value receiver = call_receiver(callable, cache.receiver_binding,
                                            Value::not_present());
-            MUSTTAIL return cache.adaptation_entry(receiver, fp, pc, &cache,
-                                                   code_object, thread);
+            MUSTTAIL return cache.adaptation_entry(
+                receiver, fp, pc, cache.function,
+                std::bit_cast<CodeObject *>(&cache), thread);
         }
         MUSTTAIL return op_call_positional_miss<Layout>(ARGS);
     }
@@ -5964,8 +5965,9 @@ namespace cl
             MUSTTAIL return op_call_positional_shape<Layout>(ARGS);
         }
         assert(cache.receiver_binding == ReceiverBinding::None);
-        MUSTTAIL return cache.adaptation_entry(Value::not_present(), fp, pc,
-                                               &cache, code_object, thread);
+        MUSTTAIL return cache.adaptation_entry(
+            Value::not_present(), fp, pc, cache.function,
+            std::bit_cast<CodeObject *>(&cache), thread);
     }
 
     [[nodiscard]] static Expected<void>
@@ -6057,8 +6059,9 @@ namespace cl
             INTERP_TRY(
                 ensure_expanded_binding_plan(thread, code_object, cache, args));
         }
-        MUSTTAIL return cache.adaptation_entry(receiver, fp, pc, &cache,
-                                               code_object, thread);
+        MUSTTAIL return cache.adaptation_entry(
+            receiver, fp, pc, cache.function,
+            std::bit_cast<CodeObject *>(&cache), thread);
     }
 
     struct ExpandedOperands
@@ -6088,15 +6091,17 @@ namespace cl
     static ALWAYSINLINE INTERP_CC Value adapt_expanded(PARAMS)
     {
         const auto &cache =
-            *static_cast<const ExpandedCallInlineCache *>(dispatch);
+            *std::bit_cast<const ExpandedCallInlineCache *>(code_object);
+        TValue<Function> function =
+            TValue<Function>::from_oop(static_cast<Function *>(dispatch));
+        code_object = fp[FrameHeaderCodeObjectOffset].get_ptr<CodeObject>();
         dispatch = thread->active_dispatch();
         ExpandedOperands operands = expanded_operands(pc);
         const ExpandedCallBindingPlan *plan = nullptr;
         if constexpr(Binding == ExpandedCallAdaptation::General)
             plan = &cache.binding_plan->plan;
         DispatchTableEntry jit_entry = enter_validated_expanded_call(
-            accumulator, thread, fp, pc, dispatch, code_object,
-            TValue<Function>::from_oop(cache.function),
+            accumulator, thread, fp, pc, dispatch, code_object, function,
             expanded_arguments(fp, operands.containers, accumulator), plan,
             operands.length);
         if(jit_entry != nullptr)
@@ -6140,8 +6145,9 @@ namespace cl
             n_kw_args));
         Value receiver = call_receiver(callable, cache.receiver_binding,
                                        Value::not_present());
-        MUSTTAIL return cache.adaptation_entry(receiver, fp, pc, &cache,
-                                               code_object, thread);
+        MUSTTAIL return cache.adaptation_entry(
+            receiver, fp, pc, cache.function,
+            std::bit_cast<CodeObject *>(&cache), thread);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -6156,8 +6162,9 @@ namespace cl
         {
             Value receiver = call_receiver(callable, cache.receiver_binding,
                                            Value::not_present());
-            MUSTTAIL return cache.adaptation_entry(receiver, fp, pc, &cache,
-                                                   code_object, thread);
+            MUSTTAIL return cache.adaptation_entry(
+                receiver, fp, pc, cache.function,
+                std::bit_cast<CodeObject *>(&cache), thread);
         }
         MUSTTAIL return op_call_keyword_miss<Layout>(ARGS);
     }
@@ -6179,8 +6186,9 @@ namespace cl
         }
 
         assert(cache.receiver_binding == ReceiverBinding::None);
-        MUSTTAIL return cache.adaptation_entry(Value::not_present(), fp, pc,
-                                               &cache, code_object, thread);
+        MUSTTAIL return cache.adaptation_entry(
+            Value::not_present(), fp, pc, cache.function,
+            std::bit_cast<CodeObject *>(&cache), thread);
     }
 
     template <const BytecodeFormatInfo &Layout, Bytecode Op>
@@ -6212,8 +6220,9 @@ namespace cl
                     thread, code_object, cache, *target, n_args));
             }
             self = call_receiver(callable, cache.receiver_binding, self);
-            MUSTTAIL return cache.adaptation_entry(self, fp, pc, &cache,
-                                                   code_object, thread);
+            MUSTTAIL return cache.adaptation_entry(
+                self, fp, pc, cache.function,
+                std::bit_cast<CodeObject *>(&cache), thread);
         }
         else
         {
@@ -6240,8 +6249,9 @@ namespace cl
                     n_kw_args));
             }
             self = call_receiver(callable, cache.receiver_binding, self);
-            MUSTTAIL return cache.adaptation_entry(self, fp, pc, &cache,
-                                                   code_object, thread);
+            MUSTTAIL return cache.adaptation_entry(
+                self, fp, pc, cache.function,
+                std::bit_cast<CodeObject *>(&cache), thread);
         }
     }
 
@@ -6262,8 +6272,9 @@ namespace cl
             MUSTTAIL return op_call_method_slow<Layout, op>(ARGS);
         }
         assert(cache.receiver_binding == ReceiverBinding::None);
-        MUSTTAIL return cache.adaptation_entry(fp[first_arg_reg], fp, pc,
-                                               &cache, code_object, thread);
+        MUSTTAIL return cache.adaptation_entry(
+            fp[first_arg_reg], fp, pc, cache.function,
+            std::bit_cast<CodeObject *>(&cache), thread);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -6284,8 +6295,9 @@ namespace cl
             MUSTTAIL return op_call_method_slow<Layout, op>(ARGS);
         }
         assert(cache.receiver_binding == ReceiverBinding::None);
-        MUSTTAIL return cache.adaptation_entry(fp[first_arg_reg], fp, pc,
-                                               &cache, code_object, thread);
+        MUSTTAIL return cache.adaptation_entry(
+            fp[first_arg_reg], fp, pc, cache.function,
+            std::bit_cast<CodeObject *>(&cache), thread);
     }
 
     template <uint32_t NUserArgs>
@@ -7478,9 +7490,9 @@ namespace cl
     template <FunctionCallAdaptation Kind>
     static ALWAYSINLINE INTERP_CC Value adapt_positional(PARAMS)
     {
-        const auto &cache =
-            *static_cast<const FunctionCallInlineCache *>(dispatch);
-        TValue<Function> function = TValue<Function>::from_oop(cache.function);
+        TValue<Function> function =
+            TValue<Function>::from_oop(static_cast<Function *>(dispatch));
+        code_object = fp[FrameHeaderCodeObjectOffset].get_ptr<CodeObject>();
         dispatch = thread->active_dispatch();
         PositionalOperands operands = positional_operands(pc);
         PositionalCallArguments args{fp + operands.first, operands.count,
@@ -7547,12 +7559,15 @@ namespace cl
     static ALWAYSINLINE INTERP_CC Value adapt_keyword(PARAMS)
     {
         const auto &cache =
-            *static_cast<const KeywordCallInlineCache *>(dispatch);
+            *std::bit_cast<const KeywordCallInlineCache *>(code_object);
+        TValue<Function> function =
+            TValue<Function>::from_oop(static_cast<Function *>(dispatch));
+        code_object = fp[FrameHeaderCodeObjectOffset].get_ptr<CodeObject>();
         dispatch = thread->active_dispatch();
         KeywordOperands operands = keyword_operands(pc);
         DispatchTableEntry jit_entry = enter_function_frame_from_keyword_args(
-            accumulator, thread, fp, pc, dispatch, code_object, cache, Kind,
-            {fp + operands.first, operands.count, accumulator},
+            accumulator, thread, fp, pc, dispatch, code_object, function, cache,
+            Kind, {fp + operands.first, operands.count, accumulator},
             operands.first_keyword, operands.names, operands.length);
         if(jit_entry != nullptr)
         {

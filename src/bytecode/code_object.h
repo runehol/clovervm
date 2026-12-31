@@ -478,13 +478,6 @@ namespace cl
     static_assert(sizeof(KeywordCallInlineCache) == 56,
                   "KeywordCallInlineCache should stay compact");
 
-    // The reservation stub loads the resolved function at the same offset in
-    // all three caches.
-    static_assert(offsetof(FunctionCallInlineCache, function) ==
-                  offsetof(KeywordCallInlineCache, function));
-    static_assert(offsetof(FunctionCallInlineCache, function) ==
-                  offsetof(ExpandedCallInlineCache, function));
-
     struct ExceptionTableEntry
     {
         uint32_t start_pc;
