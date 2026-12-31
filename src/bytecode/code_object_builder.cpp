@@ -208,27 +208,27 @@ namespace cl
         }
     }
 
-    CodeObjectBuilder::TemporaryReg::TemporaryReg(CodeObjectBuilder &_builder,
-                                                  uint32_t _n_regs,
-                                                  RegisterAlignment _alignment)
-        : builder(&_builder), n_regs(_n_regs)
+    CodeObjectBuilder::TemporaryReg::TemporaryReg(CodeObjectBuilder &builder,
+                                                  uint32_t n_regs)
+        : builder(&builder), n_regs(n_regs)
     {
-        reservation = builder->reserve_registers(n_regs, _alignment);
+        builder.sync_temporary_reg_base();
+        first_reg = builder.reserve_registers(n_regs);
     }
 
     CodeObjectBuilder::TemporaryReg::TemporaryReg(TemporaryReg &&other) noexcept
-        : builder(other.builder), n_regs(other.n_regs),
-          reservation(other.reservation)
+        : builder(other.builder), first_reg(other.first_reg),
+          n_regs(other.n_regs)
     {
         other.builder = nullptr;
         other.n_regs = 0;
-        other.reservation = {};
     }
 
     RegisterIndex CodeObjectBuilder::TemporaryReg::append()
     {
         assert(builder != nullptr);
-        RegisterIndex reg = builder->append_register(reservation);
+        assert(builder->temporary_reg == first_reg + int32_t(n_regs));
+        RegisterIndex reg = builder->reserve_registers(1);
         ++n_regs;
         return reg;
     }
@@ -239,7 +239,8 @@ namespace cl
         {
             return;
         }
-        builder->release_registers(reservation);
+        assert(builder->temporary_reg == first_reg + int32_t(n_regs));
+        builder->temporary_reg = first_reg;
     }
 
     CodeObjectBuilder::CodeObjectBuilder(
@@ -279,14 +280,6 @@ namespace cl
             return FrameHeaderSize;
         }
         return get_local_scope_ptr()->size();
-    }
-
-    bool CodeObjectBuilder::is_call_frame_aligned_register(
-        RegisterIndex first_arg_reg) const
-    {
-        int32_t first_arg_offset = frame_offset_for_register(first_arg_reg);
-        int32_t new_fp_offset = first_arg_offset + 1 - FrameHeaderSize;
-        return (new_fp_offset & 1) == 0;
     }
 
     void CodeObjectBuilder::assert_call_args_in_bounds(
@@ -1552,49 +1545,12 @@ namespace cl
         max_temporary_reg = std::max(max_temporary_reg, temporary_reg);
     }
 
-    CodeObjectBuilder::RegisterReservation
-    CodeObjectBuilder::reserve_registers(uint32_t n_regs,
-                                         RegisterAlignment alignment)
+    RegisterIndex CodeObjectBuilder::reserve_registers(uint32_t n_regs)
     {
         assert_not_finalized();
-        sync_temporary_reg_base();
-        RegisterIndex allocated_reg = temporary_reg;
-        RegisterIndex semantic_reg = temporary_reg;
-        if(alignment != RegisterAlignment::None)
-        {
-            RegisterIndex anchor_reg =
-                semantic_reg +
-                (alignment == RegisterAlignment::MethodCallFrame ? 1 : 0);
-            if(!is_call_frame_aligned_register(anchor_reg))
-                ++semantic_reg;
-        }
-        // Empty ranges defer consuming the padding until their first append.
-        uint32_t padding = semantic_reg - allocated_reg;
-        uint32_t allocated_n_regs = n_regs + (n_regs == 0 ? 0 : padding);
-        temporary_reg += int32_t(allocated_n_regs);
+        RegisterIndex first = temporary_reg;
+        temporary_reg += int32_t(n_regs);
         max_temporary_reg = std::max(max_temporary_reg, temporary_reg);
-        return {allocated_reg, allocated_n_regs, semantic_reg};
-    }
-
-    RegisterIndex
-    CodeObjectBuilder::append_register(RegisterReservation &reservation)
-    {
-        assert_not_finalized();
-        assert(temporary_reg == reservation.allocated_reg +
-                                    int32_t(reservation.allocated_n_regs));
-
-        // Only the first append to an empty range can need padding.
-        RegisterIndex reg = std::max(temporary_reg, reservation.semantic_reg);
-        temporary_reg = reg + 1;
-        reservation.allocated_n_regs =
-            temporary_reg - reservation.allocated_reg;
-        max_temporary_reg = std::max(max_temporary_reg, temporary_reg);
-        return reg;
-    }
-
-    void CodeObjectBuilder::release_registers(RegisterReservation reservation)
-    {
-        temporary_reg -= int32_t(reservation.allocated_n_regs);
-        assert(reservation.allocated_reg == temporary_reg);
+        return first;
     }
 }  // namespace cl

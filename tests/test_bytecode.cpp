@@ -2412,7 +2412,7 @@ TEST(BytecodeInstruction, call_keyword_builders_and_traversal_effects)
     EXPECT_EQ(1u, source.extract()->size());
 }
 
-TEST(BytecodeBuilder, empty_call_range_defers_padding_and_grows_contiguously)
+TEST(BytecodeBuilder, empty_temporary_range_grows_contiguously)
 {
     using TemporaryReg = CodeObjectBuilder::TemporaryReg;
     test::VmTestContext context;
@@ -2427,14 +2427,13 @@ TEST(BytecodeBuilder, empty_call_range_defers_padding_and_grows_contiguously)
             TemporaryReg prefix(builder, prefix_size);
             RegisterIndex first_free = prefix[prefix_size - 1] + 1;
             {
-                TemporaryReg args(builder, 0, RegisterAlignment::CallFrame);
+                TemporaryReg args(builder, 0);
                 {
                     TemporaryReg scratch(builder);
                     EXPECT_EQ(first_free, scratch[0]);
                 }
                 RegisterIndex first = args.append();
-                EXPECT_EQ(first_free + int32_t(prefix_size % 2), first);
-                EXPECT_TRUE(builder.is_call_frame_aligned_register(first));
+                EXPECT_EQ(first_free, first);
                 EXPECT_EQ(first, args[0]);
                 {
                     TemporaryReg scratch(builder);
@@ -2451,9 +2450,9 @@ TEST(BytecodeBuilder, empty_call_range_defers_padding_and_grows_contiguously)
         }
         builder.emit_return(0).value();
         CodeObject *code = builder.finalize().value();
-        // Either prefix reaches the same aligned start, then three arguments.
-        EXPECT_EQ(5u, code->n_temporaries);
-        EXPECT_EQ(6, decode_instruction(*code, 0).operands()[0].value);
+        EXPECT_EQ(prefix_size + 3, code->n_temporaries);
+        EXPECT_EQ(prefix_size == 1 ? 4 : 6,
+                  decode_instruction(*code, 0).operands()[0].value);
     }
 }
 
@@ -2478,7 +2477,7 @@ TEST(BytecodeBuilderDeathTest, append_requires_topmost_range)
     CodeObjectBuilder builder(
         &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
         context.vm().get_or_create_interned_string_value(L"<call-range>"));
-    TemporaryReg args(builder, 0, RegisterAlignment::CallFrame);
+    TemporaryReg args(builder, 0);
     {
         TemporaryReg scratch(builder);
         EXPECT_DEATH((void)args.append(), "temporary_reg");
@@ -2488,48 +2487,6 @@ TEST(BytecodeBuilderDeathTest, append_requires_topmost_range)
     EXPECT_DEATH((void)args.append(), "temporary_reg");
 }
 #endif
-
-TEST(BytecodeBuilder, method_call_reservation_aligns_receiver_slot)
-{
-    test::VmTestContext context;
-    ThreadState::ActivationScope activation(context.thread());
-    TValue<String> name = context.vm().get_or_create_interned_string_value(
-        L"<method-call-reservation-test>");
-    CodeObjectBuilder builder(
-        &context.vm(), nullptr,
-        TValue<ModuleObject>::from_oop(context.make_test_module_object(
-            name, context.vm().global_builtins_module().raw_value())),
-        nullptr, name);
-
-    auto check_reservation = [&] {
-        RegisterIndex first_free;
-        {
-            CodeObjectBuilder::TemporaryReg probe(builder);
-            first_free = probe[0];
-        }
-        bool needs_padding = builder.is_call_frame_aligned_register(first_free);
-        {
-            CodeObjectBuilder::TemporaryReg span(
-                builder, 2, RegisterAlignment::MethodCallFrame);
-            RegisterIndex callable = span[0];
-            EXPECT_EQ(first_free + int32_t(needs_padding), callable);
-            EXPECT_FALSE(builder.is_call_frame_aligned_register(callable));
-            EXPECT_TRUE(builder.is_call_frame_aligned_register(callable + 1));
-            EXPECT_EQ(callable + 2, span.append());
-            CodeObjectBuilder::TemporaryReg next(builder);
-            EXPECT_EQ(callable + 3, next[0]);
-        }
-        CodeObjectBuilder::TemporaryReg restored(builder);
-        EXPECT_EQ(first_free, restored[0]);
-    };
-    check_reservation();
-    {
-        CodeObjectBuilder::TemporaryReg prefix(builder);
-        check_reservation();
-    }
-    builder.emit_return(0).value();
-    builder.finalize().value();
-}
 
 TEST(BytecodeInstruction, enter_patches_even_count_without_moving_body_or_jumps)
 {
