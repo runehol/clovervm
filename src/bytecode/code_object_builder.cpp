@@ -289,12 +289,13 @@ namespace cl
         return (new_fp_offset & 1) == 0;
     }
 
-    void CodeObjectBuilder::assert_call_args_are_topmost(
+    void CodeObjectBuilder::assert_call_args_in_bounds(
         RegisterIndex first_arg_reg, uint32_t n_call_arg_regs) const
     {
-        assert(n_call_arg_regs > 0);
-        assert(is_call_frame_aligned_register(first_arg_reg));
-        assert(int64_t(first_arg_reg) + n_call_arg_regs == temporary_reg);
+        // Callees copy arguments into their own frames. The source span
+        // can sit anywhere within the caller's allocated registers.
+        assert(first_arg_reg >= 0);
+        assert(int64_t(first_arg_reg) + n_call_arg_regs <= temporary_reg);
     }
 
     void CodeObjectBuilder::reserve_parameter_slots_and_frame_header()
@@ -769,7 +770,7 @@ namespace cl
                                          uint32_t body_constant_idx,
                                          RegisterIndex first_arg_reg)
     {
-        assert_call_args_are_topmost(first_arg_reg, ClassBodyParameterCount);
+        assert_call_args_in_bounds(first_arg_reg, ClassBodyParameterCount);
         return emit_instruction(source_offset, Bytecode::CreateClass,
                                 {body_constant_idx, first_arg_reg});
     }
@@ -836,7 +837,7 @@ namespace cl
                     thread, L"OverflowError",
                     L"special method calls support at most 3 arguments");
         }
-        assert_call_args_are_topmost(first_arg_reg, argc + 1);
+        assert_call_args_in_bounds(first_arg_reg, argc + 1);
         uint32_t cache_idx =
             CL_TRY(allocate_cache(code_obj->inline_caches.operator_caches));
         return emit_instruction(source_offset, opcode,
@@ -1171,8 +1172,7 @@ namespace cl
         uint32_t source_offset, uint32_t code_object_idx,
         RegisterIndex first_arg_reg, uint32_t argc)
     {
-        assert_call_args_are_topmost(first_arg_reg,
-                                     std::max<uint32_t>(argc, 1));
+        assert_call_args_in_bounds(first_arg_reg, std::max<uint32_t>(argc, 1));
         return emit_instruction(source_offset, Bytecode::CallCodeObject,
                                 {code_object_idx, first_arg_reg, argc});
     }
@@ -1248,7 +1248,7 @@ namespace cl
         Bytecode opcode, uint32_t source_offset, RegisterIndex target_reg,
         RegisterIndex containers_reg, RegisterIndex first_arg_reg)
     {
-        assert_call_args_are_topmost(first_arg_reg, 1);
+        assert_call_args_in_bounds(first_arg_reg, 1);
         assert(containers_reg + 1 < first_arg_reg);
         uint32_t cache_idx = CL_TRY(
             allocate_cache(code_obj->inline_caches.expanded_call_caches));
@@ -1261,8 +1261,7 @@ namespace cl
         uint32_t source_offset, RegisterIndex callable_reg,
         RegisterIndex first_arg_reg, uint32_t argc)
     {
-        assert_call_args_are_topmost(first_arg_reg,
-                                     std::max<uint32_t>(argc, 1));
+        assert_call_args_in_bounds(first_arg_reg, std::max<uint32_t>(argc, 1));
         uint32_t cache_idx = CL_TRY(
             allocate_cache(code_obj->inline_caches.function_call_caches));
         return emit_instruction(source_offset, Bytecode::CallPositional,
@@ -1275,8 +1274,8 @@ namespace cl
         RegisterIndex first_kw_value_reg, uint32_t n_kw_args,
         uint32_t keyword_names_idx)
     {
-        assert_call_args_are_topmost(first_arg_reg,
-                                     std::max<uint32_t>(n_pos_args, 1));
+        assert_call_args_in_bounds(first_arg_reg,
+                                   std::max<uint32_t>(n_pos_args, 1));
         uint32_t cache_idx =
             CL_TRY(allocate_cache(code_obj->inline_caches.keyword_call_caches));
         return emit_instruction(source_offset, Bytecode::CallKeyword,
@@ -1288,7 +1287,7 @@ namespace cl
     Expected<uint32_t> CodeObjectBuilder::emit_call_method_positional(
         uint32_t source_offset, RegisterIndex pair_reg, uint32_t n_pos_args)
     {
-        assert_call_args_are_topmost(pair_reg + 1, n_pos_args + 1);
+        assert_call_args_in_bounds(pair_reg + 1, n_pos_args + 1);
         uint32_t cache_idx = CL_TRY(
             allocate_cache(code_obj->inline_caches.function_call_caches));
         return emit_instruction(source_offset, Bytecode::CallMethodPositional,
@@ -1300,7 +1299,7 @@ namespace cl
         RegisterIndex first_kw_value_reg, uint32_t n_kw_args,
         uint32_t keyword_names_idx)
     {
-        assert_call_args_are_topmost(pair_reg + 1, n_pos_args + 1);
+        assert_call_args_in_bounds(pair_reg + 1, n_pos_args + 1);
         assert(n_kw_args == 0 ||
                int64_t(first_kw_value_reg) + n_kw_args <= pair_reg);
         uint32_t cache_idx =

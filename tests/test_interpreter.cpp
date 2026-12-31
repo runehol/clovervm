@@ -7844,6 +7844,52 @@ invoke(Target(), Mapping())
     EXPECT_EQ(Value::from_smi(62), result);
 }
 
+TEST(Interpreter, positional_call_preserves_live_register_after_unaligned_args)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    StackRoot<> target(thread, context.run_file(LR"(
+def target(a, b):
+    scaled = a * 10
+    return scaled + b
+target
+)"));
+    ASSERT_TRUE(has_native_layout<Function>(target.value()));
+
+    CodeObjectBuilder builder(&context.vm(), nullptr,
+                              context.vm().global_builtins_module(),
+                              thread->make_internal_raw<Scope>(thread, nullptr),
+                              interned_string(thread, L"<positional-caller>"));
+    builder.configure_positional_function(1);
+    {
+        CodeObjectBuilder::TemporaryReg regs(builder, 4);
+        RegisterIndex callable = regs[0];
+        RegisterIndex first_arg = regs[1];
+        RegisterIndex survivor = regs[3];
+        builder.emit_mov(0, callable, 0).value();
+        builder.emit_mov_smi(0, first_arg, 10).value();
+        builder.emit_mov_smi(0, regs[2], 20).value();
+        builder.emit_mov_smi(0, survivor, 42).value();
+        builder.emit_call_positional(0, callable, first_arg, 2).value();
+        // Reuse the last argument slot to return (result, survivor).
+        builder.emit_star(0, regs[2]).value();
+        builder.emit_create_tuple(0, regs[2], 2).value();
+        builder.emit_return(0).value();
+    }
+    TValue<Function> caller =
+        builder.finalize_immortal_function(&context.vm()).value();
+    for(int i = 0; i < 2; ++i)
+    {
+        Value result = thread->call_clovervm_function(caller, target.value());
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *tuple = native_cast<Tuple>(result);
+        ASSERT_EQ(2u, tuple->size());
+        EXPECT_EQ(Value::from_smi(120), tuple->item_unchecked(0));
+        EXPECT_EQ(Value::from_smi(42), tuple->item_unchecked(1));
+    }
+}
+
 TEST(Interpreter, call_non_callable)
 {
     expect_python_error(L"1()\n", L"TypeError", L"object is not callable");

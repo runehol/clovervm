@@ -2461,6 +2461,18 @@ TEST(BytecodeBuilder, empty_call_range_defers_padding_and_grows_contiguously)
 }
 
 #ifndef NDEBUG
+TEST(BytecodeBuilderDeathTest, call_argument_span_must_fit_allocated_registers)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<call-bounds>"));
+    CodeObjectBuilder::TemporaryReg regs(builder, 2);
+    EXPECT_DEATH((void)builder.emit_call_positional(0, regs[0], regs[1], 2),
+                 "temporary_reg");
+}
+
 TEST(BytecodeBuilderDeathTest, append_requires_topmost_range)
 {
     using TemporaryReg = CodeObjectBuilder::TemporaryReg;

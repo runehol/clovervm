@@ -305,8 +305,8 @@ namespace cl
         }
 
         bool is_call_frame_aligned_register(RegisterIndex first_arg_reg) const;
-        void assert_call_args_are_topmost(RegisterIndex first_arg_reg,
-                                          uint32_t n_call_arg_regs) const;
+        void assert_call_args_in_bounds(RegisterIndex first_arg_reg,
+                                        uint32_t n_call_arg_regs) const;
 
         uint32_t size() const
         {
