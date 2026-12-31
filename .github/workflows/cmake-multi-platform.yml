@@ -192,6 +192,9 @@ jobs:
         -DCMAKE_C_COMPILER=clang-${{ env.CLANG_VERSION }}
         -DCMAKE_BUILD_TYPE=Debug
 
+    - name: Generate interpreter offsets
+      run: cmake --build build --target interpreter_offsets
+
     - name: Run advisory clang-tidy
       run: |
         clang-tidy-${{ env.CLANG_VERSION }} --version
