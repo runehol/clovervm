@@ -2165,7 +2165,7 @@ def caller(): return wide(1, 2, 3, 4, 5, 6, 7, 8, 9)
         std::string trace = testing::internal::GetCapturedStderr();
         thread->set_trace_interpreter_instructions(false);
         EXPECT_EQ(Value::from_smi(9), result);
-        EXPECT_NE(std::string::npos, trace.find(">>> enter wide\n    0 Enter"));
+        EXPECT_NE(std::string::npos, trace.find(">>> enter wide\n"));
         EXPECT_EQ(Value::from_smi(9), fixture.call(L"caller"));
         EXPECT_FALSE(target->has_jit_code());
         EXPECT_EQ(JitTieringEnabled ? 0u : 1u, target->jit_tiering_budget);
@@ -2525,8 +2525,9 @@ def run(fail):
 
                 bool saw_caller = false;
                 bool saw_held = false;
-                visit_managed_frame_root_slots(
-                    *current_thread, record, [&](HeapReferenceSlot slot) {
+                visit_native_stack_root_slots(
+                    NativeStackWalk::from_native_safepoint(),
+                    [&](HeapReferenceSlot slot) {
                         HeapObject *object = slot.load_pointer();
                         saw_caller |= object == caller;
                         saw_held |= object == held.as.ptr;

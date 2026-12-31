@@ -142,27 +142,31 @@ static Value native_sum7(ThreadState *thread, Value arg0, Value arg1,
                            arg6.get_smi());
 }
 
-static void expect_native_frame_chain_reaches_sentinel(ThreadState *thread)
+static Value *innermost_interpreted_frame()
 {
-    EXPECT_TRUE(clover_frame_chain_reaches_terminated_root(
-        thread->published_frame().frame_pointer,
-        thread->clover_frame_sentinel()));
+    Value *first = nullptr;
+    NativeStackWalk::from_native_safepoint().visit_interpreted_frames(
+        [&](Value *fp, const Value *, const Value *) {
+            if(!first)
+                first = fp;
+        });
+    return first;
 }
 
 static Value native_weave_inner(ThreadState *thread)
 {
     EXPECT_EQ(2u, thread->managed_entry_depth());
-    expect_native_frame_chain_reaches_sentinel(thread);
+    EXPECT_NE(nullptr, innermost_interpreted_frame());
     return Value::from_smi(23);
 }
 
 static Value native_weave_outer(ThreadState *thread, Value inner_function)
 {
     EXPECT_EQ(1u, thread->managed_entry_depth());
-    expect_native_frame_chain_reaches_sentinel(thread);
-    const PublishedFrameState caller = thread->published_frame();
-    EXPECT_TRUE(has_native_layout<CodeObject>(
-        caller.active_code_object_or_not_present));
+    EXPECT_NE(nullptr, innermost_interpreted_frame());
+    Value *caller = innermost_interpreted_frame();
+    EXPECT_TRUE(
+        has_native_layout<CodeObject>(caller[FrameHeaderCodeObjectOffset]));
     StackRoot<TValue<Function>> inner(
         thread, TValue<Function>::from_value_assumed(inner_function));
     Value result = Value::None();
@@ -170,14 +174,7 @@ static Value native_weave_outer(ThreadState *thread, Value inner_function)
     {
         result = thread->call_clovervm_function(inner.value());
         EXPECT_EQ(1u, thread->managed_entry_depth());
-        EXPECT_EQ(caller.frame_pointer,
-                  thread->published_frame().frame_pointer);
-        EXPECT_EQ(caller.active_code_object_or_not_present,
-                  thread->published_frame().active_code_object_or_not_present);
-        EXPECT_EQ(nullptr, thread->published_frame().resume_pc);
-        EXPECT_TRUE(thread->published_frame()
-                        .accumulator_or_not_present.is_not_present());
-        expect_native_frame_chain_reaches_sentinel(thread);
+        EXPECT_EQ(caller, innermost_interpreted_frame());
         if(result.is_exception_marker())
         {
             return result;
@@ -370,27 +367,6 @@ static Value *prepare_native_return_wrapper_frame(ThreadState *thread,
     return wrapper_fp;
 }
 
-static Value *prepare_clover_function_entry_adapter_frame(ThreadState *thread,
-                                                          CodeObject *adapter,
-                                                          Value callable,
-                                                          const Value *args,
-                                                          uint32_t n_args)
-{
-    Value *adapter_fp = prepare_native_return_wrapper_frame(thread, *adapter);
-
-    auto set_parameter = [adapter_fp](uint32_t parameter_idx, Value value) {
-        int32_t fp_offset = parameter_register(parameter_idx);
-        adapter_fp[fp_offset] = value;
-    };
-    set_parameter(0, callable);
-    for(uint32_t arg_idx = 0; arg_idx < n_args; ++arg_idx)
-    {
-        set_parameter(arg_idx + 1, args[arg_idx]);
-    }
-
-    return adapter_fp;
-}
-
 static CodeObject *
 make_return_exception_marker_to_native_code(test::VmTestContext &test_context)
 {
@@ -401,6 +377,9 @@ make_return_exception_marker_to_native_code(test::VmTestContext &test_context)
         TValue<ModuleObject>::from_oop(test_context.make_test_module_object(
             name, test_context.vm().global_builtins_module().raw_value())),
         nullptr, name);
+    builder.n_parameters() = 1;
+    builder.n_positional_parameters() = 1;
+    builder.function_signature().n_pos_or_kw_parameters = 1;
     builder.emit_return_exception_marker_to_native(0).value();
     return builder.finalize().value();
 }
@@ -549,8 +528,7 @@ TEST(Interpreter, trace_wide_instructions_once_at_prefix_pcs)
     std::string trace = testing::internal::GetCapturedStderr();
 
     EXPECT_EQ(Value::from_smi(7), actual);
-    EXPECT_NE(std::string::npos, trace.find("    0 Enter #0\n"
-                                            "    3 Wide16 LdaSmi 256\n"
+    EXPECT_NE(std::string::npos, trace.find("    3 Wide16 LdaSmi 256\n"
                                             "    7 Wide32 LdaSmi 65536\n"
                                             "   13 LdaSmi 7\n"
                                             "   15 Return\n"))
@@ -8267,7 +8245,7 @@ static TValue<Function> make_native_test_thunk(VirtualMachine *vm,
 template <typename... Args>
 static Value native_digits(ThreadState *thread, Args... args)
 {
-    expect_native_frame_chain_reaches_sentinel(thread);
+    EXPECT_NE(nullptr, innermost_interpreted_frame());
     int64_t result = 0;
     ((result = result * 10 + args.get_smi()), ...);
     return Value::from_smi(result);
@@ -8617,11 +8595,15 @@ TEST(Interpreter, native_entry_links_survive_nested_reentry)
             EXPECT_EQ(fp, record.frame_pointer);
             EXPECT_EQ(Value::from_oop(code),
                       record.active_code_object_or_not_present);
-            Value *outer_fp = decode_frame_payload_ptr<Value *>(
-                adapter_fp[FrameHeaderPreviousFpOffset]);
-            EXPECT_EQ(observation.outer_code,
-                      outer_fp[FrameHeaderCodeObjectOffset]);
-            EXPECT_LT(outer_fp, thread->clover_frame_sentinel());
+            Value *outer_fp = nullptr;
+            NativeStackWalk::from_native_safepoint().visit_interpreted_frames(
+                [&](Value *frame, const Value *, const Value *) {
+                    if(frame[FrameHeaderCodeObjectOffset] ==
+                       observation.outer_code)
+                        outer_fp = frame;
+                });
+            ASSERT_NE(nullptr, outer_fp);
+            EXPECT_GT(outer_fp, adapter_fp);
             if(observation.visits++ == 0)
             {
                 observation.outer_fp = outer_fp;
@@ -8751,12 +8733,10 @@ TEST(Interpreter,
     CodeObject *code_object =
         make_return_exception_marker_to_native_code(test_context);
     Value *caller_fp = test_context.thread()->clover_frame_frontier();
-    Value *wrapper_fp = prepare_native_return_wrapper_frame(
-        test_context.thread(), *code_object);
     (void)test_context.thread()->set_pending_stop_iteration_no_value();
 
-    Value actual =
-        run_interpreter(wrapper_fp, code_object, 0, test_context.thread());
+    Value actual = run_interpreter(Value::None(), nullptr, 0, code_object,
+                                   test_context.thread());
 
     EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
     EXPECT_TRUE(actual.is_exception_marker());
@@ -8779,22 +8759,10 @@ TEST(Interpreter, return_exception_marker_to_native_requires_pending_exception)
     ThreadState::ActivationScope activation_scope(thread);
     CodeObject *code_object =
         make_return_exception_marker_to_native_code(test_context);
-    Value *caller_fp =
-        prepare_native_return_wrapper_frame(thread, *code_object);
-    Value caller_code = Value::from_oop(code_object);
-    thread->publish_native_frame(caller_fp, caller_code);
-    Value *wrapper_fp =
-        prepare_native_return_wrapper_frame(thread, *code_object);
-    thread->publish_native_frame(thread->clover_frame_sentinel(),
-                                 Value::not_present());
-
-    Value actual = run_interpreter(wrapper_fp, code_object, 0, thread);
+    Value actual =
+        run_interpreter(Value::None(), nullptr, 0, code_object, thread);
     EXPECT_TRUE(actual.is_exception_marker());
-    EXPECT_EQ(code_object->interpreter_frame_low(caller_fp),
-              thread->clover_frame_frontier());
-    EXPECT_EQ(caller_fp, thread->published_frame().frame_pointer);
-    EXPECT_EQ(caller_code,
-              thread->published_frame().active_code_object_or_not_present);
+    EXPECT_EQ(0u, thread->managed_entry_depth());
     expect_thread_python_error(
         thread, L"SystemError",
         L"exception marker native return without pending exception");
@@ -8837,12 +8805,8 @@ TEST(Interpreter, clover_function_entry_adapter_calls_managed_function)
             .value();
     Value args[] = {Value::from_smi(20), Value::from_smi(22)};
     Value *caller_fp = test_context.thread()->clover_frame_frontier();
-    Value *adapter_fp = prepare_clover_function_entry_adapter_frame(
-        test_context.thread(), adapter, function, args, 2);
-
     Value actual =
-        run_interpreter(adapter_fp, adapter, 0, test_context.thread());
-
+        run_interpreter(function, args, 2, adapter, test_context.thread());
     EXPECT_EQ(Value::from_smi(42), actual);
     EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
     EXPECT_FALSE(test_context.thread()->has_pending_exception());
@@ -8863,12 +8827,8 @@ TEST(Interpreter, clover_function_entry_adapter_returns_pending_exception)
     EXPECT_NE(std::string::npos,
               fmt::to_string(*adapter).find("CallPositional r0, {r0:0}"));
     Value *caller_fp = test_context.thread()->clover_frame_frontier();
-    Value *adapter_fp = prepare_clover_function_entry_adapter_frame(
-        test_context.thread(), adapter, function, nullptr, 0);
-
     Value actual =
-        run_interpreter(adapter_fp, adapter, 0, test_context.thread());
-
+        run_interpreter(function, nullptr, 0, adapter, test_context.thread());
     EXPECT_TRUE(actual.is_exception_marker());
     EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
     EXPECT_TRUE(test_context.thread()->has_pending_exception());
@@ -9327,7 +9287,7 @@ static Value native_poll(ThreadState *thread, Value argument)
     thread->poll_safepoint();
     EXPECT_EQ(before + 1, vm->collection_statistics().full.count);
     EXPECT_EQ(thread, ThreadState::get_active_or_null());
-    expect_native_frame_chain_reaches_sentinel(thread);
+    EXPECT_NE(nullptr, innermost_interpreted_frame());
     list.extract()->append(thread, Value::from_smi(42));
     return list.raw_value();
 }
@@ -13965,11 +13925,10 @@ static void check_method_load_return_safepoint(
     EXPECT_EQ(code->interpreted_pc_for_offset(pc_offset), record.resume_pc);
     EXPECT_EQ(accumulator, record.accumulator_or_not_present);
     ASSERT_TRUE(accumulator.is_collectible_ptr());
-    for(Value *slot = record.frame_low();
-        slot < thread->clover_frame_sentinel(); ++slot)
-    {
-        EXPECT_NE(accumulator, *slot);
-    }
+    visit_native_stack_root_slots(
+        NativeStackWalk::from_native_safepoint(), [&](HeapReferenceSlot slot) {
+            EXPECT_NE(accumulator.as.ptr, slot.load_pointer());
+        });
     auto roots = cl::test::collect_thread_roots(*thread);
     EXPECT_TRUE(roots.contains(accumulator.as.ptr));
 }
@@ -14419,8 +14378,8 @@ static void check_return_continuation_roots(void *opaque, ThreadState *thread,
     auto roots = cl::test::collect_thread_roots(*thread);
     EXPECT_TRUE(roots.contains(object));
     bool saw_saved_operand = false;
-    visit_managed_frame_root_slots(
-        *thread, record, [&](HeapReferenceSlot slot) {
+    visit_native_stack_root_slots(
+        NativeStackWalk::from_native_safepoint(), [&](HeapReferenceSlot slot) {
             saw_saved_operand |= slot.load_pointer() == object;
         });
     EXPECT_TRUE(saw_saved_operand);
@@ -14755,8 +14714,8 @@ inputs = (x, y, replacement_x, replacement_y)
                     slot.rewrite_pointer(cells->item_unchecked(3).as.ptr);
                 }
             };
-            visit_managed_frame_root_slots(*thread, record, rewrite);
-            thread->visit_published_root_slots(rewrite);
+            visit_native_stack_root_slots(
+                NativeStackWalk::from_native_safepoint(), rewrite);
             thread->visit_native_root_slots(rewrite);
             EXPECT_EQ(cells->item_unchecked(3), *state.saved_y);
             state.rewrote = true;
@@ -15000,8 +14959,9 @@ True
 
             bool saw_held = false;
             bool saw_argument = false;
-            visit_managed_frame_root_slots(
-                *thread, record, [&](HeapReferenceSlot slot) {
+            visit_native_stack_root_slots(
+                NativeStackWalk::from_native_safepoint(),
+                [&](HeapReferenceSlot slot) {
                     HeapObject *object = slot.load_pointer();
                     saw_held |= object == held.as.ptr;
                     saw_argument |= object == argument.as.ptr;
@@ -18715,7 +18675,7 @@ TEST(Interpreter, argument_reservation_aligns_without_writing_slots)
     }
 }
 
-TEST(Interpreter, enter_clears_only_padded_slots_and_resume_preserves_them)
+TEST(Interpreter, enter_initializes_native_frame_before_first_poll)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
@@ -18733,44 +18693,38 @@ TEST(Interpreter, enter_clears_only_padded_slots_and_resume_preserves_them)
         {
             CodeObjectBuilder::TemporaryReg slots(builder, logical_slots);
         }
+        builder.n_parameters() = 1;
+        builder.n_positional_parameters() = 1;
+        builder.function_signature().n_pos_or_kw_parameters = 1;
         builder.emit_return_to_native(0).value();
         CodeObject *code = builder.finalize().value();
         uint32_t padded_slots = (logical_slots + 1) & ~1u;
         EXPECT_EQ(padded_slots,
                   decode_instruction(*code, 0).operands()[0].value);
 
-        Value *sentinel_fp = context.thread()->clover_frame_sentinel();
-        Value *caller_low = sentinel_fp - 32;
-        Value *fp = code->interpreter_frame_pointer(caller_low);
-        for(int32_t offset = local_register(padded_slots); offset < 6; ++offset)
-            fp[offset] = Value::from_smi(91);
-        context.thread()->link_native_entry_frame(fp, code);
+        bool visited = false;
+        context.vm().set_safepoint_callback_for_testing(
+            [](void *opaque, ThreadState *, Value, Value *fp,
+               CodeObject *active, uint32_t offset,
+               const PublishedFrameState &) {
+                *static_cast<bool *>(opaque) = true;
+                EXPECT_EQ(offset, bytecode_length(Bytecode::Enter));
+                EXPECT_EQ(fp[parameter_register(0)], Value::from_smi(91));
+                EXPECT_EQ(fp[FrameHeaderCodeObjectOffset],
+                          Value::from_oop(active));
+                EXPECT_TRUE(fp[FrameHeaderSavedPcOffset].is_not_present());
+                EXPECT_TRUE(fp[FrameHeaderContinuationOffset].is_not_present());
+                EXPECT_TRUE(fp[FrameHeaderSavedOperandOffset].is_not_present());
+                for(Value *slot = active->interpreter_frame_low(fp);
+                    slot < fp - FrameBelowFpSlots; ++slot)
+                    ASSERT_TRUE(slot->is_not_present());
+            },
+            &visited);
+        context.vm().request_collection(CollectionKind::Full);
         EXPECT_EQ(Value::from_smi(0),
-                  run_interpreter(fp, code, 0, context.thread()));
-        for(uint32_t index = 1; index <= padded_slots; ++index)
-            EXPECT_EQ(Value::not_present(), fp[local_register(index - 1)]);
-        EXPECT_EQ(Value::from_smi(91), fp[local_register(padded_slots)]);
-        EXPECT_EQ(sentinel_fp, context.thread()->clover_frame_frontier());
-        EXPECT_EQ(encode_frame_payload_ptr(sentinel_fp), fp[0]);
-        EXPECT_EQ(padded_slots + FrameBelowFpSlots,
-                  code->get_interpreter_below_fp_slots());
-        EXPECT_EQ(Value::from_oop(code), fp[FrameHeaderCodeObjectOffset]);
-        EXPECT_TRUE(fp[FrameHeaderSavedPcOffset].is_not_present());
-        EXPECT_TRUE(fp[FrameHeaderSavedOperandOffset].is_not_present());
-        EXPECT_TRUE(fp[FrameHeaderContinuationOffset].is_not_present());
-        for(int32_t offset = 1; offset < FrameAboveFpSlots; ++offset)
-            EXPECT_TRUE(fp[offset].is_not_present());
-        for(int32_t offset = FrameAboveFpSlots; offset < 6; ++offset)
-            EXPECT_EQ(Value::from_smi(91), fp[offset]);
-
-        if(padded_slots != 0)
-        {
-            fp[local_register(0)] = Value::from_smi(73);
-            EXPECT_EQ(Value::from_smi(0),
-                      run_interpreter(fp, code,
-                                      bytecode_length(Bytecode::Enter),
-                                      context.thread()));
-            EXPECT_EQ(Value::from_smi(73), fp[local_register(0)]);
-        }
+                  run_interpreter(Value::from_smi(91), nullptr, 0, code,
+                                  context.thread()));
+        context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+        EXPECT_TRUE(visited);
     }
 }

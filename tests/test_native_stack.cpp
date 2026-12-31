@@ -169,18 +169,10 @@ TEST(NativeStack, PublishesOnlyWhileServicingManagedEntries)
     EXPECT_EQ(thread->published_walk(), nullptr);
 
     observation.expect_walk = true;
-    {
-        ThreadState::ManagedEntryScope entry(thread);
-        context.vm().request_collection(CollectionKind::Full);
-        thread->poll_safepoint();
-        EXPECT_EQ(observation.calls, 2u);
-        EXPECT_EQ(thread->published_walk(), nullptr);
-    }
-
     CodeObject *code = context.compile_file(L"pass\n");
     context.vm().request_collection(CollectionKind::Full);
     EXPECT_FALSE(thread->run_clovervm_code_object(code).is_exception_marker());
-    EXPECT_EQ(observation.calls, 3u);
+    EXPECT_EQ(observation.calls, 2u);
     EXPECT_EQ(thread->published_walk(), nullptr);
     context.vm().set_safepoint_trace_observer_for_testing(nullptr, nullptr);
 }

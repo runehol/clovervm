@@ -20,7 +20,12 @@ namespace cl::test
                value_collectible_ptr_tag)
                 roots.insert(object);
         };
-        visit_managed_frame_root_slots(thread, thread.published_frame(), add);
+        if(thread.managed_entry_depth())
+            visit_native_stack_root_slots(
+                NativeStackWalk::from_native_safepoint(), add);
+        else
+            visit_managed_frame_root_slots(thread, thread.published_frame(),
+                                           add);
         thread.visit_published_root_slots(add);
         thread.visit_native_root_slots(add);
         thread.visit_persistent_root_slots(add);

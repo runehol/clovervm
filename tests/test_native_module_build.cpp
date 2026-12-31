@@ -54,6 +54,17 @@ namespace
             .value();
     }
 
+    template <typename Visitor>
+    void visit_initializer_handles(ThreadState *thread, Visitor visit)
+    {
+        thread->visit_native_root_slots([&](HeapReferenceSlot root) {
+            HeapObject *object = root.load_pointer();
+            if(object &&
+               object->native_layout_id() == NativeLayoutId::HandleChunk)
+                visit_strong_reference_slots(object, visit);
+        });
+    }
+
     CodeObject *builtin_dict_code(VirtualMachine &vm, const wchar_t *name)
     {
         return vm.dict_class()
@@ -63,7 +74,7 @@ namespace
     }
 }  // namespace
 
-TEST(NativeModuleBuild, InitializerFrameSurvivesManagedReentry)
+TEST(NativeModuleBuild, InitializerHandlesSurviveManagedReentry)
 {
     test::VmTestContext context;
     ThreadState *thread = context.thread();
@@ -77,10 +88,6 @@ def run_import():
 run_import()
 )");
     ASSERT_NE(nullptr, importer);
-    CodeObject *layout =
-        context.vm().native_module_initializer_layout().value();
-    ASSERT_EQ(native_handle_detail::frame_handle_cell_count + FrameBelowFpSlots,
-              layout->get_interpreter_below_fp_slots());
     Value import_hook =
         context.vm().global_builtins_module().extract()->get_own_property(
             context.vm().get_or_create_interned_string_value(L"__import__"));
@@ -92,7 +99,6 @@ run_import()
         TValue<String> importer_name;
         TValue<String> held_name;
         CodeObject *import_hook;
-        CodeObject *layout;
         CodeObject *dict_set_item;
         CodeObject *dict_contains;
         Borrowed<TValue<Float>> replacement;
@@ -103,7 +109,6 @@ run_import()
         context.vm().get_or_create_interned_string_value(L"run_import"),
         context.vm().get_or_create_interned_string_value(L"held"),
         import_hook.get_ptr<Function>()->code_object.extract(),
-        layout,
         builtin_dict_code(context.vm(), L"__setitem__"),
         builtin_dict_code(context.vm(), L"__contains__"),
         replacement.borrow()};
@@ -137,37 +142,13 @@ run_import()
 
             ASSERT_NE(nullptr, observed.importer.frame_pointer);
             ASSERT_NE(nullptr, observed.import_hook_fp);
-            Value *initializer_fp = observed.layout->interpreter_frame_pointer(
-                observed.import_hook_fp -
-                observed.import_hook->get_interpreter_below_fp_slots());
-            Value *initializer_low =
-                initializer_fp -
-                observed.layout->get_interpreter_below_fp_slots();
-            auto *adapter_fp = decode_frame_payload_ptr<Value *>(
-                fp[FrameHeaderPreviousFpOffset]);
-            auto *adapter =
-                adapter_fp[FrameHeaderCodeObjectOffset].get_ptr<CodeObject>();
-            EXPECT_EQ(adapter->interpreter_frame_pointer(initializer_low),
-                      adapter_fp);
-            EXPECT_EQ(initializer_fp,
-                      decode_frame_payload_ptr<Value *>(
-                          adapter_fp[FrameHeaderPreviousFpOffset]));
-            EXPECT_EQ(Value::from_oop(observed.layout),
-                      initializer_fp[FrameHeaderCodeObjectOffset]);
             EXPECT_EQ(fp, record.frame_pointer);
-            EXPECT_EQ(Value::from_oop(code),
-                      record.active_code_object_or_not_present);
-            EXPECT_LT(record.frame_low(), initializer_low);
-            EXPECT_EQ(observed.import_hook_fp,
-                      decode_frame_payload_ptr<Value *>(
-                          initializer_fp[FrameHeaderPreviousFpOffset]));
-            EXPECT_EQ(Value::from_oop(observed.import_hook),
-                      observed.import_hook_fp[FrameHeaderCodeObjectOffset]);
-            auto *hook_adapter_fp = decode_frame_payload_ptr<Value *>(
-                observed.import_hook_fp[FrameHeaderPreviousFpOffset]);
-            EXPECT_EQ(observed.importer.frame_pointer,
-                      decode_frame_payload_ptr<Value *>(
-                          hook_adapter_fp[FrameHeaderPreviousFpOffset]));
+            bool saw_hook = false;
+            NativeStackWalk::from_native_safepoint().visit_interpreted_frames(
+                [&](Value *frame, const Value *, const Value *) {
+                    saw_hook |= frame == observed.import_hook_fp;
+                });
+            EXPECT_TRUE(saw_hook);
             EXPECT_EQ(
                 observed.importer.active_code_object_or_not_present,
                 observed.importer.frame_pointer[FrameHeaderCodeObjectOffset]);
@@ -183,50 +164,26 @@ run_import()
                     .frame_pointer[importer_code->register_for_scope_slot(
                         uint32_t(held_reg))];
             ASSERT_TRUE(has_native_layout<List>(importer_held));
-            Value module = initializer_fp[parameter_register(0)];
-            ASSERT_TRUE(has_native_layout<ModuleObject>(module));
-            Value held = initializer_low[0];
-            ASSERT_TRUE(has_native_layout<Float>(held));
-            if(observed.initializer_polls == 0)
-            {
-                EXPECT_EQ(137.25, held.get_ptr<Float>()->value());
-            }
-            else
-            {
-                EXPECT_EQ(observed.replacement.raw_value(), held);
-            }
-            for(Value *slot = initializer_low + 3;
-                slot != initializer_fp - FrameBelowFpSlots; ++slot)
-            {
-                EXPECT_TRUE(slot->is_not_present());
-            }
-            auto roots = cl::test::collect_thread_roots(*active_thread);
-            EXPECT_TRUE(roots.contains(held.get_ptr<Float>()));
-            EXPECT_TRUE(roots.contains(module.get_ptr<ModuleObject>()));
+            auto roots = test::collect_thread_roots(*active_thread);
             EXPECT_TRUE(roots.contains(importer_held.get_ptr<List>()));
-
-            bool saw_module = false;
-            bool saw_importer_held = false;
             unsigned handle_visits = 0;
-            visit_managed_frame_root_slots(
-                *active_thread, record, [&](HeapReferenceSlot slot) {
-                    HeapObject *object = slot.load_pointer();
-                    saw_module |= object == module.as.ptr;
-                    saw_importer_held |= object == importer_held.as.ptr;
-                    if(object == held.as.ptr)
+            visit_initializer_handles(
+                active_thread, [&](HeapReferenceSlot slot) {
+                    HeapObject *value = slot.load_pointer();
+                    if(!value ||
+                       value->native_layout_id() != NativeLayoutId::Float)
+                        return;
+                    if(observed.initializer_polls == 0 &&
+                       static_cast<Float *>(value)->value() == 137.25)
                     {
                         ++handle_visits;
-                        if(observed.initializer_polls == 0)
-                        {
-                            slot.rewrite_pointer(
-                                observed.replacement.extract());
-                        }
+                        slot.rewrite_pointer(observed.replacement.extract());
                     }
+                    else if(observed.initializer_polls &&
+                            value == observed.replacement.extract())
+                        ++handle_visits;
                 });
-            EXPECT_TRUE(saw_module);
-            EXPECT_TRUE(saw_importer_held);
             EXPECT_EQ(1u, handle_visits);
-            EXPECT_EQ(observed.replacement.raw_value(), initializer_low[0]);
             ++observed.initializer_polls;
         },
         &observation);
@@ -269,16 +226,6 @@ TEST(NativeModuleBuild, InitializerRegistersExportsAfterModuleRewrite)
             }
             Value original = sys_modules_get(observed.context, observed.name);
             ASSERT_TRUE(has_native_layout<ModuleObject>(original));
-            size_t frame_cells = 0;
-            visit_managed_frame_root_slots(
-                *thread, record, [&](HeapReferenceSlot slot) {
-                    if(slot.load_pointer() == original.as.ptr)
-                    {
-                        slot.rewrite_pointer(observed.replacement.extract());
-                        ++frame_cells;
-                    }
-                });
-            EXPECT_EQ(1u, frame_cells);
             size_t owning_cells = 0;
             thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
                 if(slot.load_pointer() == original.as.ptr)
@@ -287,8 +234,8 @@ TEST(NativeModuleBuild, InitializerRegistersExportsAfterModuleRewrite)
                     ++owning_cells;
                 }
             });
-            // The importer's Root publishes a writable native cell.
-            EXPECT_EQ(1u, owning_cells);
+            // The builder and importer each own a writable native cell.
+            EXPECT_EQ(2u, owning_cells);
             observed.rewrote = true;
         },
         &observation);
@@ -342,13 +289,12 @@ run_import()
         ThreadState *thread;
         TValue<String> importer_name;
         TValue<String> held_name;
-        CodeObject *initializer_layout;
         CodeObject *dict_set_item;
         CodeObject *dict_contains;
         List *first;
         List *second;
         Value *importer_slot = nullptr;
-        Value *handle_slot = nullptr;
+        std::optional<HeapReferenceSlot> handle_slot = std::nullopt;
         Value importer_value = Value::not_present();
         Value handle_value = Value::not_present();
         Value child = Value::not_present();
@@ -356,7 +302,6 @@ run_import()
     } observed{thread,
                vm.get_or_create_interned_string_value(L"run_import"),
                vm.get_or_create_interned_string_value(L"held"),
-               vm.native_module_initializer_layout().value(),
                builtin_dict_code(vm, L"__setitem__"),
                builtin_dict_code(vm, L"__contains__"),
                first,
@@ -366,7 +311,7 @@ run_import()
         [](void *opaque, ThreadState *, Value, Value *fp, CodeObject *code,
            uint32_t pc_offset, const PublishedFrameState &) {
             auto &obs = *static_cast<Observation *>(opaque);
-            obs.handle_slot = nullptr;
+            obs.handle_slot.reset();
             if((code != obs.dict_set_item && code != obs.dict_contains) ||
                pc_offset != bytecode_length(Bytecode::Enter))
                 return;
@@ -374,34 +319,28 @@ run_import()
                                             : obs.dict_contains,
                       code);
 
-            // Find the suspended frames directly from the committed links.
-            Value *frame = fp;
-            CodeObject *frame_code = code;
-            Value *handle_slot = nullptr;
             Value *importer_slot = nullptr;
-            while(frame != obs.thread->clover_frame_sentinel())
-            {
-                if(frame_code == obs.initializer_layout)
-                    handle_slot = frame_code->interpreter_frame_low(frame);
-                if(frame_code->name.value() == obs.importer_name)
-                {
+            NativeStackWalk::from_native_safepoint().visit_interpreted_frames(
+                [&](Value *frame, const Value *, const Value *) {
+                    auto *owner = frame[FrameHeaderCodeObjectOffset]
+                                      .get_ptr<CodeObject>();
+                    if(owner->name.value() != obs.importer_name)
+                        return;
                     RegisterIndex reg =
-                        frame_code->get_local_scope_ptr()
-                            ->lookup_slot_index_local(obs.held_name);
+                        owner->get_local_scope_ptr()->lookup_slot_index_local(
+                            obs.held_name);
                     ASSERT_GE(reg, 0);
-                    importer_slot =
-                        frame + frame_code->register_for_scope_slot(reg);
-                    break;
-                }
-                frame = decode_frame_payload_ptr<Value *>(
-                    frame[FrameHeaderPreviousFpOffset]);
-                if(frame != obs.thread->clover_frame_sentinel())
-                    frame_code = frame[FrameHeaderCodeObjectOffset]
-                                     .get_ptr<CodeObject>();
-            }
-            ASSERT_NE(nullptr, handle_slot);
+                    importer_slot = frame + owner->register_for_scope_slot(reg);
+                });
+            visit_initializer_handles(obs.thread, [&](HeapReferenceSlot slot) {
+                HeapObject *value = slot.load_pointer();
+                if(value &&
+                   value->native_layout_id() == NativeLayoutId::Float &&
+                   static_cast<Float *>(value)->value() == 137.25)
+                    obs.handle_slot = slot;
+            });
+            ASSERT_TRUE(obs.handle_slot.has_value());
             ASSERT_NE(nullptr, importer_slot);
-            ASSERT_TRUE(has_native_layout<Float>(*handle_slot));
             ASSERT_TRUE(has_native_layout<List>(*importer_slot));
 
             auto *list = importer_slot->get_ptr<List>();
@@ -410,8 +349,8 @@ run_import()
             ASSERT_TRUE(has_native_layout<Float>(obs.child));
             obs.importer_slot = importer_slot;
             obs.importer_value = *importer_slot;
-            obs.handle_value = *handle_slot;
-            obs.handle_slot = handle_slot;
+            obs.handle_value = Value::from_oop(
+                static_cast<Float *>(obs.handle_slot->load_pointer()));
         },
         &observed);
     vm.set_safepoint_trace_observer_for_testing(
@@ -423,7 +362,7 @@ run_import()
                 EXPECT_EQ(nullptr, test::trace_survivor(marks, obs.second));
                 obs.first = obs.second = nullptr;
             }
-            if(obs.handle_slot == nullptr)
+            if(!obs.handle_slot)
                 return;
             ++obs.observations;
             HeapObject *handle =
@@ -434,7 +373,7 @@ run_import()
             HeapObject *importer =
                 test::trace_survivor(marks, obs.importer_value.as.ptr);
             ASSERT_NE(nullptr, importer);
-            EXPECT_EQ(handle, obs.handle_slot->as.ptr);
+            EXPECT_EQ(handle, obs.handle_slot->load_pointer());
             ASSERT_EQ(importer, obs.importer_slot->as.ptr);
             EXPECT_EQ(
                 child,
@@ -773,8 +712,9 @@ namespace
                 auto &state = *static_cast<Rewrite *>(opaque);
                 HeapObject *chunk = nullptr;
                 // The caller can also retain copies of the argument.
-                visit_managed_frame_root_slots(
-                    *thread, record, [&](HeapReferenceSlot slot) {
+                visit_native_stack_root_slots(
+                    NativeStackWalk::from_native_safepoint(),
+                    [&](HeapReferenceSlot slot) {
                         HeapObject *object = slot.load_pointer();
                         if(object == state.argument.as.ptr ||
                            object == state.fixed.as.ptr)
@@ -1207,8 +1147,9 @@ def contains_entry():
                 return;
             }
             observed.fired = true;
-            visit_managed_frame_root_slots(
-                *thread, record, [&](HeapReferenceSlot slot) {
+            visit_native_stack_root_slots(
+                NativeStackWalk::from_native_safepoint(),
+                [&](HeapReferenceSlot slot) {
                     for(const auto &[from, to]: observed.rewrites)
                     {
                         if(slot.load_pointer() == from.value().as.ptr)

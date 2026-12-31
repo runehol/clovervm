@@ -54,10 +54,9 @@ namespace
                 slot.rewrite_pointer(state.replacement);
             }
         };
-        visit_managed_frame_root_slots(*thread, record, rewrite);
-        thread->visit_published_root_slots(rewrite);
-        EXPECT_EQ(Value::from_oop(state.replacement),
-                  record.accumulator_or_not_present);
+        visit_native_stack_root_slots(NativeStackWalk::from_native_safepoint(),
+                                      rewrite);
+        thread->visit_native_root_slots(rewrite);
         state.rewrote = true;
     }
 }  // namespace
