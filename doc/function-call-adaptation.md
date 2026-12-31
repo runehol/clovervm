@@ -79,10 +79,11 @@ freeze them.
 
 Calls without expansion use `CallPositional` or `CallKeyword`. Attribute
 calls use `LoadMethod` followed by `CallMethodPositional` or
-`CallMethodKeyword`. Positional values occupy consecutive registers.
-Explicit keyword values occupy a separate temporary
-span so reordering cannot overwrite unread values. Names are a constant tuple
-of interned strings fixed by the instruction.
+`CallMethodKeyword`. Codegen saves the callable and, for a method,
+the receiver slot. It appends each argument as its value becomes available.
+Positional values come first, followed by explicit keyword values in source
+order. The instruction addresses the two spans independently. Names are a
+constant tuple of interned strings fixed by the instruction.
 
 For example, this caller:
 
@@ -95,14 +96,14 @@ generates the following body (`p0` is `f`):
 
 ```text
 Mov r0, p0
-MovSmi r3, 10
-MovSmi r1, 30
-MovSmi r2, 20
-CallKeyword r0, {r3:1}, kw_values={r1..r2}, kw=("c", "b"), keyword_call_ic[0]
+MovSmi r1, 10
+MovSmi r2, 30
+MovSmi r3, 20
+CallKeyword r0, {r1:1}, kw_values={r2..r3}, kw=("c", "b"), keyword_call_ic[0]
 Return
 ```
 
-Here `r3` holds the positional value and `r1` and `r2` hold the keyword values.
+Here `r1` holds the positional value and `r2` and `r3` hold the keyword values.
 The target signature determines where `c` and `b` are written. For a call with
 only positional arguments, codegen stages the outgoing values and emits
 `CallPositional`, with no keyword span or names tuple.

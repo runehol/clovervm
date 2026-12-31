@@ -1177,19 +1177,6 @@ namespace cl
             return node_idx;
         }
 
-        uint32_t n_keyword_call_arguments(AstChildren args) const
-        {
-            uint32_t n_keywords = 0;
-            for(int32_t arg: args)
-            {
-                if(is_keyword_call_argument(arg))
-                {
-                    ++n_keywords;
-                }
-            }
-            return n_keywords;
-        }
-
         Expected<void>
         require_positional_call_arguments(AstChildren args,
                                           const wchar_t *helper_name) const
@@ -1784,144 +1771,65 @@ namespace cl
                 return codegen_expanded_function_call(node_idx);
             }
 
-            if(av.kinds[children[0]].node_kind ==
-               AstNodeKind::EXPRESSION_ATTRIBUTE)
+            bool method_call = av.kinds[children[0]].node_kind ==
+                               AstNodeKind::EXPRESSION_ATTRIBUTE;
+            uint32_t prefix = method_call ? 2 : 1;
+            TemporaryReg regs(*code_obj, prefix);
+            if(method_call)
             {
-                uint32_t n_kw_args = n_keyword_call_arguments(args);
-                if(n_kw_args > 0)
-                {
-                    uint32_t n_pos_args = args.size() - n_kw_args;
-                    uint32_t kw_arg_idx = 0;
-
-                    TemporaryReg keyword_value_regs(
-                        *code_obj, std::max<uint32_t>(n_kw_args, 1));
-                    TemporaryReg call_args(*code_obj, n_pos_args + 2);
-                    CL_TRY(codegen_load_method(children[0], call_args[0]));
-                    n_pos_args = 0;
-                    for(int32_t arg: args)
-                    {
-                        if(is_positional_call_argument(arg))
-                        {
-                            CL_TRY(codegen_node_into_specific_register(
-                                call_argument_value(arg),
-                                call_args[2 + n_pos_args]));
-                            ++n_pos_args;
-                        }
-                        else
-                        {
-                            assert(is_keyword_call_argument(arg));
-                            CL_TRY(codegen_node_into_specific_register(
-                                call_argument_value(arg),
-                                keyword_value_regs[kw_arg_idx]));
-                            ++kw_arg_idx;
-                        }
-                    }
-                    assert(kw_arg_idx == n_kw_args);
-
-                    TValue<Tuple> keyword_names =
-                        thread->make_object_value<Tuple>(n_kw_args);
-                    kw_arg_idx = 0;
-                    for(int32_t arg: args)
-                    {
-                        if(is_keyword_call_argument(arg))
-                        {
-                            keyword_names.extract()->initialize_item_unchecked(
-                                thread, kw_arg_idx++,
-                                av.constants[arg].value());
-                        }
-                    }
-                    assert(kw_arg_idx == n_kw_args);
-                    uint32_t keyword_names_idx = CL_TRY(
-                        code_obj->allocate_constant(keyword_names.raw_value()));
-                    CL_TRY(code_obj->emit_call_method_keyword(
-                        source_offset, call_args[0], n_pos_args,
-                        keyword_value_regs[0], n_kw_args, keyword_names_idx));
-                    return Expected<void>::ok();
-                }
-
-                TemporaryReg call_args(*code_obj, 2);
-                CL_TRY(codegen_load_method(children[0], call_args[0]));
-                for(int32_t arg: args)
-                {
-                    CL_TRY(codegen_node_into_specific_register(
-                        call_argument_value(arg),
-                        RegisterDestination::append_to(call_args)));
-                }
-                assert(call_args.size() == args.size() + 2);
-                CL_TRY(code_obj->emit_call_method_positional(
-                    source_offset, call_args[0], args.size()));
-                return Expected<void>::ok();
+                CL_TRY(codegen_load_method(children[0], regs[0]));
+            }
+            else
+            {
+                CL_TRY(
+                    codegen_node_into_specific_register(children[0], regs[0]));
             }
 
-            // function itself
-            TemporaryReg callable_reg(*code_obj);
-            CL_TRY(codegen_node_into_specific_register(children[0],
-                                                       callable_reg[0]));
-
-            uint32_t n_kw_args = n_keyword_call_arguments(args);
-            if(n_kw_args > 0)
-            {
-                uint32_t n_pos_args = args.size() - n_kw_args;
-                uint32_t kw_arg_idx = 0;
-
-                TemporaryReg keyword_value_regs(
-                    *code_obj, std::max<uint32_t>(n_kw_args, 1));
-                TemporaryReg call_args(*code_obj, n_pos_args);
-                n_pos_args = 0;
-                for(int32_t arg: args)
-                {
-                    if(is_positional_call_argument(arg))
-                    {
-                        CL_TRY(codegen_node_into_specific_register(
-                            call_argument_value(arg), call_args[n_pos_args]));
-                        ++n_pos_args;
-                    }
-                    else
-                    {
-                        assert(is_keyword_call_argument(arg));
-                        CL_TRY(codegen_node_into_specific_register(
-                            call_argument_value(arg),
-                            keyword_value_regs[kw_arg_idx]));
-                        ++kw_arg_idx;
-                    }
-                }
-                assert(kw_arg_idx == n_kw_args);
-
-                TValue<Tuple> keyword_names =
-                    thread->make_object_value<Tuple>(n_kw_args);
-                kw_arg_idx = 0;
-                for(int32_t arg: args)
-                {
-                    if(is_keyword_call_argument(arg))
-                    {
-                        keyword_names.extract()->initialize_item_unchecked(
-                            thread, kw_arg_idx++, av.constants[arg].value());
-                    }
-                }
-                assert(kw_arg_idx == n_kw_args);
-                uint32_t keyword_names_idx = CL_TRY(
-                    code_obj->allocate_constant(keyword_names.raw_value()));
-                RegisterIndex first_arg =
-                    n_pos_args == 0 ? callable_reg[0] : call_args[0];
-                CL_TRY(code_obj->emit_call_keyword(
-                    source_offset, callable_reg[0], first_arg, n_pos_args,
-                    keyword_value_regs[0], n_kw_args, keyword_names_idx));
-                return Expected<void>::ok();
-            }
-
-            TemporaryReg call_args(*code_obj, 0);
+            // Without expansion the parser guarantees a suffix of keywords.
+            uint32_t n_kw_args = 0;
             for(int32_t arg: args)
             {
+                if(is_keyword_call_argument(arg))
+                    ++n_kw_args;
+                else
+                    assert(n_kw_args == 0 && is_positional_call_argument(arg));
                 CL_TRY(codegen_node_into_specific_register(
                     call_argument_value(arg),
-                    RegisterDestination::append_to(call_args)));
+                    RegisterDestination::append_to(regs)));
             }
-            assert(call_args.size() == args.size());
-            // Even an empty span needs a valid register operand for decoding.
-            RegisterIndex first_arg =
-                args.empty() ? callable_reg[0] : call_args[0];
-            CL_TRY(code_obj->emit_call_positional(
-                source_offset, callable_reg[0], first_arg, args.size()));
+            assert(regs.size() == prefix + args.size());
+            uint32_t n_pos_args = args.size() - n_kw_args;
+            // An empty positional span still needs a valid function operand.
+            RegisterIndex first_arg = n_pos_args == 0 ? regs[0] : regs[prefix];
+            if(n_kw_args == 0)
+            {
+                if(method_call)
+                    CL_TRY(code_obj->emit_call_method_positional(
+                        source_offset, regs[0], n_pos_args));
+                else
+                    CL_TRY(code_obj->emit_call_positional(
+                        source_offset, regs[0], first_arg, n_pos_args));
+                return Expected<void>::ok();
+            }
+
+            TValue<Tuple> keyword_names =
+                thread->make_object_value<Tuple>(n_kw_args);
+            for(uint32_t i = 0; i < n_kw_args; ++i)
+            {
+                keyword_names.extract()->initialize_item_unchecked(
+                    thread, i, av.constants[args[n_pos_args + i]].value());
+            }
+            uint32_t keyword_names_idx =
+                CL_TRY(code_obj->allocate_constant(keyword_names.raw_value()));
+            RegisterIndex first_kw = regs[prefix + n_pos_args];
+            if(method_call)
+                CL_TRY(code_obj->emit_call_method_keyword(
+                    source_offset, regs[0], n_pos_args, first_kw, n_kw_args,
+                    keyword_names_idx));
+            else
+                CL_TRY(code_obj->emit_call_keyword(
+                    source_offset, regs[0], first_arg, n_pos_args, first_kw,
+                    n_kw_args, keyword_names_idx));
             return Expected<void>::ok();
         }
 

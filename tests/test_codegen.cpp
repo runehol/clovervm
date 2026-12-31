@@ -681,10 +681,10 @@ TEST(Codegen, function_keyword_call)
         "    3 CreateFunction c[0]\n"
         "    5 StaGlobal c[1], module_global_mutation_ic[0]\n"
         "    8 LdaGlobalTo c[1], module_global_read_ic[0], r0\n"
-        "   12 MovSmi r3, 1\n"
-        "   15 MovSmi r1, 3\n"
-        "   18 MovSmi r2, 2\n"
-        "   21 CallKeyword r0, {r3:1}, kw_values={r1..r2}, kw=(\"c\", \"b\"), "
+        "   12 MovSmi r1, 1\n"
+        "   15 MovSmi r2, 3\n"
+        "   18 MovSmi r3, 2\n"
+        "   21 CallKeyword r0, {r1:1}, kw_values={r2..r3}, kw=(\"c\", \"b\"), "
         "keyword_call_ic[0]\n"
         "   29 Return\n"
         "Constant 0: Code object:\n"
@@ -703,6 +703,22 @@ TEST(Codegen, function_keyword_call)
     std::string actual = bytecode_str_from_file(test_case);
 
     EXPECT_EQ(expected, actual);
+}
+
+TEST(Codegen, keyword_calls_reuse_nested_argument_temporaries)
+{
+    test::VmTestContext context;
+    // Only f, a, g, b and c are live while evaluating x.
+    CodeObject *function = context.compile_file(L"f(a, x=g(b, c), y=d)\n");
+    EXPECT_EQ(5u, function->n_temporaries);
+    EXPECT_EQ(6, decode_instruction(*function, 0).operands()[0].value);
+
+    CodeObject *method = context.compile_file(L"obj.f(a, x=g(b, c), y=d)\n");
+    EXPECT_EQ(6u, method->n_temporaries);
+    EXPECT_EQ(6, decode_instruction(*method, 0).operands()[0].value);
+    EXPECT_NE(std::string::npos,
+              fmt::to_string(*method).find(
+                  "CallMethodKeyword {r0..r2}, kw_values={r3..r4}"));
 }
 
 TEST(Codegen, empty_positional_spans_reuse_the_callable_register)
@@ -1644,11 +1660,11 @@ TEST(Codegen, direct_keyword_method_call_loads_pair_before_arguments)
         "    8 Return\n"
         "Constant 0: Code object:\n"
         "    0 Enter #4\n"
-        "    3 Mov r1, p0\n"
-        "    6 LoadMethod r1, c[0], read_ic[0], r1\n"
-        "   12 Mov r3, p1\n"
-        "   15 MovSmi r0, 3\n"
-        "   18 CallMethodKeyword {r1..r3}, kw_values={r0:1}, kw=(\"scale\",), "
+        "    3 Mov r0, p0\n"
+        "    6 LoadMethod r0, c[0], read_ic[0], r0\n"
+        "   12 Mov r2, p1\n"
+        "   15 MovSmi r3, 3\n"
+        "   18 CallMethodKeyword {r0..r2}, kw_values={r3:1}, kw=(\"scale\",), "
         "keyword_call_ic[0]\n"
         "   25 Return\n"
         "   26 LdaNone\n"
