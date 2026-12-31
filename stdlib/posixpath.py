@@ -219,6 +219,26 @@ def samestat(stat1, stat2):
     )
 
 
+def getsize(filename, /):
+    """Return the size in bytes reported by os.stat()."""
+    return os.stat(filename)[stat.ST_SIZE]
+
+
+def getatime(filename, /):
+    """Return the last access time in seconds since the epoch."""
+    return os.stat(filename)[stat.ST_ATIME]
+
+
+def getmtime(filename, /):
+    """Return the last modification time in seconds since the epoch."""
+    return os.stat(filename)[stat.ST_MTIME]
+
+
+def getctime(filename, /):
+    """Return the last metadata change time in seconds since the epoch."""
+    return os.stat(filename)[stat.ST_CTIME]
+
+
 def samefile(path1, path2):
     return samestat(os.stat(path1), os.stat(path2))
 

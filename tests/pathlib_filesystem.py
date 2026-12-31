@@ -104,6 +104,45 @@ relative = root / "relative"
 absolute = root / "absolute"
 dangling = root / "dangling"
 cycle = root / "cycle"
+
+
+def check_stat_helpers():
+    target = str(logics)
+    link = str(absolute)
+    target_stat = os.stat(target)
+    assert os.path.getsize(target) == len("café\r\nnext\rlast\n".encode("utf-8"))
+    for entry in (
+        (os.path.getsize, stat.ST_SIZE, int),
+        (os.path.getatime, stat.ST_ATIME, float),
+        (os.path.getmtime, stat.ST_MTIME, float),
+        (os.path.getctime, stat.ST_CTIME, float),
+    ):
+        helper = entry[0]
+        field = entry[1]
+        result_type = entry[2]
+        result = helper(target)
+        assert result.__class__ is result_type
+        assert result == target_stat[field]
+        assert helper(link) == result
+        expect_error(TypeError, helper, filename=target)
+        expect_error(TypeError, helper)
+        expect_error(TypeError, helper, target, target)
+        expect_error(TypeError, helper, None)
+        expect_error(ValueError, helper, target + "\x00suffix")
+        for failure in (
+            (str(root / "missing"), FileNotFoundError, errno.ENOENT),
+            (str(dangling), FileNotFoundError, errno.ENOENT),
+            (str(logics / "child"), NotADirectoryError, errno.ENOTDIR),
+            (str(cycle), OSError, errno.ELOOP),
+        ):
+            path = failure[0]
+            error = expect_error(failure[1], helper, path)
+            assert error.errno == failure[2]
+            assert error.filename == path
+
+
+check_stat_helpers()
+
 assert str(relative.resolve(strict=True)) == str(root / "nested" / "dir")
 assert str((relative / "..").resolve()) == str(root / "nested")
 assert str((relative / ".." / "new").resolve()) == str(root / "nested" / "new")
