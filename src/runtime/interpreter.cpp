@@ -1265,14 +1265,35 @@ namespace cl
         uint32_t size() const { return count + !receiver.is_not_present(); }
     };
 
-    template <uint32_t Count> struct OperatorCallArguments
+    // Supplied positional arguments in call order. Only trailing slots may
+    // be absent. None is a supplied argument.
+    struct ImplicitCallArguments
     {
-        static_assert(Count <= 2);
-        Value receiver;
-        Value first = Value::not_present();
-        Value second = Value::not_present();
+        Value values[3];
 
-        uint32_t size() const { return Count + !receiver.is_not_present(); }
+        ImplicitCallArguments(Value first, Value second = Value::not_present(),
+                              Value third = Value::not_present())
+            : values{first, second, third}
+        {
+        }
+
+        static ImplicitCallArguments
+        with_receiver(Value receiver, Value first,
+                      Value second = Value::not_present())
+        {
+            if(receiver.is_not_present())
+                return {first, second};
+            return {receiver, first, second};
+        }
+
+        uint32_t size() const
+        {
+            if(!values[2].is_not_present())
+                return 3;
+            if(!values[1].is_not_present())
+                return 2;
+            return !values[0].is_not_present();
+        }
     };
 
     static ALWAYSINLINE void
@@ -1294,34 +1315,13 @@ namespace cl
         }
     }
 
-    template <uint32_t Count>
     static ALWAYSINLINE void
-    copy_positional_arguments(Value *destination,
-                              OperatorCallArguments<Count> args, uint32_t count)
+    copy_positional_arguments(Value *destination, ImplicitCallArguments args,
+                              uint32_t count)
     {
-        if(count == 0)
-        {
-            return;
-        }
-        if(!args.receiver.is_not_present())
-        {
-            *destination++ = args.receiver;
-            --count;
-        }
-        if constexpr(Count >= 1)
-        {
-            if(count >= 1)
-            {
-                destination[0] = args.first;
-            }
-        }
-        if constexpr(Count == 2)
-        {
-            if(count == 2)
-            {
-                destination[1] = args.second;
-            }
-        }
+        assert(count <= args.size());
+        for(uint32_t i = 0; i < count; ++i)
+            destination[i] = args.values[i];
     }
 
     [[nodiscard]] static Expected<FunctionCallAdaptation>
@@ -1588,47 +1588,17 @@ namespace cl
         return tuple;
     }
 
-    template <uint32_t Count>
     static NOINLINE TValue<Tuple>
-    make_operator_varargs_argument(ThreadState *thread, Value receiver,
-                                   Value first, Value second,
-                                   uint32_t n_fixed_args)
-    {
-        const bool has_receiver = !receiver.is_not_present();
-        uint32_t index = Count + has_receiver - n_fixed_args;
-        TValue<Tuple> tuple = thread->make_object_value<Tuple>(index);
-        if constexpr(Count == 2)
-        {
-            if(index > 0)
-            {
-                tuple.extract()->initialize_item_unchecked(thread, --index,
-                                                           second);
-            }
-        }
-        if constexpr(Count >= 1)
-        {
-            if(index > 0)
-            {
-                tuple.extract()->initialize_item_unchecked(thread, --index,
-                                                           first);
-            }
-        }
-        if(index > 0)
-        {
-            tuple.extract()->initialize_item_unchecked(thread, --index,
-                                                       receiver);
-        }
-        return tuple;
-    }
-
-    template <uint32_t Count>
-    static ALWAYSINLINE TValue<Tuple>
-    make_varargs_argument(ThreadState *thread,
-                          OperatorCallArguments<Count> args,
+    make_varargs_argument(ThreadState *thread, ImplicitCallArguments args,
                           uint32_t n_fixed_args)
     {
-        return make_operator_varargs_argument<Count>(
-            thread, args.receiver, args.first, args.second, n_fixed_args);
+        assert(n_fixed_args <= args.size());
+        uint32_t count = args.size() - n_fixed_args;
+        TValue<Tuple> tuple = thread->make_object_value<Tuple>(count);
+        for(uint32_t i = 0; i < count; ++i)
+            tuple.extract()->initialize_item_unchecked(
+                thread, i, args.values[n_fixed_args + i]);
+        return tuple;
     }
 
     static ALWAYSINLINE void store_varargs_argument(Value *destination,
@@ -1997,8 +1967,8 @@ namespace cl
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
                 TValue<Function>::from_oop(entry.function),
-                OperatorCallArguments<1>{self, other}, continuation_instr_len,
-                entry.adaptation);
+                ImplicitCallArguments::with_receiver(self, other),
+                continuation_instr_len, entry.adaptation);
         return jit_entry != nullptr ? jit_entry
                                     : dispatch_entry_for_pc(dispatch, pc);
     }
@@ -2025,8 +1995,8 @@ namespace cl
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
                 TValue<Function>::from_oop(entry.function),
-                OperatorCallArguments<1>{self, other}, continuation_instr_len,
-                entry.adaptation);
+                ImplicitCallArguments::with_receiver(self, other),
+                continuation_instr_len, entry.adaptation);
         return jit_entry != nullptr ? jit_entry
                                     : dispatch_entry_for_pc(dispatch, pc);
     }
@@ -2047,9 +2017,8 @@ namespace cl
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
                 TValue<Function>::from_oop(entry.function),
-                OperatorCallArguments<2>{Value::not_present(), container,
-                                         needle},
-                instr_len, entry.adaptation);
+                ImplicitCallArguments{container, needle}, instr_len,
+                entry.adaptation);
         return jit_entry != nullptr ? jit_entry
                                     : dispatch_entry_for_pc(dispatch, pc);
     }
@@ -2080,7 +2049,7 @@ namespace cl
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
                 TValue<Function>::from_oop(entry.function),
-                OperatorCallArguments<2>{self, other, operand2},
+                ImplicitCallArguments::with_receiver(self, other, operand2),
                 continuation_instr_len, entry.adaptation);
         return jit_entry != nullptr ? jit_entry
                                     : dispatch_entry_for_pc(dispatch, pc);
@@ -2112,7 +2081,7 @@ namespace cl
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
                 TValue<Function>::from_oop(entry.function),
-                OperatorCallArguments<2>{self, other, operand2},
+                ImplicitCallArguments::with_receiver(self, other, operand2),
                 continuation_instr_len, entry.adaptation);
         return jit_entry != nullptr ? jit_entry
                                     : dispatch_entry_for_pc(dispatch, pc);
@@ -2283,7 +2252,7 @@ namespace cl
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
                 TValue<Function>::from_oop(entry.function),
-                OperatorCallArguments<0>{self}, instr_len, entry.adaptation);
+                ImplicitCallArguments{self}, instr_len, entry.adaptation);
         return jit_entry != nullptr ? jit_entry
                                     : dispatch_entry_for_pc(dispatch, pc);
     }
@@ -2310,7 +2279,7 @@ namespace cl
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
                 TValue<Function>::from_oop(entry.function),
-                OperatorCallArguments<0>{self}, instr_len, entry.adaptation);
+                ImplicitCallArguments{self}, instr_len, entry.adaptation);
         return jit_entry != nullptr ? jit_entry
                                     : dispatch_entry_for_pc(dispatch, pc);
     }
@@ -4897,7 +4866,7 @@ namespace cl
         DispatchTableEntry target = enter_function_frame_from_positional_args(
             accumulator, thread, fp, pc, dispatch, code_object,
             TValue<Function>::from_oop(entry.function),
-            OperatorCallArguments<0>{self}, instr_len, entry.adaptation);
+            ImplicitCallArguments{self}, instr_len, entry.adaptation);
         return target != nullptr ? target : dispatch_entry_for_pc(dispatch, pc);
     }
 
