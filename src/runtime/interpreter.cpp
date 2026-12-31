@@ -1793,19 +1793,12 @@ namespace cl
                                              args, instr_len));
     }
 
-    static ALWAYSINLINE DispatchTableEntry
-    enter_function_frame_from_keyword_args(
-        Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
-        void *&dispatch, CodeObject *&code_object,
-        KeywordCallInlineCache &cache, PositionalCallArguments args,
-        RegisterIndex first_kw_value_reg, uint32_t n_kw_args,
-        uint32_t keyword_names_idx, uint32_t instr_len)
+    static ALWAYSINLINE void bind_keyword_arguments(
+        ThreadState *thread, TValue<Function> fun,
+        const KeywordCallInlineCache &cache, PositionalCallArguments args,
+        const Value *first_keyword, uint32_t n_kw_args, CodeObject *caller_code,
+        uint32_t keyword_names_idx, Value *destination)
     {
-        TValue<Function> fun = TValue<Function>::from_oop(cache.function);
-        Value *caller_low = code_object->interpreter_frame_low(fp);
-        Value *new_fp =
-            cache.code_object->interpreter_frame_pointer(caller_low);
-        Value *destination = new_fp + parameter_register(0);
         uint32_t n_positional = std::min<uint32_t>(
             args.size(),
             fun.extract()->call_signature.function.n_positional_parameters);
@@ -1824,7 +1817,7 @@ namespace cl
             {
                 kwargs = make_kwargs_argument(thread).extract();
                 TValue<Tuple> names = TValue<Tuple>::from_value_assumed(
-                    code_object->constant_table[keyword_names_idx].value());
+                    caller_code->constant_table[keyword_names_idx].value());
                 assert(names.extract()->size() == n_kw_args);
                 for(uint32_t idx = 0; idx < n_kw_args; ++idx)
                 {
@@ -1834,7 +1827,7 @@ namespace cl
                             thread,
                             TValue<String>::from_value_unchecked(
                                 names.extract()->item_unchecked(idx)),
-                            fp[first_kw_value_reg - int32_t(idx)]);
+                            first_keyword[-int32_t(idx)]);
                     }
                 }
             }
@@ -1861,10 +1854,26 @@ namespace cl
             int32_t slot = cache.keyword_destinations[idx];
             if(slot >= 0)
             {
-                destination[slot] = fp[first_kw_value_reg - int32_t(idx)];
+                destination[slot] = first_keyword[-int32_t(idx)];
             }
         }
+    }
 
+    static ALWAYSINLINE DispatchTableEntry
+    enter_function_frame_from_keyword_args(
+        Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
+        void *&dispatch, CodeObject *&code_object,
+        KeywordCallInlineCache &cache, PositionalCallArguments args,
+        RegisterIndex first_kw_value_reg, uint32_t n_kw_args,
+        uint32_t keyword_names_idx, uint32_t instr_len)
+    {
+        TValue<Function> fun = TValue<Function>::from_oop(cache.function);
+        Value *caller_low = code_object->interpreter_frame_low(fp);
+        Value *new_fp =
+            cache.code_object->interpreter_frame_pointer(caller_low);
+        bind_keyword_arguments(
+            thread, fun, cache, args, fp + first_kw_value_reg, n_kw_args,
+            code_object, keyword_names_idx, new_fp + parameter_register(0));
         return invoke_function_at_new_fp(accumulator, thread, fp, pc, dispatch,
                                          code_object, fun, cache.code_object,
                                          new_fp, instr_len);
