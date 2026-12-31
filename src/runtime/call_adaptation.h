@@ -11,13 +11,15 @@ namespace cl
     class ThreadState;
     class Value;
 
-    // Interpreter handler ABI. The accumulator carries the optional receiver.
-    // The dispatch argument carries the resolved Function *, and
-    // the code argument borrows the caller-owned cache as opaque bits.
-    // The binder recovers the caller's code object from the frame.
-    using AdaptationEntry = Value(PRESERVE_NONE *)(Value, Value *,
-                                                   const uint8_t *, void *,
-                                                   CodeObject *, ThreadState *);
+    using InterpreterEntry = Value(PRESERVE_NONE *)(Value, Value *,
+                                                    const uint8_t *, void *,
+                                                    CodeObject *,
+                                                    ThreadState *);
+
+    // The accumulator carries the optional receiver. The dispatch argument
+    // carries the resolved Function *, and the code argument borrows the
+    // caller-owned cache. Recover the caller's code object from its frame.
+    using AdaptationEntry = InterpreterEntry;
 
     enum class ExpandedCallAdaptation : uint8_t
     {

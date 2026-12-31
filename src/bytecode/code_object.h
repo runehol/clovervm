@@ -592,6 +592,8 @@ namespace cl
         Member<Optional<TValue<String>>> lexical_qualname;
         Member<Optional<TValue<String>>> docstring;
         const CompilationUnit *compilation_unit;
+        // Set at finalization on ports with native interpreter stubs.
+        InterpreterEntry interpreter_call_entry = nullptr;
         MemberHeapPtr<jit::JitCodeObject> jit_code;
         uint32_t jit_tiering_budget = jit::InitialJitTieringBudget;
 

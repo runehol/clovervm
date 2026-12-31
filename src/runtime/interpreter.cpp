@@ -83,6 +83,14 @@ namespace cl
                   offsetof(Function, call_signature.function.argument_bytes));
     static_assert(sizeof(FunctionSignature::argument_bytes) == 4);
 
+    static_assert(CL_FUNCTION_CODE_OBJECT == offsetof(Function, code_object));
+    static_assert(CL_CODE_CALL_ENTRY ==
+                  offsetof(CodeObject, interpreter_call_entry));
+    static_assert(CL_CODE_BELOW_FP_SLOTS ==
+                  offsetof(CodeObject, interpreter_below_fp_slots));
+    static_assert(sizeof(CodeObject::interpreter_below_fp_slots) == 4);
+    static_assert(sizeof(Function::code_object) == sizeof(Value));
+
     // The managed stack still dispatches directly to the binders. Native
     // reservation stubs will branch to the same symbols with the same ABI.
 #define CL_RESERVATION(reservation, binder)                                    \
