@@ -46,9 +46,11 @@ groups the changes that must agree on the frame layout.
 
 **FP points to the same two-word machine record in both execution
 engines.** Stack arguments go above it. Each activation owns the storage
-below FP. The interpreter uses the first two words there for its own
-**bytecode state**. This replaces the [current four-word header](../src/bytecode/code_object.h#L505-L509)
-without changing the size of an interpreted frame.
+below FP. Every interpreted frame has a **six-word header** including
+the machine record, bytecode state and a fixed continuation pair.
+Compared with the [current four-word header](../src/bytecode/code_object.h#L505-L509)
+and optional pair, this costs 16 extra bytes only for interpreted frames
+that previously omitted the pair.
 
 | Slot | Interpreted frame | Framed JIT function |
 |---|---|---|
@@ -57,15 +59,21 @@ without changing the size of an interpreted frame.
 | `fp[0]` | Previous native FP | Previous native FP |
 | `fp[-1]` | This activation's suspended bytecode PC | Available for spills |
 | `fp[-2]` | This activation's tagged code object | Available for spills |
-| `fp[-3]` and down | Local 0, local 1, …, then temporaries and continuation storage | Further spills as needed |
+| `fp[-3]` | Tagged continuation kind or retry index | Available for spills |
+| `fp[-4]` | Saved tagged operand | Available for spills |
+| `fp[-5]` and down | Local 0, local 1, …, then temporaries and padding | Further spills as needed |
 
-The interpreter entry stub initializes all four words, including an empty
-PC sentinel. An active frame gets its PC from the safepoint context. When
+The interpreter entry stub initializes the machine record and bytecode
+state, including an empty PC sentinel. `Enter` initializes both continuation
+slots to `not_present` before its first poll. With `slots = fp - 3`, existing
+continuations can still use `slots[0]` and `slots[-1]`.
+
+An active frame gets its PC from the safepoint context. When
 A calls B, A's binder writes the continuation to A's `fp[-1]` after binding
 succeeds. A overwrites it on the next call. There is no clearing store on
 return. The code object remains a tagged root throughout.
 
-Compiled frames can omit both bytecode words. A frameless leaf can also
+Compiled frames can omit all four interpreter-only words. A frameless leaf can also
 omit the machine record. Materialize any missing state before publishing
 an interpreted frame on a side exit. The examples assume stable bytecode
 addresses. Moving bytecode would require PC repair or relative offsets.
@@ -85,7 +93,8 @@ Higher addresses
     Python parameters
     Machine record                         ← x21, also x29 at dispatch
     Bytecode state
-    Locals, temporaries, continuation slots
+    Continuation kind and saved operand
+    Locals, temporaries and padding
     ────────────────────────────────────── ← sp at handler entry
     Optional Clang frame and spills
     ────────────────────────────────────── ← sp while calling a helper
@@ -184,13 +193,13 @@ caller. Either target returns its tagged result in `x0`.
 ### 3. Adopt the argument area and enter the interpreter
 
 Let `S` be the original caller SP, `P` the padded parameter count and `L`
-the padded count of locals and temporaries plus any continuation pair.
-The machine record and bytecode state each take 16 bytes.
+the padded count of locals and temporaries. The machine record, bytecode
+state and continuation pair each take 16 bytes.
 
 ```text
 entry_sp = S - 8 * P
 new_fp   = entry_sp - 16
-new_sp   = new_fp - 16 - 8 * L
+new_sp   = new_fp - 32 - 8 * L
 ```
 
 For `add`, FP is 32 bytes below the original SP. The parameters stay put.
@@ -206,6 +215,8 @@ Higher addresses
     previous x29                new_fp[0]  ← new x29
     add's suspended PC slot     new_fp[-1]
     add's tagged CodeObject     new_fp[-2]
+    continuation kind or index  new_fp[-3]
+    saved operand               new_fp[-4]
     add's locals and temporaries
     ─────────────────────────── new sp
 Lower addresses
@@ -213,8 +224,8 @@ Lower addresses
 
 ```asm
     // x21 points to the first argument. x24 describes add.
-    ldrh    w11, [x24, #slots_to_clear]  // L
-    sub     x12, sp, #32        // Machine record and bytecode state
+    ldrh    w11, [x24, #padded_ordinary_slots]  // L
+    sub     x12, sp, #48        // Full interpreted header
     sub     x13, x12, x11, lsl #3
     // Check proposed x13 against the usable stack limit.
     // Prepare x14 = tagged callee CodeObject, x15 = empty PC sentinel.
@@ -230,7 +241,9 @@ Lower addresses
 
 The paired stores replace [header initialization](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L448-L472).
 The function stays in the accumulator. [`Enter`](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L3492-L3515)
-must clear only the `L` slots below the bytecode state before polling.
+clears the `L` ordinary slots and the two continuation slots together
+before polling. Use a widened count of `L + 2` starting at the new SP.
+The last cleared word is `fp[-3]`, even when `L` is zero.
 
 ### 4. Return through the saved machine address
 
@@ -481,6 +494,7 @@ for the one value that would otherwise disappear with the handler.
 | Managed call | Transient value | Recovered by the C++ binder |
 |---|---|---|
 | Unary operator | Operand | Include it if the selected function takes a receiver |
+| Truth test via `__bool__` or `__len__` | Operand | Bind as for a unary operator. The caller keeps the truthiness continuation. |
 | Register binary operator | Accumulator operand | Read the other operand from the encoded caller slot |
 | Immediate binary operator | Non-immediate operand | Decode the immediate from the instruction |
 | Ternary power | Modulus | Read the other two operands from caller slots |
@@ -502,6 +516,16 @@ where a `NotImplemented` check requires them. On retry, use the
 after any re-entry. The accumulator may now contain `NotImplemented`.
 Save the correct retry or completion PC when suspending the caller.
 Do not assume all operator instructions have retry slots.
+
+**Truthiness.** Keep the caller's [existing continuation pair](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L4934-L4942).
+Before the first `musttail`, save the tagged result kind in `slots[0]`
+and the original operand in the scanned `slots[-1]` for short-circuit
+jumps, even if the target takes no receiver. Otherwise store `not_present`
+in `slots[-1]`. Resume at the bundled [truthiness continuation](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L5082-L5111).
+Validate the result using the saved kind and attribute errors to the
+original conversion. For `x or y`, if `x.__len__()` returns 1, reload
+and return the original `x` even after a moving collection. The same
+integer result from `x.__bool__()` raises `TypeError`.
 
 **Descriptors.** Replace the [local argument array](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L3052-L3088)
 with the selected descriptor in the transient slot. Reconstruct the
@@ -551,7 +575,7 @@ For the two-argument AArch64 example, suppose the compiled frame saves
 FP and LR at `S - 16` and `S - 8`. Its FP is `S - 16` and the interpreter
 FP is `S - 32`. The delta is two slots. A spill at `JIT_FP[-1]` now
 overlaps `interpreter_FP[1]`, the incoming return address. Move the
-spill to its destination (for example, local `interpreter_FP[-3]`)
+spill to its destination (for example, local `interpreter_FP[-5]`)
 before installing that link. With this JIT prologue the delta is exactly
 the padded parameter size, so zero-argument calls share an FP.
 
@@ -617,7 +641,7 @@ same chain without a separate thread-state update on every native call.
 
 | Caller identified by the return site | How to scan it |
 |---|---|
-| `interpreter_marker` or known interpreter resume site | Visit `fp[-2]` and use the code object's layout to scan parameters, locals, temporaries and any saved continuation value. Exclude the raw PC at `fp[-1]` and the machine record. |
+| `interpreter_marker` or known interpreter resume site | Visit the code object at `fp[-2]` and saved operand at `fp[-4]`. Use the code object's layout to scan parameters, locals and temporaries. Skip the machine record, raw PC and immediate kind or index. |
 | Compiled call site | Look up the machine PC, mark the exact `JitCodeObject` live and visit the writable root locations in that version's reference map. |
 | Native code | Follow the native chain without treating arbitrary spills as tagged values. Visit [registered native roots](native-rooting-policies.md) independently. |
 
@@ -812,6 +836,7 @@ payloads and assumes register-only dispatch with `r11` available.
     mov     rbp, rsp
     push    empty_pc                // fp[-1]
     push    tagged_code             // fp[-2]
+    sub     rsp, 16                 // Fixed continuation pair
     sub     rsp, local_bytes        // 8 * L
     lea     r11, [rip + interpreter_marker]
     push    r11
@@ -873,6 +898,13 @@ adjustments, as in [glibc's longjmp](https://codebrowser.dev/glibc/glibc/sysdeps
    frontier from [ThreadState](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/thread_state.cpp#L234-L278).
    Remove `clover_frame_frontier`, `link_native_entry_frame` and
    `restore_native_caller` along with their callers' bookkeeping.
+   Let a direct native [`poll_safepoint()`](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/thread_state.h#L254-L263)
+   start the walk from the collector's native frame without a Python
+   callback or prior publication of a managed frame. Follow the native
+   chain to the managed caller and visit registered native roots separately.
+   Keep the [native poll regression test](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/tests/test_interpreter.cpp#L9028-L9057).
+   Replace its sentinel check with a walk to the outer VM entry and verify
+   that collection repairs both the helper's root and the caller's alias.
    Switch JIT entry and side-exit thunks with the interpreter on JIT ports.
    Keep compiled code free of managed calls and safepoints at this stage.
    Defer the compiled `Enter`, return and loop polls described above.
@@ -891,20 +923,20 @@ adjustments, as in [glibc's longjmp](https://codebrowser.dev/glibc/glibc/sysdeps
 
 ### Frame layout dependencies
 
-Separate the two-word machine record from the two interpreter-only slots
+Separate the two-word machine record from the four interpreter-only slots
 wherever [frame arithmetic](../src/bytecode/code_object.h#L606-L642)
 currently uses a single header size. Above FP count the record and padded
-arguments. Below FP count bytecode state as part of the extent but exclude
-it from local initialization and ordinary value scanning.
+arguments. Below FP include both fixed pairs in the extent. Only the
+continuation pair participates in the `Enter` clear.
 
 - Split [register encoding and decoding](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/bytecode/code_object.h#L658-L683)
   by region. Parameter index `i` encodes as `2 + i`. Local or temporary
-  index `j`, counting from the first local, encodes as `-3 - j`. Handlers
+  index `j`, counting from the first local, encodes as `-5 - j`. Handlers
   still use `fp[reg]`. Audit consecutive-register operations for direction
   and test the [width selector](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/bytecode/code_object_builder.cpp#L1451-L1487)
-  at both signed byte boundaries. The default width reaches 126 positions
-  on each side. Larger offsets use wide operands. Preserve the width and
-  prefix PC when recovering an operator for retry.
+  at both signed byte boundaries. The default width reaches 126 parameters
+  and 124 locals or temporaries. Larger offsets use wide operands.
+  Preserve the width and prefix PC when recovering an operator for retry.
 - Update [free-variable initialization](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L3518-L3535),
   [native handle cells](../src/api/extension_handle.h#L103-L115) and the
   [root walker](../src/memory/managed_frame_roots.h) together. Starting a
@@ -914,13 +946,15 @@ it from local initialization and ordinary value scanning.
   so recovery destinations and physical entry locations agree with the
   new layout. Compiled entry must remain free to omit interpreter slots.
 - Adjust the [transition executor's padding clear](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/transition_executor.cpp#L145-L152).
-  End the half-open range at `fp - 2 - n_locals - n_temporaries`. Recover
-  one local and no temporaries on a side exit and verify that `fp[-3]`
-  survives the clear and the next collection.
-- Keep the 16-bit clear count `L` separate from the physical extent.
-  Compute `uint32_t(L) + 2` for the frame low address. Use `L` alone
-  when testing for continuation slots. Check that 65,534 slots yield
-  an extent of 65,536 and that an empty frame has no spurious continuation.
+  End the half-open range at `fp - 4 - n_locals - n_temporaries`. Restore
+  live continuation state separately or initialize both slots to
+  `not_present` before publishing the recovered frame. Verify that a
+  single recovered local at `fp[-5]` survives the clear and collection.
+- Remove conditional continuation allocation and `has_continuation_slots()`.
+  Keep the 16-bit `Enter` operand `L` independent of both fixed pairs.
+  Compute the clear count as `uint32_t(L) + 2` and the below-FP extent
+  as `uint32_t(L) + 4`. Test `L = 0` and `L = 65,534`. The latter clears
+  65,536 slots and reserves 65,538 below FP.
 - Convert [cached keyword destinations](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L1454-L1468)
   from callee FP offsets to argument indices. Test the zero sentinel for
   `**kwargs` before subtracting the two machine words. For `def f(a, **kw)`,
