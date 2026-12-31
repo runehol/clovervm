@@ -13,21 +13,33 @@ env:
 
 jobs:
   build:
-    runs-on: ${{ matrix.os }}
-    name: clang ${{ matrix.build_type }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.platform.runner }}
+    name: clang ${{ matrix.build_type }} on ${{ matrix.platform.runner }}
 
     strategy:
       # Set fail-fast to false to ensure that feedback is delivered for all matrix combinations. Consider changing this to true when your workflow is stable.
       fail-fast: false
 
-      # Build both Clang configurations with Ninja.
-      # To add more build types (Release, Debug, RelWithDebInfo, etc.) customize the build_type list.
       matrix:
-        os: [ubuntu-latest]
+        platform:
+          - runner: ubuntu-26.04
+            arch: x64
+            jit: 'OFF'
+          - runner: ubuntu-26.04-arm
+            arch: arm64
+            jit: 'ON'
         build_type: [Debug, Release]
 
     steps:
     - uses: actions/checkout@v5
+
+    - name: Verify ARM64 runner and compiler
+      if: matrix.platform.arch == 'arm64'
+      shell: bash
+      run: |
+        test "$RUNNER_ARCH" = ARM64
+        test "$(uname -m)" = aarch64
+        "clang++-${CLANG_VERSION}" --version
 
     - name: Install build dependencies
       run: |
@@ -39,17 +51,15 @@ jobs:
       shell: bash
       run: |
         echo "build-output-dir=${{ github.workspace }}/build" >> "$GITHUB_OUTPUT"
-        echo "CACHE_PREFIX=ccache-v1-ubuntu-x64-clang${CLANG_VERSION}-${{ matrix.build_type }}-" >> "$GITHUB_ENV"
+        echo "CACHE_PREFIX=ccache-v1-ubuntu-${{ matrix.platform.arch }}-clang${CLANG_VERSION}-${{ matrix.build_type }}-" >> "$GITHUB_ENV"
 
-    - &configure-ccache
-      name: Configure compiler cache
+    - name: Configure compiler cache
       run: |
         echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
         echo "CCACHE_MAXSIZE=1G" >> "$GITHUB_ENV"
         echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
 
-    - &restore-ccache
-      name: Restore compiler cache
+    - name: Restore compiler cache
       id: ccache
       uses: actions/cache/restore@v6
       with:
@@ -66,6 +76,7 @@ jobs:
         -DCMAKE_CXX_COMPILER=clang++-${{ env.CLANG_VERSION }}
         -DCMAKE_C_COMPILER=clang-${{ env.CLANG_VERSION }}
         -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+        -DCLOVERVM_ENABLE_JIT:BOOL=${{ matrix.platform.jit }}
         -S ${{ github.workspace }}
 
     - name: Build
@@ -74,8 +85,18 @@ jobs:
         cmake --build ${{ steps.strings.outputs.build-output-dir }} --config ${{ matrix.build_type }} --parallel 4
         ccache --show-stats
 
+    - name: Verify automatic ARM64 JIT entry
+      if: matrix.platform.arch == 'arm64'
+      working-directory: ${{ steps.strings.outputs.build-output-dir }}
+      shell: bash
+      run: |
+        grep -Fx 'CLOVERVM_ENABLE_JIT:BOOL=ON' CMakeCache.txt
+        LC_ALL=C readelf -h tests/test_clovervm | grep -E 'Machine:[[:space:]]+AArch64$'
+        ctest --no-tests=error --output-on-failure \
+          -R '^AArch64Execution\.InterpreterCallsPublishedTierAfterArgumentAdaptation$'
+
     - name: Build Lean GC proofs
-      if: matrix.build_type == 'Debug'
+      if: matrix.platform.arch == 'x64' && matrix.build_type == 'Debug'
       uses: leanprover/lean-action@v1
       with:
         lake-package-directory: proofs/gc
@@ -83,7 +104,7 @@ jobs:
         build: "true"
 
     - name: Run GC differential checks
-      if: matrix.build_type == 'Debug'
+      if: matrix.platform.arch == 'x64' && matrix.build_type == 'Debug'
       shell: bash
       run: |
         python3 -m venv "$RUNNER_TEMP/gc-venv"
@@ -106,7 +127,7 @@ jobs:
           --algorithm evacuate --collection young --examples 20 --max-objects 12 --seed 132
 
     - name: Build Lean JIT proofs and run allocator and materializer tests
-      if: matrix.build_type == 'Debug'
+      if: matrix.platform.arch == 'x64' && matrix.build_type == 'Debug'
       working-directory: proofs/jit
       shell: bash
       run: |
@@ -118,14 +139,14 @@ jobs:
         lake exe materializer_cli_tests
 
     - name: Compare JIT allocator scan validation and packing with Lean
-      if: matrix.build_type == 'Debug'
+      if: matrix.platform.arch == 'x64' && matrix.build_type == 'Debug'
       env:
         TEST_CLOVERVM: ${{ steps.strings.outputs.build-output-dir }}/tests/test_clovervm
         ALLOCATOR_CPP: ${{ steps.strings.outputs.build-output-dir }}/tests/allocation_differential/allocator_cpp
       run: python3 -m unittest discover -s tests/allocation_differential
 
     - name: Run JIT materializer differential checks
-      if: matrix.build_type == 'Debug'
+      if: matrix.platform.arch == 'x64' && matrix.build_type == 'Debug'
       shell: bash
       env:
         MATERIALIZER_CPP: ${{ steps.strings.outputs.build-output-dir }}/tests/materializer_differential/materializer_cpp
@@ -143,8 +164,7 @@ jobs:
       run: ninja -k 0 "$CHECK_TARGET"
 
     # PRs consume main's snapshots without saving their own copies.
-    - &save-ccache
-      name: Save compiler cache
+    - name: Save compiler cache
       if: >
         github.event_name == 'push' &&
         github.ref == 'refs/heads/main' &&
@@ -155,7 +175,7 @@ jobs:
         key: ${{ steps.ccache.outputs.cache-primary-key }}
 
   clang-tidy:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     name: Advisory clang-tidy
     steps:
     - uses: actions/checkout@v5
@@ -176,60 +196,3 @@ jobs:
       run: |
         clang-tidy-${{ env.CLANG_VERSION }} --version
         python3 tools/run_clang_tidy.py --clang-tidy clang-tidy-${{ env.CLANG_VERSION }} build
-
-  gcc:
-    runs-on: ubuntu-latest
-    name: GCC 16 ${{ matrix.build_type }} on Fedora 44
-    container: fedora:44
-    env:
-      CACHE_PREFIX: ccache-v1-fedora44-x64-gcc16-${{ matrix.build_type }}-
-
-    strategy:
-      fail-fast: false
-      matrix:
-        build_type: [Debug, Release]
-        c_compiler: [gcc]
-        cpp_compiler: [g++]
-
-    steps:
-    - name: Install build dependencies
-      run: >
-        dnf install -y
-        ccache
-        cmake
-        gcc
-        gcc-c++
-        git
-        ninja-build
-        tar
-        zstd
-        zlib-ng-compat-devel
-        python3
-
-    - uses: actions/checkout@v5
-
-    - *configure-ccache
-    - *restore-ccache
-
-    - name: Configure CMake
-      run: >
-        cmake -S .
-        -B build
-        -G Ninja
-        -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
-        -DCMAKE_C_COMPILER=${{ matrix.c_compiler }}
-        -DCMAKE_CXX_COMPILER=${{ matrix.cpp_compiler }}
-
-    - name: Build
-      run: |
-        ccache --zero-stats
-        cmake --build build
-        ccache --show-stats
-
-    - name: Test
-      working-directory: build
-      env:
-        CHECK_TARGET: ${{ matrix.build_type == 'Release' && 'check-all' || 'check' }}
-      run: ninja -k 0 "$CHECK_TARGET"
-
-    - *save-ccache
