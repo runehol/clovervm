@@ -18,9 +18,12 @@ check_cxx_source_compiles("
 
 if(NOT CLOVERVM_USES_PRESERVE_NONE)
     message(STATUS "Skipping interpreter ABI probe: preserve_none is inactive")
-elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64|x86_64|AMD64|amd64)$")
-    add_executable(interpreter_abi_probe interpreter_abi_probe.cpp interpreter_abi_probe.S)
-    target_include_directories(interpreter_abi_probe PRIVATE "${PROJECT_SOURCE_DIR}/src")
+elseif(CL_INTERPRETER_ASM)
+    add_executable(interpreter_abi_probe interpreter_abi_probe.cpp
+        "${CL_INTERPRETER_PROBE_ASM}" "${CL_INTERPRETER_ASM}")
+    add_dependencies(interpreter_abi_probe interpreter_offsets)
+    target_include_directories(interpreter_abi_probe PRIVATE
+        "${PROJECT_SOURCE_DIR}/src" "${PROJECT_BINARY_DIR}/src")
     target_link_libraries(interpreter_abi_probe PRIVATE project_options project_warnings
         absl::function_ref)
     target_compile_options(interpreter_abi_probe PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)

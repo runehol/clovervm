@@ -48,7 +48,7 @@ op_call_intrinsic1 (layout 2916):
 
 ## Simulated interpreter frame
 
-The [assembly entry](../tests/interpreter_abi_probe.S) saves the genuine
+The [assembly entry](../tests/aarch64_interpreter_abi_probe.S) saves the genuine
 caller FP and LR at `[x29]` and `[x29 + 8]`, then installs the trapping
 marker in `x30`. The [C++ handlers](../tests/interpreter_abi_probe.cpp#L62-L72)
 receive six arguments in `x20` through `x25`, with the thread last.

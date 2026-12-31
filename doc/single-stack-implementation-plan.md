@@ -49,7 +49,8 @@ evidence, measurements and reproduction commands.
   `all check` and ten focused Release tests, including both
   [callback cases](../tests/test_interpreter.cpp#L8463-L8555).
 - [x] Add an executable [interpreter ABI probe](../tests/interpreter_abi_probe.cpp)
-  with [assembly checkpoints](../tests/interpreter_abi_probe.S) for both
+  with [AArch64](../tests/aarch64_interpreter_abi_probe.S) and
+  [x86-64](../tests/x86_64_interpreter_abi_probe.S) checkpoints for both
   six-argument transfers. With `preserve_none` active, native AArch64 and
   x86-64 builds run `check_interpreter_abi` before compiling the VM.
   Cross-builds provide the `InterpreterABI` CTest for
@@ -205,6 +206,10 @@ The Linux ARM64 check can run alongside stub development.
 - [x] Generate the target offset of `argument_bytes` and check it against
   the interpreter's `Function` layout. Emit AArch64 and x86-64 reservation
   stubs from the [shared list](single-stack-interpreter.md#a-shared-list-of-reservation-entries).
+- [x] Run the production reservation stubs against probe binders for
+  [zero to four parameters](#reservation-probe). Check the target, padded
+  SP adjustment, argument registers, FP, LR or unused return slot, and
+  the implicit destination in `x22` or `r14`.
 - [ ] Switch cache entries and both mapping directions to the reservation
   labels when enabling native-stack dispatch on each port.
 - [ ] Integrate stack limits and required probing. On reservation failure,
@@ -366,6 +371,23 @@ without enlarging the frame. With `-O3 -fomit-frame-pointer`, both macOS
 Clang targets missed the marker on both calls despite restoring the
 registers at the tail transfers. Stage 3 covers nonempty reservations,
 unused x86-64 return slots and real callbacks on the native stack.
+
+### Reservation probe
+
+The standalone [ABI probe](../tests/interpreter_abi_probe.cpp) links the
+[AArch64](../src/runtime/aarch64_interpreter.S) or
+[x86-64](../src/runtime/x86_64_interpreter.S) production stubs to distinct
+binder labels in the corresponding architecture’s probe. It models the
+function field with the padded byte counts for zero through four parameters
+(0, 16, 16, 32, 32). Each label records the incoming state and returns its
+own address. On x86-64 the probe seeds the two nonempty reservation slots
+with sentinels to detect an unexpected marker copy. It restores the test
+stack from FP before returning to the harness.
+
+All eleven stubs passed on macOS ARM64 with Apple Clang 21 and GCC 16.2
+and on macOS x86-64 with Apple Clang 21 under Rosetta. The Linux assembly
+was cross-assembled for both targets. Live dispatch and the second transfer
+to the shared call stub remain separate checks.
 
 ### Tagged operand probe
 

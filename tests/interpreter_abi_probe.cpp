@@ -1,3 +1,4 @@
+#include "interpreter_offsets.h"
 #include "jit/aarch64_jit_entry.h"
 
 #include <bit>
@@ -24,6 +25,15 @@ extern "C"
     PRESERVE_NONE Value cl_probe_start(PROBE_PARAMS);
     PRESERVE_NONE Value cl_probe_reserve(PROBE_PARAMS);
     PRESERVE_NONE Value cl_probe_transfer(PROBE_PARAMS);
+    PRESERVE_NONE const char *cl_probe_start_reservation(PROBE_PARAMS);
+
+#define CL_RESERVATION(entry, binder)                                          \
+    PRESERVE_NONE Value entry(PROBE_PARAMS);                                   \
+    extern const char binder;
+#define CL_IMPLICIT_RESERVATION CL_RESERVATION
+#include "runtime/call_reservation.def"
+#undef CL_IMPLICIT_RESERVATION
+#undef CL_RESERVATION
 
     extern const char cl_probe_marker;
 #if defined(__aarch64__)
@@ -163,8 +173,99 @@ static int check_transfer(Value first, Value second)
     return 0;
 }
 
+enum class ReservationKind
+{
+    Ordinary,
+    Implicit,
+};
+
+struct ReservationCase
+{
+    const char *name;
+    decltype(&cl_probe_reserve) entry;
+    const char *binder;
+    ReservationKind kind;
+};
+
+static constexpr ReservationCase reservations[] = {
+#define CL_RESERVATION(entry, binder)                                          \
+    {#entry, &entry, &binder, ReservationKind::Ordinary},
+#define CL_IMPLICIT_RESERVATION(entry, binder)                                 \
+    {#entry, &entry, &binder, ReservationKind::Implicit},
+#include "runtime/call_reservation.def"
+#undef CL_IMPLICIT_RESERVATION
+#undef CL_RESERVATION
+};
+
+static int check_reservation(const ReservationCase &test, uint32_t count,
+                             uint32_t bytes)
+{
+    // The stub's only object access is the generated 32-bit field.
+    alignas(8) std::byte function[CL_FUNCTION_ARGUMENT_BYTES + sizeof(bytes)]{};
+    std::memcpy(function + CL_FUNCTION_ARGUMENT_BYTES, &bytes, sizeof(bytes));
+    Value caller = Value::None();
+    uint8_t pc = 0;
+    uintptr_t cache = 0;
+    auto entry = test.entry;
+    const bool implicit = test.kind == ReservationKind::Implicit;
+    Value *fp =
+        implicit ? std::bit_cast<Value *>(Value::from_smi(-7)) : &caller;
+    CodeObject *code = implicit ? std::bit_cast<CodeObject *>(Value::None())
+                                : reinterpret_cast<CodeObject *>(&cache);
+    const char *binder =
+        cl_probe_start_reservation(Value::from_smi(42), fp, &pc, function, code,
+                                   reinterpret_cast<ThreadState *>(&entry));
+    if(binder != test.binder)
+    {
+        std::fprintf(stderr, "%s (%u parameters): wrong binder\n", test.name,
+                     count);
+        return 1;
+    }
+
+    const auto &before = cl_probe_frames[0];
+    const auto &after = cl_probe_frames[1];
+    uintptr_t sp = before[6] - bytes;
+    uintptr_t destination = sp;
+    uintptr_t return_slot = before[8];
+#if defined(__x86_64__)
+    destination += sizeof(uintptr_t);
+    if(bytes != 0)
+        return_slot = UINTPTR_MAX;
+#endif
+    if(destination % 16 != 0 || after[6] != sp || after[7] != before[7] ||
+       after[8] != return_slot)
+    {
+        std::fprintf(stderr,
+                     "%s (%u parameters): invalid SP, FP or return slot\n",
+                     test.name, count);
+        return 1;
+    }
+    for(size_t i = 0; i < 6; ++i)
+    {
+        uintptr_t expected = implicit && i == 2 ? destination : before[i];
+        if(after[i] != expected)
+        {
+            std::fprintf(stderr,
+                         "%s (%u parameters): argument register %zu mismatch\n",
+                         test.name, count, i);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int main()
 {
+    constexpr uint32_t padded_bytes[] = {0, 16, 16, 32, 32};
+    for(const ReservationCase &test: reservations)
+    {
+        for(uint32_t n = 0; n < std::size(padded_bytes); ++n)
+        {
+            if(check_reservation(test, n, padded_bytes[n]))
+                return 1;
+        }
+    }
+
     // Standalone probe: model both heap pointer tags with aligned storage.
     // The transport never dereferences these addresses.
     alignas(value_ptr_granularity) std::byte storage[value_ptr_granularity];

@@ -79,8 +79,10 @@ endif()
 # The VM and its standalone ABI probe use the same interpreter stubs.
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
     set(CL_INTERPRETER_ASM "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/aarch64_interpreter.S")
+    set(CL_INTERPRETER_PROBE_ASM "aarch64_interpreter_abi_probe.S")
 elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
     set(CL_INTERPRETER_ASM "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/x86_64_interpreter.S")
+    set(CL_INTERPRETER_PROBE_ASM "x86_64_interpreter_abi_probe.S")
 endif()
 
 add_subdirectory(src)
