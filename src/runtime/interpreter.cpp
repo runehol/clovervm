@@ -1296,21 +1296,20 @@ namespace cl
         }
     }
 
-    static ALWAYSINLINE void
-    populate_function_call_cache(ThreadState *thread, CodeObject *owner,
-                                 FunctionCallInlineCache &cache,
-                                 const CallTargetDescriptor &target,
-                                 uint32_t n_args, uint32_t n_bound_args)
+    [[nodiscard]] static Expected<FunctionCallAdaptation>
+    checked_positional_adaptation(ThreadState *thread,
+                                  TValue<Function> function,
+                                  uint32_t n_bound_args)
     {
-        if(owner != nullptr)
-            ensure_write_barrier(thread, owner);
-        cache.guard = target.guard;
-        cache.function = target.function.extract();
-        cache.code_object = cache.function->code_object.extract();
-        cache.receiver_binding = target.receiver_binding;
-        cache.n_args = n_args;
-        cache.adaptation = function_call_adaptation_for_positional_call(
-            target.function, n_bound_args);
+        if(!function.extract()->accepts_positional_only_call_arity(
+               n_bound_args))
+        {
+            return Expected<FunctionCallAdaptation>::raise_exception(
+                thread, L"TypeError", L"wrong number of arguments");
+        }
+        return Expected<FunctionCallAdaptation>::ok(
+            function_call_adaptation_for_positional_call(function,
+                                                         n_bound_args));
     }
 
     [[nodiscard]] static Expected<void>
@@ -1322,14 +1321,16 @@ namespace cl
     {
         uint32_t n_bound_args =
             bound_positional_count(n_args, target.receiver_binding);
-        if(!target.function.extract()->accepts_positional_only_call_arity(
-               n_bound_args))
-        {
-            return Expected<void>::raise_exception(
-                thread, L"TypeError", L"wrong number of arguments");
-        }
-        populate_function_call_cache(thread, owner, cache, target, n_args,
-                                     n_bound_args);
+        FunctionCallAdaptation adaptation =
+            CL_TRY(checked_positional_adaptation(thread, target.function,
+                                                 n_bound_args));
+        ensure_write_barrier(thread, owner);
+        cache.guard = target.guard;
+        cache.function = target.function.extract();
+        cache.code_object = cache.function->code_object.extract();
+        cache.receiver_binding = target.receiver_binding;
+        cache.n_args = n_args;
+        cache.adaptation = adaptation;
         return Expected<void>::ok();
     }
 
@@ -1767,14 +1768,12 @@ namespace cl
                                    PositionalCallArguments args,
                                    uint32_t instr_len)
     {
-        FunctionCallInlineCache local_cache;
-        CL_TRY(build_and_populate_positional_call_cache(
-            thread, nullptr, local_cache, CallTargetDescriptor{function, {}},
-            args.size()));
+        FunctionCallAdaptation adaptation = CL_TRY(
+            checked_positional_adaptation(thread, function, args.size()));
         return Expected<DispatchTableEntry>::ok(
-            enter_positional_call_from_cache(accumulator, thread, fp, pc,
-                                             dispatch, code_object, local_cache,
-                                             args, instr_len));
+            enter_function_frame_from_positional_args(
+                accumulator, thread, fp, pc, dispatch, code_object, function,
+                args, instr_len, adaptation));
     }
 
     static ALWAYSINLINE void bind_keyword_arguments(
@@ -5966,7 +5965,6 @@ namespace cl
             first_arg_reg = read_operand<Layout, 1>(pc);
         }
         uint32_t n_args = read_operand<Layout, count_idx>(pc);
-        CallTargetDescriptor binding{target.function, {}};
         PositionalCallArguments args{fp + first_arg_reg, n_args,
                                      target.receiver};
         if constexpr(keyword)
@@ -5976,6 +5974,7 @@ namespace cl
             uint32_t n_kw_args = read_operand<Layout, count_idx + 2>(pc);
             uint32_t keyword_names_idx =
                 read_operand<Layout, count_idx + 3>(pc);
+            CallTargetDescriptor binding{target.function, {}};
             KeywordCallInlineCache named;
             CL_TRY(build_and_populate_keyword_call_cache(
                 thread, nullptr, named, binding,
@@ -5989,13 +5988,9 @@ namespace cl
         }
         else
         {
-            FunctionCallInlineCache positional;
-            CL_TRY(build_and_populate_positional_call_cache(
-                thread, nullptr, positional, binding, args.size()));
-            return Expected<DispatchTableEntry>::ok(
-                enter_positional_call_from_cache(
-                    accumulator, thread, fp, pc, dispatch, code_object,
-                    positional, args, Layout.length()));
+            return enter_resolved_positional_call(
+                thread, fp, pc, dispatch, code_object, accumulator,
+                target.function, args, Layout.length());
         }
     }
 
