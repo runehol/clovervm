@@ -216,7 +216,7 @@ namespace cl
         }
 
         CodeObjectBuilder &code = *code_storage;
-        code.reserve_parameter_slots_and_frame_header();
+        code.reserve_parameter_slots();
 
         uint32_t class_const_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(cls)));
@@ -240,8 +240,8 @@ namespace cl
                 for(uint32_t param_idx = 0; param_idx < code.n_parameters();
                     ++param_idx)
                 {
-                    CL_TRY(
-                        code.emit_mov(0, call_args[param_idx + 1], param_idx));
+                    CL_TRY(code.emit_mov(0, call_args[param_idx + 1],
+                                         parameter_register(param_idx)));
                 }
 
                 CL_TRY(emit_bound_constructor_call(code, init.value(),
@@ -276,7 +276,7 @@ namespace cl
         code.n_parameters() = 2;
         code.n_positional_parameters() = 2;
         code.function_signature().n_pos_or_kw_parameters = 2;
-        code.reserve_parameter_slots_and_frame_header();
+        code.reserve_parameter_slots();
         NativeFunctionTarget target{};
         target.fixed2 = capture_constructor_exception_args;
         uint32_t target_idx = CL_TRY(code.add_native_function_target(target));
@@ -299,7 +299,7 @@ namespace cl
         code.n_parameters() = 2;
         code.parameter_flags() = FunctionParameterFlags::HasVarArgs |
                                  FunctionParameterFlags::HasKwArgs;
-        code.reserve_parameter_slots_and_frame_header();
+        code.reserve_parameter_slots();
         uint32_t class_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(cls)));
         CodeObject *args_initializer =
@@ -314,7 +314,7 @@ namespace cl
             {
                 CodeObjectBuilder::TemporaryReg args(code, 2);
                 CL_TRY(code.emit_mov(0, args[0], instance[0]));
-                CL_TRY(code.emit_mov(0, args[1], 0));
+                CL_TRY(code.emit_mov(0, args[1], parameter_register(0)));
                 CL_TRY(code.emit_call_code_object(0, args_initializer_idx,
                                                   args[0], 2));
             }
@@ -329,10 +329,10 @@ namespace cl
             // operations.
             CL_TRY(code.emit_create_list(0, instance[0], 1));
             CL_TRY(code.emit_star(0, containers[0]));
-            CL_TRY(code.emit_ldar(0, 0));
+            CL_TRY(code.emit_ldar(0, parameter_register(0)));
             CL_TRY(code.emit_list_extend(0, containers[0]));
             CL_TRY(code.emit_list_to_tuple(0, containers[0]));
-            CL_TRY(code.emit_mov(0, containers[1], 1));
+            CL_TRY(code.emit_mov(0, containers[1], parameter_register(1)));
             CL_TRY(code.emit_call_expanded(0, callable[0], containers[0]));
             CL_TRY(code.emit_check_init_returned_none(0));
             CL_TRY(code.emit_ldar(0, instance[0]));
@@ -389,7 +389,7 @@ namespace cl
         code.n_parameters() = 2;
         code.parameter_flags() = FunctionParameterFlags::HasVarArgs |
                                  FunctionParameterFlags::HasKwArgs;
-        code.reserve_parameter_slots_and_frame_header();
+        code.reserve_parameter_slots();
         uint32_t cls_idx = CL_TRY(code.allocate_constant(Value::from_oop(cls)));
         // These helpers belong to this reclaimable thunk, just like the
         // exception-args initializer. Do not allocate permanent builtin
@@ -407,8 +407,8 @@ namespace cl
                 CodeObjectBuilder::TemporaryReg args(code, 3);
                 CL_TRY(code.emit_lda_constant(0, cls_idx));
                 CL_TRY(code.emit_star(0, args[0]));
-                CL_TRY(code.emit_mov(0, args[1], 0));
-                CL_TRY(code.emit_mov(0, args[2], 1));
+                CL_TRY(code.emit_mov(0, args[1], parameter_register(0)));
+                CL_TRY(code.emit_mov(0, args[2], parameter_register(1)));
                 CL_TRY(code.emit_call_code_object(0, prepare_idx, args[0], 3));
             }
             CL_TRY(code.emit_star(0, instance[0]));
@@ -417,7 +417,7 @@ namespace cl
             {
                 CodeObjectBuilder::TemporaryReg args(code, 2);
                 CL_TRY(code.emit_mov(0, args[0], instance[0]));
-                CL_TRY(code.emit_mov(0, args[1], 0));
+                CL_TRY(code.emit_mov(0, args[1], parameter_register(0)));
                 CL_TRY(code.emit_call_code_object(0, finish_idx, args[0], 2));
             }
             CodeObjectBuilder::TemporaryReg callable(code);
@@ -428,10 +428,10 @@ namespace cl
             CodeObjectBuilder::TemporaryReg containers(code, 2);
             CL_TRY(code.emit_create_list(0, instance[0], 1));
             CL_TRY(code.emit_star(0, containers[0]));
-            CL_TRY(code.emit_ldar(0, 0));
+            CL_TRY(code.emit_ldar(0, parameter_register(0)));
             CL_TRY(code.emit_list_extend(0, containers[0]));
             CL_TRY(code.emit_list_to_tuple(0, containers[0]));
-            CL_TRY(code.emit_mov(0, containers[1], 1));
+            CL_TRY(code.emit_mov(0, containers[1], parameter_register(1)));
             CL_TRY(code.emit_call_expanded(0, callable[0], containers[0]));
             CL_TRY(code.emit_check_init_returned_none(0));
             CL_TRY(code.emit_ldar(0, instance[0]));
@@ -470,7 +470,7 @@ namespace cl
         code.n_parameters() = 2;
         code.parameter_flags() = FunctionParameterFlags::HasVarArgs |
                                  FunctionParameterFlags::HasKwArgs;
-        code.reserve_parameter_slots_and_frame_header();
+        code.reserve_parameter_slots();
         uint32_t cls_idx = CL_TRY(code.allocate_constant(Value::from_oop(cls)));
         CodeObject *allocate =
             CL_TRY(make_builtin_allocator_code(thread, vm, allocator));
@@ -493,10 +493,10 @@ namespace cl
             CodeObjectBuilder::TemporaryReg containers(code, 2);
             CL_TRY(code.emit_create_list(0, instance[0], 1));
             CL_TRY(code.emit_star(0, containers[0]));
-            CL_TRY(code.emit_ldar(0, 0));
+            CL_TRY(code.emit_ldar(0, parameter_register(0)));
             CL_TRY(code.emit_list_extend(0, containers[0]));
             CL_TRY(code.emit_list_to_tuple(0, containers[0]));
-            CL_TRY(code.emit_mov(0, containers[1], 1));
+            CL_TRY(code.emit_mov(0, containers[1], parameter_register(1)));
             CL_TRY(code.emit_call_expanded(0, callable[0], containers[0]));
             CL_TRY(code.emit_check_init_returned_none(0));
             CL_TRY(code.emit_ldar(0, instance[0]));
@@ -597,7 +597,7 @@ namespace cl
         code.function_signature() = CL_TRY(new_only_constructor_thunk_signature(
             thread, new_code->function_signature));
         copy_keyword_remap_drop_first(code, new_code);
-        code.reserve_parameter_slots_and_frame_header();
+        code.reserve_parameter_slots();
 
         uint32_t class_const_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(cls)));
@@ -608,7 +608,8 @@ namespace cl
             for(uint32_t param_idx = 0; param_idx < code.n_parameters();
                 ++param_idx)
             {
-                CL_TRY(code.emit_mov(0, call_args[param_idx + 1], param_idx));
+                CL_TRY(code.emit_mov(0, call_args[param_idx + 1],
+                                     parameter_register(param_idx)));
             }
 
             CL_TRY(emit_bound_constructor_call(code, new_, call_args[0]));

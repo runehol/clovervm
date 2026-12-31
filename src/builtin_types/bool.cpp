@@ -50,11 +50,11 @@ namespace cl
             CL_TRY(code.emit_star(0, callable[0]));
             {
                 CodeObjectBuilder::TemporaryReg args(code);
-                CL_TRY(code.emit_mov(0, args[0], 0));
+                CL_TRY(code.emit_mov(0, args[0], parameter_register(0)));
                 // Reject invalid receivers before invoking truth callbacks.
                 CL_TRY(code.emit_call_positional(0, callable[0], args[0], 1));
             }
-            CL_TRY(code.emit_ldar(0, 1));
+            CL_TRY(code.emit_ldar(0, parameter_register(1)));
             // Use ordinary managed truth dispatch and its rooted continuation.
             CL_TRY(code.emit_to_bool(0));
             CL_TRY(code.emit_return(0));

@@ -145,7 +145,7 @@ namespace cl
 
         {
             CodeObjectBuilder::TemporaryReg call_args(code);
-            CL_TRY(code.emit_mov(0, call_args[0], 0));
+            CL_TRY(code.emit_mov(0, call_args[0], parameter_register(0)));
             CL_TRY(code.emit_call_special_method(0, call_args[0], hash_name_idx,
                                                  0, type_error_idx,
                                                  unhashable_idx));
@@ -167,8 +167,9 @@ namespace cl
                                local_scope, name);
         code.configure_positional_function(2);
 
-        CL_TRY(code.emit_ldar(0, 1));
-        CL_TRY(code.emit_operator_reg(0, Bytecode::TestEqual, 0));
+        CL_TRY(code.emit_ldar(0, parameter_register(1)));
+        CL_TRY(code.emit_operator_reg(0, Bytecode::TestEqual,
+                                      parameter_register(0)));
         CL_TRY(code.emit_to_bool(0));
         CL_TRY(code.emit_return(0));
 
@@ -202,8 +203,8 @@ namespace cl
             vm, nullptr, vm->global_builtins_module(), local_scope,
             vm->get_or_create_interned_string_value(L"<ordering_helper>"));
         code.configure_positional_function(2);
-        CL_TRY(code.emit_ldar(0, 1));
-        CL_TRY(code.emit_operator_reg(0, bytecode, 0));
+        CL_TRY(code.emit_ldar(0, parameter_register(1)));
+        CL_TRY(code.emit_operator_reg(0, bytecode, parameter_register(0)));
         // Preserve arbitrary rich-comparison results without truth conversion.
         CL_TRY(code.emit_return(0));
         return code.finalize_immortal_function(vm);
