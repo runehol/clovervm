@@ -9063,6 +9063,81 @@ TEST(Interpreter, native_poll_repairs_native_and_managed_roots)
     EXPECT_EQ(Value::True(), context.thread()->run_clovervm_code_object(code));
 }
 
+TEST(Interpreter, nested_arguments_survive_collection_during_evaluation)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope active(context.thread());
+    CodeObject *code = context.compile_file(LR"(
+events = []
+
+def mark(n):
+    events.append(n)
+    return [n]
+
+def pair(a, b):
+    return a, b
+
+def target(a, b, c):
+    return a, b, c
+
+class Receiver:
+    def method(self, a, b, c=7):
+        return self, a, b, c
+
+def run(receiver):
+    first = []
+    result = target(first, pair(mark(1), pair(mark(2), poll(mark(3)))), poll(mark(4)))
+    assert result[0] is first
+    assert result[1] == ([1], ([2], [3, 42]))
+    assert result[2] == [4, 42]
+
+    result = target(c=first, b=pair(mark(5), poll(mark(6))), a=mark(7))
+    assert result[0] == [7] and result[1] == ([5], [6, 42])
+    assert result[2] is first
+
+    result = receiver.method(first, b=pair(mark(8), poll(mark(9))))
+    assert result[0] is receiver and result[1] is first
+    assert result[2] == ([8], [9, 42]) and result[3] == 7
+    assert events == [1, 2, 3, 4, 5, 6, 7, 8, 9]
+
+run(Receiver())
+events.clear()
+run(Receiver())
+True
+)");
+    store_global_to_module_for_test(
+        context, code, L"poll",
+        make_intrinsic_function(&context.vm(), native_poll));
+    EXPECT_EQ(Value::True(), context.thread()->run_clovervm_code_object(code));
+}
+
+TEST(Interpreter, expanded_call_site_recovers_after_duplicate_argument)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+calls = []
+
+def target(a, b=7):
+    calls.append(b)
+    return a
+
+def run():
+    live = []
+    for kwargs in ({"b": 1}, {"a": 2}, {}, {"b": 3}):
+        try:
+            result = target(live, **kwargs)
+        except TypeError:
+            assert "a" in kwargs
+        else:
+            assert "a" not in kwargs
+            assert result is live
+    assert calls == [1, 7, 3]
+
+run()
+True
+)"));
+}
+
 TEST(Interpreter, call_intrinsic_one_arg_function)
 {
     test::VmTestContext test_context;
