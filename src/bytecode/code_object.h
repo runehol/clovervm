@@ -649,6 +649,13 @@ namespace cl
             return caller_low - interpreter_above_fp_slots;
         }
 
+        // An empty argument vector still identifies the top of the caller's
+        // frame. Invocation can adopt it without a special case for zero arity.
+        [[nodiscard]] Value *reserve_arguments(Value *caller_low) const
+        {
+            return caller_low - get_padded_n_parameters();
+        }
+
         void clear_interpreter_parameter_padding(Value *fp) const
         {
             if((function_signature.n_parameters & 1u) != 0)

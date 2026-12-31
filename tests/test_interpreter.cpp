@@ -18528,6 +18528,39 @@ True
 )"));
 }
 
+TEST(Interpreter, argument_reservation_aligns_without_writing_slots)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    for(uint32_t count: {0u, 1u, 2u, 3u, 4u})
+    {
+        SCOPED_TRACE(count);
+        TValue<String> name =
+            context.vm().get_or_create_interned_string_value(L"<reservation>");
+        CodeObjectBuilder builder(&context.vm(), nullptr,
+                                  context.vm().global_builtins_module(),
+                                  context.thread()->make_internal_raw<Scope>(
+                                      context.thread(), nullptr),
+                                  name);
+        builder.configure_positional_function(count);
+        builder.emit_return_to_native(0).value();
+        CodeObject *callee = builder.finalize().value();
+
+        alignas(16) std::array<Value, 8> storage;
+        Value marker = Value::from_smi(91);
+        storage.fill(marker);
+        Value *caller_low = storage.data() + 6;
+        Value *args = callee->reserve_arguments(caller_low);
+        ASSERT_EQ(caller_low - count - (count % 2), args);
+        EXPECT_EQ(callee->interpreter_frame_pointer(caller_low),
+                  args - FrameAboveFpSlots);
+        for(Value slot: storage)
+        {
+            EXPECT_EQ(marker, slot);
+        }
+    }
+}
+
 TEST(Interpreter, enter_clears_only_padded_slots_and_resume_preserves_them)
 {
     test::VmTestContext context;
