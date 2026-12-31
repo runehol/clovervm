@@ -6,7 +6,7 @@
   },
   "stack_slots": [
     { "kind": "frame_header", "byte_offset": 8 },
-    { "kind": "outgoing_call_argument", "byte_offset": 16 },
+    { "kind": "outgoing_call_argument", "byte_offset": 8 },
     { "kind": "spill_slot", "byte_offset": -64 }
   ],
   "blocks": [
