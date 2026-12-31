@@ -144,8 +144,7 @@ namespace cl
                 .raw_value()));
 
         {
-            CodeObjectBuilder::TemporaryReg call_args(
-                code, 1, RegisterAlignment::CallFrame);
+            CodeObjectBuilder::TemporaryReg call_args(code);
             CL_TRY(code.emit_mov(0, call_args[0], 0));
             CL_TRY(code.emit_call_special_method(0, call_args[0], hash_name_idx,
                                                  0, type_error_idx,

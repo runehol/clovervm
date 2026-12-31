@@ -375,8 +375,7 @@ namespace cl
                 return entry(K::Register, K::Register, K::ArgumentCount,
                              K::FunctionCallCache);
             case BytecodeFormat::ExpandedCall:
-                return entry(K::Register, K::Register, K::Register,
-                             K::ExpandedCallCache);
+                return entry(K::Register, K::Register, K::ExpandedCallCache);
             case BytecodeFormat::KeywordCall:
                 return entry(K::Register, K::Register, K::ArgumentCount,
                              K::Register, K::KeywordCount, K::Constant,

@@ -694,8 +694,7 @@ namespace cl
         CL_TRY(emit_native_error(code, receiver_error_idx));
         CL_TRY(receiver_ok.resolve());
         {
-            CodeObjectBuilder::TemporaryReg args(code, 2,
-                                                 RegisterAlignment::CallFrame);
+            CodeObjectBuilder::TemporaryReg args(code, 2);
             CL_TRY(code.emit_mov(0, args[0], 0));
             CL_TRY(code.emit_mov(0, args[1], 1));
             CL_TRY(code.emit_call_code_object(0, equal_code, args[0], 2));
@@ -797,8 +796,7 @@ namespace cl
 
             CL_TRY(code.emit_dict_promote_string_keyed(0, 0));
             {
-                CodeObjectBuilder::TemporaryReg call_args(
-                    code, 1, RegisterAlignment::CallFrame);
+                CodeObjectBuilder::TemporaryReg call_args(code);
                 CL_TRY(code.emit_mov(0, call_args[0], 1));
                 CL_TRY(code.emit_call_special_method(
                     0, call_args[0], hash_name_idx, 0, type_error_idx,
@@ -1071,8 +1069,7 @@ namespace cl
             }
 
             {
-                CodeObjectBuilder::TemporaryReg call_args(
-                    code, 1, RegisterAlignment::CallFrame);
+                CodeObjectBuilder::TemporaryReg call_args(code);
                 CL_TRY(code.emit_mov(0, call_args[0], 1));
                 CL_TRY(code.emit_call_special_method(
                     0, call_args[0], hash_name_idx, 0, type_error_idx,
@@ -1207,8 +1204,7 @@ namespace cl
             }
 
             {
-                CodeObjectBuilder::TemporaryReg call_args(
-                    code, 1, RegisterAlignment::CallFrame);
+                CodeObjectBuilder::TemporaryReg call_args(code);
                 CL_TRY(code.emit_mov(0, call_args[0], 1));
                 CL_TRY(code.emit_call_special_method(
                     0, call_args[0], hash_name_idx, 0, type_error_idx,
@@ -1488,8 +1484,7 @@ namespace cl
         CL_TRY(code.emit_is_instance_of_known_class(0, str_class));
         CL_TRY(code.emit_jump_if_true(0, format));
         {
-            CodeObjectBuilder::TemporaryReg args(code, 1,
-                                                 RegisterAlignment::CallFrame);
+            CodeObjectBuilder::TemporaryReg args(code);
             CL_TRY(code.emit_mov(0, args[0], 1));
             CL_TRY(code.emit_call_special_method(0, args[0], str_name, 0,
                                                  type_error, missing_str));
@@ -1550,8 +1545,7 @@ namespace cl
             CL_TRY(code.emit_dict_next_entry(0, 2, index, entry));
             CL_TRY(code.emit_jump_if_false(0, done));
             {
-                CodeObjectBuilder::TemporaryReg args(
-                    code, 4, RegisterAlignment::CallFrame);
+                CodeObjectBuilder::TemporaryReg args(code, 4);
                 CL_TRY(code.emit_mov(0, args[0], 1));
                 CL_TRY(code.emit_mov(0, args[1], entry));
                 CL_TRY(code.emit_mov(0, args[2], entry + 1));
@@ -1567,8 +1561,7 @@ namespace cl
             CL_TRY(code.emit_loop_jump(0, loop));
             CL_TRY(duplicate.resolve());
             {
-                CodeObjectBuilder::TemporaryReg args(
-                    code, 2, RegisterAlignment::CallFrame);
+                CodeObjectBuilder::TemporaryReg args(code, 2);
                 CL_TRY(code.emit_mov(0, args[0], 0));
                 CL_TRY(code.emit_mov(0, args[1], entry));
                 CL_TRY(
@@ -1620,8 +1613,7 @@ namespace cl
                                             hash_idx));
             CL_TRY(code.emit_star(0, hash));
             {
-                CodeObjectBuilder::TemporaryReg args(
-                    code, 4, RegisterAlignment::CallFrame);
+                CodeObjectBuilder::TemporaryReg args(code, 4);
                 CL_TRY(code.emit_mov(0, args[0], 1));
                 CL_TRY(code.emit_mov(0, args[1], 2));
                 CL_TRY(code.emit_mov(0, args[2], 3));
@@ -1635,8 +1627,7 @@ namespace cl
             CL_TRY(code.emit_return(0));
             CL_TRY(duplicate.resolve());
             {
-                CodeObjectBuilder::TemporaryReg args(
-                    code, 2, RegisterAlignment::CallFrame);
+                CodeObjectBuilder::TemporaryReg args(code, 2);
                 CL_TRY(code.emit_mov(0, args[0], 0));
                 CL_TRY(code.emit_mov(0, args[1], 2));
                 CL_TRY(

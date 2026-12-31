@@ -597,8 +597,7 @@ namespace cl
             CL_TRY(code.emit_lda_constant(0, validator_idx));
             CL_TRY(code.emit_star(0, callable[0]));
             {
-                CodeObjectBuilder::TemporaryReg args(
-                    code, 1, RegisterAlignment::CallFrame);
+                CodeObjectBuilder::TemporaryReg args(code);
                 CL_TRY(code.emit_mov(0, args[0], 0));
                 // Ordinary call/return propagation raises validation errors
                 // before any source callbacks can run.

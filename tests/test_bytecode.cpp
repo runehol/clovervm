@@ -21,6 +21,7 @@
 #include <span>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 using namespace cl;
@@ -949,8 +950,7 @@ TEST(BytecodeBuilder, call_cache_indices_select_instruction_width)
                     {65536, OperandWidth::Wide32}};
     {
         CodeObjectBuilder::TemporaryReg regs(builder, 3);
-        CodeObjectBuilder::TemporaryReg args(builder, 1,
-                                             RegisterAlignment::CallFrame);
+        CodeObjectBuilder::TemporaryReg args(builder);
         uint32_t next = 0;
         for(auto &site: sites)
         {
@@ -962,8 +962,7 @@ TEST(BytecodeBuilder, call_cache_indices_select_instruction_width)
                     .emit_call_keyword(0, regs[0], args[0], 1, regs[1], 0,
                                        names)
                     .value();
-                builder.emit_call_expanded(0, regs[0], regs[1], args[0])
-                    .value();
+                builder.emit_call_expanded(0, regs[0], regs[1]).value();
             }
         }
     }
@@ -1313,8 +1312,7 @@ TEST(BytecodeBuilder, wide_special_method_cache_precedes_error_constants)
             .value();
     uint32_t pc;
     {
-        CodeObjectBuilder::TemporaryReg args(builder, 1,
-                                             RegisterAlignment::CallFrame);
+        CodeObjectBuilder::TemporaryReg args(builder);
         builder.emit_mov_smi(0, args[0], 42).value();
         pc =
             builder.emit_call_special_method(0, args[0], name, 0, type, message)
@@ -2414,46 +2412,81 @@ TEST(BytecodeInstruction, call_keyword_builders_and_traversal_effects)
     EXPECT_EQ(1u, source.extract()->size());
 }
 
-TEST(BytecodeBuilder, method_call_reservation_aligns_receiver_slot)
+TEST(BytecodeBuilder, empty_temporary_range_grows_contiguously)
+{
+    using TemporaryReg = CodeObjectBuilder::TemporaryReg;
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    for(uint32_t prefix_size: {1u, 2u})
+    {
+        CodeObjectBuilder builder(
+            &context.vm(), nullptr, context.vm().global_builtins_module(),
+            nullptr,
+            context.vm().get_or_create_interned_string_value(L"<call-range>"));
+        {
+            TemporaryReg prefix(builder, prefix_size);
+            RegisterIndex first_free = prefix[prefix_size - 1] + 1;
+            {
+                TemporaryReg args(builder, 0);
+                {
+                    TemporaryReg scratch(builder);
+                    EXPECT_EQ(first_free, scratch[0]);
+                }
+                RegisterIndex first = args.append();
+                EXPECT_EQ(first_free, first);
+                EXPECT_EQ(first, args[0]);
+                {
+                    TemporaryReg scratch(builder);
+                    EXPECT_EQ(first + 1, scratch[0]);
+                }
+                TemporaryReg moved(std::move(args));
+                EXPECT_EQ(first + 1, moved.append());
+                EXPECT_EQ(first + 2, moved.append());
+                EXPECT_EQ(first, moved[0]);
+                EXPECT_EQ(first + 2, moved[2]);
+            }
+            TemporaryReg restored(builder);
+            EXPECT_EQ(first_free, restored[0]);
+        }
+        builder.emit_return(0).value();
+        CodeObject *code = builder.finalize().value();
+        EXPECT_EQ(prefix_size + 3, code->n_temporaries);
+        EXPECT_EQ(prefix_size == 1 ? 4 : 6,
+                  decode_instruction(*code, 0).operands()[0].value);
+    }
+}
+
+#ifndef NDEBUG
+TEST(BytecodeBuilderDeathTest, call_argument_span_must_fit_allocated_registers)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    TValue<String> name = context.vm().get_or_create_interned_string_value(
-        L"<method-call-reservation-test>");
     CodeObjectBuilder builder(
-        &context.vm(), nullptr,
-        TValue<ModuleObject>::from_oop(context.make_test_module_object(
-            name, context.vm().global_builtins_module().raw_value())),
-        nullptr, name);
-
-    auto check_reservation = [&] {
-        RegisterIndex first_free;
-        {
-            CodeObjectBuilder::TemporaryReg probe(builder);
-            first_free = probe[0];
-        }
-        bool needs_padding = builder.is_call_frame_aligned_register(first_free);
-        {
-            CodeObjectBuilder::TemporaryReg span(
-                builder, 3, RegisterAlignment::MethodCallFrame);
-            RegisterIndex callable = span[0];
-            EXPECT_EQ(first_free + int32_t(needs_padding), callable);
-            EXPECT_FALSE(builder.is_call_frame_aligned_register(callable));
-            EXPECT_TRUE(builder.is_call_frame_aligned_register(callable + 1));
-            CodeObjectBuilder::TemporaryReg next(builder);
-            EXPECT_EQ(callable + 3, next[0]);
-        }
-        CodeObjectBuilder::TemporaryReg restored(builder);
-        EXPECT_EQ(first_free, restored[0]);
-    };
-    check_reservation();
-    {
-        CodeObjectBuilder::TemporaryReg prefix(builder);
-        check_reservation();
-    }
-    builder.emit_return(0).value();
-    builder.finalize().value();
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<call-bounds>"));
+    CodeObjectBuilder::TemporaryReg regs(builder, 2);
+    EXPECT_DEATH((void)builder.emit_call_positional(0, regs[0], regs[1], 2),
+                 "temporary_reg");
 }
+
+TEST(BytecodeBuilderDeathTest, append_requires_topmost_range)
+{
+    using TemporaryReg = CodeObjectBuilder::TemporaryReg;
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<call-range>"));
+    TemporaryReg args(builder, 0);
+    {
+        TemporaryReg scratch(builder);
+        EXPECT_DEATH((void)args.append(), "temporary_reg");
+    }
+    (void)args.append();
+    TemporaryReg scratch(builder);
+    EXPECT_DEATH((void)args.append(), "temporary_reg");
+}
+#endif
 
 TEST(BytecodeInstruction, enter_patches_even_count_without_moving_body_or_jumps)
 {

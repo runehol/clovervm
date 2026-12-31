@@ -208,21 +208,29 @@ namespace cl
         }
     }
 
-    CodeObjectBuilder::TemporaryReg::TemporaryReg(CodeObjectBuilder &_builder,
-                                                  uint32_t _n_regs,
-                                                  RegisterAlignment _alignment)
-        : builder(&_builder), n_regs(_n_regs)
+    CodeObjectBuilder::TemporaryReg::TemporaryReg(CodeObjectBuilder &builder,
+                                                  uint32_t n_regs)
+        : builder(&builder), n_regs(n_regs)
     {
-        reservation = builder->reserve_registers(n_regs, _alignment);
+        builder.sync_temporary_reg_base();
+        first_reg = builder.reserve_registers(n_regs);
     }
 
     CodeObjectBuilder::TemporaryReg::TemporaryReg(TemporaryReg &&other) noexcept
-        : builder(other.builder), n_regs(other.n_regs),
-          reservation(other.reservation)
+        : builder(other.builder), first_reg(other.first_reg),
+          n_regs(other.n_regs)
     {
         other.builder = nullptr;
         other.n_regs = 0;
-        other.reservation = {};
+    }
+
+    RegisterIndex CodeObjectBuilder::TemporaryReg::append()
+    {
+        assert(builder != nullptr);
+        assert(builder->temporary_reg == first_reg + int32_t(n_regs));
+        RegisterIndex reg = builder->reserve_registers(1);
+        ++n_regs;
+        return reg;
     }
 
     CodeObjectBuilder::TemporaryReg::~TemporaryReg()
@@ -231,7 +239,8 @@ namespace cl
         {
             return;
         }
-        builder->release_registers(reservation);
+        assert(builder->temporary_reg == first_reg + int32_t(n_regs));
+        builder->temporary_reg = first_reg;
     }
 
     CodeObjectBuilder::CodeObjectBuilder(
@@ -273,20 +282,15 @@ namespace cl
         return get_local_scope_ptr()->size();
     }
 
-    bool CodeObjectBuilder::is_call_frame_aligned_register(
-        RegisterIndex first_arg_reg) const
-    {
-        int32_t first_arg_offset = frame_offset_for_register(first_arg_reg);
-        int32_t new_fp_offset = first_arg_offset + 1 - FrameHeaderSize;
-        return (new_fp_offset & 1) == 0;
-    }
-
-    void CodeObjectBuilder::assert_call_args_are_topmost(
+    void CodeObjectBuilder::assert_call_args_in_bounds(
         RegisterIndex first_arg_reg, uint32_t n_call_arg_regs) const
     {
-        assert(n_call_arg_regs > 0);
-        assert(is_call_frame_aligned_register(first_arg_reg));
-        assert(int64_t(first_arg_reg) + n_call_arg_regs == temporary_reg);
+        // Callees copy arguments into their own frames. The source span
+        // can sit anywhere within the caller's allocated registers.
+        assert(first_arg_reg >= 0);
+        // Parameter-only callers may never reserve a temporary.
+        assert(int64_t(first_arg_reg) + n_call_arg_regs <=
+               std::max(first_temporary_reg(), temporary_reg));
     }
 
     void CodeObjectBuilder::reserve_parameter_slots_and_frame_header()
@@ -761,7 +765,7 @@ namespace cl
                                          uint32_t body_constant_idx,
                                          RegisterIndex first_arg_reg)
     {
-        assert_call_args_are_topmost(first_arg_reg, ClassBodyParameterCount);
+        assert_call_args_in_bounds(first_arg_reg, ClassBodyParameterCount);
         return emit_instruction(source_offset, Bytecode::CreateClass,
                                 {body_constant_idx, first_arg_reg});
     }
@@ -828,7 +832,7 @@ namespace cl
                     thread, L"OverflowError",
                     L"special method calls support at most 3 arguments");
         }
-        assert_call_args_are_topmost(first_arg_reg, argc + 1);
+        assert_call_args_in_bounds(first_arg_reg, argc + 1);
         uint32_t cache_idx =
             CL_TRY(allocate_cache(code_obj->inline_caches.operator_caches));
         return emit_instruction(source_offset, opcode,
@@ -1163,8 +1167,7 @@ namespace cl
         uint32_t source_offset, uint32_t code_object_idx,
         RegisterIndex first_arg_reg, uint32_t argc)
     {
-        assert_call_args_are_topmost(first_arg_reg,
-                                     std::max<uint32_t>(argc, 1));
+        assert_call_args_in_bounds(first_arg_reg, std::max<uint32_t>(argc, 1));
         return emit_instruction(source_offset, Bytecode::CallCodeObject,
                                 {code_object_idx, first_arg_reg, argc});
     }
@@ -1217,44 +1220,43 @@ namespace cl
                                 {uint8_t(intrinsic)});
     }
 
-    Expected<uint32_t> CodeObjectBuilder::emit_call_expanded(
-        uint32_t source_offset, RegisterIndex callable_reg,
-        RegisterIndex containers_reg, RegisterIndex first_arg_reg)
+    Expected<uint32_t>
+    CodeObjectBuilder::emit_call_expanded(uint32_t source_offset,
+                                          RegisterIndex callable_reg,
+                                          RegisterIndex containers_reg)
     {
-        assert(callable_reg < first_arg_reg);
+        assert_call_args_in_bounds(callable_reg, 1);
         return emit_expanded_call(Bytecode::CallExpanded, source_offset,
-                                  callable_reg, containers_reg, first_arg_reg);
+                                  callable_reg, containers_reg);
     }
 
-    Expected<uint32_t> CodeObjectBuilder::emit_call_method_expanded(
-        uint32_t source_offset, RegisterIndex pair_reg,
-        RegisterIndex containers_reg, RegisterIndex first_arg_reg)
+    Expected<uint32_t>
+    CodeObjectBuilder::emit_call_method_expanded(uint32_t source_offset,
+                                                 RegisterIndex pair_reg,
+                                                 RegisterIndex containers_reg)
     {
-        assert(pair_reg + 1 < first_arg_reg);
+        assert_call_args_in_bounds(pair_reg, 2);
         assert(pair_reg + 1 < containers_reg || containers_reg + 1 < pair_reg);
         return emit_expanded_call(Bytecode::CallMethodExpanded, source_offset,
-                                  pair_reg, containers_reg, first_arg_reg);
+                                  pair_reg, containers_reg);
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_expanded_call(
         Bytecode opcode, uint32_t source_offset, RegisterIndex target_reg,
-        RegisterIndex containers_reg, RegisterIndex first_arg_reg)
+        RegisterIndex containers_reg)
     {
-        assert_call_args_are_topmost(first_arg_reg, 1);
-        assert(containers_reg + 1 < first_arg_reg);
+        assert_call_args_in_bounds(containers_reg, 2);
         uint32_t cache_idx = CL_TRY(
             allocate_cache(code_obj->inline_caches.expanded_call_caches));
-        return emit_instruction(
-            source_offset, opcode,
-            {target_reg, containers_reg, first_arg_reg, cache_idx});
+        return emit_instruction(source_offset, opcode,
+                                {target_reg, containers_reg, cache_idx});
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_call_positional(
         uint32_t source_offset, RegisterIndex callable_reg,
         RegisterIndex first_arg_reg, uint32_t argc)
     {
-        assert_call_args_are_topmost(first_arg_reg,
-                                     std::max<uint32_t>(argc, 1));
+        assert_call_args_in_bounds(first_arg_reg, std::max<uint32_t>(argc, 1));
         uint32_t cache_idx = CL_TRY(
             allocate_cache(code_obj->inline_caches.function_call_caches));
         return emit_instruction(source_offset, Bytecode::CallPositional,
@@ -1267,8 +1269,8 @@ namespace cl
         RegisterIndex first_kw_value_reg, uint32_t n_kw_args,
         uint32_t keyword_names_idx)
     {
-        assert_call_args_are_topmost(first_arg_reg,
-                                     std::max<uint32_t>(n_pos_args, 1));
+        assert_call_args_in_bounds(first_arg_reg,
+                                   std::max<uint32_t>(n_pos_args, 1));
         uint32_t cache_idx =
             CL_TRY(allocate_cache(code_obj->inline_caches.keyword_call_caches));
         return emit_instruction(source_offset, Bytecode::CallKeyword,
@@ -1280,7 +1282,7 @@ namespace cl
     Expected<uint32_t> CodeObjectBuilder::emit_call_method_positional(
         uint32_t source_offset, RegisterIndex pair_reg, uint32_t n_pos_args)
     {
-        assert_call_args_are_topmost(pair_reg + 1, n_pos_args + 1);
+        assert_call_args_in_bounds(pair_reg + 1, n_pos_args + 1);
         uint32_t cache_idx = CL_TRY(
             allocate_cache(code_obj->inline_caches.function_call_caches));
         return emit_instruction(source_offset, Bytecode::CallMethodPositional,
@@ -1292,7 +1294,7 @@ namespace cl
         RegisterIndex first_kw_value_reg, uint32_t n_kw_args,
         uint32_t keyword_names_idx)
     {
-        assert_call_args_are_topmost(pair_reg + 1, n_pos_args + 1);
+        assert_call_args_in_bounds(pair_reg + 1, n_pos_args + 1);
         assert(n_kw_args == 0 ||
                int64_t(first_kw_value_reg) + n_kw_args <= pair_reg);
         uint32_t cache_idx =
@@ -1543,32 +1545,12 @@ namespace cl
         max_temporary_reg = std::max(max_temporary_reg, temporary_reg);
     }
 
-    CodeObjectBuilder::RegisterReservation
-    CodeObjectBuilder::reserve_registers(uint32_t n_regs,
-                                         RegisterAlignment alignment)
+    RegisterIndex CodeObjectBuilder::reserve_registers(uint32_t n_regs)
     {
         assert_not_finalized();
-        assert(n_regs > 0);
-        sync_temporary_reg_base();
-        RegisterIndex allocated_reg = temporary_reg;
-        RegisterIndex semantic_reg = temporary_reg;
-        if(alignment != RegisterAlignment::None)
-        {
-            RegisterIndex anchor_reg =
-                semantic_reg +
-                (alignment == RegisterAlignment::MethodCallFrame ? 1 : 0);
-            if(!is_call_frame_aligned_register(anchor_reg))
-                ++semantic_reg;
-        }
-        uint32_t allocated_n_regs = semantic_reg - allocated_reg + n_regs;
-        temporary_reg += int32_t(allocated_n_regs);
+        RegisterIndex first = temporary_reg;
+        temporary_reg += int32_t(n_regs);
         max_temporary_reg = std::max(max_temporary_reg, temporary_reg);
-        return {allocated_reg, allocated_n_regs, semantic_reg};
-    }
-
-    void CodeObjectBuilder::release_registers(RegisterReservation reservation)
-    {
-        temporary_reg -= int32_t(reservation.allocated_n_regs);
-        assert(reservation.allocated_reg == temporary_reg);
+        return first;
     }
 }  // namespace cl

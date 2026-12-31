@@ -47,13 +47,6 @@ namespace cl
         uint32_t index;
     };
 
-    enum class RegisterAlignment : uint8_t
-    {
-        None,
-        CallFrame,
-        MethodCallFrame,  // Align the receiver slot at the second register.
-    };
-
     class JumpTarget
     {
     public:
@@ -137,19 +130,10 @@ namespace cl
     class CodeObjectBuilder
     {
     public:
-        struct RegisterReservation
-        {
-            RegisterIndex allocated_reg = 0;
-            uint32_t allocated_n_regs = 0;
-            RegisterIndex semantic_reg = 0;
-        };
-
         class TemporaryReg
         {
         public:
-            TemporaryReg(
-                CodeObjectBuilder &_builder, uint32_t _n_regs = 1,
-                RegisterAlignment _alignment = RegisterAlignment::None);
+            TemporaryReg(CodeObjectBuilder &builder, uint32_t n_regs = 1);
 
             TemporaryReg(const TemporaryReg &) = delete;
             TemporaryReg &operator=(const TemporaryReg &) = delete;
@@ -159,16 +143,21 @@ namespace cl
 
             ~TemporaryReg();
 
+            // Release any nested temporaries before growing this range.
+            [[nodiscard]] RegisterIndex append();
+
+            uint32_t size() const { return n_regs; }
+
             RegisterIndex operator[](size_t index) const
             {
                 assert(index < n_regs);
-                return reservation.semantic_reg + RegisterIndex(index);
+                return first_reg + RegisterIndex(index);
             }
 
         private:
             CodeObjectBuilder *builder;
+            RegisterIndex first_reg;
             uint32_t n_regs;
-            RegisterReservation reservation;
         };
 
         CodeObjectBuilder(ThreadState *thread,
@@ -299,9 +288,8 @@ namespace cl
             return code_obj->frame_offset_for_register(reg);
         }
 
-        bool is_call_frame_aligned_register(RegisterIndex first_arg_reg) const;
-        void assert_call_args_are_topmost(RegisterIndex first_arg_reg,
-                                          uint32_t n_call_arg_regs) const;
+        void assert_call_args_in_bounds(RegisterIndex first_arg_reg,
+                                        uint32_t n_call_arg_regs) const;
 
         uint32_t size() const
         {
@@ -584,11 +572,11 @@ namespace cl
                                      RuntimeIntrinsic0 intrinsic);
         Expected<uint32_t> emit_call_expanded(uint32_t source_offset,
                                               RegisterIndex callable_reg,
-                                              RegisterIndex containers_reg,
-                                              RegisterIndex first_arg_reg);
-        Expected<uint32_t> emit_call_method_expanded(
-            uint32_t source_offset, RegisterIndex pair_reg,
-            RegisterIndex containers_reg, RegisterIndex first_arg_reg);
+                                              RegisterIndex containers_reg);
+        Expected<uint32_t>
+        emit_call_method_expanded(uint32_t source_offset,
+                                  RegisterIndex pair_reg,
+                                  RegisterIndex containers_reg);
         Expected<uint32_t> emit_call_positional(uint32_t source_offset,
                                                 RegisterIndex callable_reg,
                                                 RegisterIndex first_arg_reg,
@@ -647,8 +635,7 @@ namespace cl
         Expected<uint32_t> emit_expanded_call(Bytecode opcode,
                                               uint32_t source_offset,
                                               RegisterIndex target_reg,
-                                              RegisterIndex containers_reg,
-                                              RegisterIndex first_arg_reg);
+                                              RegisterIndex containers_reg);
         template <typename... Operands>
         Expected<uint32_t> emit_branch(uint32_t source_offset, Bytecode op,
                                        JumpTarget &target,
@@ -660,9 +647,7 @@ namespace cl
         void assert_not_finalized() const;
         RegisterIndex first_temporary_reg() const;
         void sync_temporary_reg_base();
-        RegisterReservation reserve_registers(uint32_t n_regs,
-                                              RegisterAlignment alignment);
-        void release_registers(RegisterReservation reservation);
+        RegisterIndex reserve_registers(uint32_t n_regs);
 
         ThreadState *const thread;
         CodeObject *code_obj;

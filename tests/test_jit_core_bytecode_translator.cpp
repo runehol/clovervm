@@ -1874,22 +1874,9 @@ namespace cl::jit
             CompilationSession session(*context.thread());
             auto graph_builder = GraphBuilder::core(session);
             code.configure_positional_function(method_call ? 4 : 3);
-            uint32_t call_pc;
-            {
-                CodeObjectBuilder::TemporaryReg outgoing(
-                    code, 1, RegisterAlignment::CallFrame);
-                if(method_call)
-                {
-                    call_pc =
-                        code.emit_call_method_expanded(0, 0, 2, outgoing[0])
-                            .value();
-                }
-                else
-                {
-                    call_pc =
-                        code.emit_call_expanded(0, 0, 1, outgoing[0]).value();
-                }
-            }
+            uint32_t call_pc =
+                method_call ? code.emit_call_method_expanded(0, 0, 2).value()
+                            : code.emit_call_expanded(0, 0, 1).value();
             code.emit_return(0).value();
             CoreBytecodeTranslator translator(
                 context.vm(), *code.finalize().value(), graph_builder);

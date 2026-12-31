@@ -1333,6 +1333,79 @@ TEST(Interpreter, function_wrong_arity_unwinds_nested_frames)
                         L"TypeError", L"wrong number of arguments");
 }
 
+TEST(Interpreter, positional_calls_save_earlier_arguments_across_nested_calls)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+events = []
+
+def mark(value):
+    events.append(value)
+    return [value]
+
+def collect(*args):
+    return args
+
+def run(x):
+    return collect(x, collect(mark(1), (x := mark(2))), x, mark(3))
+
+assert run([0]) == ([0], ([1], [2]), [2], [3])
+assert events == [1, 2, 3]
+
+def identity(value):
+    return value
+
+assert identity(value=collect(mark(4), mark(5))) == ([4], [5])
+assert collect(*collect(mark(6), mark(7))) == ([6], [7])
+assert events == [1, 2, 3, 4, 5, 6, 7]
+True
+)"));
+}
+
+TEST(Interpreter, raising_positional_argument_stops_evaluation)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+events = []
+
+def mark(value):
+    events.append(value)
+    return value
+
+def fail(value):
+    raise ValueError
+
+def target(a, b, c):
+    events.append("called")
+
+try:
+    target(mark(1), fail(mark(2)), mark(3))
+except ValueError:
+    events.append("caught")
+assert events == [1, 2, "caught"]
+True
+)"));
+}
+
+TEST(Interpreter, empty_positional_spans_preserve_bound_receiver_and_defaults)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+class Receiver:
+    def collect(self, value=7, *args):
+        return self, value, args
+
+def check(bound, receiver):
+    assert bound() == (receiver, 7, ())
+    assert bound(value=8) == (receiver, 8, ())
+    return bound(value=bound()) == (receiver, (receiver, 7, ()), ())
+
+obj = Receiver()
+assert check(obj.collect, obj)
+check(obj.collect, obj)
+)"));
+}
+
 TEST(Interpreter, function_keyword_call_rejects_keyword_only_as_positional)
 {
     expect_python_error(L"def f(a, *, b=2):\n"
@@ -6942,6 +7015,63 @@ TEST(Interpreter, cached_class_chain_attribute_read_observes_mro_mutations)
               test_context.thread()->run_clovervm_code_object(read_code.get()));
 }
 
+TEST(Interpreter, positional_method_preserves_pair_across_argument_mutation)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+def replacement(first, second, third):
+    return "replacement", first, second, third
+
+class Receiver:
+    def method(self, first, second, third):
+        return self, first, second, third
+
+    def replace(self, value):
+        self.method = replacement
+        return value
+
+def invoke(obj, other):
+    return obj.method(obj, obj.replace(other), (obj := other))
+
+original = Receiver()
+other = Receiver()
+assert invoke(original, other) == (original, original, other, other)
+assert invoke(original, other) == ("replacement", original, other, other)
+True
+)"));
+}
+
+TEST(Interpreter, positional_method_lookup_precedes_raising_argument)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+events = []
+
+class Descriptor:
+    def __get__(self, obj, owner):
+        events.append("lookup")
+        return target
+
+class Receiver:
+    method = Descriptor()
+
+    def fail(self):
+        events.append("fail")
+        raise ValueError
+
+def target(*args):
+    events.append("called")
+
+obj = Receiver()
+try:
+    obj.method(events.append("first"), obj.fail(), events.append("last"))
+except ValueError:
+    events.append("caught")
+assert events == ["lookup", "first", "fail", "caught"]
+True
+)"));
+}
+
 TEST(Interpreter, cached_direct_method_call_observes_mro_mutations)
 {
     test::VmTestContext test_context;
@@ -7844,6 +7974,52 @@ invoke(Target(), Mapping())
     EXPECT_EQ(Value::from_smi(62), result);
 }
 
+TEST(Interpreter, positional_call_preserves_live_register_after_unaligned_args)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    StackRoot<> target(thread, context.run_file(LR"(
+def target(a, b):
+    scaled = a * 10
+    return scaled + b
+target
+)"));
+    ASSERT_TRUE(has_native_layout<Function>(target.value()));
+
+    CodeObjectBuilder builder(&context.vm(), nullptr,
+                              context.vm().global_builtins_module(),
+                              thread->make_internal_raw<Scope>(thread, nullptr),
+                              interned_string(thread, L"<positional-caller>"));
+    builder.configure_positional_function(1);
+    {
+        CodeObjectBuilder::TemporaryReg regs(builder, 4);
+        RegisterIndex callable = regs[0];
+        RegisterIndex first_arg = regs[1];
+        RegisterIndex survivor = regs[3];
+        builder.emit_mov(0, callable, 0).value();
+        builder.emit_mov_smi(0, first_arg, 10).value();
+        builder.emit_mov_smi(0, regs[2], 20).value();
+        builder.emit_mov_smi(0, survivor, 42).value();
+        builder.emit_call_positional(0, callable, first_arg, 2).value();
+        // Reuse the last argument slot to return (result, survivor).
+        builder.emit_star(0, regs[2]).value();
+        builder.emit_create_tuple(0, regs[2], 2).value();
+        builder.emit_return(0).value();
+    }
+    TValue<Function> caller =
+        builder.finalize_immortal_function(&context.vm()).value();
+    for(int i = 0; i < 2; ++i)
+    {
+        Value result = thread->call_clovervm_function(caller, target.value());
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *tuple = native_cast<Tuple>(result);
+        ASSERT_EQ(2u, tuple->size());
+        EXPECT_EQ(Value::from_smi(120), tuple->item_unchecked(0));
+        EXPECT_EQ(Value::from_smi(42), tuple->item_unchecked(1));
+    }
+}
+
 TEST(Interpreter, call_non_callable)
 {
     expect_python_error(L"1()\n", L"TypeError", L"object is not callable");
@@ -8346,9 +8522,9 @@ TEST(Interpreter, clover_function_entry_adapter_bytecode_shape)
     std::string expected = "Code object:\n"
                            "    0 Enter #4\n"
                            "    3 Mov r0, p0\n"
-                           "    6 Mov r2, p1\n"
-                           "    9 Mov r3, p2\n"
-                           "   12 CallPositional r0, {r2..r3}, call_ic[0]\n"
+                           "    6 Mov r1, p1\n"
+                           "    9 Mov r2, p2\n"
+                           "   12 CallPositional r0, {r1..r2}, call_ic[0]\n"
                            "   17 ReturnToNative\n"
                            "   18 ReturnExceptionMarkerToNative\n"
                            "Exception table:\n"
@@ -8391,6 +8567,9 @@ TEST(Interpreter, clover_function_entry_adapter_returns_pending_exception)
         test_context.vm()
             .clover_function_entry_adapter(test_context.thread(), 0)
             .value();
+    EXPECT_EQ(1u, adapter->n_temporaries);
+    EXPECT_NE(std::string::npos,
+              fmt::to_string(*adapter).find("CallPositional r0, {r0:0}"));
     Value *caller_fp = test_context.thread()->clover_frame_frontier();
     Value *adapter_fp = prepare_clover_function_entry_adapter_frame(
         test_context.thread(), adapter, function, nullptr, 0);
@@ -13549,9 +13728,7 @@ make_method_call_test_code(test::VmTestContext &context, Bytecode opcode,
     RegisterIndex pair_reg;
     RegisterIndex keyword_reg;
     {
-        // The slot preceding the pair aligns S+1 and can hold the keyword.
-        CodeObjectBuilder::TemporaryReg keyword(builder, 1,
-                                                RegisterAlignment::CallFrame);
+        CodeObjectBuilder::TemporaryReg keyword(builder);
         CodeObjectBuilder::TemporaryReg pair(builder, uint32_t(n_pos_args) + 2);
         keyword_reg = keyword[0];
         pair_reg = pair[0];
@@ -17976,14 +18153,14 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
                                        0,
                                        uint8_t(Bytecode::Star0),
                                        uint8_t(Bytecode::Mov),
-                                       uint8_t(-3),
+                                       uint8_t(-2),
                                        uint8_t(-1),
                                        uint8_t(Bytecode::Mov),
-                                       uint8_t(-4),
+                                       uint8_t(-3),
                                        5,
                                        uint8_t(Bytecode::CallCodeObject),
                                        1,
-                                       uint8_t(-3),
+                                       uint8_t(-2),
                                        2,
                                        uint8_t(Bytecode::CheckInitReturnedNone),
                                        uint8_t(Bytecode::Ldar0),
