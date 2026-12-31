@@ -37,6 +37,48 @@
 #undef CL_IMPLICIT_RESERVATION
 #undef CL_RESERVATION
 
+// Narrow CallPositional only. Copy descending temporaries into ascending
+// parameters, then save the caller's continuation. No receiver or padding copy.
+.macro fixed_positional entry, arity
+    .globl \entry
+    HIDDEN(\entry)
+\entry:
+    // Keep the unused return slot below the vector until cl_interpreter_call.
+    .if \arity
+    movsbq 2(%r14), %rax
+    .if \arity <= 2
+    leaq -16(%rsp), %rsp
+    .else
+    leaq -32(%rsp), %rsp
+    .endif
+    movq (%r13,%rax,8), %rcx
+    movq %rcx, 8(%rsp)
+    .if \arity >= 2
+    movq -8(%r13,%rax,8), %rcx
+    movq %rcx, 16(%rsp)
+    .endif
+    .if \arity >= 3
+    movq -16(%r13,%rax,8), %rcx
+    movq %rcx, 24(%rsp)
+    .endif
+    .if \arity == 4
+    movq -24(%r13,%rax,8), %rcx
+    movq %rcx, 32(%rsp)
+    .endif
+    .endif
+    leaq 5(%r14), %rax
+    movq %rax, -8(%r13)
+    movq %r15, %r12
+    leaq 8(%rsp), %r13
+    jmp SYM(cl_interpreter_call)
+.endm
+
+fixed_positional SYM(reserve_fixed_0), 0
+fixed_positional SYM(reserve_fixed_1), 1
+fixed_positional SYM(reserve_fixed_2), 2
+fixed_positional SYM(reserve_fixed_3), 3
+fixed_positional SYM(reserve_fixed_4), 4
+
 // C++ selects the entry. The saved return PC distinguishes the outer
 // boundary from a callback. Adapter parameter zero holds the callable.
 // The byte size includes that slot and padding, the copy count excludes both.

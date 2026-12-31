@@ -47,6 +47,46 @@ SYM(cl_strip_return_pc):
 #undef CL_IMPLICIT_RESERVATION
 #undef CL_RESERVATION
 
+// Narrow CallPositional only. Copy descending temporaries into ascending
+// parameters, then save the caller's continuation. No receiver or padding copy.
+.macro fixed_positional entry, arity
+    .globl \entry
+    HIDDEN(\entry)
+\entry:
+    .if \arity
+    ldrsb x9, [x22, #2]
+    .if \arity == 1
+    ldr x10, [x21, x9, lsl #3]
+    str x10, [sp, #-16]!
+    .else
+    add x9, x21, x9, lsl #3
+    ldp x11, x10, [x9, #-8]
+    .if \arity == 2
+    stp x10, x11, [sp, #-16]!
+    .elseif \arity == 3
+    ldur x12, [x9, #-16]
+    stp x10, x11, [sp, #-32]!
+    str x12, [sp, #16]
+    .else
+    ldp x13, x12, [x9, #-24]
+    stp x10, x11, [sp, #-32]!
+    stp x12, x13, [sp, #16]
+    .endif
+    .endif
+    .endif
+    add x22, x22, #5
+    stur x22, [x21, #-8]
+    mov x20, x23
+    mov x21, sp
+    b SYM(cl_interpreter_call)
+.endm
+
+fixed_positional SYM(reserve_fixed_0), 0
+fixed_positional SYM(reserve_fixed_1), 1
+fixed_positional SYM(reserve_fixed_2), 2
+fixed_positional SYM(reserve_fixed_3), 3
+fixed_positional SYM(reserve_fixed_4), 4
+
 // C++ selects the entry. The saved return PC distinguishes the outer
 // boundary from a callback. Adapter parameter zero holds the callable.
 // The byte size includes that slot and padding, the copy count excludes both.
