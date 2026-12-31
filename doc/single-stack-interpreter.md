@@ -268,10 +268,12 @@ The compiled body sees the original SP. Direct compiled callers can
 bypass the vector thunk. Keep the [current eight-parameter entry limit](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/doc/aarch64-jit-calling-convention.md#L14-L22)
 until the vector thunk and compiled callee agree on stack arguments.
 
-Both paths reach the same compiled `Enter` poll. With no request pending
-and guards satisfied, a leaf `add` can return in `x0` through the incoming
-`x30` without touching SP or FP. The slow path must protect the incoming
-link and expose live roots before collection, consistent with
+Both paths reach the same compiled body. If the JIT specializes `add`
+to a straight-line, non-allocating leaf, it can omit all polls.
+With guards satisfied, it returns in `x0` through the incoming `x30`
+without touching SP or FP, even with a request pending. For entries
+that retain a poll, the slow path must protect the incoming link and
+expose live roots before collection, consistent with
 [demand-driven frame state](aarch64-jit-calling-convention.md#desired-direction-demand-driven-frame-state).
 
 ## Interpreter call convention
@@ -388,7 +390,7 @@ Build local plans after reservation. [Expanded binding](../src/runtime/expanded_
 can request collection while allocating collectors. Compilation can also
 leave a request pending.
 
-**The callee polls at the end of `Enter` in both tiers.** Keep
+**Both tiers poll at the end of `Enter` by default.** Keep
 [tier selection](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L1148-L1162)
 independent of pending requests. The call instruction, reservation stub,
 binder and transfer stubs do not poll.
@@ -396,9 +398,20 @@ binder and transfer stubs do not poll.
 The interpreter polls after clearing its slots. The
 [current JIT translator](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/core_bytecode_translator.cpp#L197-L202)
 already models initial slot values and emits no code for `Enter`. Add a
-poll there even when initialization needs no machine instructions. A
-request raised during binding reaches the selected callee's entry poll
-before the first body instruction.
+poll there even when initialization needs no machine instructions.
+
+The JIT may omit **both entry and return polls** when it proves the
+compiled function is a **non-allocating leaf**. The function cannot
+recurse or increase allocation pressure. A straight-line leaf needs no
+polls. A leaf with loops polls only on loop backedges, covering every
+cycle even if the function never returns.
+
+A request raised during binding stays pending until the next poll.
+An interpreted caller still polls in its own resume continuation with
+its frame restored and the result in the accumulator. A direct compiled
+caller can continue without polling at the call site. Its own recursion
+and loop polls ensure repeated leaf calls cannot defer collection
+indefinitely.
 
 After validation, fill the reserved slots from the source operands,
 defaults and collectors. The binder saves the bytecode continuation,
@@ -907,7 +920,8 @@ Repeat after a return, a side exit and a catch.
 | Operand recovery | Check immediate receivers, reflected and unbound operators, retries, descriptors, property getters and method loads. Compare callback counts, argument order and tracing. |
 | Argument evaluation | Compare peak temporary counts with #437 and preserve evaluation order. Exercise an unaligned source away from the top of the frame, an empty span and collection during a later argument. Check the ascending destination against the original argument order. |
 | Reservation | Cover zero and odd arities, defaults, keywords and expansion. Compare binding and parameter addresses. Check SP after failed binding, stack exhaustion and both return paths. |
-| Safepoints | Request collection during binding. Verify the selected tier stays unchanged and its `Enter` poll services the request before the body runs. Cover direct JIT entry and a frameless leaf with live tagged arguments. |
+| Safepoints | Request collection during binding and verify tier selection is unchanged. Check that interpreted and non-leaf compiled entries service it before the body runs. Verify the interpreter resume poll repairs a live tagged result returned by a poll-free leaf. |
+| Compiled leaves | Inspect non-allocating leaves for absence of entry and return polls. Verify a straight-line leaf has no polls and a looping leaf services a request on a backedge. Repeat direct calls to a poll-free leaf in a compiled loop and verify the caller services the request. |
 | JIT | Inspect both sides of a frameless call. Force a guard exit, collect after recovery and return. Repeat with displaced FPs, spills overlapping the new header and both growing and shrinking frames. |
 | Code lifetime | Suspend version A, install B and drop external references. Force full collection and verify A's PC still selects A. Resume, load a pool constant and side-exit to the source bytecode. Once A is unreachable, collect again and verify its PC no longer resolves. |
 | Exceptional exits | Verify a handler-only input survives a fully clobbering call. Raise before and after assigning a local under one handler. Force collection in a nested call, recover a handler-only value and verify the call runs once. Check explicit raise, cleanup and re-raise across mixed frames. |
