@@ -77,6 +77,14 @@ namespace cl
 
     using DispatchTableEntry = Value(INTERP_CC *)(PARAMS);
 
+    // The managed stack still dispatches directly to the binders. Native
+    // reservation stubs will branch to the same symbols with the same ABI.
+#define CL_RESERVATION(reservation, binder)                                    \
+    extern "C" INTERP_CC Value reservation(PARAMS);                            \
+    extern "C" INTERP_CC Value binder(PARAMS);
+#include "runtime/call_reservation.def"
+#undef CL_RESERVATION
+
     [[maybe_unused]] static ALWAYSINLINE bool is_stack_frame_aligned(Value *fp)
     {
         return (reinterpret_cast<uintptr_t>(fp) % FrameAlignmentBytes) == 0;
@@ -1818,9 +1826,6 @@ namespace cl
                signature.n_positional_parameters == 0 &&
                signature.n_kwonly_parameters == 0;
     }
-
-    static INTERP_CC Value op_adapt_expanded_direct(PARAMS);
-    static INTERP_CC Value op_adapt_expanded_general(PARAMS);
 
     static void populate_expanded_call_cache(ThreadState *thread,
                                              CodeObject *owner,
@@ -6165,12 +6170,12 @@ namespace cl
         COMPLETE();
     }
 
-    static INTERP_CC Value op_adapt_expanded_direct(PARAMS)
+    INTERP_CC Value op_adapt_expanded_direct(PARAMS)
     {
         MUSTTAIL return adapt_expanded<ExpandedCallAdaptation::Direct>(ARGS);
     }
 
-    static INTERP_CC Value op_adapt_expanded_general(PARAMS)
+    INTERP_CC Value op_adapt_expanded_general(PARAMS)
     {
         MUSTTAIL return adapt_expanded<ExpandedCallAdaptation::General>(ARGS);
     }
@@ -7621,11 +7626,11 @@ namespace cl
     }
 
 #define CL_FUNCTION_CALL_ADAPTATION(name, suffix)                              \
-    static INTERP_CC Value op_adapt_##suffix(PARAMS)                           \
+    INTERP_CC Value op_adapt_##suffix(PARAMS)                                  \
     {                                                                          \
         MUSTTAIL return adapt_positional<FunctionCallAdaptation::name>(ARGS);  \
     }                                                                          \
-    static INTERP_CC Value op_adapt_keyword_##suffix(PARAMS)                   \
+    INTERP_CC Value op_adapt_keyword_##suffix(PARAMS)                          \
     {                                                                          \
         MUSTTAIL return adapt_keyword<FunctionCallAdaptation::name>(ARGS);     \
     }
