@@ -96,9 +96,14 @@ call and return switch belongs to stage 3.
   Start temporaries at `-5 - n_locals` and allocate downwards.
 - [ ] Remove `frame_offset_for_register()` and `register_for_frame_offset()`
   and migrate their callers. Emit and decode signed operands directly.
-  Check span direction in the builder, bytecode effects, disassembly and
-  native adapters. Keep `p0` and `r0` display names. Verify `Ldar0` and
-  `Star0` both address `fp[-5]`.
+  Keep `p0` and `r0` display names. Verify `Ldar0` and `Star0` both address
+  `fp[-5]`.
+- [ ] Enforce descending temporary ranges in the bytecode builder. Assert
+  that every nonempty explicit range fits within allocated temporaries.
+  Use `first - i` for reads and writes in codegen, synthetic bytecode,
+  bytecode effects and handlers. Test an empty argument window, a method
+  pair and the three `DictNextEntry` outputs. Check implicit parameter
+  ranges ascend and implicit local ranges descend.
 - [ ] Test narrow and wide operands at `p125`/+127, `p126`/+128,
   `r123`/−128 and `r124`/−129. Check continuation prefixes and retry PCs.
   Verify that adding a parameter leaves local register numbers unchanged.

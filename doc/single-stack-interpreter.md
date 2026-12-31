@@ -99,9 +99,21 @@ Adding a parameter leaves all existing local and temporary offsets intact.
 Keep scope storage dense. Resolve each binding to a parameter or local
 index and assign its signed register when generating bytecode. A scope
 lookup that reports a missing name must be handled before forming a
-register. Allocate temporaries downwards. For example, three arguments
-starting at register −7 occupy −7, −8 and −9 in evaluation order.
-Binding copies them into the callee's +2, +3 and +4 slots in that order.
+register.
+
+**All explicit bytecode register ranges consist of temporaries and
+descend.** When an instruction names the first register of a range,
+element `i` is always `first - i`, whether the opcode fixes the count or
+an operand supplies it. This applies to reads and writes, including
+argument windows, method pairs and the three outputs of `DictNextEntry`.
+For example, three arguments starting at −7 occupy −7, −8 and −9 in
+evaluation order. Binding copies them into the callee's +2, +3 and +4
+slots in that order.
+
+Single-register operands can still name parameters or locals. Instructions
+that implicitly visit a frame region know its direction. For example,
+`CallIntrinsic*` reads parameters upwards and `CopyFreeVars` initializes
+locals downwards.
 
 ### Where C++ gives up the stack
 
@@ -958,8 +970,9 @@ continuation pair participates in the `Enter` clear.
 
 - Remove the [logical register conversions](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/bytecode/code_object.h#L658-L683)
   from the builder, decoder, disassembler and JIT. Use [signed register
-  numbers](#bytecode-registers-are-frame-offsets) throughout. Walk parameter
-  spans with `first + i` and local or temporary spans with `first - i`.
+  numbers](#bytecode-registers-are-frame-offsets) throughout. Assert in the
+  builder that every nonempty explicit range lies entirely within allocated
+  temporaries. Enumerate its elements with `first - i` in bytecode effects.
   Short loads and stores use the same offsets as their explicit forms.
 - Test the [width selector](https://github.com/runehol/clovervm/blob/7ed0c5400b6af1f55ead562030c73b86fcecf644/src/bytecode/code_object_builder.cpp#L1467-L1503)
   at both signed byte boundaries. The default width reaches 126 parameters
