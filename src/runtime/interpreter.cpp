@@ -1173,9 +1173,10 @@ namespace cl
     }
 
 #if defined(__aarch64__)
-    static ALWAYSINLINE DispatchTableEntry published_jit_entry(
-        void *&dispatch, CodeObject *code_object, jit::JitCodeObject *jit_code)
+    static ALWAYSINLINE DispatchTableEntry
+    published_jit_entry(void *&dispatch, CodeObject *code_object)
     {
+        jit::JitCodeObject *jit_code = code_object->get_jit_code();
         if(jit_code != nullptr &&
            code_object->function_signature.n_parameters <=
                jit::MaxRegisterEntryParameters)
@@ -1199,10 +1200,11 @@ namespace cl
                 code_object->publish_jit_code(compilation.value());
             }
         }
-        if(DispatchTableEntry entry = published_jit_entry(
-               dispatch, code_object, code_object->get_jit_code()))
+        // Enter has initialized this frame and advanced the PC. Only a
+        // subsequent invocation can select the newly published code.
+        if(unlikely(thread->safepoint_requested()))
         {
-            MUSTTAIL return entry(ARGS);
+            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
         }
         START(0);
         COMPLETE();
@@ -1226,16 +1228,8 @@ namespace cl
                            new_fp);
 
 #if defined(__aarch64__)
-        jit::JitCodeObject *jit_code = code_object->get_jit_code();
-        if constexpr(jit::JitTieringEnabled)
-        {
-            if(jit_code == nullptr && code_object->consume_jit_tiering_budget())
-            {
-                MUSTTAIL return op_compile_and_publish_jit_slow(ARGS);
-            }
-        }
         if(DispatchTableEntry entry =
-               published_jit_entry(dispatch, code_object, jit_code))
+               published_jit_entry(dispatch, code_object))
         {
             MUSTTAIL return entry(ARGS);
         }
@@ -3348,6 +3342,16 @@ namespace cl
             slots[1] = empty;
             slots += 2;
         }
+#if defined(__aarch64__)
+        if constexpr(jit::JitTieringEnabled)
+        {
+            if(unlikely(code_object->consume_jit_tiering_budget()))
+            {
+                pc += instr_len;
+                MUSTTAIL return op_compile_and_publish_jit_slow(ARGS);
+            }
+        }
+#endif
         if(unlikely(thread->safepoint_requested()))
         {
             pc += instr_len;

@@ -49,7 +49,11 @@ namespace cl
             CL_TRY(handler.resolve());
             CL_TRY(code.emit_return_exception_marker_to_native(0));
         }
-        return code.finalize();
+        // Native entry runs this adapter directly, bypassing managed tier
+        // selection. It must never spend a tiering budget in Enter.
+        CodeObject *adapter = CL_TRY(code.finalize());
+        adapter->jit_tiering_budget = 0;
+        return Expected<CodeObject *>::ok(adapter);
     }
 
 }  // namespace cl

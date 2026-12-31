@@ -2870,24 +2870,38 @@ def check_errors():
             ASSERT_TRUE(fixture.jit_compile(L"collect"));
         }
 
-        // With automatic tiering this very call must compile and enter the
-        // body. An explicit publication follows the same entry path.
         ThreadState *thread = fixture.thread();
-        thread->get_machine()->clear_safepoint_request();
-        thread->set_trace_interpreter_instructions(true);
-        testing::internal::CaptureStderr();
-        Value result = fixture.call(L"invoke");
-        std::string trace = testing::internal::GetCapturedStderr();
-        thread->set_trace_interpreter_instructions(false);
-        EXPECT_NE(std::string::npos, trace.find(">>> enter invoke\n")) << trace;
+        std::string trace;
+        auto invoke = [&]() {
+            thread->get_machine()->clear_safepoint_request();
+            thread->set_trace_interpreter_instructions(true);
+            testing::internal::CaptureStderr();
+            Value result = fixture.call(L"invoke");
+            trace = testing::internal::GetCapturedStderr();
+            thread->set_trace_interpreter_instructions(false);
+            EXPECT_NE(std::string::npos, trace.find(">>> enter invoke\n"))
+                << trace;
+            ASSERT_TRUE(has_native_layout<Tuple>(result));
+            Tuple *arguments = native_cast<Tuple>(result);
+            ASSERT_EQ(1u, arguments->size());
+            EXPECT_EQ(Value::from_smi(42), arguments->item_unchecked(0));
+            EXPECT_TRUE(fixture.is_jit_compiled(L"collect"));
+            EXPECT_EQ(destinations, cache.keyword_destinations.get());
+            EXPECT_EQ(keyword_adaptation_entry(FunctionCallAdaptation::Full),
+                      cache.adaptation_entry);
+        };
+
+        if constexpr(JitTieringEnabled)
+        {
+            // The threshold call publishes while executing Enter.
+            invoke();
+            EXPECT_NE(std::string::npos, trace.find(">>> enter collect\n"))
+                << trace;
+        }
+        // Both explicit and automatic publication affect the next call.
+        invoke();
         EXPECT_EQ(std::string::npos, trace.find(">>> enter collect\n"))
             << trace;
-        ASSERT_TRUE(has_native_layout<Tuple>(result));
-        Tuple *arguments = native_cast<Tuple>(result);
-        ASSERT_EQ(1u, arguments->size());
-        EXPECT_EQ(Value::from_smi(42), arguments->item_unchecked(0));
-        EXPECT_TRUE(fixture.is_jit_compiled(L"collect"));
-        EXPECT_EQ(destinations, cache.keyword_destinations.get());
     }
 
     TEST(AArch64Execution, CompilesBytecodeThroughJitCompiler)
