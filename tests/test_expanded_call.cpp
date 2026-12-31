@@ -840,6 +840,8 @@ def f(a): return a
     InlineCacheTables copied = code->inline_caches;
     auto &clone = copied.expanded_call_caches[0];
     ASSERT_NE(nullptr, clone.binding_plan);
+    ASSERT_NE(nullptr, cache().adaptation_entry);
+    EXPECT_EQ(cache().adaptation_entry, clone.adaptation_entry);
     EXPECT_NE(cache().binding_plan.get(), clone.binding_plan.get());
     EXPECT_EQ(cache().binding_plan->keyword_names[0].value(),
               clone.binding_plan->keyword_names[0].value());
@@ -847,9 +849,11 @@ def f(a): return a
               clone.binding_plan->plan.keyword_destinations);
     ExpandedCallInlineCache assigned;
     assigned = clone;
+    EXPECT_EQ(clone.adaptation_entry, assigned.adaptation_entry);
     EXPECT_NE(assigned.binding_plan.get(), clone.binding_plan.get());
     BytecodeDecoder decoder(*code);
     code->inline_caches.clear();
+    EXPECT_EQ(nullptr, cache().adaptation_entry);
     EXPECT_EQ(nullptr, cache().binding_plan);
     EXPECT_TRUE(expanded_call_cached_plan_matches(
         context.thread(), *clone.binding_plan, 0,
@@ -917,6 +921,65 @@ def collect(*args, **kwargs): return kwargs['a'] + 10
     EXPECT_EQ(nullptr, cache().binding_plan);
     EXPECT_EQ(Value::from_smi(3), call());
     EXPECT_NE(nullptr, cache().binding_plan);
+}
+
+TEST_F(ExpandedCallExecution, SameFunctionReselectsEntryWhenReceiverChanges)
+{
+    load(LR"(
+def collect(*args, **kw): return args
+class Bound: m = collect
+class Unbound: pass
+bound = Bound()
+unbound = Unbound()
+unbound.m = collect
+values = (1, 2)
+def invoke(obj): return obj.m(*values)
+(invoke, bound, unbound, values, collect)
+)");
+    auto invoke = [&](size_t index) {
+        return context.thread()->call_clovervm_function(
+            TValue<Function>::from_value_assumed(input(0)), input(index));
+    };
+    auto &site = input(0)
+                     .get_ptr<Function>()
+                     ->code_object.extract()
+                     ->inline_caches.expanded_call_caches.at(0);
+    EXPECT_EQ(input(3), invoke(2));
+    AdaptationEntry direct = site.adaptation_entry;
+    ASSERT_NE(nullptr, direct);
+    EXPECT_EQ(nullptr, site.binding_plan);
+    EXPECT_EQ(input(4).get_ptr<Function>(), site.function);
+
+    for(int i = 0; i < 2; ++i)
+    {
+        Value result = invoke(1);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *args = result.get_ptr<Tuple>();
+        ASSERT_EQ(3, args->size());
+        EXPECT_EQ(input(1), args->item_unchecked(0));
+        EXPECT_EQ(Value::from_smi(1), args->item_unchecked(1));
+        EXPECT_EQ(Value::from_smi(2), args->item_unchecked(2));
+        EXPECT_EQ(input(4).get_ptr<Function>(), site.function);
+        EXPECT_NE(direct, site.adaptation_entry);
+        EXPECT_NE(nullptr, site.binding_plan);
+    }
+    EXPECT_EQ(input(3), invoke(2));
+    EXPECT_EQ(direct, site.adaptation_entry);
+    EXPECT_EQ(nullptr, site.binding_plan);
+}
+
+TEST_F(ExpandedCallExecution, CallableInstancePrependsItselfBeforePackingArgs)
+{
+    load(LR"(
+class C:
+    def __call__(*args, **kw): return args[0]
+(C(), (), {})
+)");
+    for(int i = 0; i < 2; ++i)
+    {
+        EXPECT_EQ(input(0), call());
+        EXPECT_NE(nullptr, cache().binding_plan);
+    }
 }
 
 TEST_F(ExpandedCallExecution, CachedCallableStillBindsChangingCountsAndNames)
@@ -1343,26 +1406,6 @@ source = {'x': 3}
 result = obj.m(*values, **source)
 assert result[0] is values
 assert result[1] is not source and result[1]['x'] == 3
-True
-)");
-}
-
-TEST_F(ExpandedCallSyntax,
-       MethodPureCollectorsIncludeSelfAndHandleUnboundTargets)
-{
-    run(LR"(
-def collect(*args, **kw): return args, kw
-class Bound: m = collect
-class Unbound: pass
-bound = Bound()
-unbound = Unbound()
-unbound.m = collect
-values = (1, 2)
-def call(obj): return obj.m(*values)
-result = call(bound)
-assert result[0][0] is bound and result[0][1:] == values
-assert call(unbound)[0] is values
-assert call(bound)[0][0] is bound
 True
 )");
 }
