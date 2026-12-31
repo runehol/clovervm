@@ -882,6 +882,9 @@ adjustments, as in [glibc's longjmp](https://codebrowser.dev/glibc/glibc/sysdeps
 
 ## Proposed migration order
 
+Track the work and verification for each stage in the
+[single-stack implementation plan](single-stack-implementation-plan.md).
+
 1. **Prepare independently.** Keep the caller temporaries from #437. Test the
    reservation and binder pairs, frame projections, recovery moves and
    version lookup in isolation. Probe each port's handler prologues and
