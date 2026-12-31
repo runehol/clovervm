@@ -1451,6 +1451,53 @@ check(obj.collect, obj)
 )"));
 }
 
+TEST(Interpreter, fixed_positional_entries_preserve_argument_order_and_resume)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    StackRoot<> invoke(thread, context.run_file(LR"(
+def zero(): return 0
+def one(a): return a
+def two(a, b): return 10*a + b
+def three(a, b, c): return 100*a + 10*b + c
+def four(a, b, c, d=9): return 1000*a + 100*b + 10*c + d
+def five(a, b, c, d, e): return 10000*a + 1000*b + 100*c + 10*d + e
+
+def invoke():
+    return (zero(), one(1), two(1, 2), three(1, 2, 3),
+            four(1, 2, 3, 4), five(1, 2, 3, 4, 5), four(1, 2, 3))
+invoke
+)"));
+    ASSERT_TRUE(has_native_layout<Function>(invoke.value()));
+    for(int pass = 0; pass < 2; ++pass)
+    {
+        Value result = thread->call_clovervm_function(
+            TValue<Function>::from_value_assumed(invoke.value()));
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        constexpr int expected[] = {0, 1, 12, 123, 1234, 12345, 1239};
+        ASSERT_EQ(std::size(expected), values->size());
+        for(size_t i = 0; i < std::size(expected); ++i)
+            EXPECT_EQ(Value::from_smi(expected[i]), values->item_unchecked(i));
+    }
+
+    const auto &caches = native_cast<Function>(invoke.value())
+                             ->code_object.extract()
+                             ->inline_caches.function_call_caches;
+    ASSERT_EQ(7u, caches.size());
+    AdaptationEntry generic =
+        positional_adaptation_entry(FunctionCallAdaptation::FixedArity);
+    for(size_t i = 0; i <= 4; ++i)
+    {
+        EXPECT_NE(generic, caches[i].adaptation_entry);
+        EXPECT_EQ(FunctionCallAdaptation::FixedArity,
+                  adaptation_kind(caches[i].adaptation_entry));
+    }
+    EXPECT_EQ(generic, caches[5].adaptation_entry);
+    EXPECT_EQ(positional_adaptation_entry(FunctionCallAdaptation::Defaultable),
+              caches[6].adaptation_entry);
+}
+
 TEST(Interpreter, positional_cache_reselects_binder_after_call_invalidation)
 {
     test::VmTestContext context;
@@ -16988,6 +17035,9 @@ pair
         {
             EXPECT_EQ(CallTargetGuardKind::ExactCallable,
                       caches[index + i].guard.kind);
+            EXPECT_EQ(
+                positional_adaptation_entry(FunctionCallAdaptation::FixedArity),
+                caches[index + i].adaptation_entry);
             EXPECT_EQ(FunctionCallAdaptation::FixedArity,
                       adaptation_kind(caches[index + i].adaptation_entry));
         }

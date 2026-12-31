@@ -110,6 +110,24 @@ namespace cl
 #undef CL_IMPLICIT_RESERVATION
 #undef CL_RESERVATION
 
+    // The fused reservation stubs read the signed first register and save
+    // the next PC directly from the narrow CallPositional encoding.
+    static constexpr auto &NarrowPositional =
+        bytecode_info(Bytecode::CallPositional).format_info();
+    static_assert(NarrowPositional.operand_offset(1) == 2 &&
+                  NarrowPositional.operand_width(1) == 1 &&
+                  NarrowPositional.length() == 5 && FrameAlignmentBytes == 16);
+
+    extern "C" INTERP_CC Value reserve_fixed_0(PARAMS);
+    extern "C" INTERP_CC Value reserve_fixed_1(PARAMS);
+    extern "C" INTERP_CC Value reserve_fixed_2(PARAMS);
+    extern "C" INTERP_CC Value reserve_fixed_3(PARAMS);
+    extern "C" INTERP_CC Value reserve_fixed_4(PARAMS);
+
+    static constexpr AdaptationEntry FixedPositionalEntries[] = {
+        reserve_fixed_0, reserve_fixed_1, reserve_fixed_2, reserve_fixed_3,
+        reserve_fixed_4};
+
     [[maybe_unused]] static ALWAYSINLINE bool is_stack_frame_aligned(Value *fp)
     {
         return (reinterpret_cast<uintptr_t>(fp) % FrameAlignmentBytes) == 0;
@@ -1134,6 +1152,7 @@ namespace cl
                                                          n_bound_args));
     }
 
+    template <const BytecodeFormatInfo &Layout>
     [[nodiscard]] static Expected<void>
     build_and_populate_positional_call_cache(ThreadState *thread,
                                              CodeObject *owner,
@@ -1150,6 +1169,13 @@ namespace cl
         cache.guard = target.guard;
         cache.function = target.function.extract();
         cache.adaptation_entry = positional_adaptation_entry(adaptation);
+        if constexpr(&Layout == &NarrowPositional)
+        {
+            if(adaptation == FunctionCallAdaptation::FixedArity &&
+               target.receiver_binding == ReceiverBinding::None &&
+               n_args < std::size(FixedPositionalEntries))
+                cache.adaptation_entry = FixedPositionalEntries[n_args];
+        }
         cache.receiver_binding = target.receiver_binding;
         cache.n_args = n_args;
         return Expected<void>::ok();
@@ -5542,7 +5568,7 @@ namespace cl
             MUSTTAIL return op_call_generic<Layout, Bytecode::CallPositional>(
                 ARGS);
         }
-        INTERP_TRY(build_and_populate_positional_call_cache(
+        INTERP_TRY(build_and_populate_positional_call_cache<Layout>(
             thread, code_object, cache, *target, n_args));
         Value receiver = call_receiver(callable, cache.receiver_binding,
                                        Value::not_present());
@@ -5829,7 +5855,7 @@ namespace cl
                 {
                     MUSTTAIL return op_call_generic<Layout, Op>(ARGS);
                 }
-                INTERP_TRY(build_and_populate_positional_call_cache(
+                INTERP_TRY(build_and_populate_positional_call_cache<Layout>(
                     thread, code_object, cache, *target, n_args));
             }
             self = call_receiver(callable, cache.receiver_binding, self);
@@ -7183,6 +7209,9 @@ namespace cl
         return FunctionCallAdaptation::name;
 #include "object_model/function_call_adaptation.def"
 #undef CL_FUNCTION_CALL_ADAPTATION
+        for(AdaptationEntry fixed: FixedPositionalEntries)
+            if(entry == fixed)
+                return FunctionCallAdaptation::FixedArity;
         assert(false && "unknown call adaptation entry");
         __builtin_unreachable();
     }
