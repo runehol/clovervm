@@ -746,9 +746,8 @@ namespace cl
     {
         for(const auto &thread: threads)
         {
-            thread->visit_published_root_slots(add_root);
-            visit_managed_frame_root_slots(*thread, thread->published_frame(),
-                                           add_root);
+            if(const NativeStackWalk *walk = thread->published_walk())
+                visit_native_stack_root_slots(*walk, add_root);
             thread->visit_native_root_slots(add_root);
             thread->visit_persistent_root_slots(add_root);
         }

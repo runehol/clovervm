@@ -200,9 +200,14 @@ namespace cl
         {
             return trace_interpreter_frame_ptr_;
         }
-        void set_trace_interpreter_frame(Value *fp)
+        Value *trace_interpreter_caller() const
+        {
+            return trace_interpreter_caller_;
+        }
+        void set_trace_interpreter_frame(Value *fp, Value *caller)
         {
             trace_interpreter_frame_ptr_ = fp;
+            trace_interpreter_caller_ = caller;
         }
         [[nodiscard]] Value call_value_positional(Value callable,
                                                   const Value *args,
@@ -272,7 +277,6 @@ namespace cl
         {
             return safepoint_requests_->pending();
         }
-        // Native callers must already have published the managed frame chain.
         // Collection may move objects. Reload live references from traced
         // slots.
         ALWAYSINLINE void poll_safepoint()
@@ -519,10 +523,6 @@ namespace cl
         static constexpr size_t transition_execution_context_offset();
 
     private:
-        template <typename ArgumentAt>
-        [[nodiscard]] Value
-        call_value_with_positional_arguments(Value callable, uint32_t n_args,
-                                             ArgumentAt argument_at);
         friend class VirtualMachine;
         friend class root_detail::StackOwned;
         friend class root_detail::RegisteredOwned;
@@ -575,6 +575,7 @@ namespace cl
         root_detail::StackOwned *stack_roots_ = nullptr;
         DispatchTable *active_dispatch_;
         Value *trace_interpreter_frame_ptr_ = nullptr;
+        Value *trace_interpreter_caller_ = nullptr;
         // Permanent root frame for this thread's Clover frame chain.
         Value *clover_frame_sentinel_ptr = nullptr;
 

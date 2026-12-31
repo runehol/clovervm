@@ -177,11 +177,14 @@ namespace cl
                                         const uint8_t *pc,
                                         CodeObject *code_object)
     {
+        StackRoot<> live(this, accumulator);
+        auto record =
+            PublishedFrameState::interpreter(fp, pc, *code_object, accumulator);
         machine->run_safepoint_callback_for_testing(
             this, accumulator, fp, code_object,
-            code_object->offset_for_interpreted_pc(pc), published_frame_);
+            code_object->offset_for_interpreted_pc(pc), record);
         service_safepoint();
-        return published_frame_.accumulator_or_not_present;
+        return live.value();
     }
 
     class ThreadState::StackWalkScope
@@ -236,17 +239,18 @@ namespace cl
     Value ThreadState::call_value_positional(Value callable, const Value *args,
                                              uint32_t n_args)
     {
-        return call_value_with_positional_arguments(
-            callable, n_args, [args](uint32_t index) { return args[index]; });
+        ActivationScope activation_scope(this);
+        CodeObject *adapter =
+            CL_TRY(machine->clover_function_entry_adapter(this, n_args));
+        return run_interpreter(callable, args, n_args, adapter, this);
     }
 
     Value ThreadState::call_value_positional(Value callable, uint32_t n_args,
                                              Value arg0, Value arg1)
     {
         assert(n_args <= 2);
-        return call_value_with_positional_arguments(
-            callable, n_args,
-            [arg0, arg1](uint32_t index) { return index == 0 ? arg0 : arg1; });
+        Value args[] = {arg0, arg1};
+        return call_value_positional(callable, args, n_args);
     }
 
     void ThreadState::link_native_entry_frame(Value *fp, CodeObject *code) const
@@ -275,26 +279,6 @@ namespace cl
         Value *fp = published_frame_.frame_pointer;
         return fp == clover_frame_sentinel() ? fp
                                              : published_frame_.frame_low();
-    }
-
-    template <typename ArgumentAt>
-    Value ThreadState::call_value_with_positional_arguments(
-        Value callable, uint32_t n_args, ArgumentAt argument_at)
-    {
-        ActivationScope activation_scope(this);
-        CodeObject *adapter =
-            CL_TRY(machine->clover_function_entry_adapter(this, n_args));
-        Value *caller_low = clover_frame_frontier();
-        Value *adapter_fp = adapter->interpreter_frame_pointer(caller_low);
-        link_native_entry_frame(adapter_fp, adapter);
-
-        adapter_fp[parameter_register(0)] = callable;
-        for(uint32_t arg_idx = 0; arg_idx < n_args; ++arg_idx)
-        {
-            adapter_fp[parameter_register(arg_idx + 1)] = argument_at(arg_idx);
-        }
-
-        return run_interpreter(adapter_fp, adapter, 0, this);
     }
 
     Value ThreadState::call_clovervm_function(TValue<Function> function)

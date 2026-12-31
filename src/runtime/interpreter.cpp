@@ -99,8 +99,9 @@ namespace cl
     static_assert(sizeof(CodeObject::interpreter_below_fp_slots) == 4);
     static_assert(sizeof(Function::code_object) == sizeof(Value));
 
-    // The managed stack still dispatches directly to the binders. Native
-    // reservation stubs will branch to the same symbols with the same ABI.
+    extern "C" INTERP_CC Value cl_interpreter_call(PARAMS);
+    extern "C" INTERP_CC Value cl_interpreter_return(PARAMS);
+
 #define CL_RESERVATION(reservation, binder)                                    \
     extern "C" INTERP_CC Value reservation(PARAMS);                            \
     extern "C" INTERP_CC Value binder(PARAMS);
@@ -147,9 +148,7 @@ namespace cl
         assert(thread->has_pending_exception());
         ExceptionalTarget target =
             resolve_exceptional_frame_exit(fp, pc, code_object);
-        // Managed frames need no machine stack adjustment. Native dispatch
-        // will tail-call cl_interpreter_catch with these same arguments.
-        MUSTTAIL return op_dispatch_catch(
+        MUSTTAIL return cl_interpreter_catch(
             std::bit_cast<Value>(target.discarded_frames), target.fp,
             target.interpreted_pc, dispatch, target.code_object, thread);
     }
@@ -237,8 +236,8 @@ namespace cl
         (void)thread->set_pending_builtin_exception_string(
             L"SystemError",
             L"exception marker native return without pending exception");
-        thread->restore_native_caller(fp);
-        return Value::exception_marker();
+        accumulator = Value::exception_marker();
+        MUSTTAIL return cl_interpreter_return(ARGS);
     }
 
     static RegisterIndex local_slot_for_error(const CodeObject *code_object,
@@ -380,29 +379,9 @@ namespace cl
                       sizeof(Value) * kDefaultFactoryInlineSlotCount <=
                   kObjectCacheLineBytes - kObjectCacheLineStartOffset);
 
-    static ALWAYSINLINE void link_managed_caller(Value *fp,
-                                                 const uint8_t *continuation_pc,
-                                                 Value *destination)
+    static ALWAYSINLINE void save_continuation(Value *fp, const uint8_t *pc)
     {
-        Value *new_fp = destination - FrameAboveFpSlots;
-        assert(is_stack_frame_aligned(new_fp));
-        fp[FrameHeaderSavedPcOffset] =
-            encode_frame_payload_ptr(continuation_pc);
-        new_fp[FrameHeaderPreviousFpOffset] = encode_frame_payload_ptr(fp);
-    }
-
-    static ALWAYSINLINE void enter_linked_frame(Value *&fp, const uint8_t *&pc,
-                                                CodeObject *&code_object,
-                                                CodeObject *callee,
-                                                Value *new_fp)
-    {
-        new_fp[FrameHeaderCompiledReturnPcOffset] = Value::not_present();
-        new_fp[FrameHeaderCodeObjectOffset] = Value::from_oop(callee);
-        new_fp[FrameHeaderSavedPcOffset] = Value::not_present();
-
-        fp = new_fp;
-        code_object = callee;
-        pc = callee->code.data();
+        fp[FrameHeaderSavedPcOffset] = encode_frame_payload_ptr(pc);
     }
 
     static ALWAYSINLINE void load_bytecode_state(Value *fp, const uint8_t *&pc,
@@ -424,13 +403,6 @@ namespace cl
     static ALWAYSINLINE Value *continuation_slots(Value *fp)
     {
         return fp + FrameHeaderContinuationOffset;
-    }
-
-    static ALWAYSINLINE void publish_native_frame(ThreadState *thread,
-                                                  Value *fp,
-                                                  CodeObject *code_object)
-    {
-        thread->publish_native_frame(fp, Value::from_oop(code_object));
     }
 
     template <typename Invoke>
@@ -461,10 +433,6 @@ namespace cl
         const uint32_t offset = code_object->offset_for_interpreted_pc(pc);
         StackHeapRoot<CodeObject> code_root(thread, code_object);
         StackRoot<> accumulator_root(thread, accumulator);
-        // Outgoing call operands still occupy ordinary caller slots here.
-        // The native adapter starts below that live frame extent and restores
-        // this frontier on both normal and exceptional return.
-        publish_native_frame(thread, fp, code_object);
         auto result = callback();
         code_object = code_root.get();
         accumulator = accumulator_root.value();
@@ -528,8 +496,6 @@ namespace cl
                                              CodeObject *code_object,
                                              Value accumulator)
     {
-        thread->publish_safepoint(PublishedFrameState::interpreter(
-            fp, pc, *code_object, accumulator));
         return thread->handle_safepoint(accumulator, fp, pc, code_object);
     }
 
@@ -1032,25 +998,8 @@ namespace cl
     }
 
 #if defined(__aarch64__)
-    static ALWAYSINLINE DispatchTableEntry
-    published_jit_entry(void *&dispatch, CodeObject *code_object)
-    {
-        jit::JitCodeObject *jit_code = code_object->get_jit_code();
-        if(jit_code != nullptr &&
-           code_object->function_signature.n_parameters <=
-               jit::MaxRegisterEntryParameters)
-        {
-            dispatch = reinterpret_cast<void *>(
-                jit_code->entry().bits_for_indirect_target());
-            return reinterpret_cast<DispatchTableEntry>(
-                jit_code->interpreter_tail_entry_thunk()
-                    .bits_for_indirect_target());
-        }
-        return nullptr;
-    }
-
-    [[maybe_unused]] NOINLINE static INTERP_CC Value
-    op_compile_and_publish_jit_slow(PARAMS)
+    [[maybe_unused]] NOINLINE static INTERP_CC
+        Value op_compile_and_publish_jit_slow(PARAMS)
     {
         {
             auto compilation = jit::compile_jit_code(*thread, *code_object);
@@ -1075,27 +1024,6 @@ namespace cl
         TValue<Function> function;
         Value *arguments;
     };
-
-    // Second musttail. The caller has saved its continuation and linked
-    // the frame immediately below the bound argument vector, even at arity 0.
-    NOINLINE static INTERP_CC Value op_invoke_function(PARAMS)
-    {
-        assert(pc == nullptr && code_object == nullptr);
-        Function *function = native_cast<Function>(accumulator);
-        Value *new_fp = fp - FrameAboveFpSlots;
-        enter_linked_frame(fp, pc, code_object, function->code_object.extract(),
-                           new_fp);
-
-#if defined(__aarch64__)
-        if(DispatchTableEntry entry =
-               published_jit_entry(dispatch, code_object))
-        {
-            MUSTTAIL return entry(ARGS);
-        }
-#endif
-        START(0);
-        COMPLETE();
-    }
 
     static ALWAYSINLINE uint32_t bound_positional_count(uint32_t n_args,
                                                         ReceiverBinding binding)
@@ -1541,9 +1469,8 @@ namespace cl
         copy_positional_arguments(destination, args, n_positional);
     }
 
-    // Managed-stack equivalent of the implicit reservation stubs. Link the
-    // caller while its FP is still available. Tail-call the binder immediately
-    // after this point: fp and code_object now carry opaque operand bits.
+    // Save the continuation before repurposing the FP and code registers.
+    // The reservation stub supplies the destination in the PC register.
     static ALWAYSINLINE DispatchTableEntry prepare_implicit_call(
         Value &accumulator, Value *&fp, const uint8_t *&pc, void *&dispatch,
         CodeObject *&code_object, TValue<Function> function,
@@ -1552,21 +1479,16 @@ namespace cl
     {
         assert(function.extract()->accepts_positional_only_call_arity(
             args.size()));
-        CodeObject *callee = function.extract()->code_object.extract();
-        Value *destination =
-            callee->reserve_arguments(code_object->interpreter_frame_low(fp));
-        link_managed_caller(fp, continuation_pc, destination);
-
+        save_continuation(fp, continuation_pc);
         accumulator = args.values[0];
         fp = std::bit_cast<Value *>(args.values[1]);
-        pc = std::bit_cast<const uint8_t *>(destination);
         dispatch = function.extract();
         code_object = std::bit_cast<CodeObject *>(args.values[2]);
         switch(adaptation)
         {
 #define CL_FUNCTION_CALL_ADAPTATION(name, suffix)                              \
     case FunctionCallAdaptation::name:                                         \
-        return op_bind_implicit_##suffix;
+        return reserve_implicit_##suffix;
 #include "object_model/function_call_adaptation.def"
 #undef CL_FUNCTION_CALL_ADAPTATION
         }
@@ -1585,8 +1507,8 @@ namespace cl
 
         bind_positional_arguments(thread, function, args, Kind, destination);
 
-        MUSTTAIL return op_invoke_function(function.raw_value(), destination,
-                                           nullptr, dispatch, nullptr, thread);
+        MUSTTAIL return cl_interpreter_call(function.raw_value(), destination,
+                                            nullptr, dispatch, nullptr, thread);
     }
 
     static ALWAYSINLINE void bind_keyword_arguments(
@@ -1668,7 +1590,7 @@ namespace cl
         bind_keyword_arguments(thread, fun, cache, adaptation, args,
                                fp + first_kw_value_reg, code_object,
                                keyword_names_idx, destination);
-        link_managed_caller(fp, pc + instr_len, destination);
+        save_continuation(fp, pc + instr_len);
         return {fun, destination};
     }
 
@@ -1697,8 +1619,8 @@ namespace cl
             !cache.has_method_receiver &&
                     target.receiver_binding == ReceiverBinding::None &&
                     accepts_expanded_containers(target.function)
-                ? op_adapt_expanded_direct
-                : op_adapt_expanded_general;
+                ? reserve_expanded_direct
+                : reserve_expanded_general;
     }
 
     struct ExpandedArguments
@@ -1764,7 +1686,7 @@ namespace cl
                                              *plan, destination);
             function = live_function.value();
         }
-        link_managed_caller(fp, pc + instr_len, destination);
+        save_continuation(fp, pc + instr_len);
         return {function, destination};
     }
 
@@ -1926,7 +1848,6 @@ namespace cl
                 {
                     install_operator_cache_if_cacheable(thread, code_object,
                                                         cache, descriptor);
-                    publish_native_frame(thread, fp, code_object);
                     accumulator = descriptor.cache_entry.trusted_handler.binary(
                         thread, operand0, operand1);
                     assert(!accumulator.is_not_implemented_singleton());
@@ -1974,7 +1895,6 @@ namespace cl
                 {
                     install_operator_cache_if_cacheable(thread, code_object,
                                                         cache, descriptor);
-                    publish_native_frame(thread, fp, code_object);
                     accumulator =
                         descriptor.cache_entry.trusted_handler.ternary(
                             thread, operand0, operand1, operand2);
@@ -2040,7 +1960,6 @@ namespace cl
                 {
                     install_operator_cache_if_cacheable(thread, code_object,
                                                         cache, descriptor);
-                    publish_native_frame(thread, fp, code_object);
                     accumulator = descriptor.cache_entry.trusted_handler.unary(
                         thread, operand0);
                     if(unlikely(accumulator.is_exception_marker()))
@@ -2083,7 +2002,6 @@ namespace cl
                 {
                     install_membership_cache_if_cacheable(thread, code_object,
                                                           cache, descriptor);
-                    publish_native_frame(thread, fp, code_object);
                     accumulator = descriptor.cache_entry.trusted_handler.binary(
                         thread, container, needle);
                     if(unlikely(accumulator.is_exception_marker()))
@@ -2181,7 +2099,6 @@ namespace cl
         {
             if(!cache.trusted_handler.is_null())
             {
-                publish_native_frame(thread, fp, code_object);
                 accumulator =
                     cache.trusted_handler.binary(thread, operand0, operand1);
                 assert(!accumulator.is_not_implemented_singleton());
@@ -2239,7 +2156,6 @@ namespace cl
         {
             if(!cache.trusted_handler.is_null())
             {
-                publish_native_frame(thread, fp, code_object);
                 accumulator = cache.trusted_handler.ternary(thread, operand0,
                                                             operand1, operand2);
                 assert(!accumulator.is_not_implemented_singleton());
@@ -2286,7 +2202,6 @@ namespace cl
         {
             if(!cache.trusted_handler.is_null())
             {
-                publish_native_frame(thread, fp, code_object);
                 accumulator =
                     cache.trusted_handler.binary(thread, operand0, operand1);
                 if(unlikely(accumulator.is_exception_marker()))
@@ -2330,7 +2245,6 @@ namespace cl
         {
             if(!cache.trusted_handler.is_null())
             {
-                publish_native_frame(thread, fp, code_object);
                 accumulator = cache.trusted_handler.ternary(thread, operand0,
                                                             operand1, operand2);
                 if(unlikely(accumulator.is_exception_marker()))
@@ -2406,7 +2320,6 @@ namespace cl
         {
             if(!cache.trusted_handler.is_null())
             {
-                publish_native_frame(thread, fp, code_object);
                 accumulator = cache.trusted_handler.unary(thread, operand0);
                 if(unlikely(accumulator.is_exception_marker()))
                 {
@@ -2438,7 +2351,6 @@ namespace cl
         {
             if(!cache.trusted_handler.is_null())
             {
-                publish_native_frame(thread, fp, code_object);
                 accumulator =
                     cache.trusted_handler.binary(thread, container, needle);
                 if(unlikely(accumulator.is_exception_marker()))
@@ -3175,6 +3087,7 @@ namespace cl
     {
         pc = code_object->code.data();
         assert(*pc == uint8_t(Bytecode::Enter));
+        dispatch = thread->active_dispatch();
         MUSTTAIL return op_enter<bytecode_info(Bytecode::Enter).format_info()>(
             ARGS);
     }
@@ -4715,7 +4628,6 @@ namespace cl
             // handler moves it. Use the same scanned slot as managed calls.
             if constexpr(preserve_receiver)
                 continuation_slots(fp)[-1] = receiver;
-            publish_native_frame(thread, fp, code_object);
             Value result = entry.trusted_handler.unary(thread, receiver);
             if(!result.is_exception_marker())
                 result = validate_truthiness_result(thread, result,
@@ -5208,7 +5120,7 @@ namespace cl
         }
         TValue<Function> function =
             thread->get_machine()->call_keyword_add_function();
-        MUSTTAIL return op_bind_add_keyword(
+        MUSTTAIL return reserve_add_keyword(
             key.raw_value(), fp, pc, function.extract(), code_object, thread);
     }
 
@@ -5224,8 +5136,8 @@ namespace cl
         destination[1] = fp[read_operand(pc, layout.operand(1))];
         destination[2] = accumulator;
         destination[3] = fp[read_operand(pc, layout.operand(3))];
-        link_managed_caller(fp, pc + layout.length(), destination);
-        MUSTTAIL return op_invoke_function(
+        save_continuation(fp, pc + layout.length());
+        MUSTTAIL return cl_interpreter_call(
             Value::from_oop(function), destination, nullptr,
             thread->active_dispatch(), nullptr, thread);
     }
@@ -5399,7 +5311,6 @@ namespace cl
         START(Layout.length());
         RegisterIndex reg = read_operand<Layout, 0>(pc);
         uint32_t n_items = read_operand<Layout, 1>(pc);
-        publish_native_frame(thread, fp, code_object);
         Expected<TValue<Dict>> dict =
             create_dict_literal(thread, fp, reg, n_items);
         if(unlikely(dict.has_exception()))
@@ -5422,10 +5333,7 @@ namespace cl
         }
         accumulator = built_class.value();
 
-        restore_frame_header(fp, pc, code_object);
-
-        START(0);
-        COMPLETE();
+        MUSTTAIL return cl_interpreter_return(ARGS);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -5563,7 +5471,6 @@ namespace cl
                    thread->get_exact_dict_string_key_shape() ||
                args.keywords.extract()->get_shape() ==
                    thread->get_exact_dict_general_shape());
-        publish_native_frame(thread, fp, code_object);
         if(unlikely(args.keywords.extract()->get_shape() !=
                     thread->get_exact_dict_string_key_shape()))
             return Expected<void>::raise_exception(thread, L"TypeError",
@@ -5587,14 +5494,14 @@ namespace cl
         assert(!method || fp[callable_reg - 1].is_not_present());
         if constexpr(Op == Bytecode::CallKeyword ||
                      Op == Bytecode::CallMethodKeyword)
-            entry = op_bind_uncached_keyword;
+            entry = reserve_uncached_keyword;
         else if constexpr(Op == Bytecode::CallExpanded ||
                           Op == Bytecode::CallMethodExpanded)
         {
             ExpandedArguments args = expanded_arguments(
                 fp, read_operand<Layout, 1>(pc), target.receiver);
             CL_TRY(validate_expanded_arguments(thread, fp, code_object, args));
-            entry = op_bind_uncached_expanded;
+            entry = reserve_uncached_expanded;
         }
         else
         {
@@ -5673,8 +5580,8 @@ namespace cl
                 function->call_signature.function.n_parameters));
         // The source already includes the receiver, defaults and any packed
         // *args and **kwargs. Only the physical order needs to change.
-        MUSTTAIL return op_adapt_fixed(Value::not_present(), fp, pc, function,
-                                       nullptr, thread);
+        MUSTTAIL return reserve_fixed(Value::not_present(), fp, pc, function,
+                                      nullptr, thread);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -5727,7 +5634,7 @@ namespace cl
         ExpandedArguments args =
             expanded_arguments(fp, read_operand<Layout, 1>(pc), receiver);
         INTERP_TRY(validate_expanded_arguments(thread, fp, code_object, args));
-        if(cache.adaptation_entry == op_adapt_expanded_general)
+        if(cache.adaptation_entry == reserve_expanded_general)
         {
             INTERP_TRY(
                 ensure_expanded_binding_plan(thread, code_object, cache, args));
@@ -5791,9 +5698,9 @@ namespace cl
         std::optional<BoundCall> call;
         INTERP_TRY(prepare_uncached_expanded_call(thread, fp, pc, code_object,
                                                   function, accumulator, call));
-        MUSTTAIL return op_invoke_function(call->function.raw_value(),
-                                           call->arguments, nullptr, dispatch,
-                                           nullptr, thread);
+        MUSTTAIL return cl_interpreter_call(call->function.raw_value(),
+                                            call->arguments, nullptr, dispatch,
+                                            nullptr, thread);
     }
 
     template <ExpandedCallAdaptation Binding>
@@ -5813,9 +5720,9 @@ namespace cl
             thread, fp, pc, code_object, function,
             expanded_arguments(fp, operands.containers, accumulator), plan,
             operands.length);
-        MUSTTAIL return op_invoke_function(call.function.raw_value(),
-                                           call.arguments, nullptr, dispatch,
-                                           nullptr, thread);
+        MUSTTAIL return cl_interpreter_call(call.function.raw_value(),
+                                            call.arguments, nullptr, dispatch,
+                                            nullptr, thread);
     }
 
     INTERP_CC Value op_adapt_expanded_direct(PARAMS)
@@ -6196,7 +6103,6 @@ namespace cl
                 {
                     install_operator_cache(thread, code_object, cache, entry);
                 }
-                publish_native_frame(thread, fp, code_object);
                 accumulator = invoke_special_method_trusted_handler<NUserArgs>(
                     thread, entry, fp, receiver_reg, receiver);
                 if(unlikely(accumulator.is_exception_marker()))
@@ -6236,7 +6142,6 @@ namespace cl
             code_object->inline_caches.operator_caches[cache_idx];
         assert(!cache.trusted_handler.is_null());
 
-        publish_native_frame(thread, fp, code_object);
         accumulator = invoke_special_method_trusted_handler<NUserArgs>(
             thread, cache, fp, receiver_reg, receiver);
         if(unlikely(accumulator.is_exception_marker()))
@@ -6300,7 +6205,6 @@ namespace cl
     {
         START(Layout.length());
         uint32_t target_idx = read_operand<Layout, 0>(pc);
-        publish_native_frame(thread, fp, code_object);
         accumulator =
             code_object->native_function_targets[target_idx].fixed0(thread);
         COMPLETE();
@@ -6311,7 +6215,6 @@ namespace cl
     {
         START(Layout.length());
         uint32_t target_idx = read_operand<Layout, 0>(pc);
-        publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed1(
             thread, get_native_arg(fp, code_object, 0));
         COMPLETE();
@@ -6322,7 +6225,6 @@ namespace cl
     {
         START(Layout.length());
         uint32_t target_idx = read_operand<Layout, 0>(pc);
-        publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed2(
             thread, get_native_arg(fp, code_object, 0),
             get_native_arg(fp, code_object, 1));
@@ -6334,7 +6236,6 @@ namespace cl
     {
         START(Layout.length());
         uint32_t target_idx = read_operand<Layout, 0>(pc);
-        publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed3(
             thread, get_native_arg(fp, code_object, 0),
             get_native_arg(fp, code_object, 1),
@@ -6347,7 +6248,6 @@ namespace cl
     {
         START(Layout.length());
         uint32_t target_idx = read_operand<Layout, 0>(pc);
-        publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed4(
             thread, get_native_arg(fp, code_object, 0),
             get_native_arg(fp, code_object, 1),
@@ -6361,7 +6261,6 @@ namespace cl
     {
         START(Layout.length());
         uint32_t target_idx = read_operand<Layout, 0>(pc);
-        publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed5(
             thread, get_native_arg(fp, code_object, 0),
             get_native_arg(fp, code_object, 1),
@@ -6376,7 +6275,6 @@ namespace cl
     {
         START(Layout.length());
         uint32_t target_idx = read_operand<Layout, 0>(pc);
-        publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed6(
             thread, get_native_arg(fp, code_object, 0),
             get_native_arg(fp, code_object, 1),
@@ -6392,7 +6290,6 @@ namespace cl
     {
         START(Layout.length());
         uint32_t target_idx = read_operand<Layout, 0>(pc);
-        publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed7(
             thread, get_native_arg(fp, code_object, 0),
             get_native_arg(fp, code_object, 1),
@@ -6409,7 +6306,6 @@ namespace cl
     {
         START(Layout.length());
         uint32_t target_idx = read_operand<Layout, 0>(pc);
-        publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
             code_object->native_function_targets[target_idx].extension0(&ctx));
@@ -6421,7 +6317,6 @@ namespace cl
     {
         START(Layout.length());
         uint32_t target_idx = read_operand<Layout, 0>(pc);
-        publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
             code_object->native_function_targets[target_idx].extension1(
@@ -6435,7 +6330,6 @@ namespace cl
     {
         START(Layout.length());
         uint32_t target_idx = read_operand<Layout, 0>(pc);
-        publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
             code_object->native_function_targets[target_idx].extension2(
@@ -6452,7 +6346,6 @@ namespace cl
     {
         START(Layout.length());
         uint32_t target_idx = read_operand<Layout, 0>(pc);
-        publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
             code_object->native_function_targets[target_idx].extension3(
@@ -6471,7 +6364,6 @@ namespace cl
     {
         START(Layout.length());
         uint32_t target_idx = read_operand<Layout, 0>(pc);
-        publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
             code_object->native_function_targets[target_idx].extension4(
@@ -6492,7 +6384,6 @@ namespace cl
     {
         START(Layout.length());
         uint32_t target_idx = read_operand<Layout, 0>(pc);
-        publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
             code_object->native_function_targets[target_idx].extension5(
@@ -6515,7 +6406,6 @@ namespace cl
     {
         START(Layout.length());
         uint32_t target_idx = read_operand<Layout, 0>(pc);
-        publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
             code_object->native_function_targets[target_idx].extension6(
@@ -6540,7 +6430,6 @@ namespace cl
     {
         START(Layout.length());
         uint32_t target_idx = read_operand<Layout, 0>(pc);
-        publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
             code_object->native_function_targets[target_idx].extension7(
@@ -6609,7 +6498,6 @@ namespace cl
                 }
             case RuntimeIntrinsic0::ImportStar:
                 {
-                    publish_native_frame(thread, fp, code_object);
                     accumulator = import_star(thread, code_object, accumulator);
                     if(unlikely(accumulator.is_exception_marker()))
                     {
@@ -6628,7 +6516,6 @@ namespace cl
         uint32_t name_idx = read_operand<Layout, 0>(pc);
         uint32_t level = read_operand<Layout, 1>(pc);
         Value fromlist = accumulator;
-        publish_native_frame(thread, fp, code_object);
         accumulator =
             import_name_from_code(thread, code_object,
                                   TValue<String>::from_value_assumed(
@@ -6646,7 +6533,6 @@ namespace cl
     {
         START(Layout.length());
         uint32_t name_idx = read_operand<Layout, 0>(pc);
-        publish_native_frame(thread, fp, code_object);
         accumulator = import_from(thread, accumulator,
                                   TValue<String>::from_value_assumed(
                                       code_object->constant_table[name_idx]));
@@ -6860,14 +6746,7 @@ namespace cl
     template <const BytecodeFormatInfo &>
     static INTERP_CC Value op_return(PARAMS)
     {
-        restore_frame_header(fp, pc, code_object);
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
-        START(0);
-        COMPLETE();
+        MUSTTAIL return cl_interpreter_return(ARGS);
     }
 
     NOINLINE static INTERP_CC Value op_return_or_raise_exception_slow(PARAMS)
@@ -6901,20 +6780,13 @@ namespace cl
             MUSTTAIL return op_return_or_raise_exception_slow(ARGS);
         }
 
-        restore_frame_header(fp, pc, code_object);
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-        START(0);
-        COMPLETE();
+        MUSTTAIL return cl_interpreter_return(ARGS);
     }
 
     template <const BytecodeFormatInfo &>
     static INTERP_CC Value op_return_to_native(PARAMS)
     {
-        thread->restore_native_caller(fp);
-        return accumulator;
+        MUSTTAIL return cl_interpreter_return(ARGS);
     }
 
     NOINLINE static INTERP_CC Value
@@ -6932,8 +6804,8 @@ namespace cl
             MUSTTAIL return op_return_exception_marker_to_native_slow(ARGS);
         }
 
-        thread->restore_native_caller(fp);
-        return Value::exception_marker();
+        accumulator = Value::exception_marker();
+        MUSTTAIL return cl_interpreter_return(ARGS);
     }
 
     template <OperandWidth Width> static INTERP_CC Value op_wide(PARAMS);
@@ -6985,7 +6857,8 @@ namespace cl
             fp[FrameHeaderPreviousFpOffset]);
     }
 
-    TraceFrameTransition classify_trace_frame_transition(Value *previous_fp,
+    TraceFrameTransition classify_trace_frame_transition(ThreadState *thread,
+                                                         Value *previous_fp,
                                                          Value *current_fp)
     {
         if(previous_fp == nullptr ||
@@ -6993,7 +6866,7 @@ namespace cl
         {
             return TraceFrameTransition::Enter;
         }
-        if(trace_previous_frame(previous_fp) == current_fp)
+        if(thread->trace_interpreter_caller() == current_fp)
         {
             return TraceFrameTransition::Resume;
         }
@@ -7016,8 +6889,8 @@ namespace cl
         }
 
         TraceFrameTransition transition =
-            classify_trace_frame_transition(previous_fp, fp);
-        thread->set_trace_interpreter_frame(fp);
+            classify_trace_frame_transition(thread, previous_fp, fp);
+        thread->set_trace_interpreter_frame(fp, trace_previous_frame(fp));
 
         fmt::memory_buffer buffer;
         auto out = std::back_inserter(buffer);
@@ -7151,9 +7024,9 @@ namespace cl
         else
             bind_positional_arguments(thread, function, args, Kind,
                                       destination);
-        link_managed_caller(fp, pc + operands.length, destination);
-        MUSTTAIL return op_invoke_function(function.raw_value(), destination,
-                                           nullptr, dispatch, nullptr, thread);
+        save_continuation(fp, pc + operands.length);
+        MUSTTAIL return cl_interpreter_call(function.raw_value(), destination,
+                                            nullptr, dispatch, nullptr, thread);
     }
 
     struct KeywordOperands
@@ -7225,9 +7098,9 @@ namespace cl
         std::optional<BoundCall> call;
         INTERP_TRY(prepare_uncached_keyword_call(thread, fp, pc, code_object,
                                                  function, accumulator, call));
-        MUSTTAIL return op_invoke_function(call->function.raw_value(),
-                                           call->arguments, nullptr, dispatch,
-                                           nullptr, thread);
+        MUSTTAIL return cl_interpreter_call(call->function.raw_value(),
+                                            call->arguments, nullptr, dispatch,
+                                            nullptr, thread);
     }
 
     template <FunctionCallAdaptation Kind>
@@ -7244,9 +7117,9 @@ namespace cl
             thread, fp, pc, code_object, function, cache, Kind,
             {fp + operands.first, operands.count, accumulator},
             operands.first_keyword, operands.names, operands.length);
-        MUSTTAIL return op_invoke_function(call.function.raw_value(),
-                                           call.arguments, nullptr, dispatch,
-                                           nullptr, thread);
+        MUSTTAIL return cl_interpreter_call(call.function.raw_value(),
+                                            call.arguments, nullptr, dispatch,
+                                            nullptr, thread);
     }
 
 #define CL_FUNCTION_CALL_ADAPTATION(name, suffix)                              \
@@ -7271,7 +7144,7 @@ namespace cl
         {
 #define CL_FUNCTION_CALL_ADAPTATION(name, suffix)                              \
     case FunctionCallAdaptation::name:                                         \
-        return op_adapt_##suffix;
+        return reserve_##suffix;
 #include "object_model/function_call_adaptation.def"
 #undef CL_FUNCTION_CALL_ADAPTATION
         }
@@ -7284,7 +7157,7 @@ namespace cl
         {
 #define CL_FUNCTION_CALL_ADAPTATION(name, suffix)                              \
     case FunctionCallAdaptation::name:                                         \
-        return op_adapt_keyword_##suffix;
+        return reserve_keyword_##suffix;
 #include "object_model/function_call_adaptation.def"
 #undef CL_FUNCTION_CALL_ADAPTATION
         }
@@ -7296,9 +7169,9 @@ namespace cl
         switch(kind)
         {
             case ExpandedCallAdaptation::Direct:
-                return op_adapt_expanded_direct;
+                return reserve_expanded_direct;
             case ExpandedCallAdaptation::General:
-                return op_adapt_expanded_general;
+                return reserve_expanded_general;
         }
         __builtin_unreachable();
     }
@@ -7306,7 +7179,7 @@ namespace cl
     FunctionCallAdaptation adaptation_kind(AdaptationEntry entry)
     {
 #define CL_FUNCTION_CALL_ADAPTATION(name, suffix)                              \
-    if(entry == op_adapt_##suffix || entry == op_adapt_keyword_##suffix)       \
+    if(entry == reserve_##suffix || entry == reserve_keyword_##suffix)         \
         return FunctionCallAdaptation::name;
 #include "object_model/function_call_adaptation.def"
 #undef CL_FUNCTION_CALL_ADAPTATION
@@ -7316,9 +7189,9 @@ namespace cl
 
     ExpandedCallAdaptation expanded_adaptation_kind(AdaptationEntry entry)
     {
-        if(entry == op_adapt_expanded_direct)
+        if(entry == reserve_expanded_direct)
             return ExpandedCallAdaptation::Direct;
-        if(entry == op_adapt_expanded_general)
+        if(entry == reserve_expanded_general)
             return ExpandedCallAdaptation::General;
         assert(false && "unknown expanded call adaptation entry");
         __builtin_unreachable();
@@ -7345,19 +7218,15 @@ namespace cl
         MUSTTAIL return op_resume_interpreter(ARGS);
     }
 
-    Value run_interpreter(Value *fp, CodeObject *code_object, uint32_t start_pc,
-                          ThreadState *thread)
+    Value run_interpreter(Value callable, const Value *args, uint32_t n_args,
+                          CodeObject *adapter, ThreadState *thread)
     {
-        assert(is_stack_frame_aligned(fp));
-        const uint8_t *pc = &code_object->code[start_pc];
-        DispatchTable *active_dispatch_table = thread->active_dispatch();
-        void *dispatch = reinterpret_cast<void *>(active_dispatch_table);
-        Value accumulator = Value::from_smi(0);  // init accumulator to 0
-
-        // do the initial dispatch
-        auto *dispatch_fun = active_dispatch_table->table[*pc];
+        assert(adapter->function_signature.n_parameters == n_args + 1);
+        auto enter = thread->managed_entry_depth() == 0 ? cl_outermost_entry
+                                                        : cl_recursive_entry;
         ThreadState::ManagedEntryScope entry(thread);
-        return dispatch_fun(ARGS);
+        return enter(callable, args, n_args, thread->active_dispatch(), adapter,
+                     thread);
     }
 
 }  // namespace cl

@@ -22,8 +22,6 @@ SYM(cl_strip_return_pc):
     mov x30, x9
     ret
 
-// Live dispatch stays on the managed stack until native walking and
-// failure recovery are in place.
 .macro reserve entry, binder
     .globl \entry
     HIDDEN(\entry)

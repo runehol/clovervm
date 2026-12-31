@@ -8,8 +8,6 @@
 #define HIDDEN(name) .hidden name
 #endif
 
-// Live dispatch stays on the managed stack until native walking and
-// failure recovery are in place.
 .text
 .p2align 2
 // Leave the return slot untouched. Binding cannot walk the stack or

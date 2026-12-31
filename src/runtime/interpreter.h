@@ -61,8 +61,8 @@ namespace cl
         extern const char cl_recursive_return;
     }
 
-    Value run_interpreter(Value *stack_frame, CodeObject *code_object,
-                          uint32_t start_pc, ThreadState *thread);
+    Value run_interpreter(Value callable, const Value *args, uint32_t n_args,
+                          CodeObject *adapter, ThreadState *thread);
 }  // namespace cl
 
 #endif  // CL_INTERPRETER_H
