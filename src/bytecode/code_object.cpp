@@ -111,7 +111,7 @@ namespace cl
         function = other.function;
         receiver_binding = other.receiver_binding;
         has_method_receiver = other.has_method_receiver;
-        mode = other.mode;
+        adaptation_entry = other.adaptation_entry;
         binding_plan = std::move(cloned_plan);
         return *this;
     }

@@ -9,6 +9,7 @@
 #include "import_system/module_global.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
+#include "runtime/call_adaptation.h"
 #include "runtime/exception_object.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
@@ -591,7 +592,12 @@ def check(result): return result[0] is args and result[1] is keys
                             .extract()
                             ->code_object.extract()
                             ->inline_caches.expanded_call_caches[0];
-    EXPECT_EQ(ExpandedCallMode::PureCollector, cache.mode);
+    ASSERT_NE(nullptr, cache.adaptation_entry);
+    const ExpandedCallAdaptation kind =
+        expanded_adaptation_kind(cache.adaptation_entry);
+    EXPECT_EQ(ExpandedCallAdaptation::Direct, kind);
+    EXPECT_EQ(cache.adaptation_entry, expanded_adaptation_entry(kind));
+    EXPECT_EQ(nullptr, cache.binding_plan);
 }
 
 TEST_F(ExpandedCallExecution,
@@ -900,6 +906,11 @@ def collect(*args, **kwargs): return kwargs['a'] + 10
 (f, (), {'a': 3}, collect)
 )");
     EXPECT_EQ(Value::from_smi(3), call());
+    ASSERT_NE(nullptr, cache().adaptation_entry);
+    const ExpandedCallAdaptation kind =
+        expanded_adaptation_kind(cache().adaptation_entry);
+    EXPECT_EQ(ExpandedCallAdaptation::General, kind);
+    EXPECT_EQ(cache().adaptation_entry, expanded_adaptation_entry(kind));
     ASSERT_NE(nullptr, cache().binding_plan);
     EXPECT_EQ(Value::from_smi(13), context.thread()->call_clovervm_function(
                                        caller(), input(3), input(1), input(2)));

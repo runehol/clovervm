@@ -1819,6 +1819,9 @@ namespace cl
                signature.n_kwonly_parameters == 0;
     }
 
+    static INTERP_CC Value op_adapt_expanded_direct(PARAMS);
+    static INTERP_CC Value op_adapt_expanded_general(PARAMS);
+
     static void populate_expanded_call_cache(ThreadState *thread,
                                              CodeObject *owner,
                                              ExpandedCallInlineCache &cache,
@@ -1831,11 +1834,12 @@ namespace cl
         cache.receiver_binding = target.receiver_binding;
         cache.has_method_receiver = !method_receiver.is_not_present();
         cache.binding_plan.reset();
-        cache.mode = !cache.has_method_receiver &&
-                             target.receiver_binding == ReceiverBinding::None &&
-                             accepts_expanded_containers(target.function)
-                         ? ExpandedCallMode::PureCollector
-                         : ExpandedCallMode::General;
+        cache.adaptation_entry =
+            !cache.has_method_receiver &&
+                    target.receiver_binding == ReceiverBinding::None &&
+                    accepts_expanded_containers(target.function)
+                ? op_adapt_expanded_direct
+                : op_adapt_expanded_general;
     }
 
     struct ExpandedArguments
@@ -6022,14 +6026,10 @@ namespace cl
                                                &cache, code_object, thread);
     }
 
-    template <const BytecodeFormatInfo &Layout>
-    [[nodiscard]] static Expected<ExpandedArguments>
-    prepare_expanded_arguments(ThreadState *thread, Value *fp,
-                               const uint8_t *pc, CodeObject *code_object,
-                               Value receiver)
+    [[nodiscard]] static Expected<void>
+    validate_expanded_arguments(ThreadState *thread, Value *fp,
+                                CodeObject *code_object, ExpandedArguments args)
     {
-        ExpandedArguments args =
-            expanded_arguments(fp, read_operand<Layout, 1>(pc), receiver);
         assert(args.positional.tuple.extract()->get_shape() ==
                thread->get_exact_tuple_shape());
         assert(args.keywords.extract()->get_shape() ==
@@ -6039,9 +6039,9 @@ namespace cl
         publish_native_frame(thread, fp, code_object);
         if(unlikely(args.keywords.extract()->get_shape() !=
                     thread->get_exact_dict_string_key_shape()))
-            return Expected<ExpandedArguments>::raise_exception(
-                thread, L"TypeError", L"keywords must be strings");
-        return Expected<ExpandedArguments>::ok(args);
+            return Expected<void>::raise_exception(thread, L"TypeError",
+                                                   L"keywords must be strings");
+        return Expected<void>::ok();
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -6053,8 +6053,9 @@ namespace cl
     {
         ResolvedCallTarget resolved = CL_TRY(resolve_call_with_reentry(
             thread, fp, pc, code_object, accumulator, callable));
-        ExpandedArguments args = CL_TRY(prepare_expanded_arguments<Layout>(
-            thread, fp, pc, code_object, resolved.receiver));
+        ExpandedArguments args = expanded_arguments(
+            fp, read_operand<Layout, 1>(pc), resolved.receiver);
+        CL_TRY(validate_expanded_arguments(thread, fp, code_object, args));
         std::optional<ExpandedCallBindingPlan> plan;
         if(args.positional.has_prefix() ||
            !accepts_expanded_containers(resolved.function))
@@ -6069,10 +6070,7 @@ namespace cl
     }
 
     template <const BytecodeFormatInfo &Layout, Bytecode Op>
-    [[nodiscard]] static Expected<DispatchTableEntry>
-    enter_expanded_call(Value &accumulator, ThreadState *thread, Value *&fp,
-                        const uint8_t *&pc, void *&dispatch,
-                        CodeObject *&code_object)
+    NOINLINE static INTERP_CC Value op_call_expanded(PARAMS)
     {
         RegisterIndex target_reg = read_operand<Layout, 0>(pc);
         uint32_t cache_idx = read_operand<Layout, 2>(pc);
@@ -6086,48 +6084,95 @@ namespace cl
         if(cache.has_method_receiver != has_method_receiver ||
            !cache.guard.matches(callable))
         {
-            auto target = CL_TRY(resolve_call_target(thread, callable));
+            std::optional<CallTargetDescriptor> target;
+            INTERP_TRY(lookup_guarded_call_target(thread, callable, target));
             if(!target)
             {
                 assert(receiver.is_not_present());
-                return enter_uncached_expanded_call<Layout>(
-                    accumulator, thread, fp, pc, dispatch, code_object,
-                    callable);
+                DispatchTableEntry jit_entry;
+                INTERP_TRY(assign_dispatch_entry(
+                    enter_uncached_expanded_call<Layout>(accumulator, thread,
+                                                         fp, pc, dispatch,
+                                                         code_object, callable),
+                    jit_entry));
+                if(jit_entry != nullptr)
+                {
+                    MUSTTAIL return jit_entry(ARGS);
+                }
+                START(0);
+                COMPLETE();
             }
             populate_expanded_call_cache(thread, code_object, cache, *target,
                                          receiver);
         }
 
         receiver = call_receiver(callable, cache.receiver_binding, receiver);
-        ExpandedArguments args = CL_TRY(prepare_expanded_arguments<Layout>(
-            thread, fp, pc, code_object, receiver));
-        const ExpandedCallBindingPlan *plan = nullptr;
-        if(cache.mode == ExpandedCallMode::General)
+        ExpandedArguments args =
+            expanded_arguments(fp, read_operand<Layout, 1>(pc), receiver);
+        INTERP_TRY(validate_expanded_arguments(thread, fp, code_object, args));
+        if(cache.adaptation_entry == op_adapt_expanded_general)
         {
-            CL_TRY(
+            INTERP_TRY(
                 ensure_expanded_binding_plan(thread, code_object, cache, args));
-            plan = &cache.binding_plan->plan;
         }
-        return Expected<DispatchTableEntry>::ok(enter_validated_expanded_call(
-            accumulator, thread, fp, pc, dispatch, code_object,
-            TValue<Function>::from_oop(cache.function), args, plan,
-            Layout.length()));
+        MUSTTAIL return cache.adaptation_entry(receiver, fp, pc, &cache,
+                                               code_object, thread);
     }
 
-    template <const BytecodeFormatInfo &Layout, Bytecode Op>
-    NOINLINE static INTERP_CC Value op_call_expanded(PARAMS)
+    struct ExpandedOperands
     {
-        DispatchTableEntry jit_entry;
-        INTERP_TRY(assign_dispatch_entry(
-            enter_expanded_call<Layout, Op>(accumulator, thread, fp, pc,
-                                            dispatch, code_object),
-            jit_entry));
+        RegisterIndex containers;
+        uint32_t length;
+    };
+
+    template <OperandWidth Width>
+    static ALWAYSINLINE ExpandedOperands expanded_operands(const uint8_t *pc)
+    {
+        constexpr auto &layout =
+            bytecode_info(Bytecode::CallExpanded).format_info(Width);
+        return {read_operand<layout, 1>(pc), layout.length()};
+    }
+
+    static ALWAYSINLINE ExpandedOperands expanded_operands(const uint8_t *pc)
+    {
+        if(likely(!is_width_prefix(Bytecode(*pc))))
+            return expanded_operands<OperandWidth::Default>(pc);
+        return Bytecode(*pc) == Bytecode::Wide16
+                   ? expanded_operands<OperandWidth::Wide16>(pc)
+                   : expanded_operands<OperandWidth::Wide32>(pc);
+    }
+
+    template <ExpandedCallAdaptation Binding>
+    static ALWAYSINLINE INTERP_CC Value adapt_expanded(PARAMS)
+    {
+        const auto &cache =
+            *static_cast<const ExpandedCallInlineCache *>(dispatch);
+        dispatch = thread->active_dispatch();
+        ExpandedOperands operands = expanded_operands(pc);
+        const ExpandedCallBindingPlan *plan = nullptr;
+        if constexpr(Binding == ExpandedCallAdaptation::General)
+            plan = &cache.binding_plan->plan;
+        DispatchTableEntry jit_entry = enter_validated_expanded_call(
+            accumulator, thread, fp, pc, dispatch, code_object,
+            TValue<Function>::from_oop(cache.function),
+            expanded_arguments(fp, operands.containers, accumulator), plan,
+            operands.length);
         if(jit_entry != nullptr)
         {
             MUSTTAIL return jit_entry(ARGS);
         }
         START(0);
         COMPLETE();
+    }
+
+    static INTERP_CC Value op_adapt_expanded_direct(PARAMS)
+    {
+        MUSTTAIL return adapt_expanded<ExpandedCallAdaptation::Direct>(ARGS);
+    }
+
+    static INTERP_CC Value op_adapt_expanded_general(PARAMS)
+    {
+        MUSTTAIL return adapt_expanded<ExpandedCallAdaptation::General>(ARGS);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -7613,6 +7658,18 @@ namespace cl
         __builtin_unreachable();
     }
 
+    AdaptationEntry expanded_adaptation_entry(ExpandedCallAdaptation kind)
+    {
+        switch(kind)
+        {
+            case ExpandedCallAdaptation::Direct:
+                return op_adapt_expanded_direct;
+            case ExpandedCallAdaptation::General:
+                return op_adapt_expanded_general;
+        }
+        __builtin_unreachable();
+    }
+
     FunctionCallAdaptation adaptation_kind(AdaptationEntry entry)
     {
 #define CL_FUNCTION_CALL_ADAPTATION(name, positional, keyword)                 \
@@ -7621,6 +7678,16 @@ namespace cl
 #include "object_model/function_call_adaptation.def"
 #undef CL_FUNCTION_CALL_ADAPTATION
         assert(false && "unknown call adaptation entry");
+        __builtin_unreachable();
+    }
+
+    ExpandedCallAdaptation expanded_adaptation_kind(AdaptationEntry entry)
+    {
+        if(entry == op_adapt_expanded_direct)
+            return ExpandedCallAdaptation::Direct;
+        if(entry == op_adapt_expanded_general)
+            return ExpandedCallAdaptation::General;
+        assert(false && "unknown expanded call adaptation entry");
         __builtin_unreachable();
     }
 

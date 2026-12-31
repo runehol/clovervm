@@ -207,7 +207,7 @@ namespace
             auto &expanded = caches.expanded_call_caches[0];
             expanded.guard = call.guard;
             expanded.function = old_function;
-            expanded.mode = ExpandedCallMode::PureCollector;
+            expanded.has_method_receiver = true;
             expanded.binding_plan = std::make_unique<ExpandedCallCachedPlan>();
             expanded.binding_plan->positional_count = 3;
             caches.operator_caches.resize(1);
@@ -358,7 +358,7 @@ TEST_F(WeakReferenceProcessing, RepairsAllCacheFamiliesWithoutOwnershipChanges)
     EXPECT_EQ(new_function, expanded.function);
     EXPECT_EQ(new_cell, expanded.guard.validity_cell);
     EXPECT_EQ(plan, expanded.binding_plan.get());
-    EXPECT_EQ(ExpandedCallMode::PureCollector, expanded.mode);
+    EXPECT_TRUE(expanded.has_method_receiver);
     const auto &op = caches.operator_caches[0];
     EXPECT_EQ(ShapeKey::from_shape(new_shape), op.operand_shape_keys[0]);
     EXPECT_EQ(ShapeKey::from_shape(new_next), op.operand_shape_keys[1]);

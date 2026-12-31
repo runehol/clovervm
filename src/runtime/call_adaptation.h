@@ -12,16 +12,26 @@ namespace cl
     class Value;
 
     // Interpreter handler ABI. The accumulator carries the optional receiver
-    // and the dispatch argument borrows the caller-owned positional or keyword
-    // cache.
+    // and the dispatch argument borrows the caller-owned positional, keyword,
+    // or expanded cache.
     using AdaptationEntry = Value(PRESERVE_NONE *)(Value, Value *,
                                                    const uint8_t *, void *,
                                                    CodeObject *, ThreadState *);
 
+    enum class ExpandedCallAdaptation : uint8_t
+    {
+        Direct,
+        General,
+    };
+
     AdaptationEntry positional_adaptation_entry(FunctionCallAdaptation kind);
     AdaptationEntry keyword_adaptation_entry(FunctionCallAdaptation kind);
-    // Only valid for a populated call cache.
+    AdaptationEntry expanded_adaptation_entry(ExpandedCallAdaptation kind);
+
+    // Only valid for a populated positional or explicit keyword cache.
     FunctionCallAdaptation adaptation_kind(AdaptationEntry entry);
+    // Only valid for a populated expanded cache.
+    ExpandedCallAdaptation expanded_adaptation_kind(AdaptationEntry entry);
 }  // namespace cl
 
 #endif

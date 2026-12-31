@@ -9,6 +9,7 @@ op_adapt_fixed
 op_adapt_defaults
 op_adapt_keyword_fixed
 op_adapt_keyword_defaults
+op_adapt_expanded_direct
 # Full binders may use a native frame to allocate the *args tuple or **kwargs dict.
 op_call_positional_shape
 op_call_keyword_shape

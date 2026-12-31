@@ -247,12 +247,6 @@ namespace cl
     static_assert(sizeof(FunctionCallInlineCache) == 48,
                   "FunctionCallInlineCache should stay compact");
 
-    enum class ExpandedCallMode : uint8_t
-    {
-        General,
-        PureCollector,
-    };
-
     struct ExpandedCallCachedPlan;
 
     struct ExpandedCallInlineCache
@@ -267,14 +261,14 @@ namespace cl
 
         CallTargetGuard guard;
         Function *function = nullptr;
+        AdaptationEntry adaptation_entry = nullptr;
         ReceiverBinding receiver_binding = ReceiverBinding::None;
         // LoadMethod can yield the same function with or without a receiver.
         bool has_method_receiver = false;
-        ExpandedCallMode mode = ExpandedCallMode::General;
         std::unique_ptr<ExpandedCallCachedPlan> binding_plan;
     };
 
-    static_assert(sizeof(ExpandedCallInlineCache) == 48,
+    static_assert(sizeof(ExpandedCallInlineCache) == 56,
                   "ExpandedCallInlineCache should stay compact");
 
     struct OperatorInlineCache
@@ -480,9 +474,12 @@ namespace cl
     static_assert(sizeof(KeywordCallInlineCache) == 56,
                   "KeywordCallInlineCache should stay compact");
 
-    // The reservation stub loads the resolved function through either cache.
+    // The reservation stub loads the resolved function at the same offset in
+    // all three caches.
     static_assert(offsetof(FunctionCallInlineCache, function) ==
                   offsetof(KeywordCallInlineCache, function));
+    static_assert(offsetof(FunctionCallInlineCache, function) ==
+                  offsetof(ExpandedCallInlineCache, function));
 
     struct ExceptionTableEntry
     {
