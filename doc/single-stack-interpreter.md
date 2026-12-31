@@ -254,6 +254,17 @@ no exception check.**
 
 ### If the same call enters compiled code
 
+**Every AArch64 managed function call passes the tagged target `Function`
+in `x20`**, including direct compiled calls and functions without free
+variables. The vector entry preserves it. Bound arguments still start
+in `x0`. This replaces the [direct-call convention on main](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/doc/jit-reference-maps.md#L341-L351)
+where only closures take an input in `x20` and receive the closure tuple.
+
+The callee loads the closure from the actual function instance when
+needed. If a side exit resumes at `CopyFreeVars`, recover that function
+as the interpreter accumulator. Track it as a tagged root while live.
+Specializing the closure convention can wait.
+
 The vector entry loads up to eight arguments into `x0` through `x7`,
 releases the reservation and tail-branches to the compiled body. For
 `add`, the thunk finishes with the body address in `x16`.
@@ -636,7 +647,13 @@ to visit that reference alongside the tagged pool constants. The
 already retains the installed version. The tracing collector can reclaim
 the cycle when it becomes unreachable.
 
-If version B replaces A while A is suspended, new calls can enter B.
+**Each compiled caller strongly references the exact `JitCodeObject`
+targeted by each direct call.** Trace these references alongside the
+caller's other strong slots. If B replaces A, calls through the updated
+entry can reach B. An existing direct call to A keeps A alive even when
+no frame is executing it. Replacing the entry leaves that call targeting A.
+
+If A is suspended during replacement, its frame independently roots A.
 A's return PC must still resolve to A for its reference maps, exception
 table and transition programs. Keep A's weak index entry until A can be
 reclaimed, then invalidate it before freeing the metadata. The
@@ -649,10 +666,12 @@ platform ABI. Preserve live values across clobbers and LR across nested
 calls. A tagged spill needs a root description if the helper can collect.
 
 When a helper calls back into Python, the entry adapter allocates from
-the helper's current native SP. [ThreadState](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/thread_state.cpp#L234-L278) currently
-derives the next free address from the last published managed frame. Using
-that address here would overwrite the helper. Keep a real native call into
-the adapter so its continuation owns the return to C++.
+the helper's current native SP. Keep a real native call into the adapter
+so its continuation owns the return to C++. On success or exception,
+popping the callback and adapter frames restores the helper's SP. There
+is no separate managed stack position to save or restore. A subsequent
+collection finds the outer Python activation through the native frame
+chain and visits registered native roots independently.
 
 [`ReturnToNative` and `ReturnExceptionMarkerToNative`](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L7432-L7455)
 already distinguish normal and exceptional exits. Under marked dispatch
@@ -728,6 +747,20 @@ Initially the PC lookup selects a transition program. Reconstruct the
 interpreter frame and enter the handler with the exception still pending.
 The handler performs Python exception matching and cleanup. Never replay
 the raising operation. An explicit raise can select its exit directly.
+
+### Deferred decision on call operands
+
+The single-stack migration can proceed without compiling calls that
+need local exceptional recovery. Until the JIT supports such a site,
+side-exit **before** the call and let the interpreter execute it once.
+
+When adding that support, decide how a call instruction separates its
+variable-length [call arguments](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/instruction.def#L462-L496)
+from its recovery operands. Today [side-exit arguments](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/instruction.cpp#L109-L116)
+start immediately after the fixed operands, where the call arguments
+also begin. In `g(a)` with a handler that reads `x`, the allocator must
+treat `a` as an Early argument and `x` as a Late recovery use without
+counting `x` toward the call's arity.
 
 ### Future compiled landing pads
 
@@ -836,6 +869,10 @@ adjustments, as in [glibc's longjmp](https://codebrowser.dev/glibc/glibc/sysdeps
 3. **Switch interpreter calls and walking together.** For each port, pair
    stack reservation, entry and return with marker installation, stack
    limits, native callbacks, root discovery and exception transfer.
+   Delete the separate managed stack allocation and its published
+   frontier from [ThreadState](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/thread_state.cpp#L234-L278).
+   Remove `clover_frame_frontier`, `link_native_entry_frame` and
+   `restore_native_caller` along with their callers' bookkeeping.
    Switch JIT entry and side-exit thunks with the interpreter on JIT ports.
    Keep compiled code free of managed calls and safepoints at this stage.
    Defer the compiled `Enter`, return and loop polls described above.
@@ -847,7 +884,8 @@ adjustments, as in [glibc's longjmp](https://codebrowser.dev/glibc/glibc/sysdeps
 4. **Enable compiled safepoints and direct compiled calls together.**
    Require working reference maps and active-version rooting before any
    path can service a safepoint with a compiled activation on the stack.
-   Apply the leaf poll rules and require exceptional recovery for supported
+   Trace direct call targets from each compiled caller. Apply the leaf
+   poll rules and require exceptional recovery for supported
    call sites. Keep unsupported calls on the interpreter path. Compiled
    landing pads and fused binders can follow independently.
 
@@ -954,7 +992,9 @@ Repeat after a return, a side exit and a catch.
 | Safepoints | Request collection during binding and verify tier selection is unchanged. Check that interpreted and non-leaf compiled entries service it before the body runs. Verify the interpreter resume poll repairs a live tagged result returned by a poll-free leaf. |
 | Compiled leaves | Inspect non-allocating leaves for absence of entry and return polls. Verify a straight-line leaf has no polls and a looping leaf services a request on a backedge. Repeat direct calls to a poll-free leaf in a compiled loop and verify the caller services the request. |
 | JIT | Inspect both sides of a frameless call. Force a guard exit, collect after recovery and return. Repeat with displaced FPs, spills overlapping the new header and both growing and shrinking frames. |
+| Managed entry | Call two closures sharing code but capturing different values through both vector and direct entry. Force a side exit at `CopyFreeVars` and check each result. Verify ordinary direct calls also supply the function in `x20`. |
 | Code lifetime | Suspend version A, install B and drop external references. Force full collection and verify A's PC still selects A. Resume, load a pool constant and side-exit to the source bytecode. Once A is unreachable, collect again and verify its PC no longer resolves. |
+| Direct call lifetime | Keep a compiled caller with a direct call to A alive. Install B and collect with no active A frame or other strong reference to A. Invoke the caller and verify it still reaches A with valid constants and PC metadata. Drop the caller, collect again and verify A can be reclaimed. |
 | Exceptional exits | Verify a handler-only input survives a fully clobbering call. Raise before and after assigning a local under one handler. Force collection in a nested call, recover a handler-only value and verify the call runs once. Check explicit raise, cleanup and re-raise across mixed frames. |
 | Walking and returns | Exercise recursive native callbacks, an opaque boundary and return after a catch. Test protected return counts around 255, 256 and 510 on enabled hardware. |
 | Performance | Compare matched Release runs for short calls, recursion, native helpers, spills, code size and JIT transitions. Measure the cached indirect branch against today's fixed-arity path. |
