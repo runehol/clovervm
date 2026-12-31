@@ -1822,14 +1822,18 @@ namespace cl
     static void populate_expanded_call_cache(ThreadState *thread,
                                              CodeObject *owner,
                                              ExpandedCallInlineCache &cache,
-                                             const CallTargetDescriptor &target)
+                                             const CallTargetDescriptor &target,
+                                             Value method_receiver)
     {
         ensure_write_barrier(thread, owner);
         cache.guard = target.guard;
         cache.function = target.function.extract();
         cache.receiver_binding = target.receiver_binding;
+        cache.has_method_receiver = !method_receiver.is_not_present();
         cache.binding_plan.reset();
-        cache.mode = accepts_expanded_containers(target.function)
+        cache.mode = !cache.has_method_receiver &&
+                             target.receiver_binding == ReceiverBinding::None &&
+                             accepts_expanded_containers(target.function)
                          ? ExpandedCallMode::PureCollector
                          : ExpandedCallMode::General;
     }
@@ -6078,7 +6082,9 @@ namespace cl
                              : Value::not_present();
         ExpandedCallInlineCache &cache =
             code_object->inline_caches.expanded_call_caches[cache_idx];
-        if(!cache.guard.matches(callable))
+        const bool has_method_receiver = !receiver.is_not_present();
+        if(cache.has_method_receiver != has_method_receiver ||
+           !cache.guard.matches(callable))
         {
             auto target = CL_TRY(resolve_call_target(thread, callable));
             if(!target)
@@ -6088,15 +6094,15 @@ namespace cl
                     accumulator, thread, fp, pc, dispatch, code_object,
                     callable);
             }
-            populate_expanded_call_cache(thread, code_object, cache, *target);
+            populate_expanded_call_cache(thread, code_object, cache, *target,
+                                         receiver);
         }
 
         receiver = call_receiver(callable, cache.receiver_binding, receiver);
         ExpandedArguments args = CL_TRY(prepare_expanded_arguments<Layout>(
             thread, fp, pc, code_object, receiver));
         const ExpandedCallBindingPlan *plan = nullptr;
-        if(cache.mode == ExpandedCallMode::General ||
-           args.positional.has_prefix())
+        if(cache.mode == ExpandedCallMode::General)
         {
             CL_TRY(
                 ensure_expanded_binding_plan(thread, code_object, cache, args));

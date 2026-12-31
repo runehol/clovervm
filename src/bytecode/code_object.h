@@ -268,6 +268,8 @@ namespace cl
         CallTargetGuard guard;
         Function *function = nullptr;
         ReceiverBinding receiver_binding = ReceiverBinding::None;
+        // LoadMethod can yield the same function with or without a receiver.
+        bool has_method_receiver = false;
         ExpandedCallMode mode = ExpandedCallMode::General;
         std::unique_ptr<ExpandedCallCachedPlan> binding_plan;
     };
