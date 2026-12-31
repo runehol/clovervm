@@ -249,6 +249,11 @@ The Linux ARM64 check can run alongside stub development.
   bytecode PC and tagged result. Check that the first traced instruction
   after `Enter` still reports the function entry. Update expectations
   that currently include the initial `Enter` line.
+- [ ] Once both ports run the production stubs in the interpreter tests,
+  remove the [reservation probe](#reservation-probe) and
+  [nested round-trip probe](#native-round-trip-probe), including their
+  C++ and assembly stand-ins. Keep the `preserve_none` ABI checks for
+  register assignments, tagged operands, tail transfers and marker walks.
 
 ### 3b. Walk, collect and unwind
 
