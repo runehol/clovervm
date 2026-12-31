@@ -350,7 +350,7 @@ stay fixed while their contents change.
 | `x20` | `Value` | Accumulator | Transient operand or `not_present` | Tagged target function |
 | `x21` | `Value *` | Frame pointer | Caller FP | Argument vector base, including for zero parameters |
 | `x22` | `const uint8_t *` | Bytecode PC | Current instruction PC | Null |
-| `x23` | `void *` | Dispatch table | Borrowed cache for guarded positional and keyword calls, resolved `Function *` for other paths | Dispatch table |
+| `x23` | `void *` | Dispatch table | Borrowed cache for guarded positional, keyword and expanded calls, resolved `Function *` for other paths | Dispatch table |
 | `x24` | `CodeObject *` | Active code | Caller code | Null |
 | `x25` | `ThreadState *` | Active thread | Active thread | Active thread |
 
@@ -510,28 +510,27 @@ reporting remains open.
 
 ### A shared list of reservation entries
 
-One architecture-independent `.def` list pairs reservation labels with
-C++ binders, following the [bytecode list](../src/bytecode/bytecode.def)
-pattern. Illustrative entries include
+The [reservation list](../src/runtime/call_reservation.def) pairs each
+assembly label with its C++ binder. It reads the
+[adaptation list](../src/object_model/function_call_adaptation.def) once
+for positional calls and once for explicit keyword calls. For example,
+`FixedArity` supplies the suffix `fixed`, generating these two pairs.
 
 ```cpp
-CL_RESERVATION(reserve_exact,            bind_exact)
-CL_RESERVATION(reserve_defaults,         bind_defaults)
-CL_RESERVATION(reserve_full,             bind_full)
-CL_RESERVATION(reserve_keyword_fixed,    bind_keyword_fixed)
-CL_RESERVATION(reserve_keyword_defaults, bind_keyword_defaults)
-CL_RESERVATION(reserve_keyword_full,     bind_keyword_full)
-CL_RESERVATION(reserve_expanded_direct,  bind_expanded_direct)
-CL_RESERVATION(reserve_expanded_general, bind_expanded_general)
-CL_RESERVATION(reserve_binary,           bind_binary)
-CL_RESERVATION(reserve_binary_reflected, bind_binary_reflected)
-CL_RESERVATION(reserve_descriptor,       bind_descriptor)
-CL_RESERVATION(reserve_class_descriptor, bind_class_descriptor)
+CL_RESERVATION(reserve_fixed,         op_adapt_fixed)
+CL_RESERVATION(reserve_keyword_fixed, op_adapt_keyword_fixed)
 ```
 
-Include the list in C++ to declare the routines with the handler signature.
-Each port expands it with one assembly macro that checks space, reserves
-slots and branches directly to the named binder, preserving all six inputs.
+The list names the two expanded pairs separately because they use
+`Direct` and `General`. Operator and descriptor pairs will follow as
+their operand conventions are implemented.
+
+The interpreter declares both sides with C linkage and the six-argument
+handler convention. Managed-stack caches still point directly at the C++
+binders. On the native stack, each port will expand the list with an
+assembly macro that reserves slots and branches to the named binder,
+preserving all six inputs. Cache entries will then point at the reservation
+labels.
 
 A fixed branch target removes a second dispatch. One binder serves both
 execution tiers. If measurements warrant it, an exact two-argument stub

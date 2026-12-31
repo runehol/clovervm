@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Draft |
-| Implementation | Stage 2 complete on the managed stack, including positional, keyword and expanded calls. Next up is Stage 3a. Linux ARM64 probe execution is pending before switching that port. |
+| Implementation | Stage 2 complete on the managed stack, including positional, keyword and expanded calls. Stage 3a has shared declarations for eight reservation and binder pairs. Linux ARM64 probe execution is pending before switching that port. |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
 | Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns walking and unwinding. The JIT owns compiled frames, maps and recovery. |
 | Validated against | [Design at 298bb202](https://github.com/runehol/clovervm/blob/298bb2022c3a2d0de73093b2ebada04256dbc0f7/doc/single-stack-interpreter.md) and [main at 7ed0c540](https://github.com/runehol/clovervm/commit/7ed0c5400b6af1f55ead562030c73b86fcecf644) (2026-12-31) |
@@ -171,10 +171,17 @@ The Linux ARM64 check can run alongside stub development.
 
 ### 3a. Reserve, enter and return
 
-- [ ] Generate reservation labels and binder declarations from one
+- [x] Declare the eight reservation and binder pairs from the
+  [shared list](../src/runtime/call_reservation.def). The six positional
+  and keyword pairs derive from the adaptation strategies. The two
+  expanded pairs are explicit. [PR #357](https://github.com/runehol/clovervm/pull/357).
+- [ ] Add operator and descriptor pairs. Resolve the target before the
+  first tail transfer. Preserve transient operands and the original
+  instruction PC across it.
+- [ ] Generate native reservation stubs from the
   [shared list](single-stack-interpreter.md#a-shared-list-of-reservation-entries).
-  Resolve the target before the first tail transfer. Preserve transient
-  operands and the original instruction PC across it.
+  Switch cache entries and both mapping directions to the reservation
+  labels when enabling native-stack dispatch on each port.
 - [ ] Reserve the padded output unconditionally. Keep Python re-entry and
   serviced safepoints out of reservation, binding and transfer. Save the
   caller's next PC after successful binding. Check SP restoration and
