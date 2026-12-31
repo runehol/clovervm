@@ -2850,10 +2850,20 @@ def check_errors():
                               L"    return args\n"
                               L"def invoke(): return collect(42, value=0)\n"
                               L"for index in range(" +
-                              std::to_wstring(InitialJitTieringBudget - 1) +
+                              std::to_wstring(InitialJitTieringBudget - 2) +
                               L"):\n"
                               L"    collect(value=index)\n";
         fixture.execute_module(source.c_str());
+        // Build the keyword plan before publishing the target.
+        ASSERT_TRUE(has_native_layout<Tuple>(fixture.call(L"invoke")));
+        const auto &caches =
+            fixture.code_object(L"invoke")->inline_caches.keyword_call_caches;
+        ASSERT_EQ(1u, caches.size());
+        const auto &cache = caches.front();
+        ASSERT_EQ(keyword_adaptation_entry(FunctionCallAdaptation::Full),
+                  cache.adaptation_entry);
+        const int32_t *destinations = cache.keyword_destinations.get();
+        ASSERT_NE(nullptr, destinations);
         ASSERT_FALSE(fixture.is_jit_compiled(L"collect"));
         if constexpr(!JitTieringEnabled)
         {
@@ -2877,6 +2887,7 @@ def check_errors():
         ASSERT_EQ(1u, arguments->size());
         EXPECT_EQ(Value::from_smi(42), arguments->item_unchecked(0));
         EXPECT_TRUE(fixture.is_jit_compiled(L"collect"));
+        EXPECT_EQ(destinations, cache.keyword_destinations.get());
     }
 
     TEST(AArch64Execution, CompilesBytecodeThroughJitCompiler)

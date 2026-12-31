@@ -1478,6 +1478,8 @@ TEST(KeywordCallInlineCache, copy_clones_keyword_destination_indices)
     InlineCacheTables live_tables;
     live_tables.keyword_call_caches.emplace_back();
     KeywordCallInlineCache &live = live_tables.keyword_call_caches[0];
+    live.adaptation_entry =
+        keyword_adaptation_entry(FunctionCallAdaptation::Full);
     live.receiver_binding = ReceiverBinding::PrependCallable;
     live.guard = CallTargetGuard::receiver_shape(
         target.value().get_ptr()->get_shape(), cell.get());
@@ -1491,6 +1493,7 @@ TEST(KeywordCallInlineCache, copy_clones_keyword_destination_indices)
     ASSERT_EQ(1, snapshot_tables.keyword_call_caches.size());
     const KeywordCallInlineCache &snapshot =
         snapshot_tables.keyword_call_caches[0];
+    EXPECT_EQ(live.adaptation_entry, snapshot.adaptation_entry);
     EXPECT_EQ(live.receiver_binding, snapshot.receiver_binding);
     EXPECT_EQ(live.guard.kind, snapshot.guard.kind);
     EXPECT_EQ(live.guard.identity, snapshot.guard.identity);

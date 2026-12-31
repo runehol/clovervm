@@ -1486,6 +1486,63 @@ invoke
     check(2, FunctionCallAdaptation::Full, 44);
 }
 
+TEST(Interpreter, keyword_cache_replaces_entry_and_destinations_together)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    StackRoot<> invoke(thread, context.run_file(LR"(
+def fixed(x):
+    return x
+def defaults(y=1, x=0):
+    return x + y
+def full(**kwargs):
+    return kwargs["x"] + 2
+def invalid(y):
+    return y
+
+targets = (fixed, defaults, full, invalid)
+def invoke(index):
+    target = targets[index]
+    try:
+        return target(x=42)
+    except TypeError:
+        return -1
+invoke
+)"));
+    ASSERT_TRUE(has_native_layout<Function>(invoke.value()));
+    auto &caches = native_cast<Function>(invoke.value())
+                       ->code_object.extract()
+                       ->inline_caches.keyword_call_caches;
+    ASSERT_EQ(1u, caches.size());
+    const auto &cache = caches.front();
+    ASSERT_EQ(nullptr, cache.adaptation_entry);
+    auto call = [&](int index) {
+        return thread->call_clovervm_function(
+            TValue<Function>::from_value_assumed(invoke.value()),
+            Value::from_smi(index));
+    };
+    auto check = [&](int index, FunctionCallAdaptation kind, int32_t slot) {
+        for(int pass = 0; pass < 2; ++pass)
+        {
+            ASSERT_EQ(Value::from_smi(42 + index), call(index));
+            ASSERT_EQ(keyword_adaptation_entry(kind), cache.adaptation_entry);
+            EXPECT_EQ(kind, adaptation_kind(cache.adaptation_entry));
+            ASSERT_EQ(1u, cache.n_kw_args);
+            ASSERT_NE(nullptr, cache.keyword_destinations);
+            EXPECT_EQ(slot, cache.keyword_destinations[0]);
+        }
+    };
+    check(0, FunctionCallAdaptation::FixedArity, 0);
+    check(1, FunctionCallAdaptation::Defaultable, 1);
+    const int32_t *destinations = cache.keyword_destinations.get();
+    ASSERT_EQ(Value::from_smi(-1), call(3));
+    EXPECT_EQ(destinations, cache.keyword_destinations.get());
+    EXPECT_EQ(keyword_adaptation_entry(FunctionCallAdaptation::Defaultable),
+              cache.adaptation_entry);
+    ASSERT_EQ(Value::from_smi(43), call(1));
+    check(2, FunctionCallAdaptation::Full, UnmatchedKeyword);
+}
+
 TEST(Interpreter, keyword_cache_distinguishes_parameter_zero_from_kwargs)
 {
     test::VmTestContext context;
@@ -14207,7 +14264,7 @@ def plain_keyword(*, flag):
     }
 }
 
-TEST(Interpreter, call_method_keyword_replays_default_and_collector_adaptation)
+TEST(Interpreter, call_method_keyword_replays_defaults_and_varargs_with_kwargs)
 {
     test::VmTestContext context;
     ThreadState *thread = context.thread();
@@ -14268,6 +14325,8 @@ second = Receiver()
             EXPECT_EQ(Value::from_smi(13), tuple->item_unchecked(3));
             EXPECT_EQ(Value::from_smi(test_case.last_value),
                       tuple->item_unchecked(4));
+            ASSERT_EQ(keyword_adaptation_entry(test_case.adaptation),
+                      cache.adaptation_entry);
             EXPECT_EQ(test_case.adaptation,
                       adaptation_kind(cache.adaptation_entry));
             EXPECT_EQ(CallTargetGuardKind::ExactCallable, cache.guard.kind);
