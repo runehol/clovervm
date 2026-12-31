@@ -271,9 +271,7 @@ CL_BYTECODE(CallExtension6, NativeTarget, Sequential, None, op_call_extension6)
 CL_BYTECODE(CallExtension7, NativeTarget, Sequential, None, op_call_extension7)
 CL_BYTECODE(CallRuntimeIntrinsic0, RuntimeIntrinsic, Sequential, None,
             op_call_runtime_intrinsic0)
-CL_BYTECODE(CallPrepared, CodeObjectCall, Sequential, None, op_call_prepared)
-CL_BYTECODE(CallCodeObject, CodeObjectCall, Sequential, None,
-            op_call_code_object)
+CL_BYTECODE(CallPrepared, PreparedCall, Sequential, None, op_call_prepared)
 CL_BYTECODE(ImportName, ImportName, Sequential, None, op_import_name)
 CL_BYTECODE(ImportFrom, Constant, Sequential, None, op_import_from)
 
@@ -310,7 +308,6 @@ CL_BYTECODE(CreateTernarySlice, RegisterRegister, Sequential, None,
 CL_BYTECODE(CreateFunction, Constant, Sequential, None, op_create_function)
 CL_BYTECODE(CreateFunctionWithDefaults, ConstantRegister, Sequential, None,
             op_create_function_with_defaults)
-CL_BYTECODE(CreateClass, ConstantRegister, Sequential, None, op_create_class)
 CL_BYTECODE(CreateInstanceKnownClass, Constant, Sequential, None,
             op_create_instance_known_class)
 CL_BYTECODE(CreateListKnownClass, Constant, Sequential, None,

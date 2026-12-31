@@ -597,15 +597,6 @@ namespace cl
                 effects.destination_accumulator();
                 break;
 
-            case Bytecode::CallCodeObject:
-                effects.source_accumulator();
-                if(effects.operand(2) != 0)
-                {
-                    effects.source_register(1, effects.operand(2));
-                }
-                effects.destination_accumulator();
-                break;
-
             case Bytecode::ImportName:
             case Bytecode::ImportFrom:
                 effects.source_accumulator();
@@ -684,11 +675,6 @@ namespace cl
             case Bytecode::CopyFreeVars:
                 effects.source_accumulator();
                 effects.destination_locals(code_object.n_freevars);
-                break;
-
-            case Bytecode::CreateClass:
-                effects.source_register(1, ClassBodyParameterCount);
-                effects.destination_accumulator();
                 break;
 
             case Bytecode::RaiseAssertionErrorWithMessage:

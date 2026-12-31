@@ -150,22 +150,16 @@ namespace cl
         }
     }
 
-    static Expected<void> emit_bound_constructor_call(CodeObjectBuilder &code,
-                                                      TValue<Function> target,
-                                                      RegisterIndex first_arg)
+    static Expected<void>
+    emit_prepared_constructor_call(CodeObjectBuilder &code,
+                                   TValue<Function> target,
+                                   RegisterIndex first_arg)
     {
-        CodeObject *target_code = target.extract()->code_object.extract();
-        uint32_t code_idx =
-            CL_TRY(code.allocate_constant(Value::from_oop(target_code)));
-        if(target_code->n_freevars != 0)
-        {
-            uint32_t function_idx =
-                CL_TRY(code.allocate_constant(target.raw_value()));
-            CL_TRY(code.emit_lda_constant(0, function_idx));
-        }
-        CL_TRY(code.emit_call_code_object(
-            0, code_idx, first_arg,
-            target_code->function_signature.n_parameters));
+        uint32_t function_idx =
+            CL_TRY(code.allocate_constant(target.raw_value()));
+        CL_TRY(code.emit_call_prepared(
+            0, function_idx, first_arg,
+            target.extract()->call_signature.function.n_parameters));
         return Expected<void>::ok();
     }
 
@@ -244,8 +238,8 @@ namespace cl
                                          parameter_register(param_idx)));
                 }
 
-                CL_TRY(emit_bound_constructor_call(code, init.value(),
-                                                   call_args[0]));
+                CL_TRY(emit_prepared_constructor_call(code, init.value(),
+                                                      call_args[0]));
             }
             CL_TRY(code.emit_check_init_returned_none(0));
             CL_TRY(code.emit_ldar(0, instance_reg[0]));
@@ -266,8 +260,8 @@ namespace cl
         return Value::None();
     }
 
-    static Expected<CodeObject *>
-    make_exception_args_initializer_code(ThreadState *thread)
+    static Expected<TValue<Function>>
+    make_exception_args_initializer_function(ThreadState *thread)
     {
         CodeObjectBuilder code(
             thread, nullptr, thread->get_machine()->global_builtins_module(),
@@ -283,7 +277,7 @@ namespace cl
         CL_TRY(
             code.emit_call_intrinsic(0, Bytecode::CallIntrinsic2, target_idx));
         CL_TRY(code.emit_return_or_raise_exception(0));
-        return code.finalize();
+        return code.finalize_function();
     }
 
     static Expected<TValue<Function>>
@@ -302,10 +296,10 @@ namespace cl
         code.reserve_parameter_slots();
         uint32_t class_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(cls)));
-        CodeObject *args_initializer =
-            CL_TRY(make_exception_args_initializer_code(thread));
+        TValue<Function> args_initializer =
+            CL_TRY(make_exception_args_initializer_function(thread));
         uint32_t args_initializer_idx =
-            CL_TRY(code.allocate_constant(Value::from_oop(args_initializer)));
+            CL_TRY(code.allocate_constant(args_initializer.raw_value()));
         {
             CodeObjectBuilder::TemporaryReg instance(code);
             CL_TRY(
@@ -315,8 +309,8 @@ namespace cl
                 CodeObjectBuilder::TemporaryReg args(code, 2);
                 CL_TRY(code.emit_mov(0, args[0], instance[0]));
                 CL_TRY(code.emit_mov(0, args[1], parameter_register(0)));
-                CL_TRY(code.emit_call_code_object(0, args_initializer_idx,
-                                                  args[0], 2));
+                CL_TRY(code.emit_call_prepared(0, args_initializer_idx, args[0],
+                                               2));
             }
 
             CodeObjectBuilder::TemporaryReg callable(code);
@@ -344,8 +338,8 @@ namespace cl
             thunk_code, Optional<TValue<String>>::none()));
     }
 
-    static Expected<CodeObject *>
-    make_os_error_prepare_code(ThreadState *thread, VirtualMachine *vm)
+    static Expected<TValue<Function>>
+    make_os_error_prepare_function(ThreadState *thread, VirtualMachine *vm)
     {
         CodeObjectBuilder code(
             thread, nullptr, vm->global_builtins_module(),
@@ -358,11 +352,11 @@ namespace cl
         CL_TRY(
             code.emit_call_intrinsic(0, Bytecode::CallIntrinsic3, target_idx));
         CL_TRY(code.emit_return_or_raise_exception(0));
-        return code.finalize();
+        return code.finalize_function();
     }
 
-    static Expected<CodeObject *> make_os_error_finish_code(ThreadState *thread,
-                                                            VirtualMachine *vm)
+    static Expected<TValue<Function>>
+    make_os_error_finish_function(ThreadState *thread, VirtualMachine *vm)
     {
         CodeObjectBuilder code(
             thread, nullptr, vm->global_builtins_module(),
@@ -375,7 +369,7 @@ namespace cl
         CL_TRY(
             code.emit_call_intrinsic(0, Bytecode::CallIntrinsic2, target_idx));
         CL_TRY(code.emit_return_or_raise_exception(0));
-        return code.finalize();
+        return code.finalize_function();
     }
 
     Expected<TValue<Function>> make_os_error_constructor_thunk_function(
@@ -395,12 +389,14 @@ namespace cl
         // exception-args initializer. Do not allocate permanent builtin
         // wrappers here: class mutation may rebuild the constructor arbitrarily
         // often.
-        CodeObject *prepare = CL_TRY(make_os_error_prepare_code(thread, vm));
+        TValue<Function> prepare =
+            CL_TRY(make_os_error_prepare_function(thread, vm));
         uint32_t prepare_idx =
-            CL_TRY(code.allocate_constant(Value::from_oop(prepare)));
-        CodeObject *finish = CL_TRY(make_os_error_finish_code(thread, vm));
+            CL_TRY(code.allocate_constant(prepare.raw_value()));
+        TValue<Function> finish =
+            CL_TRY(make_os_error_finish_function(thread, vm));
         uint32_t finish_idx =
-            CL_TRY(code.allocate_constant(Value::from_oop(finish)));
+            CL_TRY(code.allocate_constant(finish.raw_value()));
         {
             CodeObjectBuilder::TemporaryReg instance(code);
             {
@@ -409,7 +405,7 @@ namespace cl
                 CL_TRY(code.emit_star(0, args[0]));
                 CL_TRY(code.emit_mov(0, args[1], parameter_register(0)));
                 CL_TRY(code.emit_mov(0, args[2], parameter_register(1)));
-                CL_TRY(code.emit_call_code_object(0, prepare_idx, args[0], 3));
+                CL_TRY(code.emit_call_prepared(0, prepare_idx, args[0], 3));
             }
             CL_TRY(code.emit_star(0, instance[0]));
             CL_TRY(code.emit_create_os_error(0, instance[0]));
@@ -418,7 +414,7 @@ namespace cl
                 CodeObjectBuilder::TemporaryReg args(code, 2);
                 CL_TRY(code.emit_mov(0, args[0], instance[0]));
                 CL_TRY(code.emit_mov(0, args[1], parameter_register(0)));
-                CL_TRY(code.emit_call_code_object(0, finish_idx, args[0], 2));
+                CL_TRY(code.emit_call_prepared(0, finish_idx, args[0], 2));
             }
             CodeObjectBuilder::TemporaryReg callable(code);
             uint32_t init_idx =
@@ -442,9 +438,9 @@ namespace cl
             Optional<TValue<String>>::none()));
     }
 
-    static Expected<CodeObject *>
-    make_builtin_allocator_code(ThreadState *thread, VirtualMachine *vm,
-                                IntrinsicFunction1 allocator)
+    static Expected<TValue<Function>>
+    make_builtin_allocator_function(ThreadState *thread, VirtualMachine *vm,
+                                    IntrinsicFunction1 allocator)
     {
         CodeObjectBuilder code(
             thread, nullptr, vm->global_builtins_module(),
@@ -456,7 +452,7 @@ namespace cl
         uint32_t idx = CL_TRY(code.add_native_function_target(target));
         CL_TRY(code.emit_call_intrinsic(0, Bytecode::CallIntrinsic1, idx));
         CL_TRY(code.emit_return_or_raise_exception(0));
-        return code.finalize();
+        return code.finalize_function();
     }
 
     Expected<TValue<Function>> make_allocating_constructor_thunk_function(
@@ -472,17 +468,17 @@ namespace cl
                                  FunctionParameterFlags::HasKwArgs;
         code.reserve_parameter_slots();
         uint32_t cls_idx = CL_TRY(code.allocate_constant(Value::from_oop(cls)));
-        CodeObject *allocate =
-            CL_TRY(make_builtin_allocator_code(thread, vm, allocator));
+        TValue<Function> allocate =
+            CL_TRY(make_builtin_allocator_function(thread, vm, allocator));
         uint32_t allocate_idx =
-            CL_TRY(code.allocate_constant(Value::from_oop(allocate)));
+            CL_TRY(code.allocate_constant(allocate.raw_value()));
         {
             CodeObjectBuilder::TemporaryReg instance(code);
             {
                 CodeObjectBuilder::TemporaryReg args(code);
                 CL_TRY(code.emit_lda_constant(0, cls_idx));
                 CL_TRY(code.emit_star(0, args[0]));
-                CL_TRY(code.emit_call_code_object(0, allocate_idx, args[0], 1));
+                CL_TRY(code.emit_call_prepared(0, allocate_idx, args[0], 1));
             }
             CL_TRY(code.emit_star(0, instance[0]));
             CodeObjectBuilder::TemporaryReg callable(code);
@@ -612,7 +608,7 @@ namespace cl
                                      parameter_register(param_idx)));
             }
 
-            CL_TRY(emit_bound_constructor_call(code, new_, call_args[0]));
+            CL_TRY(emit_prepared_constructor_call(code, new_, call_args[0]));
         }
         CL_TRY(code.emit_return(0));
         return code.finalize();

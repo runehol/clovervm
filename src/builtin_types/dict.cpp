@@ -683,8 +683,8 @@ namespace cl
         code.function_signature().n_pos_or_kw_parameters = 0;
         uint32_t dict_class =
             CL_TRY(code.allocate_constant(Value::from_oop(vm->dict_class())));
-        uint32_t equal_code = CL_TRY(
-            code.allocate_constant(equal.extract()->code_object.raw_value()));
+        uint32_t equal_function =
+            CL_TRY(code.allocate_constant(equal.raw_value()));
         uint32_t not_implemented =
             CL_TRY(code.allocate_constant(Value::NotImplemented()));
         NativeFunctionTarget receiver_error;
@@ -701,7 +701,7 @@ namespace cl
             CodeObjectBuilder::TemporaryReg args(code, 2);
             CL_TRY(code.emit_mov(0, args[0], parameter_register(0)));
             CL_TRY(code.emit_mov(0, args[1], parameter_register(1)));
-            CL_TRY(code.emit_call_code_object(0, equal_code, args[0], 2));
+            CL_TRY(code.emit_call_prepared(0, equal_function, args[0], 2));
         }
         // The equality result is a bool or NotImplemented. Check the singleton
         // with a separate temporary, then invert only the bool result.

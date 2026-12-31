@@ -30,7 +30,6 @@ op_dict_probe_start
 op_dict_resize_for_insert
 op_dict_overwrite_entry
 op_call_prepared
-op_call_code_object
 op_for_iter
 op_for_iter_range1
 op_for_iter_range_step

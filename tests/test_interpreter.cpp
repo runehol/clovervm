@@ -18488,7 +18488,8 @@ TEST(Interpreter, closure_creation_opcodes_share_code_and_keep_distinct_cells)
     }
 }
 
-TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
+TEST(Interpreter,
+     constructor_thunks_call_prepared_functions_with_or_without_closures)
 {
     for(bool is_init: {true, false})
     {
@@ -18541,7 +18542,7 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
                                        uint8_t(Bytecode::Mov),
                                        uint8_t(-7),
                                        2,
-                                       uint8_t(Bytecode::CallCodeObject),
+                                       uint8_t(Bytecode::CallPrepared),
                                        1,
                                        uint8_t(-6),
                                        2,
@@ -18557,7 +18558,7 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
                                        uint8_t(Bytecode::Mov),
                                        uint8_t(-6),
                                        2,
-                                       uint8_t(Bytecode::CallCodeObject),
+                                       uint8_t(Bytecode::CallPrepared),
                                        1,
                                        uint8_t(-5),
                                        2,
@@ -18639,13 +18640,9 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
         ASSERT_NE(nullptr, cls.extract()->current_constructor_thunk());
         CodeObject *closure_thunk =
             cls.extract()->current_constructor_thunk()->code_object.extract();
-        expected.insert(expected.begin() + (is_init ? 12 : 9),
-                        {uint8_t(Bytecode::LdaConstant), 2});
         EXPECT_EQ(expected, closure_thunk->code);
-        ASSERT_EQ(3u, closure_thunk->constant_table.size());
-        EXPECT_EQ(Value::from_oop(target_code.get()),
-                  closure_thunk->constant_table[1].value());
-        EXPECT_EQ(target.raw_value(), closure_thunk->constant_table[2].value());
+        ASSERT_EQ(2u, closure_thunk->constant_table.size());
+        EXPECT_EQ(target.raw_value(), closure_thunk->constant_table[1].value());
     }
 }
 

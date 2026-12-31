@@ -1642,20 +1642,6 @@ namespace cl
         destination[kwargs_parameter_idx(fun)] = kwargs_dict.raw_value();
     }
 
-    static ALWAYSINLINE void enter_code_object_frame_from_prepared_args(
-        Value *&fp, const uint8_t *&pc, CodeObject *&code_object,
-        CodeObject *target_code_object, int32_t first_arg_reg,
-        uint32_t instr_len)
-    {
-        Value *caller_low = code_object->interpreter_frame_low(fp);
-        Value *destination = target_code_object->reserve_arguments(caller_low);
-        uint32_t n_args = target_code_object->function_signature.n_parameters;
-        copy_positional_arguments(destination, {fp + first_arg_reg, n_args},
-                                  n_args);
-        Value *new_fp = link_managed_caller(fp, pc + instr_len, destination);
-        enter_linked_frame(fp, pc, code_object, target_code_object, new_fp);
-    }
-
     template <typename Arguments>
     static ALWAYSINLINE void
     bind_positional_arguments(ThreadState *thread, TValue<Function> fun,
@@ -5658,24 +5644,6 @@ namespace cl
         COMPLETE();
     }
 
-    template <const BytecodeFormatInfo &Layout>
-    static INTERP_CC Value op_create_class(PARAMS)
-    {
-        uint32_t body_const_offset = read_operand<Layout, 0>(pc);
-        RegisterIndex first_arg_reg = read_operand<Layout, 1>(pc);
-        TValue<CodeObject> body_code = TValue<CodeObject>::from_value_assumed(
-            code_object->constant_table[body_const_offset].value());
-
-        assert(body_code.extract()->function_signature.n_parameters ==
-               ClassBodyParameterCount);
-        enter_code_object_frame_from_prepared_args(
-            fp, pc, code_object, body_code.extract(), first_arg_reg,
-            Layout.length());
-
-        START(0);
-        COMPLETE();
-    }
-
     template <const BytecodeFormatInfo &>
     static INTERP_CC Value op_build_class(PARAMS)
     {
@@ -5952,24 +5920,6 @@ namespace cl
         // *args and **kwargs. Only the physical order needs to change.
         MUSTTAIL return op_adapt_fixed(Value::not_present(), fp, pc, function,
                                        nullptr, thread);
-    }
-
-    template <const BytecodeFormatInfo &Layout>
-    static INTERP_CC Value op_call_code_object(PARAMS)
-    {
-        uint32_t const_offset = read_operand<Layout, 0>(pc);
-        RegisterIndex first_arg_reg = read_operand<Layout, 1>(pc);
-        uint32_t n_args = read_operand<Layout, 2>(pc);
-        CodeObject *target_code_object = native_cast<CodeObject>(
-            code_object->constant_table[const_offset].value());
-        assert(n_args == target_code_object->function_signature.n_parameters);
-        (void)n_args;
-        enter_code_object_frame_from_prepared_args(
-            fp, pc, code_object, target_code_object, first_arg_reg,
-            Layout.length());
-
-        START(0);
-        COMPLETE();
     }
 
     template <const BytecodeFormatInfo &Layout>

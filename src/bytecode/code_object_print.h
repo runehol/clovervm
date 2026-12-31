@@ -7,6 +7,7 @@
 #include "bytecode/bytecode_instruction.h"
 #include "bytecode/code_object.h"
 #include "object_model/class_object.h"
+#include "object_model/function.h"
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -431,6 +432,12 @@ template <> struct fmt::formatter<cl::CodeObject>
                                       cl::NativeLayoutId::CodeObject)
             {
                 fmt::format_to(out, "{}", *c.get_ptr<cl::CodeObject>());
+            }
+            else if(cl::has_native_layout<cl::Function>(c))
+            {
+                fmt::format_to(
+                    out, "Function: {}",
+                    *c.get_ptr<cl::Function>()->code_object.extract());
             }
             else if(c.is_ptr() && c.get_ptr<cl::Object>()->native_layout_id() ==
                                       cl::NativeLayoutId::String)

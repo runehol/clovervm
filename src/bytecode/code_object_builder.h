@@ -423,9 +423,6 @@ namespace cl
         Expected<uint32_t> emit_create_ternary_slice(uint32_t source_offset,
                                                      RegisterIndex start_reg,
                                                      RegisterIndex stop_reg);
-        Expected<uint32_t> emit_create_class(uint32_t source_offset,
-                                             uint32_t body_constant_idx,
-                                             RegisterIndex first_arg_reg);
         Expected<uint32_t> emit_load_method(uint32_t source_offset,
                                             RegisterIndex base_reg,
                                             uint32_t name_idx,
@@ -549,10 +546,6 @@ namespace cl
                                               uint32_t function_idx,
                                               RegisterIndex first_arg_reg,
                                               uint32_t argc);
-        Expected<uint32_t> emit_call_code_object(uint32_t source_offset,
-                                                 uint32_t code_object_idx,
-                                                 RegisterIndex first_arg_reg,
-                                                 uint32_t argc);
         Expected<uint32_t> emit_import_name(uint32_t source_offset,
                                             uint32_t name_idx, uint32_t level);
         Expected<uint32_t> emit_import_from(uint32_t source_offset,
@@ -605,6 +598,7 @@ namespace cl
         void reserve_parameter_slots();
         void configure_positional_function(uint32_t n_parameters);
         Expected<CodeObject *> finalize();
+        Expected<TValue<Function>> finalize_function();
         Expected<TValue<Function>>
         finalize_immortal_function(VirtualMachine *vm,
                                    Optional<TValue<String>> docstring =

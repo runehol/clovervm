@@ -8,6 +8,7 @@
 #include "compiler/scope.h"
 #include "compiler/tokenizer.h"
 #include "object_model/attr.h"
+#include "object_model/function.h"
 #include "object_model/typed_value.h"
 #include "runtime/runtime_helpers.h"
 #include <algorithm>
@@ -165,12 +166,12 @@ namespace cl
 
         Expected<CodeObject *> run_module();
         Expected<CodeObject *> run_function_body(int32_t function_idx);
-        Expected<CodeObject *> run_class_body(uint32_t source_offset,
-                                              int32_t body_idx);
+        Expected<TValue<Function>> run_class_body(uint32_t source_offset,
+                                                  int32_t body_idx);
 
     private:
         Expected<CodeObject *> codegen_function(int32_t node_idx);
-        Expected<CodeObject *> codegen_class(int32_t node_idx);
+        Expected<TValue<Function>> codegen_class(int32_t node_idx);
 
         struct LoopTargetSet
         {
@@ -897,10 +898,10 @@ namespace cl
             AstChildren children = av.children[node_idx];
             uint32_t source_offset = av.source_offsets[node_idx];
             int32_t bases_idx = children[0];
-            CodeObject *class_obj = CL_TRY(codegen_class(node_idx));
+            TValue<Function> body_function = CL_TRY(codegen_class(node_idx));
 
             uint32_t body_constant_idx =
-                CL_TRY(code_obj->allocate_constant(Value::from_oop(class_obj)));
+                CL_TRY(code_obj->allocate_constant(body_function.raw_value()));
             AstChildren bases = av.children[bases_idx];
             uint32_t name_constant_idx =
                 CL_TRY(code_obj->allocate_constant(av.constants[node_idx]));
@@ -944,8 +945,9 @@ namespace cl
             CL_TRY(code_obj->emit_star(source_offset, call_args[0]));
             CL_TRY(code_obj->emit_mov(source_offset, call_args[1],
                                       bases_tuple[0]));
-            CL_TRY(code_obj->emit_create_class(source_offset, body_constant_idx,
-                                               call_args[0]));
+            CL_TRY(code_obj->emit_call_prepared(source_offset,
+                                                body_constant_idx, call_args[0],
+                                                ClassBodyParameterCount));
             return Expected<void>::ok();
         }
 
@@ -3960,7 +3962,7 @@ namespace cl
         return fun_builder.run_function_body(node_idx);
     }
 
-    Expected<CodeObject *> AstCodegen::codegen_class(int32_t node_idx)
+    Expected<TValue<Function>> AstCodegen::codegen_class(int32_t node_idx)
     {
         AstChildren children = av.children[node_idx];
         uint32_t source_offset = av.source_offsets[node_idx];
@@ -3976,6 +3978,9 @@ namespace cl
             materialize_qualname(scope, ast_string_constant(av, node_idx)));
 
         class_obj.n_parameters() = ClassBodyParameterCount;
+        class_obj.n_positional_parameters() = ClassBodyParameterCount;
+        class_obj.function_signature().n_posonly_parameters =
+            ClassBodyParameterCount;
         AstCodegen class_builder(thread, av, &class_obj, scopes, body_idx,
                                  language_mode);
         return class_builder.run_class_body(source_offset, body_idx);
@@ -4011,12 +4016,12 @@ namespace cl
         return code_obj->finalize();
     }
 
-    Expected<CodeObject *> AstCodegen::run_class_body(uint32_t source_offset,
-                                                      int32_t body_idx)
+    Expected<TValue<Function>>
+    AstCodegen::run_class_body(uint32_t source_offset, int32_t body_idx)
     {
         CL_TRY(codegen_node(body_idx));
         CL_TRY(code_obj->emit_build_class(source_offset));
-        return code_obj->finalize();
+        return code_obj->finalize_function();
     }
 
     Expected<CodeObject *>

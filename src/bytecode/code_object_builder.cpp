@@ -770,16 +770,6 @@ namespace cl
                                 {start_reg, stop_reg});
     }
 
-    Expected<uint32_t>
-    CodeObjectBuilder::emit_create_class(uint32_t source_offset,
-                                         uint32_t body_constant_idx,
-                                         RegisterIndex first_arg_reg)
-    {
-        assert_temporary_range(first_arg_reg, ClassBodyParameterCount);
-        return emit_instruction(source_offset, Bytecode::CreateClass,
-                                {body_constant_idx, first_arg_reg});
-    }
-
     Expected<uint32_t> CodeObjectBuilder::emit_load_method(
         uint32_t source_offset, RegisterIndex base_reg, uint32_t name_idx,
         RegisterIndex pair_reg)
@@ -1191,15 +1181,6 @@ namespace cl
                                 {function_idx, first_arg_reg, argc});
     }
 
-    Expected<uint32_t> CodeObjectBuilder::emit_call_code_object(
-        uint32_t source_offset, uint32_t code_object_idx,
-        RegisterIndex first_arg_reg, uint32_t argc)
-    {
-        assert_temporary_range(first_arg_reg, argc);
-        return emit_instruction(source_offset, Bytecode::CallCodeObject,
-                                {code_object_idx, first_arg_reg, argc});
-    }
-
     Expected<uint32_t>
     CodeObjectBuilder::emit_import_name(uint32_t source_offset,
                                         uint32_t name_idx, uint32_t level)
@@ -1420,6 +1401,15 @@ namespace cl
                       n_slots);
         finalized = true;
         return Expected<CodeObject *>::ok(code_obj);
+    }
+
+    Expected<TValue<Function>> CodeObjectBuilder::finalize_function()
+    {
+        TValue<CodeObject> code =
+            TValue<CodeObject>::from_oop(CL_TRY(finalize()));
+        return Expected<TValue<Function>>::ok(
+            thread->make_object_value<Function>(
+                code, Optional<TValue<String>>::none()));
     }
 
     Expected<TValue<Function>> CodeObjectBuilder::finalize_immortal_function(

@@ -102,7 +102,7 @@ namespace cl
         MethodLoad,
         NativeTarget,
         RuntimeIntrinsic,
-        CodeObjectCall,
+        PreparedCall,
         ImportName,
         RegisterRelativeJump,
         RelativeJump,
@@ -390,7 +390,7 @@ namespace cl
                 return entry(K::NativeTarget);
             case BytecodeFormat::RuntimeIntrinsic:
                 return entry(K::RuntimeIntrinsic);
-            case BytecodeFormat::CodeObjectCall:
+            case BytecodeFormat::PreparedCall:
                 return entry(K::Constant, K::Register, K::ArgumentCount);
             case BytecodeFormat::ImportName:
                 return entry(K::Constant, K::ImportLevel);

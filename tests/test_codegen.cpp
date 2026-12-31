@@ -825,7 +825,10 @@ static void collect_lexical_qualnames(const CodeObject &code,
 {
     for(const auto &constant: code.constant_table)
     {
-        if(auto *child = try_native_cast<CodeObject>(constant.value()))
+        CodeObject *child = try_native_cast<CodeObject>(constant.value());
+        if(auto *body = try_native_cast<Function>(constant.value()))
+            child = body->code_object.extract();
+        if(child != nullptr)
         {
             auto qualname = child->lexical_qualname.value();
             ASSERT_TRUE(qualname.has_value());
@@ -1428,7 +1431,7 @@ TEST(Codegen, function_implicit_return_none)
     EXPECT_EQ(expected, actual);
 }
 
-TEST(Codegen, class_definition_passes_hidden_name_and_bases_to_create_class)
+TEST(Codegen, class_definition_passes_hidden_name_and_bases_to_prepared_body)
 {
     const wchar_t *test_case = L"class Cls:\n"
                                "    pass\n"
@@ -1445,11 +1448,11 @@ TEST(Codegen, class_definition_passes_hidden_name_and_bases_to_create_class)
         "   10 LdaConstant c[1]\n"
         "   12 Star2\n"
         "   13 Mov r3, r1\n"
-        "   16 CreateClass c[0], r2\n"
-        "   19 StaGlobal c[1], module_global_mutation_ic[0]\n"
-        "   22 LdaGlobal c[1], module_global_read_ic[0]\n"
-        "   25 Return\n"
-        "Constant 0: Code object:\n"
+        "   16 CallPrepared c[0], r2, 2\n"
+        "   20 StaGlobal c[1], module_global_mutation_ic[0]\n"
+        "   23 LdaGlobal c[1], module_global_read_ic[0]\n"
+        "   26 Return\n"
+        "Constant 0: Function: Code object:\n"
         "    0 Enter #0\n"
         "    3 BuildClass\n"
         "\n"
