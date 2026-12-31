@@ -842,14 +842,36 @@ limits of both bases and accesses outside both ranges.
 Start with a verified native frame chain. Recursive callbacks extend the
 same chain without a separate thread-state update on every native call.
 
+### Outermost and recursive VM entry
+
+On each architecture, expand the same assembly macro twice. Each stub
+has its own setup, machine call into the interpreter and teardown. Label
+the instruction immediately after each call.
+
+| C++ selects | Saved return PC | Walker action |
+|---|---|---|
+| `cl_outermost_entry` | `cl_outermost_return` | Stop before following the link into the host. |
+| `cl_recursive_entry` | `cl_recursive_return` | Continue through the native frames to the suspended Python caller. |
+
+`ThreadState::interpreter_active` starts false. On entry from native
+code, C++ selects the outermost stub if the flag is clear and sets it
+for the duration of that call. Only the outermost caller clears it, on
+both normal and exceptional return. A callback while the flag is set
+uses the recursive stub and leaves the flag set.
+
+Neither stub branches on the flag. The walker compares the saved PC
+directly with `cl_outermost_return`. The two return addresses must remain
+distinct in the linked binary, even when the stub bodies are identical.
+
 ### Walking from a safepoint
 
 1. Start at a committed safepoint with the current PC, frame location
    and live register roots. Include any intervening native helper frames.
 2. Read each saved FP and return PC together. They describe the **caller**.
    Check bounds and progress before following each link.
-3. Visit roots according to the return site and repeat to the outer VM
-   entry boundary. A broken chain makes precise collection unsafe.
+3. After visiting the current frame, stop if its saved return PC is
+   `cl_outermost_return`. Otherwise classify the caller by that PC and
+   continue. A broken chain makes precise collection unsafe.
 
 | Caller identified by the return site | How to scan it |
 |---|---|

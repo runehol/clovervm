@@ -257,9 +257,19 @@ The Linux ARM64 check can run alongside stub development.
 
 ### 3b. Walk, collect and unwind
 
+- [x] Extract [single-frame root scanning](../src/memory/managed_frame_roots.h)
+  from managed stack traversal. Preserve slot order and bounds checks.
+- [ ] Generate [outermost and recursive entry stubs](single-stack-interpreter.md#outermost-and-recursive-vm-entry)
+  from one macro per architecture. Verify that `cl_outermost_return` and
+  `cl_recursive_return` have distinct addresses after linking.
+- [ ] Select the stub in C++ using `ThreadState::interpreter_active`.
+  Check that the flag starts clear, stays set across nested callbacks
+  and clears on normal and exceptional exit from the outermost call.
 - [ ] Start at the current safepoint. Pair each saved FP with the return
   PC identifying its caller. Verify marker installation after calls,
-  returns and catches. Check native frame progress and stop at VM entry.
+  returns and catches. Check native frame progress. Walk through
+  `cl_recursive_return` and stop at `cl_outermost_return` before following
+  the host frame link.
 - [ ] Allocate callbacks from the current native SP. Exercise both native
   return epilogues, including malformed exception markers. Preserve C++
   cleanup on the way to an outer Python handler.
