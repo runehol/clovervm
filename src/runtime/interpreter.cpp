@@ -6251,13 +6251,8 @@ namespace cl
         {
             install_operator_cache(thread, code_object, cache, entry);
         }
-        BoundCall call =
-            prepare_positional_call(thread, fp, pc, code_object, function,
-                                    {fp + receiver_reg - 1, NUserArgs, self},
-                                    Layout.length(), adaptation);
-        MUSTTAIL return op_invoke_function(call.function.raw_value(),
-                                           call.arguments, nullptr, dispatch,
-                                           nullptr, thread);
+        MUSTTAIL return positional_adaptation_entry(adaptation)(
+            self, fp, pc, function.extract(), nullptr, thread);
     }
 
     template <const BytecodeFormatInfo &Layout, uint32_t NUserArgs>
@@ -6281,30 +6276,6 @@ namespace cl
         pc += Layout.length();
         START(0);
         COMPLETE();
-    }
-
-    template <const BytecodeFormatInfo &Layout, uint32_t NUserArgs>
-    NOINLINE static INTERP_CC Value op_call_special_method_adapted(PARAMS)
-    {
-        static_assert(NUserArgs <= 3);
-        RegisterIndex receiver_reg = read_operand<Layout, 0>(pc);
-        uint32_t cache_idx = read_operand<Layout, 2>(pc);
-        Value receiver = fp[receiver_reg];
-        OperatorInlineCache &cache =
-            code_object->inline_caches.operator_caches[cache_idx];
-        assert(cache.trusted_handler.is_null());
-        assert(cache.function != nullptr);
-        assert(cache.adaptation != FunctionCallAdaptation::FixedArity);
-
-        Value self = cache.has_self ? receiver : Value::not_present();
-        BoundCall call =
-            prepare_positional_call(thread, fp, pc, code_object,
-                                    TValue<Function>::from_oop(cache.function),
-                                    {fp + receiver_reg - 1, NUserArgs, self},
-                                    Layout.length(), cache.adaptation);
-        MUSTTAIL return op_invoke_function(call.function.raw_value(),
-                                           call.arguments, nullptr, dispatch,
-                                           nullptr, thread);
     }
 
     template <const BytecodeFormatInfo &Layout, uint32_t NUserArgs>
@@ -6336,21 +6307,9 @@ namespace cl
         }
         assert(cache.trusted_handler.is_null());
 
-        if(unlikely(cache.adaptation != FunctionCallAdaptation::FixedArity))
-        {
-            MUSTTAIL return op_call_special_method_adapted<Layout, NUserArgs>(
-                ARGS);
-        }
-
         Value self = cache.has_self ? receiver : Value::not_present();
-        BoundCall call = prepare_positional_call(
-            thread, fp, pc, code_object,
-            TValue<Function>::from_oop(cache.function),
-            {fp + receiver_reg - 1, NUserArgs, self}, Layout.length(),
-            FunctionCallAdaptation::FixedArity);
-        MUSTTAIL return op_invoke_function(call.function.raw_value(),
-                                           call.arguments, nullptr, dispatch,
-                                           nullptr, thread);
+        MUSTTAIL return positional_adaptation_entry(cache.adaptation)(
+            self, fp, pc, cache.function, nullptr, thread);
     }
 
     static ALWAYSINLINE Value *
@@ -7174,7 +7133,19 @@ namespace cl
             return {read_operand<layout, 1>(pc), read_operand<layout, 2>(pc),
                     layout.length()};
         }
-        assert(read_opcode<Width>(pc) == Bytecode::CallMethodPositional);
+        Bytecode op = read_opcode<Width>(pc);
+        if(op != Bytecode::CallMethodPositional)
+        {
+            // CallSpecialMethodN keeps N explicit operands just below the
+            // receiver, including all three arguments to __exit__.
+            assert(op >= Bytecode::CallSpecialMethod0 &&
+                   op <= Bytecode::CallSpecialMethod3);
+            constexpr auto &layout =
+                bytecode_info(Bytecode::CallSpecialMethod0).format_info(Width);
+            uint32_t count =
+                uint32_t(op) - uint32_t(Bytecode::CallSpecialMethod0);
+            return {read_operand<layout, 0>(pc) - 1, count, layout.length()};
+        }
         constexpr auto &layout =
             bytecode_info(Bytecode::CallMethodPositional).format_info(Width);
         // Skip the callable and the receiver, which arrives in the accumulator.
