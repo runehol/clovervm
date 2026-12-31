@@ -120,6 +120,27 @@ namespace cl
             ThreadState *previous_thread;
         };
 
+        // Count outstanding native entries across both tiers. Managed calls
+        // and side exits stay within the same scope.
+        class ManagedEntryScope
+        {
+        public:
+            explicit ManagedEntryScope(ThreadState *thread) : thread_(thread)
+            {
+                ++thread_->managed_entry_depth_;
+            }
+
+            ManagedEntryScope(const ManagedEntryScope &) = delete;
+            ManagedEntryScope &operator=(const ManagedEntryScope &) = delete;
+
+            ~ManagedEntryScope() { --thread_->managed_entry_depth_; }
+
+        private:
+            ThreadState *thread_;
+        };
+
+        uint64_t managed_entry_depth() const { return managed_entry_depth_; }
+
         class NoActiveThreadScope
         {
         public:
@@ -539,6 +560,7 @@ namespace cl
         Shape *exact_dict_general_shape_ = nullptr;
 
         std::vector<Value> stack;
+        uint64_t managed_entry_depth_ = 0;
         PendingException pending_exception;
         // Current at a native boundary or a committed safepoint.
         PublishedFrameState published_frame_;

@@ -263,12 +263,14 @@ The Linux ARM64 check can run alongside stub development.
   from one macro per architecture. Reserve the adapter's precomputed
   `argument_bytes` and copy the callable followed by the positional arguments.
   Verify [both return addresses](#native-round-trip-probe) after linking.
-- [ ] Initialize `ThreadState`'s `uint64_t managed_entry_depth_` to zero.
+- [x] Initialize `ThreadState`'s `uint64_t managed_entry_depth_` to zero.
   Wrap each native-to-managed call in a [`ManagedEntryScope`](single-stack-interpreter.md#outermost-and-recursive-vm-entry).
-  Increment on construction, select the outermost stub at depth one and
-  the recursive stub above one, then decrement on destruction. Test nested
-  callbacks and both normal and exceptional exits. Verify that managed
-  calls and tier transitions leave the counter unchanged.
+  Increment on construction and decrement on destruction. Check nested
+  callbacks, normal and exceptional exits, ordinary managed calls and
+  AArch64 JIT side exits.
+- [ ] At native activation, move the scope from `run_interpreter` to the
+  C++ call site that replaces it. Select the outermost stub at depth one
+  and the recursive stub above one.
 - [x] [Walk native frame records](../src/runtime/native_stack.h) from a
   known interpreter FP and PC or a native helper. Check alignment and forward
   progress. Pair each saved FP with the return PC identifying its caller.

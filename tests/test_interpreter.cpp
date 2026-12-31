@@ -151,12 +151,14 @@ static void expect_native_frame_chain_reaches_sentinel(ThreadState *thread)
 
 static Value native_weave_inner(ThreadState *thread)
 {
+    EXPECT_EQ(2u, thread->managed_entry_depth());
     expect_native_frame_chain_reaches_sentinel(thread);
     return Value::from_smi(23);
 }
 
 static Value native_weave_outer(ThreadState *thread, Value inner_function)
 {
+    EXPECT_EQ(1u, thread->managed_entry_depth());
     expect_native_frame_chain_reaches_sentinel(thread);
     const PublishedFrameState caller = thread->published_frame();
     EXPECT_TRUE(has_native_layout<CodeObject>(
@@ -167,6 +169,7 @@ static Value native_weave_outer(ThreadState *thread, Value inner_function)
     for(int call = 0; call < 2; ++call)
     {
         result = thread->call_clovervm_function(inner.value());
+        EXPECT_EQ(1u, thread->managed_entry_depth());
         EXPECT_EQ(caller.frame_pointer,
                   thread->published_frame().frame_pointer);
         EXPECT_EQ(caller.active_code_object_or_not_present,
@@ -8644,6 +8647,7 @@ TEST(Interpreter, native_entry_links_survive_nested_reentry)
 
 static Value native_call_and_cleanup(ThreadState *thread, Value callback)
 {
+    EXPECT_EQ(1u, thread->managed_entry_depth());
     StackRoot<TValue<Function>> function(
         thread, TValue<Function>::from_value_assumed(callback));
     StackRoot<TValue<List>> token(thread, thread->make_object_value<List>());
@@ -8651,6 +8655,7 @@ static Value native_call_and_cleanup(ThreadState *thread, Value callback)
         thread->get_machine()->collection_statistics().full.count;
     Value result =
         thread->call_clovervm_function(function.value(), token.raw_value());
+    EXPECT_EQ(1u, thread->managed_entry_depth());
     EXPECT_GT(thread->get_machine()->collection_statistics().full.count,
               before);
     // Make native cleanup visible to Python even on the exception path.
@@ -8666,7 +8671,9 @@ static void check_native_callback(const wchar_t *source)
     store_global_to_module_for_test(
         context, code, L"native_call",
         make_intrinsic_function(&context.vm(), native_call_and_cleanup));
+    EXPECT_EQ(0u, context.thread()->managed_entry_depth());
     EXPECT_EQ(Value::True(), context.thread()->run_clovervm_code_object(code));
+    EXPECT_EQ(0u, context.thread()->managed_entry_depth());
     EXPECT_FALSE(context.thread()->has_pending_exception());
 }
 
@@ -8751,6 +8758,7 @@ TEST(Interpreter,
     Value actual =
         run_interpreter(wrapper_fp, code_object, 0, test_context.thread());
 
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
     EXPECT_TRUE(actual.is_exception_marker());
     EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
     const PublishedFrameState &idle = test_context.thread()->published_frame();

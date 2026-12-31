@@ -7376,6 +7376,7 @@ namespace cl
 
         // do the initial dispatch
         auto *dispatch_fun = active_dispatch_table->table[*pc];
+        ThreadState::ManagedEntryScope entry(thread);
         return dispatch_fun(ARGS);
     }
 

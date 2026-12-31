@@ -2231,12 +2231,13 @@ second_read = second[0]
         machine->start_forcing_safepoints(
             cl::SafepointAction::ExplicitFullCollection);
         machine->set_safepoint_callback_for_testing(
-            [](void *opaque, ThreadState *, Value accumulator, Value *,
+            [](void *opaque, ThreadState *thread, Value accumulator, Value *,
                CodeObject *current, uint32_t pc_offset,
                const PublishedFrameState &record) {
                 auto &state = *static_cast<Observation *>(opaque);
                 if(current == state.code && !state.observed)
                 {
+                    EXPECT_EQ(1u, thread->managed_entry_depth());
                     state.observed = true;
                     EXPECT_EQ(static_cast<uint8_t>(Bytecode::CopyFreeVars),
                               current->code[pc_offset]);
@@ -2254,6 +2255,7 @@ second_read = second[0]
             observation.reader = global(name);
             observation.observed = false;
             Value result = fixture.call(name);
+            EXPECT_EQ(0u, fixture.thread()->managed_entry_depth());
             EXPECT_EQ(expected.value(), result);
             EXPECT_TRUE(observation.observed);
             EXPECT_FALSE(fixture.thread()->has_pending_exception());
