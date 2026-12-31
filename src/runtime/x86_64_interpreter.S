@@ -39,6 +39,39 @@
 #undef CL_IMPLICIT_RESERVATION
 #undef CL_RESERVATION
 
+// C++ selects the entry. The saved return PC distinguishes the outer
+// boundary from a callback. Adapter parameter zero holds the callable.
+// The byte size includes that slot and padding, the copy count excludes both.
+.macro native_entry entry, continuation
+    .globl \entry
+    HIDDEN(\entry)
+    .globl \continuation
+    HIDDEN(\continuation)
+\entry:
+    pushq %rbp
+    movq %rsp, %rbp
+    movl CL_CODE_ARGUMENT_BYTES(%rdi), %ecx
+    subq %rcx, %rsp
+    movq %r12, (%rsp)
+    testq %r14, %r14
+    jz 2f
+1:
+    movq -8(%r13,%r14,8), %rcx
+    movq %rcx, (%rsp,%r14,8)
+    decq %r14
+    jnz 1b
+2:
+    xorl %r12d, %r12d
+    call SYM(cl_interpreter_enter)
+\continuation:
+    movq %rbp, %rsp
+    popq %rbp
+    ret
+.endm
+
+native_entry SYM(cl_outermost_entry), SYM(cl_outermost_return)
+native_entry SYM(cl_recursive_entry), SYM(cl_recursive_return)
+
 // The second musttail supplies the tagged function and bound vector.
 // The instruction after the machine call identifies an interpreted caller.
 .globl SYM(cl_interpreter_call)
