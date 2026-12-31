@@ -2,6 +2,42 @@ include( CTest )
 
 include(GoogleTest)
 
+# Use the interpreter's own selection, including its ordinary-ABI fallback.
+include(CheckCXXSourceCompiles)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${PROJECT_SOURCE_DIR}/src/util/compiler.h")
+# Re-evaluate when a reconfigure changes compiler flags or the header.
+unset(CLOVERVM_USES_PRESERVE_NONE CACHE)
+check_cxx_source_compiles("
+    #include \"${PROJECT_SOURCE_DIR}/src/util/compiler.h\"
+    #define STRINGIFY_IMPL(x) #x
+    #define STRINGIFY(x) STRINGIFY_IMPL(x)
+    static_assert(sizeof(STRINGIFY(PRESERVE_NONE)) > 1);
+    int main() { return 0; }
+" CLOVERVM_USES_PRESERVE_NONE)
+
+if(NOT CLOVERVM_USES_PRESERVE_NONE)
+    message(STATUS "Skipping interpreter ABI probe: preserve_none is inactive")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64|x86_64|AMD64|amd64)$")
+    add_executable(interpreter_abi_probe interpreter_abi_probe.cpp interpreter_abi_probe.S)
+    target_include_directories(interpreter_abi_probe PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    target_link_libraries(interpreter_abi_probe PRIVATE project_options project_warnings
+        absl::function_ref)
+    target_compile_options(interpreter_abi_probe PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
+    set_target_properties(interpreter_abi_probe PROPERTIES
+        CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
+
+    add_test(NAME InterpreterABI COMMAND interpreter_abi_probe)
+    set_tests_properties(InterpreterABI PROPERTIES LABELS "regular;full")
+    if(NOT CMAKE_CROSSCOMPILING)
+        add_custom_target(check_interpreter_abi ALL
+            COMMAND interpreter_abi_probe
+            COMMENT "Checking interpreter preserve_none registers and tail transfers"
+            VERBATIM)
+        add_dependencies(libclovervm_objects check_interpreter_abi)
+    endif()
+endif()
+
 add_executable(test_clovervm)
 
 set_target_properties(test_clovervm PROPERTIES

@@ -1,0 +1,110 @@
+#include "jit/aarch64_jit_entry.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <type_traits>
+
+using namespace cl;
+
+// Each row is written by the assembly probe before it touches the inputs.
+// The last three words are SP, FP and the incoming return address.
+extern "C"
+{
+    uintptr_t cl_probe_frames[3][9] = {};
+    static_assert(sizeof(cl_probe_frames[0]) == 72);
+
+#define PROBE_PARAMS                                                           \
+    Value acc, Value *fp, const uint8_t *pc, void *dispatch, CodeObject *code, \
+        ThreadState *thread
+
+    PRESERVE_NONE Value cl_probe_start(PROBE_PARAMS);
+    PRESERVE_NONE Value cl_probe_reserve(PROBE_PARAMS);
+    PRESERVE_NONE Value cl_probe_transfer(PROBE_PARAMS);
+
+    // Model the cached indirect reservation target even in optimized builds.
+    static auto *volatile reservation = &cl_probe_reserve;
+
+    // Passing the address of the accumulator forces the handler to make a
+    // temporary spill. No pointer into that spill crosses either tail call.
+    static NOINLINE void native_step(volatile long long *word)
+    {
+        *word = *word + 8;
+    }
+
+    PRESERVE_NONE Value cl_probe_opcode(PROBE_PARAMS)
+    {
+        native_step(&acc.as.integer);
+        MUSTTAIL return reservation(acc, fp, pc, dispatch, code, thread);
+    }
+
+    PRESERVE_NONE Value cl_probe_binder(PROBE_PARAMS)
+    {
+        native_step(&acc.as.integer);
+        MUSTTAIL return cl_probe_transfer(acc, fp, pc, dispatch, code, thread);
+    }
+#undef PROBE_PARAMS
+}
+
+static_assert(std::is_same_v<decltype(&cl_probe_start),
+                             jit::AArch64StandaloneJitEntryThunk>);
+
+int main()
+{
+    // Opaque, distinct pointer sentinels. Neither side dereferences them.
+    Value acc = Value::from_smi(1);
+    Value fp{};
+    uint8_t pc = 0;
+    uintptr_t dispatch = 0;
+    uintptr_t code = 0;
+    uintptr_t thread = 0;
+    Value result = cl_probe_start(acc, &fp, &pc, &dispatch,
+                                  reinterpret_cast<CodeObject *>(&code),
+                                  reinterpret_cast<ThreadState *>(&thread));
+
+    const uintptr_t expected[] = {static_cast<uintptr_t>(acc.as.integer),
+                                  reinterpret_cast<uintptr_t>(&fp),
+                                  reinterpret_cast<uintptr_t>(&pc),
+                                  reinterpret_cast<uintptr_t>(&dispatch),
+                                  reinterpret_cast<uintptr_t>(&code),
+                                  reinterpret_cast<uintptr_t>(&thread),
+                                  cl_probe_frames[0][6],
+                                  cl_probe_frames[0][7],
+                                  cl_probe_frames[0][8]};
+    const char *stages[] = {"entry", "reservation", "transfer"};
+    const char *fields[] = {"accumulator",   "frame argument", "PC", "dispatch",
+                            "code",          "thread",         "SP", "FP",
+                            "return address"};
+#if defined(__x86_64__)
+    constexpr uintptr_t return_slot = 8;
+#else
+    constexpr uintptr_t return_slot = 0;
+#endif
+    if((expected[6] + return_slot) % 16 != 0)
+    {
+        std::fputs("Interpreter ABI mismatch: misaligned entry stack\n",
+                   stderr);
+        return 1;
+    }
+    for(uintptr_t stage = 0; stage < 3; ++stage)
+    {
+        for(size_t field = 0; field < 9; ++field)
+        {
+            uintptr_t word = expected[field] + (field == 0 ? 8 * stage : 0);
+            if(cl_probe_frames[stage][field] != word)
+            {
+                std::fprintf(stderr,
+                             "Interpreter ABI mismatch at %s: %s (check "
+                             "preserve_none and musttail)\n",
+                             stages[stage], fields[field]);
+                return 1;
+            }
+        }
+    }
+    if(result.as.integer != acc.as.integer + 16)
+    {
+        std::fputs("Interpreter ABI mismatch: return value\n", stderr);
+        return 1;
+    }
+    return 0;
+}

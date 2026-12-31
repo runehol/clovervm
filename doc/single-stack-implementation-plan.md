@@ -47,6 +47,12 @@ Include a nested call in a keyword value for both functions and methods.
   [PR #357](https://github.com/runehol/clovervm/pull/357) passed Debug
   `all check` and ten focused Release tests, including both
   [callback cases](../tests/test_interpreter.cpp#L8463-L8555).
+- [x] Add an executable [interpreter ABI probe](../tests/interpreter_abi_probe.cpp)
+  with [assembly checkpoints](../tests/interpreter_abi_probe.S) for both
+  six-argument transfers. With `preserve_none` active, native AArch64 and
+  x86-64 builds run `check_interpreter_abi` before compiling the VM.
+  Cross-builds provide the `InterpreterABI` CTest for
+  execution on the target. [PR #357](https://github.com/runehol/clovervm/pull/357).
 - [ ] Capture Release assembly for a spilling handler, a native helper
   call and both six-argument `musttail` transfers on each target ABI.
   Identify the live FP, return slot, stack alignment and thread register
@@ -55,14 +61,34 @@ Include a nested call in a keyword value for both functions and methods.
   used Apple Clang 21, JIT off and [Release flags](../cmake/StandardProjectSettings.cmake#L26).
   `op_call_intrinsic1` reserves 32 bytes, saves FP/LR at `sp + 16` and
   spills the dispatch target at `sp + 8`. It restores SP before tail
-  dispatch but never sets `x29` to the saved pair. Verify marker visibility
-  through a native callback with frame pointers enabled.
+  dispatch but never sets `x29` to the saved pair. Recompiling with
+  `-fno-omit-frame-pointer` adds `add x29, sp, #16` with the same frame
+  size. Verify marker visibility through a native callback before using
+  the frame chain for GC.
 - [ ] Record matched Release baselines for fixed-arity and adapted calls,
   recursion, native callbacks and JIT transitions. Include code size,
   handler spill sizes and build configuration.
 
 **Exit check.** The fixtures pass on the existing stack. Each port has
 a documented way to reach a handler with the expected SP and return slot.
+
+### ABI probe results
+
+The probe checks the six argument registers at entry, after an indirect
+`musttail` and after a direct `musttail`. Each C++ handler passes a local
+spill to a native helper. Both transfers must restore the incoming SP, FP
+and return address. The final stub returns the updated accumulator.
+
+| Executed on macOS | Arguments in order, thread last | Entry alignment and return | Release tail transfers |
+|---|---|---|---|
+| Apple Clang 21 and GCC 16.2, arm64 | `x20–x25` | SP aligned to 16, LR in `x30`, result in `x0` | Release 32 bytes before `br` and `b` |
+| Apple Clang 21, x86-64 under Rosetta | `r12–r15, rdi, rsi` | RSP + 8 aligned to 16, return PC at [RSP], result in `rax` | Release 16 bytes and pop RBP before each `jmp` |
+
+All three passed at `-O0` and `-O3` with frame pointers both enabled and
+omitted. Swapping the code and thread registers in the arm64 checkpoint
+failed at entry. Both architecture variants assembled as Linux ELF
+objects. Execution on Linux and walking during the helper remain
+unverified. The probe leaves the outgoing reservation empty.
 
 ## 2. Change interpreted frame layout and binding
 
