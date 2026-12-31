@@ -1181,11 +1181,12 @@ namespace cl
     }
 #endif
 
-    static ALWAYSINLINE DispatchTableEntry invoke_function_at_new_fp(
+    static ALWAYSINLINE DispatchTableEntry invoke_function(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object, TValue<Function> function,
-        CodeObject *target_code_object, Value *new_fp, uint32_t instr_len)
+        CodeObject *target_code_object, Value *destination, uint32_t instr_len)
     {
+        Value *new_fp = destination - FrameAboveFpSlots;
         assert(is_stack_frame_aligned(new_fp));
         const uint8_t *return_pc = pc + instr_len;
 
@@ -1193,7 +1194,6 @@ namespace cl
 
         accumulator = function.raw_value();
 
-        target_code_object->clear_interpreter_parameter_padding(new_fp);
         fp = new_fp;
         code_object = target_code_object;
         pc = code_object->code.data();
@@ -1724,13 +1724,11 @@ namespace cl
     {
         CodeObject *target_code_object = fun.extract()->code_object.extract();
         Value *caller_low = code_object->interpreter_frame_low(fp);
-        Value *new_fp =
-            target_code_object->interpreter_frame_pointer(caller_low);
-        bind_positional_arguments(thread, fun, args, adaptation,
-                                  new_fp + parameter_register(0));
-        return invoke_function_at_new_fp(accumulator, thread, fp, pc, dispatch,
-                                         code_object, fun, target_code_object,
-                                         new_fp, instr_len);
+        Value *destination = target_code_object->reserve_arguments(caller_low);
+        bind_positional_arguments(thread, fun, args, adaptation, destination);
+        return invoke_function(accumulator, thread, fp, pc, dispatch,
+                               code_object, fun, target_code_object,
+                               destination, instr_len);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -1747,13 +1745,11 @@ namespace cl
         CodeObject *target_code_object = cache.code_object;
         assert(target_code_object == function.extract()->code_object.extract());
         Value *caller_low = code_object->interpreter_frame_low(fp);
-        Value *new_fp =
-            target_code_object->interpreter_frame_pointer(caller_low);
-        copy_positional_arguments(new_fp + parameter_register(0), args,
-                                  args.size());
-        return invoke_function_at_new_fp(accumulator, thread, fp, pc, dispatch,
-                                         code_object, function,
-                                         target_code_object, new_fp, instr_len);
+        Value *destination = target_code_object->reserve_arguments(caller_low);
+        copy_positional_arguments(destination, args, args.size());
+        return invoke_function(accumulator, thread, fp, pc, dispatch,
+                               code_object, function, target_code_object,
+                               destination, instr_len);
     }
 
     static ALWAYSINLINE DispatchTableEntry enter_positional_call_from_cache(
@@ -1869,14 +1865,13 @@ namespace cl
     {
         TValue<Function> fun = TValue<Function>::from_oop(cache.function);
         Value *caller_low = code_object->interpreter_frame_low(fp);
-        Value *new_fp =
-            cache.code_object->interpreter_frame_pointer(caller_low);
-        bind_keyword_arguments(
-            thread, fun, cache, args, fp + first_kw_value_reg, n_kw_args,
-            code_object, keyword_names_idx, new_fp + parameter_register(0));
-        return invoke_function_at_new_fp(accumulator, thread, fp, pc, dispatch,
-                                         code_object, fun, cache.code_object,
-                                         new_fp, instr_len);
+        Value *destination = cache.code_object->reserve_arguments(caller_low);
+        bind_keyword_arguments(thread, fun, cache, args,
+                               fp + first_kw_value_reg, n_kw_args, code_object,
+                               keyword_names_idx, destination);
+        return invoke_function(accumulator, thread, fp, pc, dispatch,
+                               code_object, fun, cache.code_object, destination,
+                               instr_len);
     }
 
     static void populate_expanded_call_cache(ThreadState *thread,
@@ -1961,8 +1956,7 @@ namespace cl
         ExpandedCallMode mode = cache.mode;
         CodeObject *target_code = function.extract()->code_object.extract();
         Value *caller_low = code_object->interpreter_frame_low(fp);
-        Value *new_fp = target_code->interpreter_frame_pointer(caller_low);
-        Value *destination = new_fp + parameter_register(0);
+        Value *destination = target_code->reserve_arguments(caller_low);
         StackRoot<Value> live_prefix(thread, positional.prefix);
         if(mode == ExpandedCallMode::PureCollector && !positional.has_prefix())
         {
@@ -1985,9 +1979,9 @@ namespace cl
                 thread, code_object, cache, function, positional, keywords,
                 destination));
         }
-        jit_entry = invoke_function_at_new_fp(
-            accumulator, thread, fp, pc, dispatch, code_object,
-            function.value(), target_code, new_fp, instr_len);
+        jit_entry = invoke_function(accumulator, thread, fp, pc, dispatch,
+                                    code_object, function.value(), target_code,
+                                    destination, instr_len);
         return Expected<void>::ok();
     }
 
