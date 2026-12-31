@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Investigation |
 | Status | Draft |
-| Implementation | The new frame layout runs on the managed stack in [#357](https://github.com/runehol/clovervm/pull/357). Incremental positional and explicit keyword allocation landed in [#437](https://github.com/runehol/clovervm/pull/437) and [#438](https://github.com/runehol/clovervm/pull/438). |
+| Implementation | Interpreter calls and AArch64 JIT entries use the native stack in [#357](https://github.com/runehol/clovervm/pull/357). Incremental positional and explicit keyword allocation landed in [#437](https://github.com/runehol/clovervm/pull/437) and [#438](https://github.com/runehol/clovervm/pull/438). |
 | Scope | One native stack for Python frames, C++ and any generated code on every supported platform, with AArch64 and x86-64 examples |
 | Owning layers | The interpreter owns Python calls and dispatch. Assembly routines own physical stack transitions. The JIT owns compiled frames and recovery. The runtime owns exception search, native entry and root publication. |
 | Validated against | [`main` at `7ed0c540`](https://github.com/runehol/clovervm/commit/7ed0c5400b6af1f55ead562030c73b86fcecf644) (2026-12-31). Assembly sketches and the proposed ABI remain unimplemented. |
@@ -414,10 +414,9 @@ runs these steps in order.
 4. Poll for a pending safepoint, then continue with the next bytecode.
    The current frame never transfers into the newly compiled body.
 
-On the managed stack, `op_invoke_function` still looks up the published
-`JitCodeObject` and selects its existing entry thunk. The native call stub
-will replace that lookup with the executable pointer load. The native
-entry adapter runs directly through the interpreter and has a zero budget.
+The native call stub loads the executable pointer from the code object.
+The native entry adapter runs directly through the interpreter with a
+zero budget.
 
 With a budget of 100, the compiler sees feedback from calls 1–99. Call 100
 publishes the entry before running its body. The next call through the
@@ -521,16 +520,12 @@ For zero parameters, reservation returns `caller_low` unchanged and writes
 nothing. The empty vector still identifies where to build the frame.
 On the native stack, a zero-slot reservation leaves SP unchanged.
 
-On the managed stack, `link_managed_caller` saves the caller's bytecode
-continuation and writes the previous FP directly below the vector at
-`args - FrameAboveFpSlots`. Ordinary binders do this after binding.
-Implicit calls do it before repurposing the caller FP register.
-
-The second `musttail` passes the tagged function, argument vector, null PC,
-active dispatch table, null code object and thread to `op_invoke_function`.
-The handler derives the new FP from the vector for every arity, initializes
-the remaining frame header and selects interpreted or compiled entry. The
-previous FP stays in the frame until return or unwind.
+The caller saves its bytecode continuation in its own frame before
+giving up the FP register. The second `musttail` passes the tagged
+function, argument vector, null PC, active dispatch table, null code
+object and thread to `cl_interpreter_call`. The stub loads the code
+object from the function and calls its executable entry. A framed
+callee saves the previous FP and machine return address.
 
 | Consumer | Location of bound parameter i |
 |---|---|
@@ -657,12 +652,9 @@ adaptation during validation. The branch target carries that choice across
 the tail call, so the binder can specialize positional binding at compile
 time without spending a register on the adaptation.
 
-On the managed stack, `prepare_implicit_call` reserves the vector and
-links the caller before reusing the FP argument for operand bits. The
-opcode tail-calls the selected `op_bind_implicit_*` with the vector in
-`x22`. Each binder tail-calls `op_invoke_function` for tier selection.
-On the native stack the opcode will target the matching
-`reserve_implicit_*` stub first.
+The selected `reserve_implicit_*` stub reserves the vector and passes
+its address in `x22` to the matching `op_bind_implicit_*`. The binder
+tail-calls `cl_interpreter_call` like an ordinary positional call.
 
 Pack the supplied arguments left to right. Fill unused trailing slots with
 `Value::not_present()` (shown as —). Python `None` counts as a supplied

@@ -54,8 +54,7 @@ Transfer examples use [AArch64 access names](#aarch64-differential-notation).
 ## Production path
 
 The [AArch64 backend](../src/jit/aarch64_backend.cpp) calls
-`regalloc::allocate_and_materialize` after lowering side exits and
-preserving the link register. Follow the same repeated argument from the
+`regalloc::allocate_and_materialize` after lowering side exits. Follow the same repeated argument from the
 [allocator overview](jit-register-allocation.md#allocation-overview)
 through to emission.
 
@@ -2272,8 +2271,8 @@ Allocator-generated copies may read frame-header cells. After composition
 and move resolution, [`emit_copies`](../src/jit/cfg_materializer.cpp) calls
 `fatal` if a store still targets `FrameHeader`. This catches both split
 and edge stores while allowing identity transfers to disappear. Explicit
-[link-register saves](../src/jit/aarch64_link_register_preservation.cpp)
-use a separate instruction.
+[link-register saves](../src/jit/aarch64_cfg_emitter.cpp)
+belong to the generated prologue.
 
 The [frame layout](jit-register-allocation.md#spill-slot-frame-layout)
 guarantees identical or disjoint cells. Half-open lifetimes allow a
@@ -2513,7 +2512,7 @@ around allocation and materialization see the same graphs as the backend.
 
 | Callback | When | Read-only inputs |
 |---|---|---|
-| `on_machine_ssa_ir` | After MachineSSA lowering and link register preservation, before allocation | Original `MachineSSA` CFG |
+| `on_machine_ssa_ir` | After MachineSSA lowering, before allocation | Original `MachineSSA` CFG |
 | `on_machine_ir` | After projection and verification, before emission | Published `Machine` CFG and effective occurrence assignments |
 
 The observer borrows the graph and the emitter's occurrence lookup view

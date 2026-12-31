@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Draft |
-| Implementation | Stage 2 complete on the managed stack, including positional, keyword and expanded calls. Stage 3a probes the native reservation, call, entry, return and resume stubs. Live calls still use the managed stack. Linux ARM64 probe execution is pending before switching that port. |
+| Implementation | Stage 3 uses native frames for interpreter calls, callbacks, collection, exceptions and AArch64 JIT execution. Unused managed stack storage and probes remain for cleanup. Linux ARM64 still needs CI verification. |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
 | Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns walking and unwinding. The JIT owns compiled frames, maps and recovery. |
 | Validated against | [Design at 298bb202](https://github.com/runehol/clovervm/blob/298bb2022c3a2d0de73093b2ebada04256dbc0f7/doc/single-stack-interpreter.md) and [main at 7ed0c540](https://github.com/runehol/clovervm/commit/7ed0c5400b6af1f55ead562030c73b86fcecf644) (2026-12-31) |
@@ -243,22 +243,17 @@ The Linux ARM64 check can run alongside stub development.
 - [ ] Integrate stack limits and required probing. On reservation failure,
   restore SP and attribute the error to the original PC in `x22`, including
   a wide instruction.
-- [ ] Switch cache entries and both mapping directions to the reservation
-  labels when enabling native-stack dispatch on each port. Switch
-  direct binder selections too, including prepared calls, implicit calls,
-  `AddCallKeyword` and uncached calls. Test unwinding after an uncached
-  plan fails with the argument area reserved. Switch the second `musttail`
-  to the native call stub for ordinary and implicit binders. Check SP
-  restoration and error attribution if entry fails after the machine call.
-- [ ] With live native dispatch, verify the entry and resume polls, saved
+- [x] Switch the forward and reverse cache mappings and direct binder
+  selections to reservation labels, including prepared, implicit,
+  `AddCallKeyword` and uncached calls. Transfer to `cl_interpreter_call`
+  on the second `musttail`. Unwind binding failures with the outgoing
+  area still reserved.
+- [ ] Check SP restoration and error attribution if entry fails after
+  the machine call when stack limits are implemented.
+- [x] With live native dispatch, verify the entry and resume polls, saved
   bytecode PC and tagged result. Check that the first traced instruction
   after `Enter` still reports the function entry. Update expectations
   that currently include the initial `Enter` line.
-- [ ] Once both ports run the production stubs in the interpreter tests,
-  remove the [reservation probe](#reservation-probe) and
-  [nested round-trip probe](#native-round-trip-probe), including their
-  C++ and assembly stand-ins. Keep the `preserve_none` ABI checks for
-  register assignments, tagged operands, tail transfers and marker walks.
 
 ### 3b. Walk, collect and unwind
 
@@ -273,9 +268,9 @@ The Linux ARM64 check can run alongside stub development.
   Increment on construction and decrement on destruction. Check nested
   callbacks, normal and exceptional exits, ordinary managed calls and
   AArch64 JIT side exits.
-- [ ] At native activation, move the scope from `run_interpreter` to the
-  C++ call site that replaces it. Select the outermost stub at depth one
-  and the recursive stub above one.
+- [x] Select the outermost stub at depth zero and the recursive stub
+  otherwise in `run_interpreter`. Construct `ManagedEntryScope` before
+  calling the selected stub so the depth includes the current activation.
 - [x] [Walk native frame records](../src/runtime/native_stack.h) from a
   known interpreter FP and PC or a native helper. Check alignment and forward
   progress. Pair each saved FP with the return PC identifying its caller.
@@ -288,7 +283,7 @@ The Linux ARM64 check can run alongside stub development.
 - [x] Implement [catch transfer](single-stack-interpreter.md#interpreted-catch-transfer)
   on both ports. Exercise the production stubs with same-frame and deep
   catches, including restoration of the marker and a subsequent normal return.
-- [ ] At native activation, switch the tail call in `propagate_pending_exception`
+- [x] Switch the tail call in `propagate_pending_exception`
   from `op_dispatch_catch` to `cl_interpreter_catch`. Verify handler lookup
   and physical transfer together, including cleanup and re-raise.
 - [x] Remove the walker's `high` argument, stored upper bound and associated
@@ -300,23 +295,25 @@ The Linux ARM64 check can run alongside stub development.
   lower bound before clearing the active thread-local pointer. Verify in
   Debug and Release that the starting frame stays live until scope exit.
   At depth zero, service the poll without publishing a walk.
-- [ ] At interpreter polls, root the accumulator with `StackRoot<>` across
+- [x] At interpreter polls, root the accumulator with `StackRoot<>` across
   the shared slow path and reload the repaired value afterwards. Preserve
   the bytecode PC for resumption and test callbacks.
-- [ ] Scan each thread's published walk, skipping idle stacks. Verify that
+- [x] Scan each thread's published walk, skipping idle stacks. Verify that
   native and persistent roots remain visible independently of publication
   and the active thread-local pointer. Check markers after calls, returns
   and catches.
-- [ ] Allocate callbacks from the current native SP. Exercise both native
+- [x] Allocate callbacks from the current native SP. Exercise both native
   return epilogues, including malformed exception markers. Preserve C++
   cleanup on the way to an outer Python handler.
-- [ ] Migrate [`Interpreter.native_poll_repairs_native_and_managed_roots`](https://github.com/runehol/clovervm/blob/7ed0c5400b6af1f55ead562030c73b86fcecf644/tests/test_interpreter.cpp#L9035-L9064).
+- [x] Migrate [`Interpreter.native_poll_repairs_native_and_managed_roots`](https://github.com/runehol/clovervm/blob/7ed0c5400b6af1f55ead562030c73b86fcecf644/tests/test_interpreter.cpp#L9035-L9064).
   Force a native poll without a callback. Check the helper's registered
   root and the Python caller's alias after relocation. Repeat with nested
   callbacks and an exception.
-- [ ] Verify class-body entry, extension initialization, tracing and
-  introspection. Identify any opaque native boundary that needs platform
-  unwinding or an adapter before allowing collection across it.
+- [x] Verify class-body entry, extension initialization, tracing and
+  introspection. Module initializers root the head of the handle chunk
+  chain directly because they have no interpreted frame.
+- [ ] Verify walkability before allowing collection across an opaque
+  third-party native boundary. Use platform unwinding or an adapter if needed.
 - [ ] Exercise the general stack-limit policy on deep recursion and
   exception cleanup. Revisit the walker's defensive upper-bound check
   when obtaining platform stack limits. Keep recovery-specific checks
@@ -327,27 +324,41 @@ The Linux ARM64 check can run alongside stub development.
 
 ### 3c. Preserve the existing JIT capability
 
-- [ ] When publishing a compatible compiled version, install its vector
+- [x] When publishing a compatible compiled version, install its vector
   entry in `CodeObject::interpreter_call_entry` after retaining the version.
   Repeat the managed-stack threshold and explicit publication tests through
   the production call stub.
-- [ ] Switch AArch64 vector entry and side exits with the interpreter.
+- [x] Switch AArch64 vector entry and side exits with the interpreter.
   Pass the function in `x20` and up to eight arguments in `x0–x7`.
   Verify the same caller cleanup restores SP after early vector release
   on register entry and after a side exit returns through the interpreter.
   Test two closures sharing code and a side exit at `CopyFreeVars`.
-- [ ] Express spill sources relative to the destination interpreter FP.
+- [x] Express spill sources relative to the destination interpreter FP.
   Preserve the incoming link, restore the continuation pair and resume
-  with the marker installed. Test growing, shrinking and frameless cases.
-- [ ] When a side exit changes FP, cover both positive and negative FP
+  with the marker installed. Keep register-only leaves frameless.
+- [x] Use the production frame convention for hand-built test graphs.
+  Decide frame setup once during emission after materialization. Remove
+  the standalone frame convention and the LR preservation rewrite.
+- [ ] Exercise recovery with a compiled spill area larger than the
+  interpreter frame and verify that SP is restored after consuming the sources.
+- [x] When a side exit changes FP, cover both positive and negative FP
   deltas in the [transition tests](../tests/test_aarch64_transition.cpp).
   Walk the resumed frame and verify the marker selects the interpreter layout.
-- [ ] Keep managed calls and serviced safepoints out of compiled code
+- [x] Keep managed calls and serviced safepoints out of compiled code
   for this stage. A request during binding leaves tier selection unchanged.
   Verify service on interpreter re-entry after return or side exit.
 
+Activation checks on macOS passed with 3,274 Debug tests, 254 ARM64
+Release tests including forced reclamation, 132 ARM64 Release tests with
+automatic tiering enabled and 262 x86-64 Release tests under Rosetta.
+The Release opcode frame check also passed. Rosetta does not verify CET.
+
 ### 3d. Remove the old stack
 
+- [ ] Remove the [reservation probe](#reservation-probe) and
+  [nested round-trip probe](#native-round-trip-probe), including their
+  C++ and assembly stand-ins. Keep the `preserve_none` checks for register
+  assignments, tagged operands, tail transfers and marker walks.
 - [ ] Remove managed stack allocation, sentinel and published frontier,
   including `clover_frame_frontier`, `link_native_entry_frame` and
   `restore_native_caller`. Audit remaining publication users for actual

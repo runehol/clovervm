@@ -27,9 +27,8 @@ All Python-visible parameters use `TaggedValue` at a non-inlined function
 boundary:
 
 ```text
-managed frame pointer -> x21
-interpreter PC       -> x22
-owning CodeObject *  -> x24
+function on entry    -> x20
+compiled frame base  -> x21 (when framed)
 active ThreadState * -> x25
 native stack pointer  -> sp
 native frame pointer  -> x29
@@ -45,22 +44,11 @@ allocator member, or backend scratch register. Every compiled function
 preserves it simply by never writing it. Cross-engine entry installs it and
 ordinary platform-ABI calls preserve it.
 
-`x21` is the fixed Clover JIT managed-frame register. It is also reserved
-machine context rather than an allocated value. Generated frame state, spills,
-and outgoing managed argument windows use `x21`-relative addressing. Native
-`sp` and `x29` retain their platform ABI meanings, and generated code never
-places managed values on the native stack. Ordinary generated return restores
-the caller's `x21` from
-the managed frame header before returning.
-
-`x22` and `x24` hold the interpreter PC and owning `CodeObject *` at
-interpreter boundaries. Together, `x21`, `x22`, `x24`, and `x25` match the
-registers Clang assigns to the corresponding interpreter state under the
-`preserve_none` dispatch convention. Only `x21` and `x25` retain those meanings
-throughout compiled execution. The allocator may reuse `x22` and `x24`, then
-return and side-exit lowering restore their boundary values. Ordinary C and C++
-helpers preserve these callee-saved registers under the generic AAPCS64 and
-Apple arm64 conventions.
+A framed function copies `x29` into reserved register `x21` for
+frame-relative addressing. A frameless leaf leaves `sp` and `x29`
+untouched. Compiled code may reuse `x22`, `x23` and `x24`. Interpreter
+resume reloads the caller's code object and bytecode position from
+its frame and the dispatch table from the thread.
 
 The initial JIT relies on inlining to eliminate boxing. It does not introduce
 representation-specialized entry signatures. A later convention may add such
@@ -88,33 +76,27 @@ Reserve the maximum outgoing stack argument space once per activation.
 The first stacked argument starts at the call-time SP and subsequent
 arguments occupy increasing addresses. Padding follows the arguments.
 
-Today the managed stack is separate. Use a logical call SP derived from
-the managed FP in `x21`. Native `sp` and `x29` retain their platform roles.
-On a unified stack the intent is to use `x29` as FP and adjust `sp` in the
-prologue and epilogue. Actual native calls always obey the platform ABI
-on the native stack. A managed-stack address cannot stand in for native SP.
-
 For a compiled managed call, let S be the caller's spill extent in bytes
 and M the largest number of stacked eight-byte arguments at any managed
-call in the function. With the planned four-word managed header immediately
+call in the function. With the two-word machine record immediately
 below the call-time SP, the layout in bytes is
 
 ```text
 outgoing_bytes = align_up(8 * M, 16)
 call_sp        = caller_fp - align_up(S, 16) - outgoing_bytes
-callee_fp      = call_sp - 32
+callee_fp      = call_sp - 16
 argument i     = call_sp + 8 * (i - 8)       for i >= 8
-               = callee_fp + 32 + 8 * (i - 8)
+               = callee_fp + 16 + 8 * (i - 8)
 ```
 
 For ten parameters, arguments 0 through 7 travel in registers. Argument 8
 is at `[call_sp]` and argument 9 at `[call_sp + 8]`. Their incoming
-locations are `[callee_fp + 32]` and `[callee_fp + 40]`. A smaller call
+locations are `[callee_fp + 16]` and `[callee_fp + 24]`. A smaller call
 uses the same base. The caller can reuse the area after return.
 
 Keep register arguments out of the compiled stack argument area.
 [Interpreter frames](callee-owned-frame-convention.md) have their own
-canonical homes in descending order. Entry adapters and recovery must
+canonical homes in ascending order. Entry adapters and recovery must
 establish the destination layout, including space for those homes, before
 publishing it. They cannot reinterpret the compiled argument area as a
 complete interpreter parameter window. The current eight-parameter limit
@@ -149,12 +131,10 @@ caller argument 8..N  -> Use FixedLocation(
 
 callee parameter 0..7 -> Def FixedLocation(x0..x7)
 callee parameter 8..N -> Def FixedLocation(
-                              IncomingParameter(32 + argument_offset))
+                              IncomingParameter(16 + argument_offset))
 
 bare return result      -> FixedLocation(x0)
 managed return result   -> FixedLocation(x0)
-managed return PC       -> FixedLocation(x22)
-managed return CodeObject -> FixedLocation(x24)
 managed previous fp     -> AnyLocation
 ```
 
@@ -168,7 +148,7 @@ For argument `i >= 8`, let `argument_offset = 8 * (i - 8)`. The
 [stack locations](jit-reference-maps.md#stack-areas) use different bases.
 The caller stores at that offset from its managed call-time SP. The
 callee uses the complete FP-relative displacement, including the
-32-byte header. Only the caller's outgoing area needs late resolution.
+16-byte record. Only the caller's outgoing area needs late resolution.
 
 `x25` does not appear as an allocation constraint because it is not an
 allocated value. Managed calls inherit the active thread context. Native-helper
@@ -186,8 +166,8 @@ fixed result in `x0`. Every mapped call also clobbers the entire
 at Late, including slots used only by larger calls. Alignment padding is
 excluded. Polls and non-collecting native calls preserve the area.
 The generic materializer schedules register shuffles and overflow stores.
-The return constraints on `x22` and `x24` above describe interpreter
-continuations. A direct compiled call takes no fixed `x24` input.
+The caller's interpreter continuation lives in its own frame.
+A direct compiled call takes no fixed `x24` input.
 
 ## Restricted Trusted-Handler Calls
 
@@ -214,19 +194,15 @@ value across the call in a surviving register or an ordinary JIT spill slot.
 These calls cannot trigger a safepoint. Spilling a tagged value does not
 by itself make that value visible to the collector.
 
-A graph containing a call or poll is non-leaf. After Core lowering,
-the backend inserts MachineSSA instructions to save incoming `x30` in the compiled-return frame-header slot at function
-entry and restore it immediately before each normal return. The save and
-restores are explicit `MachineState` effects, not hidden emitter behavior. Leaf
-graphs retain their prologue-free return shape. The initial pass does not
-shrink-wrap this preservation.
+The [emitter](../src/jit/aarch64_cfg_emitter.cpp) decides whether to
+build a frame while validating the allocated Machine graph. A nonempty
+stack area, explicit stack access, helper call (including `BoxF64`) or
+side exit requires a frame. Both constant-pool layouts use the same
+decision. Calls with reference maps and compiled polls are still rejected.
 
-The [AArch64 link-register preservation pass](../src/jit/aarch64_link_register_preservation.cpp)
-accounts for both managed call forms, both native call forms, the
-`BoxF64` stub and the poll slow path. The backend
-supplies [operand locations and clobbers](../src/jit/aarch64_allocation_constraints.cpp)
-for each lowering. The register allocator uses those constraints to decide
-where to split and spill.
+Framed functions save `x29` and `x30` on entry. Both `Return` and
+`BareReturn` restore the pair before `ret`. A register-only leaf returns
+directly through `x30`. This requires no MachineSSA rewrite.
 
 The [shared BoxF64 stub](../src/jit/aarch64_stubs.cpp) takes the raw double
 in `d0` (Early fixed use) and returns a fresh tagged Float in `x0` (Late fixed
@@ -249,186 +225,42 @@ repairing all live roots before resuming.
 
 ## Cross-Engine Calls
 
-Cross-engine call entry uses this internal AArch64 transition state:
-
-```text
-x0..x7 = first eight adapted tagged parameters
-x21    = committed callee managed frame pointer
-x22    = callee interpreter entry PC
-x23    = compiled entry address during interpreter entry
-x24    = target CodeObject *
-x25    = active ThreadState *
-sp     = native platform stack pointer
-x29    = native platform frame pointer
-```
-
-The interpreter binds into the canonical parameter slots of a disjoint
-callee frame before invoking the thunk. The target `CodeObject` is the
-authoritative source of logical arity, padded arity, bytecode entry, and
-frame metadata.
-
-When JIT code is published, a target helper uses that authoritative arity to
-select one process-wide interpreter-entry thunk from the padded register-arity
-family `0`, `2`, `4`, `6`, and `8`. `JitCodeObject` caches and validates the
-selected thunk address. Logical odd and even arities share the same
-pair-loading thunk. The compiler rejects arities greater than eight. Entry
-checks eligibility and the thunk loads fixed parameter offsets.
-
-A future direct JIT-to-interpreter call adapter would:
-
-```text
-establish space for the complete interpreter frame
-place register and stacked arguments in canonical interpreter cells
-install x24 as the current CodeObject
-install x22 as the interpreter pc
-publish the managed frame frontier
-enter interpreter dispatch
-```
-
-The interpreter-to-JIT adapter is symmetric:
-
-```text
-retain the active ThreadState * in x25
-retain the committed managed frame pointer in x21
-install the interpreter PC in x22 and target CodeObject * in x24
-load the selected fixed pairs of parameters into x0..x7
-leave sp and x29 in native platform state
-enter compiled code
-```
-
-Call adaptation remains arity-dependent in both engine directions. The
-interpreter-to-JIT direction resolves that dependency once, when publication
-selects the cached pair-loading thunk. A compiled call site may emit its known
-register-to-canonical stores directly when doing so produces better code.
-
-`x23` is the interpreter dispatch register. Immediately before tail-calling an
-interpreter-to-JIT thunk, the call handler repurposes its `void *dispatch`
-argument to carry the compiled entry address. The thunk consumes it before
-loading Python arguments. Interpreter reentry reconstructs the active normal
-or tracing dispatch table from `ThreadState`; dispatch is not persistent JIT
-context.
+The interpreter binds a padded argument vector below its frame and calls
+the entry published on the code object. The call establishes the link to
+`cl_interpreter_resume`. The function travels in `x20`, the code object
+in `x24` and the thread in `x25`.
 
 ## Entry And Exit Thunks
 
-Cross-engine transitions use a small target-specific family of interpreter/JIT
-entry-exit thunks. Each thunk installs the fixed generated-code context while
-retaining the native stack discipline, then loads a fixed number of parameter
-pairs with `ldp`. Compiled code is entered with a real AArch64 call so ordinary
-successful returns use the hardware return-address predictor:
+Publication selects a [vector entry](../src/jit/aarch64_jit_entry.S) for
+zero, two, four, six or eight padded parameters. It loads the argument pairs
+into `x0–x7`, releases the vector and branches to the selected version's
+executable address. The compiled callee owns its frame.
 
-```text
-interpreter call handler
-    commit x21, x22, x24, and x25 for the callee
-    replace x23 dispatch with the compiled entry address
-    tail-call the arity-selected entry-exit thunk
-
-interpreter-to-JIT entry-exit thunk
-    save x30 on the native stack
-    move x23 compiled entry to x17
-    load the thunk's fixed parameter pairs into x0..x7
-    blr compiled_entry
-
-jit_return_label
-    move the x0 JIT result to the x20 interpreter accumulator
-    restore x30
-    tail-branch to interpreter reentry
-```
-
-The standalone native execution harness calls a separate thunk through the
-same six-argument `preserve_none` signature. The native compiler therefore owns
-preservation of any host register state live across that call. The standalone
-thunk receives the same x20-x25 entry state, saves only x30 across its
-`blr compiled_entry`, and returns the x0 result directly to its native caller.
-It is test and bring-up infrastructure, not the production interpreter entry
-path.
-
-A normal compiled Python return places the tagged result in `x0`, restores the
-caller's interpreter state, and executes `ret` through the link register
-established by the entry thunk's
-`blr compiled_entry`. The hot call/return pair is therefore balanced:
-
-```text
-compiled normal return
-    x0 = tagged result
-    x22 = decode interpreter PC from [x21 + return_pc_offset]
-    x24 = decode CodeObject * from [x21 + return_code_object_offset]
-    x21 = decode managed frame pointer from [x21 + previous_fp_offset]
-    ret
-```
-
-Generated Python functions are not public C ABI entry points. The entry-exit
-thunk is the only ordinary caller of compiled code from native or hand-written
-interpreter code. Compiled code can call supported trusted native handlers.
-A Python call reached in compiled code exits at the call bytecode and resumes
-in the interpreter. The thunk must be able to
-distinguish an ordinary compiled result from any later explicit JIT-exit state,
-but successful returns stay on the single-result path above.
+The [test adapter](../tests/aarch64_test_entry.S) loads register arguments
+from a padded array and branches directly to generated code with the C++
+caller's link intact. Hand-built graphs use the same frame convention.
+Mock guard exits restore the machine record through `x29` before returning
+a sentinel to the test.
 
 ## Side-Exit Register-Save Thunk
 
-A compiled side exit branches to a target-specific side-exit register-save
-thunk. That thunk captures enough compiled machine state for recovery, calls
-the portable transition executor, installs the recovered interpreter state in
-the interpreter's fixed registers, discards the entry thunk's native-stack
-record, and tail-branches directly to interpreter reentry:
+The cold block reserves enough space for the spill sources and the
+interpreter destination. It sets `x21` to the recovered interpreter FP.
+Spill displacements in the transition program already include the padded
+argument count released at entry.
 
-```text
-compiled guard failure
-    x16 = address of side-exit transition program
-    x17 = available branch-materialization scratch
-    b side_exit_register_save_thunk
-
-side_exit_register_save_thunk
-    save every allocator-visible compiled register in its architectural slot
-    save x25 as the authoritative active ThreadState *
-    save x21 as the authoritative managed frame pointer
-    save the transition-program address from x16
-    call the portable transition executor
-    place the recovered accumulator, fp, pc, and CodeObject * in x20/x21/x22/x24
-    retain the authoritative ThreadState * in x25
-    discard the entry thunk's native-stack record
-    tail-branch to interpreter reentry, which reloads dispatch from ThreadState
-```
-
-An ordinary compiled return still balances the entry thunk's
-`blr compiled_entry` with `ret`. A side exit cannot use that ordinary result
-path in the current implementation because it also returns a new interpreter
-PC and `CodeObject *`. The side-exit thunk therefore removes the entry record
-itself and resumes the interpreter directly.
-
-A later refinement may restore the authoritative compiled-entry return address
-before branching to the side-exit thunk, preserve it across the portable
-transition call, and `ret` into the entry thunk's existing exit sequence. A
-leaf still has that address in `x30`; a function that made a native call must
-reload the entry value saved in its compiled-return frame-header slot. The
-recovered accumulator would use `x0`, while recovered fixed interpreter state
-would remain in `x21`/`x22`/`x24`/`x25`. That would balance the original `blr`
-in the return-address predictor without changing the transition program or
-interpreter reentry contract.
-
-The native stack is already valid at a side exit. The thunk captures every
-allocator-visible register before calling the portable C++ transition executor
-through the platform ABI. Its register image uses architectural register
-numbers, so transition operands do not depend on the allocation order. Fixed
-`x25` gives the thunk immediate access to thread-owned transition state, while
-fixed `x21` identifies the active managed frame. The executor returns recovered
-interpreter state, which the thunk installs before tail reentry through the
-compiled frame.
+The side-exit thunk saves the allocator-visible registers, then calls the
+transition executor with the thread, program and destination FP. The
+executor restores the interpreter frame and returns the accumulator in
+`x0`. The thunk installs `x21` in `x29` and branches to
+`cl_interpreter_resume`.
 
 ## Returns
 
-Return transitions are arity-independent in both directions. A compiled
-managed `Return` consumes its result, previous frame pointer, return
-`CodeObject`, and return PC as explicit IR operands. Allocation places the
-result in `x0`, the PC in `x22`, and the `CodeObject` in `x24`. The previous
-frame pointer may remain in a register or canonical stack slot; emission
-installs it in `x21` only after every other frame-relative input has been
-materialized. An interpreter return carries the same result in the accumulator.
-The return continuation recorded in the managed frame header selects the
-required direction-specific adapter.
-
-Exception propagation uses the existing managed frame and pending-exception
-contracts rather than the ordinary result path.
+Normal returns put the result in `x0` and return through the incoming
+machine link. The interpreter continuation restores its own stack extent,
+marker and dispatch state. Caller cleanup works for every supported arity.
 
 ## Safepoints and Side Exits
 
@@ -478,34 +310,22 @@ compiled unwinding and stack walking.
   mechanism for avoiding boxing.
 - `x25` contains the active `ThreadState *` throughout compiled execution. It
   is reserved machine context, not an allocator-visible value.
-- `x21` contains the current managed frame pointer throughout compiled
-  execution. It is reserved machine context, not an allocator-visible value.
-- `sp` and `x29` retain their native platform meanings throughout generated
-  execution; no managed values, spills, or outgoing managed argument windows
-  are placed on the native stack.
-- Compiled arguments zero through seven use `x0` through `x7`; ordinary results
-  use `x0`.
-- `x22` and `x24` carry the interpreter PC and owning `CodeObject *` at
-  compiled/interpreter boundaries.
-- Interpreter-to-JIT entry reuses the interpreter's x21/x22/x24/x25 state
-  directly; x23 temporarily carries the compiled entry address.
+- Framed code uses `x21` as its frame base. On recovery it points at
+  the destination interpreter frame.
+- Frame allocation and spills use the native stack. The machine record
+  holds the incoming FP and LR.
+- Compiled arguments zero through seven use `x0` through `x7`. Ordinary
+  results use `x0`.
 - Successful adaptation determines the callee arity before argument transport.
 - Interpreter-to-JIT publication selects a `0`, `2`, `4`, `6`, or `8`
   pair-loading entry thunk from the target `CodeObject` arity and caches its
   address in `JitCodeObject`; entry does not decode arity.
 - Return transitions do not depend on arity.
 - Stack-passed compiled arguments are outside the current entry contract.
-- The interpreter/JIT entry-exit thunk enters compiled code with a real call;
-  ordinary successful compiled returns restore x21/x22/x24 and use
-  `ret` back to that thunk.
-- Generated Python functions are not directly callable through the public C
-  ABI; native code enters them through the adapter.
-- Side exits branch to a side-exit register-save thunk, capture compiled state,
-  execute recovery, remove the entry thunk's native-stack record, and
-  tail-branch directly to interpreter reentry with recovered fixed-register
-  state.
-- A side-exit thunk may call C++ only after capturing generated register state
-  and publishing the managed frame and roots required by the native call.
+- Entry adapters preserve the caller's link. Generated code owns LR
+  preservation and returns directly to the caller.
+- Side exits capture live registers before calling the transition executor.
+  Recovery completes before the next interpreter poll.
 - Side exits before call commitment reconstruct the original bytecode call
   state rather than the adapted JIT argument vector.
 - Safepoints discover every live root regardless of whether its canonical home

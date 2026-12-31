@@ -304,7 +304,8 @@ Each `CodeObject` owns a nullable published `JitCodeObject` and a saturating
 countdown initialized to 100. Native entry adapters have a zero budget
 because they run directly in the interpreter.
 
-1. After binding, `op_invoke_function` enters compatible published code
+1. After binding, `cl_interpreter_call` calls the executable entry on the
+   code object. This enters compatible published code
    for up to eight logical parameters, even when automatic tiering is
    disabled. Compiled entry skips the interpreter's `Enter` poll.
 2. Otherwise, `Enter` clears the ordinary slots and continuation pair.
@@ -317,7 +318,7 @@ because they run directly in the interpreter.
    even before the threshold invocation returns.
 
 Positional, keyword, default, variadic, and method adaptation all converge on
-this decision after producing the same canonical callee frame. Tiering
+this decision after producing the same bound argument vector. Tiering
 therefore does not add separate dispatch policy to individual call opcodes or
 inline caches. Publication is deliberately non-atomic under the current
 single-threaded execution contract, and synchronous compilation needs no
@@ -405,7 +406,7 @@ Core graph through two machine levels.
 
 ```text
 Core        checks, effects, Snapshots and explicit value conversions
-MachineSSA  side-exit owners, recovery operands and link-register preservation
+MachineSSA  side-exit owners and recovery operands
 Machine     original computations, explicit copies and rebuilt branches
 ```
 
