@@ -27,6 +27,18 @@ def _read_count(size, minimum, limit):
     return size
 
 
+def _is_interrupted_write(error):
+    try:
+        code = error.errno
+        if not isinstance(code, int):
+            return False
+        # Exact OSError construction maps the platform EINTR to InterruptedError.
+        return isinstance(OSError(int.__index__(code), ''), InterruptedError)
+    except BaseException:
+        # Preserve the write error if retry cannot be determined.
+        return False
+
+
 def _check_open_string(value):
     if not str.isascii(value):
         str.encode(value, 'utf-8')
@@ -153,10 +165,37 @@ class TextIOBase(IOBase):
         _read_count(size, _C_INT_MIN, _C_INT_LIMIT)
         raise UnsupportedOperation('readline')
 
+    def readlines(self, hint=-1, /):
+        if not isinstance(self, IOBase):
+            raise TypeError('readlines() requires an IOBase instance')
+        remaining = -1 if hint is None else _read_count(hint, _SSIZE_MIN, _SSIZE_LIMIT)
+        if remaining <= 0:
+            return list(self)
+
+        lines = []
+        for line in self:
+            lines.append(line)
+            remaining -= len(line)
+            if remaining < 0:
+                break
+        return lines
+
     def write(self, s, /):
         if not isinstance(s, str):
             raise TypeError('write() argument must be str')
         raise UnsupportedOperation('write')
+
+    def writelines(self, lines, /):
+        IOBase._checkClosed(self)
+        for line in lines:
+            while True:
+                try:
+                    self.write(line)
+                except OSError as error:
+                    if not _is_interrupted_write(error):
+                        raise
+                else:
+                    break
 
     def detach(self, /):
         raise UnsupportedOperation('detach')
