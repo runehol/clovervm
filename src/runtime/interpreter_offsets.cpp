@@ -20,6 +20,9 @@ extern const auto cl_argument_bytes = offset_record<offsetof(
 extern const auto cl_function_code =
     offset_record<offsetof(cl::Function, code_object)>(
         "CL_FUNCTION_CODE_OBJECT=0x0000");
+extern const auto cl_code_argument_bytes =
+    offset_record<offsetof(cl::CodeObject, function_signature.argument_bytes)>(
+        "CL_CODE_ARGUMENT_BYTES=0x0000");
 extern const auto cl_call_entry =
     offset_record<offsetof(cl::CodeObject, interpreter_call_entry)>(
         "CL_CODE_CALL_ENTRY=0x0000");

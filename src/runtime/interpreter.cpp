@@ -87,6 +87,8 @@ namespace cl
                   FrameHeaderSavedPcOffset == -1 && value_not_present == 2);
     static_assert(CL_FUNCTION_ARGUMENT_BYTES ==
                   offsetof(Function, call_signature.function.argument_bytes));
+    static_assert(CL_CODE_ARGUMENT_BYTES ==
+                  offsetof(CodeObject, function_signature.argument_bytes));
     static_assert(sizeof(FunctionSignature::argument_bytes) == 4);
 
     static_assert(CL_FUNCTION_CODE_OBJECT == offsetof(Function, code_object));
