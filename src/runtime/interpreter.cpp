@@ -1454,7 +1454,6 @@ namespace cl
             default_fill_start_slot_for_keyword_call(fun, n_filled_by_position);
         cache.guard = target.guard;
         cache.function = fun.extract();
-        cache.code_object = cache.function->code_object.extract();
         cache.receiver_binding = target.receiver_binding;
         assert(n_pos_args <= UINT16_MAX);
         cache.n_pos_args = uint16_t(n_pos_args);
@@ -1477,9 +1476,10 @@ namespace cl
         uint32_t n_pos_args, uint32_t n_kw_args)
     {
         KeywordCallInlineCache candidate;
-        candidate.adaptation = CL_TRY(build_keyword_call_plan(
+        FunctionCallAdaptation kind = CL_TRY(build_keyword_call_plan(
             thread, candidate, target, keyword_names_value, n_pos_args,
             n_kw_args));
+        candidate.adaptation_entry = keyword_adaptation_entry(kind);
         ensure_write_barrier(thread, owner);
         cache = std::move(candidate);
         return Expected<void>::ok();
@@ -6135,32 +6135,6 @@ namespace cl
     }
 
     template <const BytecodeFormatInfo &Layout>
-    NOINLINE static INTERP_CC Value op_call_keyword_cached(PARAMS)
-    {
-        RegisterIndex first_arg_reg = read_operand<Layout, 1>(pc);
-        uint32_t n_pos_args = read_operand<Layout, 2>(pc);
-        RegisterIndex first_kw_value_reg = read_operand<Layout, 3>(pc);
-        uint32_t n_kw_args = read_operand<Layout, 4>(pc);
-        uint32_t keyword_names_idx = read_operand<Layout, 5>(pc);
-        KeywordCallInlineCache &cache =
-            code_object->inline_caches
-                .keyword_call_caches[read_operand<Layout, 6>(pc)];
-        Value receiver =
-            call_receiver(fp[read_operand<Layout, 0>(pc)],
-                          cache.receiver_binding, Value::not_present());
-        DispatchTableEntry jit_entry = enter_function_frame_from_keyword_args(
-            accumulator, thread, fp, pc, dispatch, code_object, cache,
-            cache.adaptation, {fp + first_arg_reg, n_pos_args, receiver},
-            first_kw_value_reg, n_kw_args, keyword_names_idx, Layout.length());
-        if(jit_entry != nullptr)
-        {
-            MUSTTAIL return jit_entry(ARGS);
-        }
-        START(0);
-        COMPLETE();
-    }
-
-    template <const BytecodeFormatInfo &Layout>
     NOINLINE static INTERP_CC Value op_call_keyword_miss(PARAMS)
     {
         Value callable = fp[read_operand<Layout, 0>(pc)];
@@ -6181,7 +6155,10 @@ namespace cl
         INTERP_TRY(build_and_populate_keyword_call_cache(
             thread, code_object, cache, *target, keyword_names, n_pos_args,
             n_kw_args));
-        MUSTTAIL return op_call_keyword_cached<Layout>(ARGS);
+        Value receiver = call_receiver(callable, cache.receiver_binding,
+                                       Value::not_present());
+        MUSTTAIL return cache.adaptation_entry(receiver, fp, pc, &cache,
+                                               code_object, thread);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -6189,12 +6166,15 @@ namespace cl
     {
         Value callable = fp[read_operand<Layout, 0>(pc)];
         uint32_t n_pos_args = read_operand<Layout, 2>(pc);
-        const KeywordCallInlineCache &cache =
+        KeywordCallInlineCache &cache =
             code_object->inline_caches
                 .keyword_call_caches[read_operand<Layout, 6>(pc)];
         if(cache.guard.matches_shape(callable, n_pos_args, cache.n_pos_args))
         {
-            MUSTTAIL return op_call_keyword_cached<Layout>(ARGS);
+            Value receiver = call_receiver(callable, cache.receiver_binding,
+                                           Value::not_present());
+            MUSTTAIL return cache.adaptation_entry(receiver, fp, pc, &cache,
+                                                   code_object, thread);
         }
         MUSTTAIL return op_call_keyword_miss<Layout>(ARGS);
     }
@@ -6203,11 +6183,7 @@ namespace cl
     static INTERP_CC Value op_call_keyword(PARAMS)
     {
         RegisterIndex callable_reg = read_operand<Layout, 0>(pc);
-        RegisterIndex first_arg_reg = read_operand<Layout, 1>(pc);
         uint32_t n_pos_args = read_operand<Layout, 2>(pc);
-        RegisterIndex first_kw_value_reg = read_operand<Layout, 3>(pc);
-        uint32_t n_kw_args = read_operand<Layout, 4>(pc);
-        uint32_t keyword_names_idx = read_operand<Layout, 5>(pc);
         uint32_t cache_idx = read_operand<Layout, 6>(pc);
         Value fun = fp[callable_reg];
         KeywordCallInlineCache &cache =
@@ -6219,16 +6195,9 @@ namespace cl
             MUSTTAIL return op_call_keyword_shape<Layout>(ARGS);
         }
 
-        DispatchTableEntry jit_entry = enter_function_frame_from_keyword_args(
-            accumulator, thread, fp, pc, dispatch, code_object, cache,
-            cache.adaptation, {fp + first_arg_reg, n_pos_args},
-            first_kw_value_reg, n_kw_args, keyword_names_idx, Layout.length());
-        if(jit_entry != nullptr)
-        {
-            MUSTTAIL return jit_entry(ARGS);
-        }
-        START(0);
-        COMPLETE();
+        assert(cache.receiver_binding == ReceiverBinding::None);
+        MUSTTAIL return cache.adaptation_entry(Value::not_present(), fp, pc,
+                                               &cache, code_object, thread);
     }
 
     template <const BytecodeFormatInfo &Layout, Bytecode Op>
@@ -6241,7 +6210,6 @@ namespace cl
         Value self = fp[first_arg_reg];
         uint32_t n_args = n_user_args + !self.is_not_present();
 
-        DispatchTableEntry jit_entry;
         if constexpr(Op == Bytecode::CallMethodPositional)
         {
             FunctionCallInlineCache &cache =
@@ -6267,7 +6235,6 @@ namespace cl
         else
         {
             static_assert(Op == Bytecode::CallMethodKeyword);
-            RegisterIndex first_kw_value_reg = read_operand<Layout, 2>(pc);
             uint32_t n_kw_args = read_operand<Layout, 3>(pc);
             uint32_t keyword_names_idx = read_operand<Layout, 4>(pc);
             KeywordCallInlineCache &cache =
@@ -6290,18 +6257,9 @@ namespace cl
                     n_kw_args));
             }
             self = call_receiver(callable, cache.receiver_binding, self);
-            jit_entry = enter_function_frame_from_keyword_args(
-                accumulator, thread, fp, pc, dispatch, code_object, cache,
-                cache.adaptation, {fp + first_arg_reg - 1, n_user_args, self},
-                first_kw_value_reg, n_kw_args, keyword_names_idx,
-                Layout.length());
+            MUSTTAIL return cache.adaptation_entry(self, fp, pc, &cache,
+                                                   code_object, thread);
         }
-        if(jit_entry != nullptr)
-        {
-            MUSTTAIL return jit_entry(ARGS);
-        }
-        START(0);
-        COMPLETE();
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -6343,17 +6301,8 @@ namespace cl
             MUSTTAIL return op_call_method_slow<Layout, op>(ARGS);
         }
         assert(cache.receiver_binding == ReceiverBinding::None);
-        DispatchTableEntry jit_entry = enter_function_frame_from_keyword_args(
-            accumulator, thread, fp, pc, dispatch, code_object, cache,
-            cache.adaptation, {fp + first_arg_reg, n_pos_args},
-            read_operand<Layout, 2>(pc), read_operand<Layout, 3>(pc),
-            read_operand<Layout, 4>(pc), Layout.length());
-        if(jit_entry != nullptr)
-        {
-            MUSTTAIL return jit_entry(ARGS);
-        }
-        START(0);
-        COMPLETE();
+        MUSTTAIL return cache.adaptation_entry(fp[first_arg_reg], fp, pc,
+                                               &cache, code_object, thread);
     }
 
     template <uint32_t NUserArgs>

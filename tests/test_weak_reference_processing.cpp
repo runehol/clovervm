@@ -196,7 +196,8 @@ namespace
                 CallTargetGuard::receiver_shape(old_shape, old_cell);
             keyword.receiver_binding = ReceiverBinding::PrependCallable;
             keyword.function = old_function;
-            keyword.code_object = old_code;
+            keyword.adaptation_entry =
+                keyword_adaptation_entry(FunctionCallAdaptation::Full);
             keyword.n_pos_args = 3;
             keyword.n_kw_args = 2;
             keyword.keyword_destinations = std::make_unique<int32_t[]>(2);
@@ -345,7 +346,8 @@ TEST_F(WeakReferenceProcessing, RepairsAllCacheFamiliesWithoutOwnershipChanges)
     EXPECT_EQ(ReceiverBinding::PrependCallable, keyword.receiver_binding);
     EXPECT_EQ(CallTargetGuardKind::ReceiverShape, keyword.guard.kind);
     EXPECT_EQ(new_function, keyword.function);
-    EXPECT_EQ(new_code, keyword.code_object);
+    EXPECT_EQ(keyword_adaptation_entry(FunctionCallAdaptation::Full),
+              keyword.adaptation_entry);
     EXPECT_EQ(new_cell, keyword.guard.validity_cell);
     EXPECT_EQ(keyword_storage, keyword.keyword_destinations.get());
     EXPECT_EQ(1, keyword.keyword_destinations[1]);
@@ -455,7 +457,7 @@ TEST_F(WeakReferenceProcessing, FullCacheClearIncludesKeywordAndExpandedEntries)
     const auto &keyword = caches.keyword_call_caches[0];
     EXPECT_EQ(nullptr, keyword.guard.identity);
     EXPECT_EQ(nullptr, keyword.function);
-    EXPECT_EQ(nullptr, keyword.code_object);
+    EXPECT_EQ(nullptr, keyword.adaptation_entry);
     EXPECT_EQ(nullptr, keyword.guard.validity_cell);
     EXPECT_EQ(nullptr, keyword.keyword_destinations);
     EXPECT_EQ(UINT16_MAX, keyword.n_pos_args);

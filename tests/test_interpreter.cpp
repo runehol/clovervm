@@ -14268,7 +14268,8 @@ second = Receiver()
             EXPECT_EQ(Value::from_smi(13), tuple->item_unchecked(3));
             EXPECT_EQ(Value::from_smi(test_case.last_value),
                       tuple->item_unchecked(4));
-            EXPECT_EQ(test_case.adaptation, cache.adaptation);
+            EXPECT_EQ(test_case.adaptation,
+                      adaptation_kind(cache.adaptation_entry));
             EXPECT_EQ(CallTargetGuardKind::ExactCallable, cache.guard.kind);
             EXPECT_EQ(ReceiverBinding::None, cache.receiver_binding);
             EXPECT_EQ(3u, cache.n_pos_args);

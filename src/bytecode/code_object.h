@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cassert>
 #include <clovervm/native_module.h>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <type_traits>
@@ -451,13 +452,12 @@ namespace cl
 
             guard = other.guard;
             function = other.function;
-            code_object = other.code_object;
+            adaptation_entry = other.adaptation_entry;
             receiver_binding = other.receiver_binding;
             keyword_destinations = std::move(cloned_keyword_destinations);
             default_fill_start_slot = other.default_fill_start_slot;
             n_pos_args = other.n_pos_args;
             n_kw_args = other.n_kw_args;
-            adaptation = other.adaptation;
             return *this;
         }
 
@@ -467,17 +467,20 @@ namespace cl
 
         CallTargetGuard guard;
         Function *function = nullptr;
-        CodeObject *code_object = nullptr;
+        AdaptationEntry adaptation_entry = nullptr;
         std::unique_ptr<int32_t[]> keyword_destinations;
         uint16_t default_fill_start_slot = 0;
         uint16_t n_pos_args = UINT16_MAX;
         uint16_t n_kw_args = 0;
-        FunctionCallAdaptation adaptation = FunctionCallAdaptation::FixedArity;
         ReceiverBinding receiver_binding = ReceiverBinding::None;
     };
 
     static_assert(sizeof(KeywordCallInlineCache) == 56,
                   "KeywordCallInlineCache should stay compact");
+
+    // The reservation stub loads the resolved function through either cache.
+    static_assert(offsetof(FunctionCallInlineCache, function) ==
+                  offsetof(KeywordCallInlineCache, function));
 
     struct ExceptionTableEntry
     {
