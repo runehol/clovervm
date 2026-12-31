@@ -390,6 +390,12 @@ class ChainMap:
     def values(self):
         return _ValuesView(self)
 
+    def copy(self):
+        """Copy the first mapping and share the remaining mappings."""
+        return self.__class__(self.maps[0].copy(), *self.maps[1:])
+
+    __copy__ = copy
+
     def new_child(self, m=None, **kwargs):
         if m is None:
             m = kwargs
