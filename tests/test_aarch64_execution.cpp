@@ -2088,6 +2088,51 @@ def augmented_xor_immediate(a):
         EXPECT_EQ(std::string::npos, trace.find(">>> enter target\n")) << trace;
     }
 
+    TEST(AArch64Execution, EnterPollSeesInitializedFrameAndTieringDecision)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(L"def target(value):\n"
+                               L"    local = value\n"
+                               L"    return local\n");
+        struct Observation
+        {
+            CodeObject *target;
+            bool observed = false;
+        } observation{fixture.code_object(L"target")};
+        observation.target->jit_tiering_budget = 1;
+        ThreadState *thread = fixture.thread();
+        VirtualMachine *vm = thread->get_machine();
+        vm->set_safepoint_callback_for_testing(
+            [](void *opaque, ThreadState *, Value accumulator, Value *fp,
+               CodeObject *current, uint32_t pc_offset,
+               const PublishedFrameState &) {
+                auto &state = *static_cast<Observation *>(opaque);
+                if(current != state.target || state.observed)
+                    return;
+                state.observed = true;
+                EXPECT_EQ(bytecode_length(Bytecode::Enter), pc_offset);
+                EXPECT_EQ(JitTieringEnabled, current->has_jit_code());
+                EXPECT_TRUE(has_native_layout<Function>(accumulator));
+                EXPECT_EQ(Value::from_smi(42), fp[parameter_register(0)]);
+                for(Value *slot = current->interpreter_frame_low(fp);
+                    slot <= fp + FrameHeaderContinuationOffset; ++slot)
+                    EXPECT_TRUE(slot->is_not_present());
+            },
+            &observation);
+        vm->start_forcing_safepoints(SafepointAction::ExplicitFullCollection);
+        Value result = fixture.call(L"target", Value::from_smi(42));
+        vm->stop_forcing_safepoints();
+        vm->set_safepoint_callback_for_testing(nullptr, nullptr);
+        EXPECT_TRUE(observation.observed);
+        EXPECT_EQ(Value::from_smi(42), result);
+        EXPECT_EQ(JitTieringEnabled ? 0u : 1u,
+                  observation.target->jit_tiering_budget);
+        CodeObject *adapter =
+            vm->clover_function_entry_adapter(thread, 1).value();
+        EXPECT_EQ(0u, adapter->jit_tiering_budget);
+        EXPECT_FALSE(adapter->has_jit_code());
+    }
+
     TEST(AArch64Execution, DeclinesUnencodableRecoveryFrame)
     {
         cl::test::VmTestContext context;
@@ -2106,6 +2151,8 @@ def augmented_xor_immediate(a):
 def wide(a, b, c, d, e, f, g, h, i): return i
 def caller(): return wide(1, 2, 3, 4, 5, 6, 7, 8, 9)
 )");
+        CodeObject *target = fixture.code_object(L"wide");
+        target->jit_tiering_budget = 1;
         auto wide = fixture.jit_compile(L"wide");
         ASSERT_FALSE(wide);
         EXPECT_EQ(RegisterAllocationError::UnsupportedEntryArity,
@@ -2119,6 +2166,9 @@ def caller(): return wide(1, 2, 3, 4, 5, 6, 7, 8, 9)
         thread->set_trace_interpreter_instructions(false);
         EXPECT_EQ(Value::from_smi(9), result);
         EXPECT_NE(std::string::npos, trace.find(">>> enter wide\n    0 Enter"));
+        EXPECT_EQ(Value::from_smi(9), fixture.call(L"caller"));
+        EXPECT_FALSE(target->has_jit_code());
+        EXPECT_EQ(JitTieringEnabled ? 0u : 1u, target->jit_tiering_budget);
     }
 
     TEST(AArch64Execution, CallsPublishedLambdaWithDefaultsAndClosure)
