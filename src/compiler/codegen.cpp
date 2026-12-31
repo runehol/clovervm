@@ -774,7 +774,7 @@ namespace cl
             {
                 size_t i = remaining - 1;
                 uint32_t decorator_offset = av.source_offsets[decorators[i]];
-                TemporaryReg arg(*code_obj, 1, RegisterAlignment::CallFrame);
+                TemporaryReg arg(*code_obj);
                 CL_TRY(code_obj->emit_star(decorator_offset, arg[0]));
                 CL_TRY(code_obj->emit_call_positional(decorator_offset,
                                                       (*regs)[i], arg[0], 1));
@@ -941,8 +941,7 @@ namespace cl
             TemporaryReg bases_tuple(*code_obj);
             CL_TRY(code_obj->emit_star(source_offset, bases_tuple[0]));
 
-            TemporaryReg call_args(*code_obj, ClassBodyParameterCount,
-                                   RegisterAlignment::CallFrame);
+            TemporaryReg call_args(*code_obj, ClassBodyParameterCount);
             CL_TRY(
                 code_obj->emit_lda_constant(source_offset, name_constant_idx));
             CL_TRY(code_obj->emit_star(source_offset, call_args[0]));
@@ -1241,8 +1240,7 @@ namespace cl
             uint32_t missing_exception_message_idx =
                 CL_TRY(code_obj->allocate_constant(missing_exception_message));
 
-            TemporaryReg call_args(*code_obj, args.size() - 3,
-                                   RegisterAlignment::CallFrame);
+            TemporaryReg call_args(*code_obj, args.size() - 3);
             CL_TRY(codegen_node_into_specific_register(
                 call_argument_value(args[0]), call_args[0]));
             for(size_t i = 4; i < args.size(); ++i)
@@ -1757,7 +1755,7 @@ namespace cl
                     code_obj->emit_to_exact_tuple(source_offset, positional));
                 CL_TRY(code_obj->emit_star(source_offset, positional));
             }
-            TemporaryReg outgoing(*code_obj, 1, RegisterAlignment::CallFrame);
+            TemporaryReg outgoing(*code_obj);
             if(method_call)
             {
                 CL_TRY(code_obj->emit_call_method_expanded(
@@ -1798,8 +1796,7 @@ namespace cl
 
                     TemporaryReg keyword_value_regs(
                         *code_obj, std::max<uint32_t>(n_kw_args, 1));
-                    TemporaryReg call_args(*code_obj, n_pos_args + 2,
-                                           RegisterAlignment::MethodCallFrame);
+                    TemporaryReg call_args(*code_obj, n_pos_args + 2);
                     CL_TRY(codegen_load_method(children[0], call_args[0]));
                     n_pos_args = 0;
                     for(int32_t arg: args)
@@ -1843,8 +1840,7 @@ namespace cl
                     return Expected<void>::ok();
                 }
 
-                TemporaryReg call_args(*code_obj, args.size() + 2,
-                                       RegisterAlignment::MethodCallFrame);
+                TemporaryReg call_args(*code_obj, args.size() + 2);
                 CL_TRY(codegen_load_method(children[0], call_args[0]));
                 for(size_t i = 0; i < args.size(); ++i)
                 {
@@ -1870,8 +1866,7 @@ namespace cl
                 TemporaryReg keyword_value_regs(
                     *code_obj, std::max<uint32_t>(n_kw_args, 1));
                 TemporaryReg call_args(*code_obj,
-                                       std::max<uint32_t>(n_pos_args, 1),
-                                       RegisterAlignment::CallFrame);
+                                       std::max<uint32_t>(n_pos_args, 1));
                 n_pos_args = 0;
                 for(int32_t arg: args)
                 {
@@ -1912,8 +1907,7 @@ namespace cl
                 return Expected<void>::ok();
             }
 
-            TemporaryReg call_args(*code_obj, std::max<size_t>(args.size(), 1),
-                                   RegisterAlignment::CallFrame);
+            TemporaryReg call_args(*code_obj, std::max<size_t>(args.size(), 1));
             for(size_t i = 0; i < args.size(); ++i)
             {
                 CL_TRY(codegen_node_into_specific_register(
@@ -2302,7 +2296,7 @@ namespace cl
         Expected<void> emit_context_exit_none_call(uint32_t source_offset,
                                                    RegisterIndex manager_reg)
         {
-            TemporaryReg call_args(*code_obj, 4, RegisterAlignment::CallFrame);
+            TemporaryReg call_args(*code_obj, 4);
             for(uint8_t arg_idx = 0; arg_idx < 3; ++arg_idx)
             {
                 CL_TRY(code_obj->emit_lda_none(source_offset));
@@ -2562,8 +2556,7 @@ namespace cl
                                                        manager_reg[0]));
 
             {
-                TemporaryReg call_args(*code_obj, 1,
-                                       RegisterAlignment::CallFrame);
+                TemporaryReg call_args(*code_obj);
                 CL_TRY(code_obj->emit_mov(source_offset, call_args[0],
                                           manager_reg[0]));
                 CL_TRY(code_obj->emit_call_special_method(
@@ -2608,8 +2601,7 @@ namespace cl
             CL_TRY(exceptional_target.resolve());
             {
                 TemporaryReg saved_exception(*code_obj);
-                TemporaryReg call_args(*code_obj, 4,
-                                       RegisterAlignment::CallFrame);
+                TemporaryReg call_args(*code_obj, 4);
                 uint32_t class_name_idx = CL_TRY(code_obj->allocate_constant(
                     interned_string(thread, L"__class__")));
 
@@ -2881,8 +2873,7 @@ namespace cl
 
             CL_TRY(loop_start_target.resolve());
             {
-                TemporaryReg call_args(*code_obj, 1,
-                                       RegisterAlignment::CallFrame);
+                TemporaryReg call_args(*code_obj);
                 CL_TRY(code_obj->emit_mov(source_offset, call_args[0],
                                           iterator_reg));
                 ExceptionTableRangeBuilder range(code_obj,
@@ -2978,8 +2969,7 @@ namespace cl
 
             CL_TRY(generic_fallback_target.resolve());
             {
-                TemporaryReg call_args(*code_obj, n_args,
-                                       RegisterAlignment::CallFrame);
+                TemporaryReg call_args(*code_obj, n_args);
                 for(size_t i = 0; i < args.size(); ++i)
                 {
                     CL_TRY(code_obj->emit_mov(source_offset, call_args[i],
@@ -2997,8 +2987,7 @@ namespace cl
                 CL_TRY(code_obj->allocate_constant(
                     interned_string(thread, L"object is not iterable")));
             {
-                TemporaryReg call_args(*code_obj, 1,
-                                       RegisterAlignment::CallFrame);
+                TemporaryReg call_args(*code_obj);
                 CL_TRY(code_obj->emit_star(source_offset, call_args[0]));
                 CL_TRY(code_obj->emit_call_special_method(
                     source_offset, call_args[0], iter_constant_idx, 0,
@@ -3705,8 +3694,7 @@ namespace cl
                             CL_TRY(code_obj->allocate_constant(interned_string(
                                 thread, L"object is not iterable")));
                         {
-                            TemporaryReg call_args(
-                                *code_obj, 1, RegisterAlignment::CallFrame);
+                            TemporaryReg call_args(*code_obj);
                             CL_TRY(codegen_node_into_specific_register(
                                 iterable_idx, call_args[0]));
                             CL_TRY(code_obj->emit_call_special_method(

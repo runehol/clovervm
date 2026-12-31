@@ -614,14 +614,14 @@ TEST(Codegen, function_multiple_parameters)
     std::string expected =
 
         "Code object:\n"
-        "    0 Enter #6\n"
+        "    0 Enter #4\n"
         "    3 CreateFunction c[0]\n"
         "    5 StaGlobal c[1], module_global_mutation_ic[0]\n"
         "    8 LdaGlobalTo c[1], module_global_read_ic[0], r0\n"
-        "   12 MovSmi r2, 1\n"
-        "   15 MovSmi r3, 2\n"
-        "   18 MovSmi r4, 3\n"
-        "   21 CallPositional r0, {r2..r4}, call_ic[0]\n"
+        "   12 MovSmi r1, 1\n"
+        "   15 MovSmi r2, 2\n"
+        "   18 MovSmi r3, 3\n"
+        "   21 CallPositional r0, {r1..r3}, call_ic[0]\n"
         "   26 Return\n"
         "Constant 0: Code object:\n"
         "    0 Enter #4\n"
@@ -649,14 +649,14 @@ TEST(Codegen, function_keyword_call)
     std::string expected =
 
         "Code object:\n"
-        "    0 Enter #6\n"
+        "    0 Enter #4\n"
         "    3 CreateFunction c[0]\n"
         "    5 StaGlobal c[1], module_global_mutation_ic[0]\n"
         "    8 LdaGlobalTo c[1], module_global_read_ic[0], r0\n"
-        "   12 MovSmi r4, 1\n"
+        "   12 MovSmi r3, 1\n"
         "   15 MovSmi r1, 3\n"
         "   18 MovSmi r2, 2\n"
-        "   21 CallKeyword r0, {r4:1}, kw_values={r1..r2}, kw=(\"c\", \"b\"), "
+        "   21 CallKeyword r0, {r3:1}, kw_values={r1..r2}, kw=(\"c\", \"b\"), "
         "keyword_call_ic[0]\n"
         "   29 Return\n"
         "Constant 0: Code object:\n"
@@ -686,15 +686,15 @@ TEST(Codegen, function_defaults_use_create_function_with_defaults)
     std::string expected =
 
         "Code object:\n"
-        "    0 Enter #4\n"
+        "    0 Enter #2\n"
         "    3 MovSmi r0, 2\n"
         "    6 CreateTuple {r0:1}\n"
         "    9 Star1\n"
         "   10 CreateFunctionWithDefaults c[0], r1\n"
         "   13 StaGlobal c[1], module_global_mutation_ic[0]\n"
         "   16 LdaGlobalTo c[1], module_global_read_ic[0], r0\n"
-        "   20 MovSmi r2, 1\n"
-        "   23 CallPositional r0, {r2:1}, call_ic[0]\n"
+        "   20 MovSmi r1, 1\n"
+        "   23 CallPositional r0, {r1:1}, call_ic[0]\n"
         "   28 Return\n"
         "Constant 0: Code object:\n"
         "    0 Enter #2\n"
@@ -1323,11 +1323,11 @@ TEST(Codegen, function_implicit_return_none)
     std::string expected =
 
         "Code object:\n"
-        "    0 Enter #4\n"
+        "    0 Enter #2\n"
         "    3 CreateFunction c[0]\n"
         "    5 StaGlobal c[1], module_global_mutation_ic[0]\n"
         "    8 LdaGlobalTo c[1], module_global_read_ic[0], r0\n"
-        "   12 CallPositional r0, {r2:0}, call_ic[0]\n"
+        "   12 CallPositional r0, {r1:0}, call_ic[0]\n"
         "   17 Return\n"
         "Constant 0: Code object:\n"
         "    0 Enter #2\n"
@@ -1546,7 +1546,7 @@ TEST(Codegen, global_variable_delete_uses_binding_slot)
     EXPECT_EQ(expected, actual);
 }
 
-TEST(Codegen, direct_method_call_loads_an_aligned_saved_pair)
+TEST(Codegen, direct_method_call_saves_pair_before_arguments)
 {
     const wchar_t *test_case = L"def invoke(obj, value):\n"
                                "    return obj.method(value)\n";
@@ -1560,10 +1560,10 @@ TEST(Codegen, direct_method_call_loads_an_aligned_saved_pair)
         "    8 Return\n"
         "Constant 0: Code object:\n"
         "    0 Enter #4\n"
-        "    3 Mov r1, p0\n"
-        "    6 LoadMethod r1, c[0], read_ic[0], r1\n"
-        "   12 Mov r3, p1\n"
-        "   15 CallMethodPositional {r1..r3}, call_ic[0]\n"
+        "    3 Mov r0, p0\n"
+        "    6 LoadMethod r0, c[0], read_ic[0], r0\n"
+        "   12 Mov r2, p1\n"
+        "   15 CallMethodPositional {r0..r2}, call_ic[0]\n"
         "   19 Return\n"
         "   20 LdaNone\n"
         "   21 Return\n"
@@ -1804,9 +1804,9 @@ TEST(Codegen, slice_subscript_store_evaluates_rhs_before_slice_fields)
                                L"    obj[start():stop()] = value()\n";
 
     std::string actual = bytecode_str_from_file(test_case);
-    size_t value_call = actual.find("CallPositional r0, {r2:0}");
-    size_t start_call = actual.find("CallPositional r2, {r4:0}, call_ic[1]");
-    size_t stop_call = actual.find("CallPositional r2, {r4:0}, call_ic[2]");
+    size_t value_call = actual.find("CallPositional r0, {r1:0}");
+    size_t start_call = actual.find("CallPositional r2, {r3:0}, call_ic[1]");
+    size_t stop_call = actual.find("CallPositional r2, {r3:0}, call_ic[2]");
     size_t slice_create = actual.find("CreateBinarySlice");
     size_t set_item = actual.find("SetItem p0");
 
@@ -1879,7 +1879,7 @@ TEST(Codegen, direct_range_for_loop_uses_specialized_fast_path_with_fallback)
     std::string expected =
 
         "Code object:\n"
-        "    0 Enter #8\n"
+        "    0 Enter #6\n"
         "    3 LdaSmi 0\n"
         "    5 StaGlobal c[0], module_global_mutation_ic[0]\n"
         "    8 LdaGlobalTo c[1], module_global_read_ic[0], r0\n"
@@ -1892,13 +1892,13 @@ TEST(Codegen, direct_range_for_loop_uses_specialized_fast_path_with_fallback)
         "   33 InPlaceAdd r3, operator_ic[0]\n"
         "   37 StaGlobal c[0], module_global_mutation_ic[2]\n"
         "   40 LoopJump 19\n"
-        "   43 Mov r4, r1\n"
-        "   46 CallPositional r0, {r4:1}, call_ic[0]\n"
-        "   51 Star4\n"
-        "   52 CallSpecialMethod0 r4, c[3], operator_ic[1], c[4], c[5]\n"
+        "   43 Mov r3, r1\n"
+        "   46 CallPositional r0, {r3:1}, call_ic[0]\n"
+        "   51 Star3\n"
+        "   52 CallSpecialMethod0 r3, c[3], operator_ic[1], c[4], c[5]\n"
         "   58 Star2\n"
-        "   59 Mov r4, r2\n"
-        "   62 CallSpecialMethod0 r4, c[6], operator_ic[2], c[4], c[7]\n"
+        "   59 Mov r3, r2\n"
+        "   62 CallSpecialMethod0 r3, c[6], operator_ic[2], c[4], c[7]\n"
         "   68 StaGlobal c[2], module_global_mutation_ic[3]\n"
         "   71 LdaGlobalTo c[0], module_global_read_ic[3], r3\n"
         "   75 LdaGlobal c[2], module_global_read_ic[4]\n"
@@ -1944,7 +1944,7 @@ TEST(Codegen, local_augmented_assignment_in_loop_uses_dominating_binding)
               actual.find("   22 Ldar1\n"
                           "   23 InPlaceAdd r0, operator_ic[0]\n"
                           "   27 Star0\n"));
-    EXPECT_NE(std::string::npos, actual.find("    0 Enter #10"));
+    EXPECT_NE(std::string::npos, actual.find("    0 Enter #8"));
     EXPECT_EQ(std::string::npos, actual.find("LoadLocalChecked r0"));
 }
 
@@ -1976,16 +1976,16 @@ TEST(Codegen, non_direct_for_loop_uses_generic_iterator_protocol_calls)
     std::string expected =
 
         "Code object:\n"
-        "    0 Enter #6\n"
+        "    0 Enter #4\n"
         "    3 LdaGlobalTo c[0], module_global_read_ic[0], r0\n"
-        "    7 MovSmi r2, 3\n"
-        "   10 CallPositional r0, {r2:1}, call_ic[0]\n"
+        "    7 MovSmi r1, 3\n"
+        "   10 CallPositional r0, {r1:1}, call_ic[0]\n"
         "   15 StaGlobal c[1], module_global_mutation_ic[0]\n"
-        "   18 LdaGlobalTo c[1], module_global_read_ic[1], r2\n"
-        "   22 CallSpecialMethod0 r2, c[2], operator_ic[0], c[3], c[4]\n"
+        "   18 LdaGlobalTo c[1], module_global_read_ic[1], r1\n"
+        "   22 CallSpecialMethod0 r1, c[2], operator_ic[0], c[3], c[4]\n"
         "   28 Star0\n"
-        "   29 Mov r2, r0\n"
-        "   32 CallSpecialMethod0 r2, c[5], operator_ic[1], c[3], c[6]\n"
+        "   29 Mov r1, r0\n"
+        "   32 CallSpecialMethod0 r1, c[5], operator_ic[1], c[3], c[6]\n"
         "   38 StaGlobal c[8], module_global_mutation_ic[1]\n"
         "   41 LdaGlobal c[8], module_global_read_ic[2]\n"
         "   44 LoopJump 29\n"
