@@ -47,7 +47,7 @@ CL_ASM_HIDDEN(cl_aarch64_standalone_enter_jit_2)
 CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_2):
     str x30, [sp, #-16]!
     mov x17, x23
-    ldp x1, x0, [x21, #32]
+    ldp x0, x1, [x21, #16]
     blr x17
     ldr x30, [sp], #16
     ret
@@ -57,8 +57,8 @@ CL_ASM_HIDDEN(cl_aarch64_standalone_enter_jit_4)
 CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_4):
     str x30, [sp, #-16]!
     mov x17, x23
-    ldp x3, x2, [x21, #32]
-    ldp x1, x0, [x21, #48]
+    ldp x0, x1, [x21, #16]
+    ldp x2, x3, [x21, #32]
     blr x17
     ldr x30, [sp], #16
     ret
@@ -68,9 +68,9 @@ CL_ASM_HIDDEN(cl_aarch64_standalone_enter_jit_6)
 CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_6):
     str x30, [sp, #-16]!
     mov x17, x23
-    ldp x5, x4, [x21, #32]
-    ldp x3, x2, [x21, #48]
-    ldp x1, x0, [x21, #64]
+    ldp x0, x1, [x21, #16]
+    ldp x2, x3, [x21, #32]
+    ldp x4, x5, [x21, #48]
     blr x17
     ldr x30, [sp], #16
     ret
@@ -80,10 +80,10 @@ CL_ASM_HIDDEN(cl_aarch64_standalone_enter_jit_8)
 CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_8):
     str x30, [sp, #-16]!
     mov x17, x23
-    ldp x7, x6, [x21, #32]
-    ldp x5, x4, [x21, #48]
-    ldp x3, x2, [x21, #64]
-    ldp x1, x0, [x21, #80]
+    ldp x0, x1, [x21, #16]
+    ldp x2, x3, [x21, #32]
+    ldp x4, x5, [x21, #48]
+    ldp x6, x7, [x21, #64]
     blr x17
     ldr x30, [sp], #16
     ret
@@ -112,7 +112,7 @@ CL_ASM_HIDDEN(cl_aarch64_interpreter_tail_enter_jit_2)
 CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_2):
     str x30, [sp, #-16]!
     mov x17, x23
-    ldp x1, x0, [x21, #32]
+    ldp x0, x1, [x21, #16]
     blr x17
     mov x20, x0
     ldr x30, [sp], #16
@@ -123,8 +123,8 @@ CL_ASM_HIDDEN(cl_aarch64_interpreter_tail_enter_jit_4)
 CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_4):
     str x30, [sp, #-16]!
     mov x17, x23
-    ldp x3, x2, [x21, #32]
-    ldp x1, x0, [x21, #48]
+    ldp x0, x1, [x21, #16]
+    ldp x2, x3, [x21, #32]
     blr x17
     mov x20, x0
     ldr x30, [sp], #16
@@ -135,9 +135,9 @@ CL_ASM_HIDDEN(cl_aarch64_interpreter_tail_enter_jit_6)
 CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_6):
     str x30, [sp, #-16]!
     mov x17, x23
-    ldp x5, x4, [x21, #32]
-    ldp x3, x2, [x21, #48]
-    ldp x1, x0, [x21, #64]
+    ldp x0, x1, [x21, #16]
+    ldp x2, x3, [x21, #32]
+    ldp x4, x5, [x21, #48]
     blr x17
     mov x20, x0
     ldr x30, [sp], #16
@@ -148,10 +148,10 @@ CL_ASM_HIDDEN(cl_aarch64_interpreter_tail_enter_jit_8)
 CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_8):
     str x30, [sp, #-16]!
     mov x17, x23
-    ldp x7, x6, [x21, #32]
-    ldp x5, x4, [x21, #48]
-    ldp x3, x2, [x21, #64]
-    ldp x1, x0, [x21, #80]
+    ldp x0, x1, [x21, #16]
+    ldp x2, x3, [x21, #32]
+    ldp x4, x5, [x21, #48]
+    ldp x6, x7, [x21, #64]
     blr x17
     mov x20, x0
     ldr x30, [sp], #16

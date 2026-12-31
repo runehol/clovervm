@@ -271,12 +271,10 @@ namespace cl::jit
                 encode_frame_payload_ptr(static_cast<Value *>(nullptr));
 
             uint32_t arity = static_cast<uint32_t>(argument_bits.size());
-            uint32_t padded_arity = round_up_to_abi_alignment(arity);
             size_t index = 0;
             for(uint64_t bits: argument_bits)
             {
-                int32_t frame_offset = int32_t(padded_arity) - 1 +
-                                       FrameHeaderSize - int32_t(index++);
+                int32_t frame_offset = parameter_register(index++);
                 fp[frame_offset].as.integer = static_cast<int64_t>(bits);
             }
 
@@ -5386,8 +5384,8 @@ calculate(5.0, 2.0)
         Value *fp = frame.data() + 32;
         fp[FrameHeaderPreviousFpOffset] =
             encode_frame_payload_ptr(static_cast<Value *>(nullptr));
-        fp[code->frame_offset_for_register(0)] = lhs.raw_value();
-        fp[code->frame_offset_for_register(1)] = rhs.raw_value();
+        fp[parameter_register(0)] = lhs.raw_value();
+        fp[parameter_register(1)] = rhs.raw_value();
         StackRoot<Value> result(thread, enter_aarch64_jit_from_native(
                                             *thread, fp, *code, *compiled));
         ASSERT_TRUE(has_native_layout<Float>(result.raw_value()));
