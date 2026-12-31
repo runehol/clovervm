@@ -208,14 +208,13 @@ extern "C"
         ProbeCode *middle = root->child;
         Value *expected[] = {callback.frame, middle->child->frame,
                              middle->frame, root->frame};
-        uintptr_t high = std::bit_cast<uintptr_t>(root->frame[0]);
         auto check = [&](NativeStackWalk walk) {
             size_t index = 0;
             walk.visit_interpreted_frames([&](Value *fp, const Value *low,
-                                              const Value *high_bound) {
+                                              const Value *caller_fp) {
                 if(index == std::size(expected) || fp != expected[index++] ||
                    fp - std::bit_cast<ProbeCode *>(fp[-2])->below < low ||
-                   fp + 2 > high_bound)
+                   fp + 2 > caller_fp)
                     probe_failure("unexpected interpreted frame",
                                   callback.count);
             });
@@ -223,9 +222,8 @@ extern "C"
                 probe_failure("missing interpreted frame", callback.count);
         };
         check({callback.frame, &cl_interpreter_marker,
-               reinterpret_cast<uintptr_t>(callback.frame - callback.below),
-               high});
-        check(NativeStackWalk::from_native_safepoint(high));
+               reinterpret_cast<uintptr_t>(callback.frame - callback.below)});
+        check(NativeStackWalk::from_native_safepoint());
     }
 
     static NOINLINE void enter_callback(ProbeCode *root)

@@ -284,7 +284,7 @@ The Linux ARM64 check can run alongside stub development.
 - [ ] At native activation, switch the tail call in `propagate_pending_exception`
   from `op_dispatch_catch` to `cl_interpreter_catch`. Verify handler lookup
   and physical transfer together, including cleanup and re-raise.
-- [ ] Remove the walker's `high` argument, stored upper bound and associated
+- [x] Remove the walker's `high` argument, stored upper bound and associated
   checks. Update the tests to retain alignment, forward progress and
   termination at `cl_outermost_return` without supplying a stack ceiling.
 - [ ] Use one [`StackWalkScope`](single-stack-interpreter.md#publishing-a-suspended-stack)

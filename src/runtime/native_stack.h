@@ -29,25 +29,24 @@ namespace cl
     static_assert(sizeof(NativeFrameRecord) == 2 * sizeof(Value));
 
     // A synchronous walk of a suspended, frame-pointer-preserving stack.
-    // The bounds describe the readable interval [low, high).
+    // The capture frame supplies the lower bound. The outermost return
+    // address marks the end of the chain.
     struct NativeStackWalk
     {
         Value *fp;
         const char *pc;
         uintptr_t low;
-        uintptr_t high;
 
         // Start at the live caller, never at this helper's expired frame.
         // Consume the result before returning from the safepoint.
-        static NOINLINE NativeStackWalk from_native_safepoint(uintptr_t high)
+        static NOINLINE NativeStackWalk from_native_safepoint()
         {
             void *frame = __builtin_frame_address(0);
             Value *caller;
             std::memcpy(&caller, frame, sizeof(caller));
             return {
                 caller, static_cast<const char *>(__builtin_return_address(0)),
-                reinterpret_cast<uintptr_t>(frame) + sizeof(NativeFrameRecord),
-                high};
+                reinterpret_cast<uintptr_t>(frame) + sizeof(NativeFrameRecord)};
         }
 
         template <typename Visitor>
@@ -60,16 +59,14 @@ namespace cl
             {
                 uintptr_t address = reinterpret_cast<uintptr_t>(current);
                 // A truncated walk would silently lose live roots.
-                if(address < lower || address >= high ||
-                   high - address < sizeof(NativeFrameRecord) ||
-                   address % alignof(NativeFrameRecord) != 0)
+                if(address < lower || address % alignof(NativeFrameRecord) != 0)
                     std::abort();
 
                 NativeFrameRecord record;
                 std::memcpy(&record, current, sizeof(record));
                 uintptr_t previous =
                     reinterpret_cast<uintptr_t>(record.previous);
-                if(previous < address + sizeof(record) || previous > high)
+                if(previous < address + sizeof(record))
                     std::abort();
 
                 if(site == &cl_interpreter_marker ||

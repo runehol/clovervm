@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <iterator>
 
 using namespace cl;
@@ -54,8 +55,7 @@ TEST(NativeStack, RewritesBothFramesAndSkipsPadding)
     outer[1] = encode_frame_payload_ptr(&cl_outermost_return);
 
     NativeStackWalk walk{inner, &cl_interpreter_marker,
-                         reinterpret_cast<uintptr_t>(stack),
-                         reinterpret_cast<uintptr_t>(end)};
+                         reinterpret_cast<uintptr_t>(stack)};
     unsigned visited = 0;
     visit_native_stack_root_slots(walk, [&](HeapReferenceSlot slot) {
         ++visited;
@@ -77,15 +77,18 @@ TEST(NativeStack, RewritesBothFramesAndSkipsPadding)
 
 TEST(NativeStackDeathTest, RejectsBrokenLinks)
 {
-    alignas(FrameAlignmentBytes) Value record[2];
+    alignas(FrameAlignmentBytes) Value record[4];
     record[1] = encode_frame_payload_ptr(&cl_recursive_return);
     NativeStackWalk walk{record, &cl_recursive_return,
-                         reinterpret_cast<uintptr_t>(record),
-                         reinterpret_cast<uintptr_t>(std::end(record))};
+                         reinterpret_cast<uintptr_t>(record)};
     auto visit = [](Value *, const Value *, const Value *) {};
     record[0] = encode_frame_payload_ptr(record);
     EXPECT_DEATH(walk.visit_interpreted_frames(visit), "");
-    record[0] = encode_frame_payload_ptr(std::end(record));
+    // A readable, terminating record that fails only the alignment check.
+    NativeFrameRecord terminal{std::end(record), &cl_outermost_return};
+    auto *misaligned = reinterpret_cast<std::byte *>(record) + 1;
+    std::memcpy(misaligned, &terminal, sizeof(terminal));
+    walk.fp = reinterpret_cast<Value *>(misaligned);
     EXPECT_DEATH(walk.visit_interpreted_frames(visit), "");
 }
 
