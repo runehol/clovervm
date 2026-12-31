@@ -7015,6 +7015,63 @@ TEST(Interpreter, cached_class_chain_attribute_read_observes_mro_mutations)
               test_context.thread()->run_clovervm_code_object(read_code.get()));
 }
 
+TEST(Interpreter, positional_method_preserves_pair_across_argument_mutation)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+def replacement(first, second, third):
+    return "replacement", first, second, third
+
+class Receiver:
+    def method(self, first, second, third):
+        return self, first, second, third
+
+    def replace(self, value):
+        self.method = replacement
+        return value
+
+def invoke(obj, other):
+    return obj.method(obj, obj.replace(other), (obj := other))
+
+original = Receiver()
+other = Receiver()
+assert invoke(original, other) == (original, original, other, other)
+assert invoke(original, other) == ("replacement", original, other, other)
+True
+)"));
+}
+
+TEST(Interpreter, positional_method_lookup_precedes_raising_argument)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+events = []
+
+class Descriptor:
+    def __get__(self, obj, owner):
+        events.append("lookup")
+        return target
+
+class Receiver:
+    method = Descriptor()
+
+    def fail(self):
+        events.append("fail")
+        raise ValueError
+
+def target(*args):
+    events.append("called")
+
+obj = Receiver()
+try:
+    obj.method(events.append("first"), obj.fail(), events.append("last"))
+except ValueError:
+    events.append("caught")
+assert events == ["lookup", "first", "fail", "caught"]
+True
+)"));
+}
+
 TEST(Interpreter, cached_direct_method_call_observes_mro_mutations)
 {
     test::VmTestContext test_context;

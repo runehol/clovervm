@@ -1839,13 +1839,15 @@ namespace cl
                     return Expected<void>::ok();
                 }
 
-                TemporaryReg call_args(*code_obj, args.size() + 2);
+                TemporaryReg call_args(*code_obj, 2);
                 CL_TRY(codegen_load_method(children[0], call_args[0]));
-                for(size_t i = 0; i < args.size(); ++i)
+                for(int32_t arg: args)
                 {
                     CL_TRY(codegen_node_into_specific_register(
-                        call_argument_value(args[i]), call_args[2 + i]));
+                        call_argument_value(arg),
+                        RegisterDestination::append_to(call_args)));
                 }
+                assert(call_args.size() == args.size() + 2);
                 CL_TRY(code_obj->emit_call_method_positional(
                     source_offset, call_args[0], args.size()));
                 return Expected<void>::ok();

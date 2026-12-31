@@ -1616,6 +1616,20 @@ TEST(Codegen, direct_method_call_saves_pair_before_arguments)
     EXPECT_EQ(expected, actual);
 }
 
+TEST(Codegen, nested_positional_methods_grow_from_saved_pairs)
+{
+    test::VmTestContext context;
+    CodeObject *code = context.compile_file(L"x.f(a, y.g(b, z.h(c, d)), e)\n");
+    // Three saved pairs plus a, b, c and d at the innermost call.
+    EXPECT_EQ(10u, code->n_temporaries);
+    EXPECT_EQ(10, decode_instruction(*code, 0).operands()[0].value);
+    std::string actual = fmt::to_string(*code);
+    EXPECT_NE(std::string::npos, actual.find("CallMethodPositional {r6..r9}"));
+    EXPECT_NE(std::string::npos, actual.find("CallMethodPositional {r3..r6}"));
+    EXPECT_NE(std::string::npos, actual.find("CallMethodPositional {r0..r4}"));
+    EXPECT_EQ(2u, context.compile_file(L"x.f()\n")->n_temporaries);
+}
+
 TEST(Codegen, direct_keyword_method_call_loads_pair_before_arguments)
 {
     const wchar_t *test_case = L"def invoke(obj, value):\n"
