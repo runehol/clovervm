@@ -460,6 +460,37 @@ namespace cl
             std::optional<TemporaryReg> temp;
         };
 
+        class RegisterDestination
+        {
+        public:
+            RegisterDestination(RegisterIndex reg) : reg(reg) {}
+
+            static RegisterDestination append_to(TemporaryReg &regs)
+            {
+                return RegisterDestination(regs);
+            }
+
+            RegisterDestination(const RegisterDestination &) = delete;
+            RegisterDestination &
+            operator=(const RegisterDestination &) = delete;
+
+            [[nodiscard]] RegisterIndex get()
+            {
+                if(regs != nullptr)
+                {
+                    reg = regs->append();
+                    regs = nullptr;
+                }
+                return reg;
+            }
+
+        private:
+            explicit RegisterDestination(TemporaryReg &regs) : regs(&regs) {}
+
+            TemporaryReg *regs = nullptr;  // Borrowed until the first get().
+            RegisterIndex reg = 0;
+        };
+
         struct ValueLocation
         {
             enum class Kind
@@ -558,22 +589,26 @@ namespace cl
             return Expected<ScopedRegister>::ok({(*temp)[0], std::move(temp)});
         }
 
-        Expected<void> codegen_node_into_specific_register(int32_t node_idx,
-                                                           RegisterIndex reg)
+        Expected<void>
+        codegen_node_into_specific_register(int32_t node_idx,
+                                            RegisterDestination dst)
         {
             uint32_t source_offset = av.source_offsets[node_idx];
             if(std::optional<int8_t> immediate = smi8_literal(node_idx))
             {
-                CL_TRY(code_obj->emit_mov_smi(source_offset, reg, *immediate));
+                CL_TRY(code_obj->emit_mov_smi(source_offset, dst.get(),
+                                              *immediate));
                 return Expected<void>::ok();
             }
             if(is_global_reference(node_idx))
             {
-                return emit_global_load_to(node_idx, reg);
+                return emit_global_load_to(node_idx, dst.get());
             }
 
             ValueLocation location =
                 CL_TRY(codegen_node_into_value_location(node_idx));
+            // Expression temporaries must be released before appending.
+            RegisterIndex reg = dst.get();
             if(location.is_register())
             {
                 if(location.register_index != reg)
