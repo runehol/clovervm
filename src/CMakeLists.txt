@@ -347,6 +347,7 @@ add_library(libclovervm_objects OBJECT
     jit/use_lists.h
     runtime/interpreter.cpp
     runtime/interpreter.h
+    runtime/native_stack.h
     builtin_types/bool.cpp
     builtin_types/bool.h
     bootstrap/builtins.cpp

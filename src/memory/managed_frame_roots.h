@@ -3,6 +3,7 @@
 
 #include "bytecode/code_object.h"
 #include "memory/heap_reference_slot.h"
+#include "runtime/native_stack.h"
 #include "runtime/thread_state.h"
 
 #include <cassert>
@@ -38,6 +39,18 @@ namespace cl
         }
         visitor(HeapReferenceSlot(fp + FrameHeaderSavedOperandOffset));
         visitor(HeapReferenceSlot(code_slot));
+    }
+
+    // Native spills are not tagged slots. Registered native roots and
+    // the active accumulator are visited separately by the collector.
+    template <typename Visitor>
+    void visit_native_stack_root_slots(const NativeStackWalk &walk,
+                                       Visitor &&visitor)
+    {
+        walk.visit_interpreted_frames(
+            [&](Value *fp, const Value *lower, const Value *upper) {
+                visit_interpreted_frame_root_slots(fp, lower, upper, visitor);
+            });
     }
 
     // The record describes this thread's current committed frame or an idle
