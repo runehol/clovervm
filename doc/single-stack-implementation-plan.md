@@ -263,11 +263,14 @@ The Linux ARM64 check can run alongside stub development.
   from one macro per architecture. Reserve the adapter's precomputed
   `argument_bytes` and copy the callable followed by the positional arguments.
   Verify [both return addresses](#native-round-trip-probe) after linking.
-- [ ] Select the stub in C++ using `ThreadState::interpreter_active`.
-  Check that the flag starts clear, stays set across nested callbacks
-  and clears on normal and exceptional exit from the outermost call.
+- [ ] Initialize `ThreadState`'s `uint64_t managed_entry_depth_` to zero.
+  Wrap each native-to-managed call in a [`ManagedEntryScope`](single-stack-interpreter.md#outermost-and-recursive-vm-entry).
+  Increment on construction, select the outermost stub at depth one and
+  the recursive stub above one, then decrement on destruction. Test nested
+  callbacks and both normal and exceptional exits. Verify that managed
+  calls and tier transitions leave the counter unchanged.
 - [x] [Walk native frame records](../src/runtime/native_stack.h) from a
-  known interpreter FP and PC or a native helper. Check bounds and forward
+  known interpreter FP and PC or a native helper. Check alignment and forward
   progress. Pair each saved FP with the return PC identifying its caller.
   Cross `cl_recursive_return` and stop at `cl_outermost_return` in the
   [nested callback test](../tests/interpreter_abi_probe.cpp). Check
@@ -281,9 +284,22 @@ The Linux ARM64 check can run alongside stub development.
 - [ ] At native activation, switch the tail call in `propagate_pending_exception`
   from `op_dispatch_catch` to `cl_interpreter_catch`. Verify handler lookup
   and physical transfer together, including cleanup and re-raise.
-- [ ] Supply the active stack bounds and starting frame at live safepoints.
-  Switch collection to the native walker and verify marker installation
-  after calls, returns and catches.
+- [ ] Remove the walker's `high` argument, stored upper bound and associated
+  checks. Update the tests to retain alignment, forward progress and
+  termination at `cl_outermost_return` without supplying a stack ceiling.
+- [ ] Use one [`StackWalkScope`](single-stack-interpreter.md#publishing-a-suspended-stack)
+  in `ThreadState::service_safepoint()` for both interpreter and native polls.
+  When `managed_entry_depth_ != 0`, capture the native FP, machine PC and
+  lower bound before clearing the active thread-local pointer. Verify in
+  Debug and Release that the starting frame stays live until scope exit.
+  At depth zero, service the poll without publishing a walk.
+- [ ] At interpreter polls, root the accumulator with `StackRoot<>` across
+  the shared slow path and reload the repaired value afterwards. Preserve
+  the bytecode PC for resumption and test callbacks.
+- [ ] Scan each thread's published walk, skipping idle stacks. Verify that
+  native and persistent roots remain visible independently of publication
+  and the active thread-local pointer. Check markers after calls, returns
+  and catches.
 - [ ] Allocate callbacks from the current native SP. Exercise both native
   return epilogues, including malformed exception markers. Preserve C++
   cleanup on the way to an outer Python handler.
@@ -295,7 +311,9 @@ The Linux ARM64 check can run alongside stub development.
   introspection. Identify any opaque native boundary that needs platform
   unwinding or an adapter before allowing collection across it.
 - [ ] Exercise the general stack-limit policy on deep recursion and
-  exception cleanup. Keep recovery-specific checks out of compiled entry.
+  exception cleanup. Revisit the walker's defensive upper-bound check
+  when obtaining platform stack limits. Keep recovery-specific checks
+  out of compiled entry.
 - [ ] On hardware with return protection enabled, test deep exception
   unwinds around 255, 256 and 510 protected returns. Exclude synthetic
   markers from those counts.

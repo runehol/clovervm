@@ -853,25 +853,75 @@ the instruction immediately after each call.
 | `cl_outermost_entry` | `cl_outermost_return` | Stop before following the link into the host. |
 | `cl_recursive_entry` | `cl_recursive_return` | Continue through the native frames to the suspended Python caller. |
 
-`ThreadState::interpreter_active` starts false. On entry from native
-code, C++ selects the outermost stub if the flag is clear and sets it
-for the duration of that call. Only the outermost caller clears it, on
-both normal and exceptional return. A callback while the flag is set
-uses the recursive stub and leaves the flag set.
+`ThreadState` holds a `uint64_t managed_entry_depth_ = 0;` counter.
+It counts outstanding calls from native code into managed code. A
+`ManagedEntryScope` increments it on construction and decrements it on
+destruction, including exceptional returns. C++ selects the outermost
+stub at depth one and the recursive stub at greater depths. The scope
+stays alive across the call. Managed-to-managed calls and transitions
+between the interpreter and JIT leave the depth unchanged.
 
-Neither stub branches on the flag. The walker compares the saved PC
+Neither stub branches on the depth. The walker compares the saved PC
 directly with `cl_outermost_return`. The two return addresses must remain
 distinct in the linked binary, even when the stub bodies are identical.
 
+### Publishing a suspended stack
+
+Each `ThreadState` can publish one [`NativeStackWalk`](../src/runtime/native_stack.h)
+containing the starting FP, machine PC and a lower bound derived from
+the capture frame. Publication requires no OS stack query.
+Interpreter and native polls share one slow path.
+
+```cpp
+NOINLINE void ThreadState::service_safepoint()
+{
+    StackWalkScope publication(this);
+    NoActiveThreadScope no_active_thread;
+    machine->complete_safepoint();
+}
+```
+
+When `managed_entry_depth_ != 0`, `StackWalkScope` captures the native
+chain and publishes it before collection. The walker finds the interpreter
+through its marker. At depth zero, service the poll
+with no published walk.
+
+**Every referenced frame must stay live until the scope clears the walk.**
+Start in `service_safepoint()` or a surviving caller. A constructor that
+calls `from_native_safepoint()` must inline into the servicing frame,
+otherwise the captured walk could point into an expired constructor frame.
+Clear the walk on every exit before the servicing frame returns.
+
+At a committed interpreter poll, put the accumulator in a `StackRoot<>`
+before calling the shared slow path. The scanner visits the code object at
+`fp[-2]`. The bytecode PC stays with the handler for resumption and testing.
+After the scope clears the walk, reload the repaired accumulator from its root.
+
+The collector enumerates all thread states. For each, scan its published
+walk if present and visit registered native roots and persistent roots
+independently. An idle thread has no walk. Clearing the active thread-local
+pointer during collection does not affect this enumeration.
+
+Future GIL release can use the same scope across suspension. Publish before
+releasing the lock, keep the suspended frames and roots stable for scanning
+and repair, and clear the walk only after reacquiring the lock. Threading
+must synchronize publication and root access with collection.
+
 ### Walking from a safepoint
 
-1. Start at a committed safepoint with the current PC, frame location
-   and live register roots. Include any intervening native helper frames.
+1. Start with the published native FP and machine PC. Include any
+   intervening native helper frames.
 2. Read each saved FP and return PC together. They describe the **caller**.
-   Check bounds and progress before following each link.
+   Check record alignment and require each caller FP to advance by at
+   least one machine frame record.
 3. After visiting the current frame, stop if its saved return PC is
    `cl_outermost_return`. Otherwise classify the caller by that PC and
    continue. A broken chain makes precise collection unsafe.
+
+Defer the defensive upper-bound check until stack exhaustion handling.
+For now, a corrupt link can pass the alignment and progress checks and
+still point outside the stack. The saved return PC determines where a
+valid walk ends.
 
 | Caller identified by the return site | How to scan it |
 |---|---|
@@ -1059,6 +1109,8 @@ Handle exhaustion under the VM's general stack-overflow policy. Account
 for platform stack limits, guard pages and required stack probing. A
 Python recursion limit can bound call depth, but frame sizes vary. How
 to preserve enough space for cleanup near the native limit remains open.
+When obtaining platform stack limits, revisit using the upper bound to
+reject out-of-range frame records before reading them.
 
 ### Apple Silicon and other AArch64 targets
 
@@ -1184,8 +1236,8 @@ Track the work and verification for each stage in the
    Remove `clover_frame_frontier`, `link_native_entry_frame` and
    `restore_native_caller` along with their callers' bookkeeping.
    Let a direct native [`poll_safepoint()`](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/thread_state.h#L254-L263)
-   start the walk from the collector's native frame without a Python
-   callback or prior publication of a managed frame. Follow the native
+   [publish the polling thread's walk](#publishing-a-suspended-stack) before
+   collection without requiring a Python callback. Follow the native
    chain to the managed caller and visit registered native roots separately.
    Keep the [native poll regression test](https://github.com/runehol/clovervm/blob/7ed0c5400b6af1f55ead562030c73b86fcecf644/tests/test_interpreter.cpp#L9035-L9064).
    Replace its sentinel check with a walk to the outer VM entry and verify
