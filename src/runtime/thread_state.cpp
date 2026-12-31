@@ -14,6 +14,7 @@
 #include "runtime/exception_object.h"
 #include "runtime/fatal.h"
 #include "runtime/interpreter.h"
+#include "runtime/native_stack.h"
 #include "runtime/runtime_helpers.h"
 #include "runtime/virtual_machine.h"
 #include <algorithm>
@@ -183,8 +184,35 @@ namespace cl
         return published_frame_.accumulator_or_not_present;
     }
 
+    class ThreadState::StackWalkScope
+    {
+    public:
+        // Capture service_safepoint's live frame, never a constructor frame
+        // that would disappear before collection starts.
+        ALWAYSINLINE explicit StackWalkScope(ThreadState *thread)
+            : thread_(thread)
+        {
+            assert(thread_->published_walk_ == nullptr);
+            if(thread_->managed_entry_depth_ != 0)
+            {
+                walk_ = NativeStackWalk::from_native_safepoint();
+                thread_->published_walk_ = &walk_;
+            }
+        }
+
+        StackWalkScope(const StackWalkScope &) = delete;
+        StackWalkScope &operator=(const StackWalkScope &) = delete;
+
+        ~StackWalkScope() { thread_->published_walk_ = nullptr; }
+
+    private:
+        ThreadState *thread_;
+        NativeStackWalk walk_;
+    };
+
     void ThreadState::service_safepoint()
     {
+        StackWalkScope publication(this);
         NoActiveThreadScope no_active_thread;
         machine->complete_safepoint();
     }

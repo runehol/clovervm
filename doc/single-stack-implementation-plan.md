@@ -289,7 +289,7 @@ The Linux ARM64 check can run alongside stub development.
 - [x] Remove the walker's `high` argument, stored upper bound and associated
   checks. Update the tests to retain alignment, forward progress and
   termination at `cl_outermost_return` without supplying a stack ceiling.
-- [ ] Use one [`StackWalkScope`](single-stack-interpreter.md#publishing-a-suspended-stack)
+- [x] Use one [`StackWalkScope`](single-stack-interpreter.md#publishing-a-suspended-stack)
   in `ThreadState::service_safepoint()` for both interpreter and native polls.
   When `managed_entry_depth_ != 0`, capture the native FP, machine PC and
   lower bound before clearing the active thread-local pointer. Verify in

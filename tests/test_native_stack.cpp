@@ -122,3 +122,65 @@ TEST(NativeStack, CountsOnlyCallsDiscardedBeforeTheCatchingFrame)
         ASSERT_EQ(target.interpreted_pc, base + 2);
     }
 }
+
+TEST(NativeStack, PublishesOnlyWhileServicingManagedEntries)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    struct Observation
+    {
+        ThreadState *thread;
+        bool expect_walk;
+        unsigned calls;
+    } observation{thread, false, 0};
+
+    context.vm().set_safepoint_trace_observer_for_testing(
+        [](void *opaque, const gc::CloverHeapAdapter &) {
+            auto &state = *static_cast<Observation *>(opaque);
+            ++state.calls;
+            EXPECT_EQ(ThreadState::get_active_or_null(), nullptr);
+            const NativeStackWalk *walk = state.thread->published_walk();
+            ASSERT_EQ(walk != nullptr, state.expect_walk);
+            if(!walk)
+                return;
+
+            ASSERT_NE(walk->pc, nullptr);
+            uintptr_t target = reinterpret_cast<uintptr_t>(walk->fp);
+            ASSERT_LE(walk->low, target);
+            // The published FP must still be on the live collector chain.
+            uintptr_t fp =
+                reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
+            while(fp < target)
+            {
+                uintptr_t previous;
+                std::memcpy(&previous, reinterpret_cast<void *>(fp),
+                            sizeof(previous));
+                ASSERT_GT(previous, fp);
+                fp = previous;
+            }
+            EXPECT_EQ(fp, target);
+        },
+        &observation);
+
+    context.vm().request_collection(CollectionKind::Full);
+    thread->poll_safepoint();
+    EXPECT_EQ(observation.calls, 1u);
+    EXPECT_EQ(thread->published_walk(), nullptr);
+
+    observation.expect_walk = true;
+    {
+        ThreadState::ManagedEntryScope entry(thread);
+        context.vm().request_collection(CollectionKind::Full);
+        thread->poll_safepoint();
+        EXPECT_EQ(observation.calls, 2u);
+        EXPECT_EQ(thread->published_walk(), nullptr);
+    }
+
+    CodeObject *code = context.compile_file(L"pass\n");
+    context.vm().request_collection(CollectionKind::Full);
+    EXPECT_FALSE(thread->run_clovervm_code_object(code).is_exception_marker());
+    EXPECT_EQ(observation.calls, 3u);
+    EXPECT_EQ(thread->published_walk(), nullptr);
+    context.vm().set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+}

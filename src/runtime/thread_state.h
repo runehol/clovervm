@@ -36,6 +36,7 @@ namespace cl
     enum class LanguageMode;
     struct CompileContinuationInfo;
     struct DispatchTable;
+    struct NativeStackWalk;
 
     class ClassObject;
     class ExceptionObject;
@@ -140,6 +141,11 @@ namespace cl
         };
 
         uint64_t managed_entry_depth() const { return managed_entry_depth_; }
+
+        const NativeStackWalk *published_walk() const
+        {
+            return published_walk_;
+        }
 
         class NoActiveThreadScope
         {
@@ -523,6 +529,7 @@ namespace cl
         template <typename Slot>
         friend class root_detail::RegisteredBorrowedStorage;
 
+        class StackWalkScope;
         NOINLINE void service_safepoint();
         void register_root(void *address);
         void unregister_root(void *address);
@@ -561,6 +568,7 @@ namespace cl
 
         std::vector<Value> stack;
         uint64_t managed_entry_depth_ = 0;
+        const NativeStackWalk *published_walk_ = nullptr;
         PendingException pending_exception;
         // Current at a native boundary or a committed safepoint.
         PublishedFrameState published_frame_;
