@@ -427,6 +427,7 @@ namespace cl
     bool is_subclass_of(const ClassObject *cls, ClassObject *base);
     bool is_instance_of(Object *obj, ClassObject *cls);
     BuiltinClassDefinition make_type_class(VirtualMachine *vm);
+    void install_type_class_methods(VirtualMachine *vm);
 
 }  // namespace cl
 

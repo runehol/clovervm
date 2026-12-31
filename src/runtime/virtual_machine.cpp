@@ -1700,6 +1700,7 @@ namespace cl
         register_builtin_class(make_weak_reference_class(this));
         register_builtin_class(make_unsupported_operation_class(this));
 
+        install_type_class_methods(this);
         install_object_class_methods(this);
         install_exception_class_methods(this);
         install_os_error_methods(this);
