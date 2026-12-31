@@ -358,10 +358,11 @@ slots and one padding word on AArch64. Even when counts match, the source
 slots can be in the middle of the caller's frame.
 
 **Reverse the physical order during binding.** For an exact positional
-call, `src` points to the first argument at the high end of the source
-range. Copy `args[i] = src[-i]` with a signed index. This preserves argument
-order in one pass. For adapted calls, write each value directly to its
-bound destination, including the receiver, defaults and collectors.
+call without a separate receiver, `src` points to the first argument at
+the high end of the source range. Copy `args[i] = src[-i]` with a signed
+index. This preserves argument order in one pass. For adapted calls,
+write each value directly to its bound destination, including the
+receiver, defaults and collectors.
 
 For `N` bound parameters and `P` padded slots, the binder computes
 `args = code_object->interpreter_frame_low(fp) - P` from the caller's
@@ -549,7 +550,7 @@ in wide signed arithmetic. [Stack locations](../src/jit/transition_program.h#L40
 already support positive offsets.
 
 At exit, secure the incoming FP and LR before parameter stores can
-overwrite them. Check space and keep SP low enough to protect both layouts
+overwrite them. Keep SP low enough to protect both layouts
 through recovery. Pass the destination FP to the executor, defer any
 overlapping header writes until their sources are safe, then install the
 final interpreter FP, SP and dispatch marker. Which values must stay live
@@ -739,10 +740,14 @@ when conversions cannot be guaranteed.
 
 ## Platform requirements
 
-The shared stack also needs a real overflow policy. Check arithmetic and
-available space before committing a frame, account for guard pages and
-platform probing, and leave headroom for native calls and exception handling.
-A Python recursion limit alone cannot bound C++ stack consumption.
+**Do not check for interpreter recovery space at each compiled entry.**
+Allocate only the compiled frame. If a side exit or exception requires a
+larger interpreter frame, grow the native stack as needed during recovery.
+
+Handle exhaustion under the VM's general stack-overflow policy. Account
+for platform stack limits, guard pages and required stack probing. A
+Python recursion limit can bound call depth, but frame sizes vary. How
+to preserve enough space for cleanup near the native limit remains open.
 
 ### Apple Silicon and other AArch64 targets
 
@@ -832,11 +837,19 @@ adjustments, as in [glibc's longjmp](https://codebrowser.dev/glibc/glibc/sysdeps
    stack reservation, entry and return with marker installation, stack
    limits, native callbacks, root discovery and exception transfer.
    Switch JIT entry and side-exit thunks with the interpreter on JIT ports.
+   Keep compiled code free of managed calls and safepoints at this stage.
+   Defer the compiled `Enter`, return and loop polls described above.
+   A pending request leaves tier selection unchanged. Service it on
+   interpreter re-entry after return or side exit, once the compiled
+   activation is gone. This lets the stack migration proceed before the
+   collector can scan compiled frames.
    Verify interpreter-only builds on the same stack convention.
-4. **Enable direct compiled calls.** Require working reference maps,
-   active-version rooting, polling and exceptional recovery for supported
-   sites. Keep unsupported calls on the interpreter path. Compiled landing
-   pads and fused binders can follow independently.
+4. **Enable compiled safepoints and direct compiled calls together.**
+   Require working reference maps and active-version rooting before any
+   path can service a safepoint with a compiled activation on the stack.
+   Apply the leaf poll rules and require exceptional recovery for supported
+   call sites. Keep unsupported calls on the interpreter path. Compiled
+   landing pads and fused binders can follow independently.
 
 ### Frame layout dependencies
 
@@ -862,6 +875,24 @@ it from local initialization and ordinary value scanning.
   [entry constraints](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/aarch64_allocation_constraints.cpp#L56-L101)
   so recovery destinations and physical entry locations agree with the
   new layout. Compiled entry must remain free to omit interpreter slots.
+- Adjust the [transition executor's padding clear](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/transition_executor.cpp#L145-L152).
+  End the half-open range at `fp - 2 - n_locals - n_temporaries`. Recover
+  one local and no temporaries on a side exit and verify that `fp[-3]`
+  survives the clear and the next collection.
+- Keep the 16-bit clear count `L` separate from the physical extent.
+  Compute `uint32_t(L) + 2` for the frame low address. Use `L` alone
+  when testing for continuation slots. Check that 65,534 slots yield
+  an extent of 65,536 and that an empty frame has no spurious continuation.
+- Convert [cached keyword destinations](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L1454-L1468)
+  from callee FP offsets to argument indices. Test the zero sentinel for
+  `**kwargs` before subtracting the two machine words. For `def f(a, **kw)`,
+  verify a cache hit on `f(a=1, x=2)` binds `a` at index zero and collects
+  only `x` in `kw`.
+- Handle a separate implicit receiver even on exact positional hits.
+  Write it to `args[0]` and copy only explicit arguments with
+  `args[1 + i] = src[-i]`. Test a descriptor returning a callable instance
+  `c` for `holder.m()`. The binder must supply `c` as `self` without
+  reading an empty argument range.
 
 ## Evidence and open questions
 
