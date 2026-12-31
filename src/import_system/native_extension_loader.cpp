@@ -173,8 +173,9 @@ namespace cl
             [[maybe_unused]] Value *low = layout->interpreter_frame_low(fp);
             assert(low >= thread->clover_stack_begin());
             assert(layout->get_interpreter_below_fp_slots() ==
-                   native_handle_detail::frame_handle_cell_count);
-            thread->link_native_entry_frame(fp);
+                   native_handle_detail::frame_handle_cell_count +
+                       FrameBelowFpSlots);
+            thread->link_native_entry_frame(fp, layout);
             layout->clear_interpreter_parameter_padding(fp);
             Value &module_slot = fp[parameter_register(0)];
             module_slot = Value::from_oop(module);

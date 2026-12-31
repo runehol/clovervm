@@ -146,14 +146,14 @@ run_import()
             auto *adapter_fp = decode_frame_payload_ptr<Value *>(
                 fp[FrameHeaderPreviousFpOffset]);
             auto *adapter =
-                fp[FrameHeaderReturnCodeObjectOffset].get_ptr<CodeObject>();
+                adapter_fp[FrameHeaderCodeObjectOffset].get_ptr<CodeObject>();
             EXPECT_EQ(adapter->interpreter_frame_pointer(initializer_low),
                       adapter_fp);
             EXPECT_EQ(initializer_fp,
                       decode_frame_payload_ptr<Value *>(
                           adapter_fp[FrameHeaderPreviousFpOffset]));
             EXPECT_EQ(Value::from_oop(observed.layout),
-                      adapter_fp[FrameHeaderReturnCodeObjectOffset]);
+                      initializer_fp[FrameHeaderCodeObjectOffset]);
             EXPECT_EQ(fp, record.frame_pointer);
             EXPECT_EQ(Value::from_oop(code),
                       record.active_code_object_or_not_present);
@@ -162,14 +162,15 @@ run_import()
                       decode_frame_payload_ptr<Value *>(
                           initializer_fp[FrameHeaderPreviousFpOffset]));
             EXPECT_EQ(Value::from_oop(observed.import_hook),
-                      initializer_fp[FrameHeaderReturnCodeObjectOffset]);
+                      observed.import_hook_fp[FrameHeaderCodeObjectOffset]);
             auto *hook_adapter_fp = decode_frame_payload_ptr<Value *>(
                 observed.import_hook_fp[FrameHeaderPreviousFpOffset]);
             EXPECT_EQ(observed.importer.frame_pointer,
                       decode_frame_payload_ptr<Value *>(
                           hook_adapter_fp[FrameHeaderPreviousFpOffset]));
-            EXPECT_EQ(observed.importer.active_code_object_or_not_present,
-                      hook_adapter_fp[FrameHeaderReturnCodeObjectOffset]);
+            EXPECT_EQ(
+                observed.importer.active_code_object_or_not_present,
+                observed.importer.frame_pointer[FrameHeaderCodeObjectOffset]);
             auto *importer_code =
                 observed.importer.active_code_object_or_not_present
                     .get_ptr<CodeObject>();
@@ -392,11 +393,11 @@ run_import()
                         frame + frame_code->register_for_scope_slot(reg);
                     break;
                 }
-                Value caller_code = frame[FrameHeaderReturnCodeObjectOffset];
                 frame = decode_frame_payload_ptr<Value *>(
                     frame[FrameHeaderPreviousFpOffset]);
                 if(frame != obs.thread->clover_frame_sentinel())
-                    frame_code = caller_code.get_ptr<CodeObject>();
+                    frame_code = frame[FrameHeaderCodeObjectOffset]
+                                     .get_ptr<CodeObject>();
             }
             ASSERT_NE(nullptr, handle_slot);
             ASSERT_NE(nullptr, importer_slot);

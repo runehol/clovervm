@@ -27,7 +27,7 @@
 namespace cl
 {
     static_assert(sizeof(Value) == 8);
-    static_assert(FrameHeaderSize * sizeof(Value) == 32);
+    static_assert(FrameHeaderSize * sizeof(Value) == 48);
     static_assert((FrameHeaderSize * sizeof(Value)) % FrameAlignmentBytes == 0);
     static_assert(std::has_single_bit(FrameAlignmentBytes));
 
@@ -68,7 +68,7 @@ namespace cl
     static Value *compute_clover_frame_sentinel(std::vector<Value> &stack)
     {
         Value *highest_fp_with_header =
-            stack.data() + stack.size() - FrameHeaderSize;
+            stack.data() + stack.size() - FrameAboveFpSlots;
         return align_clover_frame_pointer_down(highest_fp_with_header);
     }
 
@@ -77,9 +77,6 @@ namespace cl
         sentinel_fp[FrameHeaderPreviousFpOffset] =
             encode_frame_payload_ptr(static_cast<Value *>(nullptr));
         sentinel_fp[FrameHeaderCompiledReturnPcOffset] =
-            encode_frame_payload_ptr(static_cast<const uint8_t *>(nullptr));
-        sentinel_fp[FrameHeaderReturnCodeObjectOffset].as.ptr = nullptr;
-        sentinel_fp[FrameHeaderReturnPcOffset] =
             encode_frame_payload_ptr(static_cast<const uint8_t *>(nullptr));
     }
 
@@ -223,21 +220,25 @@ namespace cl
             [arg0, arg1](uint32_t index) { return index == 0 ? arg0 : arg1; });
     }
 
-    void ThreadState::link_native_entry_frame(Value *fp) const
+    void ThreadState::link_native_entry_frame(Value *fp, CodeObject *code) const
     {
         fp[FrameHeaderPreviousFpOffset] =
             encode_frame_payload_ptr(published_frame_.frame_pointer);
         fp[FrameHeaderCompiledReturnPcOffset] = Value::not_present();
-        fp[FrameHeaderReturnCodeObjectOffset] =
-            published_frame_.active_code_object_or_not_present;
-        fp[FrameHeaderReturnPcOffset] = Value::not_present();
+        fp[FrameHeaderCodeObjectOffset] = Value::from_oop(code);
+        fp[FrameHeaderSavedPcOffset] = Value::not_present();
+        fp[FrameHeaderContinuationOffset] = Value::not_present();
+        fp[FrameHeaderSavedOperandOffset] = Value::not_present();
     }
 
     void ThreadState::restore_native_caller(Value *fp)
     {
-        publish_native_frame(
-            decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]),
-            fp[FrameHeaderReturnCodeObjectOffset]);
+        Value *previous =
+            decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
+        publish_native_frame(previous,
+                             previous == clover_frame_sentinel()
+                                 ? Value::not_present()
+                                 : previous[FrameHeaderCodeObjectOffset]);
     }
 
     Value *ThreadState::clover_frame_frontier() const
@@ -256,7 +257,7 @@ namespace cl
             CL_TRY(machine->clover_function_entry_adapter(this, n_args));
         Value *caller_low = clover_frame_frontier();
         Value *adapter_fp = adapter->interpreter_frame_pointer(caller_low);
-        link_native_entry_frame(adapter_fp);
+        link_native_entry_frame(adapter_fp, adapter);
         adapter->clear_interpreter_parameter_padding(adapter_fp);
 
         adapter_fp[parameter_register(0)] = callable;

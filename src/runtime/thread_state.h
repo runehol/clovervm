@@ -239,7 +239,7 @@ namespace cl
                                                  : code.is_ptr());
             published_frame_ = PublishedFrameState::native_frame(fp, code);
         }
-        void link_native_entry_frame(Value *fp) const;
+        void link_native_entry_frame(Value *fp, CodeObject *code) const;
         void restore_native_caller(Value *fp);
 
         const Value *clover_stack_begin() const { return stack.data(); }
