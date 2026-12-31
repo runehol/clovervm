@@ -147,6 +147,8 @@ namespace cl
         class TemporaryReg
         {
         public:
+            // An empty range consumes no slots, including alignment padding,
+            // until the first append.
             TemporaryReg(
                 CodeObjectBuilder &_builder, uint32_t _n_regs = 1,
                 RegisterAlignment _alignment = RegisterAlignment::None);
@@ -158,6 +160,9 @@ namespace cl
             TemporaryReg &operator=(TemporaryReg &&other) = delete;
 
             ~TemporaryReg();
+
+            // Release any nested temporaries before growing this range.
+            [[nodiscard]] RegisterIndex append();
 
             RegisterIndex operator[](size_t index) const
             {
@@ -662,6 +667,7 @@ namespace cl
         void sync_temporary_reg_base();
         RegisterReservation reserve_registers(uint32_t n_regs,
                                               RegisterAlignment alignment);
+        RegisterIndex append_register(RegisterReservation &reservation);
         void release_registers(RegisterReservation reservation);
 
         ThreadState *const thread;

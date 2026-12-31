@@ -21,6 +21,7 @@
 #include <span>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 using namespace cl;
@@ -2414,6 +2415,71 @@ TEST(BytecodeInstruction, call_keyword_builders_and_traversal_effects)
     EXPECT_EQ(1u, source.extract()->size());
 }
 
+TEST(BytecodeBuilder, empty_call_range_defers_padding_and_grows_contiguously)
+{
+    using TemporaryReg = CodeObjectBuilder::TemporaryReg;
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    for(uint32_t prefix_size: {1u, 2u})
+    {
+        CodeObjectBuilder builder(
+            &context.vm(), nullptr, context.vm().global_builtins_module(),
+            nullptr,
+            context.vm().get_or_create_interned_string_value(L"<call-range>"));
+        {
+            TemporaryReg prefix(builder, prefix_size);
+            RegisterIndex first_free = prefix[prefix_size - 1] + 1;
+            {
+                TemporaryReg args(builder, 0, RegisterAlignment::CallFrame);
+                {
+                    TemporaryReg scratch(builder);
+                    EXPECT_EQ(first_free, scratch[0]);
+                }
+                RegisterIndex first = args.append();
+                EXPECT_EQ(first_free + int32_t(prefix_size % 2), first);
+                EXPECT_TRUE(builder.is_call_frame_aligned_register(first));
+                EXPECT_EQ(first, args[0]);
+                {
+                    TemporaryReg scratch(builder);
+                    EXPECT_EQ(first + 1, scratch[0]);
+                }
+                TemporaryReg moved(std::move(args));
+                EXPECT_EQ(first + 1, moved.append());
+                EXPECT_EQ(first + 2, moved.append());
+                EXPECT_EQ(first, moved[0]);
+                EXPECT_EQ(first + 2, moved[2]);
+            }
+            TemporaryReg restored(builder);
+            EXPECT_EQ(first_free, restored[0]);
+        }
+        builder.emit_return(0).value();
+        CodeObject *code = builder.finalize().value();
+        // Either prefix reaches the same aligned start, then three arguments.
+        EXPECT_EQ(5u, code->n_temporaries);
+        EXPECT_EQ(6, decode_instruction(*code, 0).operands()[0].value);
+    }
+}
+
+#ifndef NDEBUG
+TEST(BytecodeBuilderDeathTest, append_requires_topmost_range)
+{
+    using TemporaryReg = CodeObjectBuilder::TemporaryReg;
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<call-range>"));
+    TemporaryReg args(builder, 0, RegisterAlignment::CallFrame);
+    {
+        TemporaryReg scratch(builder);
+        EXPECT_DEATH((void)args.append(), "temporary_reg");
+    }
+    (void)args.append();
+    TemporaryReg scratch(builder);
+    EXPECT_DEATH((void)args.append(), "temporary_reg");
+}
+#endif
+
 TEST(BytecodeBuilder, method_call_reservation_aligns_receiver_slot)
 {
     test::VmTestContext context;
@@ -2435,11 +2501,12 @@ TEST(BytecodeBuilder, method_call_reservation_aligns_receiver_slot)
         bool needs_padding = builder.is_call_frame_aligned_register(first_free);
         {
             CodeObjectBuilder::TemporaryReg span(
-                builder, 3, RegisterAlignment::MethodCallFrame);
+                builder, 2, RegisterAlignment::MethodCallFrame);
             RegisterIndex callable = span[0];
             EXPECT_EQ(first_free + int32_t(needs_padding), callable);
             EXPECT_FALSE(builder.is_call_frame_aligned_register(callable));
             EXPECT_TRUE(builder.is_call_frame_aligned_register(callable + 1));
+            EXPECT_EQ(callable + 2, span.append());
             CodeObjectBuilder::TemporaryReg next(builder);
             EXPECT_EQ(callable + 3, next[0]);
         }

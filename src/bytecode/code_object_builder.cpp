@@ -225,6 +225,14 @@ namespace cl
         other.reservation = {};
     }
 
+    RegisterIndex CodeObjectBuilder::TemporaryReg::append()
+    {
+        assert(builder != nullptr);
+        RegisterIndex reg = builder->append_register(reservation);
+        ++n_regs;
+        return reg;
+    }
+
     CodeObjectBuilder::TemporaryReg::~TemporaryReg()
     {
         if(builder == nullptr)
@@ -1548,7 +1556,6 @@ namespace cl
                                          RegisterAlignment alignment)
     {
         assert_not_finalized();
-        assert(n_regs > 0);
         sync_temporary_reg_base();
         RegisterIndex allocated_reg = temporary_reg;
         RegisterIndex semantic_reg = temporary_reg;
@@ -1560,10 +1567,28 @@ namespace cl
             if(!is_call_frame_aligned_register(anchor_reg))
                 ++semantic_reg;
         }
-        uint32_t allocated_n_regs = semantic_reg - allocated_reg + n_regs;
+        // Empty ranges defer consuming the padding until their first append.
+        uint32_t padding = semantic_reg - allocated_reg;
+        uint32_t allocated_n_regs = n_regs + (n_regs == 0 ? 0 : padding);
         temporary_reg += int32_t(allocated_n_regs);
         max_temporary_reg = std::max(max_temporary_reg, temporary_reg);
         return {allocated_reg, allocated_n_regs, semantic_reg};
+    }
+
+    RegisterIndex
+    CodeObjectBuilder::append_register(RegisterReservation &reservation)
+    {
+        assert_not_finalized();
+        assert(temporary_reg == reservation.allocated_reg +
+                                    int32_t(reservation.allocated_n_regs));
+
+        // Only the first append to an empty range can need padding.
+        RegisterIndex reg = std::max(temporary_reg, reservation.semantic_reg);
+        temporary_reg = reg + 1;
+        reservation.allocated_n_regs =
+            temporary_reg - reservation.allocated_reg;
+        max_temporary_reg = std::max(max_temporary_reg, temporary_reg);
+        return reg;
     }
 
     void CodeObjectBuilder::release_registers(RegisterReservation reservation)
