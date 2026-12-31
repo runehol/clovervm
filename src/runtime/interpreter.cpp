@@ -7212,12 +7212,6 @@ namespace cl
         MUSTTAIL return dispatch_fun(ARGS);
     }
 
-    extern "C" INTERP_CC Value cl_aarch64_jit_reenter_interpreter(PARAMS)
-    {
-        code_object = fp[FrameHeaderCodeObjectOffset].get_ptr<CodeObject>();
-        MUSTTAIL return op_resume_interpreter(ARGS);
-    }
-
     Value run_interpreter(Value callable, const Value *args, uint32_t n_args,
                           CodeObject *adapter, ThreadState *thread)
     {

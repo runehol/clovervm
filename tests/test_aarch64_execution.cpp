@@ -214,6 +214,16 @@ namespace cl::jit
             assembler.emitter().emit_bytes(&StoreSafepointByte,
                                            sizeof(StoreSafepointByte));
 
+            // Reserve the future interpreter frame while poisoning it.
+            const uint32_t below =
+                code.get_interpreter_below_fp_slots() * sizeof(Value);
+            const uint32_t reserve =
+                below + (FrameAboveFpSlots + code.get_padded_n_parameters()) *
+                            sizeof(Value);
+            assembler.emit_arithmetic_imm12(ArithmeticOp::Sub, xsp, xsp,
+                                            reserve);
+            assembler.emit_arithmetic_imm12(ArithmeticOp::Add, XRegister(21),
+                                            xsp, below);
             // Poison only the slots outside the snapshot. A side exit must
             // initialize them before its first interpreter safepoint.
             assembler.mov(XRegister(17),
@@ -224,6 +234,8 @@ namespace cl::jit
                 assembler.str(XRegister(17), XRegister(21),
                               -int64_t(slot) * int64_t(sizeof(Value)));
             }
+            assembler.emit_arithmetic_imm12(ArithmeticOp::Add, xsp, xsp,
+                                            reserve);
             assembler.mov(XRegister(16),
                           compiled.entry().bits_for_indirect_target());
             assembler.emit_br(XRegister(16));
