@@ -620,6 +620,11 @@ namespace cl
         friend class JumpTarget;
         friend class ExceptionTableRangeBuilder;
 
+        void assert_keyword_args(RegisterIndex first_arg_reg,
+                                 uint32_t n_arg_regs,
+                                 RegisterIndex first_kw_value_reg,
+                                 uint32_t n_kw_args) const;
+
         template <typename Cache>
         Expected<uint32_t> allocate_cache(std::vector<Cache> &caches);
         template <typename... Operands>

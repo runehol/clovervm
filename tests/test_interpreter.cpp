@@ -1362,7 +1362,7 @@ True
 )"));
 }
 
-TEST(Interpreter, raising_positional_argument_stops_evaluation)
+TEST(Interpreter, raising_argument_stops_evaluation)
 {
     test::VmTestContext context;
     EXPECT_EQ(Value::True(), context.run_file(LR"(
@@ -1383,6 +1383,13 @@ try:
 except ValueError:
     events.append("caught")
 assert events == [1, 2, "caught"]
+
+events.clear()
+try:
+    target(c=mark(3), a=fail(mark(1)), b=mark(2))
+except ValueError:
+    events.append("caught")
+assert events == [3, 1, "caught"]
 True
 )"));
 }
@@ -14526,6 +14533,9 @@ def no_slots():
 class Receiver:
     method = target
 
+    def combine(self, first, second, third):
+        return self, first, second, third
+
 receiver = Receiver()
 
 def pair(a, b):
@@ -14538,6 +14548,8 @@ def run():
     assert target(*([3],), **{}) == [3]
     assert receiver.method() is receiver
     assert pair([4], target([5])) == ([4], [5])
+    assert pair(b=[6], a=target([7])) == ([7], [6])
+    assert receiver.combine([8], third=[9], second=target([10])) == (receiver, [8], [10], [9])
     assert no_slots()
     assert held == [17]
 
@@ -14641,7 +14653,7 @@ True
     EXPECT_EQ(Value::True(),
               context.thread()->run_clovervm_code_object(module_code));
     context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
-    EXPECT_EQ(10u, observation.calls);
+    EXPECT_EQ(14u, observation.calls);
     EXPECT_EQ(2u, observation.no_slot_calls);
     if(mode == test::ReclamationMode::Regular)
     {

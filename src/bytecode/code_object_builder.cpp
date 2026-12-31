@@ -293,6 +293,19 @@ namespace cl
                std::max(first_temporary_reg(), temporary_reg));
     }
 
+    void CodeObjectBuilder::assert_keyword_args(
+        RegisterIndex first_arg_reg, uint32_t n_arg_regs,
+        RegisterIndex first_kw_value_reg, uint32_t n_kw_args) const
+    {
+        if(n_kw_args == 0)
+            return;
+
+        assert_call_args_in_bounds(first_kw_value_reg, n_kw_args);
+        assert(n_arg_regs == 0 ||
+               int64_t(first_kw_value_reg) + n_kw_args <= first_arg_reg ||
+               int64_t(first_arg_reg) + n_arg_regs <= first_kw_value_reg);
+    }
+
     void CodeObjectBuilder::reserve_parameter_slots_and_frame_header()
     {
         Scope *local_scope = get_local_scope_ptr();
@@ -1271,6 +1284,8 @@ namespace cl
     {
         assert_call_args_in_bounds(first_arg_reg,
                                    std::max<uint32_t>(n_pos_args, 1));
+        assert_keyword_args(first_arg_reg, n_pos_args, first_kw_value_reg,
+                            n_kw_args);
         uint32_t cache_idx =
             CL_TRY(allocate_cache(code_obj->inline_caches.keyword_call_caches));
         return emit_instruction(source_offset, Bytecode::CallKeyword,
@@ -1294,9 +1309,10 @@ namespace cl
         RegisterIndex first_kw_value_reg, uint32_t n_kw_args,
         uint32_t keyword_names_idx)
     {
-        assert_call_args_in_bounds(pair_reg + 1, n_pos_args + 1);
-        assert(n_kw_args == 0 ||
-               int64_t(first_kw_value_reg) + n_kw_args <= pair_reg);
+        assert(n_pos_args <= UINT32_MAX - 2);
+        assert_call_args_in_bounds(pair_reg, n_pos_args + 2);
+        assert_keyword_args(pair_reg, n_pos_args + 2, first_kw_value_reg,
+                            n_kw_args);
         uint32_t cache_idx =
             CL_TRY(allocate_cache(code_obj->inline_caches.keyword_call_caches));
         return emit_instruction(source_offset, Bytecode::CallMethodKeyword,

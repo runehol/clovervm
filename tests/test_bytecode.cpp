@@ -2456,7 +2456,79 @@ TEST(BytecodeBuilder, empty_temporary_range_grows_contiguously)
     }
 }
 
+TEST(BytecodeBuilder, keyword_values_can_precede_or_follow_call_arguments)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<keyword-layout>"));
+    StackRoot<TValue<Tuple>> names(thread, thread->make_object_value<Tuple>(1));
+    names.extract()->initialize_item_unchecked(
+        thread, 0,
+        context.vm().get_or_create_interned_string_value(L"flag").raw_value());
+    uint32_t names_idx =
+        builder.allocate_constant(names.value().raw_value()).value();
+    uint32_t before, after, keyword_only, function;
+    {
+        CodeObjectBuilder::TemporaryReg regs(builder, 4);
+        before =
+            builder
+                .emit_call_method_keyword(0, regs[1], 1, regs[0], 1, names_idx)
+                .value();
+        after =
+            builder
+                .emit_call_method_keyword(0, regs[0], 1, regs[3], 1, names_idx)
+                .value();
+        keyword_only =
+            builder
+                .emit_call_method_keyword(0, regs[0], 0, regs[2], 1, names_idx)
+                .value();
+        function = builder
+                       .emit_call_keyword(0, regs[0], regs[1], 1, regs[2], 1,
+                                          names_idx)
+                       .value();
+    }
+    builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    auto check = [&](uint32_t pc, size_t count, int32_t keyword_offset) {
+        BytecodeInstruction call = decode_instruction(*code, pc);
+        ASSERT_EQ(count, call.sources().size());
+        EXPECT_EQ(keyword_offset, call.sources().back().frame_offset);
+    };
+    check(before, 4, -1);
+    check(after, 4, -4);
+    check(keyword_only, 3, -3);
+    check(function, 3, -3);
+}
+
 #ifndef NDEBUG
+TEST(BytecodeBuilderDeathTest, keyword_values_must_fit_and_avoid_live_arguments)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<keyword-bounds>"));
+    CodeObjectBuilder::TemporaryReg regs(builder, 4);
+    EXPECT_DEATH(
+        (void)builder.emit_call_keyword(0, regs[0], regs[1], 2, regs[2], 1, 0),
+        "first_kw_value_reg");
+    EXPECT_DEATH(
+        (void)builder.emit_call_keyword(0, regs[0], regs[1], 1, regs[3], 2, 0),
+        "temporary_reg");
+    EXPECT_DEATH(
+        (void)builder.emit_call_method_keyword(0, regs[1], 1, regs[0], 2, 0),
+        "first_kw_value_reg");
+    EXPECT_DEATH(
+        (void)builder.emit_call_method_keyword(0, regs[0], 0, regs[1], 1, 0),
+        "first_kw_value_reg");
+    EXPECT_DEATH(
+        (void)builder.emit_call_method_keyword(0, regs[0], 1, regs[2], 1, 0),
+        "first_kw_value_reg");
+}
+
 TEST(BytecodeBuilderDeathTest, call_argument_span_must_fit_allocated_registers)
 {
     test::VmTestContext context;
