@@ -213,16 +213,17 @@ The Linux ARM64 check can run alongside stub development.
 - [x] Route class bodies and generated calls with fully bound arguments
   through [CallPrepared](single-stack-interpreter.md#prepared-calls) and
   the fixed positional binder on the managed stack.
+- [x] Route ordinary and implicit binders through the second `musttail` to
+  `op_invoke_function` on the managed stack. Save ordinary continuations
+  after binding and recover the new FP from the vector even at zero arity.
 - [ ] Switch cache entries and both mapping directions to the reservation
   labels when enabling native-stack dispatch on each port.
 - [ ] Integrate stack limits and required probing. On reservation failure,
   restore SP and attribute the error to the original PC in `x22`, including
   a wide instruction.
-- [ ] Route the implicit binders through the native call stub via the
-  second `musttail`, including calls with zero parameters.
-- [ ] Verify ordinary binders save the caller's next PC after binding.
-  Check SP restoration and error attribution if entry fails after the
-  machine call.
+- [ ] Switch the second `musttail` to the native call stub for ordinary and
+  implicit binders. Check SP restoration and error attribution if entry
+  fails after the machine call.
 - [ ] Implement the shared call stub and interpreter entry. Adopt the
   vector in place, initialize bytecode state and install the marker.
   Poll after `Enter` clears the slots and again on interpreter resume.

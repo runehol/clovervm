@@ -453,9 +453,18 @@ an unused argument register.
 
 For zero parameters, reservation returns `caller_low` unchanged and writes
 nothing. The empty vector still identifies where to build the frame.
-On the managed stack, invocation adopts the bound vector by setting
-`new_fp = args - FrameAboveFpSlots` for every arity. On the native stack,
-a zero-slot reservation leaves SP unchanged.
+On the native stack, a zero-slot reservation leaves SP unchanged.
+
+On the managed stack, `link_managed_caller` saves the caller's bytecode
+continuation and writes the previous FP directly below the vector at
+`args - FrameAboveFpSlots`. Ordinary binders do this after binding.
+Implicit calls do it before repurposing the caller FP register.
+
+The second `musttail` passes the tagged function, argument vector, null PC,
+active dispatch table, null code object and thread to `op_invoke_function`.
+The handler derives the new FP from the vector for every arity, initializes
+the remaining frame header and selects interpreted or compiled entry. The
+previous FP stays in the frame until return or unwind.
 
 | Consumer | Location of bound parameter i |
 |---|---|
@@ -576,7 +585,7 @@ time without spending a register on the adaptation.
 On the managed stack, `prepare_implicit_call` reserves the vector and
 links the caller before reusing the FP argument for operand bits. The
 opcode tail-calls the selected `op_bind_implicit_*` with the vector in
-`x22`. Each binder uses `invoke_linked_function` for tier selection.
+`x22`. Each binder tail-calls `op_invoke_function` for tier selection.
 On the native stack the opcode will target the matching
 `reserve_implicit_*` stub first.
 
