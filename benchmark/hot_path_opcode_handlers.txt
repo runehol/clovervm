@@ -5,6 +5,7 @@ op_add
 op_add_smi
 op_binary_dispatch
 op_call_positional
+op_invoke_function
 op_adapt_fixed
 op_adapt_defaults
 op_adapt_keyword_fixed

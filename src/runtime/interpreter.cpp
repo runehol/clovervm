@@ -460,16 +460,15 @@ namespace cl
                       sizeof(Value) * kDefaultFactoryInlineSlotCount <=
                   kObjectCacheLineBytes - kObjectCacheLineStartOffset);
 
-    static ALWAYSINLINE Value *
-    link_managed_caller(Value *fp, const uint8_t *continuation_pc,
-                        Value *destination)
+    static ALWAYSINLINE void link_managed_caller(Value *fp,
+                                                 const uint8_t *continuation_pc,
+                                                 Value *destination)
     {
         Value *new_fp = destination - FrameAboveFpSlots;
         assert(is_stack_frame_aligned(new_fp));
         fp[FrameHeaderSavedPcOffset] =
             encode_frame_payload_ptr(continuation_pc);
         new_fp[FrameHeaderPreviousFpOffset] = encode_frame_payload_ptr(fp);
-        return new_fp;
     }
 
     static ALWAYSINLINE void enter_linked_frame(Value *&fp, const uint8_t *&pc,
@@ -1210,13 +1209,21 @@ namespace cl
     }
 #endif
 
-    static ALWAYSINLINE DispatchTableEntry invoke_linked_function(
-        Value &accumulator, Value *&fp, const uint8_t *&pc, void *&dispatch,
-        CodeObject *&code_object, TValue<Function> function,
-        CodeObject *target_code_object, Value *new_fp)
+    struct BoundCall
     {
-        enter_linked_frame(fp, pc, code_object, target_code_object, new_fp);
-        accumulator = function.raw_value();
+        TValue<Function> function;
+        Value *arguments;
+    };
+
+    // Second musttail. The caller has saved its continuation and linked
+    // the frame immediately below the bound argument vector, even at arity 0.
+    NOINLINE static INTERP_CC Value op_invoke_function(PARAMS)
+    {
+        assert(pc == nullptr && code_object == nullptr);
+        Function *function = native_cast<Function>(accumulator);
+        Value *new_fp = fp - FrameAboveFpSlots;
+        enter_linked_frame(fp, pc, code_object, function->code_object.extract(),
+                           new_fp);
 
 #if defined(__aarch64__)
         jit::JitCodeObject *jit_code = code_object->get_jit_code();
@@ -1224,25 +1231,17 @@ namespace cl
         {
             if(jit_code == nullptr && code_object->consume_jit_tiering_budget())
             {
-                return op_compile_and_publish_jit_slow;
+                MUSTTAIL return op_compile_and_publish_jit_slow(ARGS);
             }
         }
-
-        return published_jit_entry(dispatch, code_object, jit_code);
-#else
-        return nullptr;
+        if(DispatchTableEntry entry =
+               published_jit_entry(dispatch, code_object, jit_code))
+        {
+            MUSTTAIL return entry(ARGS);
+        }
 #endif
-    }
-
-    static ALWAYSINLINE DispatchTableEntry invoke_function(
-        Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
-        void *&dispatch, CodeObject *&code_object, TValue<Function> function,
-        CodeObject *target_code_object, Value *destination, uint32_t instr_len)
-    {
-        Value *new_fp = link_managed_caller(fp, pc + instr_len, destination);
-        return invoke_linked_function(accumulator, fp, pc, dispatch,
-                                      code_object, function, target_code_object,
-                                      new_fp);
+        START(0);
+        COMPLETE();
     }
 
     static ALWAYSINLINE uint32_t bound_positional_count(uint32_t n_args,
@@ -1733,48 +1732,22 @@ namespace cl
 
         bind_positional_arguments(thread, function, args, Kind, destination);
 
-        DispatchTableEntry jit_entry = invoke_linked_function(
-            accumulator, fp, pc, dispatch, code_object, function,
-            function.extract()->code_object.extract(),
-            destination - FrameAboveFpSlots);
-        if(jit_entry != nullptr)
-        {
-            MUSTTAIL return jit_entry(ARGS);
-        }
-        START(0);
-        COMPLETE();
+        MUSTTAIL return op_invoke_function(function.raw_value(), destination,
+                                           nullptr, dispatch, nullptr, thread);
     }
 
-    template <typename Arguments = PositionalCallArguments>
-    static ALWAYSINLINE DispatchTableEntry
-    enter_function_frame_from_positional_args(
-        Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
-        void *&dispatch, CodeObject *&code_object, TValue<Function> fun,
-        Arguments args, uint32_t instr_len, FunctionCallAdaptation adaptation)
+    static ALWAYSINLINE BoundCall
+    prepare_positional_call(ThreadState *thread, Value *fp, const uint8_t *pc,
+                            CodeObject *code_object, TValue<Function> fun,
+                            PositionalCallArguments args, uint32_t instr_len,
+                            FunctionCallAdaptation adaptation)
     {
         CodeObject *target_code_object = fun.extract()->code_object.extract();
         Value *caller_low = code_object->interpreter_frame_low(fp);
         Value *destination = target_code_object->reserve_arguments(caller_low);
         bind_positional_arguments(thread, fun, args, adaptation, destination);
-        return invoke_function(accumulator, thread, fp, pc, dispatch,
-                               code_object, fun, target_code_object,
-                               destination, instr_len);
-    }
-
-    [[nodiscard]] static Expected<DispatchTableEntry>
-    enter_resolved_positional_call(ThreadState *thread, Value *&fp,
-                                   const uint8_t *&pc, void *&dispatch,
-                                   CodeObject *&code_object, Value &accumulator,
-                                   TValue<Function> function,
-                                   PositionalCallArguments args,
-                                   uint32_t instr_len)
-    {
-        FunctionCallAdaptation adaptation = CL_TRY(
-            checked_positional_adaptation(thread, function, args.size()));
-        return Expected<DispatchTableEntry>::ok(
-            enter_function_frame_from_positional_args(
-                accumulator, thread, fp, pc, dispatch, code_object, function,
-                args, instr_len, adaptation));
+        link_managed_caller(fp, pc + instr_len, destination);
+        return {fun, destination};
     }
 
     static ALWAYSINLINE void bind_keyword_arguments(
@@ -1843,10 +1816,9 @@ namespace cl
         }
     }
 
-    static ALWAYSINLINE DispatchTableEntry
-    enter_function_frame_from_keyword_args(
-        Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
-        void *&dispatch, CodeObject *&code_object, TValue<Function> fun,
+    static ALWAYSINLINE BoundCall prepare_keyword_call(
+        ThreadState *thread, Value *fp, const uint8_t *pc,
+        CodeObject *code_object, TValue<Function> fun,
         const KeywordCallInlineCache &cache, FunctionCallAdaptation adaptation,
         PositionalCallArguments args, RegisterIndex first_kw_value_reg,
         uint32_t keyword_names_idx, uint32_t instr_len)
@@ -1857,9 +1829,8 @@ namespace cl
         bind_keyword_arguments(thread, fun, cache, adaptation, args,
                                fp + first_kw_value_reg, code_object,
                                keyword_names_idx, destination);
-        return invoke_function(accumulator, thread, fp, pc, dispatch,
-                               code_object, fun, target, destination,
-                               instr_len);
+        link_managed_caller(fp, pc + instr_len, destination);
+        return {fun, destination};
     }
 
     static bool accepts_expanded_containers(TValue<Function> function)
@@ -1926,9 +1897,9 @@ namespace cl
     }
 
     // A null plan means both input containers are already the bound values.
-    static ALWAYSINLINE DispatchTableEntry enter_validated_expanded_call(
-        Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
-        void *&dispatch, CodeObject *&code_object, TValue<Function> function,
+    static ALWAYSINLINE BoundCall prepare_validated_expanded_call(
+        ThreadState *thread, Value *fp, const uint8_t *pc,
+        CodeObject *code_object, TValue<Function> function,
         ExpandedArguments args, const ExpandedCallBindingPlan *plan,
         uint32_t instr_len)
     {
@@ -1954,9 +1925,8 @@ namespace cl
                                              *plan, destination);
             function = live_function.value();
         }
-        return invoke_function(accumulator, thread, fp, pc, dispatch,
-                               code_object, function, target, destination,
-                               instr_len);
+        link_managed_caller(fp, pc + instr_len, destination);
+        return {function, destination};
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -5346,15 +5316,12 @@ namespace cl
             exact_general
                 ? thread->get_machine()->call_keyword_merge_function()
                 : thread->get_machine()->call_keyword_mapping_function();
-        DispatchTableEntry target = enter_function_frame_from_positional_args(
-            accumulator, thread, fp, pc, dispatch, code_object, function,
-            {args + 2, 3}, Layout.length(), FunctionCallAdaptation::FixedArity);
-        if(target != nullptr)
-        {
-            MUSTTAIL return target(ARGS);
-        }
-        START(0);
-        COMPLETE();
+        BoundCall call = prepare_positional_call(
+            thread, fp, pc, code_object, function, {args + 2, 3},
+            Layout.length(), FunctionCallAdaptation::FixedArity);
+        MUSTTAIL return op_invoke_function(call.function.raw_value(),
+                                           call.arguments, nullptr, dispatch,
+                                           nullptr, thread);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -5390,15 +5357,12 @@ namespace cl
                     source_shape == thread->get_exact_dict_general_shape()
                 ? thread->get_machine()->call_keyword_merge_function()
                 : thread->get_machine()->call_keyword_mapping_function();
-        DispatchTableEntry target = enter_function_frame_from_positional_args(
-            accumulator, thread, fp, pc, dispatch, code_object, function,
-            {args + 2, 3}, Layout.length(), FunctionCallAdaptation::FixedArity);
-        if(target != nullptr)
-        {
-            MUSTTAIL return target(ARGS);
-        }
-        START(0);
-        COMPLETE();
+        BoundCall call = prepare_positional_call(
+            thread, fp, pc, code_object, function, {args + 2, 3},
+            Layout.length(), FunctionCallAdaptation::FixedArity);
+        MUSTTAIL return op_invoke_function(call.function.raw_value(),
+                                           call.arguments, nullptr, dispatch,
+                                           nullptr, thread);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -5431,15 +5395,12 @@ namespace cl
                         fp[callable_reg]};
         TValue<Function> function =
             thread->get_machine()->call_keyword_add_function();
-        DispatchTableEntry target = enter_function_frame_from_positional_args(
-            accumulator, thread, fp, pc, dispatch, code_object, function,
-            {args + 3, 4}, Layout.length(), FunctionCallAdaptation::FixedArity);
-        if(target != nullptr)
-        {
-            MUSTTAIL return target(ARGS);
-        }
-        START(0);
-        COMPLETE();
+        BoundCall call = prepare_positional_call(
+            thread, fp, pc, code_object, function, {args + 3, 4},
+            Layout.length(), FunctionCallAdaptation::FixedArity);
+        MUSTTAIL return op_invoke_function(call.function.raw_value(),
+                                           call.arguments, nullptr, dispatch,
+                                           nullptr, thread);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -5470,15 +5431,12 @@ namespace cl
         Value args[] = {source, fp[builder_reg]};
         TValue<Function> function =
             thread->get_machine()->list_extend_function();
-        DispatchTableEntry target = enter_function_frame_from_positional_args(
-            accumulator, thread, fp, pc, dispatch, code_object, function,
-            {args + 1, 2}, Layout.length(), FunctionCallAdaptation::FixedArity);
-        if(target != nullptr)
-        {
-            MUSTTAIL return target(ARGS);
-        }
-        START(0);
-        COMPLETE();
+        BoundCall call = prepare_positional_call(
+            thread, fp, pc, code_object, function, {args + 1, 2},
+            Layout.length(), FunctionCallAdaptation::FixedArity);
+        MUSTTAIL return op_invoke_function(call.function.raw_value(),
+                                           call.arguments, nullptr, dispatch,
+                                           nullptr, thread);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -5501,16 +5459,12 @@ namespace cl
 
         TValue<Function> function =
             thread->get_machine()->iterable_to_exact_tuple_function();
-        DispatchTableEntry target = enter_function_frame_from_positional_args(
-            accumulator, thread, fp, pc, dispatch, code_object, function,
-            {fp + source_reg, 1}, Layout.length(),
-            FunctionCallAdaptation::FixedArity);
-        if(target != nullptr)
-        {
-            MUSTTAIL return target(ARGS);
-        }
-        START(0);
-        COMPLETE();
+        BoundCall call = prepare_positional_call(
+            thread, fp, pc, code_object, function, {fp + source_reg, 1},
+            Layout.length(), FunctionCallAdaptation::FixedArity);
+        MUSTTAIL return op_invoke_function(call.function.raw_value(),
+                                           call.arguments, nullptr, dispatch,
+                                           nullptr, thread);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -5520,16 +5474,12 @@ namespace cl
 
         TValue<Function> function =
             thread->get_machine()->iterable_to_exact_list_function();
-        DispatchTableEntry target = enter_function_frame_from_positional_args(
-            accumulator, thread, fp, pc, dispatch, code_object, function,
-            {fp + source_reg, 1}, Layout.length(),
-            FunctionCallAdaptation::FixedArity);
-        if(target != nullptr)
-        {
-            MUSTTAIL return target(ARGS);
-        }
-        START(0);
-        COMPLETE();
+        BoundCall call = prepare_positional_call(
+            thread, fp, pc, code_object, function, {fp + source_reg, 1},
+            Layout.length(), FunctionCallAdaptation::FixedArity);
+        MUSTTAIL return op_invoke_function(call.function.raw_value(),
+                                           call.arguments, nullptr, dispatch,
+                                           nullptr, thread);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -5793,10 +5743,10 @@ namespace cl
     }
 
     template <const BytecodeFormatInfo &Layout, Bytecode Op>
-    [[nodiscard]] static Expected<DispatchTableEntry>
-    enter_generic_call(Value &accumulator, ThreadState *thread, Value *&fp,
-                       const uint8_t *&pc, void *&dispatch,
-                       CodeObject *&code_object)
+    [[nodiscard]] static Expected<void>
+    prepare_generic_call(Value &accumulator, ThreadState *thread, Value *fp,
+                         const uint8_t *&pc, CodeObject *&code_object,
+                         std::optional<BoundCall> &call)
     {
         constexpr bool method = Op == Bytecode::CallMethodPositional ||
                                 Op == Bytecode::CallMethodKeyword;
@@ -5835,34 +5785,31 @@ namespace cl
                 thread, named, binding,
                 code_object->constant_table[keyword_names_idx].value(),
                 args.size(), n_kw_args));
-            return Expected<DispatchTableEntry>::ok(
-                enter_function_frame_from_keyword_args(
-                    accumulator, thread, fp, pc, dispatch, code_object,
-                    target.function, named, adaptation, args,
-                    first_kw_value_reg, keyword_names_idx, Layout.length()));
+            call = prepare_keyword_call(
+                thread, fp, pc, code_object, target.function, named, adaptation,
+                args, first_kw_value_reg, keyword_names_idx, Layout.length());
         }
         else
         {
-            return enter_resolved_positional_call(
-                thread, fp, pc, dispatch, code_object, accumulator,
-                target.function, args, Layout.length());
+            FunctionCallAdaptation adaptation =
+                CL_TRY(checked_positional_adaptation(thread, target.function,
+                                                     args.size()));
+            call = prepare_positional_call(thread, fp, pc, code_object,
+                                           target.function, args,
+                                           Layout.length(), adaptation);
         }
+        return Expected<void>::ok();
     }
 
     template <const BytecodeFormatInfo &Layout, Bytecode Op>
     NOINLINE static INTERP_CC Value op_call_generic(PARAMS)
     {
-        DispatchTableEntry jit_entry;
-        INTERP_TRY(assign_dispatch_entry(
-            enter_generic_call<Layout, Op>(accumulator, thread, fp, pc,
-                                           dispatch, code_object),
-            jit_entry));
-        if(jit_entry != nullptr)
-        {
-            MUSTTAIL return jit_entry(ARGS);
-        }
-        START(0);
-        COMPLETE();
+        std::optional<BoundCall> call;
+        INTERP_TRY((prepare_generic_call<Layout, Op>(accumulator, thread, fp,
+                                                     pc, code_object, call)));
+        MUSTTAIL return op_invoke_function(call->function.raw_value(),
+                                           call->arguments, nullptr, dispatch,
+                                           nullptr, thread);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -5961,11 +5908,11 @@ namespace cl
     }
 
     template <const BytecodeFormatInfo &Layout>
-    [[nodiscard]] NOINLINE static Expected<DispatchTableEntry>
-    enter_uncached_expanded_call(Value &accumulator, ThreadState *thread,
-                                 Value *&fp, const uint8_t *&pc,
-                                 void *&dispatch, CodeObject *&code_object,
-                                 Value callable)
+    [[nodiscard]] NOINLINE static Expected<void>
+    prepare_uncached_expanded_call(Value &accumulator, ThreadState *thread,
+                                   Value *fp, const uint8_t *&pc,
+                                   CodeObject *&code_object, Value callable,
+                                   std::optional<BoundCall> &call)
     {
         ResolvedCallTarget resolved = CL_TRY(resolve_call_with_reentry(
             thread, fp, pc, code_object, accumulator, callable));
@@ -5980,9 +5927,10 @@ namespace cl
                 thread, resolved.function, uint32_t(args.positional.size()),
                 args.keywords));
         }
-        return Expected<DispatchTableEntry>::ok(enter_validated_expanded_call(
-            accumulator, thread, fp, pc, dispatch, code_object,
-            resolved.function, args, plan ? &*plan : nullptr, Layout.length()));
+        call = prepare_validated_expanded_call(
+            thread, fp, pc, code_object, resolved.function, args,
+            plan ? &*plan : nullptr, Layout.length());
+        return Expected<void>::ok();
     }
 
     template <const BytecodeFormatInfo &Layout, Bytecode Op>
@@ -6005,18 +5953,12 @@ namespace cl
             if(!target)
             {
                 assert(receiver.is_not_present());
-                DispatchTableEntry jit_entry;
-                INTERP_TRY(assign_dispatch_entry(
-                    enter_uncached_expanded_call<Layout>(accumulator, thread,
-                                                         fp, pc, dispatch,
-                                                         code_object, callable),
-                    jit_entry));
-                if(jit_entry != nullptr)
-                {
-                    MUSTTAIL return jit_entry(ARGS);
-                }
-                START(0);
-                COMPLETE();
+                std::optional<BoundCall> call;
+                INTERP_TRY(prepare_uncached_expanded_call<Layout>(
+                    accumulator, thread, fp, pc, code_object, callable, call));
+                MUSTTAIL return op_invoke_function(call->function.raw_value(),
+                                                   call->arguments, nullptr,
+                                                   dispatch, nullptr, thread);
             }
             populate_expanded_call_cache(thread, code_object, cache, *target,
                                          receiver);
@@ -6072,16 +6014,13 @@ namespace cl
         const ExpandedCallBindingPlan *plan = nullptr;
         if constexpr(Binding == ExpandedCallAdaptation::General)
             plan = &cache.binding_plan->plan;
-        DispatchTableEntry jit_entry = enter_validated_expanded_call(
-            accumulator, thread, fp, pc, dispatch, code_object, function,
+        BoundCall call = prepare_validated_expanded_call(
+            thread, fp, pc, code_object, function,
             expanded_arguments(fp, operands.containers, accumulator), plan,
             operands.length);
-        if(jit_entry != nullptr)
-        {
-            MUSTTAIL return jit_entry(ARGS);
-        }
-        START(0);
-        COMPLETE();
+        MUSTTAIL return op_invoke_function(call.function.raw_value(),
+                                           call.arguments, nullptr, dispatch,
+                                           nullptr, thread);
     }
 
     INTERP_CC Value op_adapt_expanded_direct(PARAMS)
@@ -6499,19 +6438,13 @@ namespace cl
         {
             install_operator_cache(thread, code_object, cache, entry);
         }
-        DispatchTableEntry jit_entry =
-            enter_function_frame_from_positional_args(
-                accumulator, thread, fp, pc, dispatch, code_object, function,
-                {fp + receiver_reg - 1, NUserArgs, self}, Layout.length(),
-                adaptation);
-        if(jit_entry != nullptr)
-        {
-            MUSTTAIL return jit_entry(ARGS);
-        }
-        {
-            START(0);
-            COMPLETE();
-        }
+        BoundCall call =
+            prepare_positional_call(thread, fp, pc, code_object, function,
+                                    {fp + receiver_reg - 1, NUserArgs, self},
+                                    Layout.length(), adaptation);
+        MUSTTAIL return op_invoke_function(call.function.raw_value(),
+                                           call.arguments, nullptr, dispatch,
+                                           nullptr, thread);
     }
 
     template <const BytecodeFormatInfo &Layout, uint32_t NUserArgs>
@@ -6557,18 +6490,14 @@ namespace cl
         assert(cache.adaptation != FunctionCallAdaptation::FixedArity);
 
         Value self = cache.has_self ? receiver : Value::not_present();
-        DispatchTableEntry jit_entry =
-            enter_function_frame_from_positional_args(
-                accumulator, thread, fp, pc, dispatch, code_object,
-                TValue<Function>::from_oop(cache.function),
-                {fp + receiver_reg - 1, NUserArgs, self}, Layout.length(),
-                cache.adaptation);
-        if(jit_entry != nullptr)
-        {
-            MUSTTAIL return jit_entry(ARGS);
-        }
-        START(0);
-        COMPLETE();
+        BoundCall call =
+            prepare_positional_call(thread, fp, pc, code_object,
+                                    TValue<Function>::from_oop(cache.function),
+                                    {fp + receiver_reg - 1, NUserArgs, self},
+                                    Layout.length(), cache.adaptation);
+        MUSTTAIL return op_invoke_function(call.function.raw_value(),
+                                           call.arguments, nullptr, dispatch,
+                                           nullptr, thread);
     }
 
     template <const BytecodeFormatInfo &Layout, uint32_t NUserArgs>
@@ -6607,18 +6536,14 @@ namespace cl
         }
 
         Value self = cache.has_self ? receiver : Value::not_present();
-        DispatchTableEntry jit_entry =
-            enter_function_frame_from_positional_args(
-                accumulator, thread, fp, pc, dispatch, code_object,
-                TValue<Function>::from_oop(cache.function),
-                {fp + receiver_reg - 1, NUserArgs, self}, Layout.length(),
-                FunctionCallAdaptation::FixedArity);
-        if(jit_entry != nullptr)
-        {
-            MUSTTAIL return jit_entry(ARGS);
-        }
-        START(0);
-        COMPLETE();
+        BoundCall call = prepare_positional_call(
+            thread, fp, pc, code_object,
+            TValue<Function>::from_oop(cache.function),
+            {fp + receiver_reg - 1, NUserArgs, self}, Layout.length(),
+            FunctionCallAdaptation::FixedArity);
+        MUSTTAIL return op_invoke_function(call.function.raw_value(),
+                                           call.arguments, nullptr, dispatch,
+                                           nullptr, thread);
     }
 
     static ALWAYSINLINE Value *
@@ -7484,15 +7409,9 @@ namespace cl
         else
             bind_positional_arguments(thread, function, args, Kind,
                                       destination);
-        DispatchTableEntry jit_entry =
-            invoke_function(accumulator, thread, fp, pc, dispatch, code_object,
-                            function, target, destination, operands.length);
-        if(jit_entry != nullptr)
-        {
-            MUSTTAIL return jit_entry(ARGS);
-        }
-        START(0);
-        COMPLETE();
+        link_managed_caller(fp, pc + operands.length, destination);
+        MUSTTAIL return op_invoke_function(function.raw_value(), destination,
+                                           nullptr, dispatch, nullptr, thread);
     }
 
     struct KeywordOperands
@@ -7544,16 +7463,13 @@ namespace cl
         code_object = fp[FrameHeaderCodeObjectOffset].get_ptr<CodeObject>();
         dispatch = thread->active_dispatch();
         KeywordOperands operands = keyword_operands(pc);
-        DispatchTableEntry jit_entry = enter_function_frame_from_keyword_args(
-            accumulator, thread, fp, pc, dispatch, code_object, function, cache,
-            Kind, {fp + operands.first, operands.count, accumulator},
+        BoundCall call = prepare_keyword_call(
+            thread, fp, pc, code_object, function, cache, Kind,
+            {fp + operands.first, operands.count, accumulator},
             operands.first_keyword, operands.names, operands.length);
-        if(jit_entry != nullptr)
-        {
-            MUSTTAIL return jit_entry(ARGS);
-        }
-        START(0);
-        COMPLETE();
+        MUSTTAIL return op_invoke_function(call.function.raw_value(),
+                                           call.arguments, nullptr, dispatch,
+                                           nullptr, thread);
     }
 
 #define CL_FUNCTION_CALL_ADAPTATION(name, suffix)                              \
