@@ -369,11 +369,15 @@ The Release opcode frame check also passed. Rosetta does not verify CET.
   Compare the generated code and repeat the round-trip and side-exit benchmarks.
 - [ ] Replace tests and documentation that assume separate stack storage.
   Repeat the stage 1 fixtures and Release measurements on each port.
-- [ ] Revisit operand decoding in the positional and keyword binders. With native
-  SP and FP in place, check which registers are free across the first
-  `musttail`. Compare decoding the call again with passing the first argument
-  pointer, explicit count and return PC directly. Preserve the call site for
-  error reporting and repeat the positional call benchmarks.
+- [x] Fuse reservation and binding for narrow fixed-arity `CallPositional`
+  sites with zero through four explicit arguments and no inserted receiver.
+  Verify argument order, continuation, reverse mapping and fallback for
+  wide operands, larger calls and missing defaults on both architectures.
+- [ ] Revisit operand decoding in the remaining positional and keyword
+  binders. With native SP and FP in place, check which registers are free
+  across the first `musttail`. Compare decoding the call again with passing
+  the first argument pointer, explicit count and return PC directly. Preserve
+  the call site for error reporting and repeat the positional call benchmarks.
 
 **Exit check.** Interpreter-only and JIT-enabled runs pass with no
 separate managed stack. A forced collection in the nested callback finds
@@ -409,7 +413,7 @@ when recovery transfers control to an interpreted handler.
 **Deferred work.** Before compiling calls with local handlers, resolve
 the [operand representation](single-stack-interpreter.md#deferred-decision-on-call-operands)
 and test a handler-only value across a clobbering call. Generated landing
-pads and fused binders can follow independently.
+pads and further binder specializations can follow independently.
 
 ## Decisions to close before enabling each path
 

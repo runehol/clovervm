@@ -136,10 +136,13 @@ The [adaptation list](../src/object_model/function_call_adaptation.def)
 generates positional, keyword and implicit entries for each strategy.
 Use `adaptation_kind` on a positional or keyword entry to recover the
 strategy. Both receive the function in the dispatch argument and the
-borrowed cache pointer in the code argument. The binder recovers the
+borrowed cache pointer in the code argument. The general binder recovers the
 caller's code object from `fp[-2]` and decodes source spans from the call
-PC. It checks for published JIT code after binding, so a tier change
-leaves the cached entry valid.
+PC. For narrow `CallPositional` with zero through four arguments, a
+`FixedArity` plan and no inserted receiver, the cache selects an
+arity-specific assembly stub that reserves and copies the arguments
+directly. The shared call stub selects the executable entry after binding,
+so a tier change leaves the cached entry valid.
 
 `KeywordCallInlineCache` also stores a zero-based destination for each
 explicit keyword, the keyword count and `default_fill_start_slot`.

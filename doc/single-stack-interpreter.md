@@ -189,7 +189,7 @@ def caller(x, y):
 ### 1. Reserve and bind
 
 The [guard](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L6095-L6123) succeeds. The
-cached entry is `reserve_fixed` and `receiver` is `not_present`.
+narrow call site has cached `reserve_fixed_2` and `receiver` is `not_present`.
 
 ```cpp
 MUSTTAIL return cache.adaptation_entry(
@@ -197,16 +197,22 @@ MUSTTAIL return cache.adaptation_entry(
     thread);
 ```
 
-The stub loads the padded byte count from the function, checks space, subtracts
-16 bytes from SP and branches to `op_adapt_fixed`. The binder reads `x` then
-`y` from descending temporaries and writes them in ascending order
-starting at the low end of the reservation. It saves the caller's next bytecode PC and makes the second
-transfer.
+The stub reads the signed register index of `x`. The preceding slot holds
+`y`, so a paired load followed by a paired store in reverse register order
+puts both arguments in parameter order. The store reserves 16 bytes.
+The stub saves the next bytecode PC and jumps to the shared call stub.
 
-```cpp
-fp[-1] = encode_frame_payload_ptr(pc + call_instr_len);
-MUSTTAIL return interpreter_call(function.raw_value(), first_bound_argument,
-                                 nullptr, dispatch, nullptr, thread);
+```asm
+reserve_fixed_2:
+    ldrsb x9, [x22, #2]
+    add   x9, x21, x9, lsl #3
+    ldp   x11, x10, [x9, #-8]
+    stp   x10, x11, [sp, #-16]!
+    add   x22, x22, #5
+    stur  x22, [x21, #-8]
+    mov   x20, x23
+    mov   x21, sp
+    b     cl_interpreter_call
 ```
 
 ### 2. Call the selected entry
@@ -605,22 +611,19 @@ is active, the catch stub restores SP even if validation fails before any
 argument slots are written.
 
 The interpreter declares both sides with C linkage and the six-argument
-handler convention. Managed-stack caches still point directly at the C++
-binders. CMake selects the [AArch64](../src/runtime/aarch64_interpreter.S)
-or [x86-64](../src/runtime/x86_64_interpreter.S) implementation for both
-the VM and the ABI probe. Each file defines two macros, `reserve` and
-`reserve_implicit`, that branch directly to the named binder.
-The target compiler supplies the byte-count field offset. Stack-limit
-handling and failure recovery are still required before enabling dispatch.
-Ordinary reservation stubs preserve all six inputs. Their cache entries
-will point at the reservation labels. Each implicit stub replaces the PC
-with the destination pointer on success.
+handler convention. CMake selects the [AArch64](../src/runtime/aarch64_interpreter.S)
+or [x86-64](../src/runtime/x86_64_interpreter.S) implementation.
+The `reserve` and `reserve_implicit` macros branch directly to the named
+binder. Ordinary reservation stubs preserve all six inputs. Each implicit
+stub replaces the PC with the destination pointer on success.
 
-A fixed branch target removes a second dispatch. One binder serves both
-execution tiers. If measurements warrant it, an exact two-argument stub
-could fuse reservation and binding with a pre-indexed pair store. It must
-still reserve the slots, save the continuation and respect the same failure
-and rooting rules.
+For narrow `CallPositional` with zero through four arguments, a fixed-arity
+plan and no inserted receiver, cache population selects `reserve_fixed_0`
+through `reserve_fixed_4`. These entries fuse reservation and copying.
+They all map back to `FixedArity`. A call supplying every defaulted
+parameter can qualify. A call needing a default filled in cannot.
+The zero-argument entry saves the continuation without reading an argument.
+Both tiers receive the same vector, with padding left untouched.
 
 ### Prepared calls
 
@@ -1262,7 +1265,7 @@ Track the work and verification for each stage in the
    Trace direct call targets from each compiled caller. Apply the leaf
    poll rules and require exceptional recovery for supported
    call sites. Keep unsupported calls on the interpreter path. Compiled
-   landing pads and fused binders can follow independently.
+   landing pads and further binder specializations can follow independently.
 
 ### Frame layout dependencies
 
