@@ -32,7 +32,7 @@ C++ opcode       Resolve the function and select the binding strategy
 | Decision | Owner | Result |
 |---|---|---|
 | How to bind arguments | Call-site cache | Reservation routine paired with a C++ binder |
-| Which code to enter | Target code object and pending poll | Interpreter entry or a compiled version's vector entry |
+| Which code to enter | Target code object | Interpreter entry or a compiled version's vector entry |
 | How to resume the caller | Machine return address | Interpreter resume stub or compiled continuation |
 
 The [worked call](#one-aarch64-call-from-dispatch-to-return) follows both
@@ -125,7 +125,7 @@ C++ dispatch.
 ## One AArch64 call, from dispatch to return
 
 Take an exact fixed-arity cache hit in `caller`, with both functions
-interpreted and no pending safepoint.
+interpreted.
 
 ```python
 def add(a, b):
@@ -168,7 +168,6 @@ interpreter_call:
     // Symbolic field loads omit any required pointer tag adjustments.
     ldr     x24, [x20, #function_code_object]
     ldr     x16, [x24, #interpreter_call_entry]
-    // Select interpreted entry instead if a poll is pending (omitted here).
     blr     x16
 .Lresume_interpreter:
     adr     x30, interpreter_marker
@@ -269,10 +268,11 @@ The compiled body sees the original SP. Direct compiled callers can
 bypass the vector thunk. Keep the [current eight-parameter entry limit](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/doc/aarch64-jit-calling-convention.md#L14-L22)
 until the vector thunk and compiled callee agree on stack arguments.
 
-A guarded `add` that needs no spills, nested calls or published frame
-should return in `x0` through the incoming `x30` without touching SP or FP.
-This follows the JIT's [demand-driven frame state](aarch64-jit-calling-convention.md#desired-direction-demand-driven-frame-state)
-direction. A cold helper path may need to save LR independently.
+Both paths reach the same compiled `Enter` poll. With no request pending
+and guards satisfied, a leaf `add` can return in `x0` through the incoming
+`x30` without touching SP or FP. The slow path must protect the incoming
+link and expose live roots before collection, consistent with
+[demand-driven frame state](aarch64-jit-calling-convention.md#desired-direction-demand-driven-frame-state).
 
 ## Interpreter call convention
 
@@ -385,14 +385,20 @@ alone cannot tell a native target which defaults the caller omitted.
 The [binding paths](function-call-adaptation.md) must guarantee **no Python
 re-entry or serviced safepoint from reservation through consumption**.
 Build local plans after reservation. [Expanded binding](../src/runtime/expanded_call.cpp#L149-L249)
-can request collection while allocating collectors. Tiering must also
-defer service until the frame is safe to scan.
+can request collection while allocating collectors. Compilation can also
+leave a request pending.
 
-The [current AArch64 entry](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L1148-L1162)
-can bypass `Enter` with a pending request and wait for the next poll.
-The single-stack proposal changes that policy for interpreter calls.
-Check after binding and any compilation. If a request is pending, select
-interpreted entry so `Enter` initializes the frame and polls.
+**The callee polls at the end of `Enter` in both tiers.** Keep
+[tier selection](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L1148-L1162)
+independent of pending requests. The call instruction, reservation stub,
+binder and transfer stubs do not poll.
+
+The interpreter polls after clearing its slots. The
+[current JIT translator](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/core_bytecode_translator.cpp#L197-L202)
+already models initial slot values and emits no code for `Enter`. Add a
+poll there even when initialization needs no machine instructions. A
+request raised during binding reaches the selected callee's entry poll
+before the first body instruction.
 
 After validation, fill the reserved slots from the source operands,
 defaults and collectors. The binder saves the bytecode continuation,
@@ -880,10 +886,9 @@ Repeat after a return, a side exit and a catch.
 
 ### Decisions still open
 
-- Specify entry-pointer publication and invalidation, including version
-  replacement. Reconcile the proposed entry poll with the current deferral
-  policy. Decide where direct compiled calls poll and how to publish a
-  post-call result without replaying the call.
+- Specify entry-pointer publication and invalidation across version
+  replacement. Define how a frameless compiled entry exposes register
+  roots and preserves its return address on the poll's slow path.
 - Settle exact PC recovery after entry failure and operand transport for
   dynamic getters that need two transient values.
 - Account for [class bodies](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L5778-L5816)
@@ -901,7 +906,8 @@ Repeat after a return, a side exit and a catch.
 | Cache | Check size, tracing, hits, misses and invalidation. Change tier under a valid guard and verify the binder reaches the new target. |
 | Operand recovery | Check immediate receivers, reflected and unbound operators, retries, descriptors, property getters and method loads. Compare callback counts, argument order and tracing. |
 | Argument evaluation | Compare peak temporary counts with #437 and preserve evaluation order. Exercise an unaligned source away from the top of the frame, an empty span and collection during a later argument. Check the ascending destination against the original argument order. |
-| Reservation | Cover zero and odd arities, defaults, keywords and expansion. Compare binding and parameter addresses. Check SP after failed binding, stack exhaustion and both return paths. Force a collection request during binding. |
+| Reservation | Cover zero and odd arities, defaults, keywords and expansion. Compare binding and parameter addresses. Check SP after failed binding, stack exhaustion and both return paths. |
+| Safepoints | Request collection during binding. Verify the selected tier stays unchanged and its `Enter` poll services the request before the body runs. Cover direct JIT entry and a frameless leaf with live tagged arguments. |
 | JIT | Inspect both sides of a frameless call. Force a guard exit, collect after recovery and return. Repeat with displaced FPs, spills overlapping the new header and both growing and shrinking frames. |
 | Code lifetime | Suspend version A, install B and drop external references. Force full collection and verify A's PC still selects A. Resume, load a pool constant and side-exit to the source bytecode. Once A is unreachable, collect again and verify its PC no longer resolves. |
 | Exceptional exits | Verify a handler-only input survives a fully clobbering call. Raise before and after assigning a local under one handler. Force collection in a nested call, recover a handler-only value and verify the call runs once. Check explicit raise, cleanup and re-raise across mixed frames. |
