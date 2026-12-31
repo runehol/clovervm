@@ -596,9 +596,18 @@ exact instruction start for error reporting remains open.
 ### A shared list of reservation entries
 
 The [reservation list](../src/runtime/call_reservation.def) spells out
-all eleven assembly labels and their C++ binders. Eight ordinary pairs
-cover positional, keyword and expanded calls. Three implicit pairs share
-the register convention below.
+the assembly labels and their C++ binders. Eight pairs cover cached
+positional, keyword and expanded calls. Three implicit pairs share the
+register convention below. Three more ordinary entries cover uncached
+keyword and expanded plans and the four-argument `AddCallKeyword` helper.
+
+Uncached resolution can run Python. Resolve once before the first tail
+call and pass the function and optional receiver on to the binder.
+Positional calls reuse the ordinary positional entry. For keyword and
+expanded calls, validate and apply the temporary plan in the same handler.
+The original PC and FP stay available on failure. Once native reservation
+is active, the catch stub restores SP even if validation fails before any
+argument slots are written.
 
 The interpreter declares both sides with C linkage and the six-argument
 handler convention. Managed-stack caches still point directly at the C++
@@ -744,6 +753,11 @@ can require its own receiver plus three descriptor arguments. Keep that
 case on generic native re-entry. `CallSpecialMethod3` can pass four values
 to `__exit__` including the manager. Its arguments already occupy caller
 slots, so use the ordinary positional path.
+
+Keyword merge and iterable conversion helpers use the implicit entries.
+The general-dictionary fallback for `AddCallKeyword` takes the callable,
+destination, key and value. It passes the key in the accumulator and
+reloads the other three operands from caller slots.
 
 ## JIT frames and recovery
 

@@ -1589,20 +1589,6 @@ namespace cl
                                            nullptr, dispatch, nullptr, thread);
     }
 
-    static ALWAYSINLINE BoundCall
-    prepare_positional_call(ThreadState *thread, Value *fp, const uint8_t *pc,
-                            CodeObject *code_object, TValue<Function> fun,
-                            PositionalCallArguments args, uint32_t instr_len,
-                            FunctionCallAdaptation adaptation)
-    {
-        CodeObject *target_code_object = fun.extract()->code_object.extract();
-        Value *caller_low = code_object->interpreter_frame_low(fp);
-        Value *destination = target_code_object->reserve_arguments(caller_low);
-        bind_positional_arguments(thread, fun, args, adaptation, destination);
-        link_managed_caller(fp, pc + instr_len, destination);
-        return {fun, destination};
-    }
-
     static ALWAYSINLINE void bind_keyword_arguments(
         ThreadState *thread, TValue<Function> fun,
         const KeywordCallInlineCache &cache, FunctionCallAdaptation adaptation,
@@ -5567,74 +5553,71 @@ namespace cl
         MUSTTAIL return raise_bare(ARGS);
     }
 
-    template <const BytecodeFormatInfo &Layout, Bytecode Op>
     [[nodiscard]] static Expected<void>
-    prepare_generic_call(Value &accumulator, ThreadState *thread, Value *fp,
-                         const uint8_t *&pc, CodeObject *&code_object,
-                         std::optional<BoundCall> &call)
+    validate_expanded_arguments(ThreadState *thread, Value *fp,
+                                CodeObject *code_object, ExpandedArguments args)
+    {
+        assert(args.positional.tuple.extract()->get_shape() ==
+               thread->get_exact_tuple_shape());
+        assert(args.keywords.extract()->get_shape() ==
+                   thread->get_exact_dict_string_key_shape() ||
+               args.keywords.extract()->get_shape() ==
+                   thread->get_exact_dict_general_shape());
+        publish_native_frame(thread, fp, code_object);
+        if(unlikely(args.keywords.extract()->get_shape() !=
+                    thread->get_exact_dict_string_key_shape()))
+            return Expected<void>::raise_exception(thread, L"TypeError",
+                                                   L"keywords must be strings");
+        return Expected<void>::ok();
+    }
+
+    template <const BytecodeFormatInfo &Layout, Bytecode Op>
+    static Expected<void>
+    resolve_generic_call(Value &accumulator, Value *fp, const uint8_t *&pc,
+                         CodeObject *&code_object, ThreadState *thread,
+                         Function *&function, DispatchTableEntry &entry)
     {
         constexpr bool method = Op == Bytecode::CallMethodPositional ||
-                                Op == Bytecode::CallMethodKeyword;
-        constexpr bool keyword =
-            Op == Bytecode::CallKeyword || Op == Bytecode::CallMethodKeyword;
-
-        constexpr size_t count_idx = method ? 1 : 2;
+                                Op == Bytecode::CallMethodKeyword ||
+                                Op == Bytecode::CallMethodExpanded;
         RegisterIndex callable_reg = read_operand<Layout, 0>(pc);
         ResolvedCallTarget target = CL_TRY(resolve_call_with_reentry(
             thread, fp, pc, code_object, accumulator, fp[callable_reg]));
-        RegisterIndex first_arg_reg;
-        if constexpr(method)
+        // Split function bindings always use the guarded path.
+        assert(!method || fp[callable_reg - 1].is_not_present());
+        if constexpr(Op == Bytecode::CallKeyword ||
+                     Op == Bytecode::CallMethodKeyword)
+            entry = op_bind_uncached_keyword;
+        else if constexpr(Op == Bytecode::CallExpanded ||
+                          Op == Bytecode::CallMethodExpanded)
         {
-            // Only a split function binding can supply a saved receiver, and
-            // that function resolves through the guarded fast path.
-            assert(fp[callable_reg - 1].is_not_present());
-            first_arg_reg = callable_reg - 2;
+            ExpandedArguments args = expanded_arguments(
+                fp, read_operand<Layout, 1>(pc), target.receiver);
+            CL_TRY(validate_expanded_arguments(thread, fp, code_object, args));
+            entry = op_bind_uncached_expanded;
         }
         else
         {
-            first_arg_reg = read_operand<Layout, 1>(pc);
+            uint32_t count = read_operand<Layout, method ? 1 : 2>(pc);
+            FunctionCallAdaptation kind = CL_TRY(checked_positional_adaptation(
+                thread, target.function,
+                count + !target.receiver.is_not_present()));
+            entry = positional_adaptation_entry(kind);
         }
-        uint32_t n_args = read_operand<Layout, count_idx>(pc);
-        PositionalCallArguments args{fp + first_arg_reg, n_args,
-                                     target.receiver};
-        if constexpr(keyword)
-        {
-            RegisterIndex first_kw_value_reg =
-                read_operand<Layout, count_idx + 1>(pc);
-            uint32_t n_kw_args = read_operand<Layout, count_idx + 2>(pc);
-            uint32_t keyword_names_idx =
-                read_operand<Layout, count_idx + 3>(pc);
-            CallTargetDescriptor binding{target.function, {}};
-            KeywordCallInlineCache named;
-            FunctionCallAdaptation adaptation = CL_TRY(build_keyword_call_plan(
-                thread, named, binding,
-                code_object->constant_table[keyword_names_idx].value(),
-                args.size(), n_kw_args));
-            call = prepare_keyword_call(
-                thread, fp, pc, code_object, target.function, named, adaptation,
-                args, first_kw_value_reg, keyword_names_idx, Layout.length());
-        }
-        else
-        {
-            FunctionCallAdaptation adaptation =
-                CL_TRY(checked_positional_adaptation(thread, target.function,
-                                                     args.size()));
-            call = prepare_positional_call(thread, fp, pc, code_object,
-                                           target.function, args,
-                                           Layout.length(), adaptation);
-        }
+        function = target.function.extract();
+        accumulator = target.receiver;
         return Expected<void>::ok();
     }
 
     template <const BytecodeFormatInfo &Layout, Bytecode Op>
     NOINLINE static INTERP_CC Value op_call_generic(PARAMS)
     {
-        std::optional<BoundCall> call;
-        INTERP_TRY((prepare_generic_call<Layout, Op>(accumulator, thread, fp,
-                                                     pc, code_object, call)));
-        MUSTTAIL return op_invoke_function(call->function.raw_value(),
-                                           call->arguments, nullptr, dispatch,
-                                           nullptr, thread);
+        Function *function;
+        DispatchTableEntry entry;
+        INTERP_TRY((resolve_generic_call<Layout, Op>(
+            accumulator, fp, pc, code_object, thread, function, entry)));
+        MUSTTAIL return entry(accumulator, fp, pc, function, code_object,
+                              thread);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -5714,50 +5697,6 @@ namespace cl
             std::bit_cast<CodeObject *>(&cache), thread);
     }
 
-    [[nodiscard]] static Expected<void>
-    validate_expanded_arguments(ThreadState *thread, Value *fp,
-                                CodeObject *code_object, ExpandedArguments args)
-    {
-        assert(args.positional.tuple.extract()->get_shape() ==
-               thread->get_exact_tuple_shape());
-        assert(args.keywords.extract()->get_shape() ==
-                   thread->get_exact_dict_string_key_shape() ||
-               args.keywords.extract()->get_shape() ==
-                   thread->get_exact_dict_general_shape());
-        publish_native_frame(thread, fp, code_object);
-        if(unlikely(args.keywords.extract()->get_shape() !=
-                    thread->get_exact_dict_string_key_shape()))
-            return Expected<void>::raise_exception(thread, L"TypeError",
-                                                   L"keywords must be strings");
-        return Expected<void>::ok();
-    }
-
-    template <const BytecodeFormatInfo &Layout>
-    [[nodiscard]] NOINLINE static Expected<void>
-    prepare_uncached_expanded_call(Value &accumulator, ThreadState *thread,
-                                   Value *fp, const uint8_t *&pc,
-                                   CodeObject *&code_object, Value callable,
-                                   std::optional<BoundCall> &call)
-    {
-        ResolvedCallTarget resolved = CL_TRY(resolve_call_with_reentry(
-            thread, fp, pc, code_object, accumulator, callable));
-        ExpandedArguments args = expanded_arguments(
-            fp, read_operand<Layout, 1>(pc), resolved.receiver);
-        CL_TRY(validate_expanded_arguments(thread, fp, code_object, args));
-        std::optional<ExpandedCallBindingPlan> plan;
-        if(args.positional.has_prefix() ||
-           !accepts_expanded_containers(resolved.function))
-        {
-            plan = CL_TRY(build_expanded_call_binding_plan(
-                thread, resolved.function, uint32_t(args.positional.size()),
-                args.keywords));
-        }
-        call = prepare_validated_expanded_call(
-            thread, fp, pc, code_object, resolved.function, args,
-            plan ? &*plan : nullptr, Layout.length());
-        return Expected<void>::ok();
-    }
-
     template <const BytecodeFormatInfo &Layout, Bytecode Op>
     NOINLINE static INTERP_CC Value op_call_expanded(PARAMS)
     {
@@ -5778,12 +5717,7 @@ namespace cl
             if(!target)
             {
                 assert(receiver.is_not_present());
-                std::optional<BoundCall> call;
-                INTERP_TRY(prepare_uncached_expanded_call<Layout>(
-                    accumulator, thread, fp, pc, code_object, callable, call));
-                MUSTTAIL return op_invoke_function(call->function.raw_value(),
-                                                   call->arguments, nullptr,
-                                                   dispatch, nullptr, thread);
+                MUSTTAIL return op_call_generic<Layout, Op>(ARGS);
             }
             populate_expanded_call_cache(thread, code_object, cache, *target,
                                          receiver);
@@ -5824,6 +5758,42 @@ namespace cl
         return Bytecode(*pc) == Bytecode::Wide16
                    ? expanded_operands<OperandWidth::Wide16>(pc)
                    : expanded_operands<OperandWidth::Wide32>(pc);
+    }
+
+    static Expected<void>
+    prepare_uncached_expanded_call(ThreadState *thread, Value *fp,
+                                   const uint8_t *pc, CodeObject *code_object,
+                                   TValue<Function> function, Value receiver,
+                                   std::optional<BoundCall> &call)
+    {
+        ExpandedOperands operands = expanded_operands(pc);
+        ExpandedArguments args =
+            expanded_arguments(fp, operands.containers, receiver);
+        std::optional<ExpandedCallBindingPlan> plan;
+        if(args.positional.has_prefix() ||
+           !accepts_expanded_containers(function))
+        {
+            plan = CL_TRY(build_expanded_call_binding_plan(
+                thread, function, uint32_t(args.positional.size()),
+                args.keywords));
+        }
+        call = prepare_validated_expanded_call(
+            thread, fp, pc, code_object, function, args,
+            plan ? &*plan : nullptr, operands.length);
+        return Expected<void>::ok();
+    }
+
+    INTERP_CC Value op_bind_uncached_expanded(PARAMS)
+    {
+        TValue<Function> function =
+            TValue<Function>::from_oop(static_cast<Function *>(dispatch));
+        dispatch = thread->active_dispatch();
+        std::optional<BoundCall> call;
+        INTERP_TRY(prepare_uncached_expanded_call(thread, fp, pc, code_object,
+                                                  function, accumulator, call));
+        MUSTTAIL return op_invoke_function(call->function.raw_value(),
+                                           call->arguments, nullptr, dispatch,
+                                           nullptr, thread);
     }
 
     template <ExpandedCallAdaptation Binding>
@@ -7223,6 +7193,41 @@ namespace cl
         return Bytecode(*pc) == Bytecode::Wide16
                    ? keyword_operands<OperandWidth::Wide16>(pc)
                    : keyword_operands<OperandWidth::Wide32>(pc);
+    }
+
+    // Keep the one-shot plan local. No cache mutation or borrowed pointer
+    // to the resolving handler's stack is needed across the first tail call.
+    static Expected<void>
+    prepare_uncached_keyword_call(ThreadState *thread, Value *fp,
+                                  const uint8_t *pc, CodeObject *code_object,
+                                  TValue<Function> function, Value receiver,
+                                  std::optional<BoundCall> &call)
+    {
+        KeywordOperands operands = keyword_operands(pc);
+        PositionalCallArguments args{fp + operands.first, operands.count,
+                                     receiver};
+        Value names = code_object->constant_table[operands.names].value();
+        KeywordCallInlineCache plan;
+        FunctionCallAdaptation kind = CL_TRY(build_keyword_call_plan(
+            thread, plan, {function, {}}, names, args.size(),
+            uint32_t(names.get_ptr<Tuple>()->size())));
+        call = prepare_keyword_call(thread, fp, pc, code_object, function, plan,
+                                    kind, args, operands.first_keyword,
+                                    operands.names, operands.length);
+        return Expected<void>::ok();
+    }
+
+    INTERP_CC Value op_bind_uncached_keyword(PARAMS)
+    {
+        TValue<Function> function =
+            TValue<Function>::from_oop(static_cast<Function *>(dispatch));
+        dispatch = thread->active_dispatch();
+        std::optional<BoundCall> call;
+        INTERP_TRY(prepare_uncached_keyword_call(thread, fp, pc, code_object,
+                                                 function, accumulator, call));
+        MUSTTAIL return op_invoke_function(call->function.raw_value(),
+                                           call->arguments, nullptr, dispatch,
+                                           nullptr, thread);
     }
 
     template <FunctionCallAdaptation Kind>

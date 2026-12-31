@@ -216,6 +216,9 @@ The Linux ARM64 check can run alongside stub development.
 - [x] Route ordinary and implicit binders through the second `musttail` to
   `op_invoke_function` on the managed stack. Save ordinary continuations
   after binding and recover the new FP from the vector even at zero arity.
+- [x] Route keyword construction and iterable helpers, special methods and
+  uncached calls through binder entries on the managed stack. Keep temporary
+  plans local and exercise failed validation and retry at the same site.
 - [x] Move automatic [tiering into `Enter`](single-stack-interpreter.md#tiering-in-enter)
   on the managed stack. Compile after clearing the frame and before the
   poll. Continue interpreting this invocation. Keep the native entry
@@ -241,10 +244,12 @@ The Linux ARM64 check can run alongside stub development.
   restore SP and attribute the error to the original PC in `x22`, including
   a wide instruction.
 - [ ] Switch cache entries and both mapping directions to the reservation
-  labels when enabling native-stack dispatch on each port. Switch the
-  second `musttail` to the native call stub for ordinary and implicit
-  binders. Check SP restoration and error attribution if entry fails
-  after the machine call.
+  labels when enabling native-stack dispatch on each port. Switch
+  direct binder selections too, including prepared calls, implicit calls,
+  `AddCallKeyword` and uncached calls. Test unwinding after an uncached
+  plan fails with the argument area reserved. Switch the second `musttail`
+  to the native call stub for ordinary and implicit binders. Check SP
+  restoration and error attribution if entry fails after the machine call.
 - [ ] With live native dispatch, verify the entry and resume polls, saved
   bytecode PC and tagged result. Check that the first traced instruction
   after `Enter` still reports the function entry. Update expectations
@@ -462,7 +467,7 @@ own address. On x86-64 the probe seeds the two nonempty reservation slots
 with sentinels to detect an unexpected marker copy. It restores the test
 stack from FP before returning to the harness.
 
-All eleven stubs passed on macOS ARM64 with Apple Clang 21 and GCC 16.2
+The original eleven stubs passed on macOS ARM64 with Apple Clang 21 and GCC 16.2
 and on macOS x86-64 with Apple Clang 21 under Rosetta. The Linux assembly
 was cross-assembled for both targets.
 
