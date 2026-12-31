@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Draft |
-| Implementation | Partial. Stage 1 regression tests and interpreter benchmarks complete. Port checks and standalone entry measurements remain. |
+| Implementation | Partial. Stage 1 regression tests and benchmarks complete. Port checks remain. |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
 | Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns walking and unwinding. The JIT owns compiled frames, maps and recovery. |
 | Validated against | [Design at 298bb202](https://github.com/runehol/clovervm/blob/298bb2022c3a2d0de73093b2ebada04256dbc0f7/doc/single-stack-interpreter.md) and [main at 7ed0c540](https://github.com/runehol/clovervm/commit/7ed0c5400b6af1f55ead562030c73b86fcecf644) (2026-12-31) |
@@ -79,7 +79,6 @@ Include a nested call in a keyword value for both functions and methods.
 - [x] Measure a [failed integer guard](#jit-side-exit-baseline) against
   normal compiled return and both interpreted controls. Check the resume PC.
   [PR #357](https://github.com/runehol/clovervm/pull/357).
-- [ ] Measure standalone native entry and verify the execution path.
 
 **Exit check.** The fixtures pass on the existing stack. Each port has
 a documented way to reach a handler with the expected SP and return slot.
