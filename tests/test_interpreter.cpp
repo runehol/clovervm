@@ -73,9 +73,7 @@ static bool clover_frame_chain_reaches_terminated_root(Value *fp, Value *root)
         if(fp == root)
         {
             return fp[FrameHeaderPreviousFpOffset].as.ptr == nullptr &&
-                   fp[FrameHeaderCompiledReturnPcOffset].as.ptr == nullptr &&
-                   fp[FrameHeaderReturnCodeObjectOffset].as.ptr == nullptr &&
-                   fp[FrameHeaderReturnPcOffset].as.ptr == nullptr;
+                   fp[FrameHeaderCompiledReturnPcOffset].as.ptr == nullptr;
         }
         fp = decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
     }
@@ -361,11 +359,11 @@ static Value run_truthiness_conversion(test::VmTestContext &test_context,
 }
 
 static Value *prepare_native_return_wrapper_frame(ThreadState *thread,
-                                                  const CodeObject &code)
+                                                  CodeObject &code)
 {
     Value *wrapper_fp =
         code.interpreter_frame_pointer(thread->clover_frame_frontier());
-    thread->link_native_entry_frame(wrapper_fp);
+    thread->link_native_entry_frame(wrapper_fp, &code);
     return wrapper_fp;
 }
 
@@ -378,10 +376,8 @@ static Value *prepare_clover_function_entry_adapter_frame(ThreadState *thread,
     Value *adapter_fp = prepare_native_return_wrapper_frame(thread, *adapter);
     adapter->clear_interpreter_parameter_padding(adapter_fp);
 
-    auto set_parameter = [adapter_fp, adapter](uint32_t parameter_idx,
-                                               Value value) {
-        int32_t fp_offset = int32_t(adapter->get_padded_n_parameters()) - 1 +
-                            FrameHeaderSize - int32_t(parameter_idx);
+    auto set_parameter = [adapter_fp](uint32_t parameter_idx, Value value) {
+        int32_t fp_offset = parameter_register(parameter_idx);
         adapter_fp[fp_offset] = value;
     };
     set_parameter(0, callable);
@@ -495,7 +491,7 @@ TEST(Interpreter, mixed_width_register_transfers_preserve_accumulator)
     auto run = [&](std::optional<RegisterIndex> result = std::nullopt) {
         CodeObject *code = context.compile_file(L"pass\n");
         code->n_temporaries = 32772;
-        code->interpreter_below_fp_slots = 32772;
+        code->interpreter_below_fp_slots = 32772 + FrameBelowFpSlots;
         code->code = {uint8_t(Bytecode::Enter), 4, 0x80,
                       uint8_t(Bytecode::LdaSmi), 42};
         append_wide(code, w16, Bytecode::Star, {-129});
@@ -8004,7 +8000,7 @@ target
         RegisterIndex callable = regs[0];
         RegisterIndex first_arg = regs[1];
         RegisterIndex survivor = regs[3];
-        builder.emit_mov(0, callable, 0).value();
+        builder.emit_mov(0, callable, parameter_register(0)).value();
         builder.emit_mov_smi(0, first_arg, 10).value();
         builder.emit_mov_smi(0, regs[2], 20).value();
         builder.emit_mov_smi(0, survivor, 42).value();
@@ -8432,10 +8428,10 @@ TEST(Interpreter, native_entry_links_survive_nested_reentry)
             EXPECT_EQ(fp, record.frame_pointer);
             EXPECT_EQ(Value::from_oop(code),
                       record.active_code_object_or_not_present);
-            EXPECT_EQ(observation.outer_code,
-                      adapter_fp[FrameHeaderReturnCodeObjectOffset]);
             Value *outer_fp = decode_frame_payload_ptr<Value *>(
                 adapter_fp[FrameHeaderPreviousFpOffset]);
+            EXPECT_EQ(observation.outer_code,
+                      outer_fp[FrameHeaderCodeObjectOffset]);
             EXPECT_LT(outer_fp, thread->clover_frame_sentinel());
             if(observation.visits++ == 0)
             {
@@ -8600,7 +8596,8 @@ TEST(Interpreter, return_exception_marker_to_native_requires_pending_exception)
 
     Value actual = run_interpreter(wrapper_fp, code_object, 0, thread);
     EXPECT_TRUE(actual.is_exception_marker());
-    EXPECT_EQ(caller_fp, thread->clover_frame_frontier());
+    EXPECT_EQ(code_object->interpreter_frame_low(caller_fp),
+              thread->clover_frame_frontier());
     EXPECT_EQ(caller_fp, thread->published_frame().frame_pointer);
     EXPECT_EQ(caller_code,
               thread->published_frame().active_code_object_or_not_present);
@@ -13442,7 +13439,7 @@ make_method_load_test_code(test::VmTestContext &context,
             builder
                 .allocate_constant(interned_string(context.thread(), attribute))
                 .value();
-        builder.emit_mov(0, pair[1], 0).value();
+        builder.emit_mov(0, pair[1], parameter_register(0)).value();
 
         JumpTarget handler(&builder);
         ExceptionTableRangeBuilder protected_load(&builder, handler);
@@ -13450,7 +13447,7 @@ make_method_load_test_code(test::VmTestContext &context,
         protected_load.close();
 
         JumpTarget return_receiver(&builder);
-        builder.emit_ldar(0, 1).value();
+        builder.emit_ldar(0, parameter_register(1)).value();
         builder.emit_jump_if_true(0, return_receiver).value();
         builder.emit_ldar(0, pair[0]).value();
         builder.emit_return(0).value();
@@ -13529,9 +13526,9 @@ TEST(Interpreter, load_method_pair_decodes_as_one_instruction)
     ASSERT_EQ(test.load_pc + 4, load.continuation_pc_offset());
     EXPECT_EQ(test.load_pc + 6, load.next_pc_offset());
     ASSERT_EQ(4u, load.operands().size());
-    EXPECT_EQ(test.pair_reg + 1, load.operands()[0].value);
+    EXPECT_EQ(test.pair_reg - 1, load.operands()[0].value);
     EXPECT_EQ(test.pair_reg, load.operands()[3].value);
-    int32_t pair_offset = test.code->frame_offset_for_register(test.pair_reg);
+    int32_t pair_offset = test.pair_reg;
     ASSERT_EQ(1u, load.sources().size());
     EXPECT_EQ(pair_offset - 1, load.sources()[0].frame_offset);
     ASSERT_EQ(3u, load.destinations().size());
@@ -13704,7 +13701,7 @@ with_property = WithProperty()
     uint32_t attr_name =
         attr_builder.allocate_constant(interned_string(thread, L"method"))
             .value();
-    attr_builder.emit_load_attr(0, 0, attr_name).value();
+    attr_builder.emit_load_attr(0, parameter_register(0), attr_name).value();
     attr_builder.emit_return(0).value();
     CodeObject *attr_code = attr_builder.finalize().value();
     StackRoot<TValue<Function>> load_attr(
@@ -13913,12 +13910,13 @@ make_method_call_test_code(test::VmTestContext &context, Bytecode opcode,
             uint32_t attr =
                 builder.allocate_constant(interned_string(thread, *attribute))
                     .value();
-            builder.emit_load_method(0, 0, attr, pair[0]).value();
+            builder.emit_load_method(0, parameter_register(0), attr, pair[0])
+                .value();
         }
         else
         {
-            builder.emit_mov(0, pair[0], 0).value();
-            builder.emit_mov(0, pair[1], 1).value();
+            builder.emit_mov(0, pair[0], parameter_register(0)).value();
+            builder.emit_mov(0, pair[1], parameter_register(1)).value();
         }
         for(uint32_t i = 0; i < n_pos_args; ++i)
         {
@@ -14006,16 +14004,14 @@ class ClassMethod:
         EXPECT_EQ(test.call_pc + (keyword ? 7 : 4),
                   instruction.next_pc_offset());
         ASSERT_EQ(keyword ? 4u : 3u, instruction.sources().size());
-        int32_t pair_offset =
-            test.code->frame_offset_for_register(test.pair_reg);
+        int32_t pair_offset = test.pair_reg;
         for(int32_t i = 0; i < 3; ++i)
         {
             EXPECT_EQ(pair_offset - i, instruction.sources()[i].frame_offset);
         }
         if(keyword)
         {
-            EXPECT_EQ(test.code->frame_offset_for_register(test.keyword_reg),
-                      instruction.sources()[3].frame_offset);
+            EXPECT_EQ(test.keyword_reg, instruction.sources()[3].frame_offset);
         }
         ASSERT_EQ(1u, instruction.destinations().size());
         EXPECT_TRUE(instruction.destinations()[0].is_accumulator());
@@ -14216,9 +14212,9 @@ static void check_return_continuation_roots(void *opaque, ThreadState *thread,
 
     EXPECT_EQ(accumulator, record.accumulator_or_not_present);
     EXPECT_EQ(Value::from_oop(code), record.active_code_object_or_not_present);
-    ASSERT_TRUE(code->has_continuation_slots());
-    Value *prefix = fp - code->get_interpreter_below_fp_slots() + 1;
-    EXPECT_EQ(record.frame_low(), prefix - 1);
+
+    Value *prefix = fp + FrameHeaderContinuationOffset;
+    EXPECT_EQ(record.frame_low(), code->interpreter_frame_low(fp));
     EXPECT_TRUE(prefix[0].is_smi());
     Value saved_operand = prefix[-1];
     ASSERT_TRUE(saved_operand.is_collectible_ptr());
@@ -14303,8 +14299,8 @@ inputs = (original, replacement)
     ASSERT_NE(rewrite.from->interpreted_pc_for_offset(offset),
               rewrite.to->interpreted_pc_for_offset(offset));
     Value *fp = prepare_native_return_wrapper_frame(thread, *rewrite.from);
-    std::fill(rewrite.from->interpreter_frame_low(fp), fp,
-              Value::not_present());
+    std::fill(rewrite.from->interpreter_frame_low(fp),
+              fp + FrameHeaderCodeObjectOffset, Value::not_present());
     context.vm().start_forcing_safepoints(
         cl::SafepointAction::ExplicitFullCollection);
 
@@ -14748,7 +14744,8 @@ True
                    interned_string(thread, L"no_slots"))))
             {
                 EXPECT_EQ(bytecode_length(Bytecode::Enter), pc_offset);
-                EXPECT_EQ(0u, code->get_interpreter_below_fp_slots());
+                EXPECT_EQ(FrameBelowFpSlots,
+                          code->get_interpreter_below_fp_slots());
                 ++observation.no_slot_calls;
                 if(observation.mode == test::ReclamationMode::Regular)
                     thread->get_machine()->request_collection(
@@ -14773,11 +14770,13 @@ True
             EXPECT_EQ(target, record.accumulator_or_not_present);
 
             uint32_t n_slots = code->get_interpreter_below_fp_slots();
-            ASSERT_TRUE(code->has_continuation_slots());
-            EXPECT_EQ(code->get_padded_n_ordinary_below_frame_slots() + 2,
+
+            EXPECT_EQ(code->get_padded_n_ordinary_below_frame_slots() +
+                          FrameBelowFpSlots,
                       n_slots);
             EXPECT_EQ(fp - n_slots, record.frame_low());
-            for(Value *slot = fp - n_slots; slot < fp; ++slot)
+            for(Value *slot = fp - n_slots;
+                slot < fp + FrameHeaderCodeObjectOffset; ++slot)
             {
                 EXPECT_EQ(Value::not_present(), *slot);
             }
@@ -14785,15 +14784,15 @@ True
             Value *caller_fp = decode_frame_payload_ptr<Value *>(
                 fp[FrameHeaderPreviousFpOffset]);
             CodeObject *caller =
-                fp[FrameHeaderReturnCodeObjectOffset].get_ptr<CodeObject>();
+                caller_fp[FrameHeaderCodeObjectOffset].get_ptr<CodeObject>();
             EXPECT_EQ(caller_fp - caller->get_interpreter_below_fp_slots(),
-                      fp + FrameHeaderSize + code->get_padded_n_parameters());
+                      fp + FrameAboveFpSlots + code->get_padded_n_parameters());
             RegisterIndex held_reg =
                 caller->get_local_scope_ptr()->lookup_slot_index_local(
                     interned_string(thread, L"held"));
             ASSERT_GE(held_reg, 0);
-            Value held = caller_fp[caller->frame_offset_for_register(held_reg)];
-            Value argument = fp[code->frame_offset_for_register(0)];
+            Value held = caller_fp[caller->register_for_scope_slot(held_reg)];
+            Value argument = fp[parameter_register(0)];
             ASSERT_TRUE(held.is_collectible_ptr());
             ASSERT_TRUE(argument.is_collectible_ptr());
 
@@ -14901,10 +14900,10 @@ True
             Value *caller_fp = decode_frame_payload_ptr<Value *>(
                 fp[FrameHeaderPreviousFpOffset]);
             auto *caller =
-                fp[FrameHeaderReturnCodeObjectOffset].get_ptr<CodeObject>();
+                caller_fp[FrameHeaderCodeObjectOffset].get_ptr<CodeObject>();
             const uint8_t *return_pc =
                 decode_frame_payload_ptr<const uint8_t *>(
-                    fp[FrameHeaderReturnPcOffset]);
+                    caller_fp[FrameHeaderSavedPcOffset]);
             if(observation.probes == 0)
             {
                 observation.caller_fp = caller_fp;
@@ -14914,9 +14913,9 @@ True
             EXPECT_EQ(observation.return_pc, return_pc);
             EXPECT_EQ(observation.probes++ == 0 ? Value::True()
                                                 : Value::False(),
-                      caller_fp[caller->frame_offset_for_register(0)]);
+                      caller_fp[parameter_register(0)]);
             EXPECT_EQ(caller_fp - caller->get_interpreter_below_fp_slots(),
-                      fp + FrameHeaderSize + code->get_padded_n_parameters());
+                      fp + FrameAboveFpSlots + code->get_padded_n_parameters());
             EXPECT_EQ(record.frame_low(),
                       fp - code->get_interpreter_below_fp_slots());
 
@@ -14924,7 +14923,7 @@ True
                 caller->get_local_scope_ptr()->lookup_slot_index_local(
                     interned_string(thread, L"held"));
             ASSERT_GE(held_reg, 0);
-            Value held = caller_fp[caller->frame_offset_for_register(held_reg)];
+            Value held = caller_fp[caller->register_for_scope_slot(held_reg)];
             ASSERT_TRUE(held.is_collectible_ptr());
             auto roots = cl::test::collect_thread_roots(*thread);
             EXPECT_TRUE(roots.contains(held.as.ptr));
@@ -14973,17 +14972,16 @@ static void check_truthiness_callback_roots(void *opaque, ThreadState *thread,
         return;
     Value *caller_fp =
         decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
-    ASSERT_TRUE(check.caller->has_continuation_slots());
-    Value *prefix =
-        caller_fp - check.caller->get_interpreter_below_fp_slots() + 1;
-    EXPECT_EQ(prefix - 1,
-              fp + FrameHeaderSize + code->get_padded_n_parameters());
+
+    Value *prefix = caller_fp + FrameHeaderContinuationOffset;
+    EXPECT_EQ(check.caller->interpreter_frame_low(caller_fp),
+              fp + FrameAboveFpSlots + code->get_padded_n_parameters());
     EXPECT_LE(record.frame_low(), prefix - 2);
     EXPECT_EQ(Value::from_smi(int64_t(TruthResultKind::Bool)), prefix[0]);
     EXPECT_EQ(check.saves_receiver ? check.receiver.value()
                                    : Value::not_present(),
               prefix[-1]);
-    EXPECT_EQ(check.receiver.value(), prefix[-2]);
+    EXPECT_EQ(check.receiver.value(), fp[parameter_register(0)]);
     auto roots = cl::test::collect_thread_roots(*thread);
     EXPECT_TRUE(roots.contains(check.receiver.value().as.ptr));
     ++check.observations;
@@ -15910,8 +15908,7 @@ static CodeObject *make_wide_truthiness_caller(test::VmTestContext &context,
         code->code.insert(code->code.end(), {uint8_t(Bytecode::Jump), 1, 0,
                                              uint8_t(Bytecode::Return)});
     }
-    append_wide(code, prefix, Bytecode::Ldar,
-                {code->frame_offset_for_register(0)});
+    append_wide(code, prefix, Bytecode::Ldar, {parameter_register(0)});
     uint32_t head = uint32_t(code->code.size());
     if(opcode == Bytecode::ToBool || opcode == Bytecode::ToBoolNot)
         append_wide(code, prefix, opcode, {cache});
@@ -15938,8 +15935,9 @@ static CodeObject *make_wide_truthiness_caller(test::VmTestContext &context,
     // attributed here even when validation runs in the continuation.
     code->exception_table.push_back(
         {head, head + 1, uint32_t(code->code.size())});
-    append_wide(code, prefix, Bytecode::DrainActiveExceptionInto, {-1});
-    append_wide(code, prefix, Bytecode::Ldar, {-1});
+    append_wide(code, prefix, Bytecode::DrainActiveExceptionInto,
+                {local_register(0)});
+    append_wide(code, prefix, Bytecode::Ldar, {local_register(0)});
     code->code.push_back(uint8_t(Bytecode::Return));
     code->source_offsets.resize(code->code.size());
     return code;
@@ -16038,7 +16036,7 @@ TEST(Interpreter, range_prep_errors_dispatch_from_the_instruction_start)
         {OperandWidth::Default, OperandWidth::Wide16, OperandWidth::Wide32})
     {
         SCOPED_TRACE(int(width));
-        RegisterIndex reg = width == OperandWidth::Default  ? -1
+        RegisterIndex reg = width == OperandWidth::Default  ? local_register(0)
                             : width == OperandWidth::Wide16 ? -129
                                                             : -32769;
         for(auto [opcode, bad_arg]: {std::pair{Bytecode::ForPrepRange1, 1},
@@ -16083,8 +16081,10 @@ TEST(Interpreter, range_prep_errors_dispatch_from_the_instruction_start)
             code->exception_table.push_back(
                 {start, start + 1, uint32_t(code->code.size())});
             append_wide(code, Bytecode::Wide32,
-                        Bytecode::DrainActiveExceptionInto, {-1});
-            append_wide(code, Bytecode::Wide32, Bytecode::Ldar, {-1});
+                        Bytecode::DrainActiveExceptionInto,
+                        {local_register(0)});
+            append_wide(code, Bytecode::Wide32, Bytecode::Ldar,
+                        {local_register(0)});
             code->code.push_back(uint8_t(Bytecode::Return));
             code->source_offsets.resize(code->code.size());
             Value error = thread->run_clovervm_code_object(code);
@@ -16129,8 +16129,10 @@ TEST(Interpreter, wide_checked_locals_and_cells_report_the_deleted_name)
         auto builder = make_cell_test_builder(context, 0);
         Scope *scope = builder.get_local_scope_ptr();
         scope->reserve_empty_slots(thread, 32768);
-        RegisterIndex slot = scope->register_slot_index_for_write(
-            thread, interned_string(thread, L"target"));
+        RegisterIndex slot = register_for_scope_slot(
+            scope->register_slot_index_for_write(
+                thread, interned_string(thread, L"target")),
+            builder.n_parameters());
         builder.emit_mov_smi(0, slot, 42).value();
         if(opcode == Bytecode::LoadCellChecked || opcode == Bytecode::DelCell)
         {
@@ -16169,8 +16171,10 @@ TEST(Interpreter, wide_local_error_dispatches_from_the_prefix)
     auto builder = make_cell_test_builder(context, 0);
     Scope *scope = builder.get_local_scope_ptr();
     scope->reserve_empty_slots(context.thread(), 128);
-    RegisterIndex slot = scope->register_slot_index_for_write(
-        context.thread(), interned_string(context.thread(), L"target"));
+    RegisterIndex slot = register_for_scope_slot(
+        scope->register_slot_index_for_write(
+            context.thread(), interned_string(context.thread(), L"target")),
+        builder.n_parameters());
     uint32_t start = builder.emit_load_local_checked(0, slot).value();
     builder.emit_return(0).value();
     JumpTarget handler(&builder);
@@ -16191,17 +16195,18 @@ TEST(Interpreter, cell_opcodes_box_and_update_slots)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
     auto builder = make_cell_test_builder(context);
-    uint32_t local =
+    RegisterIndex local = register_for_scope_slot(
         builder.get_local_scope_ptr()->register_slot_index_for_write(
-            thread, context.vm().get_or_create_interned_string_value(L"local"));
+            thread, context.vm().get_or_create_interned_string_value(L"local")),
+        builder.n_parameters());
     {
         CodeObjectBuilder::TemporaryReg alias(builder);
         CodeObjectBuilder::TemporaryReg results(builder, 6);
 
         builder.emit_lda_smi(0, 71).value();
-        builder.emit_make_cell(0, 0).value();
+        builder.emit_make_cell(0, parameter_register(0)).value();
         builder.emit_star(0, results[0]).value();
-        builder.emit_load_cell_checked(0, 0).value();
+        builder.emit_load_cell_checked(0, parameter_register(0)).value();
         builder.emit_star(0, results[1]).value();
 
         builder.emit_make_cell(0, local).value();
@@ -16273,8 +16278,11 @@ TEST(Interpreter, checked_cell_opcodes_report_the_binding_scope)
             uint32_t n_free = binding == Binding::WideFreeVar ? 129 : 1;
             if(is_free)
                 scope->reserve_empty_slots(thread, n_free - 1);
-            RegisterIndex slot = scope->register_slot_index_for_write(
-                thread, context.vm().get_or_create_interned_string_value(L"x"));
+            RegisterIndex slot = register_for_scope_slot(
+                scope->register_slot_index_for_write(
+                    thread,
+                    context.vm().get_or_create_interned_string_value(L"x")),
+                builder.n_parameters());
             StackRoot<TValue<Cell>> cell(
                 thread, thread->make_object_value<Cell>(Value::not_present()));
             StackRoot<Optional<TValue<Tuple>>> closure(
@@ -16490,7 +16498,7 @@ TEST_P(WideOperands, general_dict_probes_and_mutations)
         emit(Bytecode::Ldar, {hash});
         emit(Bytecode::DictProbeStart, {dict, generation, bucket});
         emit(Bytecode::DictProbeForInsert, {dict, bucket});
-        emit(Bytecode::Star, {-1});
+        emit(Bytecode::Star, {local_register(0)});
         emit(Bytecode::DictInsertNew,
              {dict, bucket, tombstone, hash, key, value});
     }
@@ -16499,24 +16507,24 @@ TEST_P(WideOperands, general_dict_probes_and_mutations)
     emit(Bytecode::DictProbeForLookup, {dict, bucket});
     emit(Bytecode::Star, {entry});
     emit(Bytecode::DictEntryKey, {dict});
-    emit(Bytecode::Star, {-2});
+    emit(Bytecode::Star, {local_register(1)});
     emit(Bytecode::DictEntryStillMatches,
          {dict, generation, bucket, entry, key});
-    emit(Bytecode::Star, {-3});
+    emit(Bytecode::Star, {local_register(2)});
     emit(Bytecode::MovSmi, {value, 777});
     emit(Bytecode::DictOverwriteEntry, {dict, entry, value});
     emit(Bytecode::Ldar, {entry});
     emit(Bytecode::DictEntryValue, {dict});
-    emit(Bytecode::Star, {-4});
+    emit(Bytecode::Star, {local_register(3)});
     emit(Bytecode::DictDeleteEntry, {dict, bucket});
     emit(Bytecode::Ldar, {bucket});
     emit(Bytecode::DictProbeAdvance, {dict});
-    emit(Bytecode::Star, {-5});
+    emit(Bytecode::Star, {local_register(4)});
     emit(Bytecode::MovSmi, {entry, 0});
     emit(Bytecode::DictNextEntry, {dict, entry, first - 8});
-    emit(Bytecode::Mov, {-6, first - 9});
-    emit(Bytecode::Mov, {-7, dict});
-    emit(Bytecode::CreateTuple, {-1, 7});
+    emit(Bytecode::Mov, {local_register(5), first - 9});
+    emit(Bytecode::Mov, {local_register(6), dict});
+    emit(Bytecode::CreateTuple, {local_register(0), 7});
     Value result = run();
     ASSERT_TRUE(has_native_layout<Tuple>(result));
     Tuple *values = native_cast<Tuple>(result);
@@ -16707,16 +16715,16 @@ collect
     RegisterIndex args = first - 2;
     RegisterIndex keywords = args - count;
     emit(Bytecode::CallPositional, {first, args, count, index});
-    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Star, {local_register(0)});
     emit(Bytecode::CallMethodPositional, {first, count, index + 1});
-    emit(Bytecode::Star, {-2});
+    emit(Bytecode::Star, {local_register(1)});
     emit(Bytecode::CallKeyword,
          {first, args, count, keywords, count, index, index});
-    emit(Bytecode::Star, {-3});
+    emit(Bytecode::Star, {local_register(2)});
     emit(Bytecode::CallMethodKeyword,
          {first, count, keywords, count, index, index + 1});
-    emit(Bytecode::Star, {-4});
-    emit(Bytecode::CreateTuple, {-1, 4});
+    emit(Bytecode::Star, {local_register(3)});
+    emit(Bytecode::CreateTuple, {local_register(0), 4});
     finish();
     for(int pass = 0; pass < 2; ++pass)
     {
@@ -16806,10 +16814,10 @@ pair
     emit(Bytecode::MovSmi, {first - 2, 4});
     emit(Bytecode::MovSmi, {first - 3, 2});
     emit(Bytecode::CallPositional, {first, first - 2, 2, index});
-    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Star, {local_register(0)});
     emit(Bytecode::CallMethodPositional, {first, 1, index + 1});
-    emit(Bytecode::Star, {-2});
-    emit(Bytecode::CreateTuple, {-1, 2});
+    emit(Bytecode::Star, {local_register(1)});
+    emit(Bytecode::CreateTuple, {local_register(0), 2});
     finish();
     for(int pass = 0; pass < 2; ++pass)
     {
@@ -16877,18 +16885,18 @@ Receiver()
     for(int i = 1; i <= 3; ++i)
         emit(Bytecode::MovSmi, {first - i, i});
     emit_special_method(Bytecode::CallSpecialMethod0, L"zero");
-    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Star, {local_register(0)});
     emit_special_method(Bytecode::CallSpecialMethod1, L"one");
-    emit(Bytecode::Star, {-2});
+    emit(Bytecode::Star, {local_register(1)});
     emit_special_method(Bytecode::CallSpecialMethod2, L"two");
-    emit(Bytecode::Star, {-3});
+    emit(Bytecode::Star, {local_register(2)});
     emit_special_method(Bytecode::CallSpecialMethod3, L"three");
-    emit(Bytecode::Star, {-4});
+    emit(Bytecode::Star, {local_register(3)});
     emit_special_method(Bytecode::CallSpecialMethod3, L"adapted");
-    emit(Bytecode::Star, {-5});
+    emit(Bytecode::Star, {local_register(4)});
     emit_special_method(Bytecode::CallSpecialMethod3, L"indirect");
-    emit(Bytecode::Star, {-6});
-    emit(Bytecode::CreateTuple, {-1, 6});
+    emit(Bytecode::Star, {local_register(5)});
+    emit(Bytecode::CreateTuple, {local_register(0), 6});
     finish();
     for(int pass = 0; pass < 2; ++pass)
     {
@@ -16914,15 +16922,15 @@ TEST_P(WideOperands, special_method_trusted_handlers)
     emit(Bytecode::LdaConstant, {0});
     emit(Bytecode::Star, {first});
     emit_special_method(Bytecode::CallSpecialMethod0, L"__neg__");
-    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Star, {local_register(0)});
     emit(Bytecode::MovSmi, {first - 1, 0});
     emit(Bytecode::CreateList, {first - 1, 1});
     emit(Bytecode::Star, {first});
     emit(Bytecode::MovSmi, {first - 2, 42});
     emit_special_method(Bytecode::CallSpecialMethod2, L"__setitem__");
     emit_special_method(Bytecode::CallSpecialMethod1, L"__getitem__");
-    emit(Bytecode::Star, {-2});
-    emit(Bytecode::CreateTuple, {-1, 2});
+    emit(Bytecode::Star, {local_register(1)});
+    emit(Bytecode::CreateTuple, {local_register(0), 2});
     finish();
     for(int pass = 0; pass < 2; ++pass)
     {
@@ -17043,7 +17051,7 @@ Probe()
             int32_t site = int32_t(expected.size());
             emit(Bytecode::LdaSmi, {first});
             emit(Bytecode(uint8_t(reg) + variant), {first, index + site});
-            emit(Bytecode::Star, {-1 - site});
+            emit(Bytecode::Star, {local_register(site)});
             expected.push_back(first + method);
             if(smi == Bytecode::Invalid)
                 continue;
@@ -17051,12 +17059,12 @@ Probe()
             ++site;
             emit(Bytecode::Ldar, {first});
             emit(Bytecode(uint8_t(smi) + variant), {rhs, index + site});
-            emit(Bytecode::Star, {-1 - site});
+            emit(Bytecode::Star, {local_register(site)});
             expected.push_back(rhs + method);
         }
     }
     ASSERT_EQ(44u, expected.size());
-    emit(Bytecode::CreateTuple, {-1, int32_t(expected.size())});
+    emit(Bytecode::CreateTuple, {local_register(0), int32_t(expected.size())});
     finish();
     for(int pass = 0; pass < 2; ++pass)
     {
@@ -17113,14 +17121,14 @@ TEST_P(WideBinaryOperators, arithmetic_smi_boundaries_and_promotion)
         emit(Bytecode::Star, {first});
         emit(Bytecode::LdaSmi, {right});
         emit(reg, {first, index + site});
-        emit(Bytecode::Star, {-1 - site});
+        emit(Bytecode::Star, {local_register(site)});
         ++site;
         emit(Bytecode::Ldar, {first});
         emit(smi, {right, index + site});
-        emit(Bytecode::Star, {-1 - site});
+        emit(Bytecode::Star, {local_register(site)});
         ++site;
     }
-    emit(Bytecode::CreateTuple, {-1, count});
+    emit(Bytecode::CreateTuple, {local_register(0), count});
     finish();
     for(int pass = 0; pass < 2; ++pass)
     {
@@ -17219,7 +17227,7 @@ TEST_P(WideBinaryOperators, fast_paths_skip_the_prefixed_continuation)
     emit(Bytecode::InPlaceAdd, {first, index + 1});
     emit(Bytecode::AddSmi, {immediate, index + 2});
     emit(Bytecode::InPlaceAddSmi, {42, index + 3});
-    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Star, {local_register(0)});
     int32_t i = 0;
     for(Bytecode opcode: {Bytecode::TestEqual, Bytecode::TestNotEqual,
                           Bytecode::TestLess, Bytecode::TestLessEqual,
@@ -17227,10 +17235,10 @@ TEST_P(WideBinaryOperators, fast_paths_skip_the_prefixed_continuation)
     {
         emit(Bytecode::LdaSmi, {8});
         emit(opcode, {first, index + 4 + i});
-        emit(Bytecode::Star, {-2 - i});
+        emit(Bytecode::Star, {local_register(1 + i)});
         ++i;
     }
-    emit(Bytecode::CreateTuple, {-1, 7});
+    emit(Bytecode::CreateTuple, {local_register(0), 7});
     Value result = run();
     ASSERT_TRUE(has_native_layout<Tuple>(result));
     Tuple *values = native_cast<Tuple>(result);
@@ -17247,12 +17255,12 @@ TEST_P(WideBinaryOperators, overflow_restores_accumulator_and_uses_wide_cache)
     code->constant_table.emplace_back(Value::from_smi(kMinSmi));
     emit(Bytecode::LdaConstant, {0});
     emit(Bytecode::AddSmi, {first, index});
-    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Star, {local_register(0)});
     emit(Bytecode::MovSmi, {first, first});
     emit(Bytecode::LdaConstant, {0});
     emit(Bytecode::Add, {first, index + 1});
-    emit(Bytecode::Star, {-2});
-    emit(Bytecode::CreateTuple, {-1, 2});
+    emit(Bytecode::Star, {local_register(1)});
+    emit(Bytecode::CreateTuple, {local_register(0), 2});
     finish();
     for(int pass = 0; pass < 2; ++pass)
     {
@@ -17307,14 +17315,14 @@ class Right:
     emit(Bytecode::LdaConstant, {0});
     emit(Bytecode::Star, {first});
     emit(Bytecode::InPlaceAddSmi, {first, index});
-    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Star, {local_register(0)});
     emit(Bytecode::LdaConstant, {1});
     emit(Bytecode::InPlaceAdd, {first, index + 1});
-    emit(Bytecode::Star, {-2});
+    emit(Bytecode::Star, {local_register(1)});
     emit(Bytecode::LdaConstant, {1});
     emit(Bytecode::TestLess, {first, index + 2});
-    emit(Bytecode::Star, {-3});
-    emit(Bytecode::CreateTuple, {-1, 3});
+    emit(Bytecode::Star, {local_register(2)});
+    emit(Bytecode::CreateTuple, {local_register(0), 3});
     finish();
     for(int pass = 0; pass < 2; ++pass)
     {
@@ -17465,15 +17473,15 @@ TEST_P(WideOperands, unary_smi_fast_paths_and_negation_overflow)
     code->constant_table.emplace_back(Value::from_smi(kMinSmi));
     emit(Bytecode::LdaSmi, {13});
     emit(Bytecode::Neg, {index});
-    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Star, {local_register(0)});
     emit(Bytecode::Pos, {index + 1});
-    emit(Bytecode::Star, {-2});
+    emit(Bytecode::Star, {local_register(1)});
     emit(Bytecode::Invert, {index + 2});
-    emit(Bytecode::Star, {-3});
+    emit(Bytecode::Star, {local_register(2)});
     emit(Bytecode::LdaConstant, {0});
     emit(Bytecode::Neg, {index + 3});
-    emit(Bytecode::Star, {-4});
-    emit(Bytecode::CreateTuple, {-1, 4});
+    emit(Bytecode::Star, {local_register(3)});
+    emit(Bytecode::CreateTuple, {local_register(0), 4});
     finish();
     for(int i = 0; i < 2; ++i)
     {
@@ -17559,15 +17567,15 @@ TEST_P(WideOperands, item_and_membership_sites_use_wide_operator_caches)
     emit(Bytecode::SetItem, {receiver, value, index});
     emit(Bytecode::Ldar, {key});
     emit(Bytecode::GetItem, {receiver, index + 1});
-    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Star, {local_register(0)});
     emit(Bytecode::Ldar, {receiver});
     emit(Bytecode::Contains, {value, index + 2});
-    emit(Bytecode::Star, {-2});
+    emit(Bytecode::Star, {local_register(1)});
     emit(Bytecode::Ldar, {key});
     emit(Bytecode::DelItem, {receiver, index + 3});
     emit(Bytecode::GetItemFrom, {receiver, key, index + 4});
-    emit(Bytecode::Star, {-3});
-    emit(Bytecode::CreateTuple, {-1, 3});
+    emit(Bytecode::Star, {local_register(2)});
+    emit(Bytecode::CreateTuple, {local_register(0), 3});
     finish();
     for(int i = 0; i < 2; ++i)
     {
@@ -17837,14 +17845,14 @@ TEST_P(WideOperands, global_cache_indices_expand_independently_of_the_name)
     ThreadState *thread = context.thread();
 
     emit(Bytecode::LdaGlobal, {0, index});
-    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Star, {local_register(0)});
     emit(Bytecode::LdaSmi, {42});
     emit(Bytecode::StaGlobal, {0, index});
     emit(Bytecode::LdaSmi, {73});
     emit(Bytecode::LdaGlobalTo, {0, index + 1, first});
-    emit(Bytecode::Star, {-2});
-    emit(Bytecode::Mov, {-3, first});
-    emit(Bytecode::CreateTuple, {-1, 3});
+    emit(Bytecode::Star, {local_register(1)});
+    emit(Bytecode::Mov, {local_register(2), first});
+    emit(Bytecode::CreateTuple, {local_register(0), 3});
 
     finish();
 
@@ -17944,9 +17952,9 @@ TEST_P(WideOperands, keyword_preparation_resumes_after_each_helper)
         emit(Bytecode::MergeCallKeywords, {callable, dest});
         emit(Bytecode::MovSmi, {value, 33});
         emit(Bytecode::AddCallKeyword, {callable, dest, index + 2, value});
-        emit(Bytecode::Mov, {-1 - i, dest});
+        emit(Bytecode::Mov, {local_register(i), dest});
     }
-    emit(Bytecode::CreateTuple, {-1, 2});
+    emit(Bytecode::CreateTuple, {local_register(0), 2});
     Value result = run();
     ASSERT_TRUE(has_native_layout<Tuple>(result));
     for(size_t i = 0; i < 2; ++i)
@@ -17979,7 +17987,7 @@ TEST(Interpreter, imports_read_wide_name_indices)
 TEST_P(WideOperands, prepared_frames_resume_after_each_call)
 {
     auto builder = make_cell_test_builder(context, ClassBodyParameterCount);
-    builder.emit_ldar(0, 1).value();
+    builder.emit_ldar(0, parameter_register(1)).value();
     builder.emit_return(0).value();
     code->constant_table.resize(index, Member<Value>(Value::None()));
     code->constant_table.emplace_back(
@@ -17987,11 +17995,11 @@ TEST_P(WideOperands, prepared_frames_resume_after_each_call)
     emit(Bytecode::MovSmi, {first, 10});
     emit(Bytecode::MovSmi, {first - 1, 42});
     emit(Bytecode::CreateClass, {index, first});
-    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Star, {local_register(0)});
     emit(Bytecode::MovSmi, {first - 1, 73});
     emit(Bytecode::CallCodeObject, {index, first, 2});
-    emit(Bytecode::Star, {-2});
-    emit(Bytecode::CreateTuple, {-1, 2});
+    emit(Bytecode::Star, {local_register(1)});
+    emit(Bytecode::CreateTuple, {local_register(0), 2});
     Value result = run();
     ASSERT_TRUE(has_native_layout<Tuple>(result));
     EXPECT_EQ(Value::from_smi(42),
@@ -18039,7 +18047,7 @@ TEST(Interpreter, wide_create_os_error_uses_the_dynamic_class_register)
         auto builder = make_cell_test_builder(context);
         {
             CodeObjectBuilder::TemporaryReg slots(builder, padding + 1);
-            builder.emit_ldar(0, 0).value();
+            builder.emit_ldar(0, parameter_register(0)).value();
             builder.emit_star(0, slots[padding]).value();
             builder.emit_lda_none(0).value();
             builder.emit_create_os_error(0, slots[padding]).value();
@@ -18111,7 +18119,7 @@ TEST(Interpreter, wide_constant_loads_and_function_creation)
             builder.set_n_freevars(1);
             builder.emit_copy_free_vars(0).value();
         }
-        builder.emit_ldar(0, 0).value();
+        builder.emit_ldar(0, parameter_register(0)).value();
         builder.emit_return(0).value();
         CodeObject *target = builder.finalize().value();
 
@@ -18186,10 +18194,15 @@ TEST(Interpreter, closure_creation_opcodes_share_code_and_keep_distinct_cells)
     ThreadState::ActivationScope activation(thread);
     auto builder = make_cell_test_builder(context);
     Scope *scope = builder.get_local_scope_ptr();
-    uint32_t first_free = scope->register_slot_index_for_write(
-        thread, context.vm().get_or_create_interned_string_value(L"first"));
-    uint32_t second_free = scope->register_slot_index_for_write(
-        thread, context.vm().get_or_create_interned_string_value(L"second"));
+    RegisterIndex first_free = register_for_scope_slot(
+        scope->register_slot_index_for_write(
+            thread, context.vm().get_or_create_interned_string_value(L"first")),
+        builder.n_parameters());
+    RegisterIndex second_free = register_for_scope_slot(
+        scope->register_slot_index_for_write(
+            thread,
+            context.vm().get_or_create_interned_string_value(L"second")),
+        builder.n_parameters());
     builder.set_n_freevars(2);
     builder.function_signature().first_default_slot = 0;
     builder.function_signature().default_presence_mask = 1;
@@ -18201,7 +18214,7 @@ TEST(Interpreter, closure_creation_opcodes_share_code_and_keep_distinct_cells)
         builder.emit_star(0, results[0]).value();
         builder.emit_load_cell_checked(0, second_free).value();
         builder.emit_star(0, results[1]).value();
-        builder.emit_mov(0, results[2], 0).value();
+        builder.emit_mov(0, results[2], parameter_register(0)).value();
         builder.emit_create_tuple(0, results[0], 4).value();
     }
     builder.emit_return(0).value();
@@ -18334,14 +18347,14 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
                                        0,
                                        uint8_t(Bytecode::Star0),
                                        uint8_t(Bytecode::Mov),
-                                       uint8_t(-2),
-                                       uint8_t(-1),
+                                       uint8_t(-6),
+                                       uint8_t(-5),
                                        uint8_t(Bytecode::Mov),
-                                       uint8_t(-3),
-                                       5,
+                                       uint8_t(-7),
+                                       2,
                                        uint8_t(Bytecode::CallCodeObject),
                                        1,
-                                       uint8_t(-2),
+                                       uint8_t(-6),
                                        2,
                                        uint8_t(Bytecode::CheckInitReturnedNone),
                                        uint8_t(Bytecode::Ldar0),
@@ -18353,11 +18366,11 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
                                        0,
                                        uint8_t(Bytecode::Star0),
                                        uint8_t(Bytecode::Mov),
-                                       uint8_t(-2),
-                                       5,
+                                       uint8_t(-6),
+                                       2,
                                        uint8_t(Bytecode::CallCodeObject),
                                        1,
-                                       uint8_t(-1),
+                                       uint8_t(-5),
                                        2,
                                        uint8_t(Bytecode::Return)};
         EXPECT_EQ(expected, plain_thunk->code);
@@ -18372,18 +18385,19 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
         builder.configure_positional_function(2);
         builder.function_signature().first_default_slot = 1;
         builder.function_signature().default_presence_mask = 1;
-        uint32_t captured_slot =
-            scope->register_slot_index_for_write(thread, captured_name);
+        RegisterIndex captured_slot = register_for_scope_slot(
+            scope->register_slot_index_for_write(thread, captured_name),
+            builder.n_parameters());
         builder.set_n_freevars(1);
         builder.emit_copy_free_vars(0).value();
         {
             CodeObjectBuilder::TemporaryReg fields(builder, is_init ? 2 : 3);
             builder.emit_load_cell_checked(0, captured_slot).value();
             builder.emit_star(0, fields[0]).value();
-            builder.emit_mov(0, fields[1], 1).value();
+            builder.emit_mov(0, fields[1], parameter_register(1)).value();
             if(!is_init)
             {
-                builder.emit_mov(0, fields[2], 0).value();
+                builder.emit_mov(0, fields[2], parameter_register(0)).value();
             }
             builder.emit_create_tuple(0, fields[0], is_init ? 2 : 3).value();
         }
@@ -18391,7 +18405,7 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
         {
             uint32_t name =
                 builder.allocate_constant(captured_name.raw_value()).value();
-            builder.emit_store_attr(0, 0, name).value();
+            builder.emit_store_attr(0, parameter_register(0), name).value();
             builder.emit_lda_none(0).value();
         }
         builder.emit_return(0).value();
@@ -18446,11 +18460,39 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
     }
 }
 
+TEST(Interpreter, each_call_replaces_the_suspended_bytecode_pc)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+def b(fail):
+    if fail: raise ValueError()
+    return 1
+def c(fail):
+    if fail: raise ValueError()
+    return 2
+def a(first, second):
+    try:
+        x = b(first)
+    except ValueError:
+        x = 10
+    try:
+        y = c(second)
+    except ValueError:
+        y = 20
+    return x + y
+assert a(False, False) == 3
+assert a(True, False) == 12
+assert a(False, True) == 21
+assert a(True, True) == 30
+True
+)"));
+}
+
 TEST(Interpreter, enter_clears_only_padded_slots_and_resume_preserves_them)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    for(uint32_t logical_slots: {0u, 1u, 2u, 3u, 8u})
+    for(uint32_t logical_slots: {0u, 1u, 2u, 3u, 8u, 65534u})
     {
         SCOPED_TRACE(logical_slots);
         TValue<String> name =
@@ -18473,29 +18515,35 @@ TEST(Interpreter, enter_clears_only_padded_slots_and_resume_preserves_them)
         Value *sentinel_fp = context.thread()->clover_frame_sentinel();
         Value *caller_low = sentinel_fp - 32;
         Value *fp = code->interpreter_frame_pointer(caller_low);
-        for(int32_t offset = -int32_t(padded_slots) - 1; offset < 6; ++offset)
+        for(int32_t offset = local_register(padded_slots); offset < 6; ++offset)
             fp[offset] = Value::from_smi(91);
-        context.thread()->link_native_entry_frame(fp);
+        context.thread()->link_native_entry_frame(fp, code);
         EXPECT_EQ(Value::from_smi(0),
                   run_interpreter(fp, code, 0, context.thread()));
         for(uint32_t index = 1; index <= padded_slots; ++index)
-            EXPECT_EQ(Value::not_present(), fp[-int32_t(index)]);
-        EXPECT_EQ(Value::from_smi(91), fp[-int32_t(padded_slots) - 1]);
+            EXPECT_EQ(Value::not_present(), fp[local_register(index - 1)]);
+        EXPECT_EQ(Value::from_smi(91), fp[local_register(padded_slots)]);
         EXPECT_EQ(sentinel_fp, context.thread()->clover_frame_frontier());
         EXPECT_EQ(encode_frame_payload_ptr(sentinel_fp), fp[0]);
-        for(int32_t offset = 1; offset < FrameHeaderSize; ++offset)
+        EXPECT_EQ(padded_slots + FrameBelowFpSlots,
+                  code->get_interpreter_below_fp_slots());
+        EXPECT_EQ(Value::from_oop(code), fp[FrameHeaderCodeObjectOffset]);
+        EXPECT_TRUE(fp[FrameHeaderSavedPcOffset].is_not_present());
+        EXPECT_TRUE(fp[FrameHeaderSavedOperandOffset].is_not_present());
+        EXPECT_TRUE(fp[FrameHeaderContinuationOffset].is_not_present());
+        for(int32_t offset = 1; offset < FrameAboveFpSlots; ++offset)
             EXPECT_TRUE(fp[offset].is_not_present());
-        for(int32_t offset = FrameHeaderSize; offset < 6; ++offset)
+        for(int32_t offset = FrameAboveFpSlots; offset < 6; ++offset)
             EXPECT_EQ(Value::from_smi(91), fp[offset]);
 
         if(padded_slots != 0)
         {
-            fp[-1] = Value::from_smi(73);
+            fp[local_register(0)] = Value::from_smi(73);
             EXPECT_EQ(Value::from_smi(0),
                       run_interpreter(fp, code,
                                       bytecode_length(Bytecode::Enter),
                                       context.thread()));
-            EXPECT_EQ(Value::from_smi(73), fp[-1]);
+            EXPECT_EQ(Value::from_smi(73), fp[local_register(0)]);
         }
     }
 }
