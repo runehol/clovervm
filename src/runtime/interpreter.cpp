@@ -2907,11 +2907,11 @@ namespace cl
     }
 
     [[nodiscard]] NOINLINE static Expected<DispatchTableEntry>
-    enter_exact_property_fget(ThreadState *thread, Value *&fp,
-                              const uint8_t *&pc, void *&dispatch,
-                              CodeObject *&code_object, Value &accumulator,
-                              Value getter, RegisterIndex reg,
-                              uint32_t instr_len)
+    prepare_exact_property_fget(ThreadState *thread, Value *&fp,
+                                const uint8_t *&pc, void *&dispatch,
+                                CodeObject *&code_object, Value &accumulator,
+                                Value getter, RegisterIndex reg,
+                                uint32_t instr_len)
     {
         auto cached_target = CL_TRY(resolve_call_target(thread, getter));
         ResolvedCallTarget target =
@@ -2924,9 +2924,16 @@ namespace cl
                 : CL_TRY(resolve_call_with_reentry(thread, fp, pc, code_object,
                                                    accumulator, getter));
 
-        return enter_resolved_positional_call(
-            thread, fp, pc, dispatch, code_object, accumulator, target.function,
-            {fp + reg, 1, target.receiver}, instr_len);
+        // A generic getter may have re-entered Python. Reload the object
+        // from its caller slot after resolution.
+        ImplicitCallArguments args =
+            ImplicitCallArguments::with_receiver(target.receiver, fp[reg]);
+        FunctionCallAdaptation adaptation =
+            CL_TRY(checked_positional_adaptation(thread, target.function,
+                                                 args.size()));
+        return Expected<DispatchTableEntry>::ok(prepare_implicit_call(
+            accumulator, fp, pc, dispatch, code_object, target.function, args,
+            pc + instr_len, adaptation));
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -2946,30 +2953,25 @@ namespace cl
         Value getter = plan.kind == AttributeReadPlanKind::ExactPropertyGet
                            ? native_cast<Property>(descriptor)->fget.raw_value()
                            : Value::None();
-        DispatchTableEntry jit_entry;
+        DispatchTableEntry binder;
         if(!getter.is_none())
         {
             INTERP_TRY(assign_dispatch_entry(
-                enter_exact_property_fget(thread, fp, pc, dispatch, code_object,
-                                          accumulator, getter, reg,
-                                          call_instr_len),
-                jit_entry));
+                prepare_exact_property_fget(thread, fp, pc, dispatch,
+                                            code_object, accumulator, getter,
+                                            reg, call_instr_len),
+                binder));
         }
         else
         {
-            Value args[] = {Value::from_oop(thread->class_of_value(receiver)),
-                            receiver, descriptor};
-            jit_entry = enter_function_frame_from_positional_args(
-                accumulator, thread, fp, pc, dispatch, code_object,
+            binder = prepare_implicit_call(
+                accumulator, fp, pc, dispatch, code_object,
                 TValue<Function>::from_value_assumed(plan.constant_or_getter),
-                {args + 2, 3}, call_instr_len, plan.adaptation);
+                {descriptor, receiver,
+                 Value::from_oop(thread->class_of_value(receiver))},
+                pc + call_instr_len, plan.adaptation);
         }
-        if(jit_entry != nullptr)
-        {
-            MUSTTAIL return jit_entry(ARGS);
-        }
-        START(0);
-        COMPLETE();
+        MUSTTAIL return binder(ARGS);
     }
 
     template <const BytecodeFormatInfo &Layout, AttributeReadMode Mode>
@@ -3037,20 +3039,17 @@ namespace cl
                     prepare_descriptor_get_call(thread, receiver, descriptor);
                 auto function =
                     TValue<Function>::from_value_assumed(call.getter);
-                Value args[] = {call.owner, call.object, call.descriptor};
-                // Preserve the managed return to FinishLoadMethod.
-                DispatchTableEntry jit_entry;
-                INTERP_TRY(assign_dispatch_entry(
-                    enter_resolved_positional_call(
-                        thread, fp, pc, dispatch, code_object, accumulator,
-                        function, {args + 2, 3}, Layout.entry_length()),
-                    jit_entry));
-                if(jit_entry != nullptr)
+                if(!function.extract()->accepts_positional_only_call_arity(3))
                 {
-                    MUSTTAIL return jit_entry(ARGS);
+                    MUSTTAIL return wrong_arity_error(ARGS);
                 }
-                START(0);
-                COMPLETE();
+                // Preserve the managed return to FinishLoadMethod.
+                DispatchTableEntry binder = prepare_implicit_call(
+                    accumulator, fp, pc, dispatch, code_object, function,
+                    {call.descriptor, call.object, call.owner},
+                    pc + Layout.entry_length(),
+                    function_call_adaptation_for_positional_call(function, 3));
+                MUSTTAIL return binder(ARGS);
             }
 
             Value result = with_interpreter_reentry(
