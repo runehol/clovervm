@@ -1179,6 +1179,18 @@ namespace cl
         return emit_operator(source_offset, Bytecode::ToBoolNot);
     }
 
+    Expected<uint32_t> CodeObjectBuilder::emit_call_prepared(
+        uint32_t source_offset, uint32_t function_idx,
+        RegisterIndex first_arg_reg, uint32_t argc)
+    {
+        assert_temporary_range(first_arg_reg, argc);
+        assert(native_cast<Function>(
+                   code_obj->constant_table[function_idx].value())
+                   ->call_signature.function.n_parameters == argc);
+        return emit_instruction(source_offset, Bytecode::CallPrepared,
+                                {function_idx, first_arg_reg, argc});
+    }
+
     Expected<uint32_t> CodeObjectBuilder::emit_call_code_object(
         uint32_t source_offset, uint32_t code_object_idx,
         RegisterIndex first_arg_reg, uint32_t argc)

@@ -18175,18 +18175,18 @@ TEST(Interpreter, imports_read_wide_name_indices)
 
 TEST_P(WideOperands, prepared_frames_resume_after_each_call)
 {
-    auto builder = make_cell_test_builder(context, ClassBodyParameterCount);
+    auto builder = make_cell_test_builder(context, 2);
     builder.emit_ldar(0, parameter_register(1)).value();
     builder.emit_return(0).value();
     code->constant_table.resize(index, Member<Value>(Value::None()));
     code->constant_table.emplace_back(
-        Value::from_oop(builder.finalize().value()));
+        builder.finalize_immortal_function(&context.vm()).value().raw_value());
     emit(Bytecode::MovSmi, {first, 10});
     emit(Bytecode::MovSmi, {first - 1, 42});
-    emit(Bytecode::CreateClass, {index, first});
+    emit(Bytecode::CallPrepared, {index, first, 2});
     emit(Bytecode::Star, {local_register(0)});
     emit(Bytecode::MovSmi, {first - 1, 73});
-    emit(Bytecode::CallCodeObject, {index, first, 2});
+    emit(Bytecode::CallPrepared, {index, first, 2});
     emit(Bytecode::Star, {local_register(1)});
     emit(Bytecode::CreateTuple, {local_register(0), 2});
     Value result = run();

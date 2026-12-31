@@ -5941,6 +5941,20 @@ namespace cl
     }
 
     template <const BytecodeFormatInfo &Layout>
+    static INTERP_CC Value op_call_prepared(PARAMS)
+    {
+        uint32_t idx = read_operand<Layout, 0>(pc);
+        Function *function =
+            native_cast<Function>(code_object->constant_table[idx].value());
+        assert((read_operand<Layout, 2>(pc) ==
+                function->call_signature.function.n_parameters));
+        // The source already includes the receiver, defaults and any packed
+        // *args and **kwargs. Only the physical order needs to change.
+        MUSTTAIL return op_adapt_fixed(Value::not_present(), fp, pc, function,
+                                       nullptr, thread);
+    }
+
+    template <const BytecodeFormatInfo &Layout>
     static INTERP_CC Value op_call_code_object(PARAMS)
     {
         uint32_t const_offset = read_operand<Layout, 0>(pc);
@@ -7474,6 +7488,13 @@ namespace cl
         {
             constexpr auto &layout =
                 bytecode_info(Bytecode::CallPositional).format_info(Width);
+            return {read_operand<layout, 1>(pc), read_operand<layout, 2>(pc),
+                    layout.length()};
+        }
+        if(read_opcode<Width>(pc) == Bytecode::CallPrepared)
+        {
+            constexpr auto &layout =
+                bytecode_info(Bytecode::CallPrepared).format_info(Width);
             return {read_operand<layout, 1>(pc), read_operand<layout, 2>(pc),
                     layout.length()};
         }

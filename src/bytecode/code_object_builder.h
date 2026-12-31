@@ -545,6 +545,10 @@ namespace cl
                                                   RegisterIndex hash_idx_reg);
         Expected<uint32_t> emit_to_bool(uint32_t source_offset);
         Expected<uint32_t> emit_to_bool_not(uint32_t source_offset);
+        Expected<uint32_t> emit_call_prepared(uint32_t source_offset,
+                                              uint32_t function_idx,
+                                              RegisterIndex first_arg_reg,
+                                              uint32_t argc);
         Expected<uint32_t> emit_call_code_object(uint32_t source_offset,
                                                  uint32_t code_object_idx,
                                                  RegisterIndex first_arg_reg,

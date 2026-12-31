@@ -271,6 +271,7 @@ CL_BYTECODE(CallExtension6, NativeTarget, Sequential, None, op_call_extension6)
 CL_BYTECODE(CallExtension7, NativeTarget, Sequential, None, op_call_extension7)
 CL_BYTECODE(CallRuntimeIntrinsic0, RuntimeIntrinsic, Sequential, None,
             op_call_runtime_intrinsic0)
+CL_BYTECODE(CallPrepared, CodeObjectCall, Sequential, None, op_call_prepared)
 CL_BYTECODE(CallCodeObject, CodeObjectCall, Sequential, None,
             op_call_code_object)
 CL_BYTECODE(ImportName, ImportName, Sequential, None, op_import_name)

@@ -554,6 +554,8 @@ namespace cl
 
             case Bytecode::CallPositional:
                 effects.source_register(0);
+                [[fallthrough]];
+            case Bytecode::CallPrepared:
                 if(effects.operand(2) != 0)
                 {
                     effects.source_register(1, effects.operand(2));
