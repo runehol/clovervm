@@ -176,8 +176,8 @@ Two adjacent logical registers hold the tuple and dict. With the current
 register encoding they are `fp[containers_reg]` and `fp[containers_reg - 1]`.
 The callable, optional receiver, and both containers stay in the caller. Both
 instructions encode a target register, the first transport register,
-and an expanded-call IC. The interpreter supplies the binder with a pointer
-to the first outgoing argument below the caller’s frame.
+and an expanded-call IC. After validation the binder reserves the outgoing
+argument vector below the caller’s frame.
 `CallExpanded` reads the callable from the target register. `CallMethodExpanded`
 also reads the receiver from the next logical register. The shared handler uses
 the container sizes for the argument counts and returns in the accumulator.
@@ -370,11 +370,11 @@ still execute, and their duplicate/mapping errors can precede the eventual
 non-string-key error at call entry. Partially constructed containers retain
 successfully appended/inserted entries until normal lifetime cleanup.
 
-## Expanded binding and collectors
+## Expanded binding and container reuse
 
 After resolving the target, shared call entry checks for exact string-keyed
 dict storage. General storage raises `TypeError("keywords must be strings")`.
-The check happens before collector reuse or plan lookup. Preparation has
+The check happens before container reuse or plan lookup. Preparation has
 already evaluated all argument sources.
 
 `build_expanded_call_binding_plan(function, positional_count, keywords)`
@@ -383,7 +383,7 @@ outgoing parameters:
 
 1. Mark positional formal slots filled. Visit keywords in insertion order
    and match formal names with native `string_eq`. Reject duplicate formal
-   fills and unmatched names without a collector.
+   fills and unmatched names without `**kwargs`.
 2. Reject excess positional arguments unless `*args` is present.
 3. Record defaults for unfilled slots and reject missing required arguments.
 
@@ -406,32 +406,53 @@ Each keyword destination corresponds to an incoming dict entry; unmatched
 entries use `UnmatchedKeyword`. Default slots identify values to read from the
 Function's current defaults tuple.
 
-`apply_expanded_call_binding_plan` constructs and roots collectors before
-writing outgoing parameters. It inserts leftover keywords with native
-string-keyed insertion, then copies positional and keyword values, current
-defaults, and collectors into the zero-based destination vector.
+`apply_expanded_call_binding_plan` constructs and roots any new
+tuple or dictionary before writing outgoing parameters. It inserts
+leftover keywords using native string-keyed insertion, then copies the
+positional and keyword values, current defaults and bound containers into
+the zero-based destination vector.
 
-| Collector action | Behavior |
+| `**kwargs` action | Behavior |
 |---|---|
 | `None` | No `**kwargs` parameter; unmatched keywords were rejected |
 | `ReuseTransport` | No keyword matched a named parameter; hand over the fresh transport dict |
 | `BuildLeftovers` | Some keywords matched named parameters; allocate a second fresh dict containing only unmatched entries |
 
 Transport is never consumed or pruned. Leftovers retain original key objects
-and relative order; all-matched keywords still produce a fresh empty collector.
-If a `*args` collector is present, application reuses the input tuple when it is
+and relative order; all-matched keywords still produce a fresh empty dict.
+If a `*args` parameter is present, application reuses the input tuple when it is
 exactly the required suffix, otherwise packs a new tuple of the remaining
 positional values.
 
 A signature exactly `(*args, **kwargs)` with no implicit receiver prefix takes
-the pure-collector path after the same call-entry shape check. It installs
+the direct entry after the same call-entry shape check. It installs
 both original containers directly without a binding plan or another dict.
 
 ## Expanded-call IC
 
-`ExpandedCallInlineCache` stores callable identity, the resolved Function,
-constructor lookup validity dependency where applicable, adapter mode, and a
-`unique_ptr` to one optional out-of-line entry:
+The opcode alone cannot select the entry. A method lookup can return the
+same function with or without a receiver. The cache checks both the callable
+guard and whether the method supplied a receiver. A miss resolves the
+function, discards the old plan and selects an entry.
+
+- `op_adapt_expanded_direct` requires exactly `(*args, **kwargs)` and no
+  receiver. An instance passed to its own `__call__` counts as a receiver.
+- `op_adapt_expanded_general` handles every other case. It consumes a plan
+  validated by the opcode before the tail call.
+
+`expanded_adaptation_entry(kind)` maps `ExpandedCallAdaptation::Direct` or
+`ExpandedCallAdaptation::General` to its handler. The cache stores only the
+entry pointer. Use `expanded_adaptation_kind(entry)` to recover the strategy
+from a populated cache.
+
+Both entries receive the effective receiver in the accumulator and borrow
+the caller's cache in the dispatch argument. They recover the container
+register and instruction length from the bytecode, reload the active
+dispatch table and reserve the vector. When an uncached call needs a plan,
+the same handler validates and applies it so its address never crosses a
+tail call.
+
+The cache owns at most one plan through a `unique_ptr`.
 
 ```cpp
 struct ExpandedCallCachedPlan {
@@ -441,18 +462,16 @@ struct ExpandedCallCachedPlan {
 };
 ```
 
-A target-guard miss resolves the target again and clears the subordinate plan,
-including after constructor lookup invalidation. The ordered keyword names
-retain their own references; keyword values and default values are never cached.
-Function code/signature immutability means no separate signature-version
-mechanism is needed.
+The cache retains the ordered keyword names. Each call reads the current
+values and defaults. The function's immutable signature needs no version
+check.
 
 For general binding, a hit requires matching total positional count,
 keyword count, and ordered key contents. `string_eq` accepts equal
 noninterned names. On a hit, apply the stored plan directly. On a miss,
 validate a local plan and construct the cache entry that retains the keyword
-names before applying the plan to callee slots. The call-entry shape check
-covers both cases.
+names before replacing the old plan. Invalid arguments leave the previous
+plan for the same guarded target intact.
 
 Replacement, cache clearing and CodeObject destruction discard the native
 entry. IC copies deep-copy entries because `BytecodeDecoder` snapshots the
@@ -493,9 +512,8 @@ Expanded methods pass an `ExpandedCallPositionalArguments` view containing the
 tuple and optional self prefix. `not_present` means no prefix, keeping `None` a
 valid receiver. The binder sees the total count, including self; application
 indexes the view without allocating a prepended tuple. If only self is consumed,
-the original tuple can become the varargs suffix. If the collector includes
-self, application packs a new tuple. Pure-collector direct handoff is restricted
-to calls without a prefix.
+the original tuple can become the varargs suffix. If `*args` includes self, application packs
+a new tuple.
 
 Ordinary instance calls look up `__call__` on the type MRO. A plain Function is
 cached by instance shape and the type's MRO shape-and-contents validity cell.
@@ -523,8 +541,8 @@ unwinding. Sources, builders, destinations, and iterator state remain rooted
 in managed registers/helper locals across callbacks.
 
 The expanded-call handler publishes the caller's live frame frontier. The resolved
-Function and optional receiver remain owned through collector allocation.
-Keyword matching and collector insertion use exact strings and execute no
+Function and optional receiver remain live while packing `*args` and `**kwargs`.
+Keyword matching and dictionary insertion use exact strings and execute no
 Python callbacks. Mapping preparation can still reenter the interpreter.
 
 Expanded calls currently resume in the interpreter from JIT code. Bytecode

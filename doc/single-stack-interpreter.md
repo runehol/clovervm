@@ -399,18 +399,22 @@ function because two closures can share code.
 
 At [cache construction](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L1304-L1339), use
 the guarded call shape and receiver-adjusted arity to select a reservation
-entry. On a hit the opcode can transfer directly.
+entry. Expanded calls also validate the dynamic arguments on hits.
 
-For cached positional and explicit keyword calls, `x23` borrows the
-caller-owned cache until binding finishes. Both [cache layouts](../src/bytecode/code_object.h)
+For cached positional, explicit keyword and expanded calls, `x23` borrows
+the caller-owned cache until binding finishes. All three [cache layouts](../src/bytecode/code_object.h)
 place the resolved function at the same offset, checked at compile time.
 A reservation stub can read it without decoding the cache index. The
-keyword binder also reads its destination plan through this pointer.
+keyword and expanded binders also read their plans through this pointer.
 Never pass a pointer to a handler's local plan across `musttail`.
 
-The positional cache occupies 48 bytes and the keyword cache 56 bytes.
-GC traces the function and guard references. The native entry encodes the
-binding strategy. Replace the entry and plan together after validation.
+The positional cache occupies 48 bytes. Keyword and expanded caches each
+occupy 56 bytes. GC traces the function and guard references. The native
+entry encodes the binding strategy. Expanded calls guard method receiver
+presence as well as the target. Only an exact `(*args, **kwargs)` signature without a receiver
+can take both containers directly. The general entry requires a plan
+validated against positional count and ordered keyword names before the
+first tail call.
 
 Uncached calls can use a generic entry. Revalidate dynamic keyword plans
 and keep temporary expanded-call plans separate from guarded cache entries.
@@ -459,7 +463,8 @@ alone cannot tell a native target which defaults the caller omitted.
 
 The [binding paths](function-call-adaptation.md) must guarantee **no Python
 re-entry or serviced safepoint from reservation through consumption**.
-Build local plans after reservation. [Expanded binding](../src/runtime/expanded_call.cpp#L149-L249)
+Validate local expanded plans before reservation.
+[Expanded binding](../src/runtime/expanded_call.cpp#L149-L249)
 can request collection while allocating the `*args` tuple or `**kwargs`
 dictionary. Compilation can also leave a request pending.
 
@@ -516,7 +521,8 @@ CL_RESERVATION(reserve_full,             bind_full)
 CL_RESERVATION(reserve_keyword_fixed,    bind_keyword_fixed)
 CL_RESERVATION(reserve_keyword_defaults, bind_keyword_defaults)
 CL_RESERVATION(reserve_keyword_full,     bind_keyword_full)
-CL_RESERVATION(reserve_expanded,         bind_expanded)
+CL_RESERVATION(reserve_expanded_direct,  bind_expanded_direct)
+CL_RESERVATION(reserve_expanded_general, bind_expanded_general)
 CL_RESERVATION(reserve_binary,           bind_binary)
 CL_RESERVATION(reserve_binary_reflected, bind_binary_reflected)
 CL_RESERVATION(reserve_descriptor,       bind_descriptor)

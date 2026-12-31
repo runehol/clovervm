@@ -144,6 +144,10 @@ tests covering collection, native re-entry and side exits.
   and explicit keyword calls. Check the shared function offset, keyword
   plan copying, GC repair, failed replacement and reuse after JIT publication.
   Keep uncached keyword plans local to the generic handler.
+- [x] Select the [expanded entry](function-call-adaptation.md#expanded-call-ic)
+  by signature and receiver presence. Validate keyword storage and any
+  binding plan before reservation. Test receiver changes on the same
+  function, callable instances, plan reuse after errors and cache copies.
 
 **Exit check.** Run the interpreter and AArch64 JIT suites while frames
 still live on the managed stack. Compare the same functions across tiers,
@@ -421,6 +425,30 @@ of the middle pair. Positive percentages mean higher throughput.
 Geometric mean throughput fell 0.8% and 0.7% respectively. Keyword calls
 with defaults lost about 3% in both comparisons. The measurements cover
 the whole binary and cannot isolate instruction scheduling or placement.
+
+### Stage 2 expanded adaptation entries
+
+Compared with `9217ba4d` on macOS ARM64, Release with JIT off. Each binary
+ran under the shared lock for three repetitions with a one-second minimum.
+Times are median CPU microseconds per 100,000 calls. Positive changes mean
+higher throughput. The last two rows are ordinary call controls.
+
+| ExpandedCall benchmark | Before (µs) | After (µs) | Speed change |
+|---|---:|---:|---:|
+| Tuple | 2912.6 | 2744.5 | +6.1% |
+| Keywords3 | 4469.2 | 4923.4 | -9.2% |
+| Mixed | 6455.0 | 6480.0 | -0.4% |
+| CollectBoth | 3153.7 | 2863.1 | +10.1% |
+| MethodFunction | 3234.5 | 3251.7 | -0.5% |
+| Method | 3505.8 | 3518.7 | -0.4% |
+| TupleDirect | 895.5 | 882.3 | +1.5% |
+| Keywords3Direct | 1048.0 | 1106.4 | -5.3% |
+
+Geometric mean throughput rose 0.8% across the six expanded cases.
+`CollectBoth` uses the direct entry, which generated no native frame.
+The general entry used 64 bytes of native stack. `Keywords3` lost 9.2%
+throughput across the two builds. Its ordinary keyword control also lost
+5.3%, so the timings alone cannot isolate the cost of expanded dispatch.
 
 ### Native callback baseline
 
