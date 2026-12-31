@@ -80,7 +80,7 @@ namespace cl
         for(Dict::EntryView entry: *keywords.extract())
         {
             auto key = TValue<String>::from_value_unchecked(entry.key);
-            uint32_t destination = ExpandedCallBindingPlan::UnmatchedKeyword;
+            int32_t destination = UnmatchedKeyword;
             for(size_t idx = 0; idx < remap.size(); ++idx)
             {
                 TValue<String> name =
@@ -92,7 +92,7 @@ namespace cl
                 }
             }
 
-            if(destination == ExpandedCallBindingPlan::UnmatchedKeyword)
+            if(destination < 0)
             {
                 if(!signature.has_kwargs())
                 {
@@ -102,7 +102,7 @@ namespace cl
             }
             else
             {
-                assert(destination < signature.n_parameters);
+                assert(uint32_t(destination) < signature.n_parameters);
                 if(filled[destination])
                 {
                     return Expected<ExpandedCallBindingPlan>::raise_exception(
@@ -197,8 +197,7 @@ namespace cl
             for(Dict::EntryView entry: *keywords.extract())
             {
                 assert(keyword_idx < plan.keyword_destinations.size());
-                if(plan.keyword_destinations[keyword_idx++] ==
-                   ExpandedCallBindingPlan::UnmatchedKeyword)
+                if(plan.keyword_destinations[keyword_idx++] < 0)
                 {
                     collector.value().value().extract()->string_keyed_insert(
                         thread, TValue<String>::from_value_unchecked(entry.key),
@@ -217,8 +216,8 @@ namespace cl
         for(Dict::EntryView entry: *keywords.extract())
         {
             assert(keyword_idx < plan.keyword_destinations.size());
-            uint32_t slot = plan.keyword_destinations[keyword_idx++];
-            if(slot != ExpandedCallBindingPlan::UnmatchedKeyword)
+            int32_t slot = plan.keyword_destinations[keyword_idx++];
+            if(slot >= 0)
             {
                 destination[slot] = entry.value;
             }

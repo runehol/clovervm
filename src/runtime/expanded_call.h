@@ -2,6 +2,7 @@
 #define CL_EXPANDED_CALL_H
 
 #include "builtin_types/tuple.h"
+#include "object_model/function_call_adaptation.h"
 #include "object_model/member.h"
 #include "object_model/typed_value.h"
 #include <cstddef>
@@ -51,9 +52,7 @@ namespace cl
     // Reference-free binding decisions shared by temporary and cached plans.
     struct ExpandedCallBindingPlan
     {
-        static constexpr uint32_t UnmatchedKeyword = UINT32_MAX;
-
-        std::vector<uint32_t> keyword_destinations;
+        std::vector<int32_t> keyword_destinations;
         std::vector<uint32_t> default_slots;
         KwargsAction kwargs_action = KwargsAction::None;
     };

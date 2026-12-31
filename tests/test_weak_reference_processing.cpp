@@ -198,9 +198,9 @@ namespace
             keyword.code_object = old_code;
             keyword.n_pos_args = 3;
             keyword.n_kw_args = 2;
-            keyword.keyword_dest_regs = std::make_unique<int32_t[]>(2);
-            keyword.keyword_dest_regs[0] = -2;
-            keyword.keyword_dest_regs[1] = -3;
+            keyword.keyword_destinations = std::make_unique<int32_t[]>(2);
+            keyword.keyword_destinations[0] = 0;
+            keyword.keyword_destinations[1] = 1;
             caches.expanded_call_caches.resize(1);
             auto &expanded = caches.expanded_call_caches[0];
             expanded.guard = call.guard;
@@ -289,7 +289,7 @@ TEST_F(WeakReferenceProcessing, RepairsAllCacheFamiliesWithoutOwnershipChanges)
     property.plan.kind = AttributeReadPlanKind::ExactPropertyGet;
     caches.attribute_read_caches.push_back(property);
     auto *keyword_storage =
-        caches.keyword_call_caches[0].keyword_dest_regs.get();
+        caches.keyword_call_caches[0].keyword_destinations.get();
     auto *plan = caches.expanded_call_caches[0].binding_plan.get();
     rewrite_cache_targets();
     for(size_t idx = 0; idx < caches.attribute_read_caches.size(); ++idx)
@@ -345,8 +345,8 @@ TEST_F(WeakReferenceProcessing, RepairsAllCacheFamiliesWithoutOwnershipChanges)
     EXPECT_EQ(new_function, keyword.function);
     EXPECT_EQ(new_code, keyword.code_object);
     EXPECT_EQ(new_cell, keyword.guard.validity_cell);
-    EXPECT_EQ(keyword_storage, keyword.keyword_dest_regs.get());
-    EXPECT_EQ(-3, keyword.keyword_dest_regs[1]);
+    EXPECT_EQ(keyword_storage, keyword.keyword_destinations.get());
+    EXPECT_EQ(1, keyword.keyword_destinations[1]);
     EXPECT_EQ(2, keyword.n_kw_args);
     const auto &expanded = caches.expanded_call_caches[0];
     EXPECT_EQ(call.guard.identity, expanded.guard.identity);
@@ -455,7 +455,7 @@ TEST_F(WeakReferenceProcessing, FullCacheClearIncludesKeywordAndExpandedEntries)
     EXPECT_EQ(nullptr, keyword.function);
     EXPECT_EQ(nullptr, keyword.code_object);
     EXPECT_EQ(nullptr, keyword.guard.validity_cell);
-    EXPECT_EQ(nullptr, keyword.keyword_dest_regs);
+    EXPECT_EQ(nullptr, keyword.keyword_destinations);
     EXPECT_EQ(UINT16_MAX, keyword.n_pos_args);
     EXPECT_EQ(ReceiverBinding::None, keyword.receiver_binding);
     EXPECT_EQ(CallTargetGuardKind::Empty, keyword.guard.kind);

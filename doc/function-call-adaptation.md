@@ -117,7 +117,7 @@ surrounding expressions.
 
 | Tier | Work after successful validation |
 |---|---|
-| `FixedArity` | Copy prepared positional arguments directly into callee slots |
+| `FixedArity` | Copy positional arguments into the outgoing vector |
 | `Defaultable` | Fill missing defaults before entry |
 | `Full` | Fill defaults and initialize `*args` and/or `**kwargs` |
 
@@ -129,11 +129,11 @@ packs extra positional arguments into a tuple.
 constructor lookup validity dependency. It stores the resolved Function,
 CodeObject, and adaptation tier.
 
-`KeywordCallInlineCache` adds an encoded destination for each explicit keyword,
-`default_fill_start_slot`, and keyword count. Names are fixed by the call-site
-constant, so there is no dynamic keyword-name guard. Encoded destination zero
-means insert into the keyword collector; real destinations cannot be zero
-because `fp[0]` is frame-header storage.
+`KeywordCallInlineCache` stores a zero-based parameter index for each
+explicit keyword, plus `default_fill_start_slot` and the keyword count.
+The call-site constant fixes the names. Both explicit and expanded calls
+use `UnmatchedKeyword` (`-1`) for entries collected by `**kwargs`.
+Index zero always names the first parameter.
 
 On a keyword miss, the runtime validates a local candidate before replacing the
 live cache. It rejects excess positional arguments, resolves names through the
@@ -383,8 +383,7 @@ The builder's filled-slot scratch uses `absl::InlinedVector<bool, 16>`.
 
 ```cpp
 struct ExpandedCallBindingPlan {
-    static constexpr uint32_t UnmatchedKeyword = UINT32_MAX;
-    std::vector<uint32_t> keyword_destinations;
+    std::vector<int32_t> keyword_destinations;
     std::vector<uint32_t> default_slots;
     KwargsAction kwargs_action;
 };

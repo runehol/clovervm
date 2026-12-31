@@ -79,8 +79,7 @@ def f(a, b=2, *args, c, d=4, **rest): pass
 )");
     auto result = build(1);
     ASSERT_FALSE(result.has_exception());
-    EXPECT_EQ((std::vector<uint32_t>{
-                  3, ExpandedCallBindingPlan::UnmatchedKeyword, 1}),
+    EXPECT_EQ((std::vector<int32_t>{3, UnmatchedKeyword, 1}),
               result.value().keyword_destinations);
     EXPECT_EQ((std::vector<uint32_t>{4}), result.value().default_slots);
     EXPECT_EQ(KwargsAction::BuildLeftovers, result.value().kwargs_action);
@@ -116,7 +115,7 @@ def f(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q=17, r=18): pass
 )");
     auto result = build(16);
     ASSERT_FALSE(result.has_exception());
-    EXPECT_EQ((std::vector<uint32_t>{17}), result.value().keyword_destinations);
+    EXPECT_EQ((std::vector<int32_t>{17}), result.value().keyword_destinations);
     EXPECT_EQ((std::vector<uint32_t>{16}), result.value().default_slots);
 
     expect_type_error(build(18), L"invalid keyword argument");
@@ -167,9 +166,8 @@ def f(a=1, **rest): pass
 )");
     auto result = build(0);
     ASSERT_FALSE(result.has_exception());
-    EXPECT_EQ(
-        (std::vector<uint32_t>{ExpandedCallBindingPlan::UnmatchedKeyword}),
-        result.value().keyword_destinations);
+    EXPECT_EQ((std::vector<int32_t>{UnmatchedKeyword}),
+              result.value().keyword_destinations);
     EXPECT_EQ((std::vector<uint32_t>{0}), result.value().default_slots);
     EXPECT_EQ(KwargsAction::ReuseTransport, result.value().kwargs_action);
     result = build(1);
@@ -199,7 +197,7 @@ def f(a, **rest): pass
 )");
     auto result = build(0);
     ASSERT_FALSE(result.has_exception());
-    EXPECT_EQ((std::vector<uint32_t>{0}), result.value().keyword_destinations);
+    EXPECT_EQ((std::vector<int32_t>{0}), result.value().keyword_destinations);
     EXPECT_EQ(KwargsAction::BuildLeftovers, result.value().kwargs_action);
 }
 
@@ -211,9 +209,8 @@ def f(a, /, **rest): pass
 )");
     auto result = build(1);
     ASSERT_FALSE(result.has_exception());
-    EXPECT_EQ(
-        (std::vector<uint32_t>{ExpandedCallBindingPlan::UnmatchedKeyword}),
-        result.value().keyword_destinations);
+    EXPECT_EQ((std::vector<int32_t>{UnmatchedKeyword}),
+              result.value().keyword_destinations);
     EXPECT_EQ(KwargsAction::ReuseTransport, result.value().kwargs_action);
 }
 
@@ -234,7 +231,7 @@ def f(a=1, *, b, c=3): pass
 )");
     auto result = build(0);
     ASSERT_FALSE(result.has_exception());
-    EXPECT_EQ((std::vector<uint32_t>{1}), result.value().keyword_destinations);
+    EXPECT_EQ((std::vector<int32_t>{1}), result.value().keyword_destinations);
     EXPECT_EQ((std::vector<uint32_t>{0, 2}), result.value().default_slots);
     EXPECT_EQ(KwargsAction::None, result.value().kwargs_action);
 }
@@ -251,7 +248,7 @@ del d['removed']
               keywords().extract()->get_shape());
     auto result = build(0);
     ASSERT_FALSE(result.has_exception());
-    EXPECT_EQ((std::vector<uint32_t>{1, 0}),
+    EXPECT_EQ((std::vector<int32_t>{1, 0}),
               result.value().keyword_destinations);
 }
 
@@ -268,7 +265,7 @@ def f(a): pass
                                               Value::from_smi(5));
     auto success = build(0);
     ASSERT_FALSE(success.has_exception());
-    EXPECT_EQ((std::vector<uint32_t>{0}), success.value().keyword_destinations);
+    EXPECT_EQ((std::vector<int32_t>{0}), success.value().keyword_destinations);
     expect_type_error(build(1), L"invalid keyword argument");
     context.thread()->clear_pending_exception();
     EXPECT_EQ(1u, keywords().extract()->size());

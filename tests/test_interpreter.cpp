@@ -1434,6 +1434,21 @@ check(obj.collect, obj)
 )"));
 }
 
+TEST(Interpreter, keyword_cache_distinguishes_parameter_zero_from_kwargs)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+def f(a, **kw):
+    return a, kw
+
+def invoke(value):
+    return f(a=value, x=value + 1)
+
+assert invoke(1) == (1, {'x': 2})
+invoke(3) == (3, {'x': 4})
+)"));
+}
+
 TEST(Interpreter, function_keyword_call_rejects_keyword_only_as_positional)
 {
     expect_python_error(L"def f(a, *, b=2):\n"
@@ -7790,13 +7805,13 @@ def invoke(obj):
     EXPECT_EQ(shape.get(), cache.guard.identity);
     ASSERT_NE(nullptr, cache.guard.validity_cell);
     EXPECT_EQ(ReceiverBinding::PrependCallable, cache.receiver_binding);
-    const int32_t *destinations = cache.keyword_dest_regs.get();
+    const int32_t *destinations = cache.keyword_destinations.get();
     ASSERT_NE(nullptr, destinations);
 
     EXPECT_EQ(Value::from_smi(23), context.thread()->call_clovervm_function(
                                        invoke.value(), global(L"second")));
     // A miss allocates the replacement table before releasing this one.
-    EXPECT_EQ(destinations, cache.keyword_dest_regs.get());
+    EXPECT_EQ(destinations, cache.keyword_destinations.get());
 }
 
 TEST(Interpreter, instance_call_forms_and_inherited_invalidation)

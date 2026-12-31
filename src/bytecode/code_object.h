@@ -440,20 +440,20 @@ namespace cl
                 return *this;
             }
 
-            std::unique_ptr<int32_t[]> cloned_keyword_dest_regs;
-            if(other.keyword_dest_regs != nullptr)
+            std::unique_ptr<int32_t[]> cloned_keyword_destinations;
+            if(other.keyword_destinations != nullptr)
             {
-                cloned_keyword_dest_regs =
+                cloned_keyword_destinations =
                     std::make_unique<int32_t[]>(other.n_kw_args);
-                std::copy_n(other.keyword_dest_regs.get(), other.n_kw_args,
-                            cloned_keyword_dest_regs.get());
+                std::copy_n(other.keyword_destinations.get(), other.n_kw_args,
+                            cloned_keyword_destinations.get());
             }
 
             guard = other.guard;
             function = other.function;
             code_object = other.code_object;
             receiver_binding = other.receiver_binding;
-            keyword_dest_regs = std::move(cloned_keyword_dest_regs);
+            keyword_destinations = std::move(cloned_keyword_destinations);
             default_fill_start_slot = other.default_fill_start_slot;
             n_pos_args = other.n_pos_args;
             n_kw_args = other.n_kw_args;
@@ -468,7 +468,7 @@ namespace cl
         CallTargetGuard guard;
         Function *function = nullptr;
         CodeObject *code_object = nullptr;
-        std::unique_ptr<int32_t[]> keyword_dest_regs;
+        std::unique_ptr<int32_t[]> keyword_destinations;
         uint16_t default_fill_start_slot = 0;
         uint16_t n_pos_args = UINT16_MAX;
         uint16_t n_kw_args = 0;

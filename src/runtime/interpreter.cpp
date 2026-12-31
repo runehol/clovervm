@@ -61,8 +61,6 @@
 
 namespace cl
 {
-    static constexpr int32_t KeywordDestKwargsDict = 0;
-
     static int64_t count_redundant_sign_bits(int64_t value)
     {
         uint64_t magnitude_bits = value < 0 ? ~static_cast<uint64_t>(value)
@@ -1345,7 +1343,7 @@ namespace cl
                                 const CallTargetDescriptor &target,
                                 uint32_t n_pos_args, uint32_t n_kw_args,
                                 uint32_t default_fill_start_slot,
-                                std::unique_ptr<int32_t[]> keyword_dest_regs)
+                                std::unique_ptr<int32_t[]> keyword_destinations)
     {
         TValue<Function> fun = target.function;
         cache.guard = target.guard;
@@ -1374,7 +1372,7 @@ namespace cl
         {
             cache.adaptation = FunctionCallAdaptation::Defaultable;
         }
-        cache.keyword_dest_regs = std::move(keyword_dest_regs);
+        cache.keyword_destinations = std::move(keyword_destinations);
     }
 
     static uint32_t
@@ -1417,7 +1415,7 @@ namespace cl
             filled[idx] = true;
         }
 
-        std::unique_ptr<int32_t[]> keyword_dest_regs =
+        std::unique_ptr<int32_t[]> keyword_destinations =
             std::make_unique<int32_t[]>(n_kw_args);
         CodeObject *target_code_object = function->code_object.extract();
         FunctionKeywordRemap &remap =
@@ -1454,7 +1452,7 @@ namespace cl
                     return Expected<void>::raise_exception(
                         thread, L"TypeError", L"invalid keyword argument");
                 }
-                keyword_dest_regs[kw_idx] = KeywordDestKwargsDict;
+                keyword_destinations[kw_idx] = UnmatchedKeyword;
                 continue;
             }
             if(filled[parameter_idx])
@@ -1464,8 +1462,8 @@ namespace cl
             }
 
             filled[parameter_idx] = true;
-            keyword_dest_regs[kw_idx] = parameter_register(parameter_idx);
-            assert(keyword_dest_regs[kw_idx] != KeywordDestKwargsDict);
+            keyword_destinations[kw_idx] = parameter_idx;
+            assert(keyword_destinations[kw_idx] >= 0);
         }
 
         for(uint32_t parameter_idx = 0; parameter_idx < signature.n_parameters;
@@ -1496,7 +1494,7 @@ namespace cl
             default_fill_start_slot_for_keyword_call(fun, n_filled_by_position);
         populate_keyword_call_cache(candidate, target, n_pos_args, n_kw_args,
                                     default_fill_start_slot,
-                                    std::move(keyword_dest_regs));
+                                    std::move(keyword_destinations));
         if(owner != nullptr)
             ensure_write_barrier(thread, owner);
         cache = std::move(candidate);
@@ -1814,7 +1812,7 @@ namespace cl
 
         Tuple *varargs = nullptr;
         Dict *kwargs = nullptr;
-        assert(n_kw_args == 0 || cache.keyword_dest_regs != nullptr);
+        assert(n_kw_args == 0 || cache.keyword_destinations != nullptr);
         if(unlikely(cache.adaptation == FunctionCallAdaptation::Full))
         {
             if(fun.extract()->has_varargs())
@@ -1830,7 +1828,7 @@ namespace cl
                 assert(names.extract()->size() == n_kw_args);
                 for(uint32_t idx = 0; idx < n_kw_args; ++idx)
                 {
-                    if(cache.keyword_dest_regs[idx] == KeywordDestKwargsDict)
+                    if(cache.keyword_destinations[idx] < 0)
                     {
                         kwargs->string_keyed_insert(
                             thread,
@@ -1860,10 +1858,10 @@ namespace cl
         copy_positional_arguments(destination, args, n_positional);
         for(uint32_t idx = 0; idx < n_kw_args; ++idx)
         {
-            int32_t dest = cache.keyword_dest_regs[idx];
-            if(dest != KeywordDestKwargsDict)
+            int32_t slot = cache.keyword_destinations[idx];
+            if(slot >= 0)
             {
-                new_fp[dest] = fp[first_kw_value_reg - int32_t(idx)];
+                destination[slot] = fp[first_kw_value_reg - int32_t(idx)];
             }
         }
 
