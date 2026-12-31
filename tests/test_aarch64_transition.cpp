@@ -94,6 +94,16 @@ namespace cl::jit
         EXPECT_EQ(TransitionLocation::stack(23),
                   aarch64_transition_location(
                       ResolvedLocation::stack(StackOffset(184))));
+        // The same spill can overlap a recovered machine link or move
+        // farther below the target frame, depending on the FP delta.
+        auto spill = ResolvedLocation::stack(StackOffset(-8));
+        EXPECT_EQ(TransitionLocation::stack(1),
+                  aarch64_transition_location(spill, 2));
+        EXPECT_EQ(TransitionLocation::stack(-3),
+                  aarch64_transition_location(spill, -2));
+        EXPECT_DEATH((void)aarch64_transition_location(
+                         ResolvedLocation::stack(StackOffset(8 * 32767)), 2),
+                     "invalid JIT transition stack displacement");
         for(int32_t bytes: {4, 8 * 32768, -8 * 32769})
         {
             EXPECT_DEATH((void)aarch64_transition_location(
