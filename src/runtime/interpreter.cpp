@@ -1728,8 +1728,7 @@ namespace cl
         ThreadState *thread, TValue<Function> fun,
         const KeywordCallInlineCache &cache, FunctionCallAdaptation adaptation,
         PositionalCallArguments args, const Value *first_keyword,
-        uint32_t n_kw_args, CodeObject *caller_code, uint32_t keyword_names_idx,
-        Value *destination)
+        CodeObject *caller_code, uint32_t keyword_names_idx, Value *destination)
     {
         uint32_t n_positional = std::min<uint32_t>(
             args.size(),
@@ -1737,7 +1736,7 @@ namespace cl
 
         Tuple *varargs = nullptr;
         Dict *kwargs = nullptr;
-        assert(n_kw_args == 0 || cache.keyword_destinations != nullptr);
+        assert(cache.n_kw_args == 0 || cache.keyword_destinations != nullptr);
         if(unlikely(adaptation == FunctionCallAdaptation::Full))
         {
             if(fun.extract()->has_varargs())
@@ -1750,8 +1749,8 @@ namespace cl
                 kwargs = make_kwargs_argument(thread).extract();
                 TValue<Tuple> names = TValue<Tuple>::from_value_assumed(
                     caller_code->constant_table[keyword_names_idx].value());
-                assert(names.extract()->size() == n_kw_args);
-                for(uint32_t idx = 0; idx < n_kw_args; ++idx)
+                assert(names.extract()->size() == cache.n_kw_args);
+                for(uint32_t idx = 0; idx < cache.n_kw_args; ++idx)
                 {
                     if(cache.keyword_destinations[idx] < 0)
                     {
@@ -1781,7 +1780,7 @@ namespace cl
                                   TValue<Dict>::from_oop(kwargs));
         }
         copy_positional_arguments(destination, args, n_positional);
-        for(uint32_t idx = 0; idx < n_kw_args; ++idx)
+        for(uint32_t idx = 0; idx < cache.n_kw_args; ++idx)
         {
             int32_t slot = cache.keyword_destinations[idx];
             if(slot >= 0)
@@ -1797,14 +1796,14 @@ namespace cl
         void *&dispatch, CodeObject *&code_object,
         const KeywordCallInlineCache &cache, FunctionCallAdaptation adaptation,
         PositionalCallArguments args, RegisterIndex first_kw_value_reg,
-        uint32_t n_kw_args, uint32_t keyword_names_idx, uint32_t instr_len)
+        uint32_t keyword_names_idx, uint32_t instr_len)
     {
         TValue<Function> fun = TValue<Function>::from_oop(cache.function);
         Value *caller_low = code_object->interpreter_frame_low(fp);
         CodeObject *target = fun.extract()->code_object.extract();
         Value *destination = target->reserve_arguments(caller_low);
         bind_keyword_arguments(thread, fun, cache, adaptation, args,
-                               fp + first_kw_value_reg, n_kw_args, code_object,
+                               fp + first_kw_value_reg, code_object,
                                keyword_names_idx, destination);
         return invoke_function(accumulator, thread, fp, pc, dispatch,
                                code_object, fun, target, destination,
@@ -5933,8 +5932,8 @@ namespace cl
             return Expected<DispatchTableEntry>::ok(
                 enter_function_frame_from_keyword_args(
                     accumulator, thread, fp, pc, dispatch, code_object, named,
-                    adaptation, args, first_kw_value_reg, n_kw_args,
-                    keyword_names_idx, Layout.length()));
+                    adaptation, args, first_kw_value_reg, keyword_names_idx,
+                    Layout.length()));
         }
         else
         {
@@ -7570,8 +7569,7 @@ namespace cl
         DispatchTableEntry jit_entry = enter_function_frame_from_keyword_args(
             accumulator, thread, fp, pc, dispatch, code_object, cache, Kind,
             {fp + operands.first, operands.count, accumulator},
-            operands.first_keyword, cache.n_kw_args, operands.names,
-            operands.length);
+            operands.first_keyword, operands.names, operands.length);
         if(jit_entry != nullptr)
         {
             MUSTTAIL return jit_entry(ARGS);
