@@ -1,4 +1,5 @@
 #include "builtin_types/list.h"
+#include "builtin_types/container_repr_scope.h"
 #include "builtin_types/int.h"
 #include "builtin_types/list_iterator.h"
 #include "builtin_types/module_object.h"
@@ -49,6 +50,10 @@ namespace cl
 
         StackRoot<TValue<List>> list(thread,
                                      TValue<List>::from_value_assumed(self));
+        ContainerReprScope scope(thread, list.borrow().raw_borrow());
+        if(scope.is_recursive())
+            return thread->make_object_value<String>(L"[...]").raw_value();
+
         StringBuilder builder;
         builder.append_char(L'[');
         for(size_t idx = 0; idx < list.extract()->size(); ++idx)

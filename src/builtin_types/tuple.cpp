@@ -1,4 +1,5 @@
 #include "builtin_types/tuple.h"
+#include "builtin_types/container_repr_scope.h"
 #include "builtin_types/hash.h"
 #include "builtin_types/int.h"
 #include "builtin_types/module_object.h"
@@ -103,6 +104,10 @@ namespace cl
 
         StackRoot<TValue<Tuple>> tuple(thread,
                                        TValue<Tuple>::from_value_assumed(self));
+        ContainerReprScope scope(thread, tuple.borrow().raw_borrow());
+        if(scope.is_recursive())
+            return thread->make_object_value<String>(L"(...)").raw_value();
+
         const size_t count = tuple.extract()->size();
         StringBuilder builder;
         builder.append_char(L'(');

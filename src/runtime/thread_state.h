@@ -37,6 +37,7 @@ namespace cl
     struct CompileContinuationInfo;
 
     class ClassObject;
+    class ContainerReprScope;
     class ExceptionObject;
     class Function;
     class ModuleObject;
@@ -503,6 +504,7 @@ namespace cl
         call_value_with_positional_arguments(Value callable, uint32_t n_args,
                                              ArgumentAt argument_at);
         friend class VirtualMachine;
+        friend class ContainerReprScope;
         friend class root_detail::StackOwned;
         friend class root_detail::RegisteredOwned;
         template <typename Slot>
@@ -549,6 +551,7 @@ namespace cl
         // Current at a native boundary or a committed safepoint.
         PublishedFrameState published_frame_;
         root_detail::StackOwned *stack_roots_ = nullptr;
+        ContainerReprScope *container_repr_path_ = nullptr;
         bool trace_interpreter_instructions_ = false;
         Value *trace_interpreter_frame_ptr_ = nullptr;
         // Permanent root frame for this thread's Clover frame chain.

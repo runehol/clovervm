@@ -1,4 +1,5 @@
 #include "builtin_types/dict.h"
+#include "builtin_types/container_repr_scope.h"
 #include "builtin_types/dict_view.h"
 #include "builtin_types/list.h"
 #include "builtin_types/module_object.h"
@@ -171,6 +172,10 @@ namespace cl
 
         StackRoot<TValue<Dict>> owner(thread,
                                       TValue<Dict>::from_value_assumed(self));
+        ContainerReprScope scope(thread, owner.borrow().raw_borrow());
+        if(scope.is_recursive())
+            return thread->make_object_value<String>(L"{...}").raw_value();
+
         Dict *dict = owner.extract();
         StringBuilder builder;
         builder.append_char(L'{');
