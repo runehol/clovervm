@@ -290,6 +290,7 @@ interpreter_call:
     ldr     x16, [x24, #interpreter_call_entry]
     blr     x16
 .Lresume_interpreter:
+    adr     x30, interpreter_marker
     ldp     x24, x22, [x29, #16]
     // Decode both payloads and reconstruct dispatch in x23.
     mov     x21, x29
@@ -345,8 +346,9 @@ Lower addresses
     stp     x14, x15, [x12, #16]
     mov     x29, x12
     mov     x21, x12
-    // Load the entry bytecode PC into x22 and dispatch to Enter.
-    b       op_enter
+    // Load the entry bytecode PC into x22 and select Enter via x23 in x16.
+    adr     x30, interpreter_marker
+    br      x16
 ```
 
 The two paired stores replace
@@ -416,11 +418,41 @@ direction. A cold helper path may need to save LR independently.
 
 On guard failure FP still describes the caller. Secure the live inputs
 and machine continuation, check space and materialize the missing frame.
-For a framed exit, consume recovery inputs before shrinking a larger spill
-area. Run the [transition program](jit-transition-program.md), establish
-the interpreter frontier and restore dispatch before resuming. Which
-values must stay live and which can be derived from the compiled PC or
-return site remains open.
+There are no frame-relative JIT spills to translate in this case.
+
+### Side exits with different frame pointers
+
+**Express JIT spill slots relative to the destination interpreter FP when
+generating the [transition program](jit-transition-program.md).** Both
+frame layouts are known at compile time. Translate stack sources before
+[ordering parallel moves](../src/jit/transition_program_emitter.cpp#L117-L152).
+Interpreter destinations already use that base, so the planner sees
+physical overlaps and the [executor](../src/jit/transition_executor.cpp#L42-L75)
+still needs only one frame pointer.
+
+```text
+delta_bytes = JIT_FP - interpreter_FP
+source_slot = (jit_spill_offset_bytes + delta_bytes) / sizeof(Value)
+```
+
+For the two-argument AArch64 example, suppose the compiled frame saves
+FP and LR at `S - 16` and `S - 8`. Its FP is `S - 16` and the interpreter
+FP is `S - 48`. The delta is four slots. A spill at `JIT_FP[-1]` is thus
+at `interpreter_FP[3]`, exactly where the bytecode PC will go. Consume
+that spill before writing the PC. The move to local `interpreter_FP[-1]`
+is a real transfer from slot +3 to slot −1.
+
+At [stack location conversion](../src/jit/aarch64_transition.cpp#L18-L29),
+check alignment and signed 16-bit slot range **after** adding the delta
+in wide signed arithmetic. [Stack locations](../src/jit/transition_program.h#L40-L58)
+already support positive offsets.
+
+At exit, secure the incoming FP and LR before parameter stores can
+overwrite them. Check space and keep SP low enough to protect both layouts
+through recovery. Pass the destination FP to the executor, defer any
+overlapping header writes until their sources are safe, then install the
+final interpreter FP, SP and dispatch marker. Which values must stay live
+and which can be derived from the compiled PC or return site remains open.
 
 ### Addressing JIT spills from SP
 
@@ -442,9 +474,9 @@ For example, the 33rd consecutive eight-byte spill at `FP - 264` already
 falls outside the negative range. With 272 bytes reserved below FP, that
 same slot is at `SP + 8` and fits a single `ldr x0, [sp, #8]`.
 
-Keep the allocator's FP-relative byte offsets and the transition program's
-existing slot identities. Once the physical frame size is final, the
-backend can compute the displacement at compile time.
+Keep the allocator's JIT-FP-relative byte offsets. For ordinary compiled
+loads and stores, compute the SP displacement once the physical frame size
+is final. This calculation is independent of side-exit rebasing.
 
 ```text
 extent_bytes = FP - SP
@@ -487,12 +519,52 @@ that address here would overwrite the helper. Keep a real native call into
 the adapter so its continuation owns the return to C++.
 
 [`ReturnToNative` and `ReturnExceptionMarkerToNative`](../src/runtime/interpreter.cpp#L7468-L7490)
-already distinguish normal and exceptional exits. Both can plausibly remain
-C++ returns if the adapter supplies the right ABI return point and expects
-a C++ result. The adapter then restores native state. The exception marker
+already distinguish normal and exceptional exits. Under marked dispatch
+both must tail-transfer to an epilogue that restores the adapter's genuine
+return address before returning to C++. The exception marker
 belongs at that boundary. Python exceptions must give the native caller a
 chance to run cleanup and propagate pending state before an outer Python
 handler is considered.
+
+### Marking the interpreter boundary
+
+Suppose compiled A calls interpreted B. B saves A's return PC in its
+machine frame record. If B just branches into C++ with that same return
+PC, a spilling opcode handler can save **B's FP paired with A's PC**.
+The walker would apply A's compiled reference map to B's interpreted slots.
+
+Give the handler a distinct synthetic return address, `interpreter_marker`,
+after saving B's genuine link. Use a unique executable label that traps
+if reached. The walker sees two unambiguous records.
+
+| Frame record | Saved FP | Saved return address | Frame to scan |
+|---|---|---|---|
+| C++ opcode handler | B's FP | `interpreter_marker` | Interpreted B |
+| Interpreted B | A's FP | Compiled continuation in A | Compiled A |
+
+On AArch64, the entry stub above puts the marker in `x30`. On x86-64,
+the stub moves the incoming return address into B's header, allocates
+B's locals and pushes the marker where a handler expects its return PC.
+For a register-only System V dispatch with `r11` available as scratch,
+the final transfer looks like this.
+
+```asm
+    lea     r11, [rip + interpreter_marker]
+    push    r11
+    jmp     rax                     // Selected opcode handler
+```
+
+A conventional `push rbp` followed by `mov rbp, rsp` now pairs B's FP
+with the marker. Ordinary helper calls use real return addresses.
+Handler-to-handler `musttail` transfers preserve the synthetic return
+address without an extra instruction per opcode.
+
+Establish the marker on first entry and whenever dispatch resumes after
+a Python call, JIT side exit or exception transfer. A real call replaces
+the live marker. Its machine continuation (such as `.Lresume_interpreter`)
+identifies the suspended caller while the callee runs. The marker identifies
+the active interpreted frame under C++ dispatch. Its current bytecode PC
+and live register roots still come from the safepoint context.
 
 ### Walking from a safepoint
 
@@ -517,16 +589,13 @@ returning to C++ can still exist without maintaining a second chain.
 
 | Caller identified by the return site | How to scan it |
 |---|---|
-| Known interpreter resume site | Visit and repair the fixed tagged code slot, then use the code object's layout to locate parameters, locals, temporaries and any saved continuation value as in the [current walker](../src/memory/managed_frame_roots.h). Exclude raw PCs and native links. |
+| `interpreter_marker` or known interpreter resume site | Visit and repair the fixed tagged code slot, then use the code object's layout to locate parameters, locals, temporaries and any saved continuation value as in the [current walker](../src/memory/managed_frame_roots.h). Exclude raw PCs and native links. |
 | Compiled call site | Use the machine PC to select a precise reference map describing live roots and their writable locations. No fixed interpreter slots are required. |
 | Native code | Follow the native chain without treating arbitrary spills as tagged values. Visit [registered native roots](native-rooting-policies.md) independently. |
 
-A return into a C++ opcode helper may identify temporary native storage.
-Every path that can collect needs a recognizable managed resume site or
-explicit safepoint metadata locating the Python frame. Verify this for
-helper calls made inside handlers as well as for the assembly call thunk.
-The walk locates frames. It does not remove the need to publish live
-register roots or reload repaired values after re-entry.
+Verify that every collecting path exposes the marked boundary or supplies
+explicit safepoint metadata, including paths where Clang omits a frame
+record. Reload repaired values after re-entry.
 
 ### Where native walking is reliable
 
@@ -591,18 +660,28 @@ enablement from PAC support.
 
 ### x86-64
 
-A hardware `call` places its return address at `[rsp]`. Tail dispatch by
-`jmp` leaves it there. Under the [System V ABI](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex)
-the ordinary register-only handler enters with `rsp + 8` aligned to 16 bytes.
-The active return slot sits below the managed storage. A reservation that
-lowers RSP must also leave the binder a valid return slot at its new RSP.
-Verify how the stub relocates that slot and restores it on failure before
-reusing the AArch64 layout. On [Windows x64](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention)
+Under the [System V ABI](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex),
+let `S` be the 16-byte-aligned low end of the caller's managed slots.
+The handler enters with the marker at `rsp = S - 8`. For `P` padded
+argument slots the reservation stub moves the marker to `S - 8*P - 8`
+before jumping to the binder. The first argument can now occupy `S - 8`.
+On binding failure restore the marker at `S - 8` before resuming dispatch.
+
+On success discard the binder's marker so `rsp = S - 8*P` before `call`.
+The hardware pushes the genuine return PC into the vacated word. An
+interpreted callee saves that PC in its header. Its epilogue discards
+its own marker, restores the genuine PC at `S - 8` and executes `ret`,
+leaving `rsp = S`. A register-only JIT vector thunk must likewise move
+the genuine PC to `S - 8` when releasing the arguments before its tail
+jump. The interpreter resume stub pushes the marker again after return.
+On [Windows x64](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention)
 account for native home space, stack arguments and unwind restrictions.
 Verify Clang's dispatch convention independently of the platform C ABI.
 
 With [CET shadow stacks](https://docs.kernel.org/arch/x86/shstk.html) active,
-a hardware call also creates a protected return record. Restoring only RSP
+a hardware call also creates a protected return record. The synthetic
+marker has no shadow entry. Never execute `ret` through it or count it
+when discarding protected returns. Restoring only RSP
 on a deep exception transfer leaves the next return out of sync. Count the
 outstanding machine returns actually discarded, including adapters and any
 dispatch continuation being recreated. A logical Python frame count alone
@@ -641,9 +720,11 @@ teardown. Linux x86-64 popped its saved register before `jmp`. Windows
 x64 released 40 bytes before `jmp`. An arm64e probe restored FP/LR and
 authenticated LR before branching. These were compiler output checks only.
 
-The first experiment should trace one nested interpreted call through a
-spilling opcode handler and a native helper. Check SP, FP, both saved links
-and the classification of each frame at a forced safepoint. The main
+The first experiment should trace compiled A calling interpreted B.
+In B, a spilling opcode handler calls a native helper that calls back into Python.
+Force collection in the callback. Verify that the marker selects B's layout
+and only A's saved continuation selects A's map. Repeat after a return,
+a side exit and a catch. Check SP, FP and both links on each path. The main
 unknowns are operand coverage, root discovery inside handlers and the
 walkability of each platform's native call paths.
 
@@ -653,7 +734,7 @@ walkability of each platform's native call paths.
 | Cache | Check size, tracing, hits, misses and invalidation. Change tier under a valid guard and verify the binder reaches the new target. |
 | Operand recovery | Check immediate receivers, reflected and unbound operators, retries, descriptors, property getters and method loads. Compare callback counts, argument order and tracing. |
 | Reservation | Cover zero and odd arities, defaults, keywords and expansion. Compare binding and parameter addresses. Check SP after failed binding, stack exhaustion and both return paths. Force a collection request during binding. |
-| JIT | Inspect both sides of a frameless call. Force a guard exit, collect after recovery and return. Repeat with a spill area larger than the interpreter frame. |
+| JIT | Inspect both sides of a frameless call. Force a guard exit, collect after recovery and return. Repeat with displaced FPs, spills overlapping the new header and both growing and shrinking frames. |
 | Walking and exceptions | Exercise recursive native callbacks, an opaque boundary, cleanup handlers, re-raise and return after a catch. Test protected return counts around 255, 256 and 510 on enabled hardware. |
 | Performance | Compare matched Release runs for short calls, recursion, native helpers, spills, code size and JIT transitions. Measure the cached indirect branch against today's fixed-arity path. |
 
