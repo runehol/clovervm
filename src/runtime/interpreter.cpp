@@ -7620,12 +7620,12 @@ namespace cl
         COMPLETE();
     }
 
-#define CL_FUNCTION_CALL_ADAPTATION(name, positional, keyword)                 \
-    static INTERP_CC Value positional(PARAMS)                                  \
+#define CL_FUNCTION_CALL_ADAPTATION(name, suffix)                              \
+    static INTERP_CC Value op_adapt_##suffix(PARAMS)                           \
     {                                                                          \
         MUSTTAIL return adapt_positional<FunctionCallAdaptation::name>(ARGS);  \
     }                                                                          \
-    static INTERP_CC Value keyword(PARAMS)                                     \
+    static INTERP_CC Value op_adapt_keyword_##suffix(PARAMS)                   \
     {                                                                          \
         MUSTTAIL return adapt_keyword<FunctionCallAdaptation::name>(ARGS);     \
     }
@@ -7636,9 +7636,9 @@ namespace cl
     {
         switch(kind)
         {
-#define CL_FUNCTION_CALL_ADAPTATION(name, positional, keyword)                 \
+#define CL_FUNCTION_CALL_ADAPTATION(name, suffix)                              \
     case FunctionCallAdaptation::name:                                         \
-        return positional;
+        return op_adapt_##suffix;
 #include "object_model/function_call_adaptation.def"
 #undef CL_FUNCTION_CALL_ADAPTATION
         }
@@ -7649,9 +7649,9 @@ namespace cl
     {
         switch(kind)
         {
-#define CL_FUNCTION_CALL_ADAPTATION(name, positional, keyword)                 \
+#define CL_FUNCTION_CALL_ADAPTATION(name, suffix)                              \
     case FunctionCallAdaptation::name:                                         \
-        return keyword;
+        return op_adapt_keyword_##suffix;
 #include "object_model/function_call_adaptation.def"
 #undef CL_FUNCTION_CALL_ADAPTATION
         }
@@ -7672,8 +7672,8 @@ namespace cl
 
     FunctionCallAdaptation adaptation_kind(AdaptationEntry entry)
     {
-#define CL_FUNCTION_CALL_ADAPTATION(name, positional, keyword)                 \
-    if(entry == positional || entry == keyword)                                \
+#define CL_FUNCTION_CALL_ADAPTATION(name, suffix)                              \
+    if(entry == op_adapt_##suffix || entry == op_adapt_keyword_##suffix)       \
         return FunctionCallAdaptation::name;
 #include "object_model/function_call_adaptation.def"
 #undef CL_FUNCTION_CALL_ADAPTATION

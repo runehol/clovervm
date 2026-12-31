@@ -11,7 +11,7 @@ namespace cl
 
     enum class FunctionCallAdaptation : uint8_t
     {
-#define CL_FUNCTION_CALL_ADAPTATION(kind, positional, keyword) kind,
+#define CL_FUNCTION_CALL_ADAPTATION(kind, suffix) kind,
 #include "object_model/function_call_adaptation.def"
 #undef CL_FUNCTION_CALL_ADAPTATION
     };
