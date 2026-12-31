@@ -86,11 +86,22 @@ Keep the existing stack allocation while changing the layout. Land all
 readers and writers of the new offsets together. The physical machine
 call and return switch belongs to stage 3.
 
-- [ ] Update `CodeObject`, its builder, register decoding and scope layout
-  to the [six-word header](single-stack-interpreter.md#frame-layout-and-dispatch).
-  Parameters start at `fp[2]` and grow upwards. Locals start at `fp[-5]`
-  and grow downwards. Test indices 125/126 for parameters and 123/124
-  for locals, including wide instructions and continuation prefixes.
+- [ ] Split the [six-word header](single-stack-interpreter.md#frame-layout-and-dispatch)
+  into two machine slots at and above FP and four fixed slots below it.
+  Widen `CodeObject::interpreter_below_fp_slots` to `uint32_t`. Keep the
+  16-bit `Enter` operand limited to padded ordinary slots.
+- [ ] Use [signed FP offsets as bytecode register numbers](single-stack-interpreter.md#bytecode-registers-are-frame-offsets).
+  Keep scope indices dense and independent of frame padding and header
+  slots. Assign parameter `i` to `2 + i` and local `j` to `-5 - j`.
+  Start temporaries at `-5 - n_locals` and allocate downwards.
+- [ ] Remove `frame_offset_for_register()` and `register_for_frame_offset()`
+  and migrate their callers. Emit and decode signed operands directly.
+  Check span direction in the builder, bytecode effects, disassembly and
+  native adapters. Keep `p0` and `r0` display names. Verify `Ldar0` and
+  `Star0` both address `fp[-5]`.
+- [ ] Test narrow and wide operands at `p125`/+127, `p126`/+128,
+  `r123`/−128 and `r124`/−129. Check continuation prefixes and retry PCs.
+  Verify that adding a parameter leaves local register numbers unchanged.
 - [ ] Put each activation's code and saved bytecode PC in its own frame.
   Change call, resume, exception lookup, tracing and caller introspection
   together. Have A call B then C and verify that each return and catch
@@ -105,8 +116,9 @@ call and return switch belongs to stage 3.
 - [ ] Cache the guarded function and adaptation entry. Check cache tracing,
   invalidation and transitions between tiers. Exercise each binder with
   the same inputs on a cache miss and a hit.
-- [ ] Update JIT bytecode state, frame projections and transition moves
-  with the new offsets. Recover a single local across a padding clear.
+- [ ] Use bytecode register numbers directly as interpreter slot offsets
+  in JIT snapshots. Update frame projections and transition moves.
+  Recover a single local across a padding clear.
   Test overlapping moves and both signs of the FP delta in
   [transition tests](../tests/test_aarch64_transition.cpp).
   Decline JIT compilation if a recovery location cannot be encoded.

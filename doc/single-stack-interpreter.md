@@ -78,6 +78,31 @@ omit the machine record. Materialize any missing state before publishing
 an interpreted frame on a side exit. The examples assume stable bytecode
 addresses. Moving bytecode would require PC repair or relative offsets.
 
+### Bytecode registers are frame offsets
+
+**A bytecode register number is its signed offset from the interpreter FP
+in units of one `Value`.** The compiler emits that number directly. The
+decoder sign-extends the operand, the handler accesses `fp[reg]`, and the
+JIT uses the same offset for the corresponding interpreter snapshot slot.
+The JIT allocator still assigns its own machine registers and spill slots.
+
+| Bytecode value | Register number | Example |
+|---|---:|---|
+| Parameter `i` | `2 + i` | `p0` is +2, `p1` is +3 |
+| Local `j` | `-5 - j` | `r0` is −5, `r1` is −6 |
+| Temporary `k` | `-5 - n_locals - k` | With two locals the first temporary is `r2` at −7 |
+
+The disassembler keeps the names `p0`, `r0` and so on. The six header
+slots (−4 through +1) and alignment padding have no bytecode registers.
+Adding a parameter leaves all existing local and temporary offsets intact.
+
+Keep scope storage dense. Resolve each binding to a parameter or local
+index and assign its signed register when generating bytecode. A scope
+lookup that reports a missing name must be handled before forming a
+register. Allocate temporaries downwards. For example, three arguments
+starting at register −7 occupy −7, −8 and −9 in evaluation order.
+Binding copies them into the callee's +2, +3 and +4 slots in that order.
+
 ### Where C++ gives up the stack
 
 An opcode handler may spill, establish a temporary frame and call helpers.
@@ -931,11 +956,12 @@ currently uses a single header size. Above FP count the record and padded
 arguments. Below FP include both fixed pairs in the extent. Only the
 continuation pair participates in the `Enter` clear.
 
-- Split [register encoding and decoding](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/bytecode/code_object.h#L658-L683)
-  by region. Parameter index `i` encodes as `2 + i`. Local or temporary
-  index `j`, counting from the first local, encodes as `-5 - j`. Handlers
-  still use `fp[reg]`. Audit consecutive-register operations for direction
-  and test the [width selector](https://github.com/runehol/clovervm/blob/7ed0c5400b6af1f55ead562030c73b86fcecf644/src/bytecode/code_object_builder.cpp#L1467-L1503)
+- Remove the [logical register conversions](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/bytecode/code_object.h#L658-L683)
+  from the builder, decoder, disassembler and JIT. Use [signed register
+  numbers](#bytecode-registers-are-frame-offsets) throughout. Walk parameter
+  spans with `first + i` and local or temporary spans with `first - i`.
+  Short loads and stores use the same offsets as their explicit forms.
+- Test the [width selector](https://github.com/runehol/clovervm/blob/7ed0c5400b6af1f55ead562030c73b86fcecf644/src/bytecode/code_object_builder.cpp#L1467-L1503)
   at both signed byte boundaries. The default width reaches 126 parameters
   and 124 locals or temporaries. Larger offsets use wide operands.
   Preserve the width and prefix PC when recovering an operator for retry.
