@@ -55,7 +55,7 @@ TEST(TrustedHandler, DefinitionRegistersMetadata)
     EXPECT_EQ(test_binary_handler, resolution.binary);
 }
 
-TEST(TrustedHandler, ConflictingRegistrationIsFatal)
+TEST(TrustedHandlerDeathTest, ConflictingRegistrationIsFatal)
 {
     EXPECT_DEATH(
         {
