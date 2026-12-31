@@ -1,0 +1,5 @@
+file(STRINGS "${OBJECT}" records REGEX "CL_FUNCTION_ARGUMENT_BYTES=0x[0-9a-f]+")
+if(NOT records MATCHES "CL_FUNCTION_ARGUMENT_BYTES=(0x[0-9a-f]+)")
+    message(FATAL_ERROR "Missing Function argument offset in ${OBJECT}")
+endif()
+file(WRITE "${OUTPUT}" "#define CL_FUNCTION_ARGUMENT_BYTES ${CMAKE_MATCH_1}\n")

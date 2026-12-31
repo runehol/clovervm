@@ -32,7 +32,23 @@ configure_file(
     "${CMAKE_CURRENT_BINARY_DIR}/build_config.h"
     @ONLY)
 
+add_library(interpreter_layout OBJECT runtime/interpreter_offsets.cpp)
+set_target_properties(interpreter_layout PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+target_include_directories(interpreter_layout PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/include")
+target_link_libraries(interpreter_layout PRIVATE project_options project_warnings
+    absl::function_ref absl::inlined_vector absl::flat_hash_map)
+set(offset_header "${CMAKE_CURRENT_BINARY_DIR}/interpreter_offsets.h")
+add_custom_command(OUTPUT "${offset_header}"
+    COMMAND "${CMAKE_COMMAND}" "-DOBJECT=$<TARGET_OBJECTS:interpreter_layout>"
+            "-DOUTPUT=${offset_header}" -P "${PROJECT_SOURCE_DIR}/cmake/InterpreterOffsets.cmake"
+    DEPENDS interpreter_layout $<TARGET_OBJECTS:interpreter_layout>
+            "${PROJECT_SOURCE_DIR}/cmake/InterpreterOffsets.cmake"
+    VERBATIM)
+add_custom_target(interpreter_offsets DEPENDS "${offset_header}")
+
 add_library(libclovervm_objects OBJECT
+    "${offset_header}"
     gc/graph_marker.h
     gc/remembered_set.cpp
     gc/remembered_set.h

@@ -18,6 +18,7 @@
 #include "gc/write_barrier.h"
 #include "import_system/import_system.h"
 #include "import_system/module_global.h"
+#include "interpreter_offsets.h"
 #include "jit/aarch64_jit_entry.h"
 #include "jit/jit_code_object.h"
 #include "jit/jit_compiler.h"
@@ -50,6 +51,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <fmt/core.h>
@@ -76,6 +78,10 @@ namespace cl
 #define INTERP_CC PRESERVE_NONE
 
     using DispatchTableEntry = Value(INTERP_CC *)(PARAMS);
+
+    static_assert(CL_FUNCTION_ARGUMENT_BYTES ==
+                  offsetof(Function, call_signature.function.argument_bytes));
+    static_assert(sizeof(FunctionSignature::argument_bytes) == 4);
 
     // The managed stack still dispatches directly to the binders. Native
     // reservation stubs will branch to the same symbols with the same ABI.
