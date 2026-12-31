@@ -287,8 +287,7 @@ namespace cl::jit
         ReturnInstruction return_instruction =
             builder.emplace_instruction<ReturnInstruction>(
                 entry, TaggedValueRef(arguments.front()),
-                PointerRef(frame_header[0]), TaggedValueRef(frame_header[2]),
-                PointerRef(frame_header[3]));
+                PointerRef(frame_header[0]));
         ControlFlowGraph *graph = builder.finalize();
 
         auto constraints_result = make_aarch64_allocation_constraints(*graph);
@@ -334,7 +333,7 @@ namespace cl::jit
         const InstructionAllocationConstraints *return_constraints =
             find_override(constraints, return_instruction);
         ASSERT_NE(nullptr, return_constraints);
-        ASSERT_EQ(4u, return_constraints->input_overrides().size());
+        ASSERT_EQ(2u, return_constraints->input_overrides().size());
         EXPECT_EQ(ReturnInstruction::return_value_operand_index,
                   return_constraints->input_overrides()[0].operand_index);
         EXPECT_EQ(x(0), return_constraints->input_overrides()[0]
@@ -344,16 +343,6 @@ namespace cl::jit
                   return_constraints->input_overrides()[1].operand_index);
         EXPECT_EQ(LocationRequirement::Kind::AnyLocation,
                   return_constraints->input_overrides()[1].requirement.kind());
-        EXPECT_EQ(ReturnInstruction::return_code_object_operand_index,
-                  return_constraints->input_overrides()[2].operand_index);
-        EXPECT_EQ(x(24), return_constraints->input_overrides()[2]
-                             .requirement.fixed_location()
-                             .reg());
-        EXPECT_EQ(ReturnInstruction::return_pc_operand_index,
-                  return_constraints->input_overrides()[3].operand_index);
-        EXPECT_EQ(x(22), return_constraints->input_overrides()[3]
-                             .requirement.fixed_location()
-                             .reg());
     }
 
     TEST(AArch64AllocationConstraints,

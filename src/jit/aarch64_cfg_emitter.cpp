@@ -945,18 +945,6 @@ namespace cl::jit
                                 return_instruction,
                                 return_instruction.return_value_operand_index))
                             .encoding() == 0);
-                    assert(gpr(assignments.input(
-                                   return_instruction,
-                                   return_instruction
-                                       .return_code_object_operand_index))
-                               .encoding() ==
-                           AArch64CodeObjectRegister.encoding());
-                    assert(gpr(assignments.input(
-                                   return_instruction,
-                                   return_instruction.return_pc_operand_index))
-                               .encoding() ==
-                           AArch64InterpreterPcRegister.encoding());
-
                     ResolvedLocation previous_frame_pointer = assignments.input(
                         return_instruction,
                         return_instruction

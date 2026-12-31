@@ -92,7 +92,7 @@ CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_8):
 // fixed register-argument prefix from the managed frame, and call compiled code
 // through x23. A normal compiled return is moved from x0 into the interpreter
 // accumulator before the thunk restores its native caller and tail-calls
-// interpreter reentry with the fixed interpreter state intact.
+// C++ reentry, which reloads the code object and PC from the caller frame.
 //
 // Value PRESERVE_NONE cl_aarch64_interpreter_tail_enter_jit_N(
 //     Value accumulator, Value *frame_pointer, const uint8_t *interpreter_pc,

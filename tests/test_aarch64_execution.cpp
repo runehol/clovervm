@@ -3449,11 +3449,11 @@ def replace_equal():
         EXPECT_EQ(std::string::npos, observer.machine_ssa.find('@'));
         EXPECT_NE(std::string::npos, observer.machine_ssa.find("cond_br %"));
         EXPECT_NE(std::string::npos, observer.machine.find(" = mov x"));
-        EXPECT_NE(std::string::npos,
+        EXPECT_EQ(std::string::npos,
                   observer.machine.find(" = load [fp + 16]"));
-        EXPECT_EQ(4u, observer.block_count);
+        EXPECT_EQ(3u, observer.block_count);
         EXPECT_EQ(2u, observer.move_count);
-        EXPECT_EQ(1u, observer.machine_unconditional_branch_count);
+        EXPECT_EQ(0u, observer.machine_unconditional_branch_count);
         EXPECT_EQ(0u, observer.emitted_unconditional_branch_count);
         EXPECT_EQ(1u, observer.first_conditional_branch);
 
@@ -3553,8 +3553,7 @@ def replace_equal():
         auto argument = builder.emplace_parameter<ParameterInstruction>(entry);
         auto fp = builder.emplace_parameter<ParameterPointerInstruction>(entry);
         builder.emplace_parameter<ParameterPointerInstruction>(entry);
-        auto caller = builder.emplace_parameter<ParameterInstruction>(entry);
-        auto pc = builder.emplace_parameter<ParameterPointerInstruction>(entry);
+        builder.emplace_parameter<ParameterInstruction>(entry);
         auto constant = builder.emplace_instruction<ConstF64Instruction>(
             entry, std::bit_cast<uint64_t>(2.5));
         auto number = builder.emplace_instruction<MovF64Instruction>(
@@ -3564,8 +3563,7 @@ def replace_equal():
         auto result = builder.emplace_instruction<MovInstruction>(
             entry, TaggedValueRef(argument));
         builder.emplace_instruction<ReturnInstruction>(
-            entry, TaggedValueRef(result), PointerRef(pointer),
-            TaggedValueRef(caller), PointerRef(pc));
+            entry, TaggedValueRef(result), PointerRef(pointer));
         ControlFlowGraph *graph = builder.finalize();
 
         auto constraints = make_aarch64_allocation_constraints(*graph);

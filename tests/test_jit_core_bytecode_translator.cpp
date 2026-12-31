@@ -1701,16 +1701,6 @@ namespace cl::jit
                         FrameHeaderPreviousFpOffset))
                     .id(),
                 return_instruction.previous_frame_pointer().instruction_id());
-            EXPECT_EQ(successor
-                          ->parameter_at(state_order.position_for_frame_offset(
-                              FrameHeaderReturnCodeObjectOffset))
-                          .id(),
-                      return_instruction.return_code_object().instruction_id());
-            EXPECT_EQ(successor
-                          ->parameter_at(state_order.position_for_frame_offset(
-                              FrameHeaderReturnPcOffset))
-                          .id(),
-                      return_instruction.return_pc().instruction_id());
         }
     }
 

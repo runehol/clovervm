@@ -459,14 +459,20 @@ namespace cl
         new_fp[FrameHeaderSavedPcOffset] = Value::not_present();
     }
 
+    static ALWAYSINLINE void load_bytecode_state(Value *fp, const uint8_t *&pc,
+                                                 CodeObject *&code_object)
+    {
+        pc = decode_frame_payload_ptr<const uint8_t *>(
+            fp[FrameHeaderSavedPcOffset]);
+        code_object = fp[FrameHeaderCodeObjectOffset].get_ptr<CodeObject>();
+    }
+
     static ALWAYSINLINE void restore_frame_header(Value *&fp,
                                                   const uint8_t *&pc,
                                                   CodeObject *&code_object)
     {
         fp = decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
-        pc = decode_frame_payload_ptr<const uint8_t *>(
-            fp[FrameHeaderSavedPcOffset]);
-        code_object = fp[FrameHeaderCodeObjectOffset].get_ptr<CodeObject>();
+        load_bytecode_state(fp, pc, code_object);
     }
 
     static ALWAYSINLINE Value *continuation_slots(Value *fp)
@@ -7584,6 +7590,7 @@ namespace cl
 
     extern "C" INTERP_CC Value cl_aarch64_jit_reenter_interpreter(PARAMS)
     {
+        load_bytecode_state(fp, pc, code_object);
         DispatchTable *active_dispatch_table =
             thread->trace_interpreter_instructions() ? &trace_dispatch_table
                                                      : &dispatch_table;

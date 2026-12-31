@@ -804,13 +804,7 @@ namespace cl::jit
                     block, tagged(inputs.front()),
                     pointer(state_tracker_.value_at(
                         state, BytecodeValueLocation::stack_slot(
-                                   FrameHeaderPreviousFpOffset))),
-                    tagged(state_tracker_.value_at(
-                        state, BytecodeValueLocation::stack_slot(
-                                   FrameHeaderReturnCodeObjectOffset))),
-                    pointer(state_tracker_.value_at(
-                        state, BytecodeValueLocation::stack_slot(
-                                   FrameHeaderReturnPcOffset))));
+                                   FrameHeaderPreviousFpOffset))));
                 return;
 
             case Bytecode::LoopJump:
