@@ -5144,17 +5144,15 @@ namespace cl
         // Install the fresh destination before callbacks; normal helper returns
         // produce None in the accumulator without a result-store continuation.
         fp[dict_reg] = thread->make_object_value<Dict>(thread).raw_value();
-        Value args[] = {accumulator, fp[dict_reg], fp[callable_reg]};
         TValue<Function> function =
             exact_general
                 ? thread->get_machine()->call_keyword_merge_function()
                 : thread->get_machine()->call_keyword_mapping_function();
-        BoundCall call = prepare_positional_call(
-            thread, fp, pc, code_object, function, {args + 2, 3},
-            Layout.length(), FunctionCallAdaptation::FixedArity);
-        MUSTTAIL return op_invoke_function(call.function.raw_value(),
-                                           call.arguments, nullptr, dispatch,
-                                           nullptr, thread);
+        DispatchTableEntry binder = prepare_implicit_call(
+            accumulator, fp, pc, dispatch, code_object, function,
+            {fp[callable_reg], fp[dict_reg], accumulator}, pc + Layout.length(),
+            FunctionCallAdaptation::FixedArity);
+        MUSTTAIL return binder(ARGS);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -5184,18 +5182,16 @@ namespace cl
             START(Layout.length());
             COMPLETE();
         }
-        Value args[] = {accumulator, fp[dict_reg], fp[callable_reg]};
         TValue<Function> function =
             source_shape == thread->get_exact_dict_string_key_shape() ||
                     source_shape == thread->get_exact_dict_general_shape()
                 ? thread->get_machine()->call_keyword_merge_function()
                 : thread->get_machine()->call_keyword_mapping_function();
-        BoundCall call = prepare_positional_call(
-            thread, fp, pc, code_object, function, {args + 2, 3},
-            Layout.length(), FunctionCallAdaptation::FixedArity);
-        MUSTTAIL return op_invoke_function(call.function.raw_value(),
-                                           call.arguments, nullptr, dispatch,
-                                           nullptr, thread);
+        DispatchTableEntry binder = prepare_implicit_call(
+            accumulator, fp, pc, dispatch, code_object, function,
+            {fp[callable_reg], fp[dict_reg], accumulator}, pc + Layout.length(),
+            FunctionCallAdaptation::FixedArity);
+        MUSTTAIL return binder(ARGS);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -5224,16 +5220,28 @@ namespace cl
             START(Layout.length());
             COMPLETE();
         }
-        Value args[] = {fp[value_reg], key.raw_value(), fp[dict_reg],
-                        fp[callable_reg]};
         TValue<Function> function =
             thread->get_machine()->call_keyword_add_function();
-        BoundCall call = prepare_positional_call(
-            thread, fp, pc, code_object, function, {args + 3, 4},
-            Layout.length(), FunctionCallAdaptation::FixedArity);
-        MUSTTAIL return op_invoke_function(call.function.raw_value(),
-                                           call.arguments, nullptr, dispatch,
-                                           nullptr, thread);
+        MUSTTAIL return op_bind_add_keyword(
+            key.raw_value(), fp, pc, function.extract(), code_object, thread);
+    }
+
+    // The fourth argument cannot fit in the three implicit operand registers.
+    // Keep the key in the accumulator and read the other three from the caller.
+    INTERP_CC Value op_bind_add_keyword(PARAMS)
+    {
+        const auto &layout = read_bytecode_header(pc).layout();
+        Function *function = static_cast<Function *>(dispatch);
+        Value *destination = function->code_object.extract()->reserve_arguments(
+            code_object->interpreter_frame_low(fp));
+        destination[0] = fp[read_operand(pc, layout.operand(0))];
+        destination[1] = fp[read_operand(pc, layout.operand(1))];
+        destination[2] = accumulator;
+        destination[3] = fp[read_operand(pc, layout.operand(3))];
+        link_managed_caller(fp, pc + layout.length(), destination);
+        MUSTTAIL return op_invoke_function(
+            Value::from_oop(function), destination, nullptr,
+            thread->active_dispatch(), nullptr, thread);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -5261,15 +5269,13 @@ namespace cl
             COMPLETE();
         }
 
-        Value args[] = {source, fp[builder_reg]};
         TValue<Function> function =
             thread->get_machine()->list_extend_function();
-        BoundCall call = prepare_positional_call(
-            thread, fp, pc, code_object, function, {args + 1, 2},
-            Layout.length(), FunctionCallAdaptation::FixedArity);
-        MUSTTAIL return op_invoke_function(call.function.raw_value(),
-                                           call.arguments, nullptr, dispatch,
-                                           nullptr, thread);
+        DispatchTableEntry binder = prepare_implicit_call(
+            accumulator, fp, pc, dispatch, code_object, function,
+            {fp[builder_reg], source}, pc + Layout.length(),
+            FunctionCallAdaptation::FixedArity);
+        MUSTTAIL return binder(ARGS);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -5292,12 +5298,11 @@ namespace cl
 
         TValue<Function> function =
             thread->get_machine()->iterable_to_exact_tuple_function();
-        BoundCall call = prepare_positional_call(
-            thread, fp, pc, code_object, function, {fp + source_reg, 1},
-            Layout.length(), FunctionCallAdaptation::FixedArity);
-        MUSTTAIL return op_invoke_function(call.function.raw_value(),
-                                           call.arguments, nullptr, dispatch,
-                                           nullptr, thread);
+        DispatchTableEntry binder = prepare_implicit_call(
+            accumulator, fp, pc, dispatch, code_object, function,
+            {fp[source_reg]}, pc + Layout.length(),
+            FunctionCallAdaptation::FixedArity);
+        MUSTTAIL return binder(ARGS);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -5307,12 +5312,11 @@ namespace cl
 
         TValue<Function> function =
             thread->get_machine()->iterable_to_exact_list_function();
-        BoundCall call = prepare_positional_call(
-            thread, fp, pc, code_object, function, {fp + source_reg, 1},
-            Layout.length(), FunctionCallAdaptation::FixedArity);
-        MUSTTAIL return op_invoke_function(call.function.raw_value(),
-                                           call.arguments, nullptr, dispatch,
-                                           nullptr, thread);
+        DispatchTableEntry binder = prepare_implicit_call(
+            accumulator, fp, pc, dispatch, code_object, function,
+            {fp[source_reg]}, pc + Layout.length(),
+            FunctionCallAdaptation::FixedArity);
+        MUSTTAIL return binder(ARGS);
     }
 
     template <const BytecodeFormatInfo &Layout>
