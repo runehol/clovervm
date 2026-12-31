@@ -12,3 +12,8 @@
 
 CL_RESERVATION(reserve_expanded_direct, op_adapt_expanded_direct)
 CL_RESERVATION(reserve_expanded_general, op_adapt_expanded_general)
+
+#define CL_FUNCTION_CALL_ADAPTATION(kind, suffix) \
+    CL_RESERVATION(reserve_implicit_##suffix, op_bind_implicit_##suffix)
+#include "object_model/function_call_adaptation.def"
+#undef CL_FUNCTION_CALL_ADAPTATION
