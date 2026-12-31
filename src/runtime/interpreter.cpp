@@ -131,16 +131,27 @@ namespace cl
 #define A_OR_B_NOT_SMI()                                                       \
     (((a.as.integer | b.as.integer) & value_not_smi_mask) != 0)
 
+    extern "C" INTERP_CC Value cl_interpreter_catch(PARAMS);
+
+    extern "C" INTERP_CC Value op_dispatch_catch(PARAMS)
+    {
+        // Handler entry has no live accumulator. Replace the raw count
+        // with a valid tagged value before dispatch or any safepoint.
+        accumulator = Value::None();
+        START(0);
+        COMPLETE();
+    }
+
     NOINLINE INTERP_CC Value propagate_pending_exception(PARAMS)
     {
         assert(thread->has_pending_exception());
         ExceptionalTarget target =
             resolve_exceptional_frame_exit(fp, pc, code_object);
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        // Managed frames need no machine stack adjustment. Native dispatch
+        // will tail-call cl_interpreter_catch with these same arguments.
+        MUSTTAIL return op_dispatch_catch(
+            std::bit_cast<Value>(target.discarded_frames), target.fp,
+            target.interpreted_pc, dispatch, target.code_object, thread);
     }
 
     static std::wstring format_name_error_message(TValue<String> name)
