@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Draft |
-| Implementation | Partial. Stage 1 regression tests and interpreter benchmarks complete. Port checks and transition benchmarks remain. |
+| Implementation | Partial. Stage 1 regression tests and interpreter benchmarks complete. Port checks and JIT transition benchmarks remain. |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
 | Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns walking and unwinding. The JIT owns compiled frames, maps and recovery. |
 | Validated against | [Design at 298bb202](https://github.com/runehol/clovervm/blob/298bb2022c3a2d0de73093b2ebada04256dbc0f7/doc/single-stack-interpreter.md) and [main at 7ed0c540](https://github.com/runehol/clovervm/commit/7ed0c5400b6af1f55ead562030c73b86fcecf644) (2026-12-31) |
@@ -70,8 +70,11 @@ Include a nested call in a keyword value for both functions and methods.
 - [x] Record [Release interpreter baselines](#release-interpreter-baseline)
   for fixed-arity and adapted calls and recursion. Include code size,
   handler spill sizes and build configuration. [PR #357](https://github.com/runehol/clovervm/pull/357).
-- [ ] Measure native callbacks and JIT transitions separately. Verify the
-  intended execution path before timing each crossing.
+- [x] Measure [native callbacks](#native-callback-baseline) and confirm
+  all three call paths in separate stack samples.
+  [PR #357](https://github.com/runehol/clovervm/pull/357).
+- [ ] Measure JIT transitions and verify compiled entry and exit on each
+  timed path.
 
 **Exit check.** The fixtures pass on the existing stack. Each port has
 a documented way to reach a handler with the expected SP and return slot.
@@ -136,6 +139,35 @@ and saves FP/LR at `sp + 112` in both builds. The new prologue adds
 `add x29, sp, #112`. The comparison did not isolate the cause of the
 slowdown. Code placement remains a hypothesis. Remeasure after the
 stage 2 binding changes and the stage 3 call switch.
+
+### Native callback baseline
+
+[BM_NativeCallback](../benchmark/bench_native_callback.cpp) runs one
+Python loop with 100,000 calls to `target(callback, value)` per batch.
+Each target increments the running value once. The harness checks the
+warm-up and each timed batch, leaving collection to the VM. Separate stack samples
+confirmed direct Python dispatch, `CallIntrinsic2` with a native increment,
+and `CallIntrinsic2` with a nested interpreter entry via
+`ThreadState::call_clovervm_function`.
+
+On the same M4 with frame pointers enabled and JIT off, the median of
+five interleaved Release runs gave the following CPU times.
+
+| Call path | ns per loop step | Million steps/s |
+|---|---:|---:|
+| Python → Python | 6.65 | 150.47 |
+| Python → C++ | 6.78 | 147.55 |
+| Python → C++ → Python | 19.35 | 51.67 |
+
+The callback added 12.58 ns per step over the native increment. This
+includes re-entry, the Python increment and return. Each measurement also
+includes the common loop and one outer VM entry per batch.
+
+```sh
+build-release/benchmark/bench_clovervm --benchmark_filter='^BM_NativeCallback/' \
+    --benchmark_min_time=1s --benchmark_repetitions=5 \
+    --benchmark_enable_random_interleaving=true
+```
 
 ## 2. Change interpreted frame layout and binding
 
