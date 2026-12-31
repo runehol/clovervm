@@ -868,6 +868,43 @@ TEST(Interpreter, trace_interpreter_instructions_prints_executed_bytecode)
     EXPECT_NE(std::string::npos, trace.find("Return"));
 }
 
+TEST(Interpreter, tracing_switches_across_warmed_positional_and_keyword_calls)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    StackRoot<> caller(thread, context.run_file(LR"(
+def positional(x):
+    return x
+
+def keyword(y):
+    return y
+
+def caller():
+    return keyword(y=positional(42))
+
+caller
+)"));
+    ASSERT_TRUE(has_native_layout<Function>(caller.value()));
+    for(bool enabled: {false, true, false})
+    {
+        thread->set_trace_interpreter_instructions(enabled);
+        testing::internal::CaptureStderr();
+        Value result = thread->call_clovervm_function(
+            TValue<Function>::from_value_assumed(caller.value()));
+        std::string trace = testing::internal::GetCapturedStderr();
+        ASSERT_EQ(Value::from_smi(42), result);
+        if(enabled)
+        {
+            EXPECT_NE(std::string::npos, trace.find(">>> enter positional\n"))
+                << trace;
+            EXPECT_NE(std::string::npos, trace.find(">>> enter keyword\n"))
+                << trace;
+        }
+        else
+            EXPECT_TRUE(trace.empty()) << trace;
+    }
+}
+
 TEST(Interpreter, try_bare_except_handler_can_raise)
 {
     expect_python_error(L"try:\n"

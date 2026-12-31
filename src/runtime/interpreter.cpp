@@ -7447,10 +7447,10 @@ namespace cl
 
     DispatchTable trace_dispatch_table = make_trace_dispatch_table();
 
-    static ALWAYSINLINE DispatchTable *active_dispatch(ThreadState *thread)
+    void ThreadState::set_trace_interpreter_instructions(bool enabled)
     {
-        return thread->trace_interpreter_instructions() ? &trace_dispatch_table
-                                                        : &dispatch_table;
+        active_dispatch_ = enabled ? &trace_dispatch_table : &dispatch_table;
+        trace_interpreter_frame_ptr_ = nullptr;
     }
 
     struct PositionalOperands
@@ -7497,7 +7497,7 @@ namespace cl
         const auto &cache =
             *static_cast<const FunctionCallInlineCache *>(dispatch);
         TValue<Function> function = TValue<Function>::from_oop(cache.function);
-        dispatch = active_dispatch(thread);
+        dispatch = thread->active_dispatch();
         PositionalOperands operands = positional_operands(pc);
         PositionalCallArguments args{fp + operands.first, operands.count,
                                      accumulator};
@@ -7564,7 +7564,7 @@ namespace cl
     {
         const auto &cache =
             *static_cast<const KeywordCallInlineCache *>(dispatch);
-        dispatch = active_dispatch(thread);
+        dispatch = thread->active_dispatch();
         KeywordOperands operands = keyword_operands(pc);
         DispatchTableEntry jit_entry = enter_function_frame_from_keyword_args(
             accumulator, thread, fp, pc, dispatch, code_object, cache, Kind,
@@ -7630,7 +7630,7 @@ namespace cl
     extern "C" INTERP_CC Value cl_aarch64_jit_reenter_interpreter(PARAMS)
     {
         load_bytecode_state(fp, pc, code_object);
-        DispatchTable *active_dispatch_table = active_dispatch(thread);
+        DispatchTable *active_dispatch_table = thread->active_dispatch();
         dispatch = reinterpret_cast<void *>(active_dispatch_table);
         if(unlikely(thread->safepoint_requested()))
         {
@@ -7646,7 +7646,7 @@ namespace cl
     {
         assert(is_stack_frame_aligned(fp));
         const uint8_t *pc = &code_object->code[start_pc];
-        DispatchTable *active_dispatch_table = active_dispatch(thread);
+        DispatchTable *active_dispatch_table = thread->active_dispatch();
         void *dispatch = reinterpret_cast<void *>(active_dispatch_table);
         Value accumulator = Value::from_smi(0);  // init accumulator to 0
 

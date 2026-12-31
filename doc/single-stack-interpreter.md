@@ -488,9 +488,9 @@ indefinitely.
 
 After validation, fill the reserved slots from the source operands,
 defaults, `*args` and `**kwargs`. The binder saves the bytecode continuation,
-tags the resolved function and reconstructs the dispatch table from
-the thread's [tracing mode](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L7591-L7603).
-The error path needs the correct dispatch table too.
+tags the resolved function and reloads the active dispatch table pointer
+from [ThreadState](../src/runtime/thread_state.h). Switching tracing selects
+the table once. The error path also needs the active table.
 
 The target signature gives the logical argument count. Passing a known
 count explicitly is optional. Interpreter-only ports always use the

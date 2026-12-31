@@ -387,7 +387,7 @@ side_exit_register_save_thunk
     place the recovered accumulator, fp, pc, and CodeObject * in x20/x21/x22/x24
     retain the authoritative ThreadState * in x25
     discard the entry thunk's native-stack record
-    tail-branch to interpreter reentry, which reconstructs dispatch
+    tail-branch to interpreter reentry, which reloads dispatch from ThreadState
 ```
 
 An ordinary compiled return still balances the entry thunk's

@@ -35,6 +35,7 @@ namespace cl
     enum class StartRule;
     enum class LanguageMode;
     struct CompileContinuationInfo;
+    struct DispatchTable;
 
     class ClassObject;
     class ExceptionObject;
@@ -166,15 +167,8 @@ namespace cl
         }
 
         [[nodiscard]] Value run_clovervm_code_object(CodeObject *obj);
-        bool trace_interpreter_instructions() const
-        {
-            return trace_interpreter_instructions_;
-        }
-        void set_trace_interpreter_instructions(bool enabled)
-        {
-            trace_interpreter_instructions_ = enabled;
-            trace_interpreter_frame_ptr_ = nullptr;
-        }
+        DispatchTable *active_dispatch() const { return active_dispatch_; }
+        void set_trace_interpreter_instructions(bool enabled);
         Value *trace_interpreter_frame() const
         {
             return trace_interpreter_frame_ptr_;
@@ -549,7 +543,7 @@ namespace cl
         // Current at a native boundary or a committed safepoint.
         PublishedFrameState published_frame_;
         root_detail::StackOwned *stack_roots_ = nullptr;
-        bool trace_interpreter_instructions_ = false;
+        DispatchTable *active_dispatch_;
         Value *trace_interpreter_frame_ptr_ = nullptr;
         // Permanent root frame for this thread's Clover frame chain.
         Value *clover_frame_sentinel_ptr = nullptr;

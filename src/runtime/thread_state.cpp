@@ -89,6 +89,7 @@ namespace cl
           remembered_set_(machine->make_remembered_set()), stack(1024 * 1024)
     {
         assert(code_cache_ != nullptr);
+        set_trace_interpreter_instructions(false);
         Value *sentinel_fp = compute_clover_frame_sentinel(stack);
         clover_frame_sentinel_ptr = sentinel_fp;
         initialize_clover_frame_sentinel(sentinel_fp);

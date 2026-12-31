@@ -396,6 +396,32 @@ Reading the keyword count from the plan at the point of use kept the
 fixed and default keyword handlers frame-free. Repeat these measurements
 when revisiting operand decoding in stage 3d.
 
+### Stage 2 active dispatch pointer
+
+Compared with `363c77ef` on macOS ARM64, Release with JIT off. All six
+binders now load the active dispatch pointer from `ThreadState`. In the
+fixed positional binder, one `ldr x23, [x25, #0x4a8]` replaces the flag
+load, table address calculations and conditional selection.
+
+Both comparisons held the shared build lock. The first used median CPU
+time over five repetitions per binary with a one-second minimum. The repeat
+used three runs per binary with a half-second minimum, reversing the order
+of the middle pair. Positive percentages mean higher throughput.
+
+| Benchmark | Before (µs) | After (µs) | Speed change | Repeat |
+|---|---:|---:|---:|---:|
+| RecursiveFibonacci/25 | 1855.6 | 1847.2 | +0.5% | -0.3% |
+| MethodCall/100000 | 805.7 | 834.2 | -3.4% | -1.2% |
+| MethodKeywordCall/100000 | 970.0 | 956.4 | +1.4% | 0.0% |
+| FunctionKeyword/100000 | 1070.2 | 1078.6 | -0.8% | -1.8% |
+| FunctionKeywordMixed/100000 | 987.5 | 984.5 | +0.3% | -0.8% |
+| FunctionKeywordDefault/100000 | 1069.6 | 1104.8 | -3.2% | -2.9% |
+| FunctionKwargsCapture/100000 | 2198.2 | 2204.4 | -0.3% | +2.4% |
+
+Geometric mean throughput fell 0.8% and 0.7% respectively. Keyword calls
+with defaults lost about 3% in both comparisons. The measurements cover
+the whole binary and cannot isolate instruction scheduling or placement.
+
 ### Native callback baseline
 
 [BM_NativeCallback](../benchmark/bench_native_callback.cpp) runs one
