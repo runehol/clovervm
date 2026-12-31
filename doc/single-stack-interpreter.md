@@ -187,14 +187,14 @@ The [guard](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d
 cached entry is `reserve_exact` and `receiver` is `not_present`.
 
 ```cpp
-MUSTTAIL return cache.adaptation_entry(receiver, fp, pc, cache.function,
+MUSTTAIL return cache.adaptation_entry(receiver, fp, pc, &cache,
                                        code_object, thread);
 ```
 
-The stub checks space, subtracts 16 bytes from SP and branches to
-`bind_exact`. The binder reads `x` then `y` from descending temporaries
-and writes them in ascending order starting at the low end of the
-reservation. It saves the caller's next bytecode PC and makes the second
+The stub loads the function through the cache, checks space, subtracts
+16 bytes from SP and branches to `bind_exact`. The binder reads `x` then
+`y` from descending temporaries and writes them in ascending order
+starting at the low end of the reservation. It saves the caller's next bytecode PC and makes the second
 transfer.
 
 ```cpp
@@ -350,7 +350,7 @@ stay fixed while their contents change.
 | `x20` | `Value` | Accumulator | Transient operand or `not_present` | Tagged target function |
 | `x21` | `Value *` | Frame pointer | Caller FP | Argument vector base, including for zero parameters |
 | `x22` | `const uint8_t *` | Bytecode PC | Current instruction PC | Null |
-| `x23` | `void *` | Dispatch table | Borrowed resolved `Function *` | Dispatch table |
+| `x23` | `void *` | Dispatch table | Borrowed cache for guarded positional and keyword calls, resolved `Function *` for other paths | Dispatch table |
 | `x24` | `CodeObject *` | Active code | Caller code | Null |
 | `x25` | `ThreadState *` | Active thread | Active thread | Active thread |
 
@@ -401,12 +401,16 @@ At [cache construction](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e
 the guarded call shape and receiver-adjusted arity to select a reservation
 entry. On a hit the opcode can transfer directly.
 
-Keep the [positional cache](../src/bytecode/code_object.h#L236-L247)'s
-function, [guard](../src/runtime/call_target.h#L53-L62), supplied count
-and receiver binding. Replace the duplicate code object pointer with
-`adaptation_entry`. The entry encodes the adaptation strategy, keeping
-the estimated size at 48 bytes. Trace the function and exclude the native
-pointer from GC. Rebuild the entry with the plan when the guard fails.
+For cached positional and explicit keyword calls, `x23` borrows the
+caller-owned cache until binding finishes. Both [cache layouts](../src/bytecode/code_object.h)
+place the resolved function at the same offset, checked at compile time.
+A reservation stub can read it without decoding the cache index. The
+keyword binder also reads its destination plan through this pointer.
+Never pass a pointer to a handler's local plan across `musttail`.
+
+The positional cache occupies 48 bytes and the keyword cache 56 bytes.
+GC traces the function and guard references. The native entry encodes the
+binding strategy. Replace the entry and plan together after validation.
 
 Uncached calls can use a generic entry. Revalidate dynamic keyword plans
 and keep temporary expanded-call plans separate from guarded cache entries.
@@ -484,7 +488,7 @@ indefinitely.
 
 After validation, fill the reserved slots from the source operands,
 defaults, `*args` and `**kwargs`. The binder saves the bytecode continuation,
-retags the function from `x23` and reconstructs the dispatch table from
+tags the resolved function and reconstructs the dispatch table from
 the thread's [tracing mode](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L7591-L7603).
 The error path needs the correct dispatch table too.
 
@@ -509,7 +513,9 @@ pattern. Illustrative entries include
 CL_RESERVATION(reserve_exact,            bind_exact)
 CL_RESERVATION(reserve_defaults,         bind_defaults)
 CL_RESERVATION(reserve_full,             bind_full)
-CL_RESERVATION(reserve_keywords,         bind_keywords)
+CL_RESERVATION(reserve_keyword_fixed,    bind_keyword_fixed)
+CL_RESERVATION(reserve_keyword_defaults, bind_keyword_defaults)
+CL_RESERVATION(reserve_keyword_full,     bind_keyword_full)
 CL_RESERVATION(reserve_expanded,         bind_expanded)
 CL_RESERVATION(reserve_binary,           bind_binary)
 CL_RESERVATION(reserve_binary_reflected, bind_binary_reflected)

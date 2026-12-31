@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Draft |
-| Implementation | Stage 2 frame layout, reservation, binding and cached positional entries implemented on the managed stack. Linux ARM64 probe execution is pending for stage 3. |
+| Implementation | Stage 2 frame layout, reservation, binding and cached positional and keyword entries implemented on the managed stack. Linux ARM64 probe execution is pending for stage 3. |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
 | Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns walking and unwinding. The JIT owns compiled frames, maps and recovery. |
 | Validated against | [Design at 298bb202](https://github.com/runehol/clovervm/blob/298bb2022c3a2d0de73093b2ebada04256dbc0f7/doc/single-stack-interpreter.md) and [main at 7ed0c540](https://github.com/runehol/clovervm/commit/7ed0c5400b6af1f55ead562030c73b86fcecf644) (2026-12-31) |
@@ -140,6 +140,10 @@ tests covering collection, native re-entry and side exits.
   JIT entry through a warmed cache. Fixed and default binders enter without
   a native frame on macOS ARM64. The full binder may use a native frame
   to allocate the `*args` tuple or `**kwargs` dictionary.
+- [x] Pass the caller-owned cache across the first `musttail` for positional
+  and explicit keyword calls. Check the shared function offset, keyword
+  plan copying, GC repair, failed replacement and reuse after JIT publication.
+  Keep uncached keyword plans local to the generic handler.
 
 **Exit check.** Run the interpreter and AArch64 JIT suites while frames
 still live on the managed stack. Compare the same functions across tiers,
@@ -226,7 +230,7 @@ The remaining check can run in parallel with stage 2.
   Compare the generated code and repeat the round-trip and side-exit benchmarks.
 - [ ] Replace tests and documentation that assume separate stack storage.
   Repeat the stage 1 fixtures and Release measurements on each port.
-- [ ] Revisit operand decoding in the three positional binders. With native
+- [ ] Revisit operand decoding in the positional and keyword binders. With native
   SP and FP in place, check which registers are free across the first
   `musttail`. Compare decoding the call again with passing the first argument
   pointer, explicit count and return PC directly. Preserve the call site for
@@ -370,6 +374,27 @@ The fixed-arity path gained an indirect tail transfer. Calls with defaults,
 `*args` or `**kwargs` now dispatch directly to specialized binders. These
 measurements include operand decoding and code placement, so they cannot
 isolate the cost of the branch. Repeat after adding native reservation stubs.
+
+### Stage 2 shared cache pointer and keyword dispatch
+
+Compared with `bdf8aea1` on macOS ARM64 using the same Release settings
+and median CPU time as the positional measurements above. The first two
+cases exercise positional calls. The remaining cases include the new
+keyword dispatch. The comparison measures the combined changes.
+
+| Benchmark | Before (µs) | After (µs) | Speed change |
+|---|---:|---:|---:|
+| RecursiveFibonacci/25 | 1904.6 | 1896.2 | +0.4% |
+| MethodCall/100000 | 801.8 | 810.4 | -1.1% |
+| MethodKeywordCall/100000 | 1000.9 | 982.4 | +1.9% |
+| FunctionKeyword/100000 | 1023.9 | 1099.5 | -6.9% |
+| FunctionKeywordMixed/100000 | 943.3 | 983.7 | -4.1% |
+| FunctionKeywordDefault/100000 | 995.9 | 1085.9 | -8.3% |
+| FunctionKwargsCapture/100000 | 2264.9 | 2187.0 | +3.6% |
+
+Reading the keyword count from the plan at the point of use kept the
+fixed and default keyword handlers frame-free. Repeat these measurements
+when revisiting operand decoding in stage 3d.
 
 ### Native callback baseline
 

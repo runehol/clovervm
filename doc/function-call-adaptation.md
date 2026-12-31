@@ -121,7 +121,7 @@ surrounding expressions.
 | `Defaultable` | Fill missing defaults before entry |
 | `Full` | Fill defaults and initialize `*args` and/or `**kwargs` |
 
-A `**kwargs` collector never absorbs excess positional arguments. Positional
+`**kwargs` never absorbs excess positional arguments. Positional
 calls to such a signature allocate a fresh empty keyword dict. The full path
 packs extra positional arguments into a tuple.
 
@@ -133,23 +133,25 @@ misses and hits tail-call that entry. The collector traces the function
 and guard references. The entry is a static handler address.
 
 The [adaptation list](../src/object_model/function_call_adaptation.def)
-defines both conversions between entries and `FunctionCallAdaptation`.
-Use `adaptation_kind` on a populated entry to inspect the binding strategy.
-The binder recovers the argument window from the call PC, obtains the
-code object from the function and checks for published JIT code after
-binding. Publishing a new tier leaves the cached binder valid.
+pairs each strategy with a positional and a keyword entry. Both receive
+a pointer to the caller's cache in the dispatch argument. Use
+`adaptation_kind` on either entry to recover the strategy. The binder
+decodes the source spans from the call PC and reads the function through
+the cache. It checks for published JIT code after binding, so a tier change
+leaves the cached entry valid.
 
-`KeywordCallInlineCache` stores a zero-based parameter index for each
-explicit keyword, plus `default_fill_start_slot` and the keyword count.
+`KeywordCallInlineCache` also stores a zero-based destination for each
+explicit keyword, the keyword count and `default_fill_start_slot`.
 The call-site constant fixes the names. Both explicit and expanded calls
-use `UnmatchedKeyword` (`-1`) for entries collected by `**kwargs`.
+use `UnmatchedKeyword` (`-1`) for keys destined for `**kwargs`.
 Index zero always names the first parameter.
 
-On a keyword miss, the runtime validates a local candidate before replacing the
-live cache. It rejects excess positional arguments, resolves names through the
-remap, rejects duplicate formal fills and unexpected keywords without a
-collector, then checks required/defaulted slots. Entry copies the accepted
-contiguous default suffix, initializes collectors, and places keyword values.
+On a keyword miss, the runtime rejects excess positional arguments,
+resolves names through the remap, rejects duplicate fills and unexpected
+keywords without `**kwargs`, then checks required parameters. Only a valid
+plan replaces the live cache and its entry. Uncached calls apply their
+local plan directly, within its C++ lifetime. The binder copies defaults,
+builds `*args` and `**kwargs` when needed and places the keyword values.
 Placeholder defaults are overwritten before the callee can observe its frame.
 
 ## Expanded-call transport
