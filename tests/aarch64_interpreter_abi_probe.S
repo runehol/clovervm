@@ -103,6 +103,12 @@ SYM(op_resume_interpreter):
     ldr x9, [x25, #8]
     br x9
 
+.globl SYM(op_dispatch_catch)
+SYM(op_dispatch_catch):
+    snapshot 144
+    ldr x9, [x25, #16]
+    br x9
+
 .globl SYM(cl_probe_marker)
 #if defined(__ELF__)
 .hidden cl_probe_marker

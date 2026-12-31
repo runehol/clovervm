@@ -82,6 +82,13 @@ SYM(cl_strip_return_pc):
 native_entry SYM(cl_outermost_entry), SYM(cl_outermost_return)
 native_entry SYM(cl_recursive_entry), SYM(cl_recursive_return)
 
+.macro restore_interpreter_stack
+    ldr w10, [x24, #CL_CODE_BELOW_FP_SLOTS]
+    sub x11, x29, x10, lsl #3
+    mov sp, x11
+    adr x30, SYM(cl_interpreter_marker)
+.endm
+
 // The second musttail supplies the tagged function and bound vector.
 // The instruction after the machine call identifies an interpreted caller.
 .globl SYM(cl_interpreter_call)
@@ -96,11 +103,16 @@ SYM(cl_interpreter_resume):
     mov x20, x0
     mov x21, x29
     ldur x24, [x29, #-16]
-    ldr w10, [x24, #CL_CODE_BELOW_FP_SLOTS]
-    sub x11, x29, x10, lsl #3
-    mov sp, x11
-    adr x30, SYM(cl_interpreter_marker)
+    restore_interpreter_stack
     b SYM(op_resume_interpreter)
+
+// The handler PC is explicit. Preserve the catching frame's incoming link.
+.globl SYM(cl_interpreter_catch)
+HIDDEN(SYM(cl_interpreter_catch))
+SYM(cl_interpreter_catch):
+    mov x29, x21
+    restore_interpreter_stack
+    b SYM(op_dispatch_catch)
 
 // Adopt the vector above the machine record. The C++ Enter handler
 // initializes the ordinary slots and continuation pair before polling.

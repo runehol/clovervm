@@ -72,6 +72,14 @@
 native_entry SYM(cl_outermost_entry), SYM(cl_outermost_return)
 native_entry SYM(cl_recursive_entry), SYM(cl_recursive_return)
 
+.macro restore_interpreter_stack
+    movl CL_CODE_BELOW_FP_SLOTS(%rdi), %ecx
+    negq %rcx
+    leaq (%rbp,%rcx,8), %rsp
+    leaq SYM(cl_interpreter_marker)(%rip), %r11
+    pushq %r11
+.endm
+
 // The second musttail supplies the tagged function and bound vector.
 // The instruction after the machine call identifies an interpreted caller.
 .globl SYM(cl_interpreter_call)
@@ -86,12 +94,33 @@ SYM(cl_interpreter_resume):
     movq %rax, %r12
     movq %rbp, %r13
     movq -16(%rbp), %rdi
-    movl CL_CODE_BELOW_FP_SLOTS(%rdi), %ecx
-    negq %rcx
-    leaq (%rbp,%rcx,8), %rsp
-    leaq SYM(cl_interpreter_marker)(%rip), %r11
-    pushq %r11
+    restore_interpreter_stack
     jmp SYM(op_resume_interpreter)
+
+// The handler PC is explicit. Preserve the catching frame's incoming link.
+.globl SYM(cl_interpreter_catch)
+HIDDEN(SYM(cl_interpreter_catch))
+SYM(cl_interpreter_catch):
+    // Only skipped machine calls have shadow entries. The synthetic
+    // dispatch marker and the catching frame's own return are excluded.
+    testq %r12, %r12
+    jz 2f
+    xorl %eax, %eax
+    rdsspq %rax                   // Leaves zero when shadow stacks are off.
+    testq %rax, %rax
+    jz 2f
+    movq %r12, %rcx
+1:
+    movl $255, %eax
+    cmpq %rax, %rcx
+    cmovbq %rcx, %rax
+    incsspq %rax                  // Only the low eight bits are consumed.
+    subq %rax, %rcx
+    jnz 1b
+2:
+    movq %r13, %rbp
+    restore_interpreter_stack
+    jmp SYM(op_dispatch_catch)
 
 // Adopt the vector above the machine record. The C++ Enter handler
 // initializes the ordinary slots and continuation pair before polling.

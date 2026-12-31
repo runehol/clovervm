@@ -12,6 +12,7 @@
 #include <cstring>
 #include <iterator>
 #include <type_traits>
+#include <vector>
 
 using namespace cl;
 
@@ -94,6 +95,8 @@ extern "C"
 
     PRESERVE_NONE Value cl_probe_body(PROBE_PARAMS);
     PRESERVE_NONE Value cl_probe_reenter(PROBE_PARAMS);
+    PRESERVE_NONE Value cl_probe_catch(PROBE_PARAMS);
+    PRESERVE_NONE Value cl_interpreter_catch(PROBE_PARAMS);
     PRESERVE_NONE Value cl_interpreter_enter(PROBE_PARAMS);
     PRESERVE_NONE Value cl_interpreter_call(PROBE_PARAMS);
     PRESERVE_NONE Value cl_interpreter_return(PROBE_PARAMS);
@@ -125,6 +128,10 @@ extern "C"
         bool resumed = false;
         const char *native_return = nullptr;
         ProbeCode *outer_root = nullptr;
+        ProbeCode *catch_target = nullptr;
+        uintptr_t discarded_frames = 0;
+        uint8_t handler = 0;
+        bool caught = false;
 
         void *function = nullptr;
     };
@@ -160,8 +167,8 @@ extern "C"
     };
 
     static uintptr_t probe_dispatch;
-    static decltype(&cl_probe_body) probe_thread[] = {cl_probe_body,
-                                                      cl_probe_reenter};
+    static decltype(&cl_probe_body) probe_thread[] = {
+        cl_probe_body, cl_probe_reenter, cl_probe_catch};
     static_assert(offsetof(ProbeTarget, code) == value_collectible_ptr_tag);
     static_assert(CL_CODE_CALL_ENTRY + sizeof(&cl_interpreter_enter) <=
                   CL_CODE_BELOW_FP_SLOTS);
@@ -271,6 +278,13 @@ extern "C"
                 Value::not_present(), fp, &current->continuation,
                 current->child->function, nullptr, thread);
         }
+        if(ProbeCode *target = current->catch_target)
+        {
+            MUSTTAIL return cl_interpreter_catch(
+                std::bit_cast<Value>(target->discarded_frames), target->frame,
+                &target->handler, dispatch,
+                reinterpret_cast<CodeObject *>(target), thread);
+        }
         if(current->outer_root)
         {
             if(current->native_return)
@@ -279,6 +293,20 @@ extern "C"
                 enter_callback(current->outer_root);
         }
         MUSTTAIL return cl_interpreter_return(Value::from_smi(40), fp, nullptr,
+                                              dispatch, code, thread);
+    }
+
+    PRESERVE_NONE Value cl_probe_catch(PROBE_PARAMS)
+    {
+        auto *target = reinterpret_cast<ProbeCode *>(code);
+        check_frame(cl_probe_frames[2], target, fp);
+        if(fp != target->frame || pc != &target->handler ||
+           std::bit_cast<uintptr_t>(acc) != target->discarded_frames ||
+           dispatch != &probe_dispatch ||
+           thread != reinterpret_cast<ThreadState *>(&probe_thread))
+            probe_failure("catch state", target->count);
+        target->caught = true;
+        MUSTTAIL return cl_interpreter_return(Value::from_smi(41), fp, nullptr,
                                               dispatch, code, thread);
     }
 
@@ -478,6 +506,32 @@ static void check_round_trip(uint32_t outer, uint32_t inner,
         probe_failure("nested result", outer);
 }
 
+static void check_catch(uintptr_t depth)
+{
+    // Keep a real caller above the catch so its return must still work.
+    // Each target stores pointers into itself, so reserve before construction.
+    std::vector<ProbeTarget> targets;
+    targets.reserve(depth + 1);
+    for(uintptr_t i = 0; i <= depth; ++i)
+        targets.emplace_back(i == depth ? 10 : 6, i % 5,
+                             i == 0 ? nullptr : &targets.back().code);
+    ProbeCode &catcher = targets.back().code;
+    catcher.discarded_frames = depth;
+    targets.front().code.catch_target = &catcher;
+    ProbeTarget root(6, 1, &catcher);
+    root.code.native_return = &cl_outermost_return;
+    Value result = cl_outermost_entry(
+        std::bit_cast<Value>(root.code.function), nullptr, 0, &probe_dispatch,
+        reinterpret_cast<CodeObject *>(&root.code),
+        reinterpret_cast<ThreadState *>(&probe_thread));
+    if(!catcher.caught || !root.code.resumed || !result.is_smi() ||
+       result.get_smi() != 42)
+        probe_failure("return after catch", depth);
+    for(const ProbeTarget &target: targets)
+        if(target.code.resumed)
+            probe_failure("resumed discarded continuation", depth);
+}
+
 int main()
 {
     // Compare linked addresses, even if the compiler assumes distinct symbols.
@@ -504,6 +558,9 @@ int main()
                 check_round_trip(outer, inner, cl_recursive_entry,
                                  &cl_recursive_return, n);
             }
+
+    for(uintptr_t depth: {0, 1, 2, 254, 255, 256, 509, 510, 511})
+        check_catch(depth);
 
     // Standalone probe: model both heap pointer tags with aligned storage.
     // The transport never dereferences these addresses.

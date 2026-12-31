@@ -102,6 +102,11 @@ SYM(op_resume_interpreter):
     snapshot 72
     jmp *8(%rsi)
 
+.globl SYM(op_dispatch_catch)
+SYM(op_dispatch_catch):
+    snapshot 144
+    jmp *16(%rsi)
+
 .globl SYM(cl_probe_marker)
 #if defined(__ELF__)
 .hidden cl_probe_marker

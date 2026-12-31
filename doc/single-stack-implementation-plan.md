@@ -272,6 +272,15 @@ The Linux ARM64 check can run alongside stub development.
   Cross `cl_recursive_return` and stop at `cl_outermost_return` in the
   [nested callback test](../tests/interpreter_abi_probe.cpp). Check
   [writable roots and padding](../tests/test_native_stack.cpp).
+- [x] Route pending exceptions through one search. Count skipped calls
+  up to the first applicable handler and pass the count in the accumulator
+  register. Check [search depths zero through 511](../tests/test_native_stack.cpp).
+- [x] Implement [catch transfer](single-stack-interpreter.md#interpreted-catch-transfer)
+  on both ports. Exercise the production stubs with same-frame and deep
+  catches, including restoration of the marker and a subsequent normal return.
+- [ ] At native activation, switch the tail call in `propagate_pending_exception`
+  from `op_dispatch_catch` to `cl_interpreter_catch`. Verify handler lookup
+  and physical transfer together, including cleanup and re-raise.
 - [ ] Supply the active stack bounds and starting frame at live safepoints.
   Switch collection to the native walker and verify marker installation
   after calls, returns and catches.

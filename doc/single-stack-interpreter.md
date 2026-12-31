@@ -966,6 +966,26 @@ executing version and its exceptional destination. Skip frames without a handler
 or cleanup, respecting native boundaries. Restore the target state and
 preserve A's incoming link for its eventual return.
 
+### Interpreted catch transfer
+
+`propagate_pending_exception` counts one discarded call each time the search
+moves to an interpreted caller. A handler in the raising frame has count
+zero. The catching frame keeps its incoming return address. The native
+entry adapter catches an escaping exception before the search reaches C++.
+
+The tail transfer uses the opcode convention. The accumulator register
+(`x20` or `r12`) carries the raw count. The other arguments are the target
+FP, handler bytecode PC, dispatch table, target code object and thread.
+The handler PC takes precedence over the frame's saved normal continuation.
+
+On the managed stack the transfer goes directly to `op_dispatch_catch`.
+On the native stack `cl_interpreter_catch` first adjusts the x86-64 shadow
+stack if active, installs the target FP and shares SP and marker restoration
+with normal resume. It jumps to `op_dispatch_catch`, which replaces the
+raw count with `None` before dispatch so the accumulator holds a valid tagged
+value. Handler bytecode cannot rely on the incoming accumulator. The
+exception stays in `ThreadState`.
+
 ### Exceptional side exits
 
 **The raising instruction owns the exceptional snapshot.** At compilation
