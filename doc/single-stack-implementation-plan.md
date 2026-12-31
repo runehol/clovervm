@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Draft |
-| Implementation | Stage 2 complete on the managed stack, including positional, keyword and expanded calls. Stage 3a has shared declarations for eight reservation and binder pairs. Linux ARM64 probe execution is pending before switching that port. |
+| Implementation | Stage 2 complete on the managed stack, including positional, keyword and expanded calls. Stage 3a has eleven declared pairs including three managed-stack binders for implicit calls. Linux ARM64 probe execution is pending before switching that port. |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
 | Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns walking and unwinding. The JIT owns compiled frames, maps and recovery. |
 | Validated against | [Design at 298bb202](https://github.com/runehol/clovervm/blob/298bb2022c3a2d0de73093b2ebada04256dbc0f7/doc/single-stack-interpreter.md) and [main at 7ed0c540](https://github.com/runehol/clovervm/commit/7ed0c5400b6af1f55ead562030c73b86fcecf644) (2026-12-31) |
@@ -179,33 +179,36 @@ The Linux ARM64 check can run alongside stub development.
   the FP and code pointer arguments. Compare optimized opcode and binder
   instructions with a pointer-only control. See the
   [tagged operand probe](#tagged-operand-probe).
-- [ ] Add one [shared implicit call pair](single-stack-interpreter.md#shared-three-register-calling-convention),
-  `reserve_implicit` and `op_bind_implicit`. Resolve the target, normalize
+- [x] Generate the three [implicit call pairs](single-stack-interpreter.md#shared-three-register-calling-convention)
+  from the adaptation list. Select the fixed, defaults or full binder
+  using the cached or freshly resolved adaptation. On the managed stack use
+  `prepare_implicit_call` for reservation. Resolve the target, normalize
   zero to three supplied arguments and validate arity. Pack them in
   `x20`, `x21` and `x24` with trailing `not_present`. Pass the resolved
   function in `x23` and the thread in `x25`.
-- [ ] Save implicit retry or completion state and the caller's bytecode
+- [x] Save implicit retry or completion state and the caller's bytecode
   continuation before the first `musttail`. Check reflected and unbound
   operators, immediate operands, ternary power, `NotImplemented` retries
   and short-circuit truth tests after collection.
-- [ ] Check instance, metaclass and class-object getters, exact properties
+- [x] Check instance, metaclass and class-object getters, exact properties
   and `FinishLoadMethod`. Count `None` as supplied. Keep callable getters
   with a distinct receiver on generic re-entry and `__exit__` on the
   caller's positional window. Verify lookup runs once.
+- [x] Decode the two opaque operands with `std::bit_cast<Value>` and count
+  supplied arguments from trailing sentinels. Reuse positional binding
+  for defaults, `*args` and `**kwargs` without decoding bytecode. Keep
+  binding infallible and defer serviced safepoints and Python re-entry
+  through transfer. Cover [zero to three arguments](../tests/python/implicit_call_arguments.py).
 - [ ] Generate native reservation stubs from the
   [shared list](single-stack-interpreter.md#a-shared-list-of-reservation-entries).
   Switch cache entries and both mapping directions to the reservation
   labels when enabling native-stack dispatch on each port.
 - [ ] Reserve the padded parameter vector unconditionally. On failure,
   restore SP and attribute the error to the original PC in `x22`, including
-  a wide instruction. On success, `reserve_implicit` replaces `x22` with
+  a wide instruction. On success, each implicit stub replaces `x22` with
   the destination vector before branching to the binder.
-- [ ] Decode the two opaque operands with `std::bit_cast<Value>` and count
-  supplied arguments from the trailing sentinels. Reuse positional binding
-  for defaults, `*args` and `**kwargs`. Verify the implicit binder needs
-  no bytecode decode and reaches the ordinary second `musttail` even for
-  zero parameters. Keep binding infallible and defer serviced safepoints
-  and Python re-entry through transfer.
+- [ ] Route the implicit binders through the native call stub via the
+  second `musttail`, including calls with zero parameters.
 - [ ] Verify ordinary binders save the caller's next PC after binding.
   Check SP restoration and error attribution if entry fails after the
   machine call.

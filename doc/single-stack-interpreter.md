@@ -516,24 +516,24 @@ exact instruction start for error reporting remains open.
 The [reservation list](../src/runtime/call_reservation.def) pairs each
 assembly label with its C++ binder. It reads the
 [adaptation list](../src/object_model/function_call_adaptation.def) once
-for positional calls and once for explicit keyword calls. For example,
-`FixedArity` supplies the suffix `fixed`, generating these two pairs.
+for each of positional, explicit keyword and implicit calls. For example,
+`FixedArity` supplies the suffix `fixed`, generating these three pairs.
 
 ```cpp
 CL_RESERVATION(reserve_fixed,         op_adapt_fixed)
 CL_RESERVATION(reserve_keyword_fixed, op_adapt_keyword_fixed)
+CL_RESERVATION(reserve_implicit_fixed, op_bind_implicit_fixed)
 ```
 
 The list names the two expanded pairs separately because they use
-`Direct` and `General`. Operators and descriptor getters will share one
-additional pair, `CL_RESERVATION(reserve_implicit, op_bind_implicit)`.
+`Direct` and `General`.
 
 The interpreter declares both sides with C linkage and the six-argument
 handler convention. Managed-stack caches still point directly at the C++
 binders. On the native stack, each port will expand the list with an
 assembly macro that reserves slots and branches to the named binder.
 Ordinary reservation stubs preserve all six inputs. Their cache entries
-will point at the reservation labels. The implicit stub replaces the PC
+will point at the reservation labels. Each implicit stub replaces the PC
 with the destination pointer on success.
 
 A fixed branch target removes a second dispatch. One binder serves both
@@ -544,13 +544,26 @@ and rooting rules.
 
 ### Shared three-register calling convention
 
-A single `reserve_implicit` stub and `op_bind_implicit` binder serve managed
-operators, truth tests and descriptor getters with zero to three supplied
-positional arguments. The opcode resolves the function, reloads operands
+Managed operators, truth tests and descriptor getters share three
+implicit binders for zero to three supplied positional arguments.
+The opcode resolves the function, reloads operands
 after any re-entry, applies reflection and receiver binding, and validates
 the supplied arity. It saves the retry or completion state and writes the
 bytecode continuation to the caller's `fp[-1]` **before the first
 `musttail`**. The binder never needs to decode the originating instruction.
+
+The caller selects `fixed`, `defaults` or `full` from the operator cache
+entry or descriptor plan. Getters resolved dynamically select the
+adaptation during validation. The branch target carries that choice across
+the tail call, so the binder can specialize positional binding at compile
+time without spending a register on the adaptation.
+
+On the managed stack, `prepare_implicit_call` reserves the vector and
+links the caller before reusing the FP argument for operand bits. The
+opcode tail-calls the selected `op_bind_implicit_*` with the vector in
+`x22`. Each binder uses `invoke_linked_function` for tier selection.
+On the native stack the opcode will target the matching
+`reserve_implicit_*` stub first.
 
 Pack the supplied arguments left to right. Fill unused trailing slots with
 `Value::not_present()` (shown as —). Python `None` counts as a supplied
@@ -569,12 +582,12 @@ argument. Omit an unbound receiver and shift the remaining arguments left.
 | Exact property getter | object | — | — |
 | Property getter with its own receiver | getter receiver | object | — |
 
-For example, a bound reflected binary call transfers `(right, left)`.
+For example, a fixed-arity bound reflected call transfers `(right, left)`.
 The opcode has already saved the caller's continuation. The original
 instruction PC, including any width prefix, remains in `x22`.
 
 ```cpp
-MUSTTAIL return reserve_implicit(
+MUSTTAIL return reserve_implicit_fixed(
     right, std::bit_cast<Value *>(left), pc, function,
     std::bit_cast<CodeObject *>(Value::not_present()), thread);
 ```
