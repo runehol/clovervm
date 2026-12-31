@@ -194,6 +194,44 @@ class ListingPath(Path):
             raise StopIteration
 
 
+def check_path_identity():
+    hardlink = root / "hardlink"
+    missing = root / "missing"
+    for path in (relative, absolute, dangling, cycle):
+        assert path.is_symlink() is True
+    for path in (root, logics, hardlink, missing, logics / "child", nul):
+        assert path.is_symlink() is False
+    expect_error(TypeError, logics.is_symlink, False)
+    expect_error(TypeError, logics.is_symlink, follow_symlinks=False)
+
+    assert logics.samefile(hardlink) is True
+    assert logics.samefile(other_path=PurePosixPath(str(hardlink))) is True
+    assert logics.samefile(str(hardlink) + "/") is True
+    assert absolute.samefile(logics) is True
+    assert relative.samefile(root / "nested" / "dir") is True
+    assert logics.samefile(root / "invalid.txt") is False
+
+    expect_error(TypeError, logics.samefile)
+    expect_error(TypeError, logics.samefile, hardlink, absolute)
+    expect_error(TypeError, logics.samefile, 42)
+    expect_error(ValueError, logics.samefile, nul)
+    for case in (
+        (logics, str(missing), missing),
+        (logics, dangling, dangling),
+        (dangling, logics, dangling),
+        (missing, 42, missing),
+        (missing, nul, missing),
+    ):
+        error = expect_error(FileNotFoundError, case[0].samefile, case[1])
+        assert error.errno == errno.ENOENT and error.filename == str(case[2])
+
+    unrenderable = UnrenderablePath("unrenderable")
+    unrenderable.error = AssertionError
+    expect_error(AssertionError, logics.samefile, unrenderable)
+    error = expect_error(FileNotFoundError, missing.samefile, unrenderable)
+    assert error.filename == str(missing)
+
+
 def check_iterdir():
     def listed(path):
         names = []
@@ -267,6 +305,7 @@ def check_iterdir():
 
 
 check_path_predicates()
+check_path_identity()
 check_iterdir()
 
 # The directory listing temporarily opens one descriptor both times.

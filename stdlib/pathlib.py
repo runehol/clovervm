@@ -369,6 +369,22 @@ class Path(PurePosixPath):
         st = os.path._stat_or_none(os.lstat, path)
         return st is not None and stat.S_ISREG(st[stat.ST_MODE])
 
+    def is_symlink(self):
+        """Return whether this path is a symbolic link."""
+        import stat
+
+        st = _path_stat_or_none(self, False)
+        return st is not None and stat.S_ISLNK(st[stat.ST_MODE])
+
+    def samefile(self, other_path):
+        """Return whether both paths refer to the same file or directory."""
+        import os
+
+        source_stat = os.stat(str(self))
+        if not isinstance(other_path, PurePosixPath):
+            other_path = PurePosixPath(other_path)
+        return os.path.samestat(source_stat, os.stat(str(other_path)))
+
     def mkdir(self, mode=0o777, parents=False, exist_ok=False):
         """Create this directory, optionally creating missing parents."""
         import os
