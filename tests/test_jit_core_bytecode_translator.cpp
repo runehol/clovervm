@@ -1876,8 +1876,7 @@ namespace cl::jit
             code.configure_positional_function(method_call ? 4 : 3);
             uint32_t call_pc;
             {
-                CodeObjectBuilder::TemporaryReg outgoing(
-                    code, 1, RegisterAlignment::CallFrame);
+                CodeObjectBuilder::TemporaryReg outgoing(code);
                 if(method_call)
                 {
                     call_pc =

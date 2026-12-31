@@ -950,8 +950,7 @@ TEST(BytecodeBuilder, call_cache_indices_select_instruction_width)
                     {65536, OperandWidth::Wide32}};
     {
         CodeObjectBuilder::TemporaryReg regs(builder, 3);
-        CodeObjectBuilder::TemporaryReg args(builder, 1,
-                                             RegisterAlignment::CallFrame);
+        CodeObjectBuilder::TemporaryReg args(builder);
         uint32_t next = 0;
         for(auto &site: sites)
         {
@@ -1314,8 +1313,7 @@ TEST(BytecodeBuilder, wide_special_method_cache_precedes_error_constants)
             .value();
     uint32_t pc;
     {
-        CodeObjectBuilder::TemporaryReg args(builder, 1,
-                                             RegisterAlignment::CallFrame);
+        CodeObjectBuilder::TemporaryReg args(builder);
         builder.emit_mov_smi(0, args[0], 42).value();
         pc =
             builder.emit_call_special_method(0, args[0], name, 0, type, message)

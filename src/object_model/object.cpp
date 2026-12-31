@@ -231,8 +231,7 @@ namespace cl
         {
             // Special lookup ignores instance shadows. Call just the receiver's
             // __eq__; the outer inequality walk owns reflected continuation.
-            CodeObjectBuilder::TemporaryReg args(code, 2,
-                                                 RegisterAlignment::CallFrame);
+            CodeObjectBuilder::TemporaryReg args(code, 2);
             CL_TRY(code.emit_mov(0, args[0], 0));
             CL_TRY(code.emit_mov(0, args[1], 1));
             CL_TRY(code.emit_call_special_method(0, args[0], eq_name, 1,

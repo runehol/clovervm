@@ -234,8 +234,8 @@ namespace cl
             CL_TRY(code.emit_star(0, instance_reg[0]));
 
             {
-                CodeObjectBuilder::TemporaryReg call_args(
-                    code, init_n_parameters, RegisterAlignment::CallFrame);
+                CodeObjectBuilder::TemporaryReg call_args(code,
+                                                          init_n_parameters);
                 CL_TRY(code.emit_mov(0, call_args[0], instance_reg[0]));
                 for(uint32_t param_idx = 0; param_idx < code.n_parameters();
                     ++param_idx)
@@ -312,8 +312,7 @@ namespace cl
                 emit_default_instance_allocation(thread, code, cls, class_idx));
             CL_TRY(code.emit_star(0, instance[0]));
             {
-                CodeObjectBuilder::TemporaryReg args(
-                    code, 2, RegisterAlignment::CallFrame);
+                CodeObjectBuilder::TemporaryReg args(code, 2);
                 CL_TRY(code.emit_mov(0, args[0], instance[0]));
                 CL_TRY(code.emit_mov(0, args[1], 0));
                 CL_TRY(code.emit_call_code_object(0, args_initializer_idx,
@@ -335,8 +334,7 @@ namespace cl
             CL_TRY(code.emit_list_to_tuple(0, containers[0]));
             CL_TRY(code.emit_mov(0, containers[1], 1));
             {
-                CodeObjectBuilder::TemporaryReg outgoing(
-                    code, 1, RegisterAlignment::CallFrame);
+                CodeObjectBuilder::TemporaryReg outgoing(code);
                 CL_TRY(code.emit_call_expanded(0, callable[0], containers[0],
                                                outgoing[0]));
             }
@@ -410,8 +408,7 @@ namespace cl
         {
             CodeObjectBuilder::TemporaryReg instance(code);
             {
-                CodeObjectBuilder::TemporaryReg args(
-                    code, 3, RegisterAlignment::CallFrame);
+                CodeObjectBuilder::TemporaryReg args(code, 3);
                 CL_TRY(code.emit_lda_constant(0, cls_idx));
                 CL_TRY(code.emit_star(0, args[0]));
                 CL_TRY(code.emit_mov(0, args[1], 0));
@@ -422,8 +419,7 @@ namespace cl
             CL_TRY(code.emit_create_os_error(0, instance[0]));
             CL_TRY(code.emit_star(0, instance[0]));
             {
-                CodeObjectBuilder::TemporaryReg args(
-                    code, 2, RegisterAlignment::CallFrame);
+                CodeObjectBuilder::TemporaryReg args(code, 2);
                 CL_TRY(code.emit_mov(0, args[0], instance[0]));
                 CL_TRY(code.emit_mov(0, args[1], 0));
                 CL_TRY(code.emit_call_code_object(0, finish_idx, args[0], 2));
@@ -441,8 +437,7 @@ namespace cl
             CL_TRY(code.emit_list_to_tuple(0, containers[0]));
             CL_TRY(code.emit_mov(0, containers[1], 1));
             {
-                CodeObjectBuilder::TemporaryReg outgoing(
-                    code, 1, RegisterAlignment::CallFrame);
+                CodeObjectBuilder::TemporaryReg outgoing(code);
                 CL_TRY(code.emit_call_expanded(0, callable[0], containers[0],
                                                outgoing[0]));
             }
@@ -492,8 +487,7 @@ namespace cl
         {
             CodeObjectBuilder::TemporaryReg instance(code);
             {
-                CodeObjectBuilder::TemporaryReg args(
-                    code, 1, RegisterAlignment::CallFrame);
+                CodeObjectBuilder::TemporaryReg args(code);
                 CL_TRY(code.emit_lda_constant(0, cls_idx));
                 CL_TRY(code.emit_star(0, args[0]));
                 CL_TRY(code.emit_call_code_object(0, allocate_idx, args[0], 1));
@@ -512,8 +506,7 @@ namespace cl
             CL_TRY(code.emit_list_to_tuple(0, containers[0]));
             CL_TRY(code.emit_mov(0, containers[1], 1));
             {
-                CodeObjectBuilder::TemporaryReg outgoing(
-                    code, 1, RegisterAlignment::CallFrame);
+                CodeObjectBuilder::TemporaryReg outgoing(code);
                 CL_TRY(code.emit_call_expanded(0, callable[0], containers[0],
                                                outgoing[0]));
             }
@@ -622,8 +615,7 @@ namespace cl
             CL_TRY(code.allocate_constant(Value::from_oop(cls)));
         CL_TRY(code.emit_lda_constant(0, class_const_idx));
         {
-            CodeObjectBuilder::TemporaryReg call_args(
-                code, new_n_parameters, RegisterAlignment::CallFrame);
+            CodeObjectBuilder::TemporaryReg call_args(code, new_n_parameters);
             CL_TRY(code.emit_star(0, call_args[0]));
             for(uint32_t param_idx = 0; param_idx < code.n_parameters();
                 ++param_idx)

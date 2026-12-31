@@ -8392,9 +8392,9 @@ TEST(Interpreter, clover_function_entry_adapter_bytecode_shape)
     std::string expected = "Code object:\n"
                            "    0 Enter #4\n"
                            "    3 Mov r0, p0\n"
-                           "    6 Mov r2, p1\n"
-                           "    9 Mov r3, p2\n"
-                           "   12 CallPositional r0, {r2..r3}, call_ic[0]\n"
+                           "    6 Mov r1, p1\n"
+                           "    9 Mov r2, p2\n"
+                           "   12 CallPositional r0, {r1..r2}, call_ic[0]\n"
                            "   17 ReturnToNative\n"
                            "   18 ReturnExceptionMarkerToNative\n"
                            "Exception table:\n"
@@ -13595,9 +13595,7 @@ make_method_call_test_code(test::VmTestContext &context, Bytecode opcode,
     RegisterIndex pair_reg;
     RegisterIndex keyword_reg;
     {
-        // The slot preceding the pair aligns S+1 and can hold the keyword.
-        CodeObjectBuilder::TemporaryReg keyword(builder, 1,
-                                                RegisterAlignment::CallFrame);
+        CodeObjectBuilder::TemporaryReg keyword(builder);
         CodeObjectBuilder::TemporaryReg pair(builder, uint32_t(n_pos_args) + 2);
         keyword_reg = keyword[0];
         pair_reg = pair[0];
@@ -18022,14 +18020,14 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
                                        0,
                                        uint8_t(Bytecode::Star0),
                                        uint8_t(Bytecode::Mov),
-                                       uint8_t(-3),
+                                       uint8_t(-2),
                                        uint8_t(-1),
                                        uint8_t(Bytecode::Mov),
-                                       uint8_t(-4),
+                                       uint8_t(-3),
                                        5,
                                        uint8_t(Bytecode::CallCodeObject),
                                        1,
-                                       uint8_t(-3),
+                                       uint8_t(-2),
                                        2,
                                        uint8_t(Bytecode::CheckInitReturnedNone),
                                        uint8_t(Bytecode::Ldar0),

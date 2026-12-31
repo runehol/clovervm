@@ -291,8 +291,7 @@ namespace
                                    name);
             code.configure_positional_function(3);
             {
-                CodeObjectBuilder::TemporaryReg outgoing(
-                    code, 1, RegisterAlignment::CallFrame);
+                CodeObjectBuilder::TemporaryReg outgoing(code);
                 ASSERT_TRUE(code.emit_call_expanded(0, 0, 1, outgoing[0]));
             }
             ASSERT_TRUE(code.emit_return(0));
@@ -376,8 +375,7 @@ namespace
                     .value();
             {
                 CodeObjectBuilder::TemporaryReg pair(code, 2);
-                CodeObjectBuilder::TemporaryReg outgoing(
-                    code, 1, RegisterAlignment::CallFrame);
+                CodeObjectBuilder::TemporaryReg outgoing(code);
                 pair_reg = pair[0];
                 outgoing_reg = outgoing[0];
                 ASSERT_TRUE(code.emit_load_method(0, 0, method, pair[0]));

@@ -49,8 +49,7 @@ namespace cl
             CL_TRY(code.emit_mov(0, callable_reg[0], 0));
 
             CodeObjectBuilder::TemporaryReg call_args(
-                code, std::max<uint32_t>(n_args, 1),
-                RegisterAlignment::CallFrame);
+                code, std::max<uint32_t>(n_args, 1));
             for(uint32_t arg_idx = 0; arg_idx < n_args; ++arg_idx)
             {
                 CL_TRY(code.emit_mov(0, call_args[arg_idx], arg_idx + 1));
