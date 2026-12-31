@@ -641,6 +641,33 @@ TEST(Codegen, function_multiple_parameters)
     EXPECT_EQ(expected, actual);
 }
 
+TEST(Codegen, positional_calls_reuse_nested_argument_temporaries)
+{
+    test::VmTestContext context;
+    CodeObject *code = context.compile_file(L"f(a, g(b, h(c, d)), e)\n");
+    // At the deepest call only f, a, g, b, h, c and d need slots.
+    EXPECT_EQ(7u, code->n_temporaries);
+    EXPECT_EQ(8, decode_instruction(*code, 0).operands()[0].value);
+    std::string actual = fmt::to_string(*code);
+    EXPECT_NE(std::string::npos, actual.find("CallPositional r4, {r5..r6}"));
+    EXPECT_NE(std::string::npos, actual.find("CallPositional r2, {r3..r4}"));
+    EXPECT_NE(std::string::npos, actual.find("CallPositional r0, {r1..r3}"));
+
+    EXPECT_EQ(3u, context.compile_file(L"f(g(a))\n")->n_temporaries);
+    EXPECT_EQ(4u, context.compile_file(L"f(a, g(b))\n")->n_temporaries);
+}
+
+TEST(Codegen, positional_arguments_keep_direct_register_writes)
+{
+    std::string actual =
+        bytecode_str_from_file(L"def caller(f, local):\n"
+                               L"    return f(1, local, value)\n");
+    EXPECT_NE(std::string::npos, actual.find("MovSmi r1, 1"));
+    EXPECT_NE(std::string::npos, actual.find("Mov r2, p1"));
+    EXPECT_NE(std::string::npos,
+              actual.find("LdaGlobalTo c[0], module_global_read_ic[0], r3"));
+}
+
 TEST(Codegen, function_keyword_call)
 {
     const wchar_t *test_case = L"def add3(a, b, c):\n"

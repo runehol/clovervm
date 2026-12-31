@@ -1333,6 +1333,60 @@ TEST(Interpreter, function_wrong_arity_unwinds_nested_frames)
                         L"TypeError", L"wrong number of arguments");
 }
 
+TEST(Interpreter, positional_calls_save_earlier_arguments_across_nested_calls)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+events = []
+
+def mark(value):
+    events.append(value)
+    return [value]
+
+def collect(*args):
+    return args
+
+def run(x):
+    return collect(x, collect(mark(1), (x := mark(2))), x, mark(3))
+
+assert run([0]) == ([0], ([1], [2]), [2], [3])
+assert events == [1, 2, 3]
+
+def identity(value):
+    return value
+
+assert identity(value=collect(mark(4), mark(5))) == ([4], [5])
+assert collect(*collect(mark(6), mark(7))) == ([6], [7])
+assert events == [1, 2, 3, 4, 5, 6, 7]
+True
+)"));
+}
+
+TEST(Interpreter, raising_positional_argument_stops_evaluation)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+events = []
+
+def mark(value):
+    events.append(value)
+    return value
+
+def fail(value):
+    raise ValueError
+
+def target(a, b, c):
+    events.append("called")
+
+try:
+    target(mark(1), fail(mark(2)), mark(3))
+except ValueError:
+    events.append("caught")
+assert events == [1, 2, "caught"]
+True
+)"));
+}
+
 TEST(Interpreter, empty_positional_spans_preserve_bound_receiver_and_defaults)
 {
     test::VmTestContext context;

@@ -146,6 +146,8 @@ namespace cl
             // Release any nested temporaries before growing this range.
             [[nodiscard]] RegisterIndex append();
 
+            uint32_t size() const { return n_regs; }
+
             RegisterIndex operator[](size_t index) const
             {
                 assert(index < n_regs);
