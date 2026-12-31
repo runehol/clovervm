@@ -13,6 +13,7 @@ set (CMAKE_CXX_STANDARD_REQUIRED ON)
 set (CMAKE_CXX_EXTENSIONS OFF)
 
 include(cmake/StandardProjectSettings.cmake)
+include(cmake/Architecture.cmake)
 
 # Link this 'library' to set the c++ standard / compile-time options requested
 add_library(project_options INTERFACE)
@@ -23,7 +24,7 @@ target_compile_options(project_options INTERFACE
 
 # Pure tail dispatch needs no record. Keep Clang from pushing and popping
 # RBP on x86-64 handlers that cannot suspend inside a native call.
-if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+if(CL_X86_64 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     target_compile_options(project_options INTERFACE
         $<$<COMPILE_LANGUAGE:CXX>:-momit-leaf-frame-pointer>)
 endif()
@@ -64,8 +65,7 @@ option(CLOVERVM_ENABLE_JIT
 option(CLOVERVM_VERIFY_REMEMBERED_SETS
        "Verify reachable generational edges before collection" OFF)
 
-if(CLOVERVM_ENABLE_JIT AND
-   NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
+if(CLOVERVM_ENABLE_JIT AND NOT CL_AARCH64)
     message(FATAL_ERROR
             "CLOVERVM_ENABLE_JIT requires a native AArch64 target")
 endif()
@@ -74,15 +74,6 @@ if(CLOVERVM_ENABLE_JIT)
     set(CL_JIT_TIERING_ENABLED 1)
 else()
     set(CL_JIT_TIERING_ENABLED 0)
-endif()
-
-# The VM and its standalone ABI probe use the same interpreter stubs.
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
-    set(CL_INTERPRETER_ASM "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/aarch64_interpreter.S")
-    set(CL_INTERPRETER_PROBE_ASM "aarch64_interpreter_abi_probe.S")
-elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
-    set(CL_INTERPRETER_ASM "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/x86_64_interpreter.S")
-    set(CL_INTERPRETER_PROBE_ASM "x86_64_interpreter_abi_probe.S")
 endif()
 
 add_subdirectory(src)

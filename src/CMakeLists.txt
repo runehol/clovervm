@@ -49,7 +49,6 @@ add_custom_target(interpreter_offsets DEPENDS "${offset_header}")
 
 add_library(libclovervm_objects OBJECT
     "${offset_header}"
-    ${CL_INTERPRETER_ASM}
     gc/graph_marker.h
     gc/remembered_set.cpp
     gc/remembered_set.h
@@ -476,7 +475,11 @@ if(CLOVERVM_VERIFY_REMEMBERED_SETS)
         gc/remembered_set_verifier.h)
 endif()
 
-if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
+if(CL_ARCH)
+    target_sources(libclovervm_objects PRIVATE runtime/${CL_ARCH}_interpreter.S)
+endif()
+
+if(APPLE AND CL_AARCH64)
     target_sources(libclovervm_objects PRIVATE
         jit/map_jit_code_memory.cpp
         jit/map_jit_code_memory.h)
@@ -493,7 +496,7 @@ if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
     endif()
 endif()
 
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
+if(CL_AARCH64)
     target_sources(libclovervm_objects PRIVATE jit/aarch64_jit_entry.S)
 endif()
 

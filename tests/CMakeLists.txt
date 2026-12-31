@@ -18,9 +18,10 @@ check_cxx_source_compiles("
 
 if(NOT CLOVERVM_USES_PRESERVE_NONE)
     message(STATUS "Skipping interpreter ABI probe: preserve_none is inactive")
-elseif(CL_INTERPRETER_ASM)
+elseif(CL_ARCH)
     add_executable(interpreter_abi_probe interpreter_abi_probe.cpp
-        "${CL_INTERPRETER_PROBE_ASM}" "${CL_INTERPRETER_ASM}")
+        ${CL_ARCH}_interpreter_abi_probe.S
+        "${PROJECT_SOURCE_DIR}/src/runtime/${CL_ARCH}_interpreter.S")
     add_dependencies(interpreter_abi_probe interpreter_offsets)
     target_include_directories(interpreter_abi_probe PRIVATE
         "${PROJECT_SOURCE_DIR}/src" "${PROJECT_BINARY_DIR}/src")
@@ -249,11 +250,11 @@ add_custom_target(check_native_module_linkage
 	USES_TERMINAL
 )
 
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
+if(CL_AARCH64)
 	target_sources(test_clovervm PRIVATE test_aarch64_execution.cpp)
 endif()
 
-if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
+if(APPLE AND CL_AARCH64)
 	target_sources(test_clovervm PRIVATE test_map_jit.cpp)
 endif()
 
