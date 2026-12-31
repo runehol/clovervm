@@ -1949,34 +1949,6 @@ namespace cl
     enter_binary_operator_untrusted_function(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object,
-        const OperatorWalkDescriptor &descriptor, Value operand0,
-        Value operand1, const uint8_t *continuation_pc)
-    {
-        const OperatorInlineCache &entry = descriptor.cache_entry;
-        assert(entry.function != nullptr);
-        assert(entry.n_args == 1 || entry.n_args == 2);
-
-        bool reflected = operator_step_action_is_reflected(descriptor.action);
-        Value other = reflected ? operand0 : operand1;
-        Value self = entry.has_self ? (reflected ? operand1 : operand0)
-                                    : Value::not_present();
-
-        assert(continuation_pc >= pc);
-        uint32_t continuation_instr_len = uint32_t(continuation_pc - pc);
-        DispatchTableEntry jit_entry =
-            enter_function_frame_from_positional_args(
-                accumulator, thread, fp, pc, dispatch, code_object,
-                TValue<Function>::from_oop(entry.function),
-                ImplicitCallArguments::with_receiver(self, other),
-                continuation_instr_len, entry.adaptation);
-        return jit_entry != nullptr ? jit_entry
-                                    : dispatch_entry_for_pc(dispatch, pc);
-    }
-
-    static ALWAYSINLINE DispatchTableEntry
-    enter_cached_binary_operator_untrusted_function(
-        Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
-        void *&dispatch, CodeObject *&code_object,
         const OperatorInlineCache &entry, Value operand0, Value operand1,
         const uint8_t *continuation_pc)
     {
@@ -2026,38 +1998,6 @@ namespace cl
     template <NotImplementedPolicy Policy>
     static ALWAYSINLINE DispatchTableEntry
     enter_ternary_operator_untrusted_function(
-        Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
-        void *&dispatch, CodeObject *&code_object,
-        const OperatorWalkDescriptor &descriptor, Value operand0,
-        Value operand1, Value operand2, const uint8_t *continuation_pc)
-    {
-        const OperatorInlineCache &entry = descriptor.cache_entry;
-        assert(entry.function != nullptr);
-        assert(entry.n_args == 2 || entry.n_args == 3);
-
-        if constexpr(Policy == NotImplementedPolicy::ContinueWalk)
-            setup_operator_continuation_prefix(
-                continuation_slots(fp), descriptor.resume_index, operand2);
-        bool reflected = operator_step_action_is_reflected(descriptor.action);
-        Value other = reflected ? operand0 : operand1;
-        Value self = entry.has_self ? (reflected ? operand1 : operand0)
-                                    : Value::not_present();
-
-        assert(continuation_pc >= pc);
-        uint32_t continuation_instr_len = uint32_t(continuation_pc - pc);
-        DispatchTableEntry jit_entry =
-            enter_function_frame_from_positional_args(
-                accumulator, thread, fp, pc, dispatch, code_object,
-                TValue<Function>::from_oop(entry.function),
-                ImplicitCallArguments::with_receiver(self, other, operand2),
-                continuation_instr_len, entry.adaptation);
-        return jit_entry != nullptr ? jit_entry
-                                    : dispatch_entry_for_pc(dispatch, pc);
-    }
-
-    template <NotImplementedPolicy Policy>
-    static ALWAYSINLINE DispatchTableEntry
-    enter_cached_ternary_operator_untrusted_function(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object,
         const OperatorInlineCache &entry, Value operand0, Value operand1,
@@ -2145,7 +2085,8 @@ namespace cl
                                                        saved_operand);
                 return enter_binary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object,
-                    descriptor, operand0, operand1, continuation_pc);
+                    descriptor.cache_entry, operand0, operand1,
+                    continuation_pc);
 
             case OperatorWalkStatus::CallTrustedHandler:
                 {
@@ -2195,7 +2136,8 @@ namespace cl
                                                     descriptor);
                 return enter_ternary_operator_untrusted_function<Policy>(
                     accumulator, thread, fp, pc, dispatch, code_object,
-                    descriptor, operand0, operand1, operand2, continuation_pc);
+                    descriptor.cache_entry, operand0, operand1, operand2,
+                    continuation_pc);
 
             case OperatorWalkStatus::CallTrustedHandler:
                 {
@@ -2230,39 +2172,13 @@ namespace cl
     }
 
     static ALWAYSINLINE DispatchTableEntry
-    enter_unary_operator_untrusted_function(
-        Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
-        void *&dispatch, CodeObject *&code_object,
-        const OperatorWalkDescriptor &descriptor, Value operand0,
-        const uint8_t *next_pc)
-    {
-        const OperatorInlineCache &entry = descriptor.cache_entry;
-        assert(entry.function != nullptr);
-        assert(entry.n_args == 0 || entry.n_args == 1);
-
-        Value self = Value::not_present();
-        if(likely(entry.has_self))
-        {
-            self = operand0;
-        }
-
-        assert(next_pc >= pc);
-        uint32_t instr_len = uint32_t(next_pc - pc);
-        DispatchTableEntry jit_entry =
-            enter_function_frame_from_positional_args(
-                accumulator, thread, fp, pc, dispatch, code_object,
-                TValue<Function>::from_oop(entry.function),
-                ImplicitCallArguments{self}, instr_len, entry.adaptation);
-        return jit_entry != nullptr ? jit_entry
-                                    : dispatch_entry_for_pc(dispatch, pc);
-    }
-
-    static ALWAYSINLINE DispatchTableEntry
-    enter_cached_unary_operator_untrusted_function(
-        Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
-        void *&dispatch, CodeObject *&code_object,
-        const OperatorInlineCache &entry, Value operand0,
-        const uint8_t *next_pc)
+    enter_unary_operator_untrusted_function(Value &accumulator,
+                                            ThreadState *thread, Value *&fp,
+                                            const uint8_t *&pc, void *&dispatch,
+                                            CodeObject *&code_object,
+                                            const OperatorInlineCache &entry,
+                                            Value operand0,
+                                            const uint8_t *next_pc)
     {
         assert(entry.function != nullptr);
         assert(entry.n_args == 0 || entry.n_args == 1);
@@ -2297,7 +2213,7 @@ namespace cl
                                                     descriptor);
                 return enter_unary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object,
-                    descriptor, operand0, next_pc);
+                    descriptor.cache_entry, operand0, next_pc);
 
             case OperatorWalkStatus::CallTrustedHandler:
                 {
@@ -2469,7 +2385,7 @@ namespace cl
                 // and the right operand for register forms.
                 setup_operator_continuation_prefix(
                     continuation_slots(fp), cache.resume_index, accumulator);
-                return enter_cached_binary_operator_untrusted_function(
+                return enter_binary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object, cache,
                     operand0, operand1, continuation_pc);
             }
@@ -2525,7 +2441,7 @@ namespace cl
             }
             if(likely(cache.function != nullptr))
             {
-                return enter_cached_ternary_operator_untrusted_function<
+                return enter_ternary_operator_untrusted_function<
                     NotImplementedPolicy::ContinueWalk>(
                     accumulator, thread, fp, pc, dispatch, code_object, cache,
                     operand0, operand1, operand2, continuation_pc);
@@ -2573,7 +2489,7 @@ namespace cl
             }
             if(likely(cache.function != nullptr))
             {
-                return enter_cached_binary_operator_untrusted_function(
+                return enter_binary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object, cache,
                     operand0, operand1, next_pc);
             }
@@ -2619,7 +2535,7 @@ namespace cl
             }
             if(likely(cache.function != nullptr))
             {
-                return enter_cached_ternary_operator_untrusted_function<
+                return enter_ternary_operator_untrusted_function<
                     NotImplementedPolicy::ReturnValue>(
                     accumulator, thread, fp, pc, dispatch, code_object, cache,
                     operand0, operand1, operand2, next_pc);
@@ -2696,7 +2612,7 @@ namespace cl
             }
             if(likely(cache.function != nullptr))
             {
-                return enter_cached_unary_operator_untrusted_function(
+                return enter_unary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object, cache,
                     operand0, next_pc);
             }
