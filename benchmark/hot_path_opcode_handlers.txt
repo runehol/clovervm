@@ -5,6 +5,9 @@ op_add
 op_add_smi
 op_binary_dispatch
 op_call_positional
+op_adapt_fixed
+op_adapt_defaults
+# op_adapt_full may use a native frame to allocate the *args tuple or **kwargs dict.
 op_call_positional_shape
 op_call_keyword_shape
 op_call_method_positional

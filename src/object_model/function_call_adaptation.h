@@ -11,9 +11,9 @@ namespace cl
 
     enum class FunctionCallAdaptation : uint8_t
     {
-        FixedArity,
-        Defaultable,
-        Full,
+#define CL_FUNCTION_CALL_ADAPTATION(kind, handler) kind,
+#include "object_model/function_call_adaptation.def"
+#undef CL_FUNCTION_CALL_ADAPTATION
     };
 }  // namespace cl
 

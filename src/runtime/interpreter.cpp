@@ -40,6 +40,7 @@
 #include "runtime/operator_frame.h"
 #include "runtime/operator_walk.h"
 #include "runtime/os_error.h"
+#include "runtime/positional_adaptation.h"
 #include "runtime/protocol_helper_functions.h"
 #include "runtime/runtime_helpers.h"
 #include "runtime/thread_state.h"
@@ -7588,6 +7589,104 @@ namespace cl
     {
         return thread->trace_interpreter_instructions() ? &trace_dispatch_table
                                                         : &dispatch_table;
+    }
+
+    struct PositionalOperands
+    {
+        RegisterIndex first;
+        uint32_t count;
+        uint32_t length;
+    };
+
+    // pc still points to the call (including any width prefix). No pointer to
+    // the previous C++ handler's locals survives the tail call.
+    template <OperandWidth Width>
+    static ALWAYSINLINE PositionalOperands
+    positional_operands(const uint8_t *pc)
+    {
+        if(read_opcode<Width>(pc) == Bytecode::CallPositional)
+        {
+            constexpr auto &layout =
+                bytecode_info(Bytecode::CallPositional).format_info(Width);
+            return {read_operand<layout, 1>(pc), read_operand<layout, 2>(pc),
+                    layout.length()};
+        }
+        assert(read_opcode<Width>(pc) == Bytecode::CallMethodPositional);
+        constexpr auto &layout =
+            bytecode_info(Bytecode::CallMethodPositional).format_info(Width);
+        // Skip the callable and the receiver, which arrives in the accumulator.
+        return {read_operand<layout, 0>(pc) - 2, read_operand<layout, 1>(pc),
+                layout.length()};
+    }
+
+    static ALWAYSINLINE PositionalOperands
+    positional_operands(const uint8_t *pc)
+    {
+        if(likely(!is_width_prefix(Bytecode(*pc))))
+            return positional_operands<OperandWidth::Default>(pc);
+        return Bytecode(*pc) == Bytecode::Wide16
+                   ? positional_operands<OperandWidth::Wide16>(pc)
+                   : positional_operands<OperandWidth::Wide32>(pc);
+    }
+
+    template <FunctionCallAdaptation Kind>
+    static ALWAYSINLINE INTERP_CC Value adapt_positional(PARAMS)
+    {
+        TValue<Function> function =
+            TValue<Function>::from_oop(static_cast<Function *>(dispatch));
+        dispatch = active_dispatch(thread);
+        PositionalOperands operands = positional_operands(pc);
+        PositionalCallArguments args{fp + operands.first, operands.count,
+                                     accumulator};
+        CodeObject *target = function.extract()->code_object.extract();
+        Value *destination =
+            target->reserve_arguments(code_object->interpreter_frame_low(fp));
+        if constexpr(Kind == FunctionCallAdaptation::FixedArity)
+            copy_positional_arguments(destination, args, args.size());
+        else
+            bind_positional_arguments(thread, function, args, Kind,
+                                      destination);
+        DispatchTableEntry jit_entry =
+            invoke_function(accumulator, thread, fp, pc, dispatch, code_object,
+                            function, target, destination, operands.length);
+        if(jit_entry != nullptr)
+        {
+            MUSTTAIL return jit_entry(ARGS);
+        }
+        START(0);
+        COMPLETE();
+    }
+
+#define CL_FUNCTION_CALL_ADAPTATION(name, handler)                             \
+    static INTERP_CC Value handler(PARAMS)                                     \
+    {                                                                          \
+        MUSTTAIL return adapt_positional<FunctionCallAdaptation::name>(ARGS);  \
+    }
+#include "object_model/function_call_adaptation.def"
+#undef CL_FUNCTION_CALL_ADAPTATION
+
+    AdaptationEntry adaptation_entry(FunctionCallAdaptation kind)
+    {
+        switch(kind)
+        {
+#define CL_FUNCTION_CALL_ADAPTATION(name, handler)                             \
+    case FunctionCallAdaptation::name:                                         \
+        return handler;
+#include "object_model/function_call_adaptation.def"
+#undef CL_FUNCTION_CALL_ADAPTATION
+        }
+        __builtin_unreachable();
+    }
+
+    FunctionCallAdaptation adaptation_kind(AdaptationEntry entry)
+    {
+#define CL_FUNCTION_CALL_ADAPTATION(name, handler)                             \
+    if(entry == handler)                                                       \
+        return FunctionCallAdaptation::name;
+#include "object_model/function_call_adaptation.def"
+#undef CL_FUNCTION_CALL_ADAPTATION
+        assert(false && "unknown positional adaptation entry");
+        __builtin_unreachable();
     }
 
     extern "C" INTERP_CC Value cl_aarch64_jit_reenter_interpreter(PARAMS)
