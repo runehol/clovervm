@@ -250,6 +250,10 @@ add_custom_target(check_native_module_linkage
 	USES_TERMINAL
 )
 
+if(CL_ARCH)
+	target_sources(test_clovervm PRIVATE test_native_stack.cpp)
+endif()
+
 if(CL_AARCH64)
 	target_sources(test_clovervm PRIVATE test_aarch64_execution.cpp)
 endif()

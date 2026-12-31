@@ -266,11 +266,15 @@ The Linux ARM64 check can run alongside stub development.
 - [ ] Select the stub in C++ using `ThreadState::interpreter_active`.
   Check that the flag starts clear, stays set across nested callbacks
   and clears on normal and exceptional exit from the outermost call.
-- [ ] Start at the current safepoint. Pair each saved FP with the return
-  PC identifying its caller. Verify marker installation after calls,
-  returns and catches. Check native frame progress. Walk through
-  `cl_recursive_return` and stop at `cl_outermost_return` before following
-  the host frame link.
+- [x] [Walk native frame records](../src/runtime/native_stack.h) from a
+  known interpreter FP and PC or a native helper. Check bounds and forward
+  progress. Pair each saved FP with the return PC identifying its caller.
+  Cross `cl_recursive_return` and stop at `cl_outermost_return` in the
+  [nested callback test](../tests/interpreter_abi_probe.cpp). Check
+  [writable roots and padding](../tests/test_native_stack.cpp).
+- [ ] Supply the active stack bounds and starting frame at live safepoints.
+  Switch collection to the native walker and verify marker installation
+  after calls, returns and catches.
 - [ ] Allocate callbacks from the current native SP. Exercise both native
   return epilogues, including malformed exception markers. Preserve C++
   cleanup on the way to an outer Python handler.

@@ -2,6 +2,7 @@
 #include "interpreter_offsets.h"
 #include "jit/aarch64_jit_entry.h"
 #include "runtime/interpreter.h"
+#include "runtime/native_stack.h"
 
 #include <bit>
 #include <cstddef>
@@ -39,9 +40,6 @@ extern "C"
 #undef CL_RESERVATION
 
     extern const char cl_probe_marker;
-#if defined(__aarch64__)
-    uintptr_t cl_probe_return_pc(uintptr_t saved_lr);
-#endif
     static unsigned marker_hits = 0;
 
     // Model the cached indirect reservation target even in optimized builds.
@@ -67,7 +65,8 @@ extern "C"
         uintptr_t record[2];
         std::memcpy(record, reinterpret_cast<void *>(handler), sizeof(record));
 #if defined(__aarch64__)
-        record[1] = cl_probe_return_pc(record[1]);
+        record[1] = reinterpret_cast<uintptr_t>(
+            cl_strip_return_pc(reinterpret_cast<const char *>(record[1])));
 #endif
         if(record[0] == cl_probe_frames[0][7] &&
            record[1] == reinterpret_cast<uintptr_t>(&cl_probe_marker))
@@ -95,11 +94,9 @@ extern "C"
 
     PRESERVE_NONE Value cl_probe_body(PROBE_PARAMS);
     PRESERVE_NONE Value cl_probe_reenter(PROBE_PARAMS);
-    extern const char cl_interpreter_marker;
     PRESERVE_NONE Value cl_interpreter_enter(PROBE_PARAMS);
     PRESERVE_NONE Value cl_interpreter_call(PROBE_PARAMS);
     PRESERVE_NONE Value cl_interpreter_return(PROBE_PARAMS);
-    extern const char cl_interpreter_resume;
 
 #if defined(__x86_64__)
     static constexpr uintptr_t probe_return_slot = 8;
@@ -127,6 +124,7 @@ extern "C"
         uint8_t continuation = 0;
         bool resumed = false;
         const char *native_return = nullptr;
+        ProbeCode *outer_root = nullptr;
 
         void *function = nullptr;
     };
@@ -195,6 +193,47 @@ extern "C"
                                             nullptr, thread);
     }
 
+    // The stack is outer adapter -> middle -> leaf -> native helper ->
+    // callback adapter. The outer entry record itself is beyond the walk.
+    static NOINLINE void check_walk(ProbeCode &callback)
+    {
+        ProbeCode *root = callback.outer_root;
+        ProbeCode *middle = root->child;
+        Value *expected[] = {callback.frame, middle->child->frame,
+                             middle->frame, root->frame};
+        uintptr_t high = std::bit_cast<uintptr_t>(root->frame[0]);
+        auto check = [&](NativeStackWalk walk) {
+            size_t index = 0;
+            walk.visit_interpreted_frames([&](Value *fp, const Value *low,
+                                              const Value *high_bound) {
+                if(index == std::size(expected) || fp != expected[index++] ||
+                   fp - std::bit_cast<ProbeCode *>(fp[-2])->below < low ||
+                   fp + 2 > high_bound)
+                    probe_failure("unexpected interpreted frame",
+                                  callback.count);
+            });
+            if(index != std::size(expected))
+                probe_failure("missing interpreted frame", callback.count);
+        };
+        check({callback.frame, &cl_interpreter_marker,
+               reinterpret_cast<uintptr_t>(callback.frame - callback.below),
+               high});
+        check(NativeStackWalk::from_native_safepoint(high));
+    }
+
+    static NOINLINE void enter_callback(ProbeCode *root)
+    {
+        ProbeTarget callback(6, 1);
+        callback.code.native_return = &cl_recursive_return;
+        callback.code.outer_root = root;
+        Value result = cl_recursive_entry(
+            std::bit_cast<Value>(callback.code.function), nullptr, 0,
+            &probe_dispatch, reinterpret_cast<CodeObject *>(&callback.code),
+            reinterpret_cast<ThreadState *>(&probe_thread));
+        if(!result.is_smi() || result.get_smi() != 40)
+            probe_failure("callback result", callback.code.count);
+    }
+
     PRESERVE_NONE Value cl_probe_body(PROBE_PARAMS)
     {
         auto *current = reinterpret_cast<ProbeCode *>(code);
@@ -231,6 +270,13 @@ extern "C"
             MUSTTAIL return reserve_fixed(
                 Value::not_present(), fp, &current->continuation,
                 current->child->function, nullptr, thread);
+        }
+        if(current->outer_root)
+        {
+            if(current->native_return)
+                check_walk(*current);
+            else
+                enter_callback(current->outer_root);
         }
         MUSTTAIL return cl_interpreter_return(Value::from_smi(40), fp, nullptr,
                                               dispatch, code, thread);
@@ -418,6 +464,8 @@ static void check_round_trip(uint32_t outer, uint32_t inner,
     ProbeTarget middle(10, outer, &leaf.code);
     ProbeTarget root(6, n_args + 1, &middle.code);
     root.code.native_return = continuation;
+    if(continuation == &cl_outermost_return)
+        leaf.code.outer_root = &root.code;
     Value args[MaxCloverFunctionEntryAdapterArgs];
     for(uint32_t i = 0; i < n_args; ++i)
         args[i] = Value::from_smi(101 + i);

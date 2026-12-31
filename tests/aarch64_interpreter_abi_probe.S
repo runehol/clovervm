@@ -89,17 +89,6 @@ L_probe_reserved:
     ldp x29, x30, [sp], #16
     ret
 
-// Compare the code address even when the handler signs its saved LR.
-// XPACLRI acts on a copy and is a hint on cores without pointer auth.
-.globl SYM(cl_probe_return_pc)
-SYM(cl_probe_return_pc):
-    mov x9, x30
-    mov x30, x0
-    hint #7  // xpaclri
-    mov x0, x30
-    mov x30, x9
-    ret
-
 // Stand in for the VM's C++ endpoints. Record machine state before any
 // compiler prologue and tail-jump through the probe thread's callbacks.
 .globl SYM(op_enter_interpreter)
