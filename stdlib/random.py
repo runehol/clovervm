@@ -15,8 +15,8 @@ from math import sin as _sin, sqrt as _sqrt, tau as _tau
 
 __all__ = (
     "Random", "choice", "choices", "expovariate", "gauss", "getrandbits", "getstate",
-    "normalvariate", "randbytes", "randint", "random", "randrange", "sample", "seed",
-    "setstate", "shuffle", "triangular", "uniform",
+    "lognormvariate", "normalvariate", "randbytes", "randint", "random", "randrange",
+    "sample", "seed", "setstate", "shuffle", "triangular", "uniform",
 )
 _NV_MAGICCONST = 4 * _exp(-0.5) / _sqrt(2.0)
 _ONE = 1
@@ -270,6 +270,12 @@ class Random:
             if z * z / 4.0 <= -_log(u2):
                 return mu + z * sigma
 
+    # Adapted from CPython's Lib/random.py at v3.14.10.
+    # Copyright (c) Python Software Foundation. Licensed under the PSF License Agreement.
+    def lognormvariate(self, mu, sigma):
+        """Return a log-normal draw with underlying normal parameters mu and sigma."""
+        return _exp(self.normalvariate(mu, sigma))
+
     def expovariate(self, lambd=1.0):
         """Return an exponential draw with rate lambd, the inverse mean."""
         return -_log(1.0 - self.random()) / lambd
@@ -299,6 +305,7 @@ expovariate = _inst.expovariate
 gauss = _inst.gauss
 getrandbits = _inst.getrandbits
 getstate = _inst.getstate
+lognormvariate = _inst.lognormvariate
 normalvariate = _inst.normalvariate
 randbytes = _inst.randbytes
 randint = _inst.randint
