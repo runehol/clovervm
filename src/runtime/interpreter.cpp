@@ -261,7 +261,7 @@ namespace cl
     {
         BytecodeHeader header = read_bytecode_header(pc);
         int32_t offset = int32_t(read_operand(pc, header.layout().operand(0)));
-        return code_object->register_for_frame_offset(offset);
+        return code_object->scope_slot_for_register(offset);
     }
 
     NOINLINE INTERP_CC Value unbound_local_error(PARAMS)
@@ -292,7 +292,7 @@ namespace cl
     {
         RegisterIndex slot_idx = local_slot_for_error(code_object, pc);
         RegisterIndex first_local =
-            int32_t(code_object->get_padded_n_parameters()) + FrameHeaderSize;
+            int32_t(code_object->function_signature.n_parameters);
         if(slot_idx < first_local ||
            uint32_t(slot_idx - first_local) >= code_object->n_freevars)
         {
@@ -638,7 +638,7 @@ namespace cl
                 continue;
             }
 
-            Value value = fp[body_code->frame_offset_for_register(slot_idx)];
+            Value value = fp[body_code->register_for_scope_slot(slot_idx)];
             if(value.is_not_present())
             {
                 continue;
@@ -664,9 +664,9 @@ namespace cl
                                                   CodeObject *body_code)
     {
         TValue<String> class_name = TValue<String>::from_value_assumed(
-            fp[body_code->frame_offset_for_register(ClassBodyNameParameter)]);
+            fp[parameter_register(ClassBodyNameParameter)]);
         TValue<Tuple> bases = TValue<Tuple>::from_value_assumed(
-            fp[body_code->frame_offset_for_register(ClassBodyBasesParameter)]);
+            fp[parameter_register(ClassBodyBasesParameter)]);
 
         StackRoot<TValue<ClassObject>> cls(
             thread, CL_TRY(ClassObject::make(
@@ -680,7 +680,7 @@ namespace cl
                 continue;
             }
 
-            Value value = fp[body_code->frame_offset_for_register(slot_idx)];
+            Value value = fp[body_code->register_for_scope_slot(slot_idx)];
             if(value.is_not_present())
             {
                 continue;
@@ -3516,7 +3516,7 @@ namespace cl
         assert(count > 0);
         for(int32_t index = 0; index < count; ++index)
         {
-            fp[-1 - index] = closure->item_unchecked(index);
+            fp[local_register(index)] = closure->item_unchecked(index);
         }
         COMPLETE();
     }
@@ -3563,19 +3563,19 @@ namespace cl
         COMPLETE();
     }
 
-    template <const BytecodeFormatInfo &Layout, RegisterIndex Reg>
+    template <const BytecodeFormatInfo &Layout, uint32_t Index>
     static INTERP_CC Value op_ldar_short(PARAMS)
     {
         START(Layout.length());
-        accumulator = fp[Reg];
+        accumulator = fp[local_register(Index)];
         COMPLETE();
     }
 
-    template <const BytecodeFormatInfo &Layout, RegisterIndex Reg>
+    template <const BytecodeFormatInfo &Layout, uint32_t Index>
     static INTERP_CC Value op_star_short(PARAMS)
     {
         START(Layout.length());
-        fp[Reg] = accumulator;
+        fp[local_register(Index)] = accumulator;
         COMPLETE();
     }
 
@@ -6791,9 +6791,8 @@ namespace cl
     static ALWAYSINLINE Value *
     get_native_arg_slot(Value *fp, CodeObject *code_object, uint32_t arg_idx)
     {
-        int32_t reg = int32_t(code_object->get_padded_n_parameters()) - 1 +
-                      FrameHeaderSize - int32_t(arg_idx);
-        return &fp[reg];
+        assert(arg_idx < code_object->function_signature.n_parameters);
+        return &fp[parameter_register(arg_idx)];
     }
 
     static ALWAYSINLINE Value get_native_arg(Value *fp, CodeObject *code_object,

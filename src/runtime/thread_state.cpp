@@ -201,14 +201,6 @@ namespace cl
         return call_clovervm_function_with_args(function.value(), nullptr, 0);
     }
 
-    static void set_clover_entry_adapter_parameter(CodeObject *adapter,
-                                                   Value *adapter_fp,
-                                                   uint32_t parameter_idx,
-                                                   Value value)
-    {
-        adapter_fp[adapter->frame_offset_for_register(parameter_idx)] = value;
-    }
-
     Value ThreadState::call_clovervm_function_with_args(
         TValue<Function> function, const Value *args, uint32_t n_args)
     {
@@ -267,11 +259,10 @@ namespace cl
         link_native_entry_frame(adapter_fp);
         adapter->clear_interpreter_parameter_padding(adapter_fp);
 
-        set_clover_entry_adapter_parameter(adapter, adapter_fp, 0, callable);
+        adapter_fp[parameter_register(0)] = callable;
         for(uint32_t arg_idx = 0; arg_idx < n_args; ++arg_idx)
         {
-            set_clover_entry_adapter_parameter(adapter, adapter_fp, arg_idx + 1,
-                                               argument_at(arg_idx));
+            adapter_fp[parameter_register(arg_idx + 1)] = argument_at(arg_idx);
         }
 
         return run_interpreter(adapter_fp, adapter, 0, this);

@@ -79,7 +79,7 @@ run_import()
     ASSERT_NE(nullptr, importer);
     CodeObject *layout =
         context.vm().native_module_initializer_layout().value();
-    ASSERT_EQ(native_handle_detail::frame_handle_cell_count,
+    ASSERT_EQ(native_handle_detail::frame_handle_cell_count + FrameBelowFpSlots,
               layout->get_interpreter_below_fp_slots());
     Value import_hook =
         context.vm().global_builtins_module().extract()->get_own_property(
@@ -179,11 +179,10 @@ run_import()
             ASSERT_GE(held_reg, 0);
             Value importer_held =
                 observed.importer
-                    .frame_pointer[importer_code->frame_offset_for_register(
+                    .frame_pointer[importer_code->register_for_scope_slot(
                         uint32_t(held_reg))];
             ASSERT_TRUE(has_native_layout<List>(importer_held));
-            Value module =
-                initializer_fp[observed.layout->frame_offset_for_register(0)];
+            Value module = initializer_fp[parameter_register(0)];
             ASSERT_TRUE(has_native_layout<ModuleObject>(module));
             Value held = initializer_low[0];
             ASSERT_TRUE(has_native_layout<Float>(held));
@@ -195,8 +194,8 @@ run_import()
             {
                 EXPECT_EQ(observed.replacement.raw_value(), held);
             }
-            for(Value *slot = initializer_low + 3; slot != initializer_fp;
-                ++slot)
+            for(Value *slot = initializer_low + 3;
+                slot != initializer_fp - FrameBelowFpSlots; ++slot)
             {
                 EXPECT_TRUE(slot->is_not_present());
             }
@@ -390,7 +389,7 @@ run_import()
                             ->lookup_slot_index_local(obs.held_name);
                     ASSERT_GE(reg, 0);
                     importer_slot =
-                        frame + frame_code->frame_offset_for_register(reg);
+                        frame + frame_code->register_for_scope_slot(reg);
                     break;
                 }
                 Value caller_code = frame[FrameHeaderReturnCodeObjectOffset];
