@@ -88,7 +88,9 @@ namespace cl
 #define CL_RESERVATION(reservation, binder)                                    \
     extern "C" INTERP_CC Value reservation(PARAMS);                            \
     extern "C" INTERP_CC Value binder(PARAMS);
+#define CL_IMPLICIT_RESERVATION CL_RESERVATION
 #include "runtime/call_reservation.def"
+#undef CL_IMPLICIT_RESERVATION
 #undef CL_RESERVATION
 
     [[maybe_unused]] static ALWAYSINLINE bool is_stack_frame_aligned(Value *fp)

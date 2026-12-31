@@ -520,25 +520,19 @@ exact instruction start for error reporting remains open.
 
 ### A shared list of reservation entries
 
-The [reservation list](../src/runtime/call_reservation.def) pairs each
-assembly label with its C++ binder. It reads the
-[adaptation list](../src/object_model/function_call_adaptation.def) once
-for each of positional, explicit keyword and implicit calls. For example,
-`FixedArity` supplies the suffix `fixed`, generating these three pairs.
-
-```cpp
-CL_RESERVATION(reserve_fixed,         op_adapt_fixed)
-CL_RESERVATION(reserve_keyword_fixed, op_adapt_keyword_fixed)
-CL_RESERVATION(reserve_implicit_fixed, op_bind_implicit_fixed)
-```
-
-The list names the two expanded pairs separately because they use
-`Direct` and `General`.
+The [reservation list](../src/runtime/call_reservation.def) spells out
+all eleven assembly labels and their C++ binders. Eight ordinary pairs
+cover positional, keyword and expanded calls. Three implicit pairs share
+the register convention below.
 
 The interpreter declares both sides with C linkage and the six-argument
 handler convention. Managed-stack caches still point directly at the C++
-binders. On the native stack, each port will expand the list with an
-assembly macro that reserves slots and branches to the named binder.
+binders. CMake selects the [AArch64](../src/runtime/aarch64_interpreter.S)
+or [x86-64](../src/runtime/x86_64_interpreter.S) implementation for both
+the VM and the ABI probe. Each file defines two macros, `reserve` and
+`reserve_implicit`, that branch directly to the named binder.
+The target compiler supplies the byte-count field offset. Stack-limit
+handling and failure recovery are still required before enabling dispatch.
 Ordinary reservation stubs preserve all six inputs. Their cache entries
 will point at the reservation labels. Each implicit stub replaces the PC
 with the destination pointer on success.
@@ -975,14 +969,20 @@ For `P` padded argument slots the return slot changes hands as follows.
 | Point | RSP | Word at RSP |
 |---|---|---|
 | Opcode entry | `S - 8` | Dispatch marker |
-| Binder entry | `S - 8*P - 8` | Relocated marker, leaving room for arguments |
+| Binder entry | `S - 8*P - 8` | Unused return slot, contents unspecified |
 | Before `call` | `S - 8*P` | Low end of argument area if nonempty |
 | Callee entry | `S - 8*P - 8` | Genuine return PC pushed by `call` |
 | Before `ret` | `S - 8` | Genuine return PC |
 | Caller dispatch after resume | `S - 8` | Reinstalled marker |
 
-On binding failure restore the marker at `S - 8`. An interpreted callee
-leaves the return PC in place on entry and restores it at `S - 8` in
+Reservation subtracts a multiple of 16, preserving the binder's entry
+alignment. Binding cannot service safepoints, re-enter Python or unwind.
+It exits by tail jump, so the stub need not copy the marker. The call stub
+discards the unused word before `call`. On reservation failure restore the
+original SP and marker before resuming dispatch or unwinding.
+
+An interpreted callee leaves the return PC in place on entry and restores
+it at `S - 8` in
 its epilogue. A register-only JIT vector thunk moves the PC there before
 its tail jump. Either way, `ret` leaves RSP at `S`.
 

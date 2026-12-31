@@ -1,19 +1,15 @@
-// Define CL_RESERVATION(reservation, binder) before including this list.
 // Keep each pair on its own line for assembler macro invocations.
-#define CL_FUNCTION_CALL_ADAPTATION(kind, suffix) \
-    CL_RESERVATION(reserve_##suffix, op_adapt_##suffix)
-#include "object_model/function_call_adaptation.def"
-#undef CL_FUNCTION_CALL_ADAPTATION
+CL_RESERVATION(reserve_fixed, op_adapt_fixed)
+CL_RESERVATION(reserve_defaults, op_adapt_defaults)
+CL_RESERVATION(reserve_full, op_adapt_full)
 
-#define CL_FUNCTION_CALL_ADAPTATION(kind, suffix) \
-    CL_RESERVATION(reserve_keyword_##suffix, op_adapt_keyword_##suffix)
-#include "object_model/function_call_adaptation.def"
-#undef CL_FUNCTION_CALL_ADAPTATION
+CL_RESERVATION(reserve_keyword_fixed, op_adapt_keyword_fixed)
+CL_RESERVATION(reserve_keyword_defaults, op_adapt_keyword_defaults)
+CL_RESERVATION(reserve_keyword_full, op_adapt_keyword_full)
 
 CL_RESERVATION(reserve_expanded_direct, op_adapt_expanded_direct)
 CL_RESERVATION(reserve_expanded_general, op_adapt_expanded_general)
 
-#define CL_FUNCTION_CALL_ADAPTATION(kind, suffix) \
-    CL_RESERVATION(reserve_implicit_##suffix, op_bind_implicit_##suffix)
-#include "object_model/function_call_adaptation.def"
-#undef CL_FUNCTION_CALL_ADAPTATION
+CL_IMPLICIT_RESERVATION(reserve_implicit_fixed, op_bind_implicit_fixed)
+CL_IMPLICIT_RESERVATION(reserve_implicit_defaults, op_bind_implicit_defaults)
+CL_IMPLICIT_RESERVATION(reserve_implicit_full, op_bind_implicit_full)

@@ -76,6 +76,13 @@ else()
     set(CL_JIT_TIERING_ENABLED 0)
 endif()
 
+# The VM and its standalone ABI probe use the same interpreter stubs.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
+    set(CL_INTERPRETER_ASM "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/aarch64_interpreter.S")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    set(CL_INTERPRETER_ASM "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/x86_64_interpreter.S")
+endif()
+
 add_subdirectory(src)
 add_subdirectory(stdlib)
 

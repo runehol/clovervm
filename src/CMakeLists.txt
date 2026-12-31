@@ -49,6 +49,7 @@ add_custom_target(interpreter_offsets DEPENDS "${offset_header}")
 
 add_library(libclovervm_objects OBJECT
     "${offset_header}"
+    ${CL_INTERPRETER_ASM}
     gc/graph_marker.h
     gc/remembered_set.cpp
     gc/remembered_set.h

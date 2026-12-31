@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Draft |
-| Implementation | Stage 2 complete on the managed stack, including positional, keyword and expanded calls. Stage 3a has eleven declared pairs including three managed-stack binders for implicit calls. Linux ARM64 probe execution is pending before switching that port. |
+| Implementation | Stage 2 complete on the managed stack, including positional, keyword and expanded calls. Stage 3a has eleven native reservation stubs. Live calls still use the managed stack. Linux ARM64 probe execution is pending before switching that port. |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
 | Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns walking and unwinding. The JIT owns compiled frames, maps and recovery. |
 | Validated against | [Design at 298bb202](https://github.com/runehol/clovervm/blob/298bb2022c3a2d0de73093b2ebada04256dbc0f7/doc/single-stack-interpreter.md) and [main at 7ed0c540](https://github.com/runehol/clovervm/commit/7ed0c5400b6af1f55ead562030c73b86fcecf644) (2026-12-31) |
@@ -171,16 +171,15 @@ The Linux ARM64 check can run alongside stub development.
 
 ### 3a. Reserve, enter and return
 
-- [x] Declare the eight reservation and binder pairs from the
-  [shared list](../src/runtime/call_reservation.def). The six positional
-  and keyword pairs derive from the adaptation strategies. The two
-  expanded pairs are explicit. [PR #357](https://github.com/runehol/clovervm/pull/357).
+- [x] List the eight ordinary reservation and binder pairs explicitly in
+  the [shared list](../src/runtime/call_reservation.def) for positional,
+  keyword and expanded calls. [PR #357](https://github.com/runehol/clovervm/pull/357).
 - [x] Verify that two tagged operands survive the first `musttail` in
   the FP and code pointer arguments. Compare optimized opcode and binder
   instructions with a pointer-only control. See the
   [tagged operand probe](#tagged-operand-probe).
-- [x] Generate the three [implicit call pairs](single-stack-interpreter.md#shared-three-register-calling-convention)
-  from the adaptation list. Select the fixed, defaults or full binder
+- [x] List the three [implicit call pairs](single-stack-interpreter.md#shared-three-register-calling-convention)
+  explicitly. Select the fixed, defaults or full binder
   using the cached or freshly resolved adaptation. On the managed stack use
   `prepare_implicit_call` for reservation. Resolve the target, normalize
   zero to three supplied arguments and validate arity. Pack them in
@@ -203,14 +202,14 @@ The Linux ARM64 check can run alongside stub development.
   finalization. Pass the resolved function in `x23` and the borrowed cache
   in `x24` on ordinary cached calls. Keep the caller FP in `x21` so each
   binder can recover the caller's code object from `fp[-2]`.
-- [ ] Generate native reservation stubs from the
-  [shared list](single-stack-interpreter.md#a-shared-list-of-reservation-entries).
-  Switch cache entries and both mapping directions to the reservation
+- [x] Generate the target offset of `argument_bytes` and check it against
+  the interpreter's `Function` layout. Emit AArch64 and x86-64 reservation
+  stubs from the [shared list](single-stack-interpreter.md#a-shared-list-of-reservation-entries).
+- [ ] Switch cache entries and both mapping directions to the reservation
   labels when enabling native-stack dispatch on each port.
-- [ ] Reserve the padded parameter vector unconditionally. On failure,
+- [ ] Integrate stack limits and required probing. On reservation failure,
   restore SP and attribute the error to the original PC in `x22`, including
-  a wide instruction. On success, each implicit stub replaces `x22` with
-  the destination vector before branching to the binder.
+  a wide instruction.
 - [ ] Route the implicit binders through the native call stub via the
   second `musttail`, including calls with zero parameters.
 - [ ] Verify ordinary binders save the caller's next PC after binding.
@@ -221,7 +220,7 @@ The Linux ARM64 check can run alongside stub development.
   Poll after `Enter` clears the slots and again on interpreter resume.
   Verify parameter addresses, alignment and original SP after return.
 - [ ] Check [each ABI](single-stack-interpreter.md#platform-requirements).
-  Verify AArch64 LR preservation and x86-64 marker relocation for zero,
+  Verify AArch64 LR preservation and x86-64 marker reinstallation for zero,
   odd and even arities. Check normal returns with return protection enabled
   where supported.
 
@@ -366,7 +365,7 @@ In the [macOS ARM64 capture](single-stack-macos-arm64.md), Release
 without enlarging the frame. With `-O3 -fomit-frame-pointer`, both macOS
 Clang targets missed the marker on both calls despite restoring the
 registers at the tail transfers. Stage 3 covers nonempty reservations,
-marker relocation and real callbacks on the native stack.
+unused x86-64 return slots and real callbacks on the native stack.
 
 ### Tagged operand probe
 
