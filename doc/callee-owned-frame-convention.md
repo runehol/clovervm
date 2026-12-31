@@ -159,9 +159,10 @@ cleared, reused, or popped.
 ## Compiled Entry and Recovery
 
 The AArch64 interpreter can enter an already-published compiled body with at
-most eight logical parameters. With `CLOVERVM_ENABLE_JIT`, the call that
-exhausts the tiering budget attempts synchronous compilation. Both explicit
-and automatic publication use the same entry checks. Compiled entry
+most eight logical parameters. With `CLOVERVM_ENABLE_JIT`, `Enter` attempts
+synchronous compilation when the tiering budget reaches zero. This call
+continues in the interpreter. Both explicit and automatic publication
+take effect on the next call. Compiled entry
 bypasses interpreted `Enter` even with a pending safepoint. The interpreter
 binds into the same callee-owned slots in either case. The arity thunk
 loads register arguments from those slots.

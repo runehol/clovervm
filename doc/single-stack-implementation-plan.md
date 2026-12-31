@@ -216,6 +216,20 @@ The Linux ARM64 check can run alongside stub development.
 - [x] Route ordinary and implicit binders through the second `musttail` to
   `op_invoke_function` on the managed stack. Save ordinary continuations
   after binding and recover the new FP from the vector even at zero arity.
+- [x] Move automatic [tiering into `Enter`](single-stack-interpreter.md#tiering-in-enter)
+  on the managed stack. Compile after clearing the frame and before the
+  poll. Continue interpreting this invocation. Keep the native entry
+  adapter at zero budget and retain the published-code lookup in
+  `op_invoke_function` until the native call stub takes over.
+- [x] Trace the [threshold call and the following call](../tests/test_aarch64_execution.cpp#L2896)
+  through one warm keyword cache. Verify publication on the first,
+  compiled execution on the second and unchanged binding metadata.
+  Check explicit publication, disabled tiering, compilation refusal and
+  the initialized frame at the threshold poll under forced collection.
+- [ ] Add `CodeObject::interpreter_call_entry` and initialize it to
+  `interpreter_enter`. Generate the field offsets for both architectures.
+  Have the shared call stub load the code object from the function and
+  call its entry directly, without checking the budget or JIT state.
 - [ ] Exercise a native interpreter round trip in the ABI probe before
   switching live dispatch. Call the interpreter entry, adopt the bound
   vector in place, initialize bytecode state and install the marker.
@@ -263,6 +277,10 @@ The Linux ARM64 check can run alongside stub development.
 
 ### 3c. Preserve the existing JIT capability
 
+- [ ] When publishing a compatible compiled version, install its vector
+  entry in `CodeObject::interpreter_call_entry` after retaining the version.
+  Repeat the managed-stack threshold and explicit publication tests through
+  the production call stub.
 - [ ] Switch AArch64 vector entry and side exits with the interpreter.
   Pass the function in `x20` and up to eight arguments in `x0–x7`.
   Verify the same caller cleanup restores SP after early vector release
@@ -338,7 +356,7 @@ pads and fused binders can follow independently.
 |---|---|
 | Stage 3a | Decide how to recover the exact instruction PC after failed entry. Test a wide failing call. |
 | Stage 3b | Establish native walkability and cleanup headroom on each ABI. Demonstrate collection across callbacks and an unwind near the stack limit. |
-| Stage 4 | Specify entry publication and invalidation, and preservation of a frameless caller's live state during a collecting slow path. Test replacement during suspension and collection with live register arguments. |
+| Stage 4 | Specify synchronization and invalidation during version replacement, and preservation of a frameless caller's live state during a collecting slow path. Test replacement during suspension and collection with live register arguments. |
 
 ## Verification for implementation changes
 

@@ -211,7 +211,19 @@ MUSTTAIL return interpreter_call(function.raw_value(), first_bound_argument,
 
 ### 2. Call the selected entry
 
-The shared stub loads the code object through [the function](../src/object_model/function.h#L152).
+The shared stub loads the code object through [the function](../src/object_model/function.h#L152)
+and calls `CodeObject::interpreter_call_entry` unconditionally. This
+executable pointer starts at `interpreter_enter` on every platform.
+A compiled version can replace it with its vector entry. Both entries
+accept the same bound argument vector. Closures sharing code share this
+pointer and the tiering budget, while the accumulator carries the exact
+function for this invocation.
+
+The call-site cache selects argument adaptation. It never caches the
+executable entry, so publishing compiled code leaves a valid binding plan
+intact. Neither the call stub nor the interpreter entry stub checks the
+tiering budget.
+
 The sketches use symbolic offsets for plain Apple arm64, assume the thread
 register survives and omit unwind directives.
 
@@ -292,8 +304,9 @@ Lower addresses
 The paired stores replace [header initialization](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L448-L472).
 The function stays in the accumulator. [`Enter`](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L3492-L3515)
 clears the `L` ordinary slots and the two continuation slots together
-before polling. Use a widened count of `L + 2` starting at the new SP.
-The last cleared word is `fp[-3]`, even when `L` is zero.
+before [tiering and polling](#tiering-in-enter). Use a widened count of
+`L + 2` starting at the new SP. The last cleared word is `fp[-3]`, even
+when `L` is zero.
 
 ### 4. Return through the saved machine address
 
@@ -380,6 +393,35 @@ transfer and rejoin the ordinary convention at the second.
 | `x23` | `void *` | Dispatch table | Resolved `Function *` | Dispatch table |
 | `x24` | `CodeObject *` | Active code | Borrowed cache pointer bits | Null |
 | `x25` | `ThreadState *` | Active thread | Active thread | Active thread |
+
+### Tiering in `Enter`
+
+**The threshold invocation runs interpreted.** Once the assembly entry
+has established the frame, the interpreter's `Enter` bytecode handler
+runs these steps in order.
+
+1. Clear locals, temporaries and the continuation pair. The frame is now
+   ready for a stack walk.
+2. When automatic tiering is enabled and the function is eligible, consume
+   its remaining budget. On the transition to zero, call the compiler on
+   the slow path with the initialized interpreter frame in place.
+3. On success, retain the compiled version through `CodeObject::jit_code`
+   before publishing its compatible vector entry in `interpreter_call_entry`.
+   The executable address alone does not keep the version alive. If compilation
+   is declined, leave the interpreter entry installed and the budget exhausted.
+4. Poll for a pending safepoint, then continue with the next bytecode.
+   The current frame never transfers into the newly compiled body.
+
+On the managed stack, `op_invoke_function` still looks up the published
+`JitCodeObject` and selects its existing entry thunk. The native call stub
+will replace that lookup with the executable pointer load. The native
+entry adapter runs directly through the interpreter and has a zero budget.
+
+With a budget of 100, the compiler sees feedback from calls 1–99. Call 100
+publishes the entry before running its body. The next call through the
+pointer can use it immediately, including a recursive call from that body.
+Explicit publication also takes effect on the next call. Interpreter-only
+builds use the same entry stub and omit the tiering check.
 
 ### Caller temporaries on main
 
@@ -515,7 +557,7 @@ dictionary. Compilation can also leave a request pending.
 independent of pending requests. The call instruction, reservation stub,
 binder and transfer stubs do not poll.
 
-The interpreter polls after clearing its slots. The
+The interpreter polls after slot initialization and any compilation. The
 [current JIT translator](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/core_bytecode_translator.cpp#L197-L202)
 already models initial slot values and emits no code for `Enter`. Add a
 poll there even when initialization needs no machine instructions.
@@ -1201,8 +1243,8 @@ Repeat after a return, a side exit and a catch.
 
 ### Decisions still open
 
-- Specify entry-pointer publication and invalidation across version
-  replacement. Define how a frameless compiled entry exposes register
+- Specify synchronization and invalidation when replacing a published
+  version. Define how a frameless compiled entry exposes register
   roots and preserves its return address on the poll's slow path.
 - Settle exact PC recovery after entry failure.
 - Account for [class bodies](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L5778-L5816)
@@ -1221,6 +1263,7 @@ Repeat after a return, a side exit and a catch.
 | Operand recovery | Check immediate receivers, reflected and unbound operators, retries, descriptors, property getters and method loads. Compare callback counts, argument order and tracing. |
 | Argument evaluation | Compare peak temporary counts with #438 and preserve evaluation order. Exercise an unaligned source away from the top of the frame, an empty span and collection during a later argument. Check the ascending destination against the original argument order. |
 | Reservation | Cover zero and odd arities, defaults, keywords and expansion. Compare binding and parameter addresses. Check SP after failed validation, stack exhaustion and both return paths. |
+| Tiering | Trace calls around budget exhaustion. Verify that the threshold call stays interpreted, the next call enters the published version and a declined compilation leaves the interpreter entry usable. |
 | Safepoints | Request collection during binding and verify tier selection is unchanged. Check that interpreted and non-leaf compiled entries service it before the body runs. Verify the interpreter resume poll repairs a live tagged result returned by a poll-free leaf. |
 | Compiled leaves | Inspect non-allocating leaves for absence of entry and return polls. Verify a straight-line leaf has no polls and a looping leaf services a request on a backedge. Repeat direct calls to a poll-free leaf in a compiled loop and verify the caller services the request. |
 | JIT | Inspect both sides of a frameless call. Force a guard exit, collect after recovery and return. Repeat with displaced FPs, spills overlapping the new header and both growing and shrinking frames. |
