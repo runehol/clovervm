@@ -14,8 +14,10 @@ Use the native stack for Python, C++ and compiled frames on every port,
 including interpreter-only builds. The [dual-stack convention](function-calling-convention.md)
 remains in effect today.
 
-**The caller supplies arguments and a machine return address. The callee
-owns frame allocation.** A direct JIT-to-JIT call can pass arguments in
+**The callee owns its frame. The caller owns argument cleanup on both
+AArch64 and x86-64.** The callee restores the caller FP and returns through
+the machine return address. The caller restores its own stack extent before
+resuming execution. A direct JIT-to-JIT call can pass arguments in
 registers and a leaf can return without allocating a frame. An interpreted
 caller reaches the same machine call through two `musttail` transfers.
 
@@ -26,7 +28,7 @@ C++ opcode       Resolve the function and select the binding strategy
     musttail →   Call the target entry from the shared assembly stub
         ├─ Interpreted entry adopts the slots and builds the rest of the frame
         └─ JIT entry loads registers and releases the slots for a register call
-    return   →   Resume the caller at the shared stub's machine return address
+    return   →   Restore the caller's SP and resume at its bytecode continuation
 ```
 
 | Decision | Owner | Result |
@@ -34,6 +36,7 @@ C++ opcode       Resolve the function and select the binding strategy
 | How to bind arguments | Call-site cache | Reservation routine paired with a C++ binder |
 | Which code to enter | Target code object | Interpreter entry or a compiled version's vector entry |
 | How to resume the caller | Machine return address | Interpreter resume stub or compiled continuation |
+| How to restore SP | Caller continuation | Use the caller's frame extent, independent of callee arity |
 
 The [worked call](#one-aarch64-call-from-dispatch-to-return) follows both
 execution paths. The [call convention](#interpreter-call-convention)
@@ -219,17 +222,23 @@ interpreter_call:
     ldr     x16, [x24, #interpreter_call_entry]
     blr     x16
 .Lresume_interpreter:
-    adr     x30, interpreter_marker
-    mov     x21, x29
     mov     x20, x0
+    mov     x21, x29
+    ldur    x24, [x29, #-16]       // Caller’s tagged CodeObject
+    // Untag x24 using the CodeObject representation.
+    ldr     w10, [x24, #interpreter_below_fp_slots]
+    sub     x11, x29, x10, lsl #3
+    mov     sp, x11
+    adr     x30, interpreter_marker
     b       reenter_interpreter
 ```
 
 The address immediately after `blr` identifies the suspended interpreter
-caller. Either target returns its tagged result in `x0`. C++ re-entry loads
-the code object and bytecode PC from the frame in `x21` and restores dispatch.
-A side exit uses the same entry with the reconstructed current frame and
-the recovered accumulator.
+caller. Either target returns its tagged result in `x0`. The resume stub
+loads the caller's code object once and passes it to C++ re-entry, which
+loads the saved bytecode PC and restores dispatch. A side exit supplies
+the reconstructed frame, code object and accumulator to the same C++ entry
+after installing the recovered SP and marker.
 
 ### 3. Adopt the argument area and enter the interpreter
 
@@ -288,22 +297,30 @@ The last cleared word is `fp[-3]`, even when `L` is zero.
 
 ### 4. Return through the saved machine address
 
-The callee's above-FP extent is `P + 2` slots. Adding it to FP restores
-the original caller SP, releasing the entire frame and adopted arguments.
+The interpreted callee drops its locals and header. Its arguments remain
+above the machine record. The return stub needs neither the callee's code
+object nor a parameter count.
 
 ```asm
 op_return:
     mov     x0, x20
-    ldr     w10, [x24, #above_fp_slots]
-    add     x11, x29, x10, lsl #3
-    ldp     x29, x30, [x29]
-    mov     sp, x11
+    mov     sp, x29
+    ldp     x29, x30, [sp], #16
     ret
 ```
 
-Here `ret` reaches `.Lresume_interpreter` in step 2. The caller reloads
-its own bytecode state, keeps the [return safepoint poll](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L7373-L7385)
-and dispatches to the multiplication. **Ordinary Python returns perform
+Here `ret` reaches `.Lresume_interpreter` with SP at `S - 8 * P`. For
+`add` this is `S - 16`. The stub in step 2 computes the caller's original
+low address in bytes from the restored FP.
+
+```text
+S = caller_fp - 8 * caller_code.interpreter_below_fp_slots
+```
+
+This works for zero arguments, odd arities with padding and calls whose
+bound arity varies at runtime. Restore SP and the marker before the
+[return safepoint poll](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L7373-L7385)
+and dispatch to the multiplication. **Ordinary Python returns perform
 no exception check.**
 
 ### If the same call enters compiled code
@@ -329,8 +346,13 @@ releases the reservation and tail-branches to the compiled body. For
     br      x16              // Preserve the caller's LR
 ```
 
-The compiled body sees the original SP. Direct compiled callers can
-bypass the vector thunk. Keep the [current eight-parameter entry limit](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/doc/aarch64-jit-calling-convention.md#L14-L22)
+The AArch64 register entry can release the vector early because all
+arguments now live in registers. The compiled body sees the original SP.
+The same caller continuation restores SP from FP whether the vector is
+still present or already gone. Adding the argument size to the incoming
+SP would release the same space twice.
+
+Direct compiled callers can bypass the vector thunk. Keep the [current eight-parameter entry limit](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/doc/aarch64-jit-calling-convention.md#L14-L22)
 until the vector thunk and compiled callee agree on stack arguments.
 
 Both paths reach the same compiled body. If the JIT specializes `add`
@@ -695,6 +717,13 @@ The [AArch64 allocator](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e
 already assigns excess managed arguments to stack slots. Executing a
 direct managed call still requires backend support.
 
+A compiled caller knows its own frame extent at code generation time.
+Its continuation can restore SP relative to the restored FP without a
+metadata load. Omit that adjustment only when every possible return path
+already leaves SP at the expected address. A register-only call can still
+side-exit into an interpreted frame whose parameters remain on the stack
+when it returns. The same continuation must handle both outcomes.
+
 ### Side exits with different frame pointers
 
 **Express JIT spill slots relative to the destination interpreter FP when
@@ -995,7 +1024,9 @@ For `P` padded argument slots the return slot changes hands as follows.
 | Binder entry | `S - 8*P - 8` | Unused return slot, contents unspecified |
 | Before `call` | `S - 8*P` | Low end of argument area if nonempty |
 | Callee entry | `S - 8*P - 8` | Genuine return PC pushed by `call` |
-| Before `ret` | `S - 8` | Genuine return PC |
+| Before `ret` | `S - 8*P - 8` | Genuine return PC in its original slot |
+| After `ret` | `S - 8*P` | First argument if nonempty |
+| After caller cleanup | `S` | Caller frame boundary |
 | Caller dispatch after resume | `S - 8` | Reinstalled marker |
 
 Reservation subtracts a multiple of 16, preserving the binder's entry
@@ -1004,10 +1035,29 @@ It exits by tail jump, so the stub need not copy the marker. The call stub
 discards the unused word before `call`. On reservation failure restore the
 original SP and marker before resuming dispatch or unwinding.
 
-An interpreted callee leaves the return PC in place on entry and restores
-it at `S - 8` in
-its epilogue. A register-only JIT vector thunk moves the PC there before
-its tail jump. Either way, `ret` leaves RSP at `S`.
+The interpreted callee uses `leave` to discard its frame and restore RBP.
+`ret` consumes the genuine PC exactly where `call` pushed it. A future
+x86-64 vector thunk can load register arguments and leave the vector
+in place too. Neither path needs to relocate the PC.
+
+```asm
+op_return:
+    mov     rax, r12
+    leave
+    ret
+
+.Lresume_interpreter:
+    mov     r12, rax
+    mov     r13, rbp
+    mov     rdi, [rbp - 16]         // Caller’s tagged CodeObject
+    // Untag rdi using the CodeObject representation.
+    mov     ecx, [rdi + interpreter_below_fp_slots]
+    neg     rcx
+    lea     rsp, [rbp + rcx*8]      // S
+    lea     r11, [rip + interpreter_marker]
+    push    r11
+    jmp     reenter_interpreter
+```
 
 On [Windows x64](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention)
 account for native home space, stack arguments and unwind restrictions.

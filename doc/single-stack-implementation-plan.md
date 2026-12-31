@@ -216,22 +216,29 @@ The Linux ARM64 check can run alongside stub development.
 - [x] Route ordinary and implicit binders through the second `musttail` to
   `op_invoke_function` on the managed stack. Save ordinary continuations
   after binding and recover the new FP from the vector even at zero arity.
-- [ ] Switch cache entries and both mapping directions to the reservation
-  labels when enabling native-stack dispatch on each port.
+- [ ] Exercise a native interpreter round trip in the ABI probe before
+  switching live dispatch. Call the interpreter entry, adopt the bound
+  vector in place, initialize bytecode state and install the marker.
+- [ ] Implement [caller cleanup](single-stack-interpreter.md#4-return-through-the-saved-machine-address)
+  on both architectures. Return through the saved LR on AArch64 and use
+  [`leave` and `ret` on x86-64](single-stack-interpreter.md#x86-64) with
+  the genuine PC in its original slot. Derive SP from the restored caller
+  FP and `interpreter_below_fp_slots`, then reinstall the marker.
+- [ ] Probe nested calls with zero, odd and even arities. Check parameter
+  addresses, alignment, result, restored FP and exact SP before and after
+  caller cleanup. Check the x86-64 marker separately from the argument
+  area. Test normal returns with return protection enabled where supported.
 - [ ] Integrate stack limits and required probing. On reservation failure,
   restore SP and attribute the error to the original PC in `x22`, including
   a wide instruction.
-- [ ] Switch the second `musttail` to the native call stub for ordinary and
-  implicit binders. Check SP restoration and error attribution if entry
-  fails after the machine call.
-- [ ] Implement the shared call stub and interpreter entry. Adopt the
-  vector in place, initialize bytecode state and install the marker.
-  Poll after `Enter` clears the slots and again on interpreter resume.
-  Verify parameter addresses, alignment and original SP after return.
-- [ ] Check [each ABI](single-stack-interpreter.md#platform-requirements).
-  Verify AArch64 LR preservation and x86-64 marker reinstallation for zero,
-  odd and even arities. Check normal returns with return protection enabled
-  where supported.
+- [ ] Switch cache entries and both mapping directions to the reservation
+  labels when enabling native-stack dispatch on each port. Switch the
+  second `musttail` to the native call stub for ordinary and implicit
+  binders. Check SP restoration and error attribution if entry fails
+  after the machine call.
+- [ ] Poll after `Enter` clears the slots and on interpreter resume after
+  caller cleanup. Pass the caller code object from the resume stub to C++
+  re-entry and verify the saved bytecode PC and result survive the poll.
 
 ### 3b. Walk, collect and unwind
 
@@ -258,8 +265,9 @@ The Linux ARM64 check can run alongside stub development.
 
 - [ ] Switch AArch64 vector entry and side exits with the interpreter.
   Pass the function in `x20` and up to eight arguments in `x0–x7`.
-  Release the vector before entering compiled code. Test two closures
-  sharing code and a side exit at `CopyFreeVars`.
+  Verify the same caller cleanup restores SP after early vector release
+  on register entry and after a side exit returns through the interpreter.
+  Test two closures sharing code and a side exit at `CopyFreeVars`.
 - [ ] Express spill sources relative to the destination interpreter FP.
   Preserve the incoming link, restore the continuation pair and resume
   with the marker installed. Test growing, shrinking and frameless cases.
@@ -303,6 +311,9 @@ the expected SP. This is the migration milestone.
 - [ ] Run the [code lifetime test](single-stack-interpreter.md#verification).
   Replace a suspended version and collect at a compiled safepoint. Check
   that its PC still resolves until the version becomes unreachable.
+- [ ] Restore SP from the compiled caller's known frame extent when a
+  callee can leave arguments on the stack. Compare a direct register
+  return with a return after a side exit at the same call site.
 - [ ] Trace each compiled caller’s exact direct targets and enable supported
   direct managed calls with the same `x20` contract. Repeat the nested
   callback case with compiled A. Collect while A is suspended and verify
