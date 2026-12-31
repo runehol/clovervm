@@ -210,6 +210,9 @@ The Linux ARM64 check can run alongside stub development.
   [zero to four parameters](#reservation-probe). Check the target, padded
   SP adjustment, argument registers, FP, LR or unused return slot, and
   the implicit destination in `x22` or `r14`.
+- [x] Route class bodies and generated calls with fully bound arguments
+  through [CallPrepared](single-stack-interpreter.md#prepared-calls) and
+  the fixed positional binder on the managed stack.
 - [ ] Switch cache entries and both mapping directions to the reservation
   labels when enabling native-stack dispatch on each port.
 - [ ] Integrate stack limits and required probing. On reservation failure,

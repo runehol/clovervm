@@ -543,6 +543,20 @@ could fuse reservation and binding with a pre-indexed pair store. It must
 still reserve the slots, save the continuation and respect the same failure
 and rooting rules.
 
+### Prepared calls
+
+`CallPrepared function_constant, first_arg, count` invokes a known function
+with one value per parameter. Class bodies receive their hidden name and
+bases this way. Generated thunks can forward a receiver, defaults and packed
+`*args` and `**kwargs` without adapting them a second time.
+
+The opcode selects the fixed positional binder directly. It passes the
+function in `x23`, a null cache in `x24` and no implicit receiver. The binder
+decodes the source range and instruction length from the PC, copies descending
+temporaries into ascending parameters and uses ordinary tier selection.
+On the native stack this path will use the same fixed reservation stub as
+a positional cache hit.
+
 ### Shared three-register calling convention
 
 Managed operators, truth tests and descriptor getters share three

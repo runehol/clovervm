@@ -532,8 +532,8 @@ Eligible class calls resolve to constructor thunks through the shared callable
 resolver. Thunks mirror the selected `__init__` or `__new__` signature with
 `self`/`cls` removed, shifting keyword remaps and rebuilding default metadata.
 Binding happens at the public class-call boundary. The thunk receives normalized
-parameters and forwards through prepared `CallCodeObject` entry rather than
-binding keywords again. See [Constructor Thunks](constructor-thunks.md) for
+parameters and forwards them through `CallPrepared` without binding
+keywords again. See [Constructor Thunks](constructor-thunks.md) for
 allocation and constructor-selection policy.
 
 Managed expansion helpers use ordinary callee-owned frames below the fixed
