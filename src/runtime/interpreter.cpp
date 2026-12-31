@@ -5989,7 +5989,7 @@ namespace cl
             thread, code_object, cache, *target, n_args));
         Value receiver = call_receiver(callable, cache.receiver_binding,
                                        Value::not_present());
-        MUSTTAIL return cache.adaptation_entry(receiver, fp, pc, cache.function,
+        MUSTTAIL return cache.adaptation_entry(receiver, fp, pc, &cache,
                                                code_object, thread);
     }
 
@@ -5998,15 +5998,15 @@ namespace cl
     {
         Value callable = fp[read_operand<Layout, 0>(pc)];
         uint32_t n_args = read_operand<Layout, 2>(pc);
-        const FunctionCallInlineCache &cache =
+        FunctionCallInlineCache &cache =
             code_object->inline_caches
                 .function_call_caches[read_operand<Layout, 3>(pc)];
         if(cache.guard.matches_shape(callable, n_args, cache.n_args))
         {
             Value receiver = call_receiver(callable, cache.receiver_binding,
                                            Value::not_present());
-            MUSTTAIL return cache.adaptation_entry(
-                receiver, fp, pc, cache.function, code_object, thread);
+            MUSTTAIL return cache.adaptation_entry(receiver, fp, pc, &cache,
+                                                   code_object, thread);
         }
         MUSTTAIL return op_call_positional_miss<Layout>(ARGS);
     }
@@ -6044,8 +6044,8 @@ namespace cl
             MUSTTAIL return op_call_positional_shape<Layout>(ARGS);
         }
         assert(cache.receiver_binding == ReceiverBinding::None);
-        MUSTTAIL return cache.adaptation_entry(
-            Value::not_present(), fp, pc, cache.function, code_object, thread);
+        MUSTTAIL return cache.adaptation_entry(Value::not_present(), fp, pc,
+                                               &cache, code_object, thread);
     }
 
     template <const BytecodeFormatInfo &Layout, ExpandedCallCacheUse CacheUse>
@@ -6271,7 +6271,7 @@ namespace cl
                     thread, code_object, cache, *target, n_args));
             }
             self = call_receiver(callable, cache.receiver_binding, self);
-            MUSTTAIL return cache.adaptation_entry(self, fp, pc, cache.function,
+            MUSTTAIL return cache.adaptation_entry(self, fp, pc, &cache,
                                                    code_object, thread);
         }
         else
@@ -6330,8 +6330,8 @@ namespace cl
             MUSTTAIL return op_call_method_slow<Layout, op>(ARGS);
         }
         assert(cache.receiver_binding == ReceiverBinding::None);
-        MUSTTAIL return cache.adaptation_entry(
-            fp[first_arg_reg], fp, pc, cache.function, code_object, thread);
+        MUSTTAIL return cache.adaptation_entry(fp[first_arg_reg], fp, pc,
+                                               &cache, code_object, thread);
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -7555,8 +7555,9 @@ namespace cl
     template <FunctionCallAdaptation Kind>
     static ALWAYSINLINE INTERP_CC Value adapt_positional(PARAMS)
     {
-        TValue<Function> function =
-            TValue<Function>::from_oop(static_cast<Function *>(dispatch));
+        const auto &cache =
+            *static_cast<const FunctionCallInlineCache *>(dispatch);
+        TValue<Function> function = TValue<Function>::from_oop(cache.function);
         dispatch = active_dispatch(thread);
         PositionalOperands operands = positional_operands(pc);
         PositionalCallArguments args{fp + operands.first, operands.count,

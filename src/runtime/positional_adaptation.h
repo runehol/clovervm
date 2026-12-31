@@ -12,7 +12,7 @@ namespace cl
     class Value;
 
     // Interpreter handler ABI. The accumulator carries the optional receiver
-    // and the dispatch argument carries the resolved Function *.
+    // and the dispatch argument borrows the caller-owned positional cache.
     using AdaptationEntry = Value(PRESERVE_NONE *)(Value, Value *,
                                                    const uint8_t *, void *,
                                                    CodeObject *, ThreadState *);
