@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Draft |
-| Implementation | Stage 2 frame layout implemented on the managed stack. Binding and cache changes remain open. Linux ARM64 probe execution is pending for stage 3. |
+| Implementation | Stage 2 frame layout and zero-based binding implemented on the managed stack. Reservation and cache dispatch remain open. Linux ARM64 probe execution is pending for stage 3. |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
 | Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns walking and unwinding. The JIT owns compiled frames, maps and recovery. |
 | Validated against | [Design at 298bb202](https://github.com/runehol/clovervm/blob/298bb2022c3a2d0de73093b2ebada04256dbc0f7/doc/single-stack-interpreter.md) and [main at 7ed0c540](https://github.com/runehol/clovervm/commit/7ed0c5400b6af1f55ead562030c73b86fcecf644) (2026-12-31) |
@@ -126,10 +126,12 @@ tests covering collection, native re-entry and side exits.
   slots exceed the signed recovery offset range.
 - [ ] When a transition changes FP, test both signs of the FP delta in
   [transition tests](../tests/test_aarch64_transition.cpp).
-- [ ] Separate resolution from binding in `interpreter.cpp` and
-  `expanded_call.cpp`. Bind into an ascending, padded outgoing vector.
+- [x] Bind positional, keyword and expanded calls into a zero-based vector.
   Check the [migration cases](single-stack-interpreter.md#frame-layout-dependencies)
-  for keyword offsets, the dictionary sentinel and implicit receivers.
+  for parameter zero, the dictionary sentinel and implicit receivers.
+- [ ] Separate resolution, outgoing argument reservation and invocation.
+  The caller still computes the callee FP and supplies its first parameter
+  as the vector base. Reserve the padded vector independently before binding.
 - [ ] Cache the guarded function and adaptation entry. Check cache tracing,
   invalidation and transitions between tiers. Exercise each binder with
   the same inputs on a cache miss and a hit.

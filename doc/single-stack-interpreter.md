@@ -996,9 +996,9 @@ continuation pair participates in the `Enter` clear.
   Compute the clear count as `uint32_t(L) + 2` and the below-FP extent
   as `uint32_t(L) + 4`. Test `L = 0` and `L = 65,534`. The latter clears
   65,536 slots and reserves 65,538 below FP.
-- Convert [cached keyword destinations](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L1454-L1468)
-  from callee FP offsets to argument indices. Test the zero sentinel for
-  `**kwargs` before subtracting the two machine words. For `def f(a, **kw)`,
+- Cache zero-based argument indices for explicit and expanded keywords.
+  Reserve `UnmatchedKeyword` (`-1`) for the dictionary collector.
+  For `def f(a, **kw)`,
   verify a cache hit on `f(a=1, x=2)` binds `a` at index zero and collects
   only `x` in `kw`.
 - Handle a separate implicit receiver even on exact positional hits.
