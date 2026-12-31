@@ -6,10 +6,14 @@
 """Explicitly runnable unittest subset for CloverVM.
 
 Use Case("test_name").run() or TestSuite([...]).run(result). Discovery,
-callable case/suite instances, runners, skips, class/module cleanups, and
+callable case/suite instances, runners, skip decorators, class/suite
+skipping, subtests, class/module cleanups, and
 context-manager assertRaises are not supported. Failure/error entries are
 (test, exception) pairs, without traceback formatting. successes is a
 CloverVM extension.
+
+Skips raised inside a test phase are recorded as (test, reason) pairs.
+Legacy results without addSkip receive addSuccess without a warning.
 
 Assertions use minimal messages: failures pass msg unchanged to fail(), even
 for invalid container arguments. There are no generated diffs, longMessage or
@@ -101,12 +105,17 @@ def _unhashable_counts_equal(first, second):
     return counts_equal
 
 
+class SkipTest(Exception):
+    """Raise this exception to skip a test."""
+
+
 class TestResult:
     def __init__(self):
         self.testsRun = 0
         self.successes = []
         self.failures = []
         self.errors = []
+        self.skipped = []
 
     def startTest(self, test):
         self.testsRun += 1
@@ -122,6 +131,9 @@ class TestResult:
 
     def addError(self, test, error):
         self.errors.append((test, error))
+
+    def addSkip(self, test, reason):
+        self.skipped.append((test, reason))
 
     def wasSuccessful(self):
         return not self.failures and not self.errors
@@ -140,6 +152,15 @@ class _Outcome:
             function(*args, **kwargs)
         except KeyboardInterrupt:
             raise
+        except SkipTest as error:
+            self.success = False
+            if self.result is not None:
+                reason = str(error)
+                add_skip = getattr(self.result, 'addSkip', None)
+                if add_skip is None:
+                    self.result.addSuccess(case)
+                else:
+                    add_skip(case, reason)
         except BaseException as error:
             self.success = False
             if self.result is not None:
@@ -208,6 +229,10 @@ class TestCase:
             result.addFailure(self, error)
         else:
             result.addError(self, error)
+
+    def skipTest(self, reason):
+        """Skip this test with the given reason."""
+        raise SkipTest(reason)
 
     def fail(self, msg=None):
         raise self.failureException(msg)
