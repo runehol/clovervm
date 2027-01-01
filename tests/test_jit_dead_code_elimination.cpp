@@ -196,7 +196,7 @@ namespace cl::jit
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
-        auto call = builder.emplace_instruction<ManagedCallInstruction>(
+        auto call = builder.emplace_instruction<DirectManagedCallInstruction>(
             entry, std::span<const TaggedValueRef>{}, target.get(),
             BytecodePCOffset{7});
         auto closure_call =

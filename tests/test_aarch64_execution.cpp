@@ -4641,7 +4641,7 @@ target = make(42)
         Block *loop = builder.emplace_block();
         Block *exit = builder.emplace_block();
         builder.set_loop_depth(loop, 1);
-        auto call = builder.emplace_instruction<ManagedCallInstruction>(
+        auto call = builder.emplace_instruction<DirectManagedCallInstruction>(
             entry, std::span<const TaggedValueRef>{}, target.get(),
             BytecodePCOffset{7});
         builder.emplace_instruction<UnconditionalBranchInstruction>(
@@ -4714,7 +4714,7 @@ target = make(42)
     {
         StackHeapRoot<JitCodeObject> target =
             test_support::make_compiled_target(test::compiler_thread());
-        for(auto kind: {InstructionKind::ManagedCallWithRefMap,
+        for(auto kind: {InstructionKind::DirectManagedCallWithRefMap,
                         InstructionKind::ManagedClosureCallWithRefMap})
             for(size_t arity: {0u, 8u})
             {
@@ -4739,8 +4739,9 @@ target = make(42)
                                 entry, closure, args, target.get(),
                                 BytecodePCOffset{7});
                     }
-                    return builder.emplace_instruction<ManagedCallInstruction>(
-                        entry, args, target.get(), BytecodePCOffset{7});
+                    return builder
+                        .emplace_instruction<DirectManagedCallInstruction>(
+                            entry, args, target.get(), BytecodePCOffset{7});
                 }();
                 builder.emplace_instruction<BareReturnInstruction>(
                     entry, TaggedValueRef(call));
@@ -4847,7 +4848,7 @@ target = make(42)
             builder.emplace_parameter<ParameterInstruction>(entry);
         auto value = builder.emplace_parameter<ParameterInstruction>(entry);
         builder.emplace_instruction<PollInstruction>(entry);
-        builder.emplace_instruction<ManagedCallInstruction>(
+        builder.emplace_instruction<DirectManagedCallInstruction>(
             entry, std::span<const TaggedValueRef>{}, target.get(),
             BytecodePCOffset{7});
         builder.emplace_instruction<BareReturnInstruction>(
@@ -4862,7 +4863,7 @@ target = make(42)
         ASSERT_EQ(2u, machine.reference_map_count());
         const auto instructions = machine.normal_entry_block()->instructions();
         for(auto kind: {InstructionKind::PollWithRefMap,
-                        InstructionKind::ManagedCallWithRefMap})
+                        InstructionKind::DirectManagedCallWithRefMap})
         {
             auto stop =
                 std::ranges::find(instructions, kind, &Instruction::kind);
@@ -4872,9 +4873,9 @@ target = make(42)
             ASSERT_EQ(1u, roots.size());
             EXPECT_EQ(ResolvedLocation::stack(incoming), roots.front());
         }
-        auto call = std::ranges::find(instructions,
-                                      InstructionKind::ManagedCallWithRefMap,
-                                      &Instruction::kind);
+        auto call = std::ranges::find(
+            instructions, InstructionKind::DirectManagedCallWithRefMap,
+            &Instruction::kind);
         auto load = std::ranges::find(call, instructions.end(),
                                       InstructionKind::RegisterLoadStack,
                                       &Instruction::kind);
@@ -4894,7 +4895,7 @@ target = make(42)
         TaggedValueRef value(
             builder.emplace_parameter<ParameterInstruction>(entry));
         std::array args{value};
-        builder.emplace_instruction<ManagedCallInstruction>(
+        builder.emplace_instruction<DirectManagedCallInstruction>(
             entry, args, target.get(), BytecodePCOffset{7});
         builder.emplace_instruction<BareReturnInstruction>(entry, value);
         auto *graph = builder.finalize();
@@ -4903,9 +4904,9 @@ target = make(42)
         ASSERT_TRUE(allocation);
         const auto &machine = *allocation.value().graph;
         const auto instructions = machine.normal_entry_block()->instructions();
-        auto call = std::ranges::find(instructions,
-                                      InstructionKind::ManagedCallWithRefMap,
-                                      &Instruction::kind);
+        auto call = std::ranges::find(
+            instructions, InstructionKind::DirectManagedCallWithRefMap,
+            &Instruction::kind);
         ASSERT_NE(instructions.end(), call);
         const auto roots = machine.reference_map((*call).reference_map_id());
         ASSERT_EQ(1u, roots.size());
@@ -4936,7 +4937,7 @@ target = make(42)
         auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         auto value = builder.emplace_parameter<ParameterInstruction>(entry);
-        auto call = builder.emplace_instruction<ManagedCallInstruction>(
+        auto call = builder.emplace_instruction<DirectManagedCallInstruction>(
             entry, std::span<const TaggedValueRef>{}, target.get(),
             BytecodePCOffset{7});
         std::array captured{ProgramValueRef(value)};
@@ -4954,9 +4955,9 @@ target = make(42)
         const auto &output = allocation.value();
         const auto &machine = *output.graph;
         const auto instructions = machine.normal_entry_block()->instructions();
-        auto mapped = std::ranges::find(instructions,
-                                        InstructionKind::ManagedCallWithRefMap,
-                                        &Instruction::kind);
+        auto mapped = std::ranges::find(
+            instructions, InstructionKind::DirectManagedCallWithRefMap,
+            &Instruction::kind);
         ASSERT_NE(instructions.end(), mapped);
         const auto roots = machine.reference_map((*mapped).reference_map_id());
         ASSERT_EQ(1u, roots.size());
@@ -4983,7 +4984,7 @@ target = make(42)
         Block *entry = builder.emplace_block();
         TaggedValueRef input(
             builder.emplace_parameter<ParameterInstruction>(entry));
-        auto first = builder.emplace_instruction<ManagedCallInstruction>(
+        auto first = builder.emplace_instruction<DirectManagedCallInstruction>(
             entry, std::vector<TaggedValueRef>(9, input), target.get(),
             BytecodePCOffset{7});
         TaggedValueRef result(first);
@@ -4991,7 +4992,7 @@ target = make(42)
             builder.emplace_instruction<ManagedClosureCallInstruction>(
                 entry, result, std::vector<TaggedValueRef>(11, result),
                 target.get(), BytecodePCOffset{13});
-        auto last = builder.emplace_instruction<ManagedCallInstruction>(
+        auto last = builder.emplace_instruction<DirectManagedCallInstruction>(
             entry, std::vector<TaggedValueRef>(10, TaggedValueRef(second)),
             target.get(), BytecodePCOffset{19});
         builder.emplace_instruction<BareReturnInstruction>(
@@ -5014,7 +5015,7 @@ target = make(42)
             ASSERT_LT(index, overflow.size());
             const bool closure = index == 1;
             ASSERT_EQ(closure ? InstructionKind::ManagedClosureCallWithRefMap
-                              : InstructionKind::ManagedCallWithRefMap,
+                              : InstructionKind::DirectManagedCallWithRefMap,
                       call.kind());
             const uint32_t first_stack_operand = closure ? 9 : 8;
             ASSERT_EQ(first_stack_operand + overflow[index],
@@ -5046,10 +5047,10 @@ target = make(42)
                 block, Value::None()));
             std::vector<TaggedValueRef> args(8, fill);
             args.push_back(ninth);
-            auto call =
-                builder.emplace_instruction<ManagedCallWithRefMapInstruction>(
-                    block, args, target, BytecodePCOffset{17},
-                    builder.emplace_reference_map());
+            auto call = builder.emplace_instruction<
+                DirectManagedCallWithRefMapInstruction>(
+                block, args, target, BytecodePCOffset{17},
+                builder.emplace_reference_map());
             builder.emplace_instruction<BareReturnInstruction>(
                 block, TaggedValueRef(call));
         }
@@ -5062,9 +5063,10 @@ target = make(42)
                 std::ranges::find(instructions, InstructionKind::PollWithRefMap,
                                   &Instruction::kind);
             ASSERT_NE(instructions.end(), poll);
-            auto mapped = std::ranges::find(
-                poll, instructions.end(),
-                InstructionKind::ManagedCallWithRefMap, &Instruction::kind);
+            auto mapped =
+                std::ranges::find(poll, instructions.end(),
+                                  InstructionKind::DirectManagedCallWithRefMap,
+                                  &Instruction::kind);
             ASSERT_NE(instructions.end(), mapped);
             // A store here could overwrite the value repaired by the collector.
             for(auto it = poll; it != mapped; ++it)
@@ -5106,7 +5108,7 @@ target = make(42)
         const TaggedValueRef closure = args[1];
         args.push_back(args.front());
         builder.emplace_instruction<PollInstruction>(entry);
-        auto plain = builder.emplace_instruction<ManagedCallInstruction>(
+        auto plain = builder.emplace_instruction<DirectManagedCallInstruction>(
             entry, args, plain_target.get(), BytecodePCOffset{7});
         builder.emplace_instruction<PollInstruction>(entry);
         auto native = builder.emplace_instruction<NativeCallInstruction>(
@@ -5141,7 +5143,7 @@ target = make(42)
         for(const char *fragment:
             {"poll_with_ref_map {reference_map_id = rm0 [x0, x1, x2, x3, "
              "x4, x5, x6, x7, [fp + 16]]}",
-             "managed_call_with_ref_map [",
+             "direct_managed_call_with_ref_map [",
              "%0@[fp - 32]] {compiled_target = jit0, "
              "interpreter_return_pc_offset = 7, reference_map_id = rm1 "
              "[[fp - 8], [fp + 16]]}",
@@ -5241,13 +5243,13 @@ target = make(42)
         Block *entry = builder.emplace_block();
         TaggedValueRef input(
             builder.emplace_parameter<ParameterInstruction>(entry));
-        builder.emplace_instruction<ManagedCallInstruction>(
+        builder.emplace_instruction<DirectManagedCallInstruction>(
             entry, std::vector<TaggedValueRef>(11, input), target.get(),
             BytecodePCOffset{7});
         builder.emplace_instruction<PollInstruction>(entry);
         TaggedValueRef next(builder.emplace_instruction<ConstInstruction>(
             entry, Value::None()));
-        auto call = builder.emplace_instruction<ManagedCallInstruction>(
+        auto call = builder.emplace_instruction<DirectManagedCallInstruction>(
             entry, std::vector<TaggedValueRef>(9, next), target.get(),
             BytecodePCOffset{13});
         builder.emplace_instruction<BareReturnInstruction>(
@@ -5287,7 +5289,8 @@ target = make(42)
                 EXPECT_TRUE(
                     machine.reference_map(instruction.reference_map_id())
                         .empty());
-            if(instruction.kind() == InstructionKind::ManagedCallWithRefMap)
+            if(instruction.kind() ==
+               InstructionKind::DirectManagedCallWithRefMap)
                 EXPECT_EQ(ResolvedLocation::stack(
                               output.assignments.frame_layout().project(
                                   first_outgoing)),
@@ -5361,10 +5364,10 @@ target = make(42)
             builder.emplace_parameter<ParameterInstruction>(entry);
         TaggedValueRef incoming(
             builder.emplace_parameter<ParameterInstruction>(entry));
-        builder.emplace_instruction<ManagedCallInstruction>(
+        builder.emplace_instruction<DirectManagedCallInstruction>(
             entry, std::vector<TaggedValueRef>(9, reg), target.get(),
             BytecodePCOffset{7});
-        auto call = builder.emplace_instruction<ManagedCallInstruction>(
+        auto call = builder.emplace_instruction<DirectManagedCallInstruction>(
             entry, std::array{reg, incoming}, target.get(),
             BytecodePCOffset{13});
         builder.emplace_instruction<BareReturnInstruction>(
@@ -5376,9 +5379,9 @@ target = make(42)
         const auto &output = allocation.value();
         const auto &machine = *output.graph;
         const auto instructions = machine.normal_entry_block()->instructions();
-        auto first = std::ranges::find(instructions,
-                                       InstructionKind::ManagedCallWithRefMap,
-                                       &Instruction::kind);
+        auto first = std::ranges::find(
+            instructions, InstructionKind::DirectManagedCallWithRefMap,
+            &Instruction::kind);
         ASSERT_NE(instructions.end(), first);
         EXPECT_EQ(
             ResolvedLocation::stack(
@@ -5394,7 +5397,7 @@ target = make(42)
         ++second;
         for(; second != instructions.end(); ++second)
         {
-            if((*second).kind() == InstructionKind::ManagedCallWithRefMap)
+            if((*second).kind() == InstructionKind::DirectManagedCallWithRefMap)
                 break;
             if((*second).kind() != InstructionKind::RegisterLoadStack)
                 continue;

@@ -99,7 +99,7 @@ namespace cl::jit
         Block *entry = builder.emplace_block();
         auto closure = builder.emplace_parameter<ParameterInstruction>(entry);
         auto value = builder.emplace_parameter<ParameterInstruction>(entry);
-        auto plain = builder.emplace_instruction<ManagedCallInstruction>(
+        auto plain = builder.emplace_instruction<DirectManagedCallInstruction>(
             entry, std::span<const TaggedValueRef>{}, target.get(),
             BytecodePCOffset{17});
         std::array args{TaggedValueRef(value), TaggedValueRef(plain)};
@@ -124,8 +124,8 @@ namespace cl::jit
                 graph->reference_map(mapped.reference_map_id()).empty());
             EXPECT_TRUE(mapped.may_enter_safepoint());
         }
-        auto first =
-            entry->instruction_at(1).as<ManagedCallWithRefMapInstruction>();
+        auto first = entry->instruction_at(1)
+                         .as<DirectManagedCallWithRefMapInstruction>();
         EXPECT_TRUE(first.arguments().empty());
         EXPECT_EQ(target.get(), first.compiled_target());
         EXPECT_EQ(17u, first.interpreter_return_pc_offset());

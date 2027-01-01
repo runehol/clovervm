@@ -412,7 +412,7 @@ namespace cl::jit
         (void)pointer;
 
         std::array<TaggedValueRef, 1> arguments = {argument};
-        builder.emplace_instruction<ManagedCallInstruction>(
+        builder.emplace_instruction<DirectManagedCallInstruction>(
             entry, arguments, plain_target.get(), BytecodePCOffset{9});
         builder.emplace_instruction<ManagedClosureCallInstruction>(
             entry, closure, arguments, target.get(), BytecodePCOffset{11});
@@ -428,7 +428,7 @@ namespace cl::jit
         EXPECT_EQ(
             "graph {\n"
             "bb0(%0, %1, %2: f64, %3: ptr):\n"
-            "  %4 = managed_call [%1] {compiled_target = jit0, "
+            "  %4 = direct_managed_call [%1] {compiled_target = jit0, "
             "interpreter_return_pc_offset = 9}\n"
             "  %5 = managed_closure_call %0, [%1] {compiled_target = jit1, "
             "interpreter_return_pc_offset = 11}\n"

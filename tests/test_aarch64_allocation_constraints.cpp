@@ -465,10 +465,10 @@ namespace cl::jit
         for(size_t arity: {0u, 1u, 8u, 9u, 11u, 10u})
         {
             auto args = std::span(arguments).first(arity);
-            calls.push_back(
-                builder.emplace_instruction<ManagedCallWithRefMapInstruction>(
-                    entry, args, target.get(), BytecodePCOffset{7},
-                    builder.emplace_reference_map()));
+            calls.push_back(builder.emplace_instruction<
+                            DirectManagedCallWithRefMapInstruction>(
+                entry, args, target.get(), BytecodePCOffset{7},
+                builder.emplace_reference_map()));
             calls.push_back(builder.emplace_instruction<
                             ManagedClosureCallWithRefMapInstruction>(
                 entry, closure, args, target.get(), BytecodePCOffset{9},

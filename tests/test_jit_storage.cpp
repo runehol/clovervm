@@ -368,8 +368,8 @@ namespace cl::jit
         EXPECT_EQ(InstructionFamilyMetadata::NoSideExitArguments,
                   add.side_exit_argument_start);
 
-        for(InstructionKind kind:
-            {InstructionKind::ManagedCall, InstructionKind::ManagedClosureCall})
+        for(InstructionKind kind: {InstructionKind::DirectManagedCall,
+                                   InstructionKind::ManagedClosureCall})
         {
             const auto &call = instruction_kind_metadata(kind);
             EXPECT_EQ(IRLevelMask::Core, call.allowed_ir_levels);
@@ -377,7 +377,7 @@ namespace cl::jit
             EXPECT_EQ(EffectProfile::CallPython |
                           EffectProfile::MayEnterSafepoint,
                       call.may_effects);
-            EXPECT_EQ(kind == InstructionKind::ManagedCall ? 0u : 1u,
+            EXPECT_EQ(kind == InstructionKind::DirectManagedCall ? 0u : 1u,
                       call.fixed_operand_count);
             EXPECT_EQ(2u, call.attribute_count);
             EXPECT_EQ(Instruction::InlineSlotCount, call.inline_slot_count);
@@ -667,7 +667,7 @@ namespace cl::jit
                       TaggedValueClass>);
         static_assert(
             std::is_same_v<
-                decltype(std::declval<const ManagedCallInstruction &>()
+                decltype(std::declval<const DirectManagedCallInstruction &>()
                              .arguments()),
                 RepresentedValueRefRange<ValueRepresentation::TaggedValue>>);
         static_assert(
@@ -741,8 +741,8 @@ namespace cl::jit
         EXPECT_EQ(IRLevelMask::Core, AddSMIInstruction::AllowedIRLevels);
         EXPECT_FALSE(AddSMIInstruction::IsVariadic);
         EXPECT_FALSE(AddSMIInstruction::OperandsAreIndirect);
-        EXPECT_TRUE(ManagedCallInstruction::IsVariadic);
-        EXPECT_TRUE(ManagedCallInstruction::OperandsAreIndirect);
+        EXPECT_TRUE(DirectManagedCallInstruction::IsVariadic);
+        EXPECT_TRUE(DirectManagedCallInstruction::OperandsAreIndirect);
         EXPECT_TRUE(SnapshotInstruction::IsVariadic);
         EXPECT_TRUE(SnapshotInstruction::OperandsAreIndirect);
         EXPECT_TRUE(ExitToInterpreterInstruction::IsVariadic);
@@ -1016,7 +1016,7 @@ namespace cl::jit
         const ReferenceMapId plain_id = builder.emplace_reference_map();
         const ReferenceMapId closure_id = builder.emplace_reference_map();
         const Instruction plain =
-            builder.make_instruction<ManagedCallWithRefMapInstruction>(
+            builder.make_instruction<DirectManagedCallWithRefMapInstruction>(
                 arguments, target.get(), BytecodePCOffset{0xf1234567},
                 plain_id);
         const Instruction call =
@@ -1024,7 +1024,7 @@ namespace cl::jit
                 closure, std::span<const TaggedValueRef>{}, target.get(),
                 BytecodePCOffset{33}, closure_id);
         for(size_t i = 0; i < 1024; ++i)
-            builder.make_instruction<ManagedCallWithRefMapInstruction>(
+            builder.make_instruction<DirectManagedCallWithRefMapInstruction>(
                 std::span<const TaggedValueRef>{}, target.get(),
                 BytecodePCOffset{0}, builder.emplace_reference_map());
 
@@ -1046,7 +1046,8 @@ namespace cl::jit
             EXPECT_EQ(source.reference_map_id(), copy.reference_map_id());
             return copy;
         };
-        auto rebuilt = rebuild(plain).as<ManagedCallWithRefMapInstruction>();
+        auto rebuilt =
+            rebuild(plain).as<DirectManagedCallWithRefMapInstruction>();
         EXPECT_EQ(plain_id, rebuilt.reference_map_id());
         EXPECT_EQ(target.get(), rebuilt.compiled_target());
         EXPECT_EQ(0xf1234567u, rebuilt.interpreter_return_pc_offset());
@@ -1093,7 +1094,7 @@ namespace cl::jit
             builder.make_instruction<ManagedClosureCallInstruction>(
                 closure, std::span<const TaggedValueRef>{}, target.get(),
                 BytecodePCOffset{41});
-        auto plain = builder.make_instruction<ManagedCallInstruction>(
+        auto plain = builder.make_instruction<DirectManagedCallInstruction>(
             arguments, target.get(), BytecodePCOffset{47});
         std::array<ProgramValueRef, 1> captured = {first};
         for(size_t index = 0; index < 1024; ++index)

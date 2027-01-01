@@ -436,45 +436,47 @@ CL_JIT_INSTRUCTION(NoSafepointCall, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
 #undef CL_JIT_NativeCall_ATTRIBUTES
 #undef CL_JIT_NativeCall_OPERANDS
 
-#define CL_JIT_ManagedCall_OPERANDS(fixed, variadic, program_values)          \
+#define CL_JIT_DirectManagedCall_OPERANDS(fixed, variadic, program_values)     \
     variadic(arguments, ProgramValue, TaggedValue)
-#define CL_JIT_ManagedClosureCall_OPERANDS(fixed, variadic, program_values)   \
+#define CL_JIT_ManagedClosureCall_OPERANDS(fixed, variadic, program_values)    \
     fixed(closure, ProgramValue, TaggedValue)                                  \
-    CL_JIT_ManagedCall_OPERANDS(fixed, variadic, program_values)
-#define CL_JIT_ManagedCall_ATTRIBUTES(attribute)                              \
+        CL_JIT_DirectManagedCall_OPERANDS(fixed, variadic, program_values)
+#define CL_JIT_DirectManagedCall_ATTRIBUTES(attribute)                         \
     attribute(compiled_target, JitCodeObject)                                  \
-    attribute(interpreter_return_pc_offset, BytecodePCOffset)
-CL_JIT_INSTRUCTION(ManagedCall, CL_JIT_IR_LEVELS(Core),
+        attribute(interpreter_return_pc_offset, BytecodePCOffset)
+CL_JIT_INSTRUCTION(DirectManagedCall, CL_JIT_IR_LEVELS(Core),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS_MAY_TWO(CallPython, CallPython,
                                                 MayEnterSafepoint),
-                   CL_JIT_ManagedCall_OPERANDS, CL_JIT_ManagedCall_ATTRIBUTES)
+                   CL_JIT_DirectManagedCall_OPERANDS,
+                   CL_JIT_DirectManagedCall_ATTRIBUTES)
 CL_JIT_INSTRUCTION(ManagedClosureCall, CL_JIT_IR_LEVELS(Core),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS_MAY_TWO(CallPython, CallPython,
                                                 MayEnterSafepoint),
                    CL_JIT_ManagedClosureCall_OPERANDS,
-                   CL_JIT_ManagedCall_ATTRIBUTES)
-#define CL_JIT_ManagedCallWithRefMap_ATTRIBUTES(attribute)                   \
-    CL_JIT_ManagedCall_ATTRIBUTES(attribute)                                   \
-    attribute(reference_map_id, ReferenceMapId)
-CL_JIT_INSTRUCTION(ManagedCallWithRefMap, CL_JIT_IR_LEVELS(MachineSSAMachine),
+                   CL_JIT_DirectManagedCall_ATTRIBUTES)
+#define CL_JIT_DirectManagedCallWithRefMap_ATTRIBUTES(attribute)               \
+    CL_JIT_DirectManagedCall_ATTRIBUTES(attribute)                             \
+        attribute(reference_map_id, ReferenceMapId)
+CL_JIT_INSTRUCTION(DirectManagedCallWithRefMap,
+                   CL_JIT_IR_LEVELS(MachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS_MAY_TWO(CallPython, CallPython,
                                                 MayEnterSafepoint),
-                   CL_JIT_ManagedCall_OPERANDS,
-                   CL_JIT_ManagedCallWithRefMap_ATTRIBUTES)
+                   CL_JIT_DirectManagedCall_OPERANDS,
+                   CL_JIT_DirectManagedCallWithRefMap_ATTRIBUTES)
 CL_JIT_INSTRUCTION(ManagedClosureCallWithRefMap,
                    CL_JIT_IR_LEVELS(MachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS_MAY_TWO(CallPython, CallPython,
                                                 MayEnterSafepoint),
                    CL_JIT_ManagedClosureCall_OPERANDS,
-                   CL_JIT_ManagedCallWithRefMap_ATTRIBUTES)
-#undef CL_JIT_ManagedCallWithRefMap_ATTRIBUTES
-#undef CL_JIT_ManagedCall_ATTRIBUTES
+                   CL_JIT_DirectManagedCallWithRefMap_ATTRIBUTES)
+#undef CL_JIT_DirectManagedCallWithRefMap_ATTRIBUTES
+#undef CL_JIT_DirectManagedCall_ATTRIBUTES
 #undef CL_JIT_ManagedClosureCall_OPERANDS
-#undef CL_JIT_ManagedCall_OPERANDS
+#undef CL_JIT_DirectManagedCall_OPERANDS
 
 #define CL_JIT_CheckNotImplemented_OPERANDS(fixed, variadic, snapshot_values) \
     fixed(call_result, ProgramValue, TaggedValue)                              \

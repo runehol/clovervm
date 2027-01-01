@@ -207,7 +207,7 @@ namespace cl::jit
 
         uint32_t first_managed_argument(Instruction instruction)
         {
-            using Call = ManagedCallWithRefMapInstruction;
+            using Call = DirectManagedCallWithRefMapInstruction;
             using ClosureCall = ManagedClosureCallWithRefMapInstruction;
             assert(Call::accepts_kind(instruction.kind()) ||
                    ClosureCall::accepts_kind(instruction.kind()));
@@ -224,7 +224,7 @@ namespace cl::jit
                 for(Instruction instruction: block->instructions())
                 {
                     if(instruction.kind() !=
-                           InstructionKind::ManagedCallWithRefMap &&
+                           InstructionKind::DirectManagedCallWithRefMap &&
                        instruction.kind() !=
                            InstructionKind::ManagedClosureCallWithRefMap)
                         continue;
@@ -519,7 +519,7 @@ namespace cl::jit
                     }
 
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
-                        ManagedCallWithRefMap)
+                        DirectManagedCallWithRefMap)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
                         ManagedClosureCallWithRefMap)
                     {

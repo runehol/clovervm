@@ -47,8 +47,8 @@ namespace cl::jit::test_support
         Block *entry = builder.emplace_block();
         auto value = builder.emplace_parameter<ParameterInstruction>(entry);
         std::span<const TaggedValueRef> args;
-        if(kind == InstructionKind::ManagedCallWithRefMap)
-            builder.emplace_instruction<ManagedCallWithRefMapInstruction>(
+        if(kind == InstructionKind::DirectManagedCallWithRefMap)
+            builder.emplace_instruction<DirectManagedCallWithRefMapInstruction>(
                 entry, args, target, BytecodePCOffset{7}, id);
         else
         {

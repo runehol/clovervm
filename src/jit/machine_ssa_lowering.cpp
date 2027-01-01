@@ -400,16 +400,16 @@ namespace cl::jit
                                 context.emplace_reference_map()));
                 }
 
-                if(instruction.kind() == InstructionKind::ManagedCall)
+                if(instruction.kind() == InstructionKind::DirectManagedCall)
                 {
-                    auto call = instruction.as<ManagedCallInstruction>();
+                    auto call = instruction.as<DirectManagedCallInstruction>();
                     return RewriteResult::replace(
-                        context
-                            .make_instruction<ManagedCallWithRefMapInstruction>(
-                                copy_call_arguments(call.arguments()),
-                                call.compiled_target(),
-                                call.interpreter_return_pc_offset(),
-                                context.emplace_reference_map()));
+                        context.make_instruction<
+                            DirectManagedCallWithRefMapInstruction>(
+                            copy_call_arguments(call.arguments()),
+                            call.compiled_target(),
+                            call.interpreter_return_pc_offset(),
+                            context.emplace_reference_map()));
                 }
 
                 if(instruction.kind() == InstructionKind::ManagedClosureCall)
