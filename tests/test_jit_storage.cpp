@@ -654,12 +654,14 @@ namespace cl::jit
                       Shape *>);
         static_assert(
             std::is_same_v<
-                decltype(std::declval<const ValidityCellGuardInstruction &>()
+                decltype(std::declval<
+                             const EliminableValidityCellGuardInstruction &>()
                              .value()),
                 TaggedValueRef>);
         static_assert(
             std::is_same_v<
-                decltype(std::declval<const ValidityCellGuardInstruction &>()
+                decltype(std::declval<
+                             const EliminableValidityCellGuardInstruction &>()
                              .validity()),
                 ValidityCell *>);
         static_assert(std::is_same_v<
@@ -749,7 +751,8 @@ namespace cl::jit
         EXPECT_TRUE(ExitToInterpreterInstruction::IsVariadic);
         EXPECT_TRUE(ExitToInterpreterInstruction::OperandsAreIndirect);
         EXPECT_FALSE(ShapeGuardInstruction::OperandsAreIndirect);
-        EXPECT_FALSE(ValidityCellGuardInstruction::OperandsAreIndirect);
+        EXPECT_FALSE(
+            EliminableValidityCellGuardInstruction::OperandsAreIndirect);
         EXPECT_FALSE(InlineTagGuardInstruction::OperandsAreIndirect);
         EXPECT_EQ(1u, instruction_kind_metadata(InstructionKind::UnboxF64)
                           .fixed_operand_count);
@@ -839,8 +842,8 @@ namespace cl::jit
             builder.make_instruction<ShapeGuardInstruction>(
                 ShapeGuardSubkind::PointerAndShapeGuard, value, snapshot,
                 shape);
-        ValidityCellGuardInstruction validity_guard =
-            builder.make_instruction<ValidityCellGuardInstruction>(
+        EliminableValidityCellGuardInstruction validity_guard =
+            builder.make_instruction<EliminableValidityCellGuardInstruction>(
                 value, snapshot, validity);
         std::array<TaggedValueRef, 1> handler_arguments = {value};
         NoSafepointCallInstruction handler_call =

@@ -4,6 +4,7 @@
 
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
+#include "object_model/validity_cell.h"
 
 #include <gtest/gtest.h>
 
@@ -185,6 +186,38 @@ namespace cl::jit
         EXPECT_FALSE(snapshot.is_poisoned());
         EXPECT_FALSE(check.is_poisoned());
         ASSERT_EQ(3u, entry->instructions().size());
+    }
+
+    TEST(JitDeadCodeElimination, OnlyRequiredValidityCheckSurvivesDeadLoads)
+    {
+        test::VmTestContext vm;
+        ThreadState::ActivationScope activation(vm.thread());
+        CompilationSession session{*vm.thread()};
+        ValidityCell *cell = vm.thread()->make_internal_raw<ValidityCell>(
+            ValidityCellDependencyMutability::Mutable);
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        auto owner = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto snapshot = builder.emplace_instruction<SnapshotInstruction>(
+            entry, std::span<const ProgramValueRef>{}, BytecodePCOffset{7});
+        auto speculative =
+            builder.emplace_instruction<EliminableValidityCellGuardInstruction>(
+                entry, TaggedValueRef(owner), SnapshotRef(snapshot), cell);
+        auto required =
+            builder.emplace_instruction<RequiredValidityCellGuardInstruction>(
+                entry, TaggedValueRef(owner), SnapshotRef(snapshot), cell);
+        builder.emplace_instruction<LoadInlineSlotInstruction>(
+            entry, TaggedValueRef(speculative), 0u);
+        builder.emplace_instruction<LoadInlineSlotInstruction>(
+            entry, TaggedValueRef(required), 0u);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(owner));
+        ControlFlowGraph *graph = builder.finalize();
+        ASSERT_TRUE(eliminate_dead_code(session, *graph));
+        ASSERT_EQ(3u, entry->instructions().size());
+        EXPECT_EQ(InstructionKind::Snapshot, entry->instruction_at(0).kind());
+        EXPECT_EQ(InstructionKind::RequiredValidityCellGuard,
+                  entry->instruction_at(1).kind());
     }
 
     TEST(JitDeadCodeElimination, RetainsUnusedManagedCalls)

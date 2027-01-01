@@ -692,8 +692,8 @@ namespace cl::jit
             instructions_of_kind(entry, InstructionKind::PointerAndShapeGuard);
         std::vector<Instruction> inline_guards =
             instructions_of_kind(entry, InstructionKind::InlineTagGuard);
-        std::vector<Instruction> validity_guards =
-            instructions_of_kind(entry, InstructionKind::ValidityCellGuard);
+        std::vector<Instruction> validity_guards = instructions_of_kind(
+            entry, InstructionKind::EliminableValidityCellGuard);
         std::vector<Instruction> calls =
             instructions_of_kind(entry, InstructionKind::NoSafepointCall);
         ASSERT_EQ(1u, snapshots.size());
@@ -771,8 +771,8 @@ namespace cl::jit
             instructions_of_kind(entry, InstructionKind::PointerAndShapeGuard);
         std::vector<Instruction> inline_guards =
             instructions_of_kind(entry, InstructionKind::InlineTagGuard);
-        std::vector<Instruction> validity_guards =
-            instructions_of_kind(entry, InstructionKind::ValidityCellGuard);
+        std::vector<Instruction> validity_guards = instructions_of_kind(
+            entry, InstructionKind::EliminableValidityCellGuard);
         std::vector<Instruction> calls =
             instructions_of_kind(entry, InstructionKind::NoSafepointCall);
 
@@ -780,8 +780,9 @@ namespace cl::jit
         ASSERT_EQ(1u, inline_guards.size());
         ASSERT_EQ(1u, validity_guards.size());
         ASSERT_EQ(1u, calls.size());
-        ValidityCellGuardInstruction validity_guard =
-            validity_guards.front().as<ValidityCellGuardInstruction>();
+        EliminableValidityCellGuardInstruction validity_guard =
+            validity_guards.front()
+                .as<EliminableValidityCellGuardInstruction>();
         EXPECT_EQ(mutable_validity, validity_guard.validity());
         EXPECT_EQ(shape_guards.front().id(),
                   validity_guard.value().instruction_id());
@@ -1987,8 +1988,8 @@ caller(C)
         auto definition = [&](auto ref) {
             return session.storage()->instruction(ref.instruction_id());
         };
-        auto validity =
-            definition(call.callable()).as<ValidityCellGuardInstruction>();
+        auto validity = definition(call.callable())
+                            .as<EliminableValidityCellGuardInstruction>();
         auto identity =
             definition(validity.value()).as<ValueGuardInstruction>();
         EXPECT_EQ(identity.snapshot().instruction_id(),

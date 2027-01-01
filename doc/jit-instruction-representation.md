@@ -696,7 +696,8 @@ InlineTagGuard
     expected_class: attr TaggedValueClass
     snapshot: Snapshot
 
-ValidityCellGuard
+EliminableValidityCellGuard
+RequiredValidityCellGuard
     result: ProgramValue(TaggedValue)
     value: ProgramValue(TaggedValue)
     validity: attr ValidityCell

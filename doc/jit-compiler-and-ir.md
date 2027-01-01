@@ -933,7 +933,8 @@ property.
 The implemented forwarding instruction kinds are:
 
 ```text
-Core:    ShapeGuard, ValidityCellGuard, InlineTagGuard, CheckNotImplemented
+Core:    ShapeGuard, EliminableValidityCellGuard, RequiredValidityCellGuard,
+         InlineTagGuard, CheckNotImplemented
 MachineSSA: ShapeGuardWithSideExit, ValidityCellGuardWithSideExit,
          InlineTagGuardWithSideExit
 ```

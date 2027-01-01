@@ -219,8 +219,13 @@ namespace cl::jit
             {
                 case InstructionKind::ValueGuard:
                     return instruction.as<ValueGuardInstruction>().snapshot();
-                case InstructionKind::ValidityCellGuard:
-                    return instruction.as<ValidityCellGuardInstruction>()
+                case InstructionKind::RequiredValidityCellGuard:
+                    return instruction
+                        .as<RequiredValidityCellGuardInstruction>()
+                        .snapshot();
+                case InstructionKind::EliminableValidityCellGuard:
+                    return instruction
+                        .as<EliminableValidityCellGuardInstruction>()
                         .snapshot();
                 case InstructionKind::InlineTagGuard:
                     return instruction.as<InlineTagGuardInstruction>()
@@ -513,18 +518,16 @@ namespace cl::jit
                                     guard.actual(), guard.expected(),
                                     region.arguments, region.region->id()));
                         }
-                    case InstructionKind::ValidityCellGuard:
-                        {
-                            const BuiltSideExitRegion &region =
-                                region_for_snapshot(context, plan);
-                            ValidityCellGuardInstruction guard =
-                                instruction.as<ValidityCellGuardInstruction>();
-                            return RewriteResult::replace(
-                                context.make_instruction<
-                                    ValidityCellGuardWithSideExitInstruction>(
-                                    guard.value(), region.arguments,
-                                    guard.validity(), region.region->id()));
-                        }
+                    case InstructionKind::EliminableValidityCellGuard:
+                        return lower_validity_guard(
+                            context, plan,
+                            instruction
+                                .as<EliminableValidityCellGuardInstruction>());
+                    case InstructionKind::RequiredValidityCellGuard:
+                        return lower_validity_guard(
+                            context, plan,
+                            instruction
+                                .as<RequiredValidityCellGuardInstruction>());
                     case InstructionKind::InlineTagGuard:
                         {
                             const BuiltSideExitRegion &region =
@@ -553,6 +556,20 @@ namespace cl::jit
             }
 
         private:
+            template <typename Guard>
+            RewriteResult lower_validity_guard(RewriteContext &context,
+                                               const PlannedSideExit &plan,
+                                               Guard guard)
+            {
+                const BuiltSideExitRegion &region =
+                    region_for_snapshot(context, plan);
+                return RewriteResult::replace(
+                    context.make_instruction<
+                        ValidityCellGuardWithSideExitInstruction>(
+                        guard.value(), region.arguments, guard.validity(),
+                        region.region->id()));
+            }
+
             Instruction make_region_parameter(RewriteContext &context,
                                               ProgramValueRef argument)
             {

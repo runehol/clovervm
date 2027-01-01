@@ -367,9 +367,16 @@ CL_JIT_INSTRUCTION(ValueGuardWithSideExit,
     fixed(snapshot, Snapshot, None)
 #define CL_JIT_ValidityCellGuard_ATTRIBUTES(attribute)                        \
     attribute(validity, ValidityCell)
-CL_JIT_INSTRUCTION(ValidityCellGuard, CL_JIT_IR_LEVELS(Core),
+CL_JIT_INSTRUCTION(EliminableValidityCellGuard, CL_JIT_IR_LEVELS(Core),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
                    CL_JIT_EFFECT_BOUNDS(None, SideExit),
+                   CL_JIT_ValidityCellGuard_OPERANDS,
+                   CL_JIT_ValidityCellGuard_ATTRIBUTES)
+// A required check preserves a potentially observable lookup even when
+// the load using the checked value is dead.
+CL_JIT_INSTRUCTION(RequiredValidityCellGuard, CL_JIT_IR_LEVELS(Core),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
+                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(None, SideExit, ControlFlow),
                    CL_JIT_ValidityCellGuard_OPERANDS,
                    CL_JIT_ValidityCellGuard_ATTRIBUTES)
 #undef CL_JIT_ValidityCellGuard_ATTRIBUTES
