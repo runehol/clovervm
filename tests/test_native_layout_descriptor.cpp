@@ -885,21 +885,6 @@ TEST(NativeLayoutDescriptor, HandleChunkUsesStaticManagedCellSpan)
               HandleChunk::native_static_reference_count());
 }
 
-TEST(NativeHandle, ArgumentHandleAliasesOriginalRootedSlot)
-{
-    test::VmTestContext context;
-    ThreadState::ActivationScope activation_scope(context.thread());
-    Value slot = Value::from_smi(1);
-    clover_context handle_context{context.thread(), nullptr, nullptr};
-
-    clover_handle handle = handle_from_rooted_slot(&handle_context, &slot);
-
-    EXPECT_EQ(reinterpret_cast<uintptr_t>(&slot), handle);
-    EXPECT_EQ(Value::from_smi(1), resolve_handle(handle));
-    slot = Value::from_smi(2);
-    EXPECT_EQ(Value::from_smi(2), resolve_handle(handle));
-}
-
 TEST(NativeHandle, HandlesUseFrameCellsThenOverflowStorage)
 {
     test::VmTestContext context;

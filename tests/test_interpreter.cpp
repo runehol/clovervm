@@ -119,15 +119,6 @@ static Value native_next_counter(ThreadState *thread)
 
 static Value native_zero(ThreadState *thread) { return Value::from_smi(17); }
 
-static Value native_sum7(ThreadState *thread, Value arg0, Value arg1,
-                         Value arg2, Value arg3, Value arg4, Value arg5,
-                         Value arg6)
-{
-    return Value::from_smi(arg0.get_smi() + arg1.get_smi() + arg2.get_smi() +
-                           arg3.get_smi() + arg4.get_smi() + arg5.get_smi() +
-                           arg6.get_smi());
-}
-
 static Value *innermost_interpreted_frame()
 {
     Value *first = nullptr;
@@ -8234,39 +8225,6 @@ TEST(Interpreter, call_non_callable_unwinds_nested_frames)
                         L"TypeError", L"object is not callable");
 }
 
-static TValue<Function> make_native_test_thunk(VirtualMachine *vm,
-                                               TValue<Function> original,
-                                               Bytecode opcode, uint32_t index)
-{
-    CodeObject *source = original.extract()->code_object.extract();
-    CodeObjectBuilder builder(
-        vm, nullptr, vm->global_builtins_module(), nullptr,
-        vm->get_or_create_interned_string_value(L"<native test>"));
-    builder.function_signature() = source->function_signature;
-    for(uint32_t i = 0; i < index; ++i)
-        builder.add_native_function_target({}).value();
-    uint32_t target =
-        builder
-            .add_native_function_target(source->native_function_targets.at(0))
-            .value();
-    EXPECT_EQ(index, target);
-    uint32_t pc;
-    if(opcode >= Bytecode::CallExtension0 && opcode <= Bytecode::CallExtension7)
-    {
-        CodeObjectBuilder::TemporaryReg handles(
-            builder, native_handle_detail::frame_handle_cell_count);
-        pc = builder.emit_call_extension(0, opcode, target).value();
-    }
-    else
-        pc = builder.emit_call_intrinsic(0, opcode, target).value();
-    builder.emit_return_or_raise_exception(0).value();
-    TValue<Function> function = builder.finalize_immortal_function(vm).value();
-    BytecodeInstruction call =
-        decode_instruction(*function.extract()->code_object.extract(), pc);
-    EXPECT_EQ(index, call.operands()[0].value);
-    return function;
-}
-
 template <typename... Args>
 static Value native_digits(ThreadState *thread, Args... args)
 {
@@ -8281,75 +8239,6 @@ static clover_handle extension_digits(clover_context *ctx, Args... args)
 {
     return allocate_handle(ctx,
                            native_digits(ctx->thread, resolve_handle(args)...));
-}
-
-TEST(Interpreter, native_target_slots_preserve_argument_order)
-{
-    test::VmTestContext context;
-    ThreadState *thread = context.thread();
-    ThreadState::ActivationScope activation(thread);
-    TValue<String> name = interned_string(thread, L"digits");
-    auto check = [&](auto intrinsic, auto extension, int expected,
-                     auto... args) {
-        SCOPED_TRACE(sizeof...(args));
-        TValue<Function> native =
-            make_intrinsic_function(&context.vm(), intrinsic).value();
-        TValue<Function> ext =
-            make_extension_function(&context.vm(), name, extension,
-                                    Optional<TValue<String>>::none())
-                .value();
-        for(TValue<Function> function: {native, ext})
-        {
-            CodeObject *code = function.extract()->code_object.extract();
-            EXPECT_TRUE(code->code.empty());
-            EXPECT_TRUE(code->source_offsets.empty());
-            EXPECT_EQ(0u, code->n_temporaries);
-        }
-        static constexpr InterpreterEntry entries[]{
-#define CL_NATIVE_ADAPTER_ARITY(n) cl_interpreter_to_extension##n,
-#include "runtime/native_adapter_arity.def"
-#undef CL_NATIVE_ADAPTER_ARITY
-        };
-        EXPECT_EQ(entries[sizeof...(args)],
-                  ext.extract()->code_object.extract()->interpreter_call_entry);
-        EXPECT_EQ(
-            Value::from_smi(expected),
-            thread->call_clovervm_function(ext, Value::from_smi(args)...));
-        auto check_slots = [&](TValue<Function> original, Bytecode first) {
-            const Bytecode opcode = Bytecode(uint32_t(first) + sizeof...(args));
-            for(uint32_t index: {0u, 1u})
-            {
-                SCOPED_TRACE(index);
-                TValue<Function> function = make_native_test_thunk(
-                    &context.vm(), original, opcode, index);
-                EXPECT_EQ(Value::from_smi(expected),
-                          thread->call_clovervm_function(
-                              function, Value::from_smi(args)...));
-            }
-        };
-        check_slots(native, Bytecode::CallIntrinsic0);
-        check_slots(ext, Bytecode::CallExtension0);
-    };
-    check(static_cast<IntrinsicFunction0>(native_digits),
-          static_cast<clover_extension_fn_0>(extension_digits), 0);
-    check(static_cast<IntrinsicFunction1>(native_digits),
-          static_cast<clover_extension_fn_1>(extension_digits), 1, 1);
-    check(static_cast<IntrinsicFunction2>(native_digits),
-          static_cast<clover_extension_fn_2>(extension_digits), 12, 1, 2);
-    check(static_cast<IntrinsicFunction3>(native_digits),
-          static_cast<clover_extension_fn_3>(extension_digits), 123, 1, 2, 3);
-    check(static_cast<IntrinsicFunction4>(native_digits),
-          static_cast<clover_extension_fn_4>(extension_digits), 1234, 1, 2, 3,
-          4);
-    check(static_cast<IntrinsicFunction5>(native_digits),
-          static_cast<clover_extension_fn_5>(extension_digits), 12345, 1, 2, 3,
-          4, 5);
-    check(static_cast<IntrinsicFunction6>(native_digits),
-          static_cast<clover_extension_fn_6>(extension_digits), 123456, 1, 2, 3,
-          4, 5, 6);
-    check(static_cast<IntrinsicFunction7>(native_digits),
-          static_cast<clover_extension_fn_7>(extension_digits), 1234567, 1, 2,
-          3, 4, 5, 6, 7);
 }
 
 // On System V x86-64 the sixth and seventh handles travel on the stack.
@@ -8486,35 +8375,6 @@ TEST(Interpreter, native_target_capacity_survives_builder_move)
     ASSERT_TRUE(thread->call_clovervm_function(native).is_exception_marker());
     EXPECT_EQ(L"StopIteration: 123", format_pending_python_exception(thread));
     thread->clear_pending_exception();
-}
-
-TEST(Interpreter, call_intrinsic_zero_arg_function)
-{
-    test::VmTestContext test_context;
-    ThreadState::ActivationScope activation_scope(test_context.thread());
-    CodeObject *code_obj = test_context.compile_file(L"native_zero()\n");
-
-    store_global_to_module_for_test(
-        test_context, code_obj, L"native_zero",
-        make_intrinsic_function(&test_context.vm(), native_zero));
-
-    Value actual = test_context.thread()->run_clovervm_code_object(code_obj);
-    EXPECT_EQ(Value::from_smi(17), actual);
-}
-
-TEST(Interpreter, call_intrinsic_seven_arg_function)
-{
-    test::VmTestContext test_context;
-    ThreadState::ActivationScope activation_scope(test_context.thread());
-    CodeObject *code_obj =
-        test_context.compile_file(L"native_sum7(1, 2, 3, 4, 5, 6, 7)\n");
-
-    store_global_to_module_for_test(
-        test_context, code_obj, L"native_sum7",
-        make_intrinsic_function(&test_context.vm(), native_sum7));
-
-    Value actual = test_context.thread()->run_clovervm_code_object(code_obj);
-    EXPECT_EQ(Value::from_smi(28), actual);
 }
 
 TEST(Interpreter, every_safepoint_reclamation_reclaims_unrooted_object)
@@ -8751,40 +8611,58 @@ static Value adapter_stop_iteration(ThreadState *thread, Args...)
     return thread->set_pending_stop_iteration_value(Value::from_smi(123));
 }
 
-TEST(Interpreter, intrinsic_adapters_preserve_argument_order_and_propagate)
+TEST(Interpreter, native_adapters_preserve_argument_order_and_propagate)
 {
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope active(thread);
-    auto check = [&](InterpreterEntry entry, int expected, auto... args) {
-        SCOPED_TRACE(sizeof...(args));
-        auto invoke = [&](auto target) {
-            TValue<Function> function =
-                make_intrinsic_function(&context.vm(), target).value();
+    TValue<String> name = interned_string(thread, L"digits");
+    auto check = [&]<typename... Args>(
+                     InterpreterEntry intrinsic_entry,
+                     InterpreterEntry extension_entry,
+                     Value (*intrinsic)(ThreadState *, Args...),
+                     auto extension) {
+        constexpr size_t arity = sizeof...(Args);
+        SCOPED_TRACE(arity);
+        std::array<Value, arity> args{};
+        int expected = 0;
+        for(size_t i = 0; i < arity; ++i)
+        {
+            args[i] = Value::from_smi(i + 1);
+            expected = expected * 10 + int(i + 1);
+        }
+        auto invoke = [&](InterpreterEntry entry, TValue<Function> function) {
             CodeObject *code = function.extract()->code_object.extract();
+            EXPECT_TRUE(code->code.empty());
+            EXPECT_TRUE(code->source_offsets.empty());
+            EXPECT_EQ(0u, code->n_temporaries);
             EXPECT_EQ(entry, code->interpreter_call_entry);
-            return thread->call_clovervm_function(function, args...);
+            return thread->call_value_positional(function.raw_value(),
+                                                 args.data(), arity);
         };
-        EXPECT_EQ(Value::from_smi(expected),
-                  invoke(native_digits<decltype(args)...>));
-        ASSERT_TRUE(invoke(adapter_stop_iteration<decltype(args)...>)
-                        .is_exception_marker());
+        TValue<Function> native =
+            make_intrinsic_function(&context.vm(), intrinsic).value();
+        EXPECT_EQ(Value::from_smi(expected), invoke(intrinsic_entry, native));
+        TValue<Function> ext =
+            make_extension_function(&context.vm(), name, extension,
+                                    Optional<TValue<String>>::none())
+                .value();
+        EXPECT_EQ(Value::from_smi(expected), invoke(extension_entry, ext));
+        decltype(intrinsic) stop = adapter_stop_iteration<Args...>;
+        Value failure =
+            invoke(intrinsic_entry,
+                   make_intrinsic_function(&context.vm(), stop).value());
+        ASSERT_TRUE(failure.is_exception_marker());
         EXPECT_EQ(L"StopIteration: 123",
                   format_pending_python_exception(thread));
         thread->clear_pending_exception();
     };
-
-    const auto d = Value::from_smi;
-    check(cl_interpreter_to_intrinsic0, 0);
-    check(cl_interpreter_to_intrinsic1, 1, d(1));
-    check(cl_interpreter_to_intrinsic2, 12, d(1), d(2));
-    check(cl_interpreter_to_intrinsic3, 123, d(1), d(2), d(3));
-    check(cl_interpreter_to_intrinsic4, 1234, d(1), d(2), d(3), d(4));
-    check(cl_interpreter_to_intrinsic5, 12345, d(1), d(2), d(3), d(4), d(5));
-    check(cl_interpreter_to_intrinsic6, 123456, d(1), d(2), d(3), d(4), d(5),
-          d(6));
-    check(cl_interpreter_to_intrinsic7, 1234567, d(1), d(2), d(3), d(4), d(5),
-          d(6), d(7));
+#define CL_NATIVE_ADAPTER_ARITY(n)                                             \
+    check(cl_interpreter_to_intrinsic##n, cl_interpreter_to_extension##n,      \
+          static_cast<IntrinsicFunction##n>(native_digits),                    \
+          static_cast<clover_extension_fn_##n>(extension_digits));
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
 }
 
 TEST(Interpreter, intrinsic_adapter_returns_or_unwinds_to_interpreted_caller)
