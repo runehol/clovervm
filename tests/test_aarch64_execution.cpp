@@ -111,6 +111,9 @@ namespace cl::jit
         extern "C" PRESERVE_NONE uint64_t cl_test_enter_jit(
             Value function, const uint64_t *args, const uint8_t *pc,
             uintptr_t entry, CodeObject *code, ThreadState *thread);
+        extern "C" PRESERVE_NONE Value cl_test_call_interpreted(
+            Value function, const Value *args, size_t padded_bytes,
+            uintptr_t entry, CodeObject *, ThreadState *thread);
         extern "C" void cl_test_guard_exit();
         extern "C" uint64_t cl_test_guard_result()
         {
@@ -347,7 +350,6 @@ namespace cl::jit
 
             ThreadState *thread() { return context_.thread(); }
 
-        private:
             TValue<Function> function(const wchar_t *name) const
             {
                 assert(module_ != nullptr);
@@ -357,6 +359,7 @@ namespace cl::jit
                 return TValue<Function>::from_oop(native_cast<Function>(value));
             }
 
+        private:
             test::VmTestContext context_;
             ThreadState *const thread_ = context_.thread();
             ThreadState::ActivationScope activation_scope_;
@@ -4198,6 +4201,97 @@ def caller():
             vm.set_safepoint_callback_for_testing(nullptr, nullptr);
             EXPECT_EQ(1, state.exits);
         }
+    }
+
+    // A native probe under the interpreter provides a real outermost return
+    // boundary for the collector while the test caller is suspended.
+    static Value call_interpreted_from_jit(ThreadState *thread, Value function)
+    {
+        CodeObject *code =
+            native_cast<Function>(function)->code_object.extract();
+        std::array<Value, 12> args{};
+        const uint32_t arity = code->function_signature.n_parameters;
+        if(arity > args.size())
+            fatal("test caller has too few argument slots");
+        for(uint32_t i = 0; i < arity; ++i)
+            args[i] = Value::from_smi(i + 1);
+        return cl_test_call_interpreted(
+            function, args.data(), code->function_signature.argument_bytes,
+            code->jit_call_entry.bits(), nullptr, thread);
+    }
+
+    TEST(AArch64Execution, JitToInterpreterRebuildsBoundVector)
+    {
+        PythonJitExecutionFixture fixture;
+        std::wstring source;
+        for(int n = 0; n <= 12; ++n)
+        {
+            source += L"def f" + std::to_wstring(n) + L"(";
+            for(int i = 0; i < n; ++i)
+                source += (i ? L", p" : L"p") + std::to_wstring(i);
+            source += L"): return 0";
+            for(int i = 0; i < n; ++i)
+                source += L" + p" + std::to_wstring(i) + L" * " +
+                          std::to_wstring(i + 1);
+            source += L"\n";
+        }
+        fixture.execute_module(source.c_str());
+        ThreadState *thread = fixture.thread();
+        StackRoot<TValue<Function>> probe(
+            thread, make_intrinsic_function(thread->get_machine(),
+                                            call_interpreted_from_jit)
+                        .value());
+        int expected = 0;
+        for(int n = 0; n <= 12; ++n)
+        {
+            SCOPED_TRACE(n);
+            expected += n * n;
+            const std::wstring name = L"f" + std::to_wstring(n);
+            EXPECT_EQ(
+                Value::from_smi(expected),
+                thread->call_clovervm_function(
+                    probe.value(), fixture.function(name.c_str()).raw_value()));
+        }
+    }
+
+    TEST(AArch64Execution, JitToInterpreterCollectsAtClosureEntry)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def make(offset):
+    def f(a,b,c,d,e,f,g,h,i):
+        return i if a is i and offset == 42 else None
+    return f
+target = make(42)
+)");
+        ThreadState *thread = fixture.thread();
+        TValue<Function> probe =
+            make_intrinsic_function(
+                thread->get_machine(),
+                [](ThreadState *thread, Value function) -> Value {
+                    CodeObject *code =
+                        native_cast<Function>(function)->code_object.extract();
+                    StackRoot<TValue<Float>> value(
+                        thread, thread->make_object_value<Float>(42.0));
+                    const int64_t original = value.raw_value().as.integer;
+                    std::array<Value, 10> args;
+                    args.fill(Value::None());
+                    args[0] = args[8] = value.raw_value();
+                    thread->get_machine()->request_collection(
+                        CollectionKind::Full);
+                    Value result = cl_test_call_interpreted(
+                        function, args.data(),
+                        code->function_signature.argument_bytes,
+                        code->jit_call_entry.bits(), nullptr, thread);
+                    EXPECT_NE(original, value.raw_value().as.integer);
+                    EXPECT_EQ(value.raw_value(), result);
+                    return result;
+                })
+                .value();
+        Value result = thread->call_clovervm_function(
+            probe, fixture.function(L"target").raw_value());
+        EXPECT_TRUE(has_native_layout<Float>(result));
+        EXPECT_EQ(nullptr, thread->published_walk());
     }
 
     TEST(AArch64Execution, EntersJitThroughCachedArityThunk)
