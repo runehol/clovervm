@@ -2368,6 +2368,24 @@ namespace cl
                                              "installing standard streams");
     }
 
+    bool
+    VirtualMachine::requires_interpreted_caller(TValue<Function> function) const
+    {
+        // Both wrappers read the immediate caller's interpreter frame.
+        // Use their private bindings even if public builtins are rebound.
+        ModuleObject *module = builtin_implementation_module().extract();
+        CodeObject *code = function.extract()->code_object.extract();
+        if(code->get_defining_module().extract() != module)
+            return false;
+
+        auto matches = [&](const wchar_t *name) {
+            String *key = interned_strings.find_raw(name);
+            return module->get_own_property(TValue<String>::from_oop(key)) ==
+                   function.raw_value();
+        };
+        return matches(L"globals") || matches(L"locals");
+    }
+
     TValue<ClassObject> VirtualMachine::buffered_reader_class() const
     {
         String *name = interned_strings.find_raw(L"BufferedReader");

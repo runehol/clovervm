@@ -248,6 +248,7 @@ namespace cl
         {
             return os_error_errno_map_.borrow().unwrap();
         }
+        bool requires_interpreted_caller(TValue<Function> function) const;
         TValue<Function> hash_value_helper_function() const;
         TValue<Function> test_equal_helper_function() const;
         TValue<Function> ordering_helper_function(OrderingOp operation) const;
