@@ -17,6 +17,7 @@
 #include "object_model/vm_array.h"
 #include "runtime/call_adaptation.h"
 #include "runtime/call_target.h"
+#include "runtime/machine_address.h"
 #include "runtime/operator_dispatch.h"
 #include "runtime/trusted_handler.h"
 #include <algorithm>
@@ -594,6 +595,8 @@ namespace cl
         const CompilationUnit *compilation_unit;
         // Set at finalization on ports with native interpreter stubs.
         InterpreterEntry interpreter_call_entry = nullptr;
+        // The executable address borrows its lifetime from jit_code.
+        MachineAddress jit_call_entry = MachineAddress::null();
         MemberHeapPtr<jit::JitCodeObject> jit_code;
         uint32_t jit_tiering_budget = jit::InitialJitTieringBudget;
 

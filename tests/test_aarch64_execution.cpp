@@ -84,15 +84,11 @@ namespace cl::jit
             return Value::from_smi(lhs.get_smi() + rhs.get_smi());
         }
 
-        MachineAddress no_side_exit_thunk()
-        {
-            return cl::detail::MachineAddressAccess::from_bits(0);
-        }
+        MachineAddress no_side_exit_thunk() { return MachineAddress::null(); }
 
         AArch64RuntimeTargets no_runtime_targets()
         {
-            const MachineAddress unused =
-                cl::detail::MachineAddressAccess::from_bits(0);
+            const MachineAddress unused = MachineAddress::null();
             return {unused, {unused, unused}, unused};
         }
 
@@ -2547,6 +2543,7 @@ def wide(a, b, c, d, e, f, g, h, i): return i
 def caller(): return wide(1, 2, 3, 4, 5, 6, 7, 8, 9)
 )");
         CodeObject *target = fixture.code_object(L"wide");
+        const InterpreterEntry original = target->interpreter_call_entry;
         target->jit_tiering_budget = 1;
         auto wide = fixture.jit_compile(L"wide");
         ASSERT_FALSE(wide);
@@ -2563,6 +2560,8 @@ def caller(): return wide(1, 2, 3, 4, 5, 6, 7, 8, 9)
         EXPECT_NE(std::string::npos, trace.find(">>> enter wide\n"));
         EXPECT_EQ(Value::from_smi(9), fixture.call(L"caller"));
         EXPECT_FALSE(target->has_jit_code());
+        EXPECT_EQ(original, target->interpreter_call_entry);
+        EXPECT_EQ(MachineAddress::null(), target->jit_call_entry);
         EXPECT_EQ(JitTieringEnabled ? 0u : 1u, target->jit_tiering_budget);
     }
 
@@ -4149,6 +4148,11 @@ def replace_equal():
 
             fixture.execute_module(source.c_str());
             ASSERT_TRUE(fixture.jit_compile(L"f")) << "arity " << arity;
+            const CodeObject *code = fixture.code_object(L"f");
+            EXPECT_EQ(code->get_jit_code()->entry(), code->jit_call_entry);
+            EXPECT_EQ(
+                select_aarch64_interpreter_tail_jit_entry_thunk(arity).bits(),
+                reinterpret_cast<uintptr_t>(code->interpreter_call_entry));
             fixture.thread()->get_machine()->clear_safepoint_request();
             fixture.thread()->set_trace_interpreter_instructions(true);
             testing::internal::CaptureStderr();

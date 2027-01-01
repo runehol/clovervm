@@ -39,8 +39,7 @@ namespace cl::jit
 
         AArch64RuntimeTargets side_exit_targets(MachineAddress thunk)
         {
-            const MachineAddress unused =
-                cl::detail::MachineAddressAccess::from_bits(0);
+            const MachineAddress unused = MachineAddress::null();
             return {thunk, {unused, unused}, unused};
         }
 

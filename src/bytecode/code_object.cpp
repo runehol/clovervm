@@ -168,8 +168,11 @@ namespace cl
         jit_code = object;
 #if defined(__aarch64__)
         if(function_signature.n_parameters <= jit::MaxRegisterEntryParameters)
+        {
+            jit_call_entry = object->entry();
             interpreter_call_entry = reinterpret_cast<InterpreterEntry>(
                 object->interpreter_tail_entry_thunk().bits());
+        }
 #endif
     }
 

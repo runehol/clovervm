@@ -60,7 +60,7 @@ namespace cl::jit
         }
 #else
         (void)logical_arity;
-        return cl::detail::MachineAddressAccess::from_bits(0);
+        return MachineAddress::null();
 #endif
     }
 
@@ -70,7 +70,7 @@ namespace cl::jit
         return cl::detail::MachineAddressAccess::from_pointer(
             reinterpret_cast<const void *>(&cl_aarch64_jit_side_exit));
 #else
-        return cl::detail::MachineAddressAccess::from_bits(0);
+        return MachineAddress::null();
 #endif
     }
 

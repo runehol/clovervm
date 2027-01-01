@@ -18,6 +18,7 @@ namespace cl
     {
     public:
         MachineAddress() = delete;
+        static constexpr MachineAddress null() { return MachineAddress(0); }
 
         MachineAddress offset_by(size_t bytes) const
         {
@@ -67,7 +68,7 @@ namespace cl
     private:
         friend class detail::MachineAddressAccess;
 
-        explicit MachineAddress(uintptr_t bits) : bits_(bits) {}
+        explicit constexpr MachineAddress(uintptr_t bits) : bits_(bits) {}
 
         static int64_t checked_positive_displacement(uintptr_t magnitude)
         {

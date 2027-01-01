@@ -384,6 +384,7 @@ namespace cl::jit
             published.frame_layout(), published.take_reference_maps());
 
         EXPECT_FALSE(code_object->has_jit_code());
+        EXPECT_EQ(MachineAddress::null(), code_object->jit_call_entry);
 
         code_object->publish_jit_code(jit_code);
 
