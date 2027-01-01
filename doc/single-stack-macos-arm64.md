@@ -1,5 +1,15 @@
 # macOS ARM64 dispatch assembly
 
+| Field | Value |
+|---|---|
+| Document type | Investigation |
+| Status | Accepted |
+| Implementation | N/A |
+| Scope | Stage 1 macOS ARM64 dispatch and tail-call assembly before single-stack activation |
+| Owning layers | Interpreter dispatch and the compiler ABI probe |
+| Validated against | [`b936c4c7`](https://github.com/runehol/clovervm/commit/b936c4c759ef8b127550a33443f5661c5cdbe774) (2026-12-31) |
+| Supersedes | N/A |
+
 [Stage 1 baseline](single-stack-implementation-plan.md#abi-probe-results)
 at `b936c4c7` on an Apple M4, macOS 27.2.1, Apple Clang 21.0.0
 (`clang-2100.5.3.3`). Release used `-O3 -DNDEBUG -fno-exceptions
@@ -9,7 +19,7 @@ Probe addresses are from the linked executable.
 
 ## Spilling opcode
 
-[CallIntrinsic1](../src/runtime/interpreter.cpp#L6826-L6834) in the current
+[CallIntrinsic1](https://github.com/runehol/clovervm/blob/b936c4c759ef8b127550a33443f5661c5cdbe774/src/runtime/interpreter.cpp#L6826-L6834) in the original
 two-stack interpreter keeps its managed FP in `x21` and thread in `x25`.
 The narrow handler allocates 32 bytes on the native stack, links `x29`
 to the saved FP/LR pair at `sp + 16` and spills the dispatch target at
@@ -48,9 +58,9 @@ op_call_intrinsic1 (layout 2916):
 
 ## Simulated interpreter frame
 
-The [assembly entry](../tests/aarch64_interpreter_abi_probe.S) saves the genuine
+The [assembly entry](https://github.com/runehol/clovervm/blob/b936c4c759ef8b127550a33443f5661c5cdbe774/tests/interpreter_abi_probe.S) saves the genuine
 caller FP and LR at `[x29]` and `[x29 + 8]`, then installs the trapping
-marker in `x30`. The [C++ handlers](../tests/interpreter_abi_probe.cpp#L62-L72)
+marker in `x30`. The [C++ handlers](https://github.com/runehol/clovervm/blob/b936c4c759ef8b127550a33443f5661c5cdbe774/tests/interpreter_abi_probe.cpp#L62-L72)
 receive six arguments in `x20` through `x25`, with the thread last.
 Both handlers spill the accumulator and link their own 32-byte frames.
 Inside `native_step`, the helper's saved FP leads to the handler record,
