@@ -10,7 +10,7 @@
 | Validated against | [`b936c4c7`](https://github.com/runehol/clovervm/commit/b936c4c759ef8b127550a33443f5661c5cdbe774) (2026-12-31) |
 | Supersedes | N/A |
 
-[Stage 1 baseline](single-stack-implementation-plan.md#abi-probe-results)
+[Stage 1 baseline](single-stack-baselines.md#abi-probe-results)
 at `b936c4c7` on an Apple M4, macOS 27.2.1, Apple Clang 21.0.0
 (`clang-2100.5.3.3`). Release used `-O3 -DNDEBUG -fno-exceptions
 -fno-omit-frame-pointer` with automatic JIT compilation off. The ABI

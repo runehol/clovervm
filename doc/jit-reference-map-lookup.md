@@ -186,7 +186,6 @@ capacity and hash. Defer explicit rebuilds until measurements justify them.
 
 ## Implementation plan
 
-This is the lookup work in [stage 4](single-stack-implementation-plan.md#4-enable-compiled-safepoints-and-direct-calls).
 [Executing code lifetime](single-stack-interpreter.md#lifetime-of-compiled-code)
 is a separate decision. The cached owner pointer is weak. Unpublish the
 object's maps only once reclamation is permitted.

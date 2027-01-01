@@ -7,12 +7,14 @@
 | Implementation | Interpreter calls and AArch64 JIT entries use the native stack in [#357](https://github.com/runehol/clovervm/pull/357). Incremental positional and explicit keyword allocation landed in [#437](https://github.com/runehol/clovervm/pull/437) and [#438](https://github.com/runehol/clovervm/pull/438). |
 | Scope | One native stack for Python frames, C++ and any generated code on every supported platform, with AArch64 and x86-64 examples |
 | Owning layers | The interpreter owns Python calls and dispatch. Assembly routines own physical stack transitions. The JIT owns compiled frames and recovery. The runtime owns exception search, native entry and root publication. |
-| Validated against | Migration in [#357](https://github.com/runehol/clovervm/pull/357) and macOS ARM64 Debug and JIT Release at `494a8e30` (2027-01-01) |
+| Validated against | Migration in [#357](https://github.com/runehol/clovervm/pull/357) and macOS ARM64 Debug and JIT Release at `0d919c00` (2027-01-01), with x86-64 adapter tests under Rosetta at `d4f1feb3` |
 | Supersedes | N/A |
 
 Python frames, C++ helpers and compiled code share the native stack.
-The [implementation plan](single-stack-implementation-plan.md) records
-the completed migration and port checks. AArch64 executes compiled
+The [port checks](single-stack-baselines.md#port-verification) cover the
+migration. Both interpreter ports and the AArch64 JIT use [static native
+adapters](function-calling-convention.md#native-function-entries).
+AArch64 executes compiled
 polls and [guarded positional calls](jit-compiler-and-ir.md#guarded-positional-calls).
 Exceptions can cross compiled callers to reach an interpreted handler.
 
@@ -690,7 +692,7 @@ MUSTTAIL return reserve_implicit_fixed(
 
 The two pointer slots carry opaque bits. Recover them with
 `std::bit_cast<Value>` and never dereference them. The
-[ABI probe](single-stack-implementation-plan.md#tagged-operand-probe)
+[ABI probe](single-stack-baselines.md#tagged-operand-probe)
 checks this transport. The machine FP still identifies the caller and
 its code object lives at `fp[-2]`.
 
@@ -1113,7 +1115,8 @@ larger interpreter frame, grow the native stack as needed during recovery.
 
 Native stack exhaustion and large-frame probing are open in [#450](https://github.com/runehol/clovervm/issues/450). Account
 for platform stack limits, guard pages and required stack probing. A
-Python recursion limit can bound call depth, but frame sizes vary. How
+[Python recursion limit](https://github.com/runehol/clovervm/issues/179)
+can bound call depth, but frame sizes vary. How
 to preserve enough space for cleanup near the native limit remains open.
 When obtaining platform stack limits, revisit using the upper bound to
 reject out-of-range frame records before reading them.
@@ -1227,14 +1230,17 @@ adjustments, as in [glibc's longjmp](https://codebrowser.dev/glibc/glibc/sysdeps
 
 ## Implementation boundary
 
-The [migration checklist](single-stack-implementation-plan.md#3-move-execution-and-walking-to-the-native-stack)
-covers ordinary and implicit calls, entry and return, collection, exception
-transfer and AArch64 side exits. Both ports require a walkable native frame
-chain. The separate stack, sentinel and saved frontier are gone.
+The native stack supports ordinary and implicit calls, entry and return,
+collection, exception transfer and AArch64 side exits. Both ports require a
+walkable native frame chain. The separate stack, sentinel and saved frontier are gone.
 
 [AArch64 execution tests](../tests/test_aarch64_execution.cpp) verify
-root repair across direct calls and interpreted callbacks. They also
-raise through translated direct and indirect calls, check exception
+root repair across direct calls and interpreted callbacks.
+[`RecursiveEntryPollRepairsLiveRoots`](../tests/test_aarch64_execution.cpp#L5609)
+forces collection at four compiled entries. It checks register and stack
+arguments, the closure function and suspended callers. The test uses Core
+directly because `CopyFreeVars` currently exits to the interpreter.
+Other tests raise through translated direct and indirect calls, check exception
 identity and count the raising operation once. A protected call recovers
 its handler's local before invoking the callee in the interpreter.
 Reconstructing a local handler after a compiled call has begun remains open.
@@ -1264,20 +1270,11 @@ routes back through the call instruction to establish a valid continuation.
 The inspected path does not establish how V8 handles counts above 255.
 Its generated handlers also leave CloverVM's C++ handoff question open.
 
-### Decisions still open
-
-- Define synchronization and invalidation for compiled version replacement
-  and how a frameless poll slow path preserves its return address and roots.
-- Recover the exact instruction PC after failed entry and leave cleanup
-  headroom near the [native stack limit](https://github.com/runehol/clovervm/issues/450).
-- Verify [protected returns](single-stack-implementation-plan.md#platform-follow-ups)
-  on enabled hardware. The x86-64 tests under Rosetta do not cover CET.
-
 ### Verification
 
 These cases span the implemented ABI and planned extensions. See the
-[implementation plan](single-stack-implementation-plan.md) for completed
-checks and outstanding platform coverage.
+[port verification results](single-stack-baselines.md#port-verification)
+for the migration.
 
 | Area | Evidence needed |
 |---|---|
@@ -1290,7 +1287,7 @@ checks and outstanding platform coverage.
 | Safepoints | Request collection during binding and verify tier selection is unchanged. Check interpreted entry and resume today. Exercise a pending request during managed recursion at compiled entry. Verify the interpreter resume poll repairs a live tagged result returned by a poll-free leaf. |
 | Compiled leaves | Check that boxing and bounded, non-reentrant helpers alone introduce no boundary polls. Verify a straight-line leaf has no polls and a looping leaf services a request on a backedge. Repeat direct calls to a poll-free leaf in a compiled loop and verify the caller services the request. |
 | JIT | Inspect both sides of a frameless call. Force a guard exit, collect after recovery and return. Repeat with displaced FPs, spills overlapping the new header and both growing and shrinking frames. |
-| Managed entry | Call two closures sharing code through vector entry and eventually indirect entry. Check distinct captures after a side exit at `CopyFreeVars`. Verify a body without free variables ignores unrelated incoming `x20` bits. |
+| Managed entry | Call two closures sharing code through vector and indirect entry. Check distinct captures after a side exit at `CopyFreeVars`. Verify a body without free variables ignores unrelated incoming `x20` bits. |
 | Code lifetime | Suspend version A, install B and drop external references. Force full collection and verify A's PC still selects A. Resume, load a pool constant and side-exit to the source bytecode. Once A is unreachable, collect again and verify its PC no longer resolves. |
 | Direct call lifetime | Keep a compiled caller with a direct call to A alive. Install B and collect with no active A frame or other strong reference to A. Invoke the caller and verify it still reaches A with valid constants and PC metadata. Drop the caller, collect again and verify A can be reclaimed. |
 | Exceptional exits | Verify a handler-only input survives a fully clobbering call. Raise before and after assigning a local under one handler. Force collection in a nested call, recover a handler-only value and verify the call runs once. Check explicit raise, cleanup and re-raise across mixed frames. |
@@ -1298,4 +1295,4 @@ checks and outstanding platform coverage.
 | Performance | Compare matched Release runs for short calls, recursion, native helpers, spills, code size and JIT transitions. Measure the cached indirect branch against today's fixed-arity path. |
 
 Keep the regular Debug checks, opcode frame checks and separate Release
-forced-reclamation runs. Compare against the [recorded baselines](single-stack-implementation-plan.md#baseline-results).
+forced-reclamation runs. Compare against the [recorded baselines](single-stack-baselines.md#baseline-results).

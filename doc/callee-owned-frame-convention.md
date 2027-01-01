@@ -89,13 +89,14 @@ The return address, saved PC and padding are outside the root set.
 ## Compiled Entry and Recovery
 
 [Automatic tiering](single-stack-interpreter.md#tiering-in-enter) publishes
-a successful compilation for subsequent calls. AArch64 vector entry loads
-up to eight arguments and pops only the loaded pairs before establishing a
-compiled frame. A guard exit may therefore shift FP. The [transition
+a successful compilation for subsequent calls. The [AArch64 entry adapter](aarch64-jit-calling-convention.md#entry-and-exit-thunks)
+keeps the bound vector intact, loads up to eight register arguments and
+copies any overflow below its frame record. A guard exit may shift FP.
+The [transition
 program](single-stack-interpreter.md#side-exits-with-different-frame-pointers)
 reads spills relative to the destination FP while both frame extents are
 protected. Normal return and side exit share the interpreter resume stub.
 
-Compiled loop polls can collect with live stack arguments. Direct
-JIT-to-JIT calls remain
-[follow-up work](single-stack-implementation-plan.md#4-enable-compiled-safepoints-and-direct-calls).
+Compiled loop polls can collect with live stack arguments. AArch64
+[direct and indirect managed calls](aarch64-jit-calling-convention.md#guarded-positional-calls)
+use the same [stack argument layout](aarch64-jit-calling-convention.md#compiled-call-allocation-contract).
