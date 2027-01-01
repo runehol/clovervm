@@ -4540,6 +4540,92 @@ target = make(42)
         EXPECT_EQ(0xd65f03c0u, body[10]);  // ret
     }
 
+    TEST(AArch64Execution, EntryPollMapsOnlyLiveBoundArgumentsAndFunction)
+    {
+        test::VmTestContext context;
+        ThreadState::ActivationScope active(context.thread());
+        CodeObject *code = context.compile_file(L"pass\n");
+        code->function_signature.n_parameters = 11;
+        CompilationSession session{*context.thread()};
+        auto builder = GraphBuilder::core(session);
+        builder.set_bytecode_state_order(BytecodeStateOrder(*code));
+        Block *entry = builder.emplace_block();
+        std::vector<TaggedValueRef> args;
+        for(uint32_t i = 0; i < code->function_signature.n_parameters; ++i)
+            args.emplace_back(
+                builder.emplace_parameter<ParameterInstruction>(entry));
+        auto fp = builder.emplace_parameter<ParameterPointerInstruction>(entry);
+        builder.emplace_parameter<ParameterPointerInstruction>(entry);
+        auto function = builder.emplace_parameter<ParameterInstruction>(entry);
+        // Only x1, the tenth argument at FP + 24 and x20 reach the call.
+        auto call = builder.emplace_instruction<NativeCallInstruction>(
+            entry, std::array{args[1], args[9], TaggedValueRef(function)},
+            erase_trusted_handler_target(
+                +[](ThreadState *, Value a, Value, Value) { return a; }));
+        builder.emplace_instruction<ReturnInstruction>(
+            entry, TaggedValueRef(call), PointerRef(fp));
+        auto *graph = builder.finalize();
+        ASSERT_TRUE(optimize_core_ir(session, *graph));
+        auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
+        ASSERT_TRUE(allocation);
+        const auto &machine = *allocation.value().graph;
+        ASSERT_EQ(2u, machine.reference_map_count());
+        const Instruction poll =
+            machine.normal_entry_block()->instruction_at(0);
+        ASSERT_EQ(InstructionKind::PollWithRefMap, poll.kind());
+        const auto roots = machine.reference_map(poll.reference_map_id());
+        const std::array expected{
+            ResolvedLocation::reg(x1), ResolvedLocation::stack(StackOffset(24)),
+            ResolvedLocation::reg({RegisterClass::GPR, 20})};
+        EXPECT_TRUE(std::ranges::is_permutation(roots, expected));
+    }
+
+    TEST(AArch64Execution, EntryPollAndLoopBackedgeHaveDistinctRoots)
+    {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        Block *loop = builder.emplace_block();
+        Block *exit = builder.emplace_block();
+        builder.set_loop_depth(loop, 1);
+        auto call = builder.emplace_instruction<ManagedCallInstruction>(
+            entry, std::span<const TaggedValueRef>{}, target.get(),
+            BytecodePCOffset{7});
+        builder.emplace_instruction<UnconditionalBranchInstruction>(
+            entry, builder.make_block_edge(entry, loop,
+                                           std::array{ProgramValueRef(call)}));
+        auto condition = builder.emplace_parameter<ParameterInstruction>(loop);
+        auto stop =
+            builder.emplace_instruction<ConstInstruction>(loop, Value::False());
+        builder.emplace_instruction<PollInstruction>(loop);
+        builder.emplace_instruction<ConditionalBranchInstruction>(
+            loop, TaggedValueRef(condition),
+            builder.make_block_edge(loop, loop,
+                                    std::array{ProgramValueRef(stop)}),
+            builder.make_block_edge(loop, exit));
+        auto result =
+            builder.emplace_instruction<ConstInstruction>(exit, Value::None());
+        builder.emplace_instruction<BareReturnInstruction>(
+            exit, TaggedValueRef(result));
+        auto *graph = builder.finalize();
+        ASSERT_TRUE(optimize_core_ir(session, *graph));
+        auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
+        ASSERT_TRUE(allocation);
+        const auto &machine = *allocation.value().graph;
+        ASSERT_EQ(3u, machine.reference_map_count());
+        const Instruction poll =
+            machine.normal_entry_block()->instruction_at(0);
+        ASSERT_EQ(InstructionKind::PollWithRefMap, poll.kind());
+        EXPECT_TRUE(machine.reference_map(poll.reference_map_id()).empty());
+        const Instruction backedge = loop->instruction_at(1);
+        ASSERT_EQ(InstructionKind::PollWithRefMap, backedge.kind());
+        EXPECT_NE(poll.reference_map_id(), backedge.reference_map_id());
+        EXPECT_FALSE(
+            machine.reference_map(backedge.reference_map_id()).empty());
+    }
+
     TEST(AArch64Execution, MappedNativeCallSpillsLiveCallerRoot)
     {
         CompilationSession session{test::compiler_thread()};
