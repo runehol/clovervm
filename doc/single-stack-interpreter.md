@@ -924,7 +924,7 @@ record. Reload repaired values after re-entry.
 ### Lifetime of compiled code
 
 Each [`JitCodeObject`](../src/jit/jit_code_object.h) owns a frame layout
-and a [return-PC reference map table](../src/jit/reference_map_table.h).
+and a [return-PC reference map table](../src/runtime/reference_map_table.h).
 The table identifies roots within a known version. The [AArch64 emitter](../src/jit/aarch64_cfg_emitter.cpp)
 currently rejects instructions that require a reference map.
 

@@ -3,10 +3,10 @@
 
 #include "jit/code_cache_types.h"
 #include "jit/frame_layout.h"
-#include "jit/reference_map_table.h"
 #include "memory/native_layout_declarations.h"
 #include "object_model/heap_object.h"
 #include "object_model/value.h"
+#include "runtime/reference_map_table.h"
 
 #include <cstddef>
 #include <span>

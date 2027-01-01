@@ -1,7 +1,7 @@
-#ifndef CL_JIT_REFERENCE_MAP_TABLE_H
-#define CL_JIT_REFERENCE_MAP_TABLE_H
+#ifndef CL_REFERENCE_MAP_TABLE_H
+#define CL_REFERENCE_MAP_TABLE_H
 
-#include "jit/code_cache_types.h"
+#include "runtime/machine_address.h"
 #include "util/result.h"
 
 #include <cstdint>
@@ -9,7 +9,7 @@
 #include <span>
 #include <vector>
 
-namespace cl::jit
+namespace cl
 {
     struct ReferenceMapView
     {
@@ -38,6 +38,13 @@ namespace cl::jit
         return {static_cast<int16_t>(header), mask, {map, count}};
     }
 
+    struct ReferenceMapEntry
+    {
+        MachineAddress pc;
+        const uint32_t *map;
+    };
+    static_assert(sizeof(ReferenceMapEntry) == 16);
+
     class ReferenceMapTable
     {
     public:
@@ -47,21 +54,19 @@ namespace cl::jit
 
     private:
         friend class ReferenceMapTableBuilder;
-        struct Entry
-        {
-            MachineAddress pc;
-            const uint32_t *map;  // Borrows a header in maps_.
-        };
-        static_assert(sizeof(Entry) == 16);
-
         std::unique_ptr<const uint32_t[]> maps_;
-        std::vector<Entry> entries_;
+        std::vector<ReferenceMapEntry> entries_;
+    };
+
+    enum class ReferenceMapError : uint8_t
+    {
+        TooLarge,
     };
 
     class ReferenceMapTableBuilder
     {
     public:
-        [[nodiscard]] Result<void, JitCodeError>
+        [[nodiscard]] Result<void, ReferenceMapError>
         add(MachineAddress pc, std::span<const int32_t> stack_slots,
             uint32_t register_mask = 0);
         ReferenceMapTable finalize();
@@ -76,6 +81,6 @@ namespace cl::jit
         std::vector<PendingEntry> entries_;
         std::vector<uint32_t> maps_;
     };
-}  // namespace cl::jit
+}  // namespace cl
 
-#endif  // CL_JIT_REFERENCE_MAP_TABLE_H
+#endif  // CL_REFERENCE_MAP_TABLE_H

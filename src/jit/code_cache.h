@@ -4,8 +4,8 @@
 #include "jit/code_cache_types.h"
 #include "jit/frame_layout.h"
 #include "jit/platform_code_memory.h"
-#include "jit/reference_map_table.h"
 #include "object_model/value.h"
+#include "runtime/reference_map_table.h"
 #include "util/result.h"
 
 #include <cstddef>

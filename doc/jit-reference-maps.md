@@ -727,8 +727,9 @@ The [runtime lookup proposal](jit-reference-map-lookup.md) uses this
 format for both static adapters and compiled code.
 
 Each [`JitCodeObject`](../src/jit/jit_code_object.h) owns one
-`ReferenceMapTable` and exposes it through `reference_maps()` as a const
-reference. A sorted index maps absolute return PCs to self-contained
+[`ReferenceMapTable`](../src/runtime/reference_map_table.h). Both `PublishedCode`
+and `JitCodeObject` expose the table by const reference through
+`reference_maps()`. A sorted index maps absolute return PCs to self-contained
 records in an array of 32-bit words. Moving code requires rebinding
 the absolute PCs.
 
@@ -753,7 +754,7 @@ forces a retry and checks three continuations at byte offsets 4, 24 and 28.
 
 ### Entry format
 
-The [table](../src/jit/reference_map_table.h) stores 16-byte index entries
+The [table](../src/runtime/reference_map_table.h) stores 16-byte index entries
 sorted by absolute PC. The ID and opcode stay in the compiler.
 
 | Field | Storage | Meaning |
@@ -795,11 +796,12 @@ poll consumes a header and a mask. An empty map occupies one zero word.
 Given a continuation PC and a Machine map,
 [`add_aarch64_reference_map`](../src/jit/aarch64_cfg_emitter.cpp) converts
 aligned FP-relative byte offsets to signed eight-byte slot indices and
-GPR numbers to mask bits. The [table builder](../src/jit/reference_map_table.cpp)
-returns `JitCodeError::ReferenceMapTooLarge` before appending a record if
-the highest slot, bitmap length or total word count exceeds
-the format limits. While the word vector can grow, the builder tracks
-each record by its word offset.
+GPR numbers to mask bits. The [table builder](../src/runtime/reference_map_table.cpp)
+returns `ReferenceMapError::TooLarge` before appending a record if the
+highest slot, bitmap length or total word count exceeds the format limits.
+The emitter translates this to `JitCodeError::ReferenceMapTooLarge`.
+While the word vector can grow, the builder tracks each record by its
+word offset.
 
 Finalization sorts the pending entries and rejects duplicate PCs. It copies
 the words once into a single fixed array and resolves each offset to a

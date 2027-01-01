@@ -4,9 +4,9 @@
 |---|---|
 | Document type | Design |
 | Status | Proposed |
-| Implementation | Partial. The JIT owns the packed format and reader. Runtime lookup is planned. |
+| Implementation | Partial. The runtime builds and reads packed maps. Range lookup and caching are planned. |
 | Scope | Shared executable range lookup, exact reference maps and cache invalidation for static adapters and JIT code |
-| Owning layers | The runtime owns the format, lookup and per-VM cache. Assembly supplies static maps. Each JIT code object owns its compiled maps. |
+| Owning layers | The runtime owns map construction, lookup and the per-VM cache. Assembly supplies adapter labels. Each JIT code object owns its compiled maps. |
 | Validated against | `212d9a4c` (2027-01-01) |
 | Supersedes | N/A |
 
@@ -25,11 +25,11 @@ object to read a map.
 
 | Source | Executable range | Map storage | Registration |
 |---|---|---|---|
-| Static adapters | Linked assembly between start and end symbols | Read-only image data for the life of the process | Once per VM before the first adapter call |
+| Static adapters | Linked assembly between start and end symbols | Immutable runtime table built from linked labels | Once per VM before the first adapter call |
 | JIT | Executable slab containing compiled versions | Immutable table owned by each `JitCodeObject` | Slab creation and version publication |
 
 Build intrinsic and extension adapters alongside each port’s
-[runtime assembly](../src/CMakeLists.txt#L477), including x86-64 and
+[runtime assembly](../src/CMakeLists.txt#L478), including x86-64 and
 AArch64 builds with the JIT disabled. They require no executable allocation.
 Bind each map to the label immediately after its native call. A single return PC must
 always describe the same writable roots. If two arities need different
@@ -39,7 +39,7 @@ extension handle cells that remain live across callbacks.
 ## Shared map format
 
 Keep the [existing root selection and exact continuation PCs](jit-reference-maps.md).
-Reuse the [JIT table format](jit-reference-maps.md#entry-format) for both
+Reuse the [shared table format](jit-reference-maps.md#entry-format) for both
 sources. The header sits next to its payload.
 
 | Storage per table | Representation |
@@ -54,7 +54,7 @@ safepoint with no roots has a header and a valid address.
 Use the same absolute PC for lookup, cache publication and invalidation.
 Static entries use the linked addresses of continuation labels.
 Validate lengths and unique keys when constructing each table.
-The JIT [builder](../src/jit/reference_map_table.cpp) resolves temporary
+The shared [builder](../src/runtime/reference_map_table.cpp) resolves temporary
 word offsets to pointers after copying the records into a fixed array.
 Keep emission and compilation errors in the JIT.
 
@@ -119,7 +119,8 @@ code publication, destruction and explicit rebuilds may change the cache.
 Each requires exclusive access outside stack walks. Register the range
 and insert every mapped PC before its code can run. Failed registration
 must leave no dangling pointers.
-Static maps need no destructor. Include their PCs in every cache rebuild.
+Keep the adapter table alive throughout registration and include its PCs
+in every cache rebuild.
 
 During [JitCodeObject destruction](../src/jit/jit_code_object.cpp#L41),
 remove the version from the slow path. Walk its own index and replace each
@@ -147,9 +148,10 @@ begins once reclamation is permitted.
 - [x] **Pack the JIT maps in place.** Preserve absolute return PCs, validate
   representability and test standalone decoding, empty, register-only,
   multiword and mixed maps, sorting, duplicates and overflow.
-- [ ] **Move the shared reader and format to the runtime.** Separate the
-  runtime table view from JIT construction. Update callers and split
-  portable decoding tests from [AArch64 binding tests](../tests/test_jit_reference_map_table.cpp).
+- [x] **Move the table, builder and reader to the runtime.** Keep AArch64
+  location conversion in the JIT. Split
+  [portable table tests](../tests/test_reference_map_table.cpp) from
+  [AArch64 binding tests](../tests/test_jit_reference_map_table.cpp).
 - [ ] **Build the shared range index and its VM instance.** Register static
   regions and executable slabs from multiple thread caches. Test adjacent
   ranges, gaps, overlaps, aliases and the same image in two VMs.

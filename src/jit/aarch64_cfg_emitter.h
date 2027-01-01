@@ -4,7 +4,7 @@
 #include "jit/code_cache.h"
 #include "jit/machine_code_emitter.h"
 #include "jit/reference_map.h"
-#include "jit/reference_map_table.h"
+#include "runtime/reference_map_table.h"
 
 #include <span>
 #include <vector>

@@ -149,6 +149,7 @@ target_sources(test_clovervm PRIVATE
 	test_clover_api.cpp
 	test_file_io.cpp
 	test_python_source_files.cpp
+	test_reference_map_table.cpp
 	test_result.cpp
 	test_attr.cpp
 	test_dict.cpp

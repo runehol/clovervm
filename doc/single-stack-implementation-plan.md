@@ -144,7 +144,7 @@ predates that additional test.
 
 ## 4. Enable compiled safepoints and direct calls
 
-- [ ] Move the [reference map format and reader](jit-reference-map-lookup.md#implementation-plan)
+- [x] Move the [reference map table, builder and reader](jit-reference-map-lookup.md#implementation-plan)
   into the runtime for both JIT-enabled and interpreter-only builds.
 - [ ] Implement the [shared range index](jit-reference-map-lookup.md#shared-executable-range-lookup).
   Use it in the VM for static adapter regions and executable slabs.

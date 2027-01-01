@@ -9,13 +9,13 @@
 #include "jit/control_flow_graph.h"
 #include "jit/emission_assignments.h"
 #include "jit/instruction.h"
-#include "jit/reference_map_table.h"
 #include "jit/transition_program_emitter.h"
 #include "object_model/object.h"
 #include "object_model/shape.h"
 #include "object_model/validity_cell.h"
 #include "runtime/fatal.h"
 #include "runtime/machine_address_internal.h"
+#include "runtime/reference_map_table.h"
 
 #include <absl/container/flat_hash_map.h>
 
@@ -55,7 +55,10 @@ namespace cl::jit
                 slots.push_back(offset / slot_bytes);
             }
         }
-        return builder.add(pc, slots, mask);
+        if(!builder.add(pc, slots, mask))
+            return Result<void, JitCodeError>::error(
+                JitCodeError::ReferenceMapTooLarge);
+        return Result<void, JitCodeError>::ok();
     }
 
     void ReferenceMapBindings::bind(AArch64MacroAssembler &assembler,
