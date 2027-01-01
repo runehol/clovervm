@@ -90,14 +90,25 @@ namespace cl::jit
 
         AArch64RuntimeTargets no_runtime_targets()
         {
-            return {no_side_exit_thunk(), no_side_exit_thunk()};
+            const MachineAddress unused =
+                cl::detail::MachineAddressAccess::from_bits(0);
+            return {unused, {unused, unused}, unused};
+        }
+
+        AArch64RuntimeTargets side_exit_targets(MachineAddress thunk)
+        {
+            auto targets = no_runtime_targets();
+            targets.side_exit_thunk = thunk;
+            return targets;
         }
 
         AArch64RuntimeTargets boxing_targets(test::VmTestContext &context)
         {
             const AArch64Stubs *stubs =
                 context.vm().aarch64_stubs(*context.thread()).value();
-            return {no_side_exit_thunk(), stubs->box_f64()};
+            auto targets = no_runtime_targets();
+            targets.stubs = stubs->entries();
+            return targets;
         }
 
         extern "C" PRESERVE_NONE uint64_t cl_test_enter_jit(
@@ -207,9 +218,8 @@ namespace cl::jit
             static_assert(sizeof(std::atomic<bool>) == 1);
             static_assert(std::atomic<bool>::is_always_lock_free);
             auto &requests = thread.get_machine()->safepoint_requests();
-            assembler.mov(XRegister(16),
-                          reinterpret_cast<uintptr_t>(
-                              requests.pending_address_for_testing()));
+            assembler.mov(XRegister(16), reinterpret_cast<uintptr_t>(
+                                             requests.pending_address()));
             assembler.mov(WRegister(17), uint32_t{1});
             constexpr uint32_t StoreSafepointByte =
                 0x39000211;  // strb w17, [x16]
@@ -453,7 +463,7 @@ def delete_equality():
                                            (AArch64TransitionSIMDBase + i) * 8);
         };
         transfer(LoadStoreOp::Load);
-        a.bl((*stubs)->poll());
+        a.bl((*stubs)->entries().poll);
         transfer(LoadStoreOp::Store);
         a.pop_frame_record();
         a.emit_ret();
@@ -490,7 +500,7 @@ def delete_equality():
         a.mov(XRegister(24), XRegister(1));
         a.str(XRegister(2), xsp, 8);
         Label continuation = a.emitter().make_label();
-        a.bl((*stubs)->poll());
+        a.bl((*stubs)->entries().poll);
         a.emitter().resolve(continuation);
         a.ldr(XRegister(2), xsp, 8);
         a.str(XRegister(0), XRegister(3), 0);
@@ -596,7 +606,7 @@ def delete_equality():
         for(unsigned i = 0; i < 30; ++i)
             if(i < 8 || i >= 16)
                 a.ldr(DRegister(i), buffer, (32 + i) * 8);
-        a.bl((*stubs)->box_f64());
+        a.bl((*stubs)->entries().box_f64);
         for(unsigned i = 1; i <= 15; ++i)
             a.str(XRegister(i), buffer, i * 8);
         for(unsigned i = 0; i < 30; ++i)
@@ -1598,7 +1608,7 @@ def delete_equality():
             std::move(locations).finish(*graph, FrameLayout(0, spill_slots, 0));
         auto emission = emit_aarch64_from_cfg(
             *graph, assignments, thread->code_cache(),
-            {aarch64_jit_side_exit_target(), no_side_exit_thunk()});
+            side_exit_targets(aarch64_jit_side_exit_target()));
         ASSERT_TRUE(emission);
         PublishedCode compiled = std::move(emission).value();
         outer->publish_jit_code(thread->make_internal_raw<JitCodeObject>(
@@ -1700,9 +1710,8 @@ def delete_equality():
             MachineAddress side_exit_thunk =
                 cl::detail::MachineAddressAccess::from_pointer(
                     reinterpret_cast<const void *>(&cl_test_guard_exit));
-            auto emission =
-                emit_aarch64_from_cfg(*graph, locations, cache,
-                                      {side_exit_thunk, no_side_exit_thunk()});
+            auto emission = emit_aarch64_from_cfg(
+                *graph, locations, cache, side_exit_targets(side_exit_thunk));
             EXPECT_TRUE(emission);
             PublishedCode code = std::move(emission).value();
 
@@ -1795,9 +1804,8 @@ def delete_equality():
             MachineAddress side_exit_thunk =
                 cl::detail::MachineAddressAccess::from_pointer(
                     reinterpret_cast<const void *>(&cl_test_guard_exit));
-            auto emission =
-                emit_aarch64_from_cfg(*graph, locations, cache,
-                                      {side_exit_thunk, no_side_exit_thunk()});
+            auto emission = emit_aarch64_from_cfg(
+                *graph, locations, cache, side_exit_targets(side_exit_thunk));
             EXPECT_TRUE(emission);
             PublishedCode code = std::move(emission).value();
             return execute_published_jit(
@@ -1880,7 +1888,7 @@ def delete_equality():
             cl::detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&cl_test_guard_exit));
         auto emission = emit_aarch64_from_cfg(
-            *graph, locations, cache, {side_exit_thunk, no_side_exit_thunk()});
+            *graph, locations, cache, side_exit_targets(side_exit_thunk));
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
         Value input = Value::from_smi(42);
@@ -1954,9 +1962,8 @@ def delete_equality():
             MachineAddress side_exit_thunk =
                 cl::detail::MachineAddressAccess::from_pointer(
                     reinterpret_cast<const void *>(&cl_test_guard_exit));
-            auto emission =
-                emit_aarch64_from_cfg(*graph, locations, cache,
-                                      {side_exit_thunk, no_side_exit_thunk()});
+            auto emission = emit_aarch64_from_cfg(
+                *graph, locations, cache, side_exit_targets(side_exit_thunk));
             EXPECT_TRUE(emission);
             return std::move(emission).value();
         };
@@ -2072,7 +2079,7 @@ def delete_equality():
             cl::detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&cl_test_guard_exit));
         auto emission = emit_aarch64_from_cfg(
-            *graph, locations, cache, {side_exit_thunk, no_side_exit_thunk()});
+            *graph, locations, cache, side_exit_targets(side_exit_thunk));
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 
@@ -2140,7 +2147,7 @@ def delete_equality():
             cl::detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&cl_test_guard_exit));
         auto emission = emit_aarch64_from_cfg(
-            *graph, locations, cache, {side_exit_thunk, no_side_exit_thunk()});
+            *graph, locations, cache, side_exit_targets(side_exit_thunk));
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 
@@ -2210,7 +2217,7 @@ def delete_equality():
             cl::detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&cl_test_guard_exit));
         auto emission = emit_aarch64_from_cfg(
-            *graph, locations, cache, {side_exit_thunk, no_side_exit_thunk()});
+            *graph, locations, cache, side_exit_targets(side_exit_thunk));
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 

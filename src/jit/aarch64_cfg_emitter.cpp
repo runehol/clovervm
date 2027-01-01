@@ -804,7 +804,7 @@ namespace cl::jit
                     }
                     assert(gpr(assignments.result(box_instruction.id()))
                                .encoding() == 0);
-                    assembler.bl(targets.box_f64);
+                    assembler.bl(targets.stubs.box_f64);
                     break;
                 }
 

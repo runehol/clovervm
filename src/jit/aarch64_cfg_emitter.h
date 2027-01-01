@@ -1,6 +1,7 @@
 #ifndef CL_JIT_AARCH64_CFG_EMITTER_H
 #define CL_JIT_AARCH64_CFG_EMITTER_H
 
+#include "jit/aarch64_stubs.h"
 #include "jit/code_cache.h"
 #include "jit/machine_code_emitter.h"
 #include "jit/reference_map.h"
@@ -44,7 +45,8 @@ namespace cl::jit
     struct AArch64RuntimeTargets
     {
         MachineAddress side_exit_thunk;
-        MachineAddress box_f64;
+        AArch64StubEntries stubs;
+        MachineAddress safepoint_pending;
     };
 
     [[nodiscard]] Result<PublishedCode, JitCodeError>

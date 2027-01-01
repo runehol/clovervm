@@ -170,11 +170,12 @@ namespace cl::jit
     {
         AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
         emit_box_f64(assembler, thread);
-        box_f64_ = CL_TRY(publish(assembler));
+        const MachineAddress box_f64 = CL_TRY(publish(assembler));
 
         AArch64MacroAssembler poll_assembler(AArch64ValuePoolMode::NearLiteral);
         emit_poll(poll_assembler);
-        poll_ = CL_TRY(publish(poll_assembler));
+        const MachineAddress poll = CL_TRY(publish(poll_assembler));
+        entries_ = AArch64StubEntries{box_f64, poll};
         return Result<void, JitCodeError>::ok();
     }
 }  // namespace cl::jit

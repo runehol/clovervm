@@ -8,9 +8,11 @@
 #include "jit/jit_compiler.h"
 #include "jit/machine_ssa_lowering.h"
 #include "jit/regalloc/allocator.h"
+#include "runtime/machine_address_internal.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
 
+#include <atomic>
 #include <cassert>
 #include <utility>
 
@@ -64,7 +66,8 @@ namespace cl::jit
                        const JitCompilerOptions &options)
     {
         ThreadState &thread = session.thread_state();
-        auto stubs = thread.get_machine()->aarch64_stubs(thread);
+        VirtualMachine &vm = *thread.get_machine();
+        auto stubs = vm.aarch64_stubs(thread);
         if(!stubs)
             return Result<PublishedCode, AArch64CompilationError>::error(
                 stubs.error());
@@ -75,9 +78,16 @@ namespace cl::jit
                 std::move(allocation).error());
         }
         const RegisterAllocatedCFG &machine = allocation.value();
-        Result<PublishedCode, JitCodeError> emission =
-            emit_aarch64_from_cfg(*machine.graph, machine.assignments, cache,
-                                  {side_exit_thunk, (*stubs)->box_f64()});
+        // The generated LDRB mirrors SafepointRequests::pending()'s relaxed
+        // load.
+        static_assert(sizeof(std::atomic<bool>) == 1);
+        static_assert(std::atomic<bool>::is_always_lock_free);
+        const MachineAddress pending =
+            cl::detail::MachineAddressAccess::from_pointer(
+                vm.safepoint_requests().pending_address());
+        Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
+            *machine.graph, machine.assignments, cache,
+            {side_exit_thunk, (*stubs)->entries(), pending});
         if(!emission)
         {
             return Result<PublishedCode, AArch64CompilationError>::error(
