@@ -694,8 +694,8 @@ namespace cl::jit
             instructions_of_kind(entry, InstructionKind::PointerAndShapeGuard);
         std::vector<Instruction> inline_guards =
             instructions_of_kind(entry, InstructionKind::InlineTagGuard);
-        std::vector<Instruction> validity_guards = instructions_of_kind(
-            entry, InstructionKind::EliminableValidityCellGuard);
+        std::vector<Instruction> validity_guards =
+            instructions_of_kind(entry, InstructionKind::ValidityCellGuard);
         std::vector<Instruction> calls =
             instructions_of_kind(entry, InstructionKind::NoSafepointCall);
         ASSERT_EQ(1u, snapshots.size());
@@ -773,8 +773,8 @@ namespace cl::jit
             instructions_of_kind(entry, InstructionKind::PointerAndShapeGuard);
         std::vector<Instruction> inline_guards =
             instructions_of_kind(entry, InstructionKind::InlineTagGuard);
-        std::vector<Instruction> validity_guards = instructions_of_kind(
-            entry, InstructionKind::EliminableValidityCellGuard);
+        std::vector<Instruction> validity_guards =
+            instructions_of_kind(entry, InstructionKind::ValidityCellGuard);
         std::vector<Instruction> calls =
             instructions_of_kind(entry, InstructionKind::NoSafepointCall);
 
@@ -782,9 +782,8 @@ namespace cl::jit
         ASSERT_EQ(1u, inline_guards.size());
         ASSERT_EQ(1u, validity_guards.size());
         ASSERT_EQ(1u, calls.size());
-        EliminableValidityCellGuardInstruction validity_guard =
-            validity_guards.front()
-                .as<EliminableValidityCellGuardInstruction>();
+        ValidityCellGuardInstruction validity_guard =
+            validity_guards.front().as<ValidityCellGuardInstruction>();
         EXPECT_EQ(mutable_validity, validity_guard.validity());
         EXPECT_EQ(shape_guards.front().id(),
                   validity_guard.value().instruction_id());
@@ -1923,14 +1922,13 @@ builtin()
             const auto &caches = code->inline_caches.module_global_read_caches;
             ControlFlowGraph *graph = translate(name);
             Block *entry = graph->normal_entry_block();
-            auto guards = instructions_of_kind(
-                entry, InstructionKind::RequiredValidityCellGuard);
+            auto guards =
+                instructions_of_kind(entry, InstructionKind::ValidityCellGuard);
             ASSERT_FALSE(guards.empty());
             ASSERT_EQ(caches.size(), guards.size());
             for(Instruction instruction: guards)
             {
-                auto guard =
-                    instruction.as<RequiredValidityCellGuardInstruction>();
+                auto guard = instruction.as<ValidityCellGuardInstruction>();
                 auto snapshot =
                     session.storage()
                         ->instruction(guard.snapshot().instruction_id())
@@ -1979,7 +1977,7 @@ builtin()
         auto storage = session.storage()
                            ->instruction(load.base().instruction_id())
                            .as<LoadOverflowStorageInstruction>();
-        EXPECT_EQ(InstructionKind::RequiredValidityCellGuard,
+        EXPECT_EQ(InstructionKind::ValidityCellGuard,
                   session.storage()
                       ->instruction(storage.base().instruction_id())
                       .kind());
@@ -2100,8 +2098,8 @@ caller(C)
         auto definition = [&](auto ref) {
             return session.storage()->instruction(ref.instruction_id());
         };
-        auto validity = definition(call.callable())
-                            .as<EliminableValidityCellGuardInstruction>();
+        auto validity =
+            definition(call.callable()).as<ValidityCellGuardInstruction>();
         auto identity =
             definition(validity.value()).as<ValueGuardInstruction>();
         EXPECT_EQ(identity.snapshot().instruction_id(),

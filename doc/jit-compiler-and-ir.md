@@ -249,7 +249,7 @@ validity cell. Core retains the owner as a managed constant.
 
 ```text
 owner = Const(module)
-checked = RequiredValidityCellGuard(owner, snapshot, cell)
+checked = ValidityCellGuard(owner, snapshot, cell)
 value = LoadInlineSlot(checked, slot_index)
 ```
 
@@ -284,22 +284,18 @@ These cases exit before invocation with the original callable and arguments.
 
 `ValueGuard(actual, expected, snapshot)` compares two tagged values by
 their bits and forwards `actual` on success. The call site supplies the
-cached identity as `expected`. A mutable lookup cell adds an
-`EliminableValidityCellGuard` on that result. Both checks use the same
+cached identity as `expected`. A mutable lookup cell adds a
+`ValidityCellGuard` on that result. Both checks use the same
 pre-call snapshot. A global lookup guard alone cannot establish callable
 identity because the slot can be rebound.
 
-In Core, `ValueGuard` and `EliminableValidityCellGuard` can disappear
-with their last use. `RequiredValidityCellGuard` also carries the
-`ControlFlow` effect, so it survives even when the load is dead.
-Both validity checks lower to `ValidityCellGuardWithSideExit`.
-
-Both Core calls consume the guarded callable, keeping the checks live.
+Both Core calls consume the guarded callable to order the checks before dispatch.
 For a class call this value is the class, while the selected function
 is its constructor thunk. A compiled target without free variables can
 use `DirectManagedCall`. Otherwise `IndirectManagedCall` takes the selected
 function for dispatch. [MachineSSA lowering](jit-reference-maps.md#call-instructions-and-lowering)
-drops the callable dependency once the guards carry control-flow effects.
+drops the callable dependency and lowers `ValidityCellGuard` to
+`ValidityCellGuardWithSideExit`.
 It preserves the next bytecode PC and adds a reference map for the
 suspended caller. The call itself takes no snapshot.
 
@@ -981,7 +977,7 @@ property.
 The implemented forwarding instruction kinds are:
 
 ```text
-Core:    ShapeGuard, ValueGuard, EliminableValidityCellGuard, RequiredValidityCellGuard,
+Core:    ShapeGuard, ValueGuard, ValidityCellGuard,
          InlineTagGuard, CheckNotImplemented
 MachineSSA: ShapeGuardWithSideExit, ValueGuardWithSideExit,
          ValidityCellGuardWithSideExit,
@@ -1515,9 +1511,12 @@ the kind's `MayEffects`. [Dead-code elimination](../src/jit/dead_code_eliminatio
 keeps instructions with no result and those with any effect in
 `NonEliminableEffects`. An unused result can disappear when the only
 possible effects are `Allocate` and `SideExit`, alone or together.
-A required validity guard also carries `ControlFlow`. If its cell is
-invalid, the interpreter must repeat the lookup even when the value
-is unused. That lookup can raise `NameError`.
+All guards carry `SideExit` and `ControlFlow`. For example, in `a + b`
+with an unused result, DCE can discard the specialized addition. The
+operand guards must survive because a different type can invoke
+`__add__` or raise `TypeError`. Likewise a failed validity check can
+resume a global lookup that raises `NameError`. [Guard simplification](jit-tagged-value-facts.md#redundant-guard-elimination)
+can still remove a check when the input facts prove it will succeed.
 
 [MachineSSA lowering](../src/jit/machine_ssa_lowering.cpp) inserts an
 entry poll when a single instruction has both `CallPython` and

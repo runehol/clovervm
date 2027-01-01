@@ -188,7 +188,7 @@ namespace cl::jit
         ASSERT_EQ(3u, entry->instructions().size());
     }
 
-    TEST(JitDeadCodeElimination, OnlyRequiredValidityCheckSurvivesDeadLoads)
+    TEST(JitDeadCodeElimination, RetainsValidityGuardAfterRemovingDeadLoad)
     {
         test::VmTestContext vm;
         ThreadState::ActivationScope activation(vm.thread());
@@ -200,23 +200,17 @@ namespace cl::jit
         auto owner = builder.emplace_parameter<ParameterInstruction>(entry);
         auto snapshot = builder.emplace_instruction<SnapshotInstruction>(
             entry, std::span<const ProgramValueRef>{}, BytecodePCOffset{7});
-        auto speculative =
-            builder.emplace_instruction<EliminableValidityCellGuardInstruction>(
-                entry, TaggedValueRef(owner), SnapshotRef(snapshot), cell);
-        auto required =
-            builder.emplace_instruction<RequiredValidityCellGuardInstruction>(
-                entry, TaggedValueRef(owner), SnapshotRef(snapshot), cell);
+        auto guard = builder.emplace_instruction<ValidityCellGuardInstruction>(
+            entry, TaggedValueRef(owner), SnapshotRef(snapshot), cell);
         builder.emplace_instruction<LoadInlineSlotInstruction>(
-            entry, TaggedValueRef(speculative), 0u);
-        builder.emplace_instruction<LoadInlineSlotInstruction>(
-            entry, TaggedValueRef(required), 0u);
+            entry, TaggedValueRef(guard), 0u);
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(owner));
         ControlFlowGraph *graph = builder.finalize();
         ASSERT_TRUE(eliminate_dead_code(session, *graph));
         ASSERT_EQ(3u, entry->instructions().size());
         EXPECT_EQ(InstructionKind::Snapshot, entry->instruction_at(0).kind());
-        EXPECT_EQ(InstructionKind::RequiredValidityCellGuard,
+        EXPECT_EQ(InstructionKind::ValidityCellGuard,
                   entry->instruction_at(1).kind());
     }
 

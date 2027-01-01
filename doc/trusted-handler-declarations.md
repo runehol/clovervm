@@ -519,7 +519,7 @@ lookup-validity guards in cache-match order. Unary calls guard operand zero;
 binary and ternary calls guard operands zero and one because the third ternary
 argument is runtime call state rather than a cache key. Inline shape keys become
 exact tag guards, object keys become exact shape guards, and non-null lookup
-validity cells become `EliminableValidityCellGuard`s.
+validity cells use `ValidityCellGuard`.
 
 `NoSafepointCall` receives the guarded values in the interpreter cache's
 canonical operand order. Reflected selection and operand adaptation are already

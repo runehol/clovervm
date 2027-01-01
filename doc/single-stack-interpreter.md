@@ -1236,7 +1236,7 @@ walkable native frame chain. The separate stack, sentinel and saved frontier are
 
 [AArch64 execution tests](../tests/test_aarch64_execution.cpp) verify
 root repair across direct calls and interpreted callbacks.
-[`RecursiveEntryPollRepairsLiveRoots`](../tests/test_aarch64_execution.cpp#L5609)
+[`RecursiveEntryPollRepairsLiveRoots`](../tests/test_aarch64_execution.cpp#L5653)
 forces collection at four compiled entries. It checks register and stack
 arguments, the closure function and suspended callers. The test uses Core
 directly because `CopyFreeVars` currently exits to the interpreter.

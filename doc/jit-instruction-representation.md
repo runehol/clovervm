@@ -725,8 +725,7 @@ ValueGuard
     expected: ProgramValue(TaggedValue)
     snapshot: Snapshot
 
-EliminableValidityCellGuard
-RequiredValidityCellGuard
+ValidityCellGuard
     result: ProgramValue(TaggedValue)
     value: ProgramValue(TaggedValue)
     validity: attr ValidityCell
@@ -1155,8 +1154,8 @@ no ordering or priority.
 `Allocate` covers creating and initializing fresh objects.
 `MutateExistingObjects` describes writes to objects that existed before
 the operation began. `MayRaise` describes a possible exception from the
-operation itself. A guard that transfers to the interpreter for a lookup
-uses `SideExit` and, when required even for a dead result, `ControlFlow`.
+operation itself. All guards carry `SideExit` and `ControlFlow` so the
+fallback remains reachable even when the guarded result is unused.
 `TerminateBlock` always accompanies `ControlFlow`.
 
 `Instruction::effects()` currently returns the kind's full `MayEffects`.

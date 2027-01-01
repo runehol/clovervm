@@ -507,8 +507,8 @@ namespace cl::jit
             builder.emplace_instruction<ShapeOnlyGuardInstruction>(
                 entry, TaggedValueRef(pointer_and_shape_guard),
                 SnapshotRef(snapshot), shape);
-        EliminableValidityCellGuardInstruction validity_guard =
-            builder.emplace_instruction<EliminableValidityCellGuardInstruction>(
+        ValidityCellGuardInstruction validity_guard =
+            builder.emplace_instruction<ValidityCellGuardInstruction>(
                 entry, TaggedValueRef(shape_only_guard), SnapshotRef(snapshot),
                 validity);
         BareReturnInstruction return_instruction =

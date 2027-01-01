@@ -2702,6 +2702,50 @@ read()
         EXPECT_EQ(Value::from_smi(73), fixture.call(L"read"));
     }
 
+    TEST(AArch64Execution, UnusedAdditionStillDispatchesAndRaises)
+    {
+        for(bool use_float: {false, true})
+        {
+            SCOPED_TRACE(use_float ? "float" : "SMI");
+            PythonJitExecutionFixture fixture;
+            fixture.execute_module(LR"(
+calls = []
+class A:
+    def __add__(self, other):
+        calls.append(other)
+        return 0
+
+def discard(a, b):
+    a + b
+    return 42
+
+def probe(x):
+    discard(A(), x)
+    return len(calls)
+
+def invalid(x):
+    try:
+        return discard(x, None)
+    except TypeError:
+        return 73
+)");
+            ASSERT_FALSE(fixture.thread()->has_pending_exception());
+            StackRoot<> x(fixture.thread(),
+                          use_float ? fixture.thread()
+                                          ->make_object_value<Float>(1.5)
+                                          .raw_value()
+                                    : Value::from_smi(1));
+            ASSERT_EQ(Value::from_smi(42),
+                      fixture.call(L"discard", x.raw_value(), x.raw_value()));
+            ASSERT_TRUE(fixture.jit_compile(L"discard"));
+            EXPECT_EQ(Value::from_smi(1),
+                      fixture.call(L"probe", x.raw_value()));
+            EXPECT_EQ(Value::from_smi(73),
+                      fixture.call(L"invalid", x.raw_value()));
+            EXPECT_FALSE(fixture.thread()->has_pending_exception());
+        }
+    }
+
     TEST(AArch64Execution, GlobalReadRaisesAfterDeletionEvenWhenUnused)
     {
         PythonJitExecutionFixture fixture;
