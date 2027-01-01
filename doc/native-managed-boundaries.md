@@ -123,6 +123,13 @@ stub for depth zero supplies the outermost return address. Recursive entry
 supplies a distinct address so the walker continues through the native
 caller to older managed frames. Only the outermost return ends the walk.
 
+Every intervening native call must preserve the frame chain through to
+the outermost entry. The walker reads the previous FP and return PC
+through `x29` on AArch64 and `rbp` on x86-64. A library that repurposes
+that register can hide suspended Python frames even if it restores the
+register on return. Registered handles protect native values, but cannot
+recover the missing frames. See the [extension ABI requirement](clover-c-api.md#frame-pointers-and-native-callbacks).
+
 At a safepoint, `StackWalkScope` publishes a live walk for the duration of
 collection when the thread has managed activations. The interpreter roots
 its accumulator separately and reloads it after collection. A thread with

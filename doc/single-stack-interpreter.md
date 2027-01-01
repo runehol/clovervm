@@ -1005,10 +1005,12 @@ Check that `[rbp]` and `[rbp + 8]` on x86-64 provide the same pair as
 native code (`-fno-omit-frame-pointer` with Clang) and inspect generated
 records. A frameless leaf must expose its roots before it can collect.
 
-For prebuilt libraries that can collect or call back, verify platform
-unwinding or use a boundary adapter. The adapter can save the suspended
-managed FP and scan PC, link to the previous record for recursive entry
-and restore it on exit. The walker can then skip the opaque frames.
+Both ports require the [native callback frame chain](clover-c-api.md#frame-pointers-and-native-callbacks)
+to remain walkable. Defer adapters until a library needs to call back
+through frames that cannot meet this requirement. A future adapter could
+save the suspended managed FP and scan PC before entering the library,
+link to the previous record for recursive entry and restore it on exit.
+The walker could then skip the opaque frames.
 
 ## Exception unwinding
 

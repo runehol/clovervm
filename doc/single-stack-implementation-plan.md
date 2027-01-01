@@ -312,8 +312,11 @@ The Linux ARM64 check can run alongside stub development.
 - [x] Verify class-body entry, extension initialization, tracing and
   introspection. Module initializers root the head of the handle chunk
   chain directly because they have no interpreted frame.
-- [ ] Verify walkability before allowing collection across an opaque
-  third-party native boundary. Use platform unwinding or an adapter if needed.
+- [x] Require [walkable native callbacks](clover-c-api.md#frame-pointers-and-native-callbacks)
+  on AArch64 and x86-64. Preserve frame pointers in in-tree C and C++
+  modules. Collection through an opaque native frame is unsupported.
+  Defer [boundary adapters](single-stack-interpreter.md#where-native-walking-is-reliable)
+  until a library needs this capability.
 - [ ] Exercise the general stack-limit policy on deep recursion and
   exception cleanup. Revisit the walker's defensive upper-bound check
   when obtaining platform stack limits. Keep recovery-specific checks
