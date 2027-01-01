@@ -278,11 +278,25 @@ namespace cl::jit
             outer[FrameHeaderCodeObjectOffset] = Value::from_oop(code);
             outer[FrameHeaderSavedPcOffset] =
                 encode_frame_payload_ptr(base + 1);
-            ExceptionalTarget target = resolve_exceptional_frame_exit(
+            ExceptionalTarget target = resolve_exception_from_interpreter(
                 &context.vm(), frames[0] + FrameBelowFpSlots, base + 1, code);
             EXPECT_EQ(outer, target.fp);
             EXPECT_EQ(base + 2, target.interpreted_pc);
             EXPECT_EQ(std::size(returns), target.discarded_frames);
+
+            // Start inside the same chain at the adapter, then at its
+            // compiled caller. Both must retain the outer handler's link.
+            target = resolve_exception_from_adapter(
+                &context.vm(), frames[1] + FrameBelowFpSlots);
+            EXPECT_EQ(outer, target.fp);
+            EXPECT_EQ(base + 2, target.interpreted_pc);
+            EXPECT_EQ(4u, target.discarded_frames);
+            target = resolve_exception_from_jit(&context.vm(),
+                                                frames[2] + FrameBelowFpSlots,
+                                                compiled->entry().offset_by(8));
+            EXPECT_EQ(outer, target.fp);
+            EXPECT_EQ(base + 2, target.interpreted_pc);
+            EXPECT_EQ(3u, target.discarded_frames);
         }
     }
 #endif
