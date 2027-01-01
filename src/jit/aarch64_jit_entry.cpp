@@ -3,6 +3,8 @@
 #include "bytecode/code_object.h"
 #include "runtime/machine_address_internal.h"
 
+#include <array>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 
@@ -12,6 +14,10 @@ namespace cl::jit
     static_assert(parameter_register(0) * sizeof(Value) == 16);
 
 #if defined(__aarch64__)
+#define CL_INTRINSIC_ADAPTER(n) extern "C" void cl_jit_to_intrinsic##n();
+#include "runtime/intrinsic_adapter.def"
+#undef CL_INTRINSIC_ADAPTER
+
     extern "C" void cl_aarch64_jit_side_exit();
 
     extern "C" void cl_aarch64_jit_tail_enter_interpreter_0();
@@ -83,6 +89,22 @@ namespace cl::jit
         }
 #else
         (void)logical_arity;
+        return MachineAddress::null();
+#endif
+    }
+
+    MachineAddress select_aarch64_jit_to_intrinsic_entry(uint32_t arity)
+    {
+#if defined(__aarch64__)
+        static constexpr auto entries = std::array{
+#define CL_INTRINSIC_ADAPTER(n) &cl_jit_to_intrinsic##n,
+#include "runtime/intrinsic_adapter.def"
+#undef CL_INTRINSIC_ADAPTER
+        };
+        assert(arity < entries.size());
+        return thunk_address(entries[arity]);
+#else
+        (void)arity;
         return MachineAddress::null();
 #endif
     }

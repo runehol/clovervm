@@ -215,6 +215,43 @@ SYM(cl_native_adapters_begin):
 #include "runtime/intrinsic_adapter.def"
 #undef CL_INTRINSIC_ADAPTER
 
+// Enter at the highest required move and fall through. The JIT passes
+// arguments in x0..x6. Shift them up before installing the thread in x0.
+.macro jit_intrinsic_entry entry
+    .globl \entry
+    HIDDEN(\entry)
+\entry:
+.endm
+
+jit_intrinsic_entry SYM(cl_jit_to_intrinsic7)
+    mov x7, x6
+jit_intrinsic_entry SYM(cl_jit_to_intrinsic6)
+    mov x6, x5
+jit_intrinsic_entry SYM(cl_jit_to_intrinsic5)
+    mov x5, x4
+jit_intrinsic_entry SYM(cl_jit_to_intrinsic4)
+    mov x4, x3
+jit_intrinsic_entry SYM(cl_jit_to_intrinsic3)
+    mov x3, x2
+jit_intrinsic_entry SYM(cl_jit_to_intrinsic2)
+    mov x2, x1
+jit_intrinsic_entry SYM(cl_jit_to_intrinsic1)
+    mov x1, x0
+jit_intrinsic_entry SYM(cl_jit_to_intrinsic0)
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    ldr x16, [x20, #CL_FUNCTION_CODE_OBJECT]
+    ldr x16, [x16, #CL_CODE_NATIVE_FUNCTION_TARGETS]
+    mov x0, x25
+    blr x16
+.globl SYM(cl_resume_jit_from_intrinsic)
+HIDDEN(SYM(cl_resume_jit_from_intrinsic))
+SYM(cl_resume_jit_from_intrinsic):
+    cmp x0, #3
+    b.eq Lintrinsic_exception
+    ldp x29, x30, [sp], #16
+    ret
+
 Lintrinsic_exception:
     // Keep the adapter record intact. Fixed calls can leave the callable
     // in x23, so the exception path reloads dispatch from the thread (x25).
