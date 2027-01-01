@@ -248,6 +248,15 @@ in `x24` and the thread in `x25`.
 |---|---|---|
 | Finalized, interpreted | `cl_interpreter_enter` | Static JIT-to-interpreter adapter |
 | Compatible compiled version installed | Vector thunk for the register prefix | Compiled machine entry |
+| Intrinsic | Interpreter-to-intrinsic adapter | JIT-to-intrinsic adapter |
+
+[Intrinsic creation](../src/object_model/native_function.cpp) selects both
+entries by bound arity (0–7). The JIT entry shifts arguments from `x0…x6`
+to `x1…x7` in descending order, puts the thread in `x0` and calls the
+native target through the function in `x20`. All arities share one return
+address. The adapter has no live arguments across the call. The intrinsic
+roots any values it needs across re-entry, and the compiled caller's map
+covers its own live values.
 
 [Finalization](../src/bytecode/code_object_builder.cpp) selects a static
 adapter for the bound parameter count. Its address is valid for the
