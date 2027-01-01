@@ -4809,6 +4809,78 @@ target = make(42)
             compiled.take_reference_maps()));
     }
 
+    TEST(AArch64Execution, ValueGuardChecksTaggedIdentityAcrossCollection)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(
+            L"def guarded(actual, expected, fallback): return fallback\n"
+            L"def collect(): pass\n");
+        ThreadState *thread = fixture.thread();
+        StackRoot<TValue<Float>> target(thread,
+                                        thread->make_object_value<Float>(42.0));
+        StackRoot<TValue<Float>> other(thread,
+                                       thread->make_object_value<Float>(42.0));
+        {
+            CompilationSession session{*thread};
+            auto builder = GraphBuilder::core(session);
+            BytecodeStateTracker<ProgramValueRef> tracker(
+                *fixture.code_object(L"guarded"));
+            builder.set_bytecode_state_order(tracker.order());
+            Block *entry = builder.emplace_block();
+            auto actual =
+                builder.emplace_parameter<ParameterInstruction>(entry);
+            auto expected =
+                builder.emplace_parameter<ParameterInstruction>(entry);
+            auto fallback =
+                builder.emplace_parameter<ParameterInstruction>(entry);
+            auto fp =
+                builder.emplace_parameter<ParameterPointerInstruction>(entry);
+            auto lr =
+                builder.emplace_parameter<ParameterPointerInstruction>(entry);
+            ProgramValueRef empty(
+                builder.emplace_instruction<UninitializedInstruction>(entry));
+            auto state = tracker.make_entry_state(
+                std::array{ProgramValueRef(actual), ProgramValueRef(expected),
+                           ProgramValueRef(fallback)},
+                std::array{ProgramValueRef(fp), ProgramValueRef(lr)}, empty,
+                empty, empty);
+            auto snapshot = builder.emplace_instruction<SnapshotInstruction>(
+                entry, tracker.values(state), bytecode_length(Bytecode::Enter));
+
+            // Both guards recover the same interpreter body on a mismatch.
+            auto first = builder.emplace_instruction<ValueGuardInstruction>(
+                entry, TaggedValueRef(actual), TaggedValueRef(expected),
+                SnapshotRef(snapshot));
+            auto constant = builder.emplace_instruction<ConstInstruction>(
+                entry, builder.retain_and_pin_value(target.raw_value()));
+            auto second = builder.emplace_instruction<ValueGuardInstruction>(
+                entry, TaggedValueRef(first), TaggedValueRef(constant),
+                SnapshotRef(snapshot));
+            builder.emplace_instruction<ReturnInstruction>(
+                entry, TaggedValueRef(second), PointerRef(fp));
+            ASSERT_NO_FATAL_FAILURE(publish_managed_caller(
+                fixture, L"guarded", session, *builder.finalize()));
+        }
+
+        auto check = [&]() {
+            const Value fallback = Value::from_smi(73);
+            EXPECT_EQ(target.raw_value(),
+                      fixture.call(L"guarded", target.raw_value(),
+                                   target.raw_value(), fallback));
+            EXPECT_EQ(fallback, fixture.call(L"guarded", target.raw_value(),
+                                             other.raw_value(), fallback));
+            EXPECT_EQ(fallback, fixture.call(L"guarded", other.raw_value(),
+                                             other.raw_value(), fallback));
+            EXPECT_FALSE(thread->has_pending_exception());
+        };
+        check();
+        const int64_t before = target.raw_value().as.integer;
+        thread->get_machine()->request_collection(CollectionKind::Full);
+        ASSERT_EQ(Value::None(), fixture.call(L"collect"));
+        ASSERT_NE(before, target.raw_value().as.integer);
+        check();
+    }
+
     TEST(AArch64Execution, ManagedCallsPreserveStackForNextWideCall)
     {
         PythonJitExecutionFixture fixture;
