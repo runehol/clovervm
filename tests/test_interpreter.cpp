@@ -8301,6 +8301,16 @@ TEST(Interpreter, native_target_slots_preserve_argument_order)
             make_extension_function(&context.vm(), name, extension,
                                     Optional<TValue<String>>::none())
                 .value();
+        static constexpr InterpreterEntry entries[]{
+#define CL_NATIVE_ADAPTER_ARITY(n) cl_interpreter_to_extension##n,
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
+        };
+        EXPECT_EQ(entries[sizeof...(args)],
+                  ext.extract()->code_object.extract()->interpreter_call_entry);
+        EXPECT_EQ(
+            Value::from_smi(expected),
+            thread->call_clovervm_function(ext, Value::from_smi(args)...));
         for(TValue<Function> original: {native, ext})
         {
             for(uint32_t index: {0u, 1u})
@@ -8334,6 +8344,74 @@ TEST(Interpreter, native_target_slots_preserve_argument_order)
     check(static_cast<IntrinsicFunction7>(native_digits),
           static_cast<clover_extension_fn_7>(extension_digits), 1234567, 1, 2,
           3, 4, 5, 6, 7);
+}
+
+// On System V x86-64 the sixth and seventh handles travel on the stack.
+template <typename... Tail>
+static clover_handle
+extension_reenter_wide(clover_context *ctx, clover_handle callback,
+                       clover_handle, clover_handle, clover_handle,
+                       clover_handle, clover_handle sixth, Tail... tail)
+{
+    const clover_handle args[]{sixth, tail...};
+    const clover_handle last = args[sizeof...(tail)];
+    clover_handle local = allocate_handle(ctx, resolve_handle(sixth));
+    while(!ctx->current_chunk)
+        allocate_handle(ctx, Value::None());
+    clover_handle overflow = allocate_handle(ctx, resolve_handle(last));
+
+    Value result = ctx->thread->call_clovervm_function(
+        TValue<Function>::from_value_assumed(resolve_handle(callback)));
+    if(result.is_exception_marker())
+        return allocate_handle(ctx, result);
+    EXPECT_EQ(resolve_handle(sixth), resolve_handle(local));
+    EXPECT_EQ(resolve_handle(last), resolve_handle(overflow));
+    return last;
+}
+
+TEST(Interpreter, extension_stack_handles_survive_reentry_and_unwinding)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope active(thread);
+    CodeObject *code = context.compile_file(LR"(
+import gc
+error = ValueError("wide extension")
+def collect():
+    gc.collect()
+def fail():
+    gc.collect()
+    raise error
+def run():
+    a = []
+    assert six(collect, 2, 3, 4, 5, a) is a
+    a = []
+    b = []
+    assert seven(collect, 2, 3, 4, 5, a, b) is b
+    try:
+        six(fail, 2, 3, 4, 5, a)
+    except ValueError as caught:
+        assert caught is error
+    else:
+        return False
+    try:
+        seven(fail, 2, 3, 4, 5, a, b)
+    except ValueError as caught:
+        return caught is error
+    return False
+run()
+)");
+    auto bind = [&](const wchar_t *name, auto target) {
+        store_global_to_module_for_test(
+            context, code, name,
+            make_extension_function(&context.vm(),
+                                    interned_string(thread, name), target,
+                                    Optional<TValue<String>>::none()));
+    };
+    bind(L"six", extension_reenter_wide<>);
+    bind(L"seven", extension_reenter_wide<clover_handle>);
+    EXPECT_EQ(Value::True(), thread->run_clovervm_code_object(code));
+    EXPECT_FALSE(thread->has_pending_exception());
 }
 
 TEST(Interpreter, native_target_capacity_survives_builder_move)
