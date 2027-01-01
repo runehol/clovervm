@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Design |
 | Status | Proposed |
-| Implementation | Partial. The collector scans mapped frames using exact return PCs. The linked adapter range is indexed. Intrinsics have no maps. Extension maps remain planned. |
+| Implementation | The collector scans extension and compiled frames using exact return PCs. Intrinsics have no maps. |
 | Scope | Shared executable range lookup, exact reference maps and cache lifecycle for static adapters and JIT code |
 | Owning layers | The runtime owns map construction, lookup and the per-VM cache. Assembly supplies adapter labels. Each JIT code object owns its compiled maps. |
-| Validated against | macOS ARM64 Debug and JIT Release at `494a8e30` (2027-01-01) |
+| Validated against | macOS ARM64 Debug, JIT Release and focused Release tests, plus x86-64 Release adapter tests under Rosetta at `d4f1feb3` |
 | Supersedes | N/A |
 
 Given a return PC, the stack walker needs the exact reference map and
@@ -17,7 +17,7 @@ that hashes there, including native return addresses we have never seen.
 
 ## Two sources of maps
 
-Put the map reader, executable range index and direct-mapped cache in
+The map reader, executable range index and direct-mapped cache live in
 `src/runtime`. The walker uses the same lookup with or without
 `CLOVERVM_ENABLE_JIT`. It supplies a normalized return PC and borrows the
 result for the walk. The runtime needs no compiler session or JIT code
@@ -25,10 +25,10 @@ object to read a map.
 
 | Source | Executable range | Map storage | Setup |
 |---|---|---|---|
-| Extension adapters (planned) | Linked assembly between start and end symbols | Immutable runtime table built from linked labels | Once per VM before the first adapter call |
+| Extension adapters | Linked assembly between start and end symbols | Immutable runtime table built from linked labels | Once per VM before the first adapter call |
 | JIT | Executable slab containing compiled versions | Immutable table owned by each `JitCodeObject` | Slab creation and `JitCodeObject` construction |
 
-Build intrinsic and extension adapters alongside each port’s
+Intrinsic and extension adapters build alongside each port’s
 [runtime assembly](../src/CMakeLists.txt#L478), including x86-64 and
 AArch64 builds with the JIT disabled. They require no executable allocation.
 Intrinsic adapters never read arguments after the native call. They have
@@ -36,9 +36,12 @@ no reference maps. Intrinsics root any values they need across a safepoint
 and reload them from those roots. Compiled callers still map their own
 live values at the managed call.
 
-Extension adapters need maps for writable slots backing handles across
-callbacks. Bind each map to the label immediately after its native call.
-If two arities need different layouts, give them distinct return sites.
+The VM [builds extension maps](../src/runtime/virtual_machine.cpp#L545)
+for arities zero through seven. Each map selects the eight handle cells
+and the arguments at the exact return label after the native call.
+Interpreter entries use the bound argument vector on both ports. AArch64
+JIT entries spill register arguments below the handle cells and have
+their own return labels. See [handle storage](indirect-native-handles.md#managed-frame-storage).
 
 ## Shared map format
 
@@ -79,7 +82,7 @@ to reject gaps.
 | `VirtualMachine` | Full executable address span of a JIT slab | Borrowed `CodeCacheSlab *` |
 | `CodeCacheSlab` | `[start, start + encoded_code_size)` | Borrowed `const JitCodeObject *` |
 
-The [VM creates a code cache per thread](../src/runtime/virtual_machine.cpp#L767).
+The [VM creates a code cache per thread](../src/runtime/virtual_machine.cpp#L857).
 Each regular thread cache registers the full slab once at its executable
 address and removes it at destruction. Separate writable aliases and the
 private AArch64 helper cache stay outside the index. A constant pool,
@@ -92,15 +95,15 @@ a `CodeObject`. The slab borrows stable pointers without tracing them.
 Construction and native destruction both find the slab through the owning
 VM using the entry PC. The object stores neither pointer.
 
-[VM code lookup](../src/runtime/virtual_machine.cpp#L681) resolves the
+[VM code lookup](../src/runtime/virtual_machine.cpp#L754) resolves the
 slab and then the live `JitCodeObject` containing the PC. This works even
 for instructions without a reference map. Future exception lookup can
 reuse that search and apply its own handler selection rules. Its fast
 path stays separate because an empty reference map cache bucket says
 nothing about exception coverage.
 
-[Uncached map lookup](../src/runtime/virtual_machine.cpp#L688) searches
-the object's table for the exact return PC without adjustment. Cached and
+[Uncached map lookup](../src/runtime/virtual_machine.cpp#L773) searches
+the static table or the compiled object’s table for the exact return PC. Cached and
 uncached lookups return the same [`ReferenceMapLookup`](../src/runtime/virtual_machine.h#L69)
 by value. Both pointers are borrowed.
 
@@ -109,7 +112,7 @@ by value. Both pointers are borrowed.
 | No exact map, including an unmapped instruction inside JIT code | Null | Null |
 | Compiled continuation, including a map with zero roots | Header | Exact `JitCodeObject` |
 | Intrinsic adapter continuation | Null | Null |
-| Extension adapter continuation (planned) | Header | Null |
+| Extension adapter continuation | Header | Null |
 
 On a miss the walker continues without a second lookup to classify the
 frame. A collecting site needs a map for any live adapter slots or compiled owner.
@@ -158,18 +161,19 @@ writers with exclusive access outside stack walks can change the cache.
 The emitter must bind each mapped return PC to a continuation instruction
 inside the encoded code range. This keeps cache hits consistent with slab
 lookup. The constructor registers the object in its slab and
-[publishes every entry](../src/runtime/virtual_machine.cpp#L699) before
-the code can run. Extension adapters must publish their mapped PCs
-before the first call and keep the table alive while reachable.
+[publishes every entry](../src/runtime/virtual_machine.cpp#L786) before
+the code can run. The [VM constructor](../src/runtime/virtual_machine.cpp#L623)
+publishes extension maps with a null owner. The VM keeps the table alive
+until after cache destruction.
 
 During [JitCodeObject destruction](../src/jit/jit_code_object.cpp#L56),
 the hook removes the object from its slab and calls
-[`unpublish_reference_maps`](../src/runtime/virtual_machine.cpp#L707)
+[`unpublish_reference_maps`](../src/runtime/virtual_machine.cpp#L794)
 before freeing storage. The cache replaces each matching
 `(pc, header address, owner)` triple with a tombstone and leaves other
 entries untouched.
 Keep the indexes available through heap teardown,
-following the [VM's code cache destruction order](../src/runtime/virtual_machine.h#L613).
+following the [VM's code cache destruction order](../src/runtime/virtual_machine.h#L634).
 
 For example, compiled calls A and B hash to the same bucket. Publishing B
 displaces A. Looking up A finds its map through the slab and leaves B
@@ -215,19 +219,22 @@ object's maps only once reclamation is permitted.
   readers. [VM tests](../tests/test_jit_code_object.cpp) compare cached and
   uncached maps and owners, exercise a null owner on a cache hit and verify
   that collection removes dead entries.
-- [ ] **Connect static adapter lookup.** Check the linked adapter range
-  directly before slab lookup. Test linked continuation labels on both
-  ports with the JIT off and no slabs. Verify adapter/JIT cache collisions.
-- [ ] **Integrate static adapters under separate execution approval.**
-  Verify argument and handle repair during forced collection in a nested
-  callback, including stack arguments. Check exception conversion and
-  native cleanup before unwinding. Exercise both ports without the JIT
-  and mixed registration on JIT-enabled AArch64.
-- [ ] **Verify the lookup boundary.** Run Debug checks and separate forced
-  collection fixtures in Release. Measure hit, empty, collision and
-  tombstone rates on mixed walks before tuning capacity or adding rebuilds.
+- [x] **Connect static adapter lookup.** The linked range precedes slab
+  lookup. [Map tests](../tests/test_jit_code_object.cpp) check every
+  extension return label without a slab and exercise a cache collision
+  followed by JIT code reclamation.
+- [x] **Integrate static adapters.** [Interpreter tests](../tests/test_interpreter.cpp)
+  exercise wide calls, native cleanup and exception conversion on both
+  ports. [Native module tests](../tests/test_native_module_build.cpp)
+  check handle repair across re-entry. [Compiled calls](../tests/test_aarch64_execution.cpp)
+  exercise AArch64 register arguments through collection and exceptions.
+- [x] **Verify the lookup boundary.** Run Debug checks and separate forced
+  collection fixtures in Release.
+- [ ] Measure hit, empty, collision and tombstone rates on mixed walks
+  before tuning capacity or adding rebuilds.
 
 AArch64 emits maps for [polls](jit-reference-maps.md#executable-integration)
 and [managed calls](jit-reference-maps.md#managed-call-continuations).
-Collecting native calls still require separate execution work.
-A missing map at a known adapter or compiled safepoint is an invariant failure.
+Compiled callers reach native adapters through managed calls. Emission
+of `NativeCallWithRefMap` remains separate work. A missing map at a known
+extension call or compiled safepoint is an invariant failure.

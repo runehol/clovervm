@@ -118,15 +118,24 @@ fixed binder copies the prepared values without repeating lookup or
 Python argument adaptation. Native code-object entry creates a function
 and uses the ordinary native entry adapter.
 
-### Native Function Thunks
+### Native function entries
 
-Python-visible native implementations are represented through managed
-`Function` entry. Their thunk frames receive parameters through the same `p`
-slots, then cross to native execution through the native/managed boundary.
+The [native function factory](../src/object_model/native_function.cpp)
+creates a collectible `Function` with a stable, collectible `CodeObject`.
+The function traces its code object. The code object stores the binding
+signature, native target and entry addresses. It has no bytecode or
+source offsets. Explicit JIT compilation returns `NoBytecode`.
 
-The number of intrinsic helper variants and their concrete bytecodes are not
-part of this calling convention. Adding a helper arity does not change the
-managed frame contract.
+Binding still applies defaults and keyword remapping before dispatch.
+The factory selects a linked entry for the bound arity (zero through
+seven). Both interpreter ports use the bound argument vector. Compiled
+AArch64 callers use [dedicated register entries](aarch64-jit-calling-convention.md#cross-engine-calls).
+
+Intrinsics receive the thread and borrowed values. Extensions receive a
+context and [handles to writable cells](indirect-native-handles.md#managed-frame-storage).
+An adapter resolves its result and enters the exception search at its
+own frame if it receives a marker. Internal bytecode bodies such as
+dictionary helpers can still embed `CallIntrinsicN`.
 
 ## Return
 
@@ -138,7 +147,8 @@ PC and active dispatch table and polls before dispatch. This works whether
 the callee kept its parameter vector or released it on compiled entry.
 
 A failed call follows the [exception search](single-stack-interpreter.md#interpreted-catch-transfer).
-Native adapters return the exception marker to C++ with the exception pending.
+When C++ calls Python, the native-to-managed entry adapter returns the
+exception marker to C++ with the exception pending.
 
 ## Threaded Interpreter State
 
