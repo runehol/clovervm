@@ -148,8 +148,8 @@ predates that additional test.
   into the runtime for both JIT-enabled and interpreter-only builds.
 - [x] Implement the [shared range index](jit-reference-map-lookup.md#shared-executable-range-lookup).
   Use it in the VM to locate JIT code cache slabs by PC.
-- [ ] Use the same index in each slab to locate compiled versions by PC.
-  Remove a version from its slab before freeing its metadata.
+- [x] Use the same index in each slab to locate a `JitCodeObject` by PC.
+  Remove the object from its slab before freeing its metadata.
 - [ ] Connect the uncached path. Check the linked adapter range directly
   before slab lookup. Share compiled code resolution with future exception
   table lookup while keeping table searches and fast paths separate.

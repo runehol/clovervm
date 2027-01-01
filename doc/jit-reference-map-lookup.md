@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Design |
 | Status | Proposed |
-| Implementation | Partial. The runtime builds and reads packed maps and indexes JIT slabs per VM. Static adapter lookup, compiled version lookup and caching are planned. |
+| Implementation | Partial. The runtime builds and reads packed maps and indexes JIT slabs and their live `JitCodeObject`s. Uncached map lookup and caching are planned. |
 | Scope | Shared executable range lookup, exact reference maps and cache invalidation for static adapters and JIT code |
 | Owning layers | The runtime owns map construction, lookup and the per-VM cache. Assembly supplies adapter labels. Each JIT code object owns its compiled maps. |
-| Validated against | `9240a547` (2027-01-01) |
+| Validated against | `374ae3ba` (2027-01-01) |
 | Supersedes | N/A |
 
 Given a return PC, the stack walker needs either a pointer to a complete
@@ -26,7 +26,7 @@ object to read a map.
 | Source | Executable range | Map storage | Setup |
 |---|---|---|---|
 | Static adapters | Linked assembly between start and end symbols | Immutable runtime table built from linked labels | Once per VM before the first adapter call |
-| JIT | Executable slab containing compiled versions | Immutable table owned by each `JitCodeObject` | Slab creation and version publication |
+| JIT | Executable slab containing compiled versions | Immutable table owned by each `JitCodeObject` | Slab creation and `JitCodeObject` construction |
 
 Build intrinsic and extension adapters alongside each port’s
 [runtime assembly](../src/CMakeLists.txt#L478), including x86-64 and
@@ -73,14 +73,20 @@ to reject gaps.
 | Index owner | Range | Result |
 |---|---|---|
 | `VirtualMachine` | Full executable address span of a JIT slab | Borrowed `CodeCacheSlab *` |
-| `CodeCacheSlab` | `[start, start + encoded_code_size)` | Weak reference to the exact `JitCodeObject` |
+| `CodeCacheSlab` | `[start, start + encoded_code_size)` | Borrowed `const JitCodeObject *` |
 
 The [VM creates a code cache per thread](../src/runtime/virtual_machine.cpp#L729).
 Each regular thread cache registers the full slab once at its executable
 address and removes it at destruction. Separate writable aliases and the
 private AArch64 helper cache stay outside the index. A constant pool,
-padding or unused capacity can resolve to a slab. The per-slab index will
-find no compiled version there.
+padding or unused capacity can resolve to a slab. The
+[per-slab index](../src/jit/code_cache_slab.h) returns no object there.
+
+[Construction](../src/jit/jit_code_object.cpp#L50) registers the encoded
+instruction range after executable publication and before installation on
+a `CodeObject`. The slab borrows stable pointers without tracing them.
+Construction and native destruction both find the slab through the owning
+VM using the entry PC. The object stores neither pointer.
 
 The uncached reference map lookup will first check whether the PC falls
 between the linked adapter start (inclusive) and end (exclusive). If so,
@@ -88,7 +94,7 @@ search the adapter table directly. Only PCs outside that range need a
 slab lookup. Static adapters require no slab index entries.
 
 **Resolve the code containing the PC before selecting a metadata table.**
-A compiled PC identifies its own version even after replacement. Reference
+A compiled PC identifies its own live `JitCodeObject`. Reference
 map lookup searches that version's or adapter's table for the exact return
 PC without adjustment. Exception lookup can reuse the same range searches
 and apply its own handler selection rules. Its fast path is separate.
@@ -134,8 +140,9 @@ Failed registration must leave no dangling pointers. Initialize the adapter
 table and cache its PCs before the first adapter call. Keep the table alive
 while its maps are reachable and include its PCs in every cache rebuild.
 
-During [JitCodeObject destruction](../src/jit/jit_code_object.cpp#L41),
-remove the version from the slow path. Walk its own index and replace each
+During [JitCodeObject destruction](../src/jit/jit_code_object.cpp#L55),
+the hook removes the object from its slab. Once the cache exists, walk
+the object's reference map entries and replace each
 matching `(pc, header address)` pair with a tombstone before freeing storage.
 Leave other pairs untouched. Keep the indexes available through heap teardown,
 following the [VM's code cache destruction order](../src/runtime/virtual_machine.h#L581).
@@ -168,9 +175,12 @@ begins once reclamation is permitted.
   slabs from multiple thread caches. Tests cover
   [range boundaries and overlap](../tests/test_machine_address_range_index.cpp)
   and [aliases, teardown and VM isolation](../tests/test_code_cache.cpp).
-- [ ] **Reuse the index in each slab.** Register compiled versions and
-  remove them on destruction. Test the last instruction, failed publication,
-  replacement, removal in either order and VM teardown.
+- [x] **Reuse the index in each slab.** Register each `JitCodeObject` and
+  remove it on destruction. Tests cover [encoded bounds and collection
+  in either order](../tests/test_jit_code_object.cpp) and
+  [failed publication](../tests/test_code_cache.cpp).
+- [ ] When `CodeObject` supports replacing installed code, verify that the
+  previous object remains discoverable while live.
 - [ ] **Connect uncached lookup.** Check the linked adapter range directly
   before looking up a slab. Resolve compiled versions independently of map
   presence. Test a PC with no map in a known version, an empty map
