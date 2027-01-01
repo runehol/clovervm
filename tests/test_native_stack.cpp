@@ -130,6 +130,43 @@ TEST(NativeStack, RewritesBothFramesAndSkipsPadding)
     }
 }
 
+TEST(NativeStack, AssociatesEachReturnPcWithItsCaller)
+{
+    alignas(FrameAlignmentBytes) Value stack[12]{};
+    Value *inner = stack + 2;
+    Value *middle = stack + 6;
+    Value *outer = stack + 10;
+    inner[0] = encode_frame_payload_ptr(middle);
+    inner[1] = encode_frame_payload_ptr(&cl_recursive_return);
+    middle[0] = encode_frame_payload_ptr(outer);
+    middle[1] = encode_frame_payload_ptr(&cl_interpreter_resume);
+    outer[0] = encode_frame_payload_ptr(std::end(stack));
+    outer[1] = encode_frame_payload_ptr(&cl_outermost_return);
+
+    NativeStackWalk walk{inner, &cl_interpreter_marker,
+                         reinterpret_cast<uintptr_t>(stack)};
+    const char *sites[] = {&cl_interpreter_marker, &cl_recursive_return,
+                           &cl_interpreter_resume};
+    size_t count = 0;
+    walk.visit_frames(
+        [&](Value *fp, const char *site, const Value *lower, Value *previous) {
+            ASSERT_LT(count, std::size(sites));
+            EXPECT_EQ(inner + 4 * count, fp);
+            EXPECT_EQ(sites[count], site);
+            EXPECT_EQ(fp - 2, lower);
+            EXPECT_EQ(fp == outer ? std::end(stack) : fp + 4, previous);
+            ++count;
+        });
+    EXPECT_EQ(count, 3u);
+
+    count = 0;
+    walk.visit_interpreted_frames([&](Value *fp, const Value *, const Value *) {
+        EXPECT_EQ(count == 0 ? inner : outer, fp);
+        ++count;
+    });
+    EXPECT_EQ(count, 2u);
+}
+
 TEST(NativeStackDeathTest, RejectsBrokenLinks)
 {
     alignas(FrameAlignmentBytes) Value record[4];
