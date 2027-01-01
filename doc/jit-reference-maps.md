@@ -7,15 +7,13 @@
 | Implementation | Partial |
 | Scope | Writable roots at explicit compiled polls and in callers suspended at collecting calls |
 | Owning layers | Lowering assigns map IDs. Allocation publication selects roots. Materialization resolves locations. AArch64 binds continuations. Each JIT code object owns its table. |
-| Validated against | `eb005a57` (2027-01-01) |
+| Validated against | `3d756297` (2027-01-01) |
 | Supersedes | N/A |
 
-**Implemented through the shared AArch64 poll stub.** The compiler builds precise maps for
-explicit polls and collecting calls through Machine IR. The AArch64 backend
-can bind a map to a return address and publish the table with the code.
-The emitter still rejects instructions that can enter a safepoint, so
-production tables are empty. [Executable integration](#executable-integration)
-describes the scanner and the remaining work to stop and resume compiled code.
+**AArch64 executes explicit IR polls.** The backend publishes a map at
+each poll's machine continuation. [Execution tests](#executable-integration)
+exercise relocation and resume. The bytecode translator does not yet
+insert polls. Collecting calls have maps through Machine IR only.
 
 A reference map lists the **writable cells the collector must repair**
 at one compiled stop. If a value moves, the next instruction that uses
@@ -686,7 +684,7 @@ observer, the [compiler](../src/jit/jit_compiler.cpp) calls
 Unsupported input returns a compilation error so execution can fall
 back to the interpreter. A native call with eight explicit arguments
 fails constraint construction with `UnsupportedNativeCallArity`. Emitter
-preflight rejects mapped instructions with
+preflight rejects mapped calls with
 `JitCodeError::UnsupportedInstruction` in both Debug and Release.
 
 A broken compiler invariant is fatal. The scanner checks each site's
@@ -832,6 +830,19 @@ from a hand-assembled caller inside a managed entry. A full collection
 marks the caller's exact code object and moves three independent objects.
 The caller resumes with the forwarded addresses in `x0`, `x24` and `fp[-1]`.
 
+For an explicit `PollWithRefMap`, the [emitter](../src/jit/aarch64_cfg_emitter.cpp)
+requires a frame to preserve the incoming LR. It loads the VM's pending
+byte with `adrp` and `ldrb`, using absolute moves for an out-of-range
+page. The byte load mirrors the relaxed runtime check. A `cbz` skips
+the call when the byte is clear. Its target also names the return PC
+of the slow call. The emitter resolves that label after layout so a
+far call or a constant pool retry still gives the exact map key.
+
+A compiled test returns a live parameter across a poll. It checks that
+a clear flag skips the stub, a pending request clears, and a full
+collection repairs the returned pointer. A separate encoding test
+checks distinct continuations for two far calls after a pool retry.
+
 The next target is [a compiler-generated loop poll](#first-executable-poll).
 Direct managed calls, fused closure entry and native reentry are separate
 extensions.
@@ -866,8 +877,8 @@ Both types of stop use the same [binding mechanism](#registering-continuations).
   address written to `x30` by `bl` or `blr`. If an adapter subsequently
   calls native code, retain the original compiled continuation.
 - **Poll.** Give each slow path a call to the shared save stub. Bind the
-  label immediately after that call, before branching back to the fast
-  path. The stub captures its incoming link before making another call.
+  label immediately after that call, where the fast path rejoins.
+  The stub captures its incoming link before making another call.
   The shared stub's own runtime return PC cannot distinguish poll sites.
   Preserve the function's incoming return address separately, including
   in a function whose only machine call is the poll slow path.
@@ -887,43 +898,14 @@ Both types of stop use the same [binding mechanism](#registering-continuations).
 
 ### First executable poll
 
-The [existing visibility invariant](jit-register-allocation.md#frame-visibility-at-safepoints)
-keeps raw spills invisible to GC until the frame returns or completes
-recovery. A continuing poll changes that invariant. The first compiler-generated
-poll test must collect inside a loop and resume in the same compiled activation
-with a relocated object.
-
-1. **Emit the poll.** Insert `Poll` in the
-   [translator](../src/jit/core_bytecode_translator.cpp) at `LoopJump`,
-   `LoopJumpIfTrue` and `LoopJumpIfFalse`, before guard or branch lowering.
-   Loop depth alone cannot identify these sites. Cover both outcomes of
-   conditional jumps. Extend the [frame decision](../src/jit/aarch64_cfg_emitter.cpp)
-   to treat `PollWithRefMap` as a potential call. Emit the slow call
-   and bind its continuation before branching back to the fast path.
-   Preserve allocatable registers and outgoing slots.
-2. **Publish a compiled stop.** Preserve the managed FP and machine
-   continuation in the native chain for the [published walk](../src/runtime/thread_state.cpp).
-   Save the GPRs in the stopped thread's
-   [transition register file](../src/jit/transition_executor.h).
-   Prevent nested transitions or scratch use from overwriting the
-   register image until restoration completes.
-3. **Walk and resume.** The [frame visitor](../src/memory/managed_frame_roots.h)
-   scans mapped spills and incoming parameters. At a poll it also scans
-   mapped outgoing cells and saved GPRs.
-   Pass their actual addresses as [`HeapReferenceSlot`](../src/memory/heap_reference_slot.h)
-   views. Never run the interpreter locals or continuation scan over raw
-   spills. Use the returned owner to keep the active compiled object
-   alive and follow the native record to the caller. A standalone test
-   frame outside the thread's managed stack requires its own valid
-   publication protocol before it may execute a collecting poll.
-
-On the fast path, continue in compiled code. On the slow path, save all
-allocator-visible GPRs and the live SIMD widths before runtime work, using
-reserved scratch registers for the request test and stub dispatch. A poll
-has no result to replace the interpreter accumulator. In particular,
-`x20` and `x24` may both contain ordinary allocated values. Restore them
-from the repaired image. The slow path must service the VM's pending
-request without converting the machine PC to a bytecode offset.
+The next step is automatic placement. Insert `Poll` in the
+[translator](../src/jit/core_bytecode_translator.cpp) at `LoopJump`,
+`LoopJumpIfTrue` and `LoopJumpIfFalse`, before guard or branch lowering.
+Loop depth alone cannot identify these sites. Cover both outcomes of
+conditional jumps. The [shared stub](aarch64-jit-calling-convention.md#shared-poll-stub)
+and frame walker already support continuing in the same activation.
+A standalone frame outside the thread's managed stack still requires
+a valid publication protocol before it can execute a collecting poll.
 
 Exercise a conditional loop with a request raised during compiled
 execution. Make both the taken and fall-through cases consume relocated values. Check

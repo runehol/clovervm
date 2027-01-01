@@ -219,6 +219,6 @@ object's maps only once reclamation is permitted.
   collection fixtures in Release. Measure hit, empty, collision and
   tombstone rates on mixed walks before tuning capacity or adding rebuilds.
 
-The emitter continues to reject collecting instructions throughout these
-steps. Enabling compiled calls and polls requires separate execution work.
+AArch64 emits maps for [explicit polls](jit-reference-maps.md#executable-integration).
+Collecting calls still require separate execution work.
 A missing map at a known adapter or compiled safepoint is an invariant failure.

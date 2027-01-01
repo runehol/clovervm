@@ -172,9 +172,11 @@ predates that additional test.
   Verify register preservation and [moving collection through a generated
   caller](../tests/test_aarch64_execution.cpp), including owner tracing
   and repair of caller-saved, callee-saved and stack roots.
-- [ ] Emit compiler-generated polls with writable roots and a preserved
-  return address. Inspect a straight-line non-allocating leaf for zero
-  polls and a looping leaf for backedge polls only.
+- [x] Emit explicit AArch64 `PollWithRefMap` instructions. Verify exact
+  continuations after relaxation and pool retry, the clear and pending
+  paths, and return of a relocated parameter after full collection.
+- [ ] Insert polls during bytecode translation. Inspect a straight-line
+  non-allocating leaf for zero polls and a looping leaf for backedge polls only.
 - [ ] Run the [code lifetime test](single-stack-interpreter.md#verification).
   Replace a suspended version and collect at a compiled safepoint. Check
   that its PC still resolves until the version becomes unreachable.

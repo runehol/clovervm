@@ -551,9 +551,10 @@ dictionary. Compilation can also leave a request pending.
 
 **Pending collection does not affect tier selection.** No call instruction,
 reservation stub, binder or transfer stub services a safepoint. Interpreted
-entry polls after initialization and any compilation. Generated code cannot
-yet service a poll. The interpreter polls on return or side exit with its
-frame restored and the result in the accumulator.
+entry polls after initialization and any compilation. AArch64 can service
+explicit IR polls. The bytecode translator does not yet insert them.
+The interpreter polls on return or side exit with its frame restored
+and the result in the accumulator.
 
 Stage 4 introduces compiled entry and return polls. A proven non-allocating
 leaf can omit both. A straight-line leaf needs no polls. A looping leaf
@@ -926,7 +927,7 @@ record. Reload repaired values after re-entry.
 Each [`JitCodeObject`](../src/jit/jit_code_object.h) owns a frame layout
 and a [return-PC reference map table](../src/runtime/reference_map_table.h).
 The table identifies roots within a known version. The [AArch64 emitter](../src/jit/aarch64_cfg_emitter.cpp)
-currently rejects instructions that require a reference map.
+binds maps for explicit polls and still rejects collecting calls.
 
 The [VM lookup](jit-reference-map-lookup.md) returns the exact owner
 with the map. The index and cache hold borrowed pointers.

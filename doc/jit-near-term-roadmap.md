@@ -41,11 +41,10 @@ uses loop backedges to compute block depths for register allocation.
 It still lowers the jumps to branches without compiled polls. A long
 compiled loop can delay service.
 
-The compiler builds [reference maps](jit-reference-maps.md)
-for explicit polls through Machine IR. The next runtime boundary is
-[resuming the same compiled frame](jit-reference-maps.md#first-executable-poll).
-On the slow path, publish the frame, service the request and reload
-repaired roots. A poll needs no side exit.
+AArch64 emits [explicit IR polls](jit-reference-maps.md#executable-integration)
+and resumes the same compiled frame with repaired roots after collection.
+The next step is [placing polls on loop backedges](jit-reference-maps.md#first-executable-poll)
+and exercising both outcomes of conditional jumps.
 
 Insert polls at the three loop-jump sites once the runtime can scan the
 stopped frame. Force relocation and check both outcomes of conditional

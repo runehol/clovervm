@@ -283,12 +283,12 @@ marker and dispatch state. Caller cleanup works for every supported arity.
 ## Safepoints and Side Exits
 
 Interpreted `Enter` polls after initializing the frame. Compiled entry
-bypasses that instruction. Today a request waits for a poll after return
-or recovery. On a side exit, the transition executor restores the logical
+bypasses that instruction. In translated code a request waits for a poll
+after return or recovery. On a side exit, the transition executor restores the logical
 frame state and clears below-FP padding and continuation slots omitted
 from the snapshot before the interpreter can poll.
 
-The [proposed compiled poll](jit-reference-maps.md#first-executable-poll)
+The [explicit IR poll](jit-reference-maps.md#executable-integration)
 uses the reference map for its machine continuation and resumes in the
 same activation. A failed call guard uses its own snapshot to reconstruct
 the interpreter state. The two operations have independent metadata.
