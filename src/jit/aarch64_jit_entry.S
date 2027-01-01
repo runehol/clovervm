@@ -63,6 +63,39 @@ vector_entry CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_4), 4
 vector_entry CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_6), 6
 vector_entry CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_8), 8
 
+// x20 is the function. Rebuild the bound vector below any overflow
+// arguments and forward the compiled caller's link to interpreter entry.
+.macro interpreter_entry name, count
+    .globl \name
+#if defined(__APPLE__)
+    .private_extern \name
+#else
+    .hidden \name
+#endif
+\name:
+    ldr x24, [x20, #CL_FUNCTION_CODE_OBJECT]
+    .if \count
+    sub sp, sp, #(\count * 8)
+    stp x0, x1, [sp]
+    .endif
+    .if \count >= 4
+    stp x2, x3, [sp, #16]
+    .endif
+    .if \count >= 6
+    stp x4, x5, [sp, #32]
+    .endif
+    .if \count >= 8
+    stp x6, x7, [sp, #48]
+    .endif
+    b CL_ASM_SYMBOL(cl_interpreter_enter)
+.endm
+
+interpreter_entry CL_ASM_SYMBOL(cl_aarch64_jit_tail_enter_interpreter_0), 0
+interpreter_entry CL_ASM_SYMBOL(cl_aarch64_jit_tail_enter_interpreter_2), 2
+interpreter_entry CL_ASM_SYMBOL(cl_aarch64_jit_tail_enter_interpreter_4), 4
+interpreter_entry CL_ASM_SYMBOL(cl_aarch64_jit_tail_enter_interpreter_6), 6
+interpreter_entry CL_ASM_SYMBOL(cl_aarch64_jit_tail_enter_interpreter_8), 8
+
 // The cold block has reserved both layouts and set x21 to the destination
 // FP. Preserve the register file until the parallel moves consume it.
 .globl CL_ASM_SYMBOL(cl_aarch64_jit_side_exit)

@@ -18,6 +18,9 @@ namespace cl::jit
     MachineAddress
     select_aarch64_interpreter_tail_jit_entry_thunk(uint32_t logical_arity);
 
+    MachineAddress
+    select_aarch64_jit_tail_interpreter_entry_thunk(uint32_t logical_arity);
+
     MachineAddress aarch64_jit_side_exit_target();
 
 }  // namespace cl::jit

@@ -14,6 +14,12 @@ namespace cl::jit
 #if defined(__aarch64__)
     extern "C" void cl_aarch64_jit_side_exit();
 
+    extern "C" void cl_aarch64_jit_tail_enter_interpreter_0();
+    extern "C" void cl_aarch64_jit_tail_enter_interpreter_2();
+    extern "C" void cl_aarch64_jit_tail_enter_interpreter_4();
+    extern "C" void cl_aarch64_jit_tail_enter_interpreter_6();
+    extern "C" void cl_aarch64_jit_tail_enter_interpreter_8();
+
     extern "C" PRESERVE_NONE Value cl_aarch64_interpreter_tail_enter_jit_0(
         Value, Value *, const uint8_t *, void *, CodeObject *, ThreadState *);
     extern "C" PRESERVE_NONE Value cl_aarch64_interpreter_tail_enter_jit_2(
@@ -51,6 +57,29 @@ namespace cl::jit
                 return thunk_address(&cl_aarch64_interpreter_tail_enter_jit_6);
             default:
                 return thunk_address(&cl_aarch64_interpreter_tail_enter_jit_8);
+        }
+#else
+        (void)logical_arity;
+        return MachineAddress::null();
+#endif
+    }
+
+    MachineAddress
+    select_aarch64_jit_tail_interpreter_entry_thunk(uint32_t logical_arity)
+    {
+#if defined(__aarch64__)
+        switch(aarch64_entry_stack_adjustment_slots(logical_arity))
+        {
+            case 0:
+                return thunk_address(&cl_aarch64_jit_tail_enter_interpreter_0);
+            case 2:
+                return thunk_address(&cl_aarch64_jit_tail_enter_interpreter_2);
+            case 4:
+                return thunk_address(&cl_aarch64_jit_tail_enter_interpreter_4);
+            case 6:
+                return thunk_address(&cl_aarch64_jit_tail_enter_interpreter_6);
+            default:
+                return thunk_address(&cl_aarch64_jit_tail_enter_interpreter_8);
         }
 #else
         (void)logical_arity;
