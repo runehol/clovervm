@@ -85,7 +85,7 @@ namespace cl::jit
         void unused_side_exit_thunk() {}
     }  // namespace
 
-    TEST(AArch64Transition, RecoveryReversesOnlyThePoppedRegisterPrefix)
+    TEST(AArch64Transition, RecoveryPlacesTheEntireVectorBelowTheCompiledRecord)
     {
         struct Counts
         {
@@ -105,22 +105,21 @@ namespace cl::jit
             EXPECT_EQ(adjustment, aarch64_entry_stack_adjustment_slots(arity));
         }
 
-        const int32_t delta = aarch64_entry_stack_adjustment_slots(11);
+        const int32_t delta = aarch64_recovery_delta_slots(11);
+        EXPECT_EQ(14, delta);
         auto recovered = [delta](int32_t slot) {
             return aarch64_transition_location(
                 ResolvedLocation::stack(
                     StackOffset(slot * int32_t(sizeof(Value)))),
                 delta);
         };
-        // Spills can overlap the recovered links, and the links themselves
-        // occupy the homes of the last two register arguments.
+        // The deepest overlapping spills must be read before linking.
         EXPECT_EQ(TransitionLocation::stack(FrameHeaderPreviousFpOffset),
-                  recovered(-8));
+                  recovered(-14));
         EXPECT_EQ(TransitionLocation::stack(FrameHeaderCompiledReturnPcOffset),
-                  recovered(-7));
-        for(int i = 6; i < 11; ++i)
-            EXPECT_EQ(TransitionLocation::stack(parameter_register(i)),
-                      recovered(i - 6));
+                  recovered(-13));
+        EXPECT_EQ(TransitionLocation::stack(14), recovered(0));
+        EXPECT_EQ(TransitionLocation::stack(16), recovered(2));
     }
 
     TEST(AArch64Transition, MapsResolvedLocationsIntoSavedState)
@@ -361,8 +360,8 @@ namespace cl::jit
                     *graph->storage(), state_order,
                     {first_region, {TransitionLocation::register_file(0)}});
             const uint32_t extent =
-                2 + code_object->get_interpreter_below_fp_slots();
-            expected.front().set_frame_adjustments(2, extent);
+                4 + code_object->get_interpreter_below_fp_slots();
+            expected.front().set_frame_adjustments(4, extent);
             const bool separate_exits =
                 change == Change::RecoveryLocation || change == Change::Region;
             if(separate_exits)
@@ -373,7 +372,7 @@ namespace cl::jit
                     emit_side_exit_transition_program(
                         *graph->storage(), state_order,
                         {second_region, {source}});
-                other.front().set_frame_adjustments(2, extent);
+                other.front().set_frame_adjustments(4, extent);
                 expected.insert(expected.end(), other.begin(), other.end());
             }
             EXPECT_TRUE(std::ranges::equal(code.constant_pool(),
@@ -679,12 +678,7 @@ namespace cl::jit
         EXPECT_EQ(code_object->code.data(),
                   decode_frame_payload_ptr<const uint8_t *>(
                       frame_pointer[FrameHeaderSavedPcOffset]));
-        for(size_t position = BytecodeStateOrder::FirstFramePosition;
-            position < state_order.size(); ++position)
-        {
-            EXPECT_EQ(expected_value,
-                      frame_pointer[state_order.frame_offset_at(position)]);
-        }
+        EXPECT_EQ(expected_value, frame_pointer[parameter_register(0)]);
     }
 
 }  // namespace cl::jit

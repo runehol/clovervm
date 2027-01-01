@@ -13,6 +13,7 @@
 #include "runtime/thread_state.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <utility>
 
 namespace cl::jit
@@ -22,11 +23,22 @@ namespace cl::jit
                      const JitCompilerOptions &options)
     {
         // A binary side exit can carry the entire bytecode state after its
-        // two inputs. This bound also keeps both FP displacements in int16_t.
+        // two inputs.
         constexpr size_t max_state =
             Instruction::OperandCountMask -
             AddSMIWithSideExitInstruction::side_exit_arguments_operand_index;
         if(BytecodeStateOrder(code_object).size() > max_state)
+        {
+            return Result<JitCodeObject *, JitCompilationError>::error(
+                RegisterAllocationError::UnsupportedRecoveryFrame);
+        }
+        // Incoming stack sources are addressed from the recovered FP,
+        // across the argument vector and both machine records.
+        const uint32_t arity = code_object.function_signature.n_parameters;
+        const uint32_t last_source = aarch64_recovery_delta_slots(arity) +
+                                     FrameAboveFpSlots +
+                                     aarch64_stack_parameter_count(arity) - 1;
+        if(!std::in_range<int16_t>(last_source))
         {
             return Result<JitCodeObject *, JitCompilationError>::error(
                 RegisterAllocationError::UnsupportedRecoveryFrame);

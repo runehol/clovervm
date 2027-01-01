@@ -15,6 +15,13 @@ namespace cl::jit
             aarch64_register_parameter_count(arity));
     }
 
+    // Leave the compiled record in place as the adapter frame. The new
+    // interpreter record and its full argument vector sit below it.
+    constexpr uint32_t aarch64_recovery_delta_slots(uint32_t arity)
+    {
+        return FrameAboveFpSlots + round_up_to_abi_alignment(arity);
+    }
+
     MachineAddress
     select_aarch64_interpreter_tail_jit_entry_thunk(uint32_t logical_arity);
 

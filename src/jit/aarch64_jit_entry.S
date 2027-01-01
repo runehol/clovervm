@@ -192,8 +192,10 @@ CL_ASM_SYMBOL(cl_aarch64_jit_side_exit):
     mov x2, x21  // Value * for the destination interpreter frame
     bl CL_ASM_SYMBOL(cl_execute_transition_program)
 
-    // Resume exactly as after a return: x0 is the tagged accumulator
-    // and the recovered frame supplies the caller link, code and PC.
+    // Spills overlapping the new record have now been consumed. Link to
+    // the compiled record as if the adapter had called cl_interpreter_enter.
+    adr x9, CL_ASM_SYMBOL(cl_resume_jit_from_interpreter)
+    stp x29, x9, [x21]
     mov x29, x21
     b CL_ASM_SYMBOL(cl_interpreter_resume)
 

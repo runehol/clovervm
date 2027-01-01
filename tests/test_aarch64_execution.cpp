@@ -231,9 +231,9 @@ namespace cl::jit
             // Reserve the future interpreter frame while poisoning it.
             const uint32_t below =
                 code.get_interpreter_below_fp_slots() * sizeof(Value);
-            const uint32_t reserve =
-                below + (FrameAboveFpSlots + code.get_padded_n_parameters()) *
-                            sizeof(Value);
+            const uint32_t reserve = below + (2 * FrameAboveFpSlots +
+                                              code.get_padded_n_parameters()) *
+                                                 sizeof(Value);
             assembler.emit_arithmetic_imm12(ArithmeticOp::Sub, xsp, xsp,
                                             reserve);
             assembler.emit_arithmetic_imm12(ArithmeticOp::Add, XRegister(21),
@@ -1684,7 +1684,8 @@ def delete_equality():
         CodeObject *outer = fixture.code_object(L"outer");
         constexpr int32_t spill_slots = 32;
         constexpr int32_t offset = -spill_slots * int32_t(sizeof(Value));
-        ASSERT_GT(spill_slots, outer->get_padded_n_parameters() +
+        ASSERT_GT(spill_slots, FrameAboveFpSlots +
+                                   outer->get_padded_n_parameters() +
                                    outer->get_interpreter_below_fp_slots());
 
         // Force a live source below the recovered frame without depending on
@@ -1759,7 +1760,7 @@ def delete_equality():
         PublishedCode compiled = std::move(emission).value();
         const auto *header = reinterpret_cast<const TransitionInstruction *>(
             compiled.constant_pool().data());
-        EXPECT_EQ(2u, header->fp_delta_slots());
+        EXPECT_EQ(4u, header->fp_delta_slots());
         EXPECT_EQ(spill_slots, header->recovery_frame_slots());
         outer->publish_jit_code(thread->make_internal_raw<JitCodeObject>(
             thread->get_machine(), outer, compiled.code(),
@@ -2560,6 +2561,18 @@ def augmented_xor_immediate(a):
                   std::get<RegisterAllocationError>(result.error()));
     }
 
+    TEST(AArch64Execution, DeclinesUnencodableRebasedStackArgument)
+    {
+        cl::test::VmTestContext context;
+        CodeObject *code = context.compile_file(L"pass\n");
+        // The snapshot fits, but the last incoming argument is at slot 32770.
+        code->function_signature.n_parameters = 16387;
+        auto result = compile_jit_code(*context.thread(), *code);
+        ASSERT_FALSE(result);
+        EXPECT_EQ(RegisterAllocationError::UnsupportedRecoveryFrame,
+                  std::get<RegisterAllocationError>(result.error()));
+    }
+
     TEST(AArch64Execution, DeclinesOversizedCombinedRecoveryState)
     {
         cl::test::VmTestContext context;
@@ -2962,11 +2975,16 @@ def run(fail):
                 {
                     EXPECT_EQ(Value::not_present(), *slot);
                 }
-                Value *adapter = decode_frame_payload_ptr<Value *>(
+                Value *bridge = decode_frame_payload_ptr<Value *>(
                     fp[FrameHeaderPreviousFpOffset]);
-                ASSERT_EQ(&cl_resume_interpreter_from_jit,
+                ASSERT_EQ(&cl_resume_jit_from_interpreter,
                           decode_frame_payload_ptr<const char *>(
                               fp[FrameHeaderCompiledReturnPcOffset]));
+                Value *adapter = decode_frame_payload_ptr<Value *>(
+                    bridge[FrameHeaderPreviousFpOffset]);
+                ASSERT_EQ(&cl_resume_interpreter_from_jit,
+                          decode_frame_payload_ptr<const char *>(
+                              bridge[FrameHeaderCompiledReturnPcOffset]));
                 Value *caller_fp = decode_frame_payload_ptr<Value *>(
                     adapter[FrameHeaderPreviousFpOffset]);
                 auto *caller = caller_fp[FrameHeaderCodeObjectOffset]
@@ -2980,7 +2998,8 @@ def run(fail):
                 Value *caller_low =
                     caller_fp - caller->get_interpreter_below_fp_slots();
                 EXPECT_EQ(code->interpreter_frame_pointer(caller_low), adapter);
-                EXPECT_EQ(code->interpreter_frame_pointer(adapter), fp);
+                EXPECT_EQ(adapter - FrameAboveFpSlots, bridge);
+                EXPECT_EQ(code->interpreter_frame_pointer(bridge), fp);
                 EXPECT_TRUE(caller_fp[FrameHeaderContinuationOffset].is_smi());
                 EXPECT_EQ(caller_fp[parameter_register(0)],
                           caller_fp[FrameHeaderSavedOperandOffset]);
@@ -4250,11 +4269,16 @@ def caller():
                        Bytecode(code->code[offset]) != Bytecode::LdaGlobalTo)
                         return;
                     ++state.exits;
-                    Value *adapter = decode_frame_payload_ptr<Value *>(
+                    Value *bridge = decode_frame_payload_ptr<Value *>(
                         fp[FrameHeaderPreviousFpOffset]);
-                    ASSERT_EQ(&cl_resume_interpreter_from_jit,
+                    ASSERT_EQ(&cl_resume_jit_from_interpreter,
                               decode_frame_payload_ptr<const char *>(
                                   fp[FrameHeaderCompiledReturnPcOffset]));
+                    Value *adapter = decode_frame_payload_ptr<Value *>(
+                        bridge[FrameHeaderPreviousFpOffset]);
+                    ASSERT_EQ(&cl_resume_interpreter_from_jit,
+                              decode_frame_payload_ptr<const char *>(
+                                  bridge[FrameHeaderCompiledReturnPcOffset]));
                     Value *caller_fp = decode_frame_payload_ptr<Value *>(
                         adapter[FrameHeaderPreviousFpOffset]);
                     ASSERT_EQ(state.caller,
@@ -4262,7 +4286,8 @@ def caller():
                                   .get_ptr<CodeObject>());
                     Value *low = state.caller->interpreter_frame_low(caller_fp);
                     EXPECT_EQ(code->interpreter_frame_pointer(low), adapter);
-                    EXPECT_EQ(code->interpreter_frame_pointer(adapter), fp);
+                    EXPECT_EQ(adapter - FrameAboveFpSlots - 4, bridge);
+                    EXPECT_EQ(code->interpreter_frame_pointer(bridge), fp);
                     EXPECT_EQ(code->interpreter_frame_low(fp),
                               frame.frame_low());
                     // A cycle between stack arguments and an exchange across
@@ -4300,6 +4325,24 @@ def caller():
         return cl_test_call_interpreted(
             function, args.data(), code->function_signature.argument_bytes,
             code->jit_call_entry.bits(), nullptr, thread);
+    }
+
+    TEST(AArch64Execution, WideSideExitRestoresCompiledCallerStackPointer)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(
+            L"def consume(x): return x\n"
+            L"def wide(a,b,c,d,e,f,g,h,i): return consume(i)\n");
+        ASSERT_TRUE(fixture.jit_compile(L"wide"));
+        // The probe checks SP immediately after returning from the JIT entry.
+        ThreadState *thread = fixture.thread();
+        StackRoot<TValue<Function>> probe(
+            thread, make_intrinsic_function(thread->get_machine(),
+                                            call_interpreted_from_jit)
+                        .value());
+        EXPECT_EQ(Value::from_smi(9),
+                  thread->call_clovervm_function(
+                      probe.value(), fixture.function(L"wide").raw_value()));
     }
 
     TEST(AArch64Execution, JitToInterpreterRebuildsBoundVector)

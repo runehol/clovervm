@@ -472,14 +472,10 @@ namespace cl::jit
         }
     }  // namespace
 
-    // Only the register prefix was popped. Incoming stack arguments
-    // already occupy their recovered interpreter slots.
     static int32_t recovery_delta(const ControlFlowGraph &graph)
     {
         const auto &order = graph.bytecode_state_order();
-        return order
-                   ? aarch64_entry_stack_adjustment_slots(order->n_parameters())
-                   : 0;
+        return order ? aarch64_recovery_delta_slots(order->n_parameters()) : 0;
     }
 
     enum class FrameKind

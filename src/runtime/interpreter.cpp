@@ -416,14 +416,18 @@ namespace cl
 
     static Value *previous_interpreter_frame(Value *fp)
     {
-        Value *caller =
-            decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
-        const char *pc = decode_frame_payload_ptr<const char *>(
-            fp[FrameHeaderCompiledReturnPcOffset]);
-        if(classify_frame(pc) == StaticFrameKind::InterpreterToJit)
-            caller = decode_frame_payload_ptr<Value *>(
-                caller[FrameHeaderPreviousFpOffset]);
-        return caller;
+        // A side exit can leave both adapters between Python frames.
+        for(;;)
+        {
+            const char *pc = decode_frame_payload_ptr<const char *>(
+                fp[FrameHeaderCompiledReturnPcOffset]);
+            fp = decode_frame_payload_ptr<Value *>(
+                fp[FrameHeaderPreviousFpOffset]);
+            const StaticFrameKind kind = classify_frame(pc);
+            if(kind != StaticFrameKind::InterpreterToJit &&
+               kind != StaticFrameKind::JitToInterpreter)
+                return fp;
+        }
     }
 
     static ALWAYSINLINE void restore_frame_header(Value *&fp,
