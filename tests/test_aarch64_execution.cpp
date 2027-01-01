@@ -4859,6 +4859,126 @@ def consume(value): return value
         invoke(L"through_exit", 43);
     }
 
+    TEST(AArch64Execution, IndirectManagedCallRecoversSelectedClosure)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def caller(fn): pass
+def make(value):
+    def read(): return value
+    return read
+a = make(41)
+b = make(42)
+)");
+        ASSERT_EQ(fixture.code_object(L"a"), fixture.code_object(L"b"));
+        CompilationSession session{*fixture.thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        TaggedValueRef function(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        auto call = builder.emplace_instruction<IndirectManagedCallInstruction>(
+            entry, function, std::span<const TaggedValueRef>{},
+            BytecodePCOffset{7});
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(call));
+        ASSERT_NO_FATAL_FAILURE(publish_managed_caller(
+            fixture, L"caller", session, *builder.finalize()));
+
+        auto check = [&]() {
+            EXPECT_EQ(
+                Value::from_smi(41),
+                fixture.call(L"caller", fixture.function(L"a").raw_value()));
+            EXPECT_EQ(
+                Value::from_smi(42),
+                fixture.call(L"caller", fixture.function(L"b").raw_value()));
+        };
+        ASSERT_FALSE(fixture.is_jit_compiled(L"a"));
+        check();
+        ASSERT_TRUE(fixture.jit_compile(L"a"));
+        ASSERT_TRUE(fixture.is_jit_compiled(L"b"));
+        check();
+    }
+
+    TEST(AArch64Execution, DirectManagedCallKeepsExactTargetUntilCallerDies)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def loop(n, value):
+    while n:
+        n -= 1
+    return value
+loop(2, None)
+def collect(): pass
+)");
+        ThreadState *thread = fixture.thread();
+        VirtualMachine &vm = *thread->get_machine();
+        auto collect = [&] {
+            vm.request_collection(CollectionKind::Full);
+            EXPECT_EQ(Value::None(), fixture.call(L"collect"));
+            EXPECT_FALSE(vm.safepoint_requests().requested(
+                SafepointAction::ExplicitFullCollection));
+        };
+
+        auto version = compile_jit_code(*thread, *fixture.code_object(L"loop"));
+        ASSERT_TRUE(version);
+        const MachineAddress target = version.value()->entry();
+        const auto maps = version.value()->reference_maps().entries();
+        ASSERT_EQ(1u, maps.size());
+        const MachineAddress poll = maps.front().pc;
+        {
+            StackHeapRoot<JitCodeObject> caller(thread);
+            {
+                StackHeapRoot<JitCodeObject> callee(thread, version.value());
+                CompilationSession session{*thread};
+                auto builder = GraphBuilder::core(session);
+                Block *entry = builder.emplace_block();
+                TaggedValueRef n(
+                    builder.emplace_parameter<ParameterInstruction>(entry));
+                TaggedValueRef value(
+                    builder.emplace_parameter<ParameterInstruction>(entry));
+                auto call =
+                    builder.emplace_instruction<DirectManagedCallInstruction>(
+                        entry, std::array{n, value}, callee.get(),
+                        BytecodePCOffset{7});
+                builder.emplace_instruction<BareReturnInstruction>(
+                    entry, TaggedValueRef(call));
+                ControlFlowGraph *graph = builder.finalize();
+                ASSERT_TRUE(optimize_core_ir(session, *graph));
+                auto result =
+                    compile_to_aarch64(session, *graph, thread->code_cache(),
+                                       aarch64_jit_side_exit_target(), {});
+                ASSERT_TRUE(result);
+                PublishedCode code = std::move(result).value();
+                caller = thread->make_internal_raw<JitCodeObject>(
+                    &vm, nullptr, code.code(),
+                    select_aarch64_interpreter_tail_jit_entry_thunk(2),
+                    code.constant_pool(), code.tagged_value_count(),
+                    code.encoded_code_size(), code.frame_layout(),
+                    code.take_reference_maps());
+            }
+            // Only the caller owns this version. Install another version
+            // of the same source as the function's current entry.
+            ASSERT_TRUE(fixture.jit_compile(L"loop"));
+            ASSERT_NE(target, fixture.code_object(L"loop")->jit_call_entry);
+            collect();
+            ASSERT_EQ(version.value(), vm.lookup_jit_code_object(target));
+            ASSERT_EQ(version.value(), vm.lookup_reference_map(poll).owner);
+            std::array<uint64_t, MaxRegisterEntryParameters> args{};
+            args[0] = Value::from_smi(2).as.integer;
+            args[1] = Value::from_smi(42).as.integer;
+            EXPECT_EQ(args[1], cl_test_enter_jit(
+                                   Value::not_present(), args.data(), nullptr,
+                                   caller->entry().bits(), nullptr, thread));
+        }
+        collect();
+        EXPECT_EQ(nullptr, vm.lookup_jit_code_object(target));
+        EXPECT_EQ(ReferenceMapLookup{}, vm.lookup_reference_map(poll));
+        const CodeObject *source = fixture.code_object(L"loop");
+        ASSERT_NE(nullptr, source->get_jit_code());
+        EXPECT_EQ(source->get_jit_code(),
+                  vm.lookup_jit_code_object(source->jit_call_entry));
+    }
+
     TEST(AArch64Execution, ManagedCallRegisterBoundariesAndEmission)
     {
         StackHeapRoot<JitCodeObject> target =
