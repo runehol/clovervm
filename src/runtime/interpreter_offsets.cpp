@@ -31,6 +31,9 @@ extern const auto cl_below_fp =
     offset_record<offsetof(cl::CodeObject, interpreter_below_fp_slots)>(
         "CL_CODE_BELOW_FP_SLOTS=0x0000");
 
+extern const auto cl_native_function_targets =
+    offset_record<offsetof(cl::CodeObject, native_function_targets)>(
+        "CL_CODE_NATIVE_FUNCTION_TARGETS=0x0000");
 extern const auto cl_jit_call_entry =
     offset_record<offsetof(cl::CodeObject, jit_call_entry)>(
         "CL_CODE_JIT_CALL_ENTRY=0x0000");

@@ -21,6 +21,7 @@
 #include "runtime/operator_dispatch.h"
 #include "runtime/trusted_handler.h"
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <clovervm/native_module.h>
 #include <cstddef>
@@ -216,7 +217,7 @@ namespace cl
 
     union NativeFunctionTarget
     {
-        IntrinsicFunction0 fixed0;
+        IntrinsicFunction0 fixed0 = nullptr;
         IntrinsicFunction1 fixed1;
         IntrinsicFunction2 fixed2;
         IntrinsicFunction3 fixed3;
@@ -625,7 +626,7 @@ namespace cl
         std::vector<uint32_t> source_offsets;
         std::vector<Member<Value>> constant_table;
         InlineCacheTables inline_caches;
-        std::vector<NativeFunctionTarget> native_function_targets;
+        std::array<NativeFunctionTarget, 2> native_function_targets{};
         std::vector<ExceptionTableEntry> exception_table;
         TrustedHandlerResolver trusted_handler_resolver = nullptr;
 

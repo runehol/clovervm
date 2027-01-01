@@ -181,9 +181,7 @@ HIDDEN(SYM(cl_interpreter_to_intrinsic1))
 SYM(cl_interpreter_to_intrinsic1):
     stp x29, x30, [sp, #-16]!
     mov x29, sp
-    mov x0, x24
-    bl SYM(cl_intrinsic1_target)
-    mov x16, x0
+    ldr x16, [x24, #CL_CODE_NATIVE_FUNCTION_TARGETS]
     mov x0, x25
     ldr x1, [x29, #16]
     blr x16

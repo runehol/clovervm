@@ -175,6 +175,7 @@ namespace cl
 
         CodeObjectBuilder(CodeObjectBuilder &&other) noexcept
             : thread(other.thread), code_obj(other.code_obj),
+              native_target_count(other.native_target_count),
               finalized(other.finalized), temporary_reg(other.temporary_reg),
               lowest_temporary_reg(other.lowest_temporary_reg),
               constant_indices_by_raw_value(
@@ -645,6 +646,7 @@ namespace cl
 
         ThreadState *const thread;
         CodeObject *code_obj;
+        uint32_t native_target_count = 0;
         bool finalized = false;
         RegisterIndex temporary_reg = local_register(0);
         RegisterIndex lowest_temporary_reg = local_register(0);

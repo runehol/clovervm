@@ -8232,8 +8232,7 @@ TEST(Interpreter, call_non_callable_unwinds_nested_frames)
 
 static TValue<Function> make_native_test_thunk(VirtualMachine *vm,
                                                TValue<Function> original,
-                                               uint32_t index,
-                                               OperandWidth width)
+                                               uint32_t index)
 {
     CodeObject *source = original.extract()->code_object.extract();
     Bytecode opcode =
@@ -8263,7 +8262,6 @@ static TValue<Function> make_native_test_thunk(VirtualMachine *vm,
     TValue<Function> function = builder.finalize_immortal_function(vm).value();
     BytecodeInstruction call =
         decode_instruction(*function.extract()->code_object.extract(), pc);
-    EXPECT_EQ(width, call.width());
     EXPECT_EQ(index, call.operands()[0].value);
     return function;
 }
@@ -8284,7 +8282,7 @@ static clover_handle extension_digits(clover_context *ctx, Args... args)
                            native_digits(ctx->thread, resolve_handle(args)...));
 }
 
-TEST(Interpreter, wide_native_targets_preserve_argument_order)
+TEST(Interpreter, native_target_slots_preserve_argument_order)
 {
     test::VmTestContext context;
     ThreadState *thread = context.thread();
@@ -8301,14 +8299,11 @@ TEST(Interpreter, wide_native_targets_preserve_argument_order)
                 .value();
         for(TValue<Function> original: {native, ext})
         {
-            for(auto [index, width]: {std::pair{255u, OperandWidth::Default},
-                                      std::pair{256u, OperandWidth::Wide16},
-                                      std::pair{65535u, OperandWidth::Wide16},
-                                      std::pair{65536u, OperandWidth::Wide32}})
+            for(uint32_t index: {0u, 1u})
             {
                 SCOPED_TRACE(index);
-                TValue<Function> function = make_native_test_thunk(
-                    &context.vm(), original, index, width);
+                TValue<Function> function =
+                    make_native_test_thunk(&context.vm(), original, index);
                 EXPECT_EQ(Value::from_smi(expected),
                           thread->call_clovervm_function(
                               function, Value::from_smi(args)...));
@@ -8337,25 +8332,35 @@ TEST(Interpreter, wide_native_targets_preserve_argument_order)
           3, 4, 5, 6, 7);
 }
 
-TEST(Interpreter, wide_native_target_propagates_pending_exception)
+TEST(Interpreter, native_target_capacity_survives_builder_move)
 {
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    TValue<Function> original =
-        make_intrinsic_function(&context.vm(), native_stop_iteration_with_value)
-            .value();
-    for(auto [index, width]: {std::pair{256u, OperandWidth::Wide16},
-                              std::pair{65536u, OperandWidth::Wide32}})
-    {
-        TValue<Function> native =
-            make_native_test_thunk(&context.vm(), original, index, width);
-        ASSERT_TRUE(
-            thread->call_clovervm_function(native).is_exception_marker());
-        EXPECT_EQ(L"StopIteration: 123",
-                  format_pending_python_exception(thread));
-        thread->clear_pending_exception();
-    }
+    CodeObjectBuilder builder(&context.vm(), nullptr,
+                              context.vm().global_builtins_module(), nullptr,
+                              interned_string(thread, L"targets"));
+    EXPECT_EQ(
+        0u,
+        builder.add_native_function_target({.fixed0 = native_zero}).value());
+    CodeObjectBuilder moved(std::move(builder));
+    EXPECT_EQ(1u, moved
+                      .add_native_function_target(
+                          {.fixed0 = native_stop_iteration_with_value})
+                      .value());
+    EXPECT_FALSE(
+        moved.add_native_function_target({.fixed0 = native_zero}).has_value());
+    expect_thread_python_error(
+        thread, L"SystemError",
+        L"native function target table index out of range");
+    thread->clear_pending_exception();
+    moved.emit_call_intrinsic(0, Bytecode::CallIntrinsic0, 1).value();
+    moved.emit_return_or_raise_exception(0).value();
+    TValue<Function> native =
+        moved.finalize_immortal_function(&context.vm()).value();
+    ASSERT_TRUE(thread->call_clovervm_function(native).is_exception_marker());
+    EXPECT_EQ(L"StopIteration: 123", format_pending_python_exception(thread));
+    thread->clear_pending_exception();
 }
 
 TEST(Interpreter, call_intrinsic_zero_arg_function)

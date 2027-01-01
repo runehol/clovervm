@@ -1343,12 +1343,13 @@ namespace cl
     Expected<uint32_t>
     CodeObjectBuilder::add_native_function_target(NativeFunctionTarget target)
     {
-        if(code_obj->native_function_targets.size() > UINT32_MAX)
+        assert_not_finalized();
+        if(native_target_count == code_obj->native_function_targets.size())
             return Expected<uint32_t>::raise_exception(
                 thread, L"SystemError",
                 L"native function target table index out of range");
-        uint32_t idx = uint32_t(code_obj->native_function_targets.size());
-        code_obj->native_function_targets.push_back(target);
+        uint32_t idx = native_target_count++;
+        code_obj->native_function_targets[idx] = target;
         return Expected<uint32_t>::ok(idx);
     }
 

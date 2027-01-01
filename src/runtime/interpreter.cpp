@@ -6829,13 +6829,9 @@ namespace cl
     static_assert(parameter_register(0) * sizeof(Value) == 16 &&
                   value_exception == 3);
 
-    // Standalone intrinsic wrappers have one target. Keep the vector layout
-    // private to C++ and let assembly call the target at a mapped return PC.
-    extern "C" IntrinsicFunction1 cl_intrinsic1_target(const CodeObject *code)
-    {
-        assert(code->native_function_targets.size() == 1);
-        return code->native_function_targets.front().fixed1;
-    }
+    static_assert(CL_CODE_NATIVE_FUNCTION_TARGETS ==
+                  offsetof(CodeObject, native_function_targets));
+    static_assert(sizeof(NativeFunctionTarget) == sizeof(uintptr_t));
 
     extern "C" NOINLINE INTERP_CC Value cl_propagate_adapter_exception(PARAMS)
     {
