@@ -8614,10 +8614,10 @@ TEST(Interpreter, native_entry_links_survive_nested_reentry)
             NativeStackWalk::from_native_safepoint().visit_frames(
                 [&](Value *frame, const char *site, const Value *,
                     const Value *) {
-                    if(classify_frame(site) != StaticFrameKind::Interpreter)
-                        return;
-                    if(frame[FrameHeaderCodeObjectOffset] ==
-                       observation.outer_code)
+                    if(site == &cl_resume_interpreter_from_intrinsic1 ||
+                       (classify_frame(site) == StaticFrameKind::Interpreter &&
+                        frame[FrameHeaderCodeObjectOffset] ==
+                            observation.outer_code))
                         outer_fp = frame;
                 });
             ASSERT_NE(nullptr, outer_fp);
@@ -8658,8 +8658,8 @@ TEST(Interpreter, intrinsic_adapters_preserve_argument_order_and_propagate)
         auto invoke = [&](auto target) {
             TValue<Function> function =
                 make_intrinsic_function(&context.vm(), target).value();
-            function.extract()->code_object.extract()->interpreter_call_entry =
-                entry;
+            CodeObject *code = function.extract()->code_object.extract();
+            EXPECT_EQ(entry, code->interpreter_call_entry);
             return thread->call_clovervm_function(function, args...);
         };
         EXPECT_EQ(Value::from_smi(expected),
@@ -8703,8 +8703,6 @@ caught
                                              : argument;
         });
     ASSERT_TRUE(function.has_value());
-    function.value().extract()->code_object.extract()->interpreter_call_entry =
-        cl_interpreter_to_intrinsic1;
     store_global_to_module_for_test(context, code, L"native_call",
                                     function.value());
     EXPECT_EQ(Value::True(), context.thread()->run_clovervm_code_object(code));
@@ -8729,37 +8727,6 @@ static Value native_call_and_cleanup(ThreadState *thread, Value callback)
     token.extract()->append(thread, Value::True());
     return result;
 }
-
-#if defined(__aarch64__)
-TEST(Interpreter, intrinsic_adapter_reenters_and_collects_before_unwinding)
-{
-    test::VmTestContext context;
-    ThreadState::ActivationScope active(context.thread());
-    CodeObject *code = context.compile_file(LR"(
-import gc
-tokens = []
-failure = ValueError("callback")
-def callback(token):
-    tokens.append(token)
-    gc.collect()
-    raise failure
-try:
-    native_call(callback)
-except ValueError as caught:
-    assert caught is failure
-tokens == [[True]]
-)");
-    Expected<TValue<Function>> function =
-        make_intrinsic_function(&context.vm(), native_call_and_cleanup);
-    ASSERT_TRUE(function.has_value());
-    function.value().extract()->code_object.extract()->interpreter_call_entry =
-        cl_interpreter_to_intrinsic1;
-    store_global_to_module_for_test(context, code, L"native_call",
-                                    function.value());
-    EXPECT_EQ(Value::True(), context.thread()->run_clovervm_code_object(code));
-    EXPECT_FALSE(context.thread()->has_pending_exception());
-}
-#endif
 
 static void check_native_callback(const wchar_t *source)
 {

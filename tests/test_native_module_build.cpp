@@ -127,11 +127,6 @@ run_import()
                 observed.importer = record;
                 return;
             }
-            if(code == observed.import_hook)
-            {
-                observed.import_hook_fp = fp;
-                return;
-            }
             if(code != observed.dict_set_item && code != observed.dict_contains)
             {
                 return;
@@ -141,17 +136,29 @@ run_import()
                       code);
 
             ASSERT_NE(nullptr, observed.importer.frame_pointer);
-            ASSERT_NE(nullptr, observed.import_hook_fp);
             EXPECT_EQ(fp, record.frame_pointer);
-            bool saw_hook = false;
+            Value *hook = nullptr;
             NativeStackWalk::from_native_safepoint().visit_frames(
                 [&](Value *frame, const char *site, const Value *,
                     const Value *) {
-                    if(classify_frame(site) != StaticFrameKind::Interpreter)
-                        return;
-                    saw_hook |= frame == observed.import_hook_fp;
+                    if(site == &cl_resume_interpreter_from_intrinsic5)
+                    {
+                        Value name = frame[parameter_register(0)];
+                        if(has_native_layout<String>(name) &&
+                           string_view(TValue<String>::from_value_assumed(
+                               name)) == L"_test_native")
+                            hook = frame;
+                    }
+                    else if(classify_frame(site) ==
+                                StaticFrameKind::Interpreter &&
+                            frame[FrameHeaderCodeObjectOffset] ==
+                                Value::from_oop(observed.import_hook))
+                        hook = frame;
                 });
-            EXPECT_TRUE(saw_hook);
+            ASSERT_NE(nullptr, hook);
+            if(observed.initializer_polls == 0)
+                observed.import_hook_fp = hook;
+            EXPECT_EQ(observed.import_hook_fp, hook);
             EXPECT_EQ(
                 observed.importer.active_code_object_or_not_present,
                 observed.importer.frame_pointer[FrameHeaderCodeObjectOffset]);

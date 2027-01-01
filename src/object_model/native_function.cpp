@@ -7,6 +7,7 @@
 #include "bytecode/code_object_builder.h"
 #include "object_model/attribute_descriptor.h"
 #include "object_model/class_object.h"
+#include "runtime/interpreter.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
 #include <cassert>
@@ -103,6 +104,19 @@ namespace cl
         CL_TRY(builder.emit_return_or_raise_exception(0));
         TValue<CodeObject> code =
             TValue<CodeObject>::from_oop(CL_TRY(builder.finalize()));
+#if defined(__aarch64__)
+        // The JIT-to-interpreter adapter still needs the bytecode body.
+        if(function_kind == NativeFunctionKind::Intrinsic)
+        {
+            static constexpr InterpreterEntry entries[]{
+#define CL_INTRINSIC_ADAPTER(n) cl_interpreter_to_intrinsic##n,
+#include "runtime/intrinsic_adapter.def"
+#undef CL_INTRINSIC_ADAPTER
+            };
+            assert(n_parameters < std::size(entries));
+            code.extract()->interpreter_call_entry = entries[n_parameters];
+        }
+#endif
         code.extract()->trusted_handler_resolver = trusted_handler_resolver;
         return Expected<TValue<Function>>::ok(
             vm->make_immortal_object_value<Function>(
