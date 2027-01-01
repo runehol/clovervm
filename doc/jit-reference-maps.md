@@ -7,15 +7,15 @@
 | Implementation | Partial |
 | Scope | Writable roots at explicit compiled polls and in callers suspended at collecting calls |
 | Owning layers | Lowering assigns map IDs. Allocation publication selects roots. Materialization resolves locations. AArch64 binds continuations. Each JIT code object owns its table. |
-| Validated against | `308bad6e` (2026-12-27) |
+| Validated against | `6cce1145` (2027-01-01) |
 | Supersedes | N/A |
 
-**Implemented through publication.** The compiler builds precise maps for
+**Implemented through root scanning.** The compiler builds precise maps for
 explicit polls and collecting calls through Machine IR. The AArch64 backend
 can bind a map to a return address and publish the table with the code.
 The emitter still rejects instructions that can enter a safepoint, so
 production tables are empty. [Executable integration](#executable-integration)
-describes how a stopped frame would expose its roots to the collector.
+describes the scanner and the remaining work to stop and resume compiled code.
 
 A reference map lists the **writable cells the collector must repair**
 at one compiled stop. If a value moves, the next instruction that uses
@@ -28,7 +28,7 @@ it must read the repaired copy. A stale copy in a dead location is harmless.
 
 The [VM lookup](jit-reference-map-lookup.md#shared-executable-range-lookup)
 returns a borrowed compiled owner alongside the map. The single-stack
-walker will root this owner separately. References below to a caller code
+walker roots this owner separately. References below to a caller code
 cell at FP + 16 and a four-word header describe the older dual-stack
 proposal. The [single-stack layout](single-stack-interpreter.md#stack-walking-and-collection)
 supersedes those parts. [Side exits](jit-side-exit-lowering.md) reconstruct Python
@@ -823,11 +823,11 @@ remain unchanged during collection.
 
 ## Executable integration
 
-**Proposed runtime protocol.** The table and its lookup API are available.
-The [managed frame walker](../src/memory/managed_frame_roots.h) currently
-visits only interpreted frames. Executable stops still need
-instruction emission, publication of the stopped frame, root scanning
-and resumption from the repaired cells.
+The [managed frame walker](../src/memory/managed_frame_roots.h) scans
+interpreted and mapped frames. [Synthetic walks](../tests/test_jit_code_object.cpp)
+exercise this path with published maps. Executable stops still need
+instruction emission, publication of the stopped frame and resumption
+from the repaired cells.
 
 The first target is [one executable poll](#first-executable-poll) in a
 compiled frame entered from the interpreter. Direct managed calls,
@@ -837,13 +837,22 @@ fused closure entry and native reentry are separate extensions.
 
 The [single-stack walk](single-stack-interpreter.md#stack-walking-and-collection)
 identifies interpreted frames by their marker or resume PC. For other
-frames the planned walker will use the [VM lookup](jit-reference-map-lookup.md#shared-executable-range-lookup)
+frames the walker uses the [VM lookup](jit-reference-map-lookup.md#shared-executable-range-lookup)
 with the normalized machine PC. A miss skips the frame. A hit supplies a
 map header and an optional borrowed `JitCodeObject` pointer.
 
-An active compiled frame must root that exact object even when its map
-contains no roots. An adapter can supply a map without a compiled owner.
+The walker passes the stable owner to the collector in a temporary
+root cell, even when the map contains no roots. The visitor consumes
+the cell synchronously. An adapter can supply a map without a compiled owner.
 The lookup result alone does not root the object.
+
+The [scanner](../src/memory/managed_frame_roots.h) visits set bits in
+each bitmap word. Stack bit `i` selects `fp[highest_slot - i]`. Register
+bit `i` selects word `i` in the stopped thread's GPR image. The scanner
+always receives the first 32 register words as a fixed-size span. Only
+selected cells need to hold tagged values. Suspended callers must spill
+live register references and have a zero register mask. Only the active
+poll can use the register image.
 
 ### Continuation placement
 
@@ -862,10 +871,9 @@ Both types of stop use the same [binding mechanism](#registering-continuations).
 
 ### Walking the table
 
-1. At an active poll, the stub publishes the managed FP, rooted
-   `JitCodeObject`, incoming LR and writable register image. It saves
-   allocated registers before using them as scratch. In particular,
-   `x24` can contain a live value.
+1. At an active poll, the stub must expose the managed FP, incoming LR
+   and writable register image. Save allocated registers before using
+   them as scratch. In particular, `x24` can contain a live value.
 2. Use the exact continuation without subtracting one byte. Skip unmapped
    native frames. For a mapped frame, visit the compiled owner if present.
 3. Visit the selected stack cells and any selected saved GPR cells
@@ -891,18 +899,12 @@ with a relocated object.
    and bind its continuation before branching back to the fast path.
    Preserve allocatable registers and outgoing slots. Keep executable
    polling disabled until the runtime can scan and resume the frame.
-2. **Publish a compiled stop.** Give
-   [`PublishedFrameState`](../src/runtime/thread_state.h) an explicit
-   compiled alternative with managed FP, rooted owner, machine continuation
-   and a borrowed writable save image. The current
-   [publication path](../src/runtime/thread_state.cpp) validates bytecode
-   PCs and derives the frame low address from interpreter slots. A compiled
-   stop uses its own PC validation and compiled frame extent. The
-   managed stack must accommodate the larger of the compiled reservation
-   and interpreter recovery space.
-   Keep the save image stable until the runtime withdraws the record,
-   before restoring registers or releasing the stub frame. A nested entry
-   must preserve the outer publication.
+2. **Publish a compiled stop.** Preserve the managed FP and machine
+   continuation in the native chain for the [published walk](../src/runtime/thread_state.cpp).
+   Save the GPRs in the stopped thread's
+   [transition register file](../src/jit/transition_executor.h).
+   Prevent nested transitions or scratch use from overwriting the
+   register image until restoration completes.
 3. **Walk and resume.** The [frame visitor](../src/memory/managed_frame_roots.h)
    scans mapped spills and incoming parameters. At a poll it also scans
    mapped outgoing cells and saved GPRs.
@@ -913,8 +915,7 @@ with a relocated object.
    frame outside the thread's managed stack requires its own valid
    publication protocol before it may execute a collecting poll.
 
-On the fast path, continue in compiled code. On the slow path, use a
-writable save image separate from the side-exit scratch buffer. Save all
+On the fast path, continue in compiled code. On the slow path, save all
 allocator-visible GPRs and the live SIMD widths before runtime work, using
 reserved scratch registers for the request test and stub dispatch. A poll
 has no result to replace the interpreter accumulator. In particular,

@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Accepted |
-| Implementation | Stages 1–3 implemented in [#357](https://github.com/runehol/clovervm/pull/357). Stage 4 is planned. |
+| Implementation | Stages 1–3 implemented in [#357](https://github.com/runehol/clovervm/pull/357). Stage 4 is in progress. |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
 | Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns map lookup, walking and unwinding. The JIT owns compiled frames, map emission and recovery. |
 | Validated against | [Linux CI at `1f3fba7b`](https://github.com/runehol/clovervm/actions/runs/53061180438) and macOS ARM64 recovery tests at `8475550f` (2027-01-01) |
@@ -157,12 +157,17 @@ predates that additional test.
   unpublish entries. Verify that tombstones preserve colliding maps.
 - [x] Return the exact borrowed `JitCodeObject` alongside a JIT map on
   both lookup paths. Allow maps without an owner in the cache.
+- [x] Scan selected stack and saved GPR cells in place. Verify writable
+  repair and untouched gaps in [scanner tests](../tests/test_native_stack.cpp).
+- [x] Pair each native FP with its own PC. During collection skip unmapped
+  frames, scan ownerless maps and visit the exact stable JIT owner even
+  for an empty map. Verify [synthetic walks](../tests/test_jit_code_object.cpp).
 - [ ] Check the linked static adapter range before slab lookup. Verify
   adapter lookup on both ports without JIT slabs.
 - [ ] Use static intrinsic and extension adapters on both ports. Verify
   writable roots across native re-entry and exceptional returns.
-- [ ] Emit compiled reference maps. Separately trace each active
-  `JitCodeObject` and its source.
+- [ ] Emit compiled reference maps and trace the source `CodeObject`
+  from its compiled version.
 - [ ] Implement compiled polling with writable roots and a preserved
   return address. Inspect a straight-line non-allocating leaf for zero
   polls and a looping leaf for backedge polls only.

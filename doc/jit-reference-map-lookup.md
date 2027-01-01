@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Design |
 | Status | Proposed |
-| Implementation | Partial. The VM caches JIT reference maps by exact return PC. Static adapter lookup remains planned. |
+| Implementation | Partial. The collector scans mapped frames using exact return PCs. Static adapter lookup remains planned. |
 | Scope | Shared executable range lookup, exact reference maps and cache lifecycle for static adapters and JIT code |
 | Owning layers | The runtime owns map construction, lookup and the per-VM cache. Assembly supplies adapter labels. Each JIT code object owns its compiled maps. |
-| Validated against | `31dc67cd` (2027-01-01) |
+| Validated against | `6cce1145` (2027-01-01) |
 | Supersedes | N/A |
 
 Given a return PC, the stack walker needs the exact reference map and
@@ -108,8 +108,9 @@ by value. Both pointers are borrowed.
 
 On a miss the walker continues without a second lookup to classify the
 frame. The execution protocol must supply maps for every collecting site.
-On a hit the future walker will visit the owner if present and scan the
-map even when the owner is null. The cache itself keeps no object alive.
+On a hit the [walker](../src/memory/managed_frame_roots.h) visits the
+owner if present and scans the map even when the owner is null. The
+cache itself keeps no object alive.
 
 When static adapters are available, check their linked half-open range
 before slab lookup and search their table directly for PCs in that range.

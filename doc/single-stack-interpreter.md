@@ -928,7 +928,8 @@ and a [return-PC reference map table](../src/runtime/reference_map_table.h).
 The table identifies roots within a known version. The [AArch64 emitter](../src/jit/aarch64_cfg_emitter.cpp)
 currently rejects instructions that require a reference map.
 
-The proposed **weak PC index** identifies the version that owns the PC.
+The [VM lookup](jit-reference-map-lookup.md) returns the exact owner
+with the map. The index and cache hold borrowed pointers.
 **Each active compiled frame roots that exact
 `JitCodeObject`.** Use the current safepoint PC for the top
 compiled frame and the saved return PC for each suspended compiled caller.
