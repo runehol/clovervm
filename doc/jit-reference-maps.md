@@ -129,6 +129,21 @@ The opcode determines whether the ID attribute exists. There is no
 sentinel or optional field. Even a stop with zero roots owns an ID.
 Unlike a snapshot, a map introduces no operands or uses.
 
+### Compiled entry polls
+
+[MachineSSA lowering](../src/jit/machine_ssa_lowering.cpp) checks whether
+any single Core instruction has both `CallPython` and `MayEnterSafepoint`
+in its possible effects. This covers the two managed call forms and
+`NativeCall`. A loop poll and a separate `NoSafepointCall` cannot jointly
+satisfy the test.
+
+For a qualifying graph, lowering inserts `PollWithRefMap` at normal
+entry after the parameters, or reuses a leading Core `Poll`. Each call
+and each later poll still gets its own map. The allocator records live
+tagged inputs at entry, including the function in `x20` when needed.
+[Allocation tests](../tests/test_aarch64_execution.cpp) exercise these
+maps on synthetic graphs. AArch64 emission of mapped calls remains open.
+
 ### Safepoint effects
 
 [`Instruction::may_enter_safepoint()`](../src/jit/instruction.h) tests

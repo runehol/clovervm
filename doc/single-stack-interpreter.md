@@ -557,7 +557,8 @@ entry polls after initialization and any compilation. AArch64 polls at
 the condition. The interpreter polls on return or side exit with its frame restored
 and the result in the accumulator.
 
-Stage 4 adds a poll at compiled entry when the optimized body can call
+[MachineSSA lowering](jit-reference-maps.md#compiled-entry-polls) adds a poll
+at compiled entry when the optimized body can call
 managed code, including through a helper that can re-enter Python. Use
 the existing pending flag and mapped poll once the frame is walkable.
 This covers recursive descent. Boxing and bounded, non-reentrant native

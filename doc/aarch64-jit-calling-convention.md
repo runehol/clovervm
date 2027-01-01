@@ -330,9 +330,9 @@ the transition executor restores the logical frame state and clears
 below-FP padding and continuation slots omitted from the snapshot
 before the interpreter can poll.
 
-For compiled functions that can call managed code, Stage 4 adds one
-mapped poll at normal entry. Keep loop polls and omit compiled return
-polls. A [combined stack check](https://github.com/runehol/clovervm/issues/452)
+For functions that can call managed code, [MachineSSA lowering](jit-reference-maps.md#compiled-entry-polls)
+ensures a mapped poll at normal entry. Loop polls remain in place and
+compiled returns omit polling. A [combined stack check](https://github.com/runehol/clovervm/issues/452)
 can replace the entry flag check once native stack protection is available.
 
 The [explicit IR poll](jit-reference-maps.md#executable-integration)

@@ -192,10 +192,12 @@ predates that additional test.
   checks the returned stack extent. [Execution tests](../tests/test_aarch64_execution.cpp)
   cover arities zero through twelve and a closure with relocated register
   and stack arguments.
-- [ ] Add a mapped entry poll using the existing pending flag for compiled
-  functions that can call managed code. Verify live register and stack
-  arguments across collection. Keep backedge polls and omit compiled
-  return polls. The [combined stack limit check](https://github.com/runehol/clovervm/issues/452)
+- [x] Insert a [mapped entry poll](jit-reference-maps.md#compiled-entry-polls)
+  for Core graphs that can call managed code. Verify placement, coexistence
+  with backedge polls and live register, stack and function roots after allocation.
+- [ ] Once mapped calls can execute, request collection during compiled
+  recursion and verify the entry poll repairs live register and stack
+  arguments and the function. The [combined stack limit check](https://github.com/runehol/clovervm/issues/452)
   follows separately after native stack protection.
 - [ ] Enable indirect compiled calls through `jit_call_entry`.
 - [ ] Run the [code lifetime test](single-stack-interpreter.md#verification).
