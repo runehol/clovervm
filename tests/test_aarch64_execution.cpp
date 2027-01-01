@@ -23,6 +23,7 @@
 #include "jit/jit_config.h"
 #include "jit/regalloc/allocator.h"
 #include "jit_assignment_test_support.h"
+#include "jit_code_cache_test_support.h"
 #include "jit_managed_call_test_support.h"
 #include "memory/managed_frame_roots.h"
 #include "memory/root.h"
@@ -958,7 +959,7 @@ def delete_equality():
         EXPECT_EQ(0xfc5f82a0u, instruction_at(instructions, 4));
     }
 
-    TEST(AArch64Execution, PreservesPollRootsButRejectsEmission)
+    TEST(AArch64Execution, EmitsFramedPollWithExactContinuation)
     {
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::machine_ssa(session);
@@ -987,11 +988,77 @@ def delete_equality():
         ASSERT_EQ(1u, roots.size());
         EXPECT_EQ(ResolvedLocation::reg(x0), roots.front());
 
-        CodeCache cache;
+        using cl::detail::MachineAddressAccess;
+        test_support::CacheAndPlatform fixture(16);
+        auto targets = no_runtime_targets();
+        targets.stubs.poll = MachineAddressAccess::from_bits(0x10000100);
+        targets.safepoint_pending = MachineAddressAccess::from_bits(0x10001000);
         auto emission = emit_aarch64_from_cfg(*output.graph, output.assignments,
-                                              cache, no_runtime_targets());
-        ASSERT_FALSE(emission);
-        EXPECT_EQ(JitCodeError::UnsupportedInstruction, emission.error());
+                                              *fixture.cache, targets);
+        ASSERT_TRUE(emission);
+        const PublishedCode &code = emission.value();
+        const void *instructions =
+            fixture.platform->last_slab->write_pointer_at(0);
+        ASSERT_EQ(40u, code.encoded_code_size());
+        EXPECT_EQ(0xa9bf7bfdu, instruction_at(instructions, 0));  // stp fp, lr
+        EXPECT_EQ(0xb0000010u, instruction_at(instructions, 3));  // adrp x16
+        EXPECT_EQ(0x39400210u,
+                  instruction_at(instructions, 4));  // ldrb w16, [x16]
+        EXPECT_EQ(0x34000050u, instruction_at(instructions, 5));  // cbz w16, +8
+        EXPECT_EQ(0x9400003au, instruction_at(instructions, 6));  // bl stub
+        EXPECT_EQ(0xa8c17bfdu, instruction_at(instructions, 8));  // ldp fp, lr
+        auto maps = code.reference_maps().entries();
+        ASSERT_EQ(1u, maps.size());
+        EXPECT_EQ(code.entry().offset_by(28), maps[0].pc);
+        EXPECT_EQ(1u, decode_reference_map(maps[0].map).register_mask);
+    }
+
+    TEST(AArch64Execution, BindsDistinctPollMapsAfterFarPoolRetry)
+    {
+        test::VmTestContext context;
+        ThreadState::ActivationScope active(context.thread());
+        CompilationSession session{*context.thread()};
+        auto builder = GraphBuilder::machine(
+            session,
+            {ReferenceMap{}, ReferenceMap{{ResolvedLocation::reg(x0)}}});
+        Block *entry = builder.emplace_block();
+        builder.emplace_instruction<PollWithRefMapInstruction>(
+            entry, ReferenceMapId(0));
+        auto value = builder.emplace_instruction<ConstInstruction>(
+            entry, context.thread()->make_object_value<Float>(1).raw_value());
+        builder.emplace_instruction<PollWithRefMapInstruction>(
+            entry, ReferenceMapId(1));
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        ControlFlowGraph *graph = builder.finalize();
+        HandAssignedLocations locations;
+        locations.assign_result(value.id(), PhysicalLocation::reg(x0));
+
+        // Force both the pool retry and far flag and stub encodings.
+        test_support::CacheAndPlatform fixture(16, 2 * 1024 * 1024);
+        auto targets = no_runtime_targets();
+        targets.stubs.poll =
+            cl::detail::MachineAddressAccess::from_bits(0x1234000000001000);
+        targets.safepoint_pending = targets.stubs.poll.offset_by(4096);
+        auto emission =
+            emit_aarch64_from_cfg(*graph, std::move(locations).finish(*graph),
+                                  *fixture.cache, targets);
+        ASSERT_TRUE(emission);
+        const PublishedCode &code = emission.value();
+        auto maps = code.reference_maps().entries();
+        ASSERT_EQ(2u, maps.size());
+        // Three prologue words, eleven per poll and two for the far pool load.
+        EXPECT_EQ(code.entry().offset_by(56), maps[0].pc);
+        EXPECT_EQ(code.entry().offset_by(108), maps[1].pc);
+        EXPECT_EQ(0u, *maps[0].map);
+        EXPECT_EQ(1u, decode_reference_map(maps[1].map).register_mask);
+        const void *instructions =
+            fixture.platform->last_slab->write_pointer_at(0);
+        for(size_t resume: {14u, 27u})
+        {
+            EXPECT_EQ(0x340000d0u, instruction_at(instructions, resume - 6));
+            EXPECT_EQ(0xd63f0200u, instruction_at(instructions, resume - 1));
+        }
     }
 
     TEST(AArch64Execution, LoadsConstF64BitsExactly)

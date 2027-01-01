@@ -62,11 +62,9 @@ namespace cl::jit
     }
 
     void ReferenceMapBindings::bind(AArch64MacroAssembler &assembler,
-                                    ReferenceMapId id)
+                                    Label continuation, ReferenceMapId id)
     {
-        auto &emitter = assembler.emitter();
-        const Label continuation = emitter.make_label();
-        emitter.resolve(continuation);
+        assembler.emitter().resolve(continuation);
         pending_.push_back({continuation, id});
     }
 
@@ -783,6 +781,22 @@ namespace cl::jit
                     break;
                 }
 
+                CL_JIT_MACHINE_INSTRUCTION_CASE(PollWithRefMap, poll)
+                {
+                    const Label resume = assembler.emitter().make_label();
+                    constexpr WRegister pending(Scratch0.encoding());
+                    assembler.load_page_address(Scratch0,
+                                                targets.safepoint_pending);
+                    assembler.ldrb(pending, Scratch0,
+                                   targets.safepoint_pending.offset_within(12));
+                    assembler.cbz(pending, resume);
+                    assembler.bl(targets.stubs.poll);
+                    // The fast path rejoins at the exact LR saved by the stub.
+                    reference_maps.bind(assembler, resume,
+                                        poll.reference_map_id());
+                    break;
+                }
+
                 CL_JIT_MACHINE_INSTRUCTION_CASE(BoxF64, box_instruction)
                 {
                     ResolvedLocation source = assignments.input(
@@ -1170,15 +1184,16 @@ namespace cl::jit
         {
             for(Instruction instruction: block->instructions())
             {
-                if(instruction.has_reference_map())
+                if(instruction.has_reference_map() &&
+                   instruction.kind() != InstructionKind::PollWithRefMap)
                 {
                     return Result<PublishedCode, JitCodeError>::error(
                         JitCodeError::UnsupportedInstruction);
                 }
-                // Calls with reference maps are rejected above. Both of
-                // these remaining call sites can overwrite the incoming LR.
+                // A poll may overwrite the incoming LR even in a leaf.
                 switch(instruction.kind())
                 {
+                    case InstructionKind::PollWithRefMap:
                     case InstructionKind::BoxF64:
                     case InstructionKind::NoSafepointCall:
                     case InstructionKind::RegisterLoadStack:

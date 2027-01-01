@@ -56,12 +56,15 @@ namespace cl::jit
             const MachineAddress near_target =
                 cl::detail::MachineAddressAccess::from_bits(0x10000100);
             assembler.bl(near_target);
-            bindings.bind(assembler, poll.reference_map_id());
+            bindings.bind(assembler, assembler.emitter().make_label(),
+                          poll.reference_map_id());
             assembler.bl(cl::detail::MachineAddressAccess::from_bits(
                 0x1234000000005678));
-            bindings.bind(assembler, call.reference_map_id());
+            bindings.bind(assembler, assembler.emitter().make_label(),
+                          call.reference_map_id());
             assembler.bl(near_target);
-            bindings.bind(assembler, empty.reference_map_id());
+            bindings.bind(assembler, assembler.emitter().make_label(),
+                          empty.reference_map_id());
             assembler.emit_ret();
 
             auto allocation = assembler.emitter().finalize(*fixture.cache);

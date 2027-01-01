@@ -25,7 +25,8 @@ namespace cl::jit
     class ReferenceMapBindings
     {
     public:
-        void bind(AArch64MacroAssembler &assembler, ReferenceMapId id);
+        void bind(AArch64MacroAssembler &assembler, Label continuation,
+                  ReferenceMapId id);
 
         [[nodiscard]] Result<ReferenceMapTable, JitCodeError>
         finalize(const ControlFlowGraph &graph,
