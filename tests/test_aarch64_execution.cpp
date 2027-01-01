@@ -4113,6 +4113,79 @@ def replace_equal():
                                               Value::True(), fallback));
     }
 
+    TEST(AArch64Execution, WideSideExitRecoversPermutedArguments)
+    {
+        for(uint32_t arity: {11u, 12u})
+        {
+            SCOPED_TRACE(arity);
+            PythonJitExecutionFixture fixture;
+            std::wstring source = L"def consume(x): return x\n"
+                                  L"def wide(a,b,c,d,e,f,g,h,i,j,k";
+            if(arity == 12)
+                source += L",last";
+            source += LR"():
+    tmp = i
+    i = j
+    j = tmp
+    tmp = h
+    h = k
+    k = tmp
+    return consume(k)
+def caller():
+    return 100 + wide(0,1,2,3,4,5,6,7,8,9,10)";
+            if(arity == 12)
+                source += L",11";
+            source += L")\n";
+            fixture.execute_module(source.c_str());
+            ASSERT_TRUE(fixture.jit_compile(L"wide"));
+
+            struct Observation
+            {
+                CodeObject *caller;
+                CodeObject *wide;
+                int exits = 0;
+            } state{fixture.code_object(L"caller"),
+                    fixture.code_object(L"wide")};
+            VirtualMachine &vm = *fixture.thread()->get_machine();
+            vm.set_safepoint_callback_for_testing(
+                [](void *opaque, ThreadState *, Value, Value *fp,
+                   CodeObject *code, uint32_t offset,
+                   const PublishedFrameState &frame) {
+                    auto &state = *static_cast<Observation *>(opaque);
+                    // Inspect the exit before the resumed call can poll again.
+                    if(code != state.wide ||
+                       Bytecode(code->code[offset]) != Bytecode::LdaGlobalTo)
+                        return;
+                    ++state.exits;
+                    Value *caller_fp = decode_frame_payload_ptr<Value *>(
+                        fp[FrameHeaderPreviousFpOffset]);
+                    ASSERT_EQ(state.caller,
+                              caller_fp[FrameHeaderCodeObjectOffset]
+                                  .get_ptr<CodeObject>());
+                    Value *low = state.caller->interpreter_frame_low(caller_fp);
+                    EXPECT_EQ(code->interpreter_frame_pointer(low), fp);
+                    EXPECT_EQ(code->interpreter_frame_low(fp),
+                              frame.frame_low());
+                    // A cycle between stack arguments and an exchange across
+                    // the register boundary must both survive the exit.
+                    constexpr std::array expected{0, 1,  2, 3, 4, 5,
+                                                  6, 10, 9, 8, 7, 11};
+                    for(uint32_t i = 0;
+                        i < code->function_signature.n_parameters; ++i)
+                        EXPECT_EQ(Value::from_smi(expected[i]),
+                                  fp[parameter_register(i)])
+                            << i;
+                },
+                &state);
+            vm.start_forcing_safepoints(
+                SafepointAction::ExplicitFullCollection);
+            EXPECT_EQ(Value::from_smi(107), fixture.call(L"caller"));
+            vm.stop_forcing_safepoints();
+            vm.set_safepoint_callback_for_testing(nullptr, nullptr);
+            EXPECT_EQ(1, state.exits);
+        }
+    }
+
     TEST(AArch64Execution, EntersJitThroughCachedArityThunk)
     {
         for(uint32_t arity = 0; arity <= 16; ++arity)
