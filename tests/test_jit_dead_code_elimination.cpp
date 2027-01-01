@@ -220,6 +220,28 @@ namespace cl::jit
                   entry->instruction_at(1).kind());
     }
 
+    TEST(JitDeadCodeElimination, RetainsUnusedNativeCalls)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        const auto target = erase_trusted_handler_target(
+            +[](ThreadState *, Value input) { return input; });
+        std::array args{TaggedValueRef(value)};
+        auto bounded = builder.emplace_instruction<NoSafepointCallInstruction>(
+            entry, args, target);
+        auto mapped = builder.emplace_instruction<NativeCallInstruction>(
+            entry, args, target);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        ControlFlowGraph *graph = builder.finalize();
+
+        ASSERT_TRUE(eliminate_dead_code(session, *graph));
+        EXPECT_FALSE(bounded.is_poisoned());
+        EXPECT_FALSE(mapped.is_poisoned());
+    }
+
     TEST(JitDeadCodeElimination, RetainsUnusedManagedCalls)
     {
         StackHeapRoot<JitCodeObject> target =

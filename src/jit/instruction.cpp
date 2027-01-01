@@ -99,13 +99,15 @@ namespace cl::jit
             bool attributes_are_indirect)
         {
             assert(inline_slot_count <= Instruction::InlineSlotCount);
-            assert(has_effects(may_effects, must_effects));
+            assert(has_all_effects(may_effects, must_effects));
             assert((result.result_class == ResultClass::ProgramValue) ==
                    (result.definition_kind != ResultDefinitionKind::NoDef));
-            assert(!has_effects(must_effects, EffectProfile::TerminateBlock) ||
-                   has_effects(must_effects, EffectProfile::ControlFlow));
-            assert(!has_effects(may_effects, EffectProfile::TerminateBlock) ||
-                   has_effects(may_effects, EffectProfile::ControlFlow));
+            assert(
+                !has_all_effects(must_effects, EffectProfile::TerminateBlock) ||
+                has_all_effects(must_effects, EffectProfile::ControlFlow));
+            assert(
+                !has_all_effects(may_effects, EffectProfile::TerminateBlock) ||
+                has_all_effects(may_effects, EffectProfile::ControlFlow));
             assert((side_exit_region_slot !=
                     InstructionFamilyMetadata::NoAttributeSlot) ==
                    (side_exit_argument_start !=

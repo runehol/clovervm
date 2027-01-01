@@ -137,36 +137,40 @@ namespace cl::jit
         }
     }
 
-    enum class EffectProfile : uint8_t
+    enum class EffectProfile : uint16_t
     {
         None = 0,
         SideExit = 1 << 0,
         Allocate = 1 << 1,
-
-        PythonVisibleEffects = 1 << 2,
-        CallPython = PythonVisibleEffects,
-        ControlFlow = 1 << 3,
-        TerminateBlock = 1 << 4,
-        MachineState = 1 << 5,
-        MayEnterSafepoint = 1 << 6,
+        MutateExistingObjects = 1 << 2,
+        MayRaise = 1 << 3,
+        CallPython = 1 << 4,
+        MayEnterSafepoint = 1 << 5,
+        ControlFlow = 1 << 6,
+        TerminateBlock = 1 << 7,
+        MachineState = 1 << 8,
     };
 
     constexpr EffectProfile operator|(EffectProfile lhs, EffectProfile rhs)
     {
-        return static_cast<EffectProfile>(static_cast<uint8_t>(lhs) |
-                                          static_cast<uint8_t>(rhs));
+        return static_cast<EffectProfile>(static_cast<uint16_t>(lhs) |
+                                          static_cast<uint16_t>(rhs));
     }
 
-    constexpr bool operator<(EffectProfile lhs, EffectProfile rhs)
+    constexpr EffectProfile operator&(EffectProfile lhs, EffectProfile rhs)
     {
-        return static_cast<uint8_t>(lhs) < static_cast<uint8_t>(rhs);
+        return static_cast<EffectProfile>(static_cast<uint16_t>(lhs) &
+                                          static_cast<uint16_t>(rhs));
     }
 
-    constexpr bool has_effects(EffectProfile profile, EffectProfile effects)
+    constexpr bool has_all_effects(EffectProfile profile, EffectProfile mask)
     {
-        uint8_t profile_bits = static_cast<uint8_t>(profile);
-        uint8_t effect_bits = static_cast<uint8_t>(effects);
-        return (profile_bits & effect_bits) == effect_bits;
+        return (profile & mask) == mask;
+    }
+
+    constexpr bool has_any_effects(EffectProfile profile, EffectProfile mask)
+    {
+        return (profile & mask) != EffectProfile::None;
     }
 
     enum class IRLevel : uint8_t
@@ -936,14 +940,16 @@ namespace cl::jit
 
         bool is_block_terminator() const
         {
-            return has_effects(instruction_kind_metadata(kind()).must_effects,
-                               EffectProfile::TerminateBlock);
+            return has_all_effects(
+                instruction_kind_metadata(kind()).must_effects,
+                EffectProfile::TerminateBlock);
         }
 
         bool may_enter_safepoint() const
         {
-            return has_effects(instruction_kind_metadata(kind()).may_effects,
-                               EffectProfile::MayEnterSafepoint);
+            return has_all_effects(
+                instruction_kind_metadata(kind()).may_effects,
+                EffectProfile::MayEnterSafepoint);
         }
 
         bool has_reference_map() const

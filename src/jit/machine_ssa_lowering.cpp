@@ -63,9 +63,8 @@ namespace cl::jit
 
             EffectProfile may_effects =
                 instruction_kind_metadata(instruction.kind()).may_effects;
-            constexpr uint8_t allowed_effects =
-                static_cast<uint8_t>(EffectProfile::Allocate);
-            if((static_cast<uint8_t>(may_effects) & ~allowed_effects) != 0)
+            if(may_effects != EffectProfile::None &&
+               may_effects != EffectProfile::Allocate)
             {
                 return false;
             }
@@ -345,7 +344,7 @@ namespace cl::jit
                 {
                     const auto &metadata =
                         instruction_kind_metadata(instruction.kind());
-                    if(has_effects(metadata.may_effects, effects))
+                    if(has_all_effects(metadata.may_effects, effects))
                         return true;
                 }
             }

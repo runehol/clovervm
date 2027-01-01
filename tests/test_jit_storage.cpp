@@ -23,15 +23,20 @@ namespace cl::jit
 {
     static_assert(std::ranges::random_access_range<InstructionRange>);
 
-    static_assert(EffectProfile::None < EffectProfile::PythonVisibleEffects);
-    static_assert((EffectProfile::SideExit | EffectProfile::Allocate) <
-                  EffectProfile::PythonVisibleEffects);
-    static_assert(!(EffectProfile::CallPython <
-                    EffectProfile::PythonVisibleEffects));
-    static_assert(!(EffectProfile::MachineState <
-                    EffectProfile::PythonVisibleEffects));
-    static_assert(!((EffectProfile::SideExit | EffectProfile::ControlFlow) <
-                    EffectProfile::PythonVisibleEffects));
+    TEST(JitInstructionSchema, EffectMasksDistinguishAnyFromAll)
+    {
+        constexpr EffectProfile effects =
+            EffectProfile::MachineState | EffectProfile::Allocate;
+        constexpr EffectProfile mask =
+            EffectProfile::MachineState | EffectProfile::MayRaise;
+        EXPECT_TRUE(has_any_effects(effects, mask));
+        EXPECT_FALSE(has_all_effects(effects, mask));
+        EXPECT_TRUE(has_all_effects(effects, effects));
+        EXPECT_FALSE(
+            has_any_effects(effects, EffectProfile::MutateExistingObjects));
+        EXPECT_TRUE(has_all_effects(effects, EffectProfile::None));
+        EXPECT_FALSE(has_any_effects(effects, EffectProfile::None));
+    }
 
     namespace
     {
@@ -775,8 +780,8 @@ namespace cl::jit
                   ResumeInInterpreterInstruction::MustEffects);
         EXPECT_EQ(terminating_side_exit,
                   ResumeInInterpreterInstruction::MayEffects);
-        EXPECT_TRUE(has_effects(ResumeInInterpreterInstruction::MustEffects,
-                                EffectProfile::TerminateBlock));
+        EXPECT_TRUE(has_all_effects(ResumeInInterpreterInstruction::MustEffects,
+                                    EffectProfile::TerminateBlock));
         EXPECT_EQ(IRLevelMask::MachineSSA | IRLevelMask::Machine,
                   ResumeInInterpreterWithSideExitInstruction::AllowedIRLevels);
         EXPECT_EQ(IRLevelMask::MachineSSA | IRLevelMask::Machine,
