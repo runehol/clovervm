@@ -342,8 +342,10 @@ The Linux ARM64 check can run alongside stub development.
 - [x] Use the production frame convention for hand-built test graphs.
   Decide frame setup once during emission after materialization. Remove
   the standalone frame convention and the LR preservation rewrite.
-- [ ] Exercise recovery with a compiled spill area larger than the
-  interpreter frame and verify that SP is restored after consuming the sources.
+- [x] Exercise recovery with a compiled spill area larger than the
+  interpreter frame. [SideExitReleasesOversizedSpillArea](../tests/test_aarch64_execution.cpp)
+  recovers the deepest spill and checks SP through the next callee's FP.
+  Passed on macOS ARM64 in Debug and Release for #357.
 - [x] When a side exit changes FP, cover both positive and negative FP
   deltas in the [transition tests](../tests/test_aarch64_transition.cpp).
   Walk the resumed frame and verify the marker selects the interpreter layout.
