@@ -1,6 +1,5 @@
 #include "bytecode/code_object.h"
 #include "gc/write_barrier.h"
-#include "jit/aarch64_jit_entry.h"
 #include "jit/jit_code_object.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
@@ -167,9 +166,9 @@ namespace cl
         assert(jit_code == nullptr);
         jit_code = object;
 #if defined(__aarch64__)
-        if(function_signature.n_parameters <= jit::MaxRegisterEntryParameters)
-            interpreter_call_entry = reinterpret_cast<InterpreterEntry>(
-                object->interpreter_tail_entry_thunk().bits());
+        jit_call_entry = object->entry();
+        interpreter_call_entry = reinterpret_cast<InterpreterEntry>(
+            object->interpreter_tail_entry_thunk().bits());
 #endif
     }
 

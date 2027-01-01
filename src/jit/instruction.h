@@ -1239,6 +1239,8 @@ namespace cl::jit
     using InstructionAttributeStorage_ValidityCell = uint32_t;
     using InstructionAttributeStorage_TaggedValueClass = uint32_t;
     using InstructionAttributeStorage_ValueConstant = uint32_t;
+    using InstructionAttributeStorage_ByteOffset = int64_t;
+    using InstructionAttributeStorage_SlotIndex = uint32_t;
     using InstructionAttributeStorage_F64Bits = uint64_t;
     using InstructionAttributeStorage_PhysicalRegister = uint32_t;
     using InstructionAttributeStorage_StackOffset = uint32_t;
@@ -1287,6 +1289,20 @@ namespace cl::jit
     {
         return load_instruction_value_attribute(
             *storage, decode_instruction_attribute_storage<uint32_t>(words));
+    }
+
+    inline int64_t
+    decode_instruction_attribute_ByteOffset(const CompilationStorage *,
+                                            const uint32_t *words)
+    {
+        return decode_instruction_attribute_storage<int64_t>(words);
+    }
+
+    inline uint32_t
+    decode_instruction_attribute_SlotIndex(const CompilationStorage *,
+                                           const uint32_t *words)
+    {
+        return decode_instruction_attribute_storage<uint32_t>(words);
     }
 
     inline uint64_t
@@ -1394,6 +1410,20 @@ namespace cl::jit
             words, store_instruction_value_attribute(*storage, value));
     }
 
+    inline void encode_instruction_attribute_ByteOffset(CompilationStorage *,
+                                                        uint32_t *words,
+                                                        int64_t value)
+    {
+        encode_instruction_attribute_storage(words, value);
+    }
+
+    inline void encode_instruction_attribute_SlotIndex(CompilationStorage *,
+                                                       uint32_t *words,
+                                                       uint32_t value)
+    {
+        encode_instruction_attribute_storage(words, value);
+    }
+
     inline void encode_instruction_attribute_F64Bits(CompilationStorage *,
                                                      uint32_t *words,
                                                      uint64_t bits)
@@ -1497,6 +1527,8 @@ namespace cl::jit
 #define CL_JIT_ATTRIBUTE_TYPE_ValidityCell ValidityCell *
 #define CL_JIT_ATTRIBUTE_TYPE_TaggedValueClass TaggedValueClass
 #define CL_JIT_ATTRIBUTE_TYPE_ValueConstant Value
+#define CL_JIT_ATTRIBUTE_TYPE_ByteOffset int64_t
+#define CL_JIT_ATTRIBUTE_TYPE_SlotIndex uint32_t
 #define CL_JIT_ATTRIBUTE_TYPE_F64Bits uint64_t
 #define CL_JIT_ATTRIBUTE_TYPE_PhysicalRegister PhysicalRegister
 #define CL_JIT_ATTRIBUTE_TYPE_StackOffset StackOffset
@@ -2019,6 +2051,8 @@ namespace cl::jit
 #undef CL_JIT_ATTRIBUTE_TYPE_BytecodePCOffset
 #undef CL_JIT_ATTRIBUTE_TYPE_StackOffset
 #undef CL_JIT_ATTRIBUTE_TYPE_PhysicalRegister
+#undef CL_JIT_ATTRIBUTE_TYPE_ByteOffset
+#undef CL_JIT_ATTRIBUTE_TYPE_SlotIndex
 #undef CL_JIT_ATTRIBUTE_TYPE_F64Bits
 #undef CL_JIT_ATTRIBUTE_TYPE_ValueConstant
 #undef CL_JIT_ATTRIBUTE_TYPE_TaggedValueClass

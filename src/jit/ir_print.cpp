@@ -324,6 +324,18 @@ namespace cl::jit
                 print_value(value);
             }
 
+            void attribute_ByteOffset(std::string_view name, int64_t value)
+            {
+                attribute_separator(name);
+                format("{}", value);
+            }
+
+            void attribute_SlotIndex(std::string_view name, uint32_t value)
+            {
+                attribute_separator(name);
+                format("{}", value);
+            }
+
             void attribute_F64Bits(std::string_view name, uint64_t bits)
             {
                 attribute_separator(name);

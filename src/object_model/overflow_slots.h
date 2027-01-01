@@ -32,9 +32,14 @@ namespace cl
         {
             return allocation_size_for(overflow_slots->get_capacity());
         }
+        static constexpr size_t slots_offset()
+        {
+            return CL_OFFSETOF(OverflowSlots, slots);
+        }
+
         static size_t copy_size_in_bytes(const OverflowSlots *overflow_slots)
         {
-            return CL_OFFSETOF(OverflowSlots, slots) +
+            return slots_offset() +
                    sizeof(Value) * overflow_slots->get_capacity();
         }
 

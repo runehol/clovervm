@@ -147,7 +147,7 @@ run_import()
             NativeStackWalk::from_native_safepoint().visit_frames(
                 [&](Value *frame, const char *site, const Value *,
                     const Value *) {
-                    if(!NativeStackWalk::is_interpreter_pc(site))
+                    if(classify_frame(site) != StaticFrameKind::Interpreter)
                         return;
                     saw_hook |= frame == observed.import_hook_fp;
                 });
@@ -326,7 +326,7 @@ run_import()
             NativeStackWalk::from_native_safepoint().visit_frames(
                 [&](Value *frame, const char *site, const Value *,
                     const Value *) {
-                    if(!NativeStackWalk::is_interpreter_pc(site))
+                    if(classify_frame(site) != StaticFrameKind::Interpreter)
                         return;
                     auto *owner = frame[FrameHeaderCodeObjectOffset]
                                       .get_ptr<CodeObject>();

@@ -10,14 +10,54 @@
 
 namespace cl
 {
+    class VirtualMachine;
+
     extern "C"
     {
         extern const char cl_interpreter_marker;
         extern const char cl_interpreter_resume;
 #if defined(__aarch64__)
+        extern const char cl_resume_interpreter_from_jit;
+        extern const char cl_resume_jit_from_interpreter;
+        extern const char cl_resume_jit_from_side_exit;
         const char *cl_strip_return_pc(const char *pc);
 #endif
     }
+
+    enum class StaticFrameKind : uint8_t
+    {
+        Interpreter,
+        InterpreterToJit,
+        JitToInterpreter,
+        NativeOrJit
+    };
+
+    enum class FrameKind : uint8_t
+    {
+        Interpreter = static_cast<uint8_t>(StaticFrameKind::Interpreter),
+        InterpreterToJit =
+            static_cast<uint8_t>(StaticFrameKind::InterpreterToJit),
+        JitToInterpreter =
+            static_cast<uint8_t>(StaticFrameKind::JitToInterpreter),
+        Native,
+        Jit
+    };
+
+    inline StaticFrameKind classify_frame(const char *pc)
+    {
+        if(pc == &cl_interpreter_marker || pc == &cl_interpreter_resume)
+            return StaticFrameKind::Interpreter;
+#if defined(__aarch64__)
+        if(pc == &cl_resume_interpreter_from_jit)
+            return StaticFrameKind::InterpreterToJit;
+        if(pc == &cl_resume_jit_from_interpreter ||
+           pc == &cl_resume_jit_from_side_exit)
+            return StaticFrameKind::JitToInterpreter;
+#endif
+        return StaticFrameKind::NativeOrJit;
+    }
+
+    FrameKind classify_frame(const VirtualMachine *vm, const char *pc);
 
     // Both ports save the caller's frame pointer followed by its return PC.
     // Read the machine words by copy, including records owned by the compiler.
@@ -47,12 +87,6 @@ namespace cl
             return {
                 caller, static_cast<const char *>(__builtin_return_address(0)),
                 reinterpret_cast<uintptr_t>(frame) + sizeof(NativeFrameRecord)};
-        }
-
-        static bool is_interpreter_pc(const char *site)
-        {
-            return site == &cl_interpreter_marker ||
-                   site == &cl_interpreter_resume;
         }
 
         template <typename Visitor> void visit_frames(Visitor &&visitor) const

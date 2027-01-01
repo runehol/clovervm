@@ -1,4 +1,4 @@
-#include "jit/jit_code_object.h"
+#include "bytecode/code_object.h"
 #include "object_model/function.h"
 #include <array>
 #include <cstddef>
@@ -31,8 +31,6 @@ extern const auto cl_below_fp =
     offset_record<offsetof(cl::CodeObject, interpreter_below_fp_slots)>(
         "CL_CODE_BELOW_FP_SLOTS=0x0000");
 
-extern const auto cl_code_jit =
-    offset_record<offsetof(cl::CodeObject, jit_code)>("CL_CODE_JIT=0x0000");
-extern const auto cl_jit_entry =
-    offset_record<cl::jit::JitCodeObject::entry_offset()>(
-        "CL_JIT_ENTRY=0x0000");
+extern const auto cl_jit_call_entry =
+    offset_record<offsetof(cl::CodeObject, jit_call_entry)>(
+        "CL_CODE_JIT_CALL_ENTRY=0x0000");

@@ -1,7 +1,6 @@
 #include "jit/allocation_constraints.h"
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
-#include "jit_managed_call_test_support.h"
 #include "test_helpers.h"
 
 #include <absl/container/flat_hash_map.h>
@@ -275,22 +274,20 @@ namespace cl::jit
 
     TEST(JitAllocationConstraints, ValidatesVariadicInstructionShape)
     {
-        StackHeapRoot<JitCodeObject> target =
-            test_support::make_compiled_target(test::compiler_thread());
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::core(session);
-        TaggedValueRef closure(
+        TaggedValueRef function(
             builder.make_instruction<ParameterInstruction>());
         TaggedValueRef first(builder.make_instruction<ParameterInstruction>());
         TaggedValueRef second(builder.make_instruction<ParameterInstruction>());
         std::array arguments = {first, second};
-        auto call = builder.make_instruction<ManagedClosureCallInstruction>(
-            closure, arguments, target.get(), BytecodePCOffset{19});
+        auto call = builder.make_instruction<IndirectManagedCallInstruction>(
+            function, function, arguments, BytecodePCOffset{19});
 
         InstructionAllocationConstraints constraints(
             call,
-            {{0, AccessTiming::Early, fixed(x0)},
-             {2, AccessTiming::Early, fixed(x1)}},
+            {{1, AccessTiming::Early, fixed(x0)},
+             {3, AccessTiming::Early, fixed(x1)}},
             ResultConstraint{AccessTiming::Late, fixed(x0)});
 
         EXPECT_EQ(2u, constraints.input_overrides().size());

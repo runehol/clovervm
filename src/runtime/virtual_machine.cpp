@@ -72,6 +72,8 @@
 #include "runtime/exception_object.h"
 #include "runtime/exception_propagation.h"
 #include "runtime/fatal.h"
+#include "runtime/machine_address_internal.h"
+#include "runtime/native_stack.h"
 #include "runtime/operator_walk.h"
 #include "runtime/os_error.h"
 #include "runtime/protocol_helper_functions.h"
@@ -702,6 +704,18 @@ namespace cl
     {
         const jit::CodeCacheSlab *slab = lookup_code_cache_slab(pc);
         return slab ? slab->lookup_jit_code_object(pc) : nullptr;
+    }
+
+    FrameKind classify_frame(const VirtualMachine *vm, const char *pc)
+    {
+        const StaticFrameKind kind = classify_frame(pc);
+        if(kind != StaticFrameKind::NativeOrJit)
+            return static_cast<FrameKind>(kind);
+
+        const MachineAddress address =
+            detail::MachineAddressAccess::from_pointer(pc);
+        return vm->lookup_jit_code_object(address) ? FrameKind::Jit
+                                                   : FrameKind::Native;
     }
 
     ReferenceMapLookup
@@ -2352,6 +2366,24 @@ namespace cl
         if(result.is_exception_marker())
             fatal_bootstrap_python_exception(thread,
                                              "installing standard streams");
+    }
+
+    bool
+    VirtualMachine::requires_interpreted_caller(TValue<Function> function) const
+    {
+        // Both wrappers read the immediate caller's interpreter frame.
+        // Use their private bindings even if public builtins are rebound.
+        ModuleObject *module = builtin_implementation_module().extract();
+        CodeObject *code = function.extract()->code_object.extract();
+        if(code->get_defining_module().extract() != module)
+            return false;
+
+        auto matches = [&](const wchar_t *name) {
+            String *key = interned_strings.find_raw(name);
+            return module->get_own_property(TValue<String>::from_oop(key)) ==
+                   function.raw_value();
+        };
+        return matches(L"globals") || matches(L"locals");
     }
 
     TValue<ClassObject> VirtualMachine::buffered_reader_class() const

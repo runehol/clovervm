@@ -2,13 +2,16 @@
 
 #include "builtin_types/float.h"
 #include "bytecode/code_object.h"
+#include "interpreter_offsets.h"
 #include "jit/aarch64_assembler.h"
+#include "jit/aarch64_jit_entry.h"
 #include "jit/aarch64_jit_registers.h"
 #include "jit/aarch64_transition.h"
 #include "jit/block_order.h"
 #include "jit/control_flow_graph.h"
 #include "jit/emission_assignments.h"
 #include "jit/instruction.h"
+#include "jit/jit_code_object.h"
 #include "jit/transition_program_emitter.h"
 #include "object_model/object.h"
 #include "object_model/shape.h"
@@ -19,6 +22,7 @@
 
 #include <absl/container/flat_hash_map.h>
 
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -137,8 +141,8 @@ namespace cl::jit
         {
             auto fits = [](StackOffset offset) {
                 return aarch64_detail::try_encode_load_store_address(
-                           AArch64ManagedFramePointerRegister,
-                           offset.byte_offset(), sizeof(Value))
+                           AArch64FramePointerRegister, offset.byte_offset(),
+                           sizeof(Value))
                     .has_value();
             };
             auto input_fits = [&](size_t index) {
@@ -470,12 +474,10 @@ namespace cl::jit
         }
     }  // namespace
 
-    // Vector entry releases the padded arguments. The machine record sits
-    // that many words above the recovered interpreter FP.
     static int32_t recovery_delta(const ControlFlowGraph &graph)
     {
         const auto &order = graph.bytecode_state_order();
-        return order ? order->code_object()->get_padded_n_parameters() : 0;
+        return order ? aarch64_recovery_delta_slots(order->n_parameters()) : 0;
     }
 
     enum class FrameKind
@@ -504,12 +506,12 @@ namespace cl::jit
     {
         ReferenceMapBindings reference_maps;
         const auto &order = graph.bytecode_state_order();
-        uint32_t spill_slots = assignments.frame_layout().frame_size_in_slots();
+        const uint32_t frame_slots =
+            assignments.frame_layout().frame_size_in_slots();
         if(frame == FrameKind::Framed)
         {
             assembler.push_frame_record();
-            assembler.mov(AArch64ManagedFramePointerRegister, XRegister(29));
-            reserve_stack_slots(assembler, spill_slots);
+            reserve_stack_slots(assembler, frame_slots);
         }
         const std::vector<const Block *> layout =
             ordered_blocks(graph, BlockOrder::Forward);
@@ -594,6 +596,25 @@ namespace cl::jit
                             std::as_bytes(std::span(&bits, 1)));
                     assembler.adr(Scratch0, entry);
                     assembler.ldr(destination, Scratch0, 0);
+                    break;
+                }
+
+                CL_JIT_MACHINE_INSTRUCTION_CASE(LoadTaggedValue, load)
+                {
+                    XRegister base =
+                        gpr(assignments.input(load, load.base_operand_index));
+                    XRegister result = gpr(assignments.result(load.id()));
+                    int64_t offset = load.byte_offset();
+                    if(!aarch64_detail::try_encode_load_store_address(
+                           base, offset, sizeof(Value)))
+                    {
+                        assembler.mov(Scratch0, static_cast<uint64_t>(offset));
+                        assembler.emit_arithmetic_reg(ArithmeticOp::Add,
+                                                      Scratch0, base, Scratch0);
+                        base = Scratch0;
+                        offset = 0;
+                    }
+                    assembler.ldr(result, base, offset);
                     break;
                 }
 
@@ -693,13 +714,11 @@ namespace cl::jit
                     {
                         case RegisterClass::GPR:
                             assembler.ldr(XRegister(dst.number()),
-                                          AArch64ManagedFramePointerRegister,
-                                          offset);
+                                          AArch64FramePointerRegister, offset);
                             return;
                         case RegisterClass::SIMD:
                             assembler.ldr(DRegister(dst.number()),
-                                          AArch64ManagedFramePointerRegister,
-                                          offset);
+                                          AArch64FramePointerRegister, offset);
                             return;
                         case RegisterClass::Count:
                             break;
@@ -715,13 +734,11 @@ namespace cl::jit
                     {
                         case RegisterClass::GPR:
                             assembler.str(XRegister(src.number()),
-                                          AArch64ManagedFramePointerRegister,
-                                          offset);
+                                          AArch64FramePointerRegister, offset);
                             return;
                         case RegisterClass::SIMD:
                             assembler.str(DRegister(src.number()),
-                                          AArch64ManagedFramePointerRegister,
-                                          offset);
+                                          AArch64FramePointerRegister, offset);
                             return;
                         case RegisterClass::Count:
                             break;
@@ -781,6 +798,43 @@ namespace cl::jit
                     break;
                 }
 
+                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(
+                    DirectManagedCallWithRefMap)
+                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(
+                    IndirectManagedCallWithRefMap)
+                {
+                    const Label resume = assembler.emitter().make_label();
+                    if(instruction.kind() ==
+                       InstructionKind::DirectManagedCallWithRefMap)
+                    {
+                        JitCodeObject *target =
+                            instruction
+                                .as<DirectManagedCallWithRefMapInstruction>()
+                                .compiled_target();
+                        // The embedded address depends on this exact version,
+                        // even after the callee installs a replacement.
+                        assembler.emitter().add_heap_object_to_constant_pool(
+                            target);
+                        assembler.bl(target->entry());
+                    }
+                    else
+                    {
+                        auto call =
+                            instruction
+                                .as<IndirectManagedCallWithRefMapInstruction>();
+                        XRegister function = gpr(assignments.input(
+                            call, call.function_operand_index));
+                        assembler.ldr(Scratch0, function,
+                                      CL_FUNCTION_CODE_OBJECT);
+                        assembler.ldr(Scratch0, Scratch0,
+                                      CL_CODE_JIT_CALL_ENTRY);
+                        assembler.emit_blr(Scratch0);
+                    }
+                    reference_maps.bind(assembler, resume,
+                                        instruction.reference_map_id());
+                    break;
+                }
+
                 CL_JIT_MACHINE_INSTRUCTION_CASE(PollWithRefMap, poll)
                 {
                     const Label resume = assembler.emitter().make_label();
@@ -812,8 +866,7 @@ namespace cl::jit
                     }
                     else
                     {
-                        assembler.ldr(DRegister(0),
-                                      AArch64ManagedFramePointerRegister,
+                        assembler.ldr(DRegister(0), AArch64FramePointerRegister,
                                       source.stack().byte_offset());
                     }
                     assert(gpr(assignments.result(box_instruction.id()))
@@ -905,6 +958,17 @@ namespace cl::jit
                                   guard_instruction.expected_shape());
                     assembler.cmp(XRegister(16), XRegister(17));
                     assembler.b(AArch64Condition::NotEqual, target);
+                    break;
+                }
+
+                CL_JIT_MACHINE_INSTRUCTION_CASE(ValueGuardWithSideExit, guard)
+                {
+                    assembler.cmp(gpr(assignments.input(
+                                      guard, guard.actual_operand_index)),
+                                  gpr(assignments.input(
+                                      guard, guard.expected_operand_index)));
+                    assembler.b(AArch64Condition::NotEqual,
+                                side_exit_target(guard));
                     break;
                 }
 
@@ -1113,28 +1177,23 @@ namespace cl::jit
             }
         }
 
-        assert(side_exit_labels.empty() ||
-               graph.bytecode_state_order().has_value());
+        if(exits.empty())
+            return reference_maps;
+        assert(order.has_value());
+        // Keep the deepest spill live until all parallel moves finish.
+        const uint32_t delta = recovery_delta(graph);
+        const uint32_t recovery_slots = std::max(
+            frame_slots,
+            delta + order->code_object()->get_interpreter_below_fp_slots());
         for(size_t i = 0; i < side_exit_labels.size(); ++i)
         {
             assembler.emitter().resolve(side_exit_labels[i]);
             const SideExitBinding &binding = exits[i];
             std::vector<TransitionInstruction> program =
-                emit_side_exit_transition_program(
-                    *graph.storage(), *graph.bytecode_state_order(), binding);
+                emit_side_exit_transition_program(*graph.storage(), *order,
+                                                  binding);
+            program.front().set_frame_adjustments(delta, recovery_slots);
             ConstantPoolEntry entry = assembler.add_transition_program(program);
-            // Keep all spill sources above SP until the executor consumes
-            // the parallel assignment, including the incoming FP and LR.
-            CodeObject *code = order->code_object();
-            uint32_t delta = recovery_delta(graph);
-            uint32_t recovery_slots =
-                delta + code->get_interpreter_below_fp_slots();
-            if(recovery_slots > spill_slots)
-                reserve_stack_slots(assembler, recovery_slots - spill_slots);
-            if(delta)
-                assembler.emit_arithmetic_imm12(
-                    ArithmeticOp::Sub, AArch64ManagedFramePointerRegister,
-                    XRegister(29), delta * sizeof(Value));
             assembler.adr(XRegister(16), entry);
             assembler.b(targets.side_exit_thunk, XRegister(17));
         }
@@ -1184,15 +1243,14 @@ namespace cl::jit
         {
             for(Instruction instruction: block->instructions())
             {
-                if(instruction.has_reference_map() &&
-                   instruction.kind() != InstructionKind::PollWithRefMap)
-                {
-                    return Result<PublishedCode, JitCodeError>::error(
-                        JitCodeError::UnsupportedInstruction);
-                }
-                // A poll may overwrite the incoming LR even in a leaf.
+                // Calls and slow-path polls overwrite the incoming LR.
                 switch(instruction.kind())
                 {
+                    case InstructionKind::NativeCallWithRefMap:
+                        return Result<PublishedCode, JitCodeError>::error(
+                            JitCodeError::UnsupportedInstruction);
+                    case InstructionKind::DirectManagedCallWithRefMap:
+                    case InstructionKind::IndirectManagedCallWithRefMap:
                     case InstructionKind::PollWithRefMap:
                     case InstructionKind::BoxF64:
                     case InstructionKind::NoSafepointCall:

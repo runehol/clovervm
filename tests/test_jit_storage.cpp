@@ -368,8 +368,8 @@ namespace cl::jit
         EXPECT_EQ(InstructionFamilyMetadata::NoSideExitArguments,
                   add.side_exit_argument_start);
 
-        for(InstructionKind kind:
-            {InstructionKind::ManagedCall, InstructionKind::ManagedClosureCall})
+        for(InstructionKind kind: {InstructionKind::DirectManagedCall,
+                                   InstructionKind::IndirectManagedCall})
         {
             const auto &call = instruction_kind_metadata(kind);
             EXPECT_EQ(IRLevelMask::Core, call.allowed_ir_levels);
@@ -377,9 +377,10 @@ namespace cl::jit
             EXPECT_EQ(EffectProfile::CallPython |
                           EffectProfile::MayEnterSafepoint,
                       call.may_effects);
-            EXPECT_EQ(kind == InstructionKind::ManagedCall ? 0u : 1u,
+            EXPECT_EQ(kind == InstructionKind::DirectManagedCall ? 1u : 2u,
                       call.fixed_operand_count);
-            EXPECT_EQ(2u, call.attribute_count);
+            EXPECT_EQ(kind == InstructionKind::DirectManagedCall ? 2u : 1u,
+                      call.attribute_count);
             EXPECT_EQ(Instruction::InlineSlotCount, call.inline_slot_count);
             EXPECT_TRUE(call.has_variadic_operands);
             EXPECT_TRUE(call.operands_are_indirect);
@@ -653,12 +654,14 @@ namespace cl::jit
                       Shape *>);
         static_assert(
             std::is_same_v<
-                decltype(std::declval<const ValidityCellGuardInstruction &>()
+                decltype(std::declval<
+                             const EliminableValidityCellGuardInstruction &>()
                              .value()),
                 TaggedValueRef>);
         static_assert(
             std::is_same_v<
-                decltype(std::declval<const ValidityCellGuardInstruction &>()
+                decltype(std::declval<
+                             const EliminableValidityCellGuardInstruction &>()
                              .validity()),
                 ValidityCell *>);
         static_assert(std::is_same_v<
@@ -667,7 +670,7 @@ namespace cl::jit
                       TaggedValueClass>);
         static_assert(
             std::is_same_v<
-                decltype(std::declval<const ManagedCallInstruction &>()
+                decltype(std::declval<const DirectManagedCallInstruction &>()
                              .arguments()),
                 RepresentedValueRefRange<ValueRepresentation::TaggedValue>>);
         static_assert(
@@ -741,14 +744,15 @@ namespace cl::jit
         EXPECT_EQ(IRLevelMask::Core, AddSMIInstruction::AllowedIRLevels);
         EXPECT_FALSE(AddSMIInstruction::IsVariadic);
         EXPECT_FALSE(AddSMIInstruction::OperandsAreIndirect);
-        EXPECT_TRUE(ManagedCallInstruction::IsVariadic);
-        EXPECT_TRUE(ManagedCallInstruction::OperandsAreIndirect);
+        EXPECT_TRUE(DirectManagedCallInstruction::IsVariadic);
+        EXPECT_TRUE(DirectManagedCallInstruction::OperandsAreIndirect);
         EXPECT_TRUE(SnapshotInstruction::IsVariadic);
         EXPECT_TRUE(SnapshotInstruction::OperandsAreIndirect);
         EXPECT_TRUE(ExitToInterpreterInstruction::IsVariadic);
         EXPECT_TRUE(ExitToInterpreterInstruction::OperandsAreIndirect);
         EXPECT_FALSE(ShapeGuardInstruction::OperandsAreIndirect);
-        EXPECT_FALSE(ValidityCellGuardInstruction::OperandsAreIndirect);
+        EXPECT_FALSE(
+            EliminableValidityCellGuardInstruction::OperandsAreIndirect);
         EXPECT_FALSE(InlineTagGuardInstruction::OperandsAreIndirect);
         EXPECT_EQ(1u, instruction_kind_metadata(InstructionKind::UnboxF64)
                           .fixed_operand_count);
@@ -838,8 +842,8 @@ namespace cl::jit
             builder.make_instruction<ShapeGuardInstruction>(
                 ShapeGuardSubkind::PointerAndShapeGuard, value, snapshot,
                 shape);
-        ValidityCellGuardInstruction validity_guard =
-            builder.make_instruction<ValidityCellGuardInstruction>(
+        EliminableValidityCellGuardInstruction validity_guard =
+            builder.make_instruction<EliminableValidityCellGuardInstruction>(
                 value, snapshot, validity);
         std::array<TaggedValueRef, 1> handler_arguments = {value};
         NoSafepointCallInstruction handler_call =
@@ -1002,29 +1006,30 @@ namespace cl::jit
         EXPECT_EQ(original.instruction_id(), rebuilt.rhs().instruction_id());
     }
 
-    TEST(JitInstructionReconstruction, PreservesIndirectManagedCallAttributes)
+    TEST(JitInstructionReconstruction,
+         PreservesManagedCallAttributesAcrossLayouts)
     {
         StackHeapRoot<JitCodeObject> target =
             test_support::make_compiled_target(test::compiler_thread());
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::machine_ssa(session);
-        TaggedValueRef closure(
+        TaggedValueRef function(
             builder.make_instruction<ParameterInstruction>());
         TaggedValueRef first(builder.make_instruction<ParameterInstruction>());
         TaggedValueRef second(builder.make_instruction<ParameterInstruction>());
         std::array arguments{first, second};
         const ReferenceMapId plain_id = builder.emplace_reference_map();
-        const ReferenceMapId closure_id = builder.emplace_reference_map();
+        const ReferenceMapId indirect_id = builder.emplace_reference_map();
         const Instruction plain =
-            builder.make_instruction<ManagedCallWithRefMapInstruction>(
+            builder.make_instruction<DirectManagedCallWithRefMapInstruction>(
                 arguments, target.get(), BytecodePCOffset{0xf1234567},
                 plain_id);
         const Instruction call =
-            builder.make_instruction<ManagedClosureCallWithRefMapInstruction>(
-                closure, std::span<const TaggedValueRef>{}, target.get(),
-                BytecodePCOffset{33}, closure_id);
+            builder.make_instruction<IndirectManagedCallWithRefMapInstruction>(
+                function, std::span<const TaggedValueRef>{},
+                BytecodePCOffset{33}, indirect_id);
         for(size_t i = 0; i < 1024; ++i)
-            builder.make_instruction<ManagedCallWithRefMapInstruction>(
+            builder.make_instruction<DirectManagedCallWithRefMapInstruction>(
                 std::span<const TaggedValueRef>{}, target.get(),
                 BytecodePCOffset{0}, builder.emplace_reference_map());
 
@@ -1035,10 +1040,13 @@ namespace cl::jit
         } resolver;
         const auto rebuild = [&](Instruction source) {
             const auto &metadata = instruction_kind_metadata(source.kind());
-            EXPECT_TRUE(metadata.attributes_are_indirect);
+            EXPECT_EQ(source.kind() ==
+                          InstructionKind::DirectManagedCallWithRefMap,
+                      metadata.attributes_are_indirect);
             EXPECT_TRUE(source.operands_are_indirect());
-            EXPECT_EQ(source.slot(Instruction::IndirectAttributeSlot) + 3,
-                      source.slot(Instruction::IndirectOperandSlot));
+            if(metadata.attributes_are_indirect)
+                EXPECT_EQ(source.slot(Instruction::IndirectAttributeSlot) + 3,
+                          source.slot(Instruction::IndirectOperandSlot));
             const Instruction copy = rebuild_instruction_with_references(
                 source, *builder.storage(), resolver, builder,
                 InstructionRebuildMode::AlwaysClone);
@@ -1046,28 +1054,29 @@ namespace cl::jit
             EXPECT_EQ(source.reference_map_id(), copy.reference_map_id());
             return copy;
         };
-        auto rebuilt = rebuild(plain).as<ManagedCallWithRefMapInstruction>();
+        auto rebuilt =
+            rebuild(plain).as<DirectManagedCallWithRefMapInstruction>();
         EXPECT_EQ(plain_id, rebuilt.reference_map_id());
         EXPECT_EQ(target.get(), rebuilt.compiled_target());
         EXPECT_EQ(0xf1234567u, rebuilt.interpreter_return_pc_offset());
-        auto closed =
-            rebuild(call).as<ManagedClosureCallWithRefMapInstruction>();
-        EXPECT_EQ(closure_id, closed.reference_map_id());
-        EXPECT_EQ(target.get(), closed.compiled_target());
-        EXPECT_EQ(33u, closed.interpreter_return_pc_offset());
-        EXPECT_TRUE(closed.arguments().empty());
-        EXPECT_EQ(closure.instruction_id(), closed.closure().instruction_id());
+        auto indirect =
+            rebuild(call).as<IndirectManagedCallWithRefMapInstruction>();
+        EXPECT_EQ(indirect_id, indirect.reference_map_id());
+        EXPECT_EQ(33u, indirect.interpreter_return_pc_offset());
+        EXPECT_TRUE(indirect.arguments().empty());
+        EXPECT_EQ(function.instruction_id(),
+                  indirect.function().instruction_id());
 
         std::vector<InstructionId> references;
         for(Instruction instruction:
-            std::array<Instruction, 2>{rebuilt, closed})
+            std::array<Instruction, 2>{rebuilt, indirect})
             visit_operand_references(
                 instruction,
                 [&](uint32_t, OperandClass, ValueRepresentationRequirement,
                     InstructionId def) { references.push_back(def); });
         EXPECT_EQ((std::vector<InstructionId>{first.instruction_id(),
                                               second.instruction_id(),
-                                              closure.instruction_id()}),
+                                              function.instruction_id()}),
                   references);
     }
 
@@ -1077,7 +1086,9 @@ namespace cl::jit
             test_support::make_compiled_target(test::compiler_thread());
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::core(session);
-        TaggedValueRef closure(
+        TaggedValueRef callable(
+            builder.make_instruction<ParameterInstruction>());
+        TaggedValueRef function(
             builder.make_instruction<ParameterInstruction>());
         TaggedValueRef first(builder.make_instruction<ParameterInstruction>());
         TaggedValueRef second(builder.make_instruction<ParameterInstruction>());
@@ -1086,15 +1097,15 @@ namespace cl::jit
         SnapshotRef snapshot(builder.make_instruction<SnapshotInstruction>(
             std::span<const ProgramValueRef>{}, BytecodePCOffset{23}));
         std::array<TaggedValueRef, 3> arguments = {first, none, second};
-        auto call = builder.make_instruction<ManagedClosureCallInstruction>(
-            closure, arguments, target.get(), BytecodePCOffset{23});
+        auto call = builder.make_instruction<IndirectManagedCallInstruction>(
+            callable, function, arguments, BytecodePCOffset{23});
         auto retained_arguments = call.arguments();
         auto call_without_arguments =
-            builder.make_instruction<ManagedClosureCallInstruction>(
-                closure, std::span<const TaggedValueRef>{}, target.get(),
+            builder.make_instruction<IndirectManagedCallInstruction>(
+                function, function, std::span<const TaggedValueRef>{},
                 BytecodePCOffset{41});
-        auto plain = builder.make_instruction<ManagedCallInstruction>(
-            arguments, target.get(), BytecodePCOffset{47});
+        auto plain = builder.make_instruction<DirectManagedCallInstruction>(
+            function, arguments, target.get(), BytecodePCOffset{47});
         std::array<ProgramValueRef, 1> captured = {first};
         for(size_t index = 0; index < 1024; ++index)
         {
@@ -1103,21 +1114,20 @@ namespace cl::jit
                 BytecodePCOffset{51});
         }
 
-        EXPECT_EQ(4u, call.operand_count());
+        EXPECT_EQ(5u, call.operand_count());
         EXPECT_TRUE(call.operands_are_indirect());
-        EXPECT_EQ(target.get(), call.compiled_target());
         EXPECT_FALSE(call.has_reference_map());
-        EXPECT_EQ(23u, call.slot(1));
-        EXPECT_EQ(closure.instruction_id().value(), call.operand_word(0));
-        EXPECT_EQ(1u, call_without_arguments.operand_count());
+        EXPECT_EQ(23u, call.slot(0));
+        EXPECT_EQ(callable.instruction_id(), call.callable().instruction_id());
+        EXPECT_EQ(2u, call_without_arguments.operand_count());
         EXPECT_TRUE(call_without_arguments.arguments().empty());
-        EXPECT_EQ(closure.instruction_id(),
-                  call_without_arguments.closure().instruction_id());
+        EXPECT_EQ(function.instruction_id(),
+                  call_without_arguments.function().instruction_id());
         EXPECT_EQ(41u, call_without_arguments.interpreter_return_pc_offset());
-        EXPECT_EQ(3u, plain.operand_count());
+        EXPECT_EQ(4u, plain.operand_count());
         EXPECT_EQ(target.get(), plain.compiled_target());
         EXPECT_FALSE(plain.has_reference_map());
-        EXPECT_EQ(first.instruction_id().value(), plain.operand_word(0));
+        EXPECT_EQ(first.instruction_id().value(), plain.operand_word(1));
         EXPECT_EQ(3u, call.arguments().size());
         EXPECT_EQ(first.instruction_id(), call.arguments()[0].instruction_id());
         EXPECT_EQ(none.instruction_id(), call.arguments()[1].instruction_id());
@@ -1151,8 +1161,9 @@ namespace cl::jit
             });
 
         EXPECT_EQ((std::vector<InstructionId>{
-                      closure.instruction_id(), first.instruction_id(),
-                      none.instruction_id(), second.instruction_id()}),
+                      callable.instruction_id(), function.instruction_id(),
+                      first.instruction_id(), none.instruction_id(),
+                      second.instruction_id()}),
                   references);
     }
 

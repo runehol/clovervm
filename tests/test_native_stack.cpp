@@ -16,6 +16,23 @@
 
 using namespace cl;
 
+TEST(NativeStack, ResolvesFrameKindsWithVm)
+{
+    test::VmTestContext context;
+    const VirtualMachine *vm = &context.vm();
+    EXPECT_EQ(FrameKind::Interpreter,
+              classify_frame(vm, &cl_interpreter_resume));
+    EXPECT_EQ(FrameKind::Native, classify_frame(vm, &cl_recursive_return));
+#if defined(__aarch64__)
+    EXPECT_EQ(FrameKind::InterpreterToJit,
+              classify_frame(vm, &cl_resume_interpreter_from_jit));
+    EXPECT_EQ(FrameKind::JitToInterpreter,
+              classify_frame(vm, &cl_resume_jit_from_interpreter));
+    EXPECT_EQ(FrameKind::JitToInterpreter,
+              classify_frame(vm, &cl_resume_jit_from_side_exit));
+#endif
+}
+
 TEST(NativeStack, ReferenceMapRewritesOnlySelectedCells)
 {
     test::VmTestContext context;
@@ -153,7 +170,9 @@ TEST(NativeStack, AssociatesEachReturnPcWithItsCaller)
             ASSERT_LT(count, std::size(sites));
             EXPECT_EQ(inner + 4 * count, fp);
             EXPECT_EQ(sites[count], site);
-            EXPECT_EQ(fp != middle, NativeStackWalk::is_interpreter_pc(site));
+            EXPECT_EQ(fp == middle ? StaticFrameKind::NativeOrJit
+                                   : StaticFrameKind::Interpreter,
+                      classify_frame(site));
             EXPECT_EQ(fp - 2, lower);
             EXPECT_EQ(fp == outer ? std::end(stack) : fp + 4, previous);
             ++count;
@@ -201,8 +220,10 @@ TEST(NativeStack, CountsOnlyCallsDiscardedBeforeTheCatchingFrame)
         if(i != 0)
             fp[FrameHeaderPreviousFpOffset] = encode_frame_payload_ptr(
                 frames[depth - i + 1] + FrameBelowFpSlots);
-        ExceptionalTarget target =
-            resolve_exceptional_frame_exit(fp, i == 0 ? base : base + 1, code);
+        fp[FrameHeaderCompiledReturnPcOffset] =
+            encode_frame_payload_ptr(&cl_interpreter_resume);
+        ExceptionalTarget target = resolve_exceptional_frame_exit(
+            &context.vm(), fp, i == 0 ? base : base + 1, code);
         ASSERT_EQ(target.discarded_frames, i);
         ASSERT_EQ(target.fp, outer);
         ASSERT_EQ(target.interpreted_pc, base + 2);

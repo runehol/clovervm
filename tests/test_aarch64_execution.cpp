@@ -1,4 +1,5 @@
 #include "builtin_types/float.h"
+#include "builtin_types/module_object.h"
 #include "builtin_types/tuple.h"
 #include "bytecode/code_object_builder.h"
 #include "compiler/scope.h"
@@ -17,6 +18,7 @@
 #include "jit/core_ir_optimization.h"
 #include "jit/emission_assignments.h"
 #include "jit/graph_builder.h"
+#include "jit/graph_rewriter.h"
 #include "jit/ir_print.h"
 #include "jit/jit_code_object.h"
 #include "jit/jit_compiler.h"
@@ -32,6 +34,7 @@
 #include "object_model/native_function.h"
 #include "object_model/validity_cell.h"
 #include "runtime/machine_address_internal.h"
+#include "runtime/native_stack.h"
 #include "runtime/runtime_helpers.h"
 #include "test_helpers.h"
 #include "thread_roots.h"
@@ -84,15 +87,11 @@ namespace cl::jit
             return Value::from_smi(lhs.get_smi() + rhs.get_smi());
         }
 
-        MachineAddress no_side_exit_thunk()
-        {
-            return cl::detail::MachineAddressAccess::from_bits(0);
-        }
+        MachineAddress no_side_exit_thunk() { return MachineAddress::null(); }
 
         AArch64RuntimeTargets no_runtime_targets()
         {
-            const MachineAddress unused =
-                cl::detail::MachineAddressAccess::from_bits(0);
+            const MachineAddress unused = MachineAddress::null();
             return {unused, {unused, unused}, unused};
         }
 
@@ -115,6 +114,9 @@ namespace cl::jit
         extern "C" PRESERVE_NONE uint64_t cl_test_enter_jit(
             Value function, const uint64_t *args, const uint8_t *pc,
             uintptr_t entry, CodeObject *code, ThreadState *thread);
+        extern "C" PRESERVE_NONE Value cl_test_call_interpreted(
+            Value function, const Value *args, size_t padded_bytes,
+            uintptr_t entry, CodeObject *, ThreadState *thread);
         extern "C" void cl_test_guard_exit();
         extern "C" uint64_t cl_test_guard_result()
         {
@@ -230,9 +232,9 @@ namespace cl::jit
             // Reserve the future interpreter frame while poisoning it.
             const uint32_t below =
                 code.get_interpreter_below_fp_slots() * sizeof(Value);
-            const uint32_t reserve =
-                below + (FrameAboveFpSlots + code.get_padded_n_parameters()) *
-                            sizeof(Value);
+            const uint32_t reserve = below + (2 * FrameAboveFpSlots +
+                                              code.get_padded_n_parameters()) *
+                                                 sizeof(Value);
             assembler.emit_arithmetic_imm12(ArithmeticOp::Sub, xsp, xsp,
                                             reserve);
             assembler.emit_arithmetic_imm12(ArithmeticOp::Add, XRegister(21),
@@ -249,6 +251,9 @@ namespace cl::jit
             }
             assembler.emit_arithmetic_imm12(ArithmeticOp::Add, xsp, xsp,
                                             reserve);
+            // Model a direct caller that leaves unrelated bits in x20.
+            if(code.n_freevars == 0)
+                assembler.mov(XRegister(20), XRegister(17));
             assembler.mov(XRegister(16), compiled.entry().bits());
             assembler.emit_br(XRegister(16));
 
@@ -299,6 +304,29 @@ namespace cl::jit
             return cl_test_enter_jit(Value::not_present(), args.data(), nullptr,
                                      code.entry().bits(), nullptr, thread);
         }
+
+        struct ManagedCallObserver : JitCompilationObserver
+        {
+            size_t direct_calls = 0;
+            size_t indirect_calls = 0;
+
+            void on_machine_ssa_ir(const ControlFlowGraph &graph) override
+            {
+                for(const Block *block: graph.blocks())
+                    for(Instruction instruction: block->instructions())
+                    {
+                        EXPECT_NE(
+                            InstructionKind::ResumeInInterpreterWithSideExit,
+                            instruction.kind());
+                        if(instruction.kind() ==
+                           InstructionKind::DirectManagedCallWithRefMap)
+                            ++direct_calls;
+                        if(instruction.kind() ==
+                           InstructionKind::IndirectManagedCallWithRefMap)
+                            ++indirect_calls;
+                    }
+            }
+        };
 
         class PythonJitExecutionFixture
         {
@@ -351,7 +379,6 @@ namespace cl::jit
 
             ThreadState *thread() { return context_.thread(); }
 
-        private:
             TValue<Function> function(const wchar_t *name) const
             {
                 assert(module_ != nullptr);
@@ -361,6 +388,7 @@ namespace cl::jit
                 return TValue<Function>::from_oop(native_cast<Function>(value));
             }
 
+        private:
             test::VmTestContext context_;
             ThreadState *const thread_ = context_.thread();
             ThreadState::ActivationScope activation_scope_;
@@ -447,14 +475,12 @@ def delete_equality():
         AArch64MacroAssembler a(AArch64ValuePoolMode::NearLiteral);
         constexpr XRegister buffer(16);
         a.push_frame_record();
-        a.mov(XRegister(21), XRegister(29));
         a.emit_arithmetic_imm12(ArithmeticOp::Sub, xsp, xsp, 16);
         a.str(XRegister(0), xsp, 0);
         auto transfer = [&](LoadStoreOp op) {
             a.ldr(buffer, xsp, 0);
             for(int i = 0; i <= 28; ++i)
-                if(i < 16 || i == 19 || i == 20 || (i >= 22 && i <= 24) ||
-                   i >= 26)
+                if(i < 16 || (i >= 19 && i <= 24) || i >= 26)
                     a.emit_load_store_unsigned_offset(op, XRegister(i), buffer,
                                                       i * 8);
             for(int i = 0; i < 30; i += 2)
@@ -494,19 +520,20 @@ def delete_equality():
         ASSERT_TRUE(stubs);
         AArch64MacroAssembler a(AArch64ValuePoolMode::NearLiteral);
         a.push_frame_record();
-        a.mov(XRegister(21), XRegister(29));
         a.emit_arithmetic_imm12(ArithmeticOp::Sub, xsp, xsp, 16);
-        // Three independent roots in X0, X24 and FP[-1]. X3 is a raw
+        // Four independent roots in X0, X21, X24 and FP[-1]. X4 is a raw
         // pointer to the output buffer, outside the reference map.
-        a.mov(XRegister(24), XRegister(1));
+        a.mov(XRegister(21), XRegister(1));
+        a.mov(XRegister(24), XRegister(3));
         a.str(XRegister(2), xsp, 8);
         Label continuation = a.emitter().make_label();
         a.bl((*stubs)->entries().poll);
         a.emitter().resolve(continuation);
         a.ldr(XRegister(2), xsp, 8);
-        a.str(XRegister(0), XRegister(3), 0);
-        a.str(XRegister(24), XRegister(3), 8);
-        a.str(XRegister(2), XRegister(3), 16);
+        a.str(XRegister(0), XRegister(4), 0);
+        a.str(XRegister(21), XRegister(4), 8);
+        a.str(XRegister(2), XRegister(4), 16);
+        a.str(XRegister(24), XRegister(4), 24);
         a.pop_frame_record();
         a.emit_ret();
 
@@ -518,29 +545,29 @@ def delete_equality():
         const MachineAddress pc =
             entry.offset_by(a.emitter().label_offset(continuation));
         ReferenceMapTableBuilder maps;
-        ASSERT_TRUE(maps.add(pc, std::array{-1}, 1u | (1u << 24)));
+        ASSERT_TRUE(maps.add(pc, std::array{-1}, 1u | (1u << 21) | (1u << 24)));
         ASSERT_TRUE(cache.publish(code));
 
         // The mapped frame is the only root for both the owner and the floats.
         struct Observation
         {
             JitCodeObject *owner;
-            std::array<HeapObject *, 3> originals{};
-            std::array<HeapObject *, 3> forwarded{};
+            std::array<HeapObject *, 4> originals{};
+            std::array<HeapObject *, 4> forwarded{};
             unsigned collections = 0;
         } state{thread->make_internal_raw<JitCodeObject>(
             &vm, nullptr, code.code,
             select_aarch64_interpreter_tail_jit_entry_thunk(4),
             code.constant_pool(), 0, code.encoded_code_size(),
             FrameLayout(0, 1, 0), maps.finalize())};
-        std::array<HeapObject *, 3> resumed{};
+        std::array<HeapObject *, 4> resumed{};
         std::array<uint64_t, MaxRegisterEntryParameters> args{};
         for(size_t i = 0; i < resumed.size(); ++i)
         {
             state.originals[i] = thread->make_object_raw<Float>(i + 1);
             args[i] = reinterpret_cast<uintptr_t>(state.originals[i]);
         }
-        args[3] = reinterpret_cast<uintptr_t>(resumed.data());
+        args[4] = reinterpret_cast<uintptr_t>(resumed.data());
         vm.set_safepoint_trace_observer_for_testing(
             [](void *opaque, const gc::CloverHeapAdapter &marks) {
                 auto &observed = *static_cast<Observation *>(opaque);
@@ -803,6 +830,37 @@ def delete_equality():
                   execute_published_jit(code, {0x12345678, 0xabcdef00}));
     }
 
+    TEST(AArch64Execution, LoadsTaggedValuesAcrossScaledOffsetLimit)
+    {
+        std::vector<Value> slots(4097, Value::None());
+        for(size_t index: {4095u, 4096u})
+        {
+            slots[index] = Value::from_smi(index);
+            CompilationSession session{test::compiler_thread()};
+            auto builder = GraphBuilder::machine(session, {});
+            Block *entry = builder.emplace_block();
+            ParameterInstruction base =
+                builder.emplace_parameter<ParameterInstruction>(entry);
+            LoadTaggedValueInstruction load =
+                builder.emplace_instruction<LoadTaggedValueInstruction>(
+                    entry, TaggedValueRef(base),
+                    static_cast<int64_t>(index * sizeof(Value)));
+            builder.emplace_instruction<BareReturnInstruction>(
+                entry, TaggedValueRef(load));
+            ControlFlowGraph *graph = builder.finalize();
+            const EffectiveAssignments locations =
+                assign_program_values_to_x0(*graph).finish(*graph);
+            CodeCache cache;
+            auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
+                                                  no_runtime_targets());
+            ASSERT_TRUE(emission);
+            PublishedCode code = std::move(emission).value();
+            EXPECT_EQ(static_cast<uint64_t>(slots[index].as.integer),
+                      execute_published_jit(
+                          code, {reinterpret_cast<uintptr_t>(slots.data())}));
+        }
+    }
+
     TEST(AArch64Execution, ExecutesBinaryLogicalSMIFamily)
     {
         auto execute = []<typename Operation>(Value lhs, Value rhs) {
@@ -1019,7 +1077,7 @@ def delete_equality():
         PublishedCode code = std::move(emission).value();
         const void *instructions =
             reinterpret_cast<const void *>(code.entry().bits());
-        EXPECT_EQ(0xfc5f82a0u, instruction_at(instructions, 4));
+        EXPECT_EQ(0xfc5f83a0u, instruction_at(instructions, 3));
     }
 
     TEST(AArch64Execution, EmitsFramedPollWithExactContinuation)
@@ -1062,17 +1120,17 @@ def delete_equality():
         const PublishedCode &code = emission.value();
         const void *instructions =
             fixture.platform->last_slab->write_pointer_at(0);
-        ASSERT_EQ(40u, code.encoded_code_size());
+        ASSERT_EQ(36u, code.encoded_code_size());
         EXPECT_EQ(0xa9bf7bfdu, instruction_at(instructions, 0));  // stp fp, lr
-        EXPECT_EQ(0xb0000010u, instruction_at(instructions, 3));  // adrp x16
+        EXPECT_EQ(0xb0000010u, instruction_at(instructions, 2));  // adrp x16
         EXPECT_EQ(0x39400210u,
-                  instruction_at(instructions, 4));  // ldrb w16, [x16]
-        EXPECT_EQ(0x34000050u, instruction_at(instructions, 5));  // cbz w16, +8
-        EXPECT_EQ(0x9400003au, instruction_at(instructions, 6));  // bl stub
-        EXPECT_EQ(0xa8c17bfdu, instruction_at(instructions, 8));  // ldp fp, lr
+                  instruction_at(instructions, 3));  // ldrb w16, [x16]
+        EXPECT_EQ(0x34000050u, instruction_at(instructions, 4));  // cbz w16, +8
+        EXPECT_EQ(0x9400003bu, instruction_at(instructions, 5));  // bl stub
+        EXPECT_EQ(0xa8c17bfdu, instruction_at(instructions, 7));  // ldp fp, lr
         auto maps = code.reference_maps().entries();
         ASSERT_EQ(1u, maps.size());
-        EXPECT_EQ(code.entry().offset_by(28), maps[0].pc);
+        EXPECT_EQ(code.entry().offset_by(24), maps[0].pc);
         EXPECT_EQ(1u, decode_reference_map(maps[0].map).register_mask);
     }
 
@@ -1110,14 +1168,14 @@ def delete_equality():
         const PublishedCode &code = emission.value();
         auto maps = code.reference_maps().entries();
         ASSERT_EQ(2u, maps.size());
-        // Three prologue words, eleven per poll and two for the far pool load.
-        EXPECT_EQ(code.entry().offset_by(56), maps[0].pc);
-        EXPECT_EQ(code.entry().offset_by(108), maps[1].pc);
+        // Two prologue words, eleven per poll and two for the far pool load.
+        EXPECT_EQ(code.entry().offset_by(52), maps[0].pc);
+        EXPECT_EQ(code.entry().offset_by(104), maps[1].pc);
         EXPECT_EQ(0u, *maps[0].map);
         EXPECT_EQ(1u, decode_reference_map(maps[1].map).register_mask);
         const void *instructions =
             fixture.platform->last_slab->write_pointer_at(0);
-        for(size_t resume: {14u, 27u})
+        for(size_t resume: {13u, 26u})
         {
             EXPECT_EQ(0x340000d0u, instruction_at(instructions, resume - 6));
             EXPECT_EQ(0xd63f0200u, instruction_at(instructions, resume - 1));
@@ -1173,14 +1231,14 @@ def delete_equality():
                 EXPECT_TRUE(code.constant_pool().empty());
                 const void *instructions =
                     reinterpret_cast<const void *>(code.entry().bits());
-                EXPECT_EQ(0x1e6f1000u, instruction_at(instructions, 3));
+                EXPECT_EQ(0x1e6f1000u, instruction_at(instructions, 2));
             }
             else if(bits == uint64_t{0x0000000000000000})
             {
                 EXPECT_TRUE(code.constant_pool().empty());
                 const void *instructions =
                     reinterpret_cast<const void *>(code.entry().bits());
-                EXPECT_EQ(0x2f00e400u, instruction_at(instructions, 3));
+                EXPECT_EQ(0x2f00e400u, instruction_at(instructions, 2));
             }
             else if(bits == uint64_t{0x8000000000000000})
             {
@@ -1676,12 +1734,13 @@ def delete_equality():
     {
         PythonJitExecutionFixture fixture;
         fixture.execute_module(L"def inner(x): return x\n"
-                               L"def outer(x): return inner(x)\n");
+                               L"def outer(x, y): return inner(x)\n");
         ThreadState *thread = fixture.thread();
         CodeObject *outer = fixture.code_object(L"outer");
         constexpr int32_t spill_slots = 32;
         constexpr int32_t offset = -spill_slots * int32_t(sizeof(Value));
-        ASSERT_GT(spill_slots, outer->get_padded_n_parameters() +
+        ASSERT_GT(spill_slots, FrameAboveFpSlots +
+                                   outer->get_padded_n_parameters() +
                                    outer->get_interpreter_below_fp_slots());
 
         // Force a live source below the recovered frame without depending on
@@ -1692,20 +1751,29 @@ def delete_equality():
         builder.set_bytecode_state_order(order);
         Block *entry = builder.emplace_block();
         auto arg = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto second = builder.emplace_parameter<ParameterInstruction>(entry);
         auto fp = builder.emplace_parameter<ParameterPointerInstruction>(entry);
         auto lr = builder.emplace_parameter<ParameterPointerInstruction>(entry);
         builder.emplace_instruction<RegisterStoreStackInstruction>(
             entry, StackOffset(offset), x0);
+        // Keep the accumulator live in x21 until the thunk saves it.
+        constexpr PhysicalRegister x21(RegisterClass::GPR, 21);
+        builder.emplace_instruction<RegisterMoveInstruction>(entry, x21, x1);
         // Replace the register copy with the function so only the spill
         // can supply the argument on exit.
         builder.emplace_instruction<RegisterMoveInstruction>(
             entry, x0, PhysicalRegister(RegisterClass::GPR, 20));
 
         auto value = builder.make_instruction<ParameterInstruction>();
+        auto accumulator = builder.make_instruction<ParameterInstruction>();
         auto caller = builder.make_instruction<ParameterPointerInstruction>();
         auto link = builder.make_instruction<ParameterPointerInstruction>();
         std::vector<ProgramValueRef> state(order.size(),
                                            ProgramValueRef(value));
+        state[BytecodeStateOrder::AccumulatorPosition] =
+            ProgramValueRef(accumulator);
+        state[order.position_for_frame_offset(parameter_register(1))] =
+            ProgramValueRef(accumulator);
         state[order.position_for_frame_offset(FrameHeaderPreviousFpOffset)] =
             ProgramValueRef(caller);
         state[order.position_for_frame_offset(
@@ -1713,18 +1781,22 @@ def delete_equality():
         auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
             state, bytecode_length(Bytecode::Enter));
         auto region = builder.make_side_exit_region(
-            std::array{value.id(), caller.id(), link.id()},
+            std::array{value.id(), caller.id(), link.id(), accumulator.id()},
             std::array{exit.id()});
         auto resume = builder.emplace_instruction<
             ResumeInInterpreterWithSideExitInstruction>(
             entry,
             std::array{ProgramValueRef(arg), ProgramValueRef(fp),
-                       ProgramValueRef(lr)},
+                       ProgramValueRef(lr), ProgramValueRef(second)},
             region->id());
         auto *graph = builder.finalize();
 
         HandAssignedLocations locations;
         locations.assign_result(arg.id(), PhysicalLocation::reg(x0));
+        locations.assign_result(second.id(), PhysicalLocation::reg(x1));
+        locations.assign_input(resume,
+                               resume.side_exit_arguments_operand_index + 3,
+                               PhysicalLocation::reg(x21));
         locations.assign_result(
             fp.id(), PhysicalLocation::stack(
                          StackLocation(StackLocationKind::FrameHeader, 0)));
@@ -1741,9 +1813,13 @@ def delete_equality():
             side_exit_targets(aarch64_jit_side_exit_target()));
         ASSERT_TRUE(emission);
         PublishedCode compiled = std::move(emission).value();
+        const auto *header = reinterpret_cast<const TransitionInstruction *>(
+            compiled.constant_pool().data());
+        EXPECT_EQ(4u, header->fp_delta_slots());
+        EXPECT_EQ(spill_slots, header->recovery_frame_slots());
         outer->publish_jit_code(thread->make_internal_raw<JitCodeObject>(
             thread->get_machine(), outer, compiled.code(),
-            select_aarch64_interpreter_tail_jit_entry_thunk(1),
+            select_aarch64_interpreter_tail_jit_entry_thunk(2),
             compiled.constant_pool(), compiled.tagged_value_count(),
             compiled.encoded_code_size(), compiled.frame_layout(),
             compiled.take_reference_maps()));
@@ -1766,7 +1842,7 @@ def delete_equality():
                     return;
                 if(code == seen.outer)
                 {
-                    EXPECT_EQ(Value::from_smi(42), accumulator);
+                    EXPECT_EQ(Value::from_smi(73), accumulator);
                     seen.recovered = fp;
                 }
                 if(code == seen.inner)
@@ -1780,8 +1856,9 @@ def delete_equality():
             },
             &observation);
         vm->start_forcing_safepoints(SafepointAction::ExplicitFullCollection);
-        EXPECT_EQ(Value::from_smi(42),
-                  fixture.call(L"outer", Value::from_smi(42)));
+        EXPECT_EQ(
+            Value::from_smi(42),
+            fixture.call(L"outer", Value::from_smi(42), Value::from_smi(73)));
         vm->stop_forcing_safepoints();
         vm->set_safepoint_callback_for_testing(nullptr, nullptr);
         EXPECT_TRUE(observation.called);
@@ -2353,11 +2430,11 @@ def delete_equality():
 
         const void *emitted =
             reinterpret_cast<const void *>(code.entry().bits());
-        EXPECT_EQ(0x9345fc23u, instruction_at(emitted, 3));
-        EXPECT_EQ(0x9b037c02u, instruction_at(emitted, 4));
-        EXPECT_EQ(0x9b437c03u, instruction_at(emitted, 5));
-        EXPECT_EQ(0xeb82fc7fu, instruction_at(emitted, 6));
-        EXPECT_EQ(0x54000001u, instruction_at(emitted, 7) & 0xff00001fu);
+        EXPECT_EQ(0x9345fc23u, instruction_at(emitted, 2));
+        EXPECT_EQ(0x9b037c02u, instruction_at(emitted, 3));
+        EXPECT_EQ(0x9b437c03u, instruction_at(emitted, 4));
+        EXPECT_EQ(0xeb82fc7fu, instruction_at(emitted, 5));
+        EXPECT_EQ(0x54000001u, instruction_at(emitted, 6) & 0xff00001fu);
 
         EXPECT_EQ(
             static_cast<uint64_t>(Value::from_smi(-42).as.integer),
@@ -2539,31 +2616,174 @@ def augmented_xor_immediate(a):
                   std::get<RegisterAllocationError>(result.error()));
     }
 
-    TEST(AArch64Execution, UnsupportedEntryArityStaysInterpreted)
+    TEST(AArch64Execution, DeclinesUnencodableRebasedStackArgument)
+    {
+        cl::test::VmTestContext context;
+        CodeObject *code = context.compile_file(L"pass\n");
+        // The snapshot fits, but the last incoming argument is at slot 32770.
+        code->function_signature.n_parameters = 16387;
+        auto result = compile_jit_code(*context.thread(), *code);
+        ASSERT_FALSE(result);
+        EXPECT_EQ(RegisterAllocationError::UnsupportedRecoveryFrame,
+                  std::get<RegisterAllocationError>(result.error()));
+    }
+
+    TEST(AArch64Execution, DeclinesOversizedCombinedRecoveryState)
+    {
+        cl::test::VmTestContext context;
+        CodeObject *code = context.compile_file(L"pass\n");
+        // Both FP displacements fit, but a binary exit needs two more inputs.
+        code->function_signature.n_parameters = 16382;
+        code->n_temporaries = 16382;
+        auto result = compile_jit_code(*context.thread(), *code);
+        ASSERT_FALSE(result);
+        EXPECT_EQ(RegisterAllocationError::UnsupportedRecoveryFrame,
+                  std::get<RegisterAllocationError>(result.error()));
+    }
+
+    TEST(AArch64Execution, GlobalReadReloadsOverflowAfterCollectionAndRebinding)
+    {
+        PythonJitExecutionFixture fixture;
+        std::wstring source;
+        for(uint32_t i = 0; i < ModuleObject::module_inline_storage_slot_count;
+            ++i)
+            source += L"padding" + std::to_wstring(i) + L" = 0\n";
+        source += LR"(
+x = [42]
+def read(): return x
+def collect(): pass
+def replace():
+    global x
+    x = 73
+read()
+)";
+        fixture.execute_module(source.c_str());
+        ThreadState *thread = fixture.thread();
+        ASSERT_FALSE(thread->has_pending_exception());
+        ASSERT_TRUE(fixture.jit_compile(L"read"));
+        StackRoot<> original(thread, fixture.call(L"read"));
+        ASSERT_TRUE(original.raw_value().is_collectible_ptr());
+        const int64_t before = original.raw_value().as.integer;
+        thread->get_machine()->request_collection(CollectionKind::Full);
+        ASSERT_EQ(Value::None(), fixture.call(L"collect"));
+        ASSERT_NE(before, original.raw_value().as.integer);
+        EXPECT_EQ(original.raw_value(), fixture.call(L"read"));
+        ASSERT_EQ(Value::None(), fixture.call(L"replace"));
+        const auto &cache = fixture.code_object(L"read")
+                                ->inline_caches.module_global_read_caches[0];
+        ASSERT_EQ(StorageKind::Overflow, cache.slot.storage_location.kind);
+        ASSERT_TRUE(cache.matches());
+        EXPECT_EQ(Value::from_smi(73), fixture.call(L"read"));
+    }
+
+    TEST(AArch64Execution, GlobalReadRaisesAfterDeletionEvenWhenUnused)
     {
         PythonJitExecutionFixture fixture;
         fixture.execute_module(LR"(
-def wide(a, b, c, d, e, f, g, h, i): return i
-def caller(): return wide(1, 2, 3, 4, 5, 6, 7, 8, 9)
+x = 1
+def discard():
+    unused = x
+    return 42
+def remove():
+    global x
+    del x
+def probe():
+    try:
+        return discard()
+    except NameError:
+        return 73
+discard()
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ASSERT_TRUE(fixture.jit_compile(L"discard"));
+        EXPECT_EQ(Value::from_smi(42), fixture.call(L"probe"));
+        ASSERT_EQ(Value::None(), fixture.call(L"remove"));
+        EXPECT_EQ(Value::from_smi(73), fixture.call(L"probe"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, GlobalReadResolvesShadowedBuiltin)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def read(): return len
+def shadow():
+    global len
+    len = 42
+read()
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        StackRoot<> builtin(fixture.thread(), fixture.call(L"read"));
+        ASSERT_TRUE(fixture.jit_compile(L"read"));
+        EXPECT_EQ(builtin.raw_value(), fixture.call(L"read"));
+        ASSERT_EQ(Value::None(), fixture.call(L"shadow"));
+        EXPECT_EQ(Value::from_smi(42), fixture.call(L"read"));
+    }
+
+    TEST(AArch64Execution, ScopeBuiltinsFindCallerAfterWrapperSideExit)
+    {
+        test::VmTestContext context;
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope activation(thread);
+        for(const wchar_t *name: {L"globals", L"locals"})
+        {
+            Value builtin =
+                context.vm()
+                    .global_builtins_module()
+                    .extract()
+                    ->get_own_property(interned_string(thread, name));
+            CodeObject *wrapper =
+                builtin.get_ptr<Function>()->code_object.extract();
+            auto compilation = compile_jit_code(*thread, *wrapper);
+            ASSERT_TRUE(compilation);
+            wrapper->publish_jit_code(compilation.value());
+        }
+
+        EXPECT_EQ(Value::True(), context.run_file(LR"(
+marker = 81
+assert globals()["marker"] == 81
+assert locals()["marker"] == 81
+def probe():
+    assert globals()["marker"] == 81
+    try:
+        locals()
+    except NotImplementedError:
+        return True
+    return False
+probe()
+)"));
+    }
+
+    TEST(AArch64Execution, GlobalReadFeedsBothRecursiveFibonacciCalls)
+    {
+        ManagedCallObserver observer;
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def fib(n):
+    if n <= 1:
+        return n
+    return fib(n - 1) + fib(n - 2)
+fib(4)
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ASSERT_TRUE(fixture.jit_compile(L"fib", JitCompilerOptions{&observer}));
+        EXPECT_EQ(2u, observer.indirect_calls);
+        EXPECT_EQ(Value::from_smi(144),
+                  fixture.call(L"fib", Value::from_smi(12)));
+    }
+
+    TEST(AArch64Execution, TiersWideFunctionWithBoundStackArgument)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def wide(a, b, c, d, e, f, g, h, i=9): return i
+def caller(): return wide(1, 2, 3, 4, 5, 6, 7, 8)
 )");
         CodeObject *target = fixture.code_object(L"wide");
         target->jit_tiering_budget = 1;
-        auto wide = fixture.jit_compile(L"wide");
-        ASSERT_FALSE(wide);
-        EXPECT_EQ(RegisterAllocationError::UnsupportedEntryArity,
-                  std::get<RegisterAllocationError>(wide.error()));
-
-        ThreadState *thread = fixture.thread();
-        thread->set_trace_interpreter_instructions(true);
-        testing::internal::CaptureStderr();
-        Value result = fixture.call(L"caller");
-        std::string trace = testing::internal::GetCapturedStderr();
-        thread->set_trace_interpreter_instructions(false);
-        EXPECT_EQ(Value::from_smi(9), result);
-        EXPECT_NE(std::string::npos, trace.find(">>> enter wide\n"));
         EXPECT_EQ(Value::from_smi(9), fixture.call(L"caller"));
-        EXPECT_FALSE(target->has_jit_code());
-        EXPECT_EQ(JitTieringEnabled ? 0u : 1u, target->jit_tiering_budget);
+        EXPECT_EQ(JitTieringEnabled, target->has_jit_code());
+        EXPECT_EQ(Value::from_smi(9), fixture.call(L"caller"));
     }
 
     TEST(AArch64Execution, CallsPublishedLambdaWithDefaultsAndClosure)
@@ -2688,6 +2908,59 @@ def run(): return reduce(subtract, [10, 2, 3])
         EXPECT_EQ(Value::from_smi(5), fixture.call(L"run"));
     }
 
+    TEST(AArch64Execution, EntryPollNeedsFunctionOnlyForCopyFreeVars)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+value = 42
+def plain():
+    return value
+def make(captured):
+    return lambda: captured
+reader = make(value)
+)");
+        // Both bodies exit immediately. Insert a poll before recovery to
+        // inspect the live inputs of the translated entry itself.
+        struct InsertPoll
+        {
+            RewriteInsertion at_block_entry(RewriteContext &context,
+                                            const GraphQueries &queries,
+                                            const Block &block)
+            {
+                if(&block != queries.graph().normal_entry_block())
+                    return RewriteInsertion::none();
+                return RewriteInsertion::insert(
+                    {context.make_instruction<PollInstruction>()});
+            }
+        } insert_poll;
+
+        for(const wchar_t *name: {L"plain", L"reader"})
+        {
+            const CodeObject *code = fixture.code_object(name);
+            const bool closure = code == fixture.code_object(L"reader");
+            ASSERT_EQ(closure ? 1u : 0u, code->n_freevars);
+            CompilationSession session{*fixture.thread()};
+            auto builder = GraphBuilder::core(session);
+            CoreBytecodeTranslator translator(*fixture.thread()->get_machine(),
+                                              *code, builder);
+            ControlFlowGraph *graph = translator.translate();
+            ASSERT_EQ(FrameAboveFpSlots + (closure ? 1u : 0u),
+                      graph->normal_entry_block()->parameters().size());
+            GraphRewriter rewriter(session, *graph);
+            rewriter.rewrite_instructions(InstructionTraversal(), insert_poll);
+            ASSERT_TRUE(optimize_core_ir(session, *graph));
+            auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
+            ASSERT_TRUE(allocation);
+            const auto &machine = *allocation.value().graph;
+            ASSERT_EQ(1u, machine.reference_map_count());
+            const auto roots = machine.reference_map(ReferenceMapId(0));
+            ASSERT_EQ(closure ? 1u : 0u, roots.size());
+            if(closure)
+                EXPECT_EQ(ResolvedLocation::reg({RegisterClass::GPR, 20}),
+                          roots.front());
+        }
+    }
+
     TEST(AArch64Execution, RecoversLiveAccumulatorAtEarlySideExit)
     {
         struct Observation
@@ -2739,11 +3012,8 @@ def run(): return reduce(subtract, [10, 2, 3])
                                                   result.value());
             publish_with_safepoint_on_compiled_entry(*fixture.thread(), *code,
                                                      *compiled.get());
-            Value function =
-                code->get_defining_module().extract()->get_own_property(
-                    interned_string(fixture.thread(), name));
             observation = {code, name == std::wstring_view(L"run")
-                                     ? function
+                                     ? Value::not_present()
                                      : Value::from_smi(9)};
             fixture.thread()->get_machine()->clear_safepoint_request();
             EXPECT_EQ(Value::from_smi(7), fixture.call(name));
@@ -2891,8 +3161,18 @@ def run(fail):
                 {
                     EXPECT_EQ(Value::not_present(), *slot);
                 }
-                Value *caller_fp = decode_frame_payload_ptr<Value *>(
+                Value *bridge = decode_frame_payload_ptr<Value *>(
                     fp[FrameHeaderPreviousFpOffset]);
+                ASSERT_EQ(&cl_resume_jit_from_side_exit,
+                          decode_frame_payload_ptr<const char *>(
+                              fp[FrameHeaderCompiledReturnPcOffset]));
+                Value *adapter = decode_frame_payload_ptr<Value *>(
+                    bridge[FrameHeaderPreviousFpOffset]);
+                ASSERT_EQ(&cl_resume_interpreter_from_jit,
+                          decode_frame_payload_ptr<const char *>(
+                              bridge[FrameHeaderCompiledReturnPcOffset]));
+                Value *caller_fp = decode_frame_payload_ptr<Value *>(
+                    adapter[FrameHeaderPreviousFpOffset]);
                 auto *caller = caller_fp[FrameHeaderCodeObjectOffset]
                                    .get_ptr<CodeObject>();
                 ASSERT_EQ(observation.caller, caller);
@@ -2903,8 +3183,9 @@ def run(fail):
                           Bytecode(*return_pc));
                 Value *caller_low =
                     caller_fp - caller->get_interpreter_below_fp_slots();
-                EXPECT_EQ(caller_low, fp + FrameAboveFpSlots +
-                                          code->get_padded_n_parameters());
+                EXPECT_EQ(code->interpreter_frame_pointer(caller_low), adapter);
+                EXPECT_EQ(adapter - FrameAboveFpSlots, bridge);
+                EXPECT_EQ(code->interpreter_frame_pointer(bridge), fp);
                 EXPECT_TRUE(caller_fp[FrameHeaderContinuationOffset].is_smi());
                 EXPECT_EQ(caller_fp[parameter_register(0)],
                           caller_fp[FrameHeaderSavedOperandOffset]);
@@ -2941,12 +3222,11 @@ def run(fail):
         vm->set_safepoint_callback_for_testing(nullptr, nullptr);
     }
 
-    TEST(AArch64Execution, RecoversOperatorFunctionAtEarlySideExit)
+    TEST(AArch64Execution, ClosureFreeOperatorRecoversEmptyAccumulator)
     {
         struct Observation
         {
             CodeObject *code;
-            StackRoot<TValue<Function>> target;
             bool observed = false;
         };
         PythonJitExecutionFixture fixture;
@@ -2961,12 +3241,7 @@ def probe():
     return 7 in container
 )");
         ASSERT_TRUE(fixture.jit_compile(L"contains_impl"));
-        CodeObject *code = fixture.code_object(L"contains_impl");
-        Value target = code->get_defining_module().extract()->get_own_property(
-            interned_string(fixture.thread(), L"contains_impl"));
-        Observation observation{
-            code,
-            {fixture.thread(), TValue<Function>::from_value_assumed(target)}};
+        Observation observation{fixture.code_object(L"contains_impl")};
         fixture.thread()->get_machine()->start_forcing_safepoints(
             cl::SafepointAction::ExplicitFullCollection);
         fixture.thread()->get_machine()->set_safepoint_callback_for_testing(
@@ -2980,8 +3255,8 @@ def probe():
                     return;
                 }
                 state.observed = true;
-                EXPECT_EQ(state.target.raw_value(), accumulator);
-                EXPECT_EQ(state.target.raw_value(),
+                EXPECT_EQ(Value::not_present(), accumulator);
+                EXPECT_EQ(Value::not_present(),
                           record.accumulator_or_not_present);
             },
             &observation);
@@ -2992,6 +3267,7 @@ def probe():
             EXPECT_EQ(Value::True(), fixture.call(L"probe"));
             EXPECT_TRUE(observation.observed);
         }
+        fixture.thread()->get_machine()->stop_forcing_safepoints();
         fixture.thread()->get_machine()->set_safepoint_callback_for_testing(
             nullptr, nullptr);
     }
@@ -3420,7 +3696,7 @@ def check_errors():
     }
 
     static void check_compiled_loop(PythonJitExecutionFixture &fixture,
-                                    int iterations,
+                                    const wchar_t *entry, int iterations,
                                     Borrowed<TValue<Float>> value)
     {
         ThreadState *thread = fixture.thread();
@@ -3445,11 +3721,15 @@ def check_errors():
                 const NativeStackWalk *walk = state.thread->published_walk();
                 ASSERT_NE(nullptr, walk);
                 const int64_t current = state.value.raw_value().as.integer;
+                const VirtualMachine *vm = state.thread->get_machine();
                 walk->visit_frames(
                     [&](Value *, const char *pc, const Value *, const Value *) {
                         if(cl::detail::MachineAddressAccess::from_pointer(pc) ==
                            state.continuation)
                         {
+                            EXPECT_EQ(StaticFrameKind::NativeOrJit,
+                                      classify_frame(pc));
+                            EXPECT_EQ(FrameKind::Jit, classify_frame(vm, pc));
                             EXPECT_NE(state.previous, current);
                             ++state.polls;
                         }
@@ -3458,8 +3738,8 @@ def check_errors():
             },
             &state);
         vm.start_forcing_safepoints(SafepointAction::ExplicitFullCollection);
-        Value result = fixture.call(L"loop", Value::from_smi(iterations),
-                                    value.raw_value());
+        Value result =
+            fixture.call(entry, Value::from_smi(iterations), value.raw_value());
         vm.stop_forcing_safepoints();
         vm.clear_safepoint_request();
         vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
@@ -3482,27 +3762,45 @@ loop(2, None)
         ASSERT_TRUE(fixture.jit_compile(L"loop"));
         StackRoot<TValue<Float>> value(
             fixture.thread(), fixture.thread()->make_object_value<Float>(42.0));
-        check_compiled_loop(fixture, 0, value.borrow());
-        check_compiled_loop(fixture, 1, value.borrow());
-        check_compiled_loop(fixture, 2, value.borrow());
+        check_compiled_loop(fixture, L"loop", 0, value.borrow());
+        check_compiled_loop(fixture, L"loop", 1, value.borrow());
+        check_compiled_loop(fixture, L"loop", 2, value.borrow());
     }
 
-    TEST(AArch64Execution, CompiledLoopRecoversRelocatedAliasesAtSideExit)
+    TEST(AArch64Execution, WideCompiledLoopRecoversRelocatedAliasesAtSideExit)
     {
         PythonJitExecutionFixture fixture;
         fixture.execute_module(LR"(
 def consume(value):
     return value
 
-def loop(n, value):
+def loop(n, a, b, c, d, e, f, g, value):
     alias = value
     while n:
         n -= 1
     return consume(alias)
 
-loop(2, None)
+def invoke(n, value):
+    return loop(n, 1, 2, 3, 4, 5, 6, 7, value)
+
+invoke(2, None)
 )");
+        // Keep the loop feedback but force recovery at the global read.
+        fixture.code_object(L"loop")
+            ->inline_caches.module_global_read_caches[0]
+            .clear();
         ASSERT_TRUE(fixture.jit_compile(L"loop"));
+        // The last argument is the only incoming stack value. Its padding
+        // neighbour must never be part of the roots.
+        const auto maps = fixture.code_object(L"loop")
+                              ->get_jit_code()
+                              ->reference_maps()
+                              .entries();
+        ASSERT_EQ(1u, maps.size());
+        const ReferenceMapView map = decode_reference_map(maps.front().map);
+        ASSERT_EQ(FrameAboveFpSlots, map.highest_slot);
+        ASSERT_FALSE(map.stack_bitmap.empty());
+        EXPECT_NE(0u, map.stack_bitmap.front() & 1u);
         StackRoot<TValue<Float>> value(
             fixture.thread(), fixture.thread()->make_object_value<Float>(42.0));
         struct Recovery
@@ -3523,11 +3821,11 @@ loop(2, None)
                     return;
                 ++state.exits;
                 EXPECT_EQ(Value::from_smi(0), fp[parameter_register(0)]);
-                EXPECT_EQ(state.value.raw_value(), fp[parameter_register(1)]);
+                EXPECT_EQ(state.value.raw_value(), fp[parameter_register(8)]);
                 EXPECT_EQ(state.value.raw_value(), fp[local_register(0)]);
             },
             &state);
-        check_compiled_loop(fixture, 2, value.borrow());
+        check_compiled_loop(fixture, L"invoke", 2, value.borrow());
         vm.set_safepoint_callback_for_testing(nullptr, nullptr);
         EXPECT_EQ(1, state.exits);
     }
@@ -4117,9 +4415,203 @@ def replace_equal():
                                               Value::True(), fallback));
     }
 
+    TEST(AArch64Execution, WideSideExitRecoversPermutedArguments)
+    {
+        for(uint32_t arity: {11u, 12u})
+        {
+            SCOPED_TRACE(arity);
+            PythonJitExecutionFixture fixture;
+            std::wstring source = L"def consume(x): return x\n"
+                                  L"def wide(a,b,c,d,e,f,g,h,i,j,k";
+            if(arity == 12)
+                source += L",last";
+            source += LR"():
+    tmp = i
+    i = j
+    j = tmp
+    tmp = h
+    h = k
+    k = tmp
+    return consume(k)
+def caller():
+    return 100 + wide(0,1,2,3,4,5,6,7,8,9,10)";
+            if(arity == 12)
+                source += L",11";
+            source += L")\n";
+            fixture.execute_module(source.c_str());
+            ASSERT_TRUE(fixture.jit_compile(L"wide"));
+
+            struct Observation
+            {
+                CodeObject *caller;
+                CodeObject *wide;
+                int exits = 0;
+            } state{fixture.code_object(L"caller"),
+                    fixture.code_object(L"wide")};
+            VirtualMachine &vm = *fixture.thread()->get_machine();
+            vm.set_safepoint_callback_for_testing(
+                [](void *opaque, ThreadState *, Value, Value *fp,
+                   CodeObject *code, uint32_t offset,
+                   const PublishedFrameState &frame) {
+                    auto &state = *static_cast<Observation *>(opaque);
+                    // Inspect the exit before the resumed call can poll again.
+                    if(code != state.wide ||
+                       Bytecode(code->code[offset]) != Bytecode::LdaGlobalTo)
+                        return;
+                    ++state.exits;
+                    Value *bridge = decode_frame_payload_ptr<Value *>(
+                        fp[FrameHeaderPreviousFpOffset]);
+                    ASSERT_EQ(&cl_resume_jit_from_side_exit,
+                              decode_frame_payload_ptr<const char *>(
+                                  fp[FrameHeaderCompiledReturnPcOffset]));
+                    Value *adapter = decode_frame_payload_ptr<Value *>(
+                        bridge[FrameHeaderPreviousFpOffset]);
+                    ASSERT_EQ(&cl_resume_interpreter_from_jit,
+                              decode_frame_payload_ptr<const char *>(
+                                  bridge[FrameHeaderCompiledReturnPcOffset]));
+                    Value *caller_fp = decode_frame_payload_ptr<Value *>(
+                        adapter[FrameHeaderPreviousFpOffset]);
+                    ASSERT_EQ(state.caller,
+                              caller_fp[FrameHeaderCodeObjectOffset]
+                                  .get_ptr<CodeObject>());
+                    Value *low = state.caller->interpreter_frame_low(caller_fp);
+                    EXPECT_EQ(code->interpreter_frame_pointer(low), adapter);
+                    EXPECT_EQ(adapter - FrameAboveFpSlots - 4, bridge);
+                    EXPECT_EQ(code->interpreter_frame_pointer(bridge), fp);
+                    EXPECT_EQ(code->interpreter_frame_low(fp),
+                              frame.frame_low());
+                    // A cycle between stack arguments and an exchange across
+                    // the register boundary must both survive the exit.
+                    constexpr std::array expected{0, 1,  2, 3, 4, 5,
+                                                  6, 10, 9, 8, 7, 11};
+                    for(uint32_t i = 0;
+                        i < code->function_signature.n_parameters; ++i)
+                        EXPECT_EQ(Value::from_smi(expected[i]),
+                                  fp[parameter_register(i)])
+                            << i;
+                },
+                &state);
+            vm.start_forcing_safepoints(
+                SafepointAction::ExplicitFullCollection);
+            EXPECT_EQ(Value::from_smi(107), fixture.call(L"caller"));
+            vm.stop_forcing_safepoints();
+            vm.set_safepoint_callback_for_testing(nullptr, nullptr);
+            EXPECT_EQ(1, state.exits);
+        }
+    }
+
+    // A native probe under the interpreter provides a real outermost return
+    // boundary for the collector while the test caller is suspended.
+    static Value call_interpreted_from_jit(ThreadState *thread, Value function)
+    {
+        CodeObject *code =
+            native_cast<Function>(function)->code_object.extract();
+        std::array<Value, 12> args{};
+        const uint32_t arity = code->function_signature.n_parameters;
+        if(arity > args.size())
+            fatal("test caller has too few argument slots");
+        for(uint32_t i = 0; i < arity; ++i)
+            args[i] = Value::from_smi(i + 1);
+        return cl_test_call_interpreted(
+            function, args.data(), code->function_signature.argument_bytes,
+            code->jit_call_entry.bits(), nullptr, thread);
+    }
+
+    TEST(AArch64Execution, WideSideExitRestoresCompiledCallerStackPointer)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(
+            L"def consume(x): return x\n"
+            L"def wide(a,b,c,d,e,f,g,h,i): return consume(i)\n");
+        ASSERT_TRUE(fixture.jit_compile(L"wide"));
+        // The probe checks SP immediately after returning from the JIT entry.
+        ThreadState *thread = fixture.thread();
+        StackRoot<TValue<Function>> probe(
+            thread, make_intrinsic_function(thread->get_machine(),
+                                            call_interpreted_from_jit)
+                        .value());
+        EXPECT_EQ(Value::from_smi(9),
+                  thread->call_clovervm_function(
+                      probe.value(), fixture.function(L"wide").raw_value()));
+    }
+
+    TEST(AArch64Execution, JitToInterpreterRebuildsBoundVector)
+    {
+        PythonJitExecutionFixture fixture;
+        std::wstring source;
+        for(int n = 0; n <= 12; ++n)
+        {
+            source += L"def f" + std::to_wstring(n) + L"(";
+            for(int i = 0; i < n; ++i)
+                source += (i ? L", p" : L"p") + std::to_wstring(i);
+            source += L"): return 0";
+            for(int i = 0; i < n; ++i)
+                source += L" + p" + std::to_wstring(i) + L" * " +
+                          std::to_wstring(i + 1);
+            source += L"\n";
+        }
+        fixture.execute_module(source.c_str());
+        ThreadState *thread = fixture.thread();
+        StackRoot<TValue<Function>> probe(
+            thread, make_intrinsic_function(thread->get_machine(),
+                                            call_interpreted_from_jit)
+                        .value());
+        int expected = 0;
+        for(int n = 0; n <= 12; ++n)
+        {
+            SCOPED_TRACE(n);
+            expected += n * n;
+            const std::wstring name = L"f" + std::to_wstring(n);
+            EXPECT_EQ(
+                Value::from_smi(expected),
+                thread->call_clovervm_function(
+                    probe.value(), fixture.function(name.c_str()).raw_value()));
+        }
+    }
+
+    TEST(AArch64Execution, JitToInterpreterCollectsAtClosureEntry)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def make(offset):
+    def f(a,b,c,d,e,f,g,h,i):
+        return i if a is i and offset == 42 else None
+    return f
+target = make(42)
+)");
+        ThreadState *thread = fixture.thread();
+        TValue<Function> probe =
+            make_intrinsic_function(
+                thread->get_machine(),
+                [](ThreadState *thread, Value function) -> Value {
+                    CodeObject *code =
+                        native_cast<Function>(function)->code_object.extract();
+                    StackRoot<TValue<Float>> value(
+                        thread, thread->make_object_value<Float>(42.0));
+                    const int64_t original = value.raw_value().as.integer;
+                    std::array<Value, 10> args;
+                    args.fill(Value::None());
+                    args[0] = args[8] = value.raw_value();
+                    thread->get_machine()->request_collection(
+                        CollectionKind::Full);
+                    Value result = cl_test_call_interpreted(
+                        function, args.data(),
+                        code->function_signature.argument_bytes,
+                        code->jit_call_entry.bits(), nullptr, thread);
+                    EXPECT_NE(original, value.raw_value().as.integer);
+                    EXPECT_EQ(value.raw_value(), result);
+                    return result;
+                })
+                .value();
+        Value result = thread->call_clovervm_function(
+            probe, fixture.function(L"target").raw_value());
+        EXPECT_TRUE(has_native_layout<Float>(result));
+        EXPECT_EQ(nullptr, thread->published_walk());
+    }
+
     TEST(AArch64Execution, EntersJitThroughCachedArityThunk)
     {
-        for(uint32_t arity = 0; arity <= 8; ++arity)
+        for(uint32_t arity = 0; arity <= 16; ++arity)
         {
             PythonJitExecutionFixture fixture;
             std::wstring source = L"def f(";
@@ -4149,6 +4641,11 @@ def replace_equal():
 
             fixture.execute_module(source.c_str());
             ASSERT_TRUE(fixture.jit_compile(L"f")) << "arity " << arity;
+            const CodeObject *code = fixture.code_object(L"f");
+            EXPECT_EQ(code->get_jit_code()->entry(), code->jit_call_entry);
+            EXPECT_EQ(
+                select_aarch64_interpreter_tail_jit_entry_thunk(arity).bits(),
+                reinterpret_cast<uintptr_t>(code->interpreter_call_entry));
             fixture.thread()->get_machine()->clear_safepoint_request();
             fixture.thread()->set_trace_interpreter_instructions(true);
             testing::internal::CaptureStderr();
@@ -4241,17 +4738,17 @@ def replace_equal():
         const auto *code =
             reinterpret_cast<const uint32_t *>(emission.value().entry().bits());
         EXPECT_EQ(0xa9bf7bfdu, code[0]);  // stp x29, x30, [sp, #-16]!
-        const auto *body = code + 4;  // frame record, x21 and spill reservation
-        EXPECT_EQ(0xf94012b0u, instruction_at(body, 0));  // ldr x16, [x21, #32]
+        const auto *body = code + 3;      // frame record and spill reservation
+        EXPECT_EQ(0xf94013b0u, instruction_at(body, 0));  // ldr x16, [x29, #32]
         EXPECT_EQ(0xaa1003f1u, instruction_at(body, 1));  // mov x17, x16
         EXPECT_EQ(0xaa1103f1u, instruction_at(body, 2));  // mov x17, x17
-        EXPECT_EQ(0xf81002b1u,
-                  instruction_at(body, 3));  // stur x17, [x21, #-256]
-        EXPECT_EQ(0xfd4012beu, instruction_at(body, 4));  // ldr d30, [x21, #32]
+        EXPECT_EQ(0xf81003b1u,
+                  instruction_at(body, 3));  // stur x17, [x29, #-256]
+        EXPECT_EQ(0xfd4013beu, instruction_at(body, 4));  // ldr d30, [x29, #32]
         EXPECT_EQ(0x1e6043dfu, instruction_at(body, 5));  // fmov d31, d30
         EXPECT_EQ(0x1e6043ffu, instruction_at(body, 6));  // fmov d31, d31
-        EXPECT_EQ(0xfc1002bfu,
-                  instruction_at(body, 7));  // stur d31, [x21, #-256]
+        EXPECT_EQ(0xfc1003bfu,
+                  instruction_at(body, 7));  // stur d31, [x29, #-256]
     }
 
     TEST(AArch64Execution, EmitsManagedFrameRelativeStackTransfers)
@@ -4284,10 +4781,10 @@ def replace_equal():
         const auto *code =
             reinterpret_cast<const uint32_t *>(emission.value().entry().bits());
         EXPECT_EQ(0xa9bf7bfdu, code[0]);  // stp x29, x30, [sp, #-16]!
-        const auto *body = code + 4;  // frame record, x21 and spill reservation
-        EXPECT_EQ(0xf94012a1, instruction_at(body, 0));
-        EXPECT_EQ(0xf81f82a1, instruction_at(body, 1));
-        EXPECT_EQ(0xf85f82a0, instruction_at(body, 2));
+        const auto *body = code + 3;      // frame record and spill reservation
+        EXPECT_EQ(0xf94013a1, instruction_at(body, 0));
+        EXPECT_EQ(0xf81f83a1, instruction_at(body, 1));
+        EXPECT_EQ(0xf85f83a0, instruction_at(body, 2));
         EXPECT_EQ(0x910003bfu, body[3]);  // mov sp, x29
         EXPECT_EQ(0xa8c17bfdu, body[4]);  // ldp x29, x30, [sp], #16
         EXPECT_EQ(0xd65f03c0u, body[5]);  // ret
@@ -4344,18 +4841,108 @@ def replace_equal():
         const auto *code =
             reinterpret_cast<const uint32_t *>(emission.value().entry().bits());
         EXPECT_EQ(0xa9bf7bfdu, code[0]);  // stp x29, x30, [sp, #-16]!
-        const auto *body = code + 4;  // frame record, x21 and spill reservation
-        EXPECT_EQ(0xfd4012a1u, instruction_at(body, 0));
+        const auto *body = code + 3;      // frame record and spill reservation
+        EXPECT_EQ(0xfd4013a1u, instruction_at(body, 0));
         EXPECT_EQ(0x1e612822u, instruction_at(body, 1));
         EXPECT_EQ(0x1e613843u, instruction_at(body, 2));
         EXPECT_EQ(0x1e620864u, instruction_at(body, 3));
         EXPECT_EQ(0x1e621884u, instruction_at(body, 4));
         EXPECT_EQ(0x1e604085u, instruction_at(body, 5));
-        EXPECT_EQ(0xfc1f82a5u, instruction_at(body, 6));
-        EXPECT_EQ(0xfc5f82a0u, instruction_at(body, 7));
+        EXPECT_EQ(0xfc1f83a5u, instruction_at(body, 6));
+        EXPECT_EQ(0xfc5f83a0u, instruction_at(body, 7));
         EXPECT_EQ(0x910003bfu, body[8]);   // mov sp, x29
         EXPECT_EQ(0xa8c17bfdu, body[9]);   // ldp x29, x30, [sp], #16
         EXPECT_EQ(0xd65f03c0u, body[10]);  // ret
+    }
+
+    TEST(AArch64Execution, EntryPollMapsOnlyLiveBoundArgumentsAndFunction)
+    {
+        test::VmTestContext context;
+        ThreadState::ActivationScope active(context.thread());
+        CodeObject *code = context.compile_file(L"pass\n");
+        code->function_signature.n_parameters = 11;
+        code->n_freevars = 1;
+        code->n_locals = 1;
+        CompilationSession session{*context.thread()};
+        auto builder = GraphBuilder::core(session);
+        builder.set_bytecode_state_order(BytecodeStateOrder(*code));
+        Block *entry = builder.emplace_block();
+        std::vector<TaggedValueRef> args;
+        for(uint32_t i = 0; i < code->function_signature.n_parameters; ++i)
+            args.emplace_back(
+                builder.emplace_parameter<ParameterInstruction>(entry));
+        auto fp = builder.emplace_parameter<ParameterPointerInstruction>(entry);
+        builder.emplace_parameter<ParameterPointerInstruction>(entry);
+        auto function = builder.emplace_parameter<ParameterInstruction>(entry);
+        // Only x1, the tenth argument at FP + 24 and x20 reach the call.
+        auto call = builder.emplace_instruction<NativeCallInstruction>(
+            entry, std::array{args[1], args[9], TaggedValueRef(function)},
+            erase_trusted_handler_target(
+                +[](ThreadState *, Value a, Value, Value) { return a; }));
+        builder.emplace_instruction<ReturnInstruction>(
+            entry, TaggedValueRef(call), PointerRef(fp));
+        auto *graph = builder.finalize();
+        ASSERT_TRUE(optimize_core_ir(session, *graph));
+        auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
+        ASSERT_TRUE(allocation);
+        const auto &machine = *allocation.value().graph;
+        ASSERT_EQ(2u, machine.reference_map_count());
+        const Instruction poll =
+            machine.normal_entry_block()->instruction_at(0);
+        ASSERT_EQ(InstructionKind::PollWithRefMap, poll.kind());
+        const auto roots = machine.reference_map(poll.reference_map_id());
+        const std::array expected{
+            ResolvedLocation::reg(x1), ResolvedLocation::stack(StackOffset(24)),
+            ResolvedLocation::reg({RegisterClass::GPR, 20})};
+        EXPECT_TRUE(std::ranges::is_permutation(roots, expected));
+    }
+
+    TEST(AArch64Execution, EntryPollAndLoopBackedgeHaveDistinctRoots)
+    {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        Block *loop = builder.emplace_block();
+        Block *exit = builder.emplace_block();
+        builder.set_loop_depth(loop, 1);
+        TaggedValueRef callable(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        auto call = builder.emplace_instruction<DirectManagedCallInstruction>(
+            entry, callable, std::span<const TaggedValueRef>{}, target.get(),
+            BytecodePCOffset{7});
+        builder.emplace_instruction<UnconditionalBranchInstruction>(
+            entry, builder.make_block_edge(entry, loop,
+                                           std::array{ProgramValueRef(call)}));
+        auto condition = builder.emplace_parameter<ParameterInstruction>(loop);
+        auto stop =
+            builder.emplace_instruction<ConstInstruction>(loop, Value::False());
+        builder.emplace_instruction<PollInstruction>(loop);
+        builder.emplace_instruction<ConditionalBranchInstruction>(
+            loop, TaggedValueRef(condition),
+            builder.make_block_edge(loop, loop,
+                                    std::array{ProgramValueRef(stop)}),
+            builder.make_block_edge(loop, exit));
+        auto result =
+            builder.emplace_instruction<ConstInstruction>(exit, Value::None());
+        builder.emplace_instruction<BareReturnInstruction>(
+            exit, TaggedValueRef(result));
+        auto *graph = builder.finalize();
+        ASSERT_TRUE(optimize_core_ir(session, *graph));
+        auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
+        ASSERT_TRUE(allocation);
+        const auto &machine = *allocation.value().graph;
+        ASSERT_EQ(3u, machine.reference_map_count());
+        const Instruction poll =
+            machine.normal_entry_block()->instruction_at(0);
+        ASSERT_EQ(InstructionKind::PollWithRefMap, poll.kind());
+        EXPECT_TRUE(machine.reference_map(poll.reference_map_id()).empty());
+        const Instruction backedge = loop->instruction_at(1);
+        ASSERT_EQ(InstructionKind::PollWithRefMap, backedge.kind());
+        EXPECT_NE(poll.reference_map_id(), backedge.reference_map_id());
+        EXPECT_FALSE(
+            machine.reference_map(backedge.reference_map_id()).empty());
     }
 
     TEST(AArch64Execution, MappedNativeCallSpillsLiveCallerRoot)
@@ -4376,13 +4963,13 @@ def replace_equal():
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &machine = *output.graph;
-        ASSERT_EQ(1u, machine.reference_map_count());
-        const auto roots = machine.reference_map(ReferenceMapId(0));
+        ASSERT_EQ(2u, machine.reference_map_count());
+        const Instruction call = entry->instruction_at(1);
+        ASSERT_EQ(InstructionKind::NativeCallWithRefMap, call.kind());
+        const auto roots = machine.reference_map(call.reference_map_id());
         ASSERT_EQ(1u, roots.size());
         ASSERT_FALSE(roots.front().is_register());
         EXPECT_EQ(StackOffset(-8), roots.front().stack());
-        EXPECT_EQ(InstructionKind::NativeCallWithRefMap,
-                  entry->instruction_at(0).kind());
 
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(machine, output.assignments,
@@ -4391,13 +4978,620 @@ def replace_equal():
         EXPECT_EQ(JitCodeError::UnsupportedInstruction, emission.error());
     }
 
+    // Publish a constructed Core body behind a real function's vector entry.
+    // Its arguments already have the callee's final parameter order.
+    static void publish_managed_caller(PythonJitExecutionFixture &fixture,
+                                       const wchar_t *name,
+                                       CompilationSession &session,
+                                       ControlFlowGraph &graph)
+    {
+        ThreadState &thread = *fixture.thread();
+        CodeObject *source = fixture.code_object(name);
+        ASSERT_TRUE(optimize_core_ir(session, graph));
+        auto result = compile_to_aarch64(session, graph, thread.code_cache(),
+                                         aarch64_jit_side_exit_target(), {});
+        ASSERT_TRUE(result);
+        PublishedCode compiled = std::move(result).value();
+        source->publish_jit_code(thread.make_internal_raw<JitCodeObject>(
+            thread.get_machine(), source, compiled.code(),
+            select_aarch64_interpreter_tail_jit_entry_thunk(
+                source->function_signature.n_parameters),
+            compiled.constant_pool(), compiled.tagged_value_count(),
+            compiled.encoded_code_size(), compiled.frame_layout(),
+            compiled.take_reference_maps()));
+    }
+
+    TEST(AArch64Execution, ValueGuardChecksTaggedIdentityAcrossCollection)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(
+            L"def guarded(actual, expected, fallback): return fallback\n"
+            L"def collect(): pass\n");
+        ThreadState *thread = fixture.thread();
+        StackRoot<TValue<Float>> target(thread,
+                                        thread->make_object_value<Float>(42.0));
+        StackRoot<TValue<Float>> other(thread,
+                                       thread->make_object_value<Float>(42.0));
+        {
+            CompilationSession session{*thread};
+            auto builder = GraphBuilder::core(session);
+            BytecodeStateTracker<ProgramValueRef> tracker(
+                *fixture.code_object(L"guarded"));
+            builder.set_bytecode_state_order(tracker.order());
+            Block *entry = builder.emplace_block();
+            auto actual =
+                builder.emplace_parameter<ParameterInstruction>(entry);
+            auto expected =
+                builder.emplace_parameter<ParameterInstruction>(entry);
+            auto fallback =
+                builder.emplace_parameter<ParameterInstruction>(entry);
+            auto fp =
+                builder.emplace_parameter<ParameterPointerInstruction>(entry);
+            auto lr =
+                builder.emplace_parameter<ParameterPointerInstruction>(entry);
+            ProgramValueRef empty(
+                builder.emplace_instruction<UninitializedInstruction>(entry));
+            auto state = tracker.make_entry_state(
+                std::array{ProgramValueRef(actual), ProgramValueRef(expected),
+                           ProgramValueRef(fallback)},
+                std::array{ProgramValueRef(fp), ProgramValueRef(lr)}, empty,
+                empty, empty);
+            auto snapshot = builder.emplace_instruction<SnapshotInstruction>(
+                entry, tracker.values(state), bytecode_length(Bytecode::Enter));
+
+            // Both guards recover the same interpreter body on a mismatch.
+            auto first = builder.emplace_instruction<ValueGuardInstruction>(
+                entry, TaggedValueRef(actual), TaggedValueRef(expected),
+                SnapshotRef(snapshot));
+            auto constant = builder.emplace_instruction<ConstInstruction>(
+                entry, builder.retain_and_pin_value(target.raw_value()));
+            auto second = builder.emplace_instruction<ValueGuardInstruction>(
+                entry, TaggedValueRef(first), TaggedValueRef(constant),
+                SnapshotRef(snapshot));
+            builder.emplace_instruction<ReturnInstruction>(
+                entry, TaggedValueRef(second), PointerRef(fp));
+            ASSERT_NO_FATAL_FAILURE(publish_managed_caller(
+                fixture, L"guarded", session, *builder.finalize()));
+        }
+
+        auto check = [&]() {
+            const Value fallback = Value::from_smi(73);
+            EXPECT_EQ(target.raw_value(),
+                      fixture.call(L"guarded", target.raw_value(),
+                                   target.raw_value(), fallback));
+            EXPECT_EQ(fallback, fixture.call(L"guarded", target.raw_value(),
+                                             other.raw_value(), fallback));
+            EXPECT_EQ(fallback, fixture.call(L"guarded", other.raw_value(),
+                                             other.raw_value(), fallback));
+            EXPECT_FALSE(thread->has_pending_exception());
+        };
+        check();
+        const int64_t before = target.raw_value().as.integer;
+        thread->get_machine()->request_collection(CollectionKind::Full);
+        ASSERT_EQ(Value::None(), fixture.call(L"collect"));
+        ASSERT_NE(before, target.raw_value().as.integer);
+        check();
+    }
+
+    TEST(AArch64Execution, ManagedCallsPreserveStackForNextWideCall)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def caller(fn, value): pass
+def last(a,b,c,d,e,f,g,h,i): return i
+def through_exit(a,b,c,d,e,f,g,h,i): return consume(i)
+def consume(value): return value
+)");
+        ASSERT_TRUE(fixture.jit_compile(L"through_exit"));
+        CompilationSession session{*fixture.thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        TaggedValueRef fn(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        TaggedValueRef value(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        TaggedValueRef filler(builder.emplace_instruction<ConstInstruction>(
+            entry, Value::None()));
+        std::array arguments{filler, filler, filler, filler, filler,
+                             filler, filler, filler, value};
+        auto first =
+            builder.emplace_instruction<IndirectManagedCallInstruction>(
+                entry, fn, fn, arguments, BytecodePCOffset{7});
+        // Both calls return to the same frame. The second one exits to
+        // the interpreter before consuming the ninth parameter.
+        arguments.back() = TaggedValueRef(first);
+        auto second = builder.emplace_instruction<DirectManagedCallInstruction>(
+            entry, fn, arguments,
+            fixture.code_object(L"through_exit")->get_jit_code(),
+            BytecodePCOffset{13});
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(second));
+        ASSERT_NO_FATAL_FAILURE(publish_managed_caller(
+            fixture, L"caller", session, *builder.finalize()));
+
+        auto invoke = [&](const wchar_t *name, int n) {
+            const Value input = Value::from_smi(n);
+            EXPECT_EQ(input,
+                      fixture.call(L"caller",
+                                   fixture.function(name).raw_value(), input));
+            EXPECT_FALSE(fixture.thread()->has_pending_exception());
+        };
+        ASSERT_FALSE(fixture.is_jit_compiled(L"last"));
+        invoke(L"last", 41);
+        ASSERT_TRUE(fixture.jit_compile(L"last"));
+        invoke(L"last", 42);
+        invoke(L"through_exit", 43);
+    }
+
+    TEST(AArch64Execution,
+         PositionalCallRecoversArgumentsOnDirectTargetMismatch)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def subtract(a, b): return a - b
+def caller(fn, x, y): return fn(y, x)
+def alternate(a, b): return a * 100 + b
+caller(subtract, 2, 6)
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ASSERT_TRUE(fixture.jit_compile(L"subtract"));
+        ManagedCallObserver observer;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"caller", JitCompilerOptions{&observer}));
+        ASSERT_EQ(1u, observer.direct_calls);
+
+        auto invoke = [&](const wchar_t *name) {
+            return fixture.call(L"caller", fixture.function(name).raw_value(),
+                                Value::from_smi(3), Value::from_smi(8));
+        };
+        EXPECT_EQ(Value::from_smi(5), invoke(L"subtract"));
+        EXPECT_EQ(Value::from_smi(803), invoke(L"alternate"));
+        EXPECT_EQ(Value::from_smi(5), invoke(L"subtract"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, PositionalCallInvalidatesConstructorWithSameClass)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+class C:
+    def __init__(self, x): self.value = x
+def make(cls, x): return cls(x)
+def probe(): return make(C, 7).value
+def replacement(self, x): self.value = x + 10
+def replace(): C.__init__ = replacement
+probe()
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ManagedCallObserver observer;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"make", JitCompilerOptions{&observer}));
+        ASSERT_EQ(1u, observer.indirect_calls);
+        EXPECT_EQ(Value::from_smi(7), fixture.call(L"probe"));
+        ASSERT_EQ(Value::None(), fixture.call(L"replace"));
+        const auto &cache =
+            fixture.code_object(L"make")->inline_caches.function_call_caches[0];
+        ASSERT_NE(nullptr, cache.guard.validity_cell);
+        EXPECT_FALSE(cache.guard.validity_cell->is_valid());
+        EXPECT_EQ(Value::from_smi(17), fixture.call(L"probe"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, ExceptionCrossesDirectAndIndirectManagedCalls)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def outer(fn): return inner(fn)
+def inner(fn): return fn()
+
+calls = []
+error = ValueError("from leaf")
+def leaf():
+    calls.append(1)
+    raise error
+
+def run(): return protected(len(calls))
+def protected(before):
+    try:
+        outer(leaf)
+    except ValueError as caught:
+        return caught is error and len(calls) == before + 1
+    return False
+run()
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+
+        // Compile inside out so outer targets compiled inner directly,
+        // while inner still dispatches through leaf's entry.
+        ManagedCallObserver inner;
+        ASSERT_TRUE(fixture.jit_compile(L"inner", JitCompilerOptions{&inner}));
+        ASSERT_EQ(1u, inner.indirect_calls);
+        ManagedCallObserver outer;
+        ASSERT_TRUE(fixture.jit_compile(L"outer", JitCompilerOptions{&outer}));
+        ASSERT_EQ(1u, outer.direct_calls);
+
+        auto check = [&]() {
+            EXPECT_EQ(Value::True(), fixture.call(L"run"));
+            ASSERT_FALSE(fixture.thread()->has_pending_exception());
+
+            // Without run's handler, the native entry adapter catches it.
+            Value result =
+                fixture.call(L"outer", fixture.function(L"leaf").raw_value());
+            EXPECT_TRUE(result.is_exception_marker());
+            EXPECT_TRUE(fixture.thread()->has_pending_exception());
+            fixture.thread()->clear_pending_exception();
+        };
+        ASSERT_FALSE(fixture.is_jit_compiled(L"leaf"));
+        ASSERT_NO_FATAL_FAILURE(check());
+        // The compiled leaf side-exits before executing the Python body.
+        ASSERT_TRUE(fixture.jit_compile(L"leaf"));
+        ASSERT_NO_FATAL_FAILURE(check());
+
+        // The protected call must resume in the interpreter before outer
+        // runs, preserving the handler's local and executing leaf once.
+        ASSERT_TRUE(fixture.jit_compile(L"protected"));
+        EXPECT_EQ(Value::True(), fixture.call(L"run"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, IndirectManagedCallRecoversSelectedClosure)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def caller(fn): pass
+def make(value):
+    def read(): return value
+    return read
+a = make(41)
+b = make(42)
+)");
+        ASSERT_EQ(fixture.code_object(L"a"), fixture.code_object(L"b"));
+        CompilationSession session{*fixture.thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        TaggedValueRef function(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        auto call = builder.emplace_instruction<IndirectManagedCallInstruction>(
+            entry, function, function, std::span<const TaggedValueRef>{},
+            BytecodePCOffset{7});
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(call));
+        ASSERT_NO_FATAL_FAILURE(publish_managed_caller(
+            fixture, L"caller", session, *builder.finalize()));
+
+        auto check = [&]() {
+            EXPECT_EQ(
+                Value::from_smi(41),
+                fixture.call(L"caller", fixture.function(L"a").raw_value()));
+            EXPECT_EQ(
+                Value::from_smi(42),
+                fixture.call(L"caller", fixture.function(L"b").raw_value()));
+        };
+        ASSERT_FALSE(fixture.is_jit_compiled(L"a"));
+        check();
+        ASSERT_TRUE(fixture.jit_compile(L"a"));
+        ASSERT_TRUE(fixture.is_jit_compiled(L"b"));
+        check();
+    }
+
+    TEST(AArch64Execution, DirectManagedCallKeepsExactTargetUntilCallerDies)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def loop(n, value):
+    while n:
+        n -= 1
+    return value
+loop(2, None)
+def collect(): pass
+)");
+        ThreadState *thread = fixture.thread();
+        VirtualMachine &vm = *thread->get_machine();
+        auto collect = [&] {
+            vm.request_collection(CollectionKind::Full);
+            EXPECT_EQ(Value::None(), fixture.call(L"collect"));
+            EXPECT_FALSE(vm.safepoint_requests().requested(
+                SafepointAction::ExplicitFullCollection));
+        };
+
+        auto version = compile_jit_code(*thread, *fixture.code_object(L"loop"));
+        ASSERT_TRUE(version);
+        const MachineAddress target = version.value()->entry();
+        const auto maps = version.value()->reference_maps().entries();
+        ASSERT_EQ(1u, maps.size());
+        const MachineAddress poll = maps.front().pc;
+        {
+            StackHeapRoot<JitCodeObject> caller(thread);
+            {
+                StackHeapRoot<JitCodeObject> callee(thread, version.value());
+                CompilationSession session{*thread};
+                auto builder = GraphBuilder::core(session);
+                Block *entry = builder.emplace_block();
+                TaggedValueRef n(
+                    builder.emplace_parameter<ParameterInstruction>(entry));
+                TaggedValueRef value(
+                    builder.emplace_parameter<ParameterInstruction>(entry));
+                auto call =
+                    builder.emplace_instruction<DirectManagedCallInstruction>(
+                        entry, n, std::array{n, value}, callee.get(),
+                        BytecodePCOffset{7});
+                builder.emplace_instruction<BareReturnInstruction>(
+                    entry, TaggedValueRef(call));
+                ControlFlowGraph *graph = builder.finalize();
+                ASSERT_TRUE(optimize_core_ir(session, *graph));
+                auto result =
+                    compile_to_aarch64(session, *graph, thread->code_cache(),
+                                       aarch64_jit_side_exit_target(), {});
+                ASSERT_TRUE(result);
+                PublishedCode code = std::move(result).value();
+                caller = thread->make_internal_raw<JitCodeObject>(
+                    &vm, nullptr, code.code(),
+                    select_aarch64_interpreter_tail_jit_entry_thunk(2),
+                    code.constant_pool(), code.tagged_value_count(),
+                    code.encoded_code_size(), code.frame_layout(),
+                    code.take_reference_maps());
+            }
+            // Only the caller owns this version. Install another version
+            // of the same source as the function's current entry.
+            ASSERT_TRUE(fixture.jit_compile(L"loop"));
+            ASSERT_NE(target, fixture.code_object(L"loop")->jit_call_entry);
+            collect();
+            ASSERT_EQ(version.value(), vm.lookup_jit_code_object(target));
+            ASSERT_EQ(version.value(), vm.lookup_reference_map(poll).owner);
+            std::array<uint64_t, MaxRegisterEntryParameters> args{};
+            args[0] = Value::from_smi(2).as.integer;
+            args[1] = Value::from_smi(42).as.integer;
+            EXPECT_EQ(args[1], cl_test_enter_jit(
+                                   Value::not_present(), args.data(), nullptr,
+                                   caller->entry().bits(), nullptr, thread));
+        }
+        collect();
+        EXPECT_EQ(nullptr, vm.lookup_jit_code_object(target));
+        EXPECT_EQ(ReferenceMapLookup{}, vm.lookup_reference_map(poll));
+        const CodeObject *source = fixture.code_object(L"loop");
+        ASSERT_NE(nullptr, source->get_jit_code());
+        EXPECT_EQ(source->get_jit_code(),
+                  vm.lookup_jit_code_object(source->jit_call_entry));
+    }
+
+    TEST(AArch64Execution, ManagedCallsRepairSuspendedCallerAcrossMixedFrames)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def caller(fn, held): pass
+def loop(n):
+    while n:
+        n -= 1
+    return n
+def callback(n): return loop(n)
+loop(2)
+)");
+        ASSERT_TRUE(fixture.jit_compile(L"loop"));
+        ThreadState *thread = fixture.thread();
+        VirtualMachine &vm = *thread->get_machine();
+        JitCodeObject *loop = fixture.code_object(L"loop")->get_jit_code();
+        CompilationSession session{*thread};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        TaggedValueRef fn(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        TaggedValueRef held(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        TaggedValueRef one(builder.emplace_instruction<ConstInstruction>(
+            entry, Value::from_smi(1)));
+        // First reach the compiled loop via an interpreted callback, then
+        // call it directly. Neither callee receives the caller's live value.
+        builder.emplace_instruction<IndirectManagedCallInstruction>(
+            entry, fn, fn, std::array{one}, BytecodePCOffset{7});
+        builder.emplace_instruction<DirectManagedCallInstruction>(
+            entry, fn, std::array{one}, loop, BytecodePCOffset{13});
+        builder.emplace_instruction<BareReturnInstruction>(entry, held);
+        ASSERT_NO_FATAL_FAILURE(publish_managed_caller(
+            fixture, L"caller", session, *builder.finalize()));
+        const auto maps = fixture.code_object(L"caller")
+                              ->get_jit_code()
+                              ->reference_maps()
+                              .entries();
+        ASSERT_EQ(3u, maps.size());
+        ASSERT_EQ(1u, loop->reference_maps().entries().size());
+        StackRoot<TValue<Float>> expected(
+            thread, thread->make_object_value<Float>(42.0));
+        struct Observation
+        {
+            ThreadState *thread;
+            Borrowed<TValue<Float>> expected;
+            int64_t previous;
+            MachineAddress loop;
+            std::span<const ReferenceMapEntry> calls;
+            std::array<unsigned, 2> polls{};
+        } state{thread, expected.borrow(),
+                expected.value().raw_value().as.integer,
+                loop->reference_maps().entries().front().pc, maps.subspan(1)};
+        vm.set_safepoint_trace_observer_for_testing(
+            [](void *opaque, const gc::CloverHeapAdapter &) {
+                auto &seen = *static_cast<Observation *>(opaque);
+                const Value current = seen.expected.raw_value();
+                const NativeStackWalk *walk = seen.thread->published_walk();
+                ASSERT_NE(nullptr, walk);
+                bool in_loop = false;
+                bool crossed_interpreter = false;
+                walk->visit_frames([&](Value *fp, const char *pc, const Value *,
+                                       const Value *) {
+                    const auto address =
+                        cl::detail::MachineAddressAccess::from_pointer(pc);
+                    if(address == seen.loop)
+                        in_loop = true;
+                    if(!in_loop)
+                        return;
+                    if(classify_frame(pc) == StaticFrameKind::Interpreter)
+                        crossed_interpreter = true;
+                    for(size_t i = 0; i < seen.calls.size(); ++i)
+                    {
+                        if(address != seen.calls[i].pc)
+                            continue;
+                        // Only the indirect call passes through callback.
+                        EXPECT_EQ(i == 0, crossed_interpreter);
+                        ++seen.polls[i];
+                        EXPECT_NE(seen.previous, current.as.integer);
+                        const auto map =
+                            decode_reference_map(seen.calls[i].map);
+                        EXPECT_EQ(0u, map.register_mask);
+                        // The loop count can also survive the first call.
+                        bool repaired = false;
+                        visit_reference_map_root_slots(
+                            map, fp,
+                            seen.thread->transition_execution_context()
+                                .saved_gprs(),
+                            [&](HeapReferenceSlot slot) {
+                                repaired |=
+                                    slot.load_pointer() == current.as.ptr;
+                            });
+                        EXPECT_TRUE(repaired);
+                    }
+                });
+                seen.previous = current.as.integer;
+            },
+            &state);
+        vm.start_forcing_safepoints(SafepointAction::ExplicitFullCollection);
+        Value result =
+            fixture.call(L"caller", fixture.function(L"callback").raw_value(),
+                         expected.value().raw_value());
+        vm.stop_forcing_safepoints();
+        vm.clear_safepoint_request();
+        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+        EXPECT_EQ(expected.value().raw_value(), result);
+        EXPECT_EQ(1u, state.polls[0]);
+        EXPECT_EQ(1u, state.polls[1]);
+    }
+
+    TEST(AArch64Execution, SuspendedCallerKeepsReplacedVersionAlive)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def caller(fn, held): return 17
+def callback(): pass
+def collect(): pass
+)");
+        ThreadState *thread = fixture.thread();
+        VirtualMachine &vm = *thread->get_machine();
+        CodeObject *source = fixture.code_object(L"caller");
+
+        // B implements the bytecode. A calls back and returns a live spill.
+        auto compilation = compile_jit_code(*thread, *source);
+        ASSERT_TRUE(compilation);
+        StackHeapRoot<JitCodeObject> replacement(thread, compilation.value());
+        {
+            CompilationSession session{*thread};
+            auto builder = GraphBuilder::core(session);
+            Block *entry = builder.emplace_block();
+            TaggedValueRef fn(
+                builder.emplace_parameter<ParameterInstruction>(entry));
+            TaggedValueRef held(
+                builder.emplace_parameter<ParameterInstruction>(entry));
+            builder.emplace_instruction<IndirectManagedCallInstruction>(
+                entry, fn, fn, std::span<const TaggedValueRef>{},
+                BytecodePCOffset{7});
+            builder.emplace_instruction<BareReturnInstruction>(entry, held);
+            ASSERT_NO_FATAL_FAILURE(publish_managed_caller(
+                fixture, L"caller", session, *builder.finalize()));
+        }
+
+        // Keep only borrowed identities for A. The source drops its last
+        // strong reference while A is suspended in callback.
+        JitCodeObject *original = source->get_jit_code();
+        const MachineAddress entry = original->entry();
+        const auto maps = original->reference_maps().entries();
+        ASSERT_EQ(2u, maps.size());
+        const ReferenceMapEntry call = maps.back();
+        const MachineAddress next = replacement->entry();
+        ASSERT_NE(entry, next);
+        StackRoot<TValue<Float>> held(thread,
+                                      thread->make_object_value<Float>(42.0));
+        struct Observation
+        {
+            ThreadState *thread;
+            CodeObject *source;
+            CodeObject *callback;
+            JitCodeObject *original;
+            StackHeapRoot<JitCodeObject> &replacement;
+            ReferenceMapEntry call;
+            Borrowed<TValue<Float>> held;
+            int64_t before = 0;
+            unsigned observed = 0;
+        } state{thread,       source,      fixture.code_object(L"callback"),
+                original,     replacement, call,
+                held.borrow()};
+
+        vm.set_safepoint_callback_for_testing(
+            [](void *opaque, ThreadState *thread, Value, Value *,
+               CodeObject *code, uint32_t, const PublishedFrameState &) {
+                auto &seen = *static_cast<Observation *>(opaque);
+                if(code != seen.callback || !seen.replacement.get())
+                    return;
+                VirtualMachine &vm = *thread->get_machine();
+                vm.stop_forcing_safepoints();
+                ASSERT_EQ(seen.original, seen.source->get_jit_code());
+                seen.before = seen.held.raw_value().as.integer;
+                // Test-only replacement. Production publication is one-shot.
+                // No safepoint may intervene between clearing and installing.
+                seen.source->jit_code = nullptr;
+                seen.source->publish_jit_code(seen.replacement.get());
+                seen.replacement = nullptr;
+                vm.request_collection(CollectionKind::Full);
+            },
+            &state);
+        vm.set_safepoint_trace_observer_for_testing(
+            [](void *opaque, const gc::CloverHeapAdapter &marks) {
+                auto &seen = *static_cast<Observation *>(opaque);
+                if(seen.replacement.get())
+                    return;
+                VirtualMachine &vm = *seen.thread->get_machine();
+                EXPECT_TRUE(marks.is_marked(seen.original));
+                EXPECT_TRUE(marks.is_marked(seen.source->get_jit_code()));
+                EXPECT_NE(seen.before, seen.held.raw_value().as.integer);
+                const NativeStackWalk *walk = seen.thread->published_walk();
+                ASSERT_NE(nullptr, walk);
+                walk->visit_frames(
+                    [&](Value *, const char *pc, const Value *, const Value *) {
+                        if(cl::detail::MachineAddressAccess::from_pointer(pc) !=
+                           seen.call.pc)
+                            return;
+                        ++seen.observed;
+                        EXPECT_EQ(
+                            (ReferenceMapLookup{seen.call.map, seen.original}),
+                            vm.lookup_reference_map(seen.call.pc));
+                    });
+            },
+            &state);
+        vm.start_forcing_safepoints(SafepointAction::TestPoll);
+        Value result =
+            fixture.call(L"caller", fixture.function(L"callback").raw_value(),
+                         held.value().raw_value());
+        vm.stop_forcing_safepoints();
+        vm.clear_safepoint_request();
+        vm.set_safepoint_callback_for_testing(nullptr, nullptr);
+        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+        ASSERT_EQ(1u, state.observed);
+        EXPECT_EQ(held.value().raw_value(), result);
+        EXPECT_EQ(next, source->jit_call_entry);
+
+        vm.request_collection(CollectionKind::Full);
+        EXPECT_EQ(Value::None(), fixture.call(L"collect"));
+        EXPECT_EQ(nullptr, vm.lookup_jit_code_object(entry));
+        EXPECT_EQ(ReferenceMapLookup{}, vm.lookup_reference_map(call.pc));
+        ASSERT_NE(nullptr, vm.lookup_jit_code_object(next));
+        EXPECT_EQ(source->get_jit_code(), vm.lookup_jit_code_object(next));
+        EXPECT_EQ(Value::from_smi(17),
+                  fixture.call(L"caller", Value::None(), Value::None()));
+    }
+
     TEST(AArch64Execution, ManagedCallRegisterBoundariesAndEmission)
     {
         StackHeapRoot<JitCodeObject> target =
             test_support::make_compiled_target(test::compiler_thread());
-        for(auto kind: {InstructionKind::ManagedCallWithRefMap,
-                        InstructionKind::ManagedClosureCallWithRefMap})
-            for(size_t arity: {0u, 8u})
+        for(auto kind: {InstructionKind::DirectManagedCallWithRefMap,
+                        InstructionKind::IndirectManagedCallWithRefMap})
+            for(size_t arity: {0u, 8u, 9u})
             {
                 SCOPED_TRACE(static_cast<unsigned>(kind));
                 SCOPED_TRACE(arity);
@@ -4407,21 +5601,23 @@ def replace_equal():
                 TaggedValueRef input(
                     builder.emplace_parameter<ParameterInstruction>(entry));
                 std::vector<TaggedValueRef> args(arity, input);
-                const bool has_closure =
-                    kind == InstructionKind::ManagedClosureCallWithRefMap;
+                const bool is_indirect =
+                    kind == InstructionKind::IndirectManagedCallWithRefMap;
                 const Instruction call = [&]() -> Instruction {
-                    if(has_closure)
+                    if(is_indirect)
                     {
-                        TaggedValueRef closure(
+                        TaggedValueRef function(
                             builder.emplace_parameter<ParameterInstruction>(
                                 entry));
-                        return builder
-                            .emplace_instruction<ManagedClosureCallInstruction>(
-                                entry, closure, args, target.get(),
-                                BytecodePCOffset{7});
+                        return builder.emplace_instruction<
+                            IndirectManagedCallInstruction>(
+                            entry, function, function, args,
+                            BytecodePCOffset{7});
                     }
-                    return builder.emplace_instruction<ManagedCallInstruction>(
-                        entry, args, target.get(), BytecodePCOffset{7});
+                    return builder
+                        .emplace_instruction<DirectManagedCallInstruction>(
+                            entry, input, args, target.get(),
+                            BytecodePCOffset{7});
                 }();
                 builder.emplace_instruction<BareReturnInstruction>(
                     entry, TaggedValueRef(call));
@@ -4431,7 +5627,7 @@ def replace_equal():
                     lower_to_aarch64_machine_ir(session, *graph, {});
                 ASSERT_TRUE(allocation);
                 const auto &output = allocation.value();
-                EXPECT_EQ(0u,
+                EXPECT_EQ(arity == 9 ? 1u : 0u,
                           output.assignments.frame_layout().outgoing_slots());
                 const auto &machine = *output.graph;
                 const auto instructions =
@@ -4440,45 +5636,125 @@ def replace_equal():
                     std::ranges::find(instructions, kind, &Instruction::kind);
                 ASSERT_NE(instructions.end(), found);
                 const Instruction mapped = *found;
-                const uint32_t first = has_closure ? 1 : 0;
+                const uint32_t first = is_indirect ? 1 : 0;
                 ASSERT_EQ(first + arity, mapped.operand_count());
-                if(has_closure)
+                if(is_indirect)
                     EXPECT_EQ(ResolvedLocation::reg({RegisterClass::GPR, 20}),
                               output.assignments.input(mapped, 0));
-                for(uint32_t i = 0; i < arity; ++i)
+                for(uint32_t i = 0; i < arity && i < 8; ++i)
                     EXPECT_EQ(ResolvedLocation::reg({RegisterClass::GPR,
                                                      static_cast<uint8_t>(i)}),
                               output.assignments.input(mapped, first + i));
+                if(arity == 9)
+                    EXPECT_EQ(ResolvedLocation::stack(StackOffset(-16)),
+                              output.assignments.input(mapped, first + 8));
                 EXPECT_EQ(ResolvedLocation::reg(x0),
                           output.assignments.result(mapped.id()));
                 // The argument copies die Early and the result begins Late.
                 EXPECT_TRUE(
                     machine.reference_map(mapped.reference_map_id()).empty());
 
-                CodeCache cache;
+                ThreadState &thread = test::compiler_thread();
+                VirtualMachine &vm = *thread.get_machine();
+                auto stubs = vm.aarch64_stubs(thread);
+                ASSERT_TRUE(stubs);
                 auto emission = emit_aarch64_from_cfg(
-                    machine, output.assignments, cache, no_runtime_targets());
-                ASSERT_FALSE(emission);
-                EXPECT_EQ(JitCodeError::UnsupportedInstruction,
-                          emission.error());
+                    machine, output.assignments, thread.code_cache(),
+                    {no_side_exit_thunk(), (*stubs)->entries(),
+                     cl::detail::MachineAddressAccess::from_pointer(
+                         vm.safepoint_requests().pending_address())});
+                ASSERT_TRUE(emission);
+                const PublishedCode &code = emission.value();
+                auto maps = code.reference_maps().entries();
+                ASSERT_EQ(2u, maps.size());
+                EXPECT_EQ(0u,
+                          decode_reference_map(maps.back().map).register_mask);
+                // The map PC follows the call and starts the ordinary return
+                // epilogue immediately, with no adapter-specific cleanup.
+                const MachineAddress resume = maps.back().pc;
+                const auto *call_pc =
+                    reinterpret_cast<const uint8_t *>(resume.bits()) -
+                    sizeof(uint32_t);
+                const uint32_t branch = instruction_at(call_pc, 0);
+                const int64_t displacement =
+                    resume.displacement_to(target->entry()) + 4;
+                if(is_indirect ||
+                   !aarch64_detail::fits_signed_scaled_displacement(
+                       displacement, 26, 2))
+                    EXPECT_EQ(0xd63f0200u, branch);  // blr x16
+                else
+                    EXPECT_EQ(0x94000000u, branch & 0xfc000000u);  // bl
+                EXPECT_EQ(0x910003bfu,
+                          instruction_at(call_pc, 1));  // mov sp, x29
+                ASSERT_EQ(is_indirect ? 0u : 1u, code.tagged_values().size());
+                if(!is_indirect)
+                    EXPECT_EQ(target.get(),
+                              code.tagged_values().front().as.ptr);
             }
     }
 
-    TEST(AArch64Execution, ManagedCallsSharingCodeKeepDistinctClosures)
+    TEST(AArch64Execution, IndirectManagedCallRootsFunctionUntilLastUse)
     {
-        StackHeapRoot<JitCodeObject> target =
-            test_support::make_compiled_target(test::compiler_thread());
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        TaggedValueRef function(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        auto first =
+            builder.emplace_instruction<IndirectManagedCallInstruction>(
+                entry, function, function, std::span<const TaggedValueRef>{},
+                BytecodePCOffset{7});
+        auto second =
+            builder.emplace_instruction<IndirectManagedCallInstruction>(
+                entry, function, function, std::array{TaggedValueRef(first)},
+                BytecodePCOffset{13});
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(second));
+        auto *graph = builder.finalize();
+        ASSERT_TRUE(optimize_core_ir(session, *graph));
+        auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
+        ASSERT_TRUE(allocation);
+        const auto &output = allocation.value();
+        const auto &machine = *output.graph;
+        size_t count = 0;
+        for(Instruction instruction:
+            machine.normal_entry_block()->instructions())
+        {
+            if(instruction.kind() !=
+               InstructionKind::IndirectManagedCallWithRefMap)
+                continue;
+            auto call =
+                instruction.as<IndirectManagedCallWithRefMapInstruction>();
+            EXPECT_EQ(
+                ResolvedLocation::reg({RegisterClass::GPR, 20}),
+                output.assignments.input(call, call.function_operand_index));
+            const auto roots = machine.reference_map(call.reference_map_id());
+            if(count == 0)
+            {
+                ASSERT_EQ(1u, roots.size());
+                EXPECT_TRUE(roots.front().is_stack());
+            }
+            else
+                EXPECT_TRUE(roots.empty());
+            ++count;
+        }
+        EXPECT_EQ(2u, count);
+    }
+
+    TEST(AArch64Execution, IndirectManagedCallsKeepDistinctFunctions)
+    {
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         auto a = builder.emplace_parameter<ParameterInstruction>(entry);
         auto b = builder.emplace_parameter<ParameterInstruction>(entry);
         std::span<const TaggedValueRef> args;
-        builder.emplace_instruction<ManagedClosureCallInstruction>(
-            entry, TaggedValueRef(a), args, target.get(), BytecodePCOffset{7});
+        builder.emplace_instruction<IndirectManagedCallInstruction>(
+            entry, TaggedValueRef(a), TaggedValueRef(a), args,
+            BytecodePCOffset{7});
         auto result =
-            builder.emplace_instruction<ManagedClosureCallInstruction>(
-                entry, TaggedValueRef(b), args, target.get(),
+            builder.emplace_instruction<IndirectManagedCallInstruction>(
+                entry, TaggedValueRef(b), TaggedValueRef(b), args,
                 BytecodePCOffset{13});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(result));
@@ -4488,27 +5764,26 @@ def replace_equal():
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &machine = *output.graph;
-        std::vector<ManagedClosureCallWithRefMapInstruction> calls;
+        std::vector<IndirectManagedCallWithRefMapInstruction> calls;
         for(Instruction instruction:
             machine.normal_entry_block()->instructions())
         {
             if(instruction.kind() ==
-               InstructionKind::ManagedClosureCallWithRefMap)
+               InstructionKind::IndirectManagedCallWithRefMap)
                 calls.push_back(
-                    instruction.as<ManagedClosureCallWithRefMapInstruction>());
+                    instruction.as<IndirectManagedCallWithRefMapInstruction>());
         }
         ASSERT_EQ(2u, calls.size());
         for(auto call: calls)
         {
-            EXPECT_EQ(target.get(), call.compiled_target());
             EXPECT_EQ(
                 ResolvedLocation::reg({RegisterClass::GPR, 20}),
-                output.assignments.input(call, call.closure_operand_index));
+                output.assignments.input(call, call.function_operand_index));
         }
-        EXPECT_EQ(a.id(), calls[0].closure().instruction_id());
-        EXPECT_EQ(b.id(), calls[1].closure().instruction_id());
+        EXPECT_EQ(a.id(), calls[0].function().instruction_id());
+        EXPECT_EQ(b.id(), calls[1].function().instruction_id());
         EXPECT_NE(calls[0].reference_map_id(), calls[1].reference_map_id());
-        // Only the second closure survives the first call.
+        // Only the second function survives the first call.
         const auto roots = machine.reference_map(calls[0].reference_map_id());
         ASSERT_EQ(1u, roots.size());
         ASSERT_TRUE(roots.front().is_stack());
@@ -4528,9 +5803,9 @@ def replace_equal():
             builder.emplace_parameter<ParameterInstruction>(entry);
         auto value = builder.emplace_parameter<ParameterInstruction>(entry);
         builder.emplace_instruction<PollInstruction>(entry);
-        builder.emplace_instruction<ManagedCallInstruction>(
-            entry, std::span<const TaggedValueRef>{}, target.get(),
-            BytecodePCOffset{7});
+        builder.emplace_instruction<DirectManagedCallInstruction>(
+            entry, TaggedValueRef(value), std::span<const TaggedValueRef>{},
+            target.get(), BytecodePCOffset{7});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(value));
         auto *graph = builder.finalize();
@@ -4543,7 +5818,7 @@ def replace_equal():
         ASSERT_EQ(2u, machine.reference_map_count());
         const auto instructions = machine.normal_entry_block()->instructions();
         for(auto kind: {InstructionKind::PollWithRefMap,
-                        InstructionKind::ManagedCallWithRefMap})
+                        InstructionKind::DirectManagedCallWithRefMap})
         {
             auto stop =
                 std::ranges::find(instructions, kind, &Instruction::kind);
@@ -4553,9 +5828,9 @@ def replace_equal():
             ASSERT_EQ(1u, roots.size());
             EXPECT_EQ(ResolvedLocation::stack(incoming), roots.front());
         }
-        auto call = std::ranges::find(instructions,
-                                      InstructionKind::ManagedCallWithRefMap,
-                                      &Instruction::kind);
+        auto call = std::ranges::find(
+            instructions, InstructionKind::DirectManagedCallWithRefMap,
+            &Instruction::kind);
         auto load = std::ranges::find(call, instructions.end(),
                                       InstructionKind::RegisterLoadStack,
                                       &Instruction::kind);
@@ -4575,8 +5850,8 @@ def replace_equal():
         TaggedValueRef value(
             builder.emplace_parameter<ParameterInstruction>(entry));
         std::array args{value};
-        builder.emplace_instruction<ManagedCallInstruction>(
-            entry, args, target.get(), BytecodePCOffset{7});
+        builder.emplace_instruction<DirectManagedCallInstruction>(
+            entry, value, args, target.get(), BytecodePCOffset{7});
         builder.emplace_instruction<BareReturnInstruction>(entry, value);
         auto *graph = builder.finalize();
         ASSERT_TRUE(optimize_core_ir(session, *graph));
@@ -4584,9 +5859,9 @@ def replace_equal():
         ASSERT_TRUE(allocation);
         const auto &machine = *allocation.value().graph;
         const auto instructions = machine.normal_entry_block()->instructions();
-        auto call = std::ranges::find(instructions,
-                                      InstructionKind::ManagedCallWithRefMap,
-                                      &Instruction::kind);
+        auto call = std::ranges::find(
+            instructions, InstructionKind::DirectManagedCallWithRefMap,
+            &Instruction::kind);
         ASSERT_NE(instructions.end(), call);
         const auto roots = machine.reference_map((*call).reference_map_id());
         ASSERT_EQ(1u, roots.size());
@@ -4617,9 +5892,9 @@ def replace_equal():
         auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         auto value = builder.emplace_parameter<ParameterInstruction>(entry);
-        auto call = builder.emplace_instruction<ManagedCallInstruction>(
-            entry, std::span<const TaggedValueRef>{}, target.get(),
-            BytecodePCOffset{7});
+        auto call = builder.emplace_instruction<DirectManagedCallInstruction>(
+            entry, TaggedValueRef(value), std::span<const TaggedValueRef>{},
+            target.get(), BytecodePCOffset{7});
         std::array captured{ProgramValueRef(value)};
         auto snapshot = builder.emplace_instruction<SnapshotInstruction>(
             entry, captured, BytecodePCOffset{13});
@@ -4635,9 +5910,9 @@ def replace_equal():
         const auto &output = allocation.value();
         const auto &machine = *output.graph;
         const auto instructions = machine.normal_entry_block()->instructions();
-        auto mapped = std::ranges::find(instructions,
-                                        InstructionKind::ManagedCallWithRefMap,
-                                        &Instruction::kind);
+        auto mapped = std::ranges::find(
+            instructions, InstructionKind::DirectManagedCallWithRefMap,
+            &Instruction::kind);
         ASSERT_NE(instructions.end(), mapped);
         const auto roots = machine.reference_map((*mapped).reference_map_id());
         ASSERT_EQ(1u, roots.size());
@@ -4664,16 +5939,17 @@ def replace_equal():
         Block *entry = builder.emplace_block();
         TaggedValueRef input(
             builder.emplace_parameter<ParameterInstruction>(entry));
-        auto first = builder.emplace_instruction<ManagedCallInstruction>(
-            entry, std::vector<TaggedValueRef>(9, input), target.get(),
+        auto first = builder.emplace_instruction<DirectManagedCallInstruction>(
+            entry, input, std::vector<TaggedValueRef>(9, input), target.get(),
             BytecodePCOffset{7});
         TaggedValueRef result(first);
         auto second =
-            builder.emplace_instruction<ManagedClosureCallInstruction>(
-                entry, result, std::vector<TaggedValueRef>(11, result),
-                target.get(), BytecodePCOffset{13});
-        auto last = builder.emplace_instruction<ManagedCallInstruction>(
-            entry, std::vector<TaggedValueRef>(10, TaggedValueRef(second)),
+            builder.emplace_instruction<IndirectManagedCallInstruction>(
+                entry, result, result, std::vector<TaggedValueRef>(11, result),
+                BytecodePCOffset{13});
+        auto last = builder.emplace_instruction<DirectManagedCallInstruction>(
+            entry, result,
+            std::vector<TaggedValueRef>(10, TaggedValueRef(second)),
             target.get(), BytecodePCOffset{19});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(last));
@@ -4682,21 +5958,23 @@ def replace_equal():
         auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
-        // Neither the closure nor the alignment padding is an outgoing slot.
+        // Neither the function nor the alignment padding is an outgoing slot.
         EXPECT_EQ(3u, output.assignments.frame_layout().outgoing_slots());
         const auto &machine = *output.graph;
         constexpr std::array<uint32_t, 3> overflow = {1, 3, 2};
         size_t index = 0;
         for(Instruction call: machine.normal_entry_block()->instructions())
         {
-            if(!call.has_reference_map())
+            if(!call.has_reference_map() ||
+               call.kind() == InstructionKind::PollWithRefMap)
                 continue;
             ASSERT_LT(index, overflow.size());
-            const bool closure = index == 1;
-            ASSERT_EQ(closure ? InstructionKind::ManagedClosureCallWithRefMap
-                              : InstructionKind::ManagedCallWithRefMap,
+            const bool is_indirect = index == 1;
+            ASSERT_EQ(is_indirect
+                          ? InstructionKind::IndirectManagedCallWithRefMap
+                          : InstructionKind::DirectManagedCallWithRefMap,
                       call.kind());
-            const uint32_t first_stack_operand = closure ? 9 : 8;
+            const uint32_t first_stack_operand = is_indirect ? 9 : 8;
             ASSERT_EQ(first_stack_operand + overflow[index],
                       call.operand_count());
             for(uint32_t slot = 0; slot < overflow[index]; ++slot)
@@ -4726,10 +6004,10 @@ def replace_equal():
                 block, Value::None()));
             std::vector<TaggedValueRef> args(8, fill);
             args.push_back(ninth);
-            auto call =
-                builder.emplace_instruction<ManagedCallWithRefMapInstruction>(
-                    block, args, target, BytecodePCOffset{17},
-                    builder.emplace_reference_map());
+            auto call = builder.emplace_instruction<
+                DirectManagedCallWithRefMapInstruction>(
+                block, args, target, BytecodePCOffset{17},
+                builder.emplace_reference_map());
             builder.emplace_instruction<BareReturnInstruction>(
                 block, TaggedValueRef(call));
         }
@@ -4742,9 +6020,10 @@ def replace_equal():
                 std::ranges::find(instructions, InstructionKind::PollWithRefMap,
                                   &Instruction::kind);
             ASSERT_NE(instructions.end(), poll);
-            auto mapped = std::ranges::find(
-                poll, instructions.end(),
-                InstructionKind::ManagedCallWithRefMap, &Instruction::kind);
+            auto mapped =
+                std::ranges::find(poll, instructions.end(),
+                                  InstructionKind::DirectManagedCallWithRefMap,
+                                  &Instruction::kind);
             ASSERT_NE(instructions.end(), mapped);
             // A store here could overwrite the value repaired by the collector.
             for(auto it = poll; it != mapped; ++it)
@@ -4772,8 +6051,6 @@ def replace_equal():
     {
         StackHeapRoot<JitCodeObject> plain_target =
             test_support::make_compiled_target(test::compiler_thread());
-        StackHeapRoot<JitCodeObject> closure_target =
-            test_support::make_compiled_target(test::compiler_thread());
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
@@ -4783,11 +6060,11 @@ def replace_equal():
                 builder.emplace_parameter<ParameterInstruction>(entry));
         TaggedValueRef incoming(
             builder.emplace_parameter<ParameterInstruction>(entry));
-        const TaggedValueRef closure = args[1];
+        const TaggedValueRef function = args[1];
         args.push_back(args.front());
         builder.emplace_instruction<PollInstruction>(entry);
-        auto plain = builder.emplace_instruction<ManagedCallInstruction>(
-            entry, args, plain_target.get(), BytecodePCOffset{7});
+        auto plain = builder.emplace_instruction<DirectManagedCallInstruction>(
+            entry, function, args, plain_target.get(), BytecodePCOffset{7});
         builder.emplace_instruction<PollInstruction>(entry);
         auto native = builder.emplace_instruction<NativeCallInstruction>(
             entry, std::array{TaggedValueRef(plain)},
@@ -4796,12 +6073,13 @@ def replace_equal():
         auto helper = builder.emplace_instruction<NoSafepointCallInstruction>(
             entry, std::array{TaggedValueRef(native), incoming},
             erase_trusted_handler_target(test_trusted_binary_handler));
-        auto closed =
-            builder.emplace_instruction<ManagedClosureCallInstruction>(
-                entry, closure, std::array{TaggedValueRef(helper), incoming},
-                closure_target.get(), BytecodePCOffset{23});
+        auto indirect =
+            builder.emplace_instruction<IndirectManagedCallInstruction>(
+                entry, function, function,
+                std::array{TaggedValueRef(helper), incoming},
+                BytecodePCOffset{23});
         builder.emplace_instruction<BareReturnInstruction>(
-            entry, TaggedValueRef(closed));
+            entry, TaggedValueRef(indirect));
         auto *graph = builder.finalize();
         ASSERT_TRUE(optimize_core_ir(session, *graph));
         auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
@@ -4821,7 +6099,7 @@ def replace_equal():
         for(const char *fragment:
             {"poll_with_ref_map {reference_map_id = rm0 [x0, x1, x2, x3, "
              "x4, x5, x6, x7, [fp + 16]]}",
-             "managed_call_with_ref_map [",
+             "direct_managed_call_with_ref_map [",
              "%0@[fp - 32]] {compiled_target = jit0, "
              "interpreter_return_pc_offset = 7, reference_map_id = rm1 "
              "[[fp - 8], [fp + 16]]}",
@@ -4830,8 +6108,8 @@ def replace_equal():
              "native_call_with_ref_map [%9@x1] {target = <trusted_handler>, "
              "reference_map_id = rm3 [[fp - 8], [fp + 16]]}",
              "no_safepoint_call [%10@x1, %8@x2] {target = <trusted_handler>}",
-             "managed_closure_call_with_ref_map %1@x20, [%11@x0, %8@x1] "
-             "{compiled_target = jit1, interpreter_return_pc_offset = 23, "
+             "indirect_managed_call_with_ref_map %1@x20, [%11@x0, %8@x1] "
+             "{interpreter_return_pc_offset = 23, "
              "reference_map_id = rm4 []}"})
         {
             next = dump.find(fragment, next);
@@ -4921,14 +6199,14 @@ def replace_equal():
         Block *entry = builder.emplace_block();
         TaggedValueRef input(
             builder.emplace_parameter<ParameterInstruction>(entry));
-        builder.emplace_instruction<ManagedCallInstruction>(
-            entry, std::vector<TaggedValueRef>(11, input), target.get(),
+        builder.emplace_instruction<DirectManagedCallInstruction>(
+            entry, input, std::vector<TaggedValueRef>(11, input), target.get(),
             BytecodePCOffset{7});
         builder.emplace_instruction<PollInstruction>(entry);
         TaggedValueRef next(builder.emplace_instruction<ConstInstruction>(
             entry, Value::None()));
-        auto call = builder.emplace_instruction<ManagedCallInstruction>(
-            entry, std::vector<TaggedValueRef>(9, next), target.get(),
+        auto call = builder.emplace_instruction<DirectManagedCallInstruction>(
+            entry, next, std::vector<TaggedValueRef>(9, next), target.get(),
             BytecodePCOffset{13});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
@@ -4939,7 +6217,7 @@ def replace_equal():
         const auto &output = allocation.value();
         EXPECT_EQ(3u, output.assignments.frame_layout().outgoing_slots());
         const auto &machine = *output.graph;
-        ASSERT_EQ(3u, machine.reference_map_count());
+        ASSERT_EQ(4u, machine.reference_map_count());
         size_t stores = 0;
         bool saw_poll = false;
         for(Instruction instruction:
@@ -4955,6 +6233,11 @@ def replace_equal():
             }
             if(instruction.kind() == InstructionKind::PollWithRefMap)
             {
+                if(instruction.reference_map_id() == ReferenceMapId(0))
+                {
+                    EXPECT_EQ(0u, stores);
+                    continue;
+                }
                 EXPECT_EQ(3u, stores);
                 saw_poll = true;
             }
@@ -4962,7 +6245,8 @@ def replace_equal():
                 EXPECT_TRUE(
                     machine.reference_map(instruction.reference_map_id())
                         .empty());
-            if(instruction.kind() == InstructionKind::ManagedCallWithRefMap)
+            if(instruction.kind() ==
+               InstructionKind::DirectManagedCallWithRefMap)
                 EXPECT_EQ(ResolvedLocation::stack(
                               output.assignments.frame_layout().project(
                                   first_outgoing)),
@@ -5036,11 +6320,11 @@ def replace_equal():
             builder.emplace_parameter<ParameterInstruction>(entry);
         TaggedValueRef incoming(
             builder.emplace_parameter<ParameterInstruction>(entry));
-        builder.emplace_instruction<ManagedCallInstruction>(
-            entry, std::vector<TaggedValueRef>(9, reg), target.get(),
+        builder.emplace_instruction<DirectManagedCallInstruction>(
+            entry, reg, std::vector<TaggedValueRef>(9, reg), target.get(),
             BytecodePCOffset{7});
-        auto call = builder.emplace_instruction<ManagedCallInstruction>(
-            entry, std::array{reg, incoming}, target.get(),
+        auto call = builder.emplace_instruction<DirectManagedCallInstruction>(
+            entry, reg, std::array{reg, incoming}, target.get(),
             BytecodePCOffset{13});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
@@ -5051,9 +6335,9 @@ def replace_equal():
         const auto &output = allocation.value();
         const auto &machine = *output.graph;
         const auto instructions = machine.normal_entry_block()->instructions();
-        auto first = std::ranges::find(instructions,
-                                       InstructionKind::ManagedCallWithRefMap,
-                                       &Instruction::kind);
+        auto first = std::ranges::find(
+            instructions, InstructionKind::DirectManagedCallWithRefMap,
+            &Instruction::kind);
         ASSERT_NE(instructions.end(), first);
         EXPECT_EQ(
             ResolvedLocation::stack(
@@ -5069,7 +6353,7 @@ def replace_equal():
         ++second;
         for(; second != instructions.end(); ++second)
         {
-            if((*second).kind() == InstructionKind::ManagedCallWithRefMap)
+            if((*second).kind() == InstructionKind::DirectManagedCallWithRefMap)
                 break;
             if((*second).kind() != InstructionKind::RegisterLoadStack)
                 continue;
@@ -5122,7 +6406,7 @@ def replace_equal():
             ASSERT_TRUE(allocation);
             const auto &output = allocation.value();
             const auto &machine = *output.graph;
-            ASSERT_EQ(1u, machine.reference_map_count());
+            ASSERT_EQ(2u, machine.reference_map_count());
             const Block *block = machine.normal_entry_block();
             const auto instructions = block->instructions();
             auto found = std::ranges::find(
@@ -5178,9 +6462,7 @@ def replace_equal():
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &machine = *output.graph;
-        ASSERT_EQ(1u, machine.reference_map_count());
-        const auto roots = machine.reference_map(ReferenceMapId(0));
-        ASSERT_EQ(1u, roots.size());
+        ASSERT_EQ(2u, machine.reference_map_count());
         std::optional<StackOffset> tagged_slot;
         std::optional<StackOffset> double_slot;
         bool saw_call = false;
@@ -5208,6 +6490,9 @@ def replace_equal():
                 ASSERT_TRUE(tagged_slot);
                 ASSERT_TRUE(double_slot);
                 EXPECT_NE(*tagged_slot, *double_slot);
+                const auto roots =
+                    machine.reference_map(instruction.reference_map_id());
+                ASSERT_EQ(1u, roots.size());
                 EXPECT_EQ(ResolvedLocation::stack(*tagged_slot), roots.front());
                 saw_call = true;
             }
@@ -6295,8 +7580,8 @@ subtract(5.0, 2.0)
         ASSERT_EQ(sizeof(NegativeZeroBits), code.constant_pool().size());
         const void *instructions =
             reinterpret_cast<const void *>(code.entry().bits());
-        EXPECT_EQ(0x90000000u, instruction_at(instructions, 3) & 0x9f000000u);
-        EXPECT_EQ(0x91000000u, instruction_at(instructions, 4) & 0xffc00000u);
+        EXPECT_EQ(0x90000000u, instruction_at(instructions, 2) & 0x9f000000u);
+        EXPECT_EQ(0x91000000u, instruction_at(instructions, 3) & 0xffc00000u);
 
         Value result;
         result.as.integer = static_cast<int64_t>(

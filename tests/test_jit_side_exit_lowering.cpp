@@ -3,6 +3,8 @@
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
 #include "jit_managed_call_test_support.h"
+#include "object_model/object.h"
+#include "object_model/overflow_slots.h"
 #include "object_model/validity_cell.h"
 #include "runtime/trusted_handler.h"
 #include "test_helpers.h"
@@ -44,6 +46,36 @@ namespace cl::jit
         ASSERT_TRUE(guard.has_side_exit());
         EXPECT_EQ(SideExitRegionId(17), guard.side_exit_region());
         EXPECT_TRUE(guard.side_exit_arguments().empty());
+    }
+
+    TEST(JitMachineSSALowering, SlotLoadsUsePhysicalIndicesAndStorageBases)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        auto owner = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto object = builder.emplace_instruction<LoadInlineSlotInstruction>(
+            entry, TaggedValueRef(owner), 2u);
+        auto storage =
+            builder.emplace_instruction<LoadOverflowStorageInstruction>(
+                entry, TaggedValueRef(object));
+        auto value = builder.emplace_instruction<LoadOverflowSlotInstruction>(
+            entry, TaggedValueRef(storage), 1u << 29);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        auto *graph = builder.finalize();
+        ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
+        ASSERT_EQ(4u, entry->instructions().size());
+        auto first = entry->instruction_at(0).as<LoadTaggedValueInstruction>();
+        auto second = entry->instruction_at(1).as<LoadTaggedValueInstruction>();
+        auto third = entry->instruction_at(2).as<LoadTaggedValueInstruction>();
+        EXPECT_EQ(sizeof(InlineSlotObject) + 2 * sizeof(Value),
+                  first.byte_offset());
+        EXPECT_EQ(first.id(), second.base().instruction_id());
+        EXPECT_EQ(CL_OFFSETOF(Object, overflow_storage), second.byte_offset());
+        EXPECT_EQ(second.id(), third.base().instruction_id());
+        EXPECT_EQ(OverflowSlots::slots_offset() + (1ULL << 32),
+                  third.byte_offset());
     }
 
     TEST(JitMachineSSALowering, NativeCallGetsItsOwnMapAndRewritesResultUses)
@@ -97,23 +129,25 @@ namespace cl::jit
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
-        auto closure = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto function = builder.emplace_parameter<ParameterInstruction>(entry);
         auto value = builder.emplace_parameter<ParameterInstruction>(entry);
-        auto plain = builder.emplace_instruction<ManagedCallInstruction>(
-            entry, std::span<const TaggedValueRef>{}, target.get(),
-            BytecodePCOffset{17});
+        auto plain = builder.emplace_instruction<DirectManagedCallInstruction>(
+            entry, TaggedValueRef(function), std::span<const TaggedValueRef>{},
+            target.get(), BytecodePCOffset{17});
         std::array args{TaggedValueRef(value), TaggedValueRef(plain)};
-        auto call = builder.emplace_instruction<ManagedClosureCallInstruction>(
-            entry, TaggedValueRef(closure), args, target.get(),
+        auto call = builder.emplace_instruction<IndirectManagedCallInstruction>(
+            entry, TaggedValueRef(function), TaggedValueRef(function), args,
             BytecodePCOffset{37});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
         auto *graph = builder.finalize();
 
         ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
-        ASSERT_EQ(3u, entry->instructions().size());
-        ASSERT_EQ(2u, graph->reference_map_count());
-        for(uint32_t i = 0; i < 2; ++i)
+        ASSERT_EQ(4u, entry->instructions().size());
+        EXPECT_EQ(InstructionKind::PollWithRefMap,
+                  entry->instruction_at(0).kind());
+        ASSERT_EQ(3u, graph->reference_map_count());
+        for(uint32_t i = 0; i < 3; ++i)
         {
             Instruction mapped = entry->instruction_at(i);
             ASSERT_TRUE(mapped.has_reference_map());
@@ -122,21 +156,66 @@ namespace cl::jit
                 graph->reference_map(mapped.reference_map_id()).empty());
             EXPECT_TRUE(mapped.may_enter_safepoint());
         }
-        auto first =
-            entry->instruction_at(0).as<ManagedCallWithRefMapInstruction>();
+        auto first = entry->instruction_at(1)
+                         .as<DirectManagedCallWithRefMapInstruction>();
         EXPECT_TRUE(first.arguments().empty());
         EXPECT_EQ(target.get(), first.compiled_target());
         EXPECT_EQ(17u, first.interpreter_return_pc_offset());
-        auto second = entry->instruction_at(1)
-                          .as<ManagedClosureCallWithRefMapInstruction>();
-        EXPECT_EQ(target.get(), second.compiled_target());
+        auto second = entry->instruction_at(2)
+                          .as<IndirectManagedCallWithRefMapInstruction>();
         EXPECT_EQ(37u, second.interpreter_return_pc_offset());
-        EXPECT_EQ(closure.id(), second.closure().instruction_id());
+        EXPECT_EQ(function.id(), second.function().instruction_id());
         ASSERT_EQ(2u, second.arguments().size());
         EXPECT_EQ(value.id(), second.arguments()[0].instruction_id());
         EXPECT_EQ(first.id(), second.arguments()[1].instruction_id());
-        auto ret = entry->instruction_at(2).as<BareReturnInstruction>();
+        auto ret = entry->instruction_at(3).as<BareReturnInstruction>();
         EXPECT_EQ(second.id(), ret.return_value().instruction_id());
+    }
+
+    TEST(JitMachineSSALowering, PollsAtEntryForCallInSuccessor)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        Block *body = builder.emplace_block();
+        builder.emplace_instruction<UnconditionalBranchInstruction>(
+            entry, builder.make_block_edge(entry, body, {}));
+        auto value =
+            builder.emplace_instruction<ConstInstruction>(body, Value::None());
+        auto call = builder.emplace_instruction<NativeCallInstruction>(
+            body, std::array{TaggedValueRef(value)},
+            erase_trusted_handler_target(
+                +[](ThreadState *, Value input) { return input; }));
+        builder.emplace_instruction<BareReturnInstruction>(
+            body, TaggedValueRef(call));
+        auto *graph = builder.finalize();
+        ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
+        ASSERT_EQ(2u, entry->instructions().size());
+        EXPECT_EQ(InstructionKind::PollWithRefMap,
+                  entry->instruction_at(0).kind());
+        ASSERT_EQ(3u, body->instructions().size());
+        EXPECT_EQ(InstructionKind::NativeCallWithRefMap,
+                  body->instruction_at(1).kind());
+        EXPECT_EQ(InstructionKind::BareReturn, body->instruction_at(2).kind());
+    }
+
+    TEST(JitMachineSSALowering, BoxingAndBoundedHelperNeedNoEntryPoll)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterF64Instruction>(entry);
+        auto box = builder.emplace_instruction<BoxF64Instruction>(
+            entry, F64Ref(value));
+        auto call = builder.emplace_instruction<NoSafepointCallInstruction>(
+            entry, std::array{TaggedValueRef(box)},
+            erase_trusted_handler_target(
+                +[](ThreadState *, Value input) { return input; }));
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(call));
+        auto *graph = builder.finalize();
+        ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
+        EXPECT_EQ(0u, graph->reference_map_count());
     }
 
     TEST(JitMachineSSALowering, AdvancesGraphWithoutSideExits)
@@ -372,6 +451,38 @@ namespace cl::jit
                   region.instruction_at(0).kind());
     }
 
+    TEST(JitSideExitLowering, ValueGuardSeparatesInputsFromRecoveryArguments)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        auto actual = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto expected = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto saved = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto snapshot = builder.emplace_instruction<SnapshotInstruction>(
+            entry, std::array{ProgramValueRef(saved)}, BytecodePCOffset{37});
+        auto guard = builder.emplace_instruction<ValueGuardInstruction>(
+            entry, TaggedValueRef(actual), TaggedValueRef(expected),
+            SnapshotRef(snapshot));
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(guard));
+        ControlFlowGraph *graph = builder.finalize();
+
+        ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
+        auto lowered =
+            entry->instruction_at(0).as<ValueGuardWithSideExitInstruction>();
+        check_side_exit_accessors(lowered);
+        EXPECT_EQ(actual.id(), lowered.actual().instruction_id());
+        EXPECT_EQ(expected.id(), lowered.expected().instruction_id());
+        ASSERT_EQ(1u, lowered.side_exit_arguments().size());
+        EXPECT_EQ(saved.id(),
+                  lowered.side_exit_arguments()[0].instruction_id());
+        EXPECT_EQ(lowered.id(), entry->instruction_at(1)
+                                    .as<BareReturnInstruction>()
+                                    .return_value()
+                                    .instruction_id());
+    }
+
     TEST(JitSideExitLowering, ReplacesShapeAndValidityGuards)
     {
         test::VmTestContext vm;
@@ -396,8 +507,8 @@ namespace cl::jit
             builder.emplace_instruction<ShapeOnlyGuardInstruction>(
                 entry, TaggedValueRef(pointer_and_shape_guard),
                 SnapshotRef(snapshot), shape);
-        ValidityCellGuardInstruction validity_guard =
-            builder.emplace_instruction<ValidityCellGuardInstruction>(
+        EliminableValidityCellGuardInstruction validity_guard =
+            builder.emplace_instruction<EliminableValidityCellGuardInstruction>(
                 entry, TaggedValueRef(shape_only_guard), SnapshotRef(snapshot),
                 validity);
         BareReturnInstruction return_instruction =

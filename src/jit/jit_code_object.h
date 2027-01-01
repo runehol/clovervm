@@ -36,11 +36,6 @@ namespace cl::jit
                       ReferenceMapTable reference_maps);
 
         const CodeSlice &code() const { return code_slice_; }
-        static constexpr size_t entry_offset()
-        {
-            return offsetof(JitCodeObject, code_slice_) +
-                   CodeSlice::execute_address_offset();
-        }
         MachineAddress entry() const { return code_slice_.execute_address(); }
         MachineAddress interpreter_tail_entry_thunk() const
         {

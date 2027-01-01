@@ -176,25 +176,25 @@ namespace cl::jit
         const RegisterClassDefinition &gprs =
             target.register_class(RegisterClass::GPR);
         EXPECT_EQ(RegisterClass::GPR, gprs.register_class());
-        EXPECT_EQ(24u, gprs.members().size());
+        EXPECT_EQ(25u, gprs.members().size());
         EXPECT_TRUE(gprs.members().contains(x(0)));
         EXPECT_TRUE(gprs.members().contains(x(15)));
         EXPECT_TRUE(gprs.members().contains(x(19)));
         EXPECT_TRUE(gprs.members().contains(x(20)));
+        EXPECT_TRUE(gprs.members().contains(x(21)));
         EXPECT_TRUE(gprs.members().contains(x(22)));
         EXPECT_TRUE(gprs.members().contains(x(24)));
         EXPECT_TRUE(gprs.members().contains(x(28)));
         EXPECT_FALSE(gprs.members().contains(x(16)));
         EXPECT_FALSE(gprs.members().contains(x(17)));
         EXPECT_FALSE(gprs.members().contains(x(18)));
-        EXPECT_FALSE(gprs.members().contains(x(21)));
         EXPECT_FALSE(gprs.members().contains(x(25)));
         EXPECT_FALSE(gprs.members().contains(x(29)));
         EXPECT_FALSE(gprs.members().contains(x(30)));
-        ASSERT_EQ(24u, gprs.allocation_order().size());
+        ASSERT_EQ(25u, gprs.allocation_order().size());
         EXPECT_EQ(x(0), gprs.allocation_order().front());
         EXPECT_EQ(x(28), gprs.allocation_order().back());
-        EXPECT_EQ(8u, gprs.requires_preservation().size());
+        EXPECT_EQ(9u, gprs.requires_preservation().size());
         for(PhysicalRegister reg: gprs.allocation_order())
             EXPECT_EQ(reg.number() >= 19,
                       gprs.requires_preservation().contains(reg));
@@ -437,14 +437,14 @@ namespace cl::jit
     }
 
     TEST(AArch64AllocationConstraints,
-         AssignsManagedArgumentsIndependentlyOfClosure)
+         AssignsManagedArgumentsIndependentlyOfFunction)
     {
         StackHeapRoot<JitCodeObject> target =
             test_support::make_compiled_target(test::compiler_thread());
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
-        TaggedValueRef closure(
+        TaggedValueRef function(
             builder.emplace_parameter<ParameterInstruction>(entry));
         std::vector<TaggedValueRef> arguments;
         for(int i = 0; i < 11; ++i)
@@ -465,16 +465,16 @@ namespace cl::jit
         for(size_t arity: {0u, 1u, 8u, 9u, 11u, 10u})
         {
             auto args = std::span(arguments).first(arity);
-            calls.push_back(
-                builder.emplace_instruction<ManagedCallWithRefMapInstruction>(
-                    entry, args, target.get(), BytecodePCOffset{7},
-                    builder.emplace_reference_map()));
             calls.push_back(builder.emplace_instruction<
-                            ManagedClosureCallWithRefMapInstruction>(
-                entry, closure, args, target.get(), BytecodePCOffset{9},
+                            DirectManagedCallWithRefMapInstruction>(
+                entry, args, target.get(), BytecodePCOffset{7},
+                builder.emplace_reference_map()));
+            calls.push_back(builder.emplace_instruction<
+                            IndirectManagedCallWithRefMapInstruction>(
+                entry, function, args, BytecodePCOffset{9},
                 builder.emplace_reference_map()));
         }
-        builder.emplace_instruction<BareReturnInstruction>(entry, closure);
+        builder.emplace_instruction<BareReturnInstruction>(entry, function);
         const auto &graph = *builder.finalize();
         auto result = make_aarch64_allocation_constraints(graph);
         ASSERT_TRUE(result);
@@ -497,9 +497,9 @@ namespace cl::jit
             ASSERT_NE(nullptr, boundary);
             const auto &inputs = boundary->input_overrides();
             ASSERT_EQ(call.operand_count(), inputs.size());
-            const bool has_closure =
-                call.kind() == InstructionKind::ManagedClosureCallWithRefMap;
-            const size_t first = has_closure ? 1 : 0;
+            const bool is_indirect =
+                call.kind() == InstructionKind::IndirectManagedCallWithRefMap;
+            const size_t first = is_indirect ? 1 : 0;
             for(size_t i = 0; i < inputs.size(); ++i)
             {
                 const auto &input = inputs[i];

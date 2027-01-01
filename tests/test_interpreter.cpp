@@ -133,7 +133,7 @@ static Value *innermost_interpreted_frame()
     Value *first = nullptr;
     NativeStackWalk::from_native_safepoint().visit_frames(
         [&](Value *fp, const char *site, const Value *, const Value *) {
-            if(!NativeStackWalk::is_interpreter_pc(site))
+            if(classify_frame(site) != StaticFrameKind::Interpreter)
                 return;
             if(!first)
                 first = fp;
@@ -8609,7 +8609,7 @@ TEST(Interpreter, native_entry_links_survive_nested_reentry)
             NativeStackWalk::from_native_safepoint().visit_frames(
                 [&](Value *frame, const char *site, const Value *,
                     const Value *) {
-                    if(!NativeStackWalk::is_interpreter_pc(site))
+                    if(classify_frame(site) != StaticFrameKind::Interpreter)
                         return;
                     if(frame[FrameHeaderCodeObjectOffset] ==
                        observation.outer_code)

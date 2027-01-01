@@ -250,8 +250,11 @@ namespace cl::jit
                 }
                 fmt::format_to(std::back_inserter(result),
                                "  0: begin_transition "
-                               "{{scratch_slots = {}}}\n",
-                               instruction.scratch_slot_count());
+                               "{{scratch_slots = {}, fp_delta_slots = {}, "
+                               "recovery_frame_slots = {}}}\n",
+                               instruction.scratch_slot_count(),
+                               instruction.fp_delta_slots(),
+                               instruction.recovery_frame_slots());
                 continue;
             }
 

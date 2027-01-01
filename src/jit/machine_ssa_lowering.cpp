@@ -5,6 +5,8 @@
 #include "jit/graph_rewriter.h"
 #include "jit/instruction_reconstruction.h"
 #include "jit/use_lists.h"
+#include "object_model/object.h"
+#include "object_model/overflow_slots.h"
 #include "runtime/fatal.h"
 
 #include <absl/container/flat_hash_map.h>
@@ -215,8 +217,15 @@ namespace cl::jit
             }
             switch(instruction.kind())
             {
-                case InstructionKind::ValidityCellGuard:
-                    return instruction.as<ValidityCellGuardInstruction>()
+                case InstructionKind::ValueGuard:
+                    return instruction.as<ValueGuardInstruction>().snapshot();
+                case InstructionKind::RequiredValidityCellGuard:
+                    return instruction
+                        .as<RequiredValidityCellGuardInstruction>()
+                        .snapshot();
+                case InstructionKind::EliminableValidityCellGuard:
+                    return instruction
+                        .as<EliminableValidityCellGuardInstruction>()
                         .snapshot();
                 case InstructionKind::InlineTagGuard:
                     return instruction.as<InlineTagGuardInstruction>()
@@ -324,6 +333,25 @@ namespace cl::jit
             return arguments;
         }
 
+        bool needs_entry_poll(const ControlFlowGraph &graph)
+        {
+            // Recursive descent can run indefinitely without a loop backedge.
+            // Allocation alone and bounded native helpers do not qualify.
+            constexpr EffectProfile effects =
+                EffectProfile::CallPython | EffectProfile::MayEnterSafepoint;
+            for(const Block *block: graph.blocks())
+            {
+                for(Instruction instruction: block->instructions())
+                {
+                    const auto &metadata =
+                        instruction_kind_metadata(instruction.kind());
+                    if(has_effects(metadata.may_effects, effects))
+                        return true;
+                }
+            }
+            return false;
+        }
+
         class MachineSSALoweringRewrite
         {
         public:
@@ -338,6 +366,21 @@ namespace cl::jit
                 }
             }
 
+            RewriteInsertion at_block_entry(RewriteContext &context,
+                                            const GraphQueries &queries,
+                                            const Block &block)
+            {
+                const ControlFlowGraph &graph = queries.graph();
+                if(&block != graph.normal_entry_block() ||
+                   block.instruction_at(0).kind() == InstructionKind::Poll ||
+                   !needs_entry_poll(graph))
+                    return RewriteInsertion::none();
+
+                return RewriteInsertion::insert(
+                    {context.make_instruction<PollWithRefMapInstruction>(
+                        context.emplace_reference_map())});
+            }
+
             RewriteResult rewrite_instruction(RewriteContext &context,
                                               const GraphQueries &,
                                               const Block &,
@@ -346,6 +389,37 @@ namespace cl::jit
                 if(sunk_instructions_->contains(instruction.id()))
                 {
                     return RewriteResult::erase();
+                }
+
+                if(instruction.kind() == InstructionKind::LoadOverflowStorage)
+                {
+                    auto load =
+                        instruction.as<LoadOverflowStorageInstruction>();
+                    return RewriteResult::replace(
+                        context.make_instruction<LoadTaggedValueInstruction>(
+                            load.base(),
+                            CL_OFFSETOF(Object, overflow_storage)));
+                }
+
+                if(instruction_family_kind(instruction.kind()) ==
+                   InstructionFamilyKind::LoadSlot)
+                {
+                    auto load = instruction.as<LoadSlotInstruction>();
+                    size_t start;
+                    switch(load.subkind())
+                    {
+                        case LoadSlotSubkind::LoadInlineSlot:
+                            start = sizeof(InlineSlotObject);
+                            break;
+                        case LoadSlotSubkind::LoadOverflowSlot:
+                            start = OverflowSlots::slots_offset();
+                            break;
+                    }
+                    const int64_t offset =
+                        start + sizeof(Value) * load.slot_index();
+                    return RewriteResult::replace(
+                        context.make_instruction<LoadTaggedValueInstruction>(
+                            load.base(), offset));
                 }
 
                 if(instruction.kind() == InstructionKind::Poll)
@@ -366,27 +440,29 @@ namespace cl::jit
                                 context.emplace_reference_map()));
                 }
 
-                if(instruction.kind() == InstructionKind::ManagedCall)
+                // Drop the Core callable dependency here. Lowered value and
+                // validity guards carry ControlFlow even without result uses.
+                if(instruction.kind() == InstructionKind::DirectManagedCall)
                 {
-                    auto call = instruction.as<ManagedCallInstruction>();
-                    return RewriteResult::replace(
-                        context
-                            .make_instruction<ManagedCallWithRefMapInstruction>(
-                                copy_call_arguments(call.arguments()),
-                                call.compiled_target(),
-                                call.interpreter_return_pc_offset(),
-                                context.emplace_reference_map()));
-                }
-
-                if(instruction.kind() == InstructionKind::ManagedClosureCall)
-                {
-                    auto call = instruction.as<ManagedClosureCallInstruction>();
+                    auto call = instruction.as<DirectManagedCallInstruction>();
                     return RewriteResult::replace(
                         context.make_instruction<
-                            ManagedClosureCallWithRefMapInstruction>(
-                            call.closure(),
+                            DirectManagedCallWithRefMapInstruction>(
                             copy_call_arguments(call.arguments()),
                             call.compiled_target(),
+                            call.interpreter_return_pc_offset(),
+                            context.emplace_reference_map()));
+                }
+
+                if(instruction.kind() == InstructionKind::IndirectManagedCall)
+                {
+                    auto call =
+                        instruction.as<IndirectManagedCallInstruction>();
+                    return RewriteResult::replace(
+                        context.make_instruction<
+                            IndirectManagedCallWithRefMapInstruction>(
+                            call.function(),
+                            copy_call_arguments(call.arguments()),
                             call.interpreter_return_pc_offset(),
                             context.emplace_reference_map()));
                 }
@@ -430,18 +506,28 @@ namespace cl::jit
                 }
                 switch(instruction.kind())
                 {
-                    case InstructionKind::ValidityCellGuard:
+                    case InstructionKind::ValueGuard:
                         {
                             const BuiltSideExitRegion &region =
                                 region_for_snapshot(context, plan);
-                            ValidityCellGuardInstruction guard =
-                                instruction.as<ValidityCellGuardInstruction>();
+                            ValueGuardInstruction guard =
+                                instruction.as<ValueGuardInstruction>();
                             return RewriteResult::replace(
                                 context.make_instruction<
-                                    ValidityCellGuardWithSideExitInstruction>(
-                                    guard.value(), region.arguments,
-                                    guard.validity(), region.region->id()));
+                                    ValueGuardWithSideExitInstruction>(
+                                    guard.actual(), guard.expected(),
+                                    region.arguments, region.region->id()));
                         }
+                    case InstructionKind::EliminableValidityCellGuard:
+                        return lower_validity_guard(
+                            context, plan,
+                            instruction
+                                .as<EliminableValidityCellGuardInstruction>());
+                    case InstructionKind::RequiredValidityCellGuard:
+                        return lower_validity_guard(
+                            context, plan,
+                            instruction
+                                .as<RequiredValidityCellGuardInstruction>());
                     case InstructionKind::InlineTagGuard:
                         {
                             const BuiltSideExitRegion &region =
@@ -470,6 +556,20 @@ namespace cl::jit
             }
 
         private:
+            template <typename Guard>
+            RewriteResult lower_validity_guard(RewriteContext &context,
+                                               const PlannedSideExit &plan,
+                                               Guard guard)
+            {
+                const BuiltSideExitRegion &region =
+                    region_for_snapshot(context, plan);
+                return RewriteResult::replace(
+                    context.make_instruction<
+                        ValidityCellGuardWithSideExitInstruction>(
+                        guard.value(), region.arguments, guard.validity(),
+                        region.region->id()));
+            }
+
             Instruction make_region_parameter(RewriteContext &context,
                                               ProgramValueRef argument)
             {

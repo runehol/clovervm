@@ -4,6 +4,7 @@
 
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
+#include "object_model/validity_cell.h"
 
 #include <gtest/gtest.h>
 
@@ -187,6 +188,38 @@ namespace cl::jit
         ASSERT_EQ(3u, entry->instructions().size());
     }
 
+    TEST(JitDeadCodeElimination, OnlyRequiredValidityCheckSurvivesDeadLoads)
+    {
+        test::VmTestContext vm;
+        ThreadState::ActivationScope activation(vm.thread());
+        CompilationSession session{*vm.thread()};
+        ValidityCell *cell = vm.thread()->make_internal_raw<ValidityCell>(
+            ValidityCellDependencyMutability::Mutable);
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        auto owner = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto snapshot = builder.emplace_instruction<SnapshotInstruction>(
+            entry, std::span<const ProgramValueRef>{}, BytecodePCOffset{7});
+        auto speculative =
+            builder.emplace_instruction<EliminableValidityCellGuardInstruction>(
+                entry, TaggedValueRef(owner), SnapshotRef(snapshot), cell);
+        auto required =
+            builder.emplace_instruction<RequiredValidityCellGuardInstruction>(
+                entry, TaggedValueRef(owner), SnapshotRef(snapshot), cell);
+        builder.emplace_instruction<LoadInlineSlotInstruction>(
+            entry, TaggedValueRef(speculative), 0u);
+        builder.emplace_instruction<LoadInlineSlotInstruction>(
+            entry, TaggedValueRef(required), 0u);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(owner));
+        ControlFlowGraph *graph = builder.finalize();
+        ASSERT_TRUE(eliminate_dead_code(session, *graph));
+        ASSERT_EQ(3u, entry->instructions().size());
+        EXPECT_EQ(InstructionKind::Snapshot, entry->instruction_at(0).kind());
+        EXPECT_EQ(InstructionKind::RequiredValidityCellGuard,
+                  entry->instruction_at(1).kind());
+    }
+
     TEST(JitDeadCodeElimination, RetainsUnusedManagedCalls)
     {
         StackHeapRoot<JitCodeObject> target =
@@ -196,14 +229,13 @@ namespace cl::jit
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
-        auto call = builder.emplace_instruction<ManagedCallInstruction>(
-            entry, std::span<const TaggedValueRef>{}, target.get(),
-            BytecodePCOffset{7});
-        auto closure_call =
-            builder.emplace_instruction<ManagedClosureCallInstruction>(
-                entry, TaggedValueRef(parameter),
-                std::span<const TaggedValueRef>{}, target.get(),
-                BytecodePCOffset{11});
+        auto call = builder.emplace_instruction<DirectManagedCallInstruction>(
+            entry, TaggedValueRef(parameter), std::span<const TaggedValueRef>{},
+            target.get(), BytecodePCOffset{7});
+        auto indirect_call =
+            builder.emplace_instruction<IndirectManagedCallInstruction>(
+                entry, TaggedValueRef(parameter), TaggedValueRef(parameter),
+                std::span<const TaggedValueRef>{}, BytecodePCOffset{11});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(parameter));
         ControlFlowGraph *graph = builder.finalize();
@@ -213,7 +245,7 @@ namespace cl::jit
         ASSERT_TRUE(elimination);
         EXPECT_FALSE(std::move(elimination).value());
         EXPECT_FALSE(call.is_poisoned());
-        EXPECT_FALSE(closure_call.is_poisoned());
+        EXPECT_FALSE(indirect_call.is_poisoned());
         ASSERT_EQ(3u, entry->instructions().size());
     }
 

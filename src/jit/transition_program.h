@@ -147,6 +147,31 @@ namespace cl::jit
             slots_[0] = scratch_slot_count;
         }
 
+        // Both distances count slots below the compiled FP. The AArch64
+        // thunk loads these two words together before calling the executor.
+        void set_frame_adjustments(uint32_t fp_delta_slots,
+                                   uint32_t recovery_frame_slots)
+        {
+            static_assert(offsetof(TransitionInstruction, slots_[1]) == 4);
+            static_assert(offsetof(TransitionInstruction, slots_[2]) == 8);
+            assert(kind_ == TransitionInstructionKind::BeginTransition);
+            assert(recovery_frame_slots >= fp_delta_slots);
+            slots_[1] = fp_delta_slots;
+            slots_[2] = recovery_frame_slots;
+        }
+
+        uint32_t fp_delta_slots() const
+        {
+            assert(kind_ == TransitionInstructionKind::BeginTransition);
+            return slots_[1];
+        }
+
+        uint32_t recovery_frame_slots() const
+        {
+            assert(kind_ == TransitionInstructionKind::BeginTransition);
+            return slots_[2];
+        }
+
         TransitionLocation transfer_source() const
         {
             assert(kind_ == TransitionInstructionKind::Transfer);

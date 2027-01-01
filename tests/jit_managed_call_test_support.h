@@ -47,16 +47,16 @@ namespace cl::jit::test_support
         Block *entry = builder.emplace_block();
         auto value = builder.emplace_parameter<ParameterInstruction>(entry);
         std::span<const TaggedValueRef> args;
-        if(kind == InstructionKind::ManagedCallWithRefMap)
-            builder.emplace_instruction<ManagedCallWithRefMapInstruction>(
+        if(kind == InstructionKind::DirectManagedCallWithRefMap)
+            builder.emplace_instruction<DirectManagedCallWithRefMapInstruction>(
                 entry, args, target, BytecodePCOffset{7}, id);
         else
         {
-            assert(kind == InstructionKind::ManagedClosureCallWithRefMap);
+            assert(kind == InstructionKind::IndirectManagedCallWithRefMap);
             builder
-                .emplace_instruction<ManagedClosureCallWithRefMapInstruction>(
-                    entry, TaggedValueRef(value), args, target,
-                    BytecodePCOffset{7}, id);
+                .emplace_instruction<IndirectManagedCallWithRefMapInstruction>(
+                    entry, TaggedValueRef(value), args, BytecodePCOffset{7},
+                    id);
         }
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(value));

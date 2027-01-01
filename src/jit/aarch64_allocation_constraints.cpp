@@ -1,5 +1,6 @@
 #include "jit/aarch64_allocation_constraints.h"
 
+#include "jit/aarch64_calling_convention.h"
 #include "jit/compilation_storage.h"
 #include "jit/control_flow_graph.h"
 #include "runtime/fatal.h"
@@ -17,7 +18,8 @@ namespace cl::jit
 {
     namespace
     {
-        constexpr uint8_t PlatformIntegerArgumentRegisterCount = 8;
+        constexpr uint8_t PlatformIntegerArgumentRegisterCount =
+            MaxRegisterEntryParameters;
 
         constexpr PhysicalRegister gpr(uint8_t number)
         {
@@ -30,10 +32,10 @@ namespace cl::jit
         }
 
         constexpr std::array GPRAllocationOrder = {
-            gpr(0),  gpr(1),  gpr(2),  gpr(3),  gpr(4),  gpr(5),
-            gpr(6),  gpr(7),  gpr(8),  gpr(9),  gpr(10), gpr(11),
-            gpr(12), gpr(13), gpr(14), gpr(15), gpr(19), gpr(20),
-            gpr(22), gpr(23), gpr(24), gpr(26), gpr(27), gpr(28),
+            gpr(0),  gpr(1),  gpr(2),  gpr(3),  gpr(4),  gpr(5),  gpr(6),
+            gpr(7),  gpr(8),  gpr(9),  gpr(10), gpr(11), gpr(12), gpr(13),
+            gpr(14), gpr(15), gpr(19), gpr(20), gpr(21), gpr(22), gpr(23),
+            gpr(24), gpr(26), gpr(27), gpr(28),
         };
         constexpr ScratchPair GPRScratchRegisters = {gpr(16), gpr(17)};
 
@@ -205,12 +207,12 @@ namespace cl::jit
 
         uint32_t first_managed_argument(Instruction instruction)
         {
-            using Call = ManagedCallWithRefMapInstruction;
-            using ClosureCall = ManagedClosureCallWithRefMapInstruction;
+            using Call = DirectManagedCallWithRefMapInstruction;
+            using IndirectCall = IndirectManagedCallWithRefMapInstruction;
             assert(Call::accepts_kind(instruction.kind()) ||
-                   ClosureCall::accepts_kind(instruction.kind()));
-            return ClosureCall::accepts_kind(instruction.kind())
-                       ? ClosureCall::arguments_operand_index
+                   IndirectCall::accepts_kind(instruction.kind()));
+            return IndirectCall::accepts_kind(instruction.kind())
+                       ? IndirectCall::arguments_operand_index
                        : Call::arguments_operand_index;
         }
 
@@ -222,16 +224,14 @@ namespace cl::jit
                 for(Instruction instruction: block->instructions())
                 {
                     if(instruction.kind() !=
-                           InstructionKind::ManagedCallWithRefMap &&
+                           InstructionKind::DirectManagedCallWithRefMap &&
                        instruction.kind() !=
-                           InstructionKind::ManagedClosureCallWithRefMap)
+                           InstructionKind::IndirectManagedCallWithRefMap)
                         continue;
                     const uint32_t arity = instruction.operand_count() -
                                            first_managed_argument(instruction);
-                    if(arity > PlatformIntegerArgumentRegisterCount)
-                        slots = std::max(
-                            slots,
-                            arity - PlatformIntegerArgumentRegisterCount);
+                    slots =
+                        std::max(slots, aarch64_stack_parameter_count(arity));
                 }
             }
             return slots;
@@ -242,11 +242,11 @@ namespace cl::jit
             std::vector<ProgramValueUseConstraint> input_overrides)
         {
             if(instruction.kind() ==
-               InstructionKind::ManagedClosureCallWithRefMap)
+               InstructionKind::IndirectManagedCallWithRefMap)
             {
                 input_overrides.emplace_back(
-                    ManagedClosureCallWithRefMapInstruction::
-                        closure_operand_index,
+                    IndirectManagedCallWithRefMapInstruction::
+                        function_operand_index,
                     AccessTiming::Early,
                     LocationRequirement::fixed(PhysicalLocation::reg(gpr(20))));
             }
@@ -364,11 +364,8 @@ namespace cl::jit
             fatal("JIT incoming parameter offset exceeds the signed 32-bit "
                   "range");
 
-        const uint32_t incoming_parameter_slots =
-            parameter_count > PlatformIntegerArgumentRegisterCount
-                ? static_cast<uint32_t>(parameter_count -
-                                        PlatformIntegerArgumentRegisterCount)
-                : 0;
+        const uint32_t incoming_parameter_slots = aarch64_stack_parameter_count(
+            static_cast<uint32_t>(parameter_count));
         const uint32_t outgoing_argument_slots =
             count_outgoing_argument_slots(graph);
         std::vector<InstructionAllocationConstraints> overrides;
@@ -398,9 +395,12 @@ namespace cl::jit
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(Mov)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(MovF64)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(MovPointer)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(LoadTaggedValue)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(UnboxF64)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(AddSMIWithSideExit)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(SubSMIWithSideExit)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
+                        ValueGuardWithSideExit)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
                         ValidityCellGuardWithSideExit)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
@@ -522,9 +522,9 @@ namespace cl::jit
                     }
 
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
-                        ManagedCallWithRefMap)
+                        DirectManagedCallWithRefMap)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
-                        ManagedClosureCallWithRefMap)
+                        IndirectManagedCallWithRefMap)
                     {
                         overrides.push_back(managed_call_constraints(
                             instruction, outgoing_argument_slots,

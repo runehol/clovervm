@@ -4,7 +4,6 @@
 #include "jit/graph_rewriter.h"
 #include "jit/instruction_traversal.h"
 #include "jit/use_lists.h"
-#include "jit_managed_call_test_support.h"
 #include "object_model/value.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
@@ -2407,26 +2406,24 @@ namespace cl::jit
 
     TEST(JitGraphRewriter, ReconstructsVariadicInstructionsFromTheSchema)
     {
-        StackHeapRoot<JitCodeObject> target =
-            test_support::make_compiled_target(test::compiler_thread());
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
-        ConstInstruction closure =
+        ConstInstruction function =
             builder.emplace_instruction<ConstInstruction>(entry, Value::None());
-        std::array<ProgramValueRef, 1> captured = {ProgramValueRef(closure)};
+        std::array<ProgramValueRef, 1> captured = {ProgramValueRef(function)};
         SnapshotInstruction snapshot =
             builder.emplace_instruction<SnapshotInstruction>(
                 entry, std::span<const ProgramValueRef>(captured),
                 BytecodePCOffset{31});
         std::array<TaggedValueRef, 2> arguments = {TaggedValueRef(parameter),
-                                                   TaggedValueRef(closure)};
-        ManagedClosureCallInstruction call =
-            builder.emplace_instruction<ManagedClosureCallInstruction>(
-                entry, TaggedValueRef(closure), arguments, target.get(),
-                BytecodePCOffset{47});
+                                                   TaggedValueRef(function)};
+        IndirectManagedCallInstruction call =
+            builder.emplace_instruction<IndirectManagedCallInstruction>(
+                entry, TaggedValueRef(function), TaggedValueRef(function),
+                arguments, BytecodePCOffset{47});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
         ControlFlowGraph *graph = builder.finalize();
@@ -2436,7 +2433,7 @@ namespace cl::jit
             InstructionTraversal(),
             [&](RewriteContext &context, const GraphQueries &, const Block &,
                 const Instruction &instruction) {
-                if(instruction.id() == closure.id())
+                if(instruction.id() == function.id())
                 {
                     return RewriteResult::replace(
                         context.make_instruction<ConstInstruction>(
@@ -2446,22 +2443,22 @@ namespace cl::jit
             });
 
         EXPECT_TRUE(summary.instructions_changed);
-        EXPECT_TRUE(closure.is_poisoned());
+        EXPECT_TRUE(function.is_poisoned());
         EXPECT_TRUE(snapshot.is_poisoned());
         EXPECT_TRUE(call.is_poisoned());
         ASSERT_EQ(4u, entry->instructions().size());
-        auto new_closure = entry->instruction_at(0).as<ConstInstruction>();
+        auto new_function = entry->instruction_at(0).as<ConstInstruction>();
         auto new_snapshot = entry->instruction_at(1).as<SnapshotInstruction>();
         auto new_call =
-            entry->instruction_at(2).as<ManagedClosureCallInstruction>();
-        EXPECT_EQ(Value::True(), new_closure.constant());
-        EXPECT_EQ(new_closure.id(),
+            entry->instruction_at(2).as<IndirectManagedCallInstruction>();
+        EXPECT_EQ(Value::True(), new_function.constant());
+        EXPECT_EQ(new_function.id(),
                   new_snapshot.captured_values()[0].instruction_id());
-        EXPECT_EQ(new_closure.id(), new_call.closure().instruction_id());
+        EXPECT_EQ(new_function.id(), new_call.callable().instruction_id());
+        EXPECT_EQ(new_function.id(), new_call.function().instruction_id());
         ASSERT_EQ(2u, new_call.arguments().size());
         EXPECT_EQ(parameter.id(), new_call.arguments()[0].instruction_id());
-        EXPECT_EQ(new_closure.id(), new_call.arguments()[1].instruction_id());
-        EXPECT_EQ(target.get(), new_call.compiled_target());
+        EXPECT_EQ(new_function.id(), new_call.arguments()[1].instruction_id());
         EXPECT_EQ(BytecodePCOffset{47},
                   new_call.interpreter_return_pc_offset());
     }

@@ -250,7 +250,7 @@ namespace cl::jit
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(value));
         test_support::build_mapped_call_block(
-            builder, InstructionKind::ManagedCallWithRefMap, target.get(),
+            builder, InstructionKind::DirectManagedCallWithRefMap, target.get(),
             call);
         const auto *graph = builder.finalize();
         std::array<UnresolvedReferenceMap, 2> maps;
@@ -280,8 +280,8 @@ namespace cl::jit
             else
                 EXPECT_NE(nullptr, builder.finalize());
         };
-        for(auto kind: {InstructionKind::ManagedCallWithRefMap,
-                        InstructionKind::ManagedClosureCallWithRefMap})
+        for(auto kind: {InstructionKind::DirectManagedCallWithRefMap,
+                        InstructionKind::IndirectManagedCallWithRefMap})
         {
             check(kind, ResolvedLocation::reg({RegisterClass::GPR, 1}));
 

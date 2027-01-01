@@ -38,7 +38,9 @@
 #include "runtime/call_target.h"
 #include "runtime/exception_handling.h"
 #include "runtime/exception_object.h"
+#include "runtime/fatal.h"
 #include "runtime/method_call.h"
+#include "runtime/native_stack.h"
 #include "runtime/operator_frame.h"
 #include "runtime/operator_walk.h"
 #include "runtime/os_error.h"
@@ -94,6 +96,9 @@ namespace cl
     static_assert(CL_FUNCTION_CODE_OBJECT == offsetof(Function, code_object));
     static_assert(CL_CODE_CALL_ENTRY ==
                   offsetof(CodeObject, interpreter_call_entry));
+    static_assert(CL_CODE_JIT_CALL_ENTRY ==
+                  offsetof(CodeObject, jit_call_entry));
+    static_assert(sizeof(CodeObject::jit_call_entry) == sizeof(uintptr_t));
     static_assert(CL_CODE_BELOW_FP_SLOTS ==
                   offsetof(CodeObject, interpreter_below_fp_slots));
     static_assert(sizeof(CodeObject::interpreter_below_fp_slots) == 4);
@@ -164,8 +169,8 @@ namespace cl
     NOINLINE INTERP_CC Value propagate_pending_exception(PARAMS)
     {
         assert(thread->has_pending_exception());
-        ExceptionalTarget target =
-            resolve_exceptional_frame_exit(fp, pc, code_object);
+        ExceptionalTarget target = resolve_exceptional_frame_exit(
+            thread->get_machine(), fp, pc, code_object);
         MUSTTAIL return cl_interpreter_catch(
             std::bit_cast<Value>(target.discarded_frames), target.fp,
             target.interpreted_pc, dispatch, target.code_object, thread);
@@ -410,12 +415,20 @@ namespace cl
         code_object = fp[FrameHeaderCodeObjectOffset].get_ptr<CodeObject>();
     }
 
-    static ALWAYSINLINE void restore_frame_header(Value *&fp,
-                                                  const uint8_t *&pc,
-                                                  CodeObject *&code_object)
+    static Value *previous_interpreter_frame(Value *fp)
     {
-        fp = decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
-        load_bytecode_state(fp, pc, code_object);
+        // A side exit can leave both adapters between Python frames.
+        for(;;)
+        {
+            const char *pc = decode_frame_payload_ptr<const char *>(
+                fp[FrameHeaderCompiledReturnPcOffset]);
+            fp = decode_frame_payload_ptr<Value *>(
+                fp[FrameHeaderPreviousFpOffset]);
+            const StaticFrameKind kind = classify_frame(pc);
+            if(kind != StaticFrameKind::InterpreterToJit &&
+               kind != StaticFrameKind::JitToInterpreter)
+                return fp;
+        }
     }
 
     static ALWAYSINLINE Value *continuation_slots(Value *fp)
@@ -527,8 +540,9 @@ namespace cl
         COMPLETE();
     }
 
-    NOINLINE ExceptionalTarget resolve_exceptional_frame_exit(
-        Value *fp, const uint8_t *pc, CodeObject *code_object)
+    NOINLINE ExceptionalTarget
+    resolve_exceptional_frame_exit(const VirtualMachine *vm, Value *fp,
+                                   const uint8_t *pc, CodeObject *code_object)
     {
         uintptr_t discarded_frames = 0;
         const uint8_t *continuation_pc = pc + 1;
@@ -555,8 +569,22 @@ namespace cl
                     discarded_frames};
             }
 
-            restore_frame_header(fp, continuation_pc, code_object);
-            ++discarded_frames;
+            // Compiled calls with local handlers must side-exit before
+            // calling until we support exceptional recovery in JIT frames.
+            FrameKind caller;
+            do
+            {
+                const char *return_pc = decode_frame_payload_ptr<const char *>(
+                    fp[FrameHeaderCompiledReturnPcOffset]);
+                fp = decode_frame_payload_ptr<Value *>(
+                    fp[FrameHeaderPreviousFpOffset]);
+                ++discarded_frames;
+                caller = classify_frame(vm, return_pc);
+                if(caller == FrameKind::Native)
+                    fatal("exception escaped the native entry adapter");
+            }
+            while(caller != FrameKind::Interpreter);
+            load_bytecode_state(fp, continuation_pc, code_object);
         }
     }
 
@@ -6486,27 +6514,14 @@ namespace cl
         switch(intrinsic)
         {
             case RuntimeIntrinsic0::Globals:
-                {
-                    CodeObject *caller_code_object =
-                        decode_frame_payload_ptr<Value *>(
-                            fp[FrameHeaderPreviousFpOffset])
-                            [FrameHeaderCodeObjectOffset]
-                                .get_ptr<CodeObject>();
-                    ModuleObject *caller_module =
-                        caller_code_object->get_defining_module().extract();
-                    accumulator =
-                        thread->make_object_value<SlotDict>(caller_module)
-                            .raw_value();
-                    COMPLETE();
-                }
             case RuntimeIntrinsic0::Locals:
                 {
                     CodeObject *caller_code_object =
-                        decode_frame_payload_ptr<Value *>(
-                            fp[FrameHeaderPreviousFpOffset])
-                            [FrameHeaderCodeObjectOffset]
-                                .get_ptr<CodeObject>();
-                    if(caller_code_object->local_scope != nullptr)
+                        previous_interpreter_frame(
+                            fp)[FrameHeaderCodeObjectOffset]
+                            .get_ptr<CodeObject>();
+                    if(intrinsic == RuntimeIntrinsic0::Locals &&
+                       caller_code_object->local_scope != nullptr)
                     {
                         accumulator =
                             thread->set_pending_builtin_exception_string(
@@ -6877,18 +6892,12 @@ namespace cl
         Switch,
     };
 
-    Value *trace_previous_frame(Value *fp)
-    {
-        return decode_frame_payload_ptr<Value *>(
-            fp[FrameHeaderPreviousFpOffset]);
-    }
-
     TraceFrameTransition classify_trace_frame_transition(ThreadState *thread,
                                                          Value *previous_fp,
                                                          Value *current_fp)
     {
         if(previous_fp == nullptr ||
-           trace_previous_frame(current_fp) == previous_fp)
+           previous_interpreter_frame(current_fp) == previous_fp)
         {
             return TraceFrameTransition::Enter;
         }
@@ -6916,7 +6925,7 @@ namespace cl
 
         TraceFrameTransition transition =
             classify_trace_frame_transition(thread, previous_fp, fp);
-        thread->set_trace_interpreter_frame(fp, trace_previous_frame(fp));
+        thread->set_trace_interpreter_frame(fp, previous_interpreter_frame(fp));
 
         fmt::memory_buffer buffer;
         auto out = std::back_inserter(buffer);

@@ -58,6 +58,11 @@ namespace cl::jit
         void emit_unsupported(Block *block,
                               const BytecodeInstruction &instruction,
                               const State &pre_instruction_state);
+        bool lower_call_positional(Block *block,
+                                   const BytecodeInstruction &instruction,
+                                   std::span<const ProgramValueRef> inputs,
+                                   State &state,
+                                   std::vector<ProgramValueRef> &outputs);
         bool lower_non_fastpathed_operator(
             Block *block, const BytecodeInstruction &instruction,
             std::span<const ProgramValueRef> inputs, State &state,

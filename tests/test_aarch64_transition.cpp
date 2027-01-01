@@ -4,6 +4,7 @@
 #include "jit/aarch64_allocation_constraints.h"
 #include "jit/aarch64_backend.h"
 #include "jit/aarch64_cfg_emitter.h"
+#include "jit/aarch64_jit_entry.h"
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
 #include "jit/emission_assignments.h"
@@ -39,8 +40,7 @@ namespace cl::jit
 
         AArch64RuntimeTargets side_exit_targets(MachineAddress thunk)
         {
-            const MachineAddress unused =
-                cl::detail::MachineAddressAccess::from_bits(0);
+            const MachineAddress unused = MachineAddress::null();
             return {thunk, {unused, unused}, unused};
         }
 
@@ -84,6 +84,43 @@ namespace cl::jit
 
         void unused_side_exit_thunk() {}
     }  // namespace
+
+    TEST(AArch64Transition, RecoveryPlacesTheEntireVectorBelowTheCompiledRecord)
+    {
+        struct Counts
+        {
+            uint32_t arity;
+            uint32_t registers;
+            uint32_t stack;
+            uint32_t adjustment;
+        };
+        constexpr Counts cases[] = {{0, 0, 0, 0}, {1, 1, 0, 2},  {3, 3, 0, 4},
+                                    {5, 5, 0, 6}, {7, 7, 0, 8},  {8, 8, 0, 8},
+                                    {9, 8, 1, 8}, {10, 8, 2, 8}, {11, 8, 3, 8}};
+        for(auto [arity, registers, stack, adjustment]: cases)
+        {
+            SCOPED_TRACE(arity);
+            EXPECT_EQ(registers, aarch64_register_parameter_count(arity));
+            EXPECT_EQ(stack, aarch64_stack_parameter_count(arity));
+            EXPECT_EQ(adjustment, aarch64_entry_stack_adjustment_slots(arity));
+        }
+
+        const int32_t delta = aarch64_recovery_delta_slots(11);
+        EXPECT_EQ(14, delta);
+        auto recovered = [](int32_t slot) {
+            return aarch64_transition_location(
+                ResolvedLocation::stack(
+                    StackOffset(slot * int32_t(sizeof(Value)))),
+                delta);
+        };
+        // The deepest overlapping spills must be read before linking.
+        EXPECT_EQ(TransitionLocation::stack(FrameHeaderPreviousFpOffset),
+                  recovered(-14));
+        EXPECT_EQ(TransitionLocation::stack(FrameHeaderCompiledReturnPcOffset),
+                  recovered(-13));
+        EXPECT_EQ(TransitionLocation::stack(14), recovered(0));
+        EXPECT_EQ(TransitionLocation::stack(16), recovered(2));
+    }
 
     TEST(AArch64Transition, MapsResolvedLocationsIntoSavedState)
     {
@@ -322,6 +359,9 @@ namespace cl::jit
                 emit_side_exit_transition_program(
                     *graph->storage(), state_order,
                     {first_region, {TransitionLocation::register_file(0)}});
+            const uint32_t extent =
+                4 + code_object->get_interpreter_below_fp_slots();
+            expected.front().set_frame_adjustments(4, extent);
             const bool separate_exits =
                 change == Change::RecoveryLocation || change == Change::Region;
             if(separate_exits)
@@ -332,6 +372,7 @@ namespace cl::jit
                     emit_side_exit_transition_program(
                         *graph->storage(), state_order,
                         {second_region, {source}});
+                other.front().set_frame_adjustments(4, extent);
                 expected.insert(expected.end(), other.begin(), other.end());
             }
             EXPECT_TRUE(std::ranges::equal(code.constant_pool(),
@@ -366,12 +407,10 @@ namespace cl::jit
             ASSERT_EQ(separate_exits ? 2u : 1u, exits.size());
             ASSERT_EQ(change == Change::ForwardedName ? 1u : 2u,
                       targets.size());
-            // Each cold block reserves its recovery area before loading
-            // the transition program. Branches must reach the same block
-            // exactly when the two guards share a binding.
+            // The first instruction in each cold block addresses its program.
             EXPECT_EQ(separate_exits, targets.front() != targets.back());
-            EXPECT_LE(targets.front(), exits.front());
-            EXPECT_LE(targets.back(), exits.back());
+            EXPECT_EQ(targets.front(), exits.front());
+            EXPECT_EQ(targets.back(), exits.back());
             if(separate_exits)
                 EXPECT_GT(targets.back(), exits.front());
         };
@@ -639,12 +678,7 @@ namespace cl::jit
         EXPECT_EQ(code_object->code.data(),
                   decode_frame_payload_ptr<const uint8_t *>(
                       frame_pointer[FrameHeaderSavedPcOffset]));
-        for(size_t position = BytecodeStateOrder::FirstFramePosition;
-            position < state_order.size(); ++position)
-        {
-            EXPECT_EQ(expected_value,
-                      frame_pointer[state_order.frame_offset_at(position)]);
-        }
+        EXPECT_EQ(expected_value, frame_pointer[parameter_register(0)]);
     }
 
 }  // namespace cl::jit

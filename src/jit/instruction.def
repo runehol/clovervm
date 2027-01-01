@@ -253,6 +253,40 @@ CL_JIT_INSTRUCTION(BoxF64, CL_JIT_IR_LEVELS(CoreMachineSSAMachineTransition),
 #undef CL_JIT_BoxF64_ATTRIBUTES
 #undef CL_JIT_BoxF64_OPERANDS
 
+// Slot reads depend on mutable storage. Do not move or common them across
+// writes or storage replacement without tracking memory dependencies.
+#define CL_JIT_LoadSlot_OPERANDS(fixed, variadic, snapshot_values)            \
+    fixed(base, ProgramValue, TaggedValue)
+#define CL_JIT_LoadSlot_ATTRIBUTES(attribute) attribute(slot_index, SlotIndex)
+#define CL_JIT_LoadSlot_SUBKINDS(each, ...)                                   \
+    each(LoadInlineSlot, __VA_ARGS__)                                          \
+    each(LoadOverflowSlot, __VA_ARGS__)
+CL_JIT_INSTRUCTION_FAMILY(
+    LoadSlot, CL_JIT_IR_LEVELS(Core),
+    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
+    CL_JIT_EFFECT_BOUNDS(None, None), CL_JIT_LoadSlot_OPERANDS,
+    CL_JIT_LoadSlot_ATTRIBUTES, CL_JIT_LoadSlot_SUBKINDS)
+#undef CL_JIT_LoadSlot_ATTRIBUTES
+
+#define CL_JIT_LoadOverflowStorage_ATTRIBUTES(attribute)
+CL_JIT_INSTRUCTION(LoadOverflowStorage, CL_JIT_IR_LEVELS(Core),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
+                   CL_JIT_EFFECT_BOUNDS(None, None), CL_JIT_LoadSlot_OPERANDS,
+                   CL_JIT_LoadOverflowStorage_ATTRIBUTES)
+#undef CL_JIT_LoadOverflowStorage_ATTRIBUTES
+#undef CL_JIT_LoadSlot_OPERANDS
+
+#define CL_JIT_LoadTaggedValue_OPERANDS(fixed, variadic, snapshot_values)     \
+    fixed(base, ProgramValue, TaggedValue)
+#define CL_JIT_LoadTaggedValue_ATTRIBUTES(attribute) attribute(byte_offset, ByteOffset)
+CL_JIT_INSTRUCTION(LoadTaggedValue, CL_JIT_IR_LEVELS(MachineSSAMachine),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
+                   CL_JIT_EFFECT_BOUNDS(None, None),
+                   CL_JIT_LoadTaggedValue_OPERANDS,
+                   CL_JIT_LoadTaggedValue_ATTRIBUTES)
+#undef CL_JIT_LoadTaggedValue_ATTRIBUTES
+#undef CL_JIT_LoadTaggedValue_OPERANDS
+
 #define CL_JIT_UnboxF64_OPERANDS(fixed, variadic, snapshot_values)            \
     fixed(source, ProgramValue, TaggedValue)
 #define CL_JIT_UnboxF64_ATTRIBUTES(attribute)
@@ -300,14 +334,49 @@ CL_JIT_INSTRUCTION_FAMILY(ShapeGuardWithSideExit,
 #undef CL_JIT_ShapeGuardWithSideExit_ATTRIBUTES
 #undef CL_JIT_ShapeGuardWithSideExit_OPERANDS
 
+// Compare tagged bits and forward actual on success.
+#define CL_JIT_ValueGuard_OPERANDS(fixed, variadic, snapshot_values)           \
+    fixed(actual, ProgramValue, TaggedValue)                                   \
+    fixed(expected, ProgramValue, TaggedValue)                                 \
+    fixed(snapshot, Snapshot, None)
+#define CL_JIT_ValueGuard_ATTRIBUTES(attribute)
+CL_JIT_INSTRUCTION(ValueGuard, CL_JIT_IR_LEVELS(Core),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
+                   CL_JIT_EFFECT_BOUNDS(None, SideExit),
+                   CL_JIT_ValueGuard_OPERANDS, CL_JIT_ValueGuard_ATTRIBUTES)
+#undef CL_JIT_ValueGuard_ATTRIBUTES
+#undef CL_JIT_ValueGuard_OPERANDS
+
+#define CL_JIT_ValueGuardWithSideExit_OPERANDS(fixed, variadic, program_values) \
+    fixed(actual, ProgramValue, TaggedValue)                                   \
+    fixed(expected, ProgramValue, TaggedValue)                                 \
+    program_values(side_exit_arguments, SideExit)
+#define CL_JIT_ValueGuardWithSideExit_ATTRIBUTES(attribute)                    \
+    attribute(side_exit_region, SideExitRegionId)
+CL_JIT_INSTRUCTION(ValueGuardWithSideExit,
+                   CL_JIT_IR_LEVELS(MachineSSAMachine),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
+                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(None, SideExit, ControlFlow),
+                   CL_JIT_ValueGuardWithSideExit_OPERANDS,
+                   CL_JIT_ValueGuardWithSideExit_ATTRIBUTES)
+#undef CL_JIT_ValueGuardWithSideExit_ATTRIBUTES
+#undef CL_JIT_ValueGuardWithSideExit_OPERANDS
+
 #define CL_JIT_ValidityCellGuard_OPERANDS(fixed, variadic, snapshot_values)    \
     fixed(value, ProgramValue, TaggedValue)                                    \
     fixed(snapshot, Snapshot, None)
 #define CL_JIT_ValidityCellGuard_ATTRIBUTES(attribute)                        \
     attribute(validity, ValidityCell)
-CL_JIT_INSTRUCTION(ValidityCellGuard, CL_JIT_IR_LEVELS(Core),
+CL_JIT_INSTRUCTION(EliminableValidityCellGuard, CL_JIT_IR_LEVELS(Core),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
                    CL_JIT_EFFECT_BOUNDS(None, SideExit),
+                   CL_JIT_ValidityCellGuard_OPERANDS,
+                   CL_JIT_ValidityCellGuard_ATTRIBUTES)
+// A required check preserves a potentially observable lookup even when
+// the load using the checked value is dead.
+CL_JIT_INSTRUCTION(RequiredValidityCellGuard, CL_JIT_IR_LEVELS(Core),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
+                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(None, SideExit, ControlFlow),
                    CL_JIT_ValidityCellGuard_OPERANDS,
                    CL_JIT_ValidityCellGuard_ATTRIBUTES)
 #undef CL_JIT_ValidityCellGuard_ATTRIBUTES
@@ -323,7 +392,7 @@ CL_JIT_INSTRUCTION(ValidityCellGuard, CL_JIT_IR_LEVELS(Core),
 CL_JIT_INSTRUCTION(ValidityCellGuardWithSideExit,
                    CL_JIT_IR_LEVELS(MachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
-                   CL_JIT_EFFECT_BOUNDS(None, SideExit),
+                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(None, SideExit, ControlFlow),
                    CL_JIT_ValidityCellGuardWithSideExit_OPERANDS,
                    CL_JIT_ValidityCellGuardWithSideExit_ATTRIBUTES)
 #undef CL_JIT_ValidityCellGuardWithSideExit_ATTRIBUTES
@@ -436,45 +505,64 @@ CL_JIT_INSTRUCTION(NoSafepointCall, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
 #undef CL_JIT_NativeCall_ATTRIBUTES
 #undef CL_JIT_NativeCall_OPERANDS
 
-#define CL_JIT_ManagedCall_OPERANDS(fixed, variadic, program_values)          \
+// Core keeps the guarded callable live even for a direct target or a
+// constructor thunk. Only the dispatch function and arguments reach the ABI.
+#define CL_JIT_DirectManagedCallWithRefMap_OPERANDS(fixed, variadic, values)   \
     variadic(arguments, ProgramValue, TaggedValue)
-#define CL_JIT_ManagedClosureCall_OPERANDS(fixed, variadic, program_values)   \
-    fixed(closure, ProgramValue, TaggedValue)                                  \
-    CL_JIT_ManagedCall_OPERANDS(fixed, variadic, program_values)
-#define CL_JIT_ManagedCall_ATTRIBUTES(attribute)                              \
+#define CL_JIT_IndirectManagedCallWithRefMap_OPERANDS(fixed, variadic, values) \
+    fixed(function, ProgramValue, TaggedValue)                                 \
+        CL_JIT_DirectManagedCallWithRefMap_OPERANDS(fixed, variadic, values)
+#define CL_JIT_DirectManagedCall_OPERANDS(fixed, variadic, values)             \
+    fixed(callable, ProgramValue, TaggedValue)                                 \
+        CL_JIT_DirectManagedCallWithRefMap_OPERANDS(fixed, variadic, values)
+#define CL_JIT_IndirectManagedCall_OPERANDS(fixed, variadic, values)           \
+    fixed(callable, ProgramValue, TaggedValue)                                 \
+        CL_JIT_IndirectManagedCallWithRefMap_OPERANDS(fixed, variadic, values)
+#define CL_JIT_DirectManagedCall_ATTRIBUTES(attribute)                         \
     attribute(compiled_target, JitCodeObject)                                  \
+        attribute(interpreter_return_pc_offset, BytecodePCOffset)
+CL_JIT_INSTRUCTION(DirectManagedCall, CL_JIT_IR_LEVELS(Core),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
+                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(CallPython, CallPython,
+                                                MayEnterSafepoint),
+                   CL_JIT_DirectManagedCall_OPERANDS,
+                   CL_JIT_DirectManagedCall_ATTRIBUTES)
+#define CL_JIT_IndirectManagedCall_ATTRIBUTES(attribute)                       \
     attribute(interpreter_return_pc_offset, BytecodePCOffset)
-CL_JIT_INSTRUCTION(ManagedCall, CL_JIT_IR_LEVELS(Core),
+CL_JIT_INSTRUCTION(IndirectManagedCall, CL_JIT_IR_LEVELS(Core),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS_MAY_TWO(CallPython, CallPython,
                                                 MayEnterSafepoint),
-                   CL_JIT_ManagedCall_OPERANDS, CL_JIT_ManagedCall_ATTRIBUTES)
-CL_JIT_INSTRUCTION(ManagedClosureCall, CL_JIT_IR_LEVELS(Core),
-                   CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
-                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(CallPython, CallPython,
-                                                MayEnterSafepoint),
-                   CL_JIT_ManagedClosureCall_OPERANDS,
-                   CL_JIT_ManagedCall_ATTRIBUTES)
-#define CL_JIT_ManagedCallWithRefMap_ATTRIBUTES(attribute)                   \
-    CL_JIT_ManagedCall_ATTRIBUTES(attribute)                                   \
-    attribute(reference_map_id, ReferenceMapId)
-CL_JIT_INSTRUCTION(ManagedCallWithRefMap, CL_JIT_IR_LEVELS(MachineSSAMachine),
-                   CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
-                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(CallPython, CallPython,
-                                                MayEnterSafepoint),
-                   CL_JIT_ManagedCall_OPERANDS,
-                   CL_JIT_ManagedCallWithRefMap_ATTRIBUTES)
-CL_JIT_INSTRUCTION(ManagedClosureCallWithRefMap,
+                   CL_JIT_IndirectManagedCall_OPERANDS,
+                   CL_JIT_IndirectManagedCall_ATTRIBUTES)
+#define CL_JIT_DirectManagedCallWithRefMap_ATTRIBUTES(attribute)               \
+    CL_JIT_DirectManagedCall_ATTRIBUTES(attribute)                             \
+        attribute(reference_map_id, ReferenceMapId)
+CL_JIT_INSTRUCTION(DirectManagedCallWithRefMap,
                    CL_JIT_IR_LEVELS(MachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS_MAY_TWO(CallPython, CallPython,
                                                 MayEnterSafepoint),
-                   CL_JIT_ManagedClosureCall_OPERANDS,
-                   CL_JIT_ManagedCallWithRefMap_ATTRIBUTES)
-#undef CL_JIT_ManagedCallWithRefMap_ATTRIBUTES
-#undef CL_JIT_ManagedCall_ATTRIBUTES
-#undef CL_JIT_ManagedClosureCall_OPERANDS
-#undef CL_JIT_ManagedCall_OPERANDS
+                   CL_JIT_DirectManagedCallWithRefMap_OPERANDS,
+                   CL_JIT_DirectManagedCallWithRefMap_ATTRIBUTES)
+#define CL_JIT_IndirectManagedCallWithRefMap_ATTRIBUTES(attribute)             \
+    CL_JIT_IndirectManagedCall_ATTRIBUTES(attribute)                           \
+        attribute(reference_map_id, ReferenceMapId)
+CL_JIT_INSTRUCTION(IndirectManagedCallWithRefMap,
+                   CL_JIT_IR_LEVELS(MachineSSAMachine),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
+                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(CallPython, CallPython,
+                                                MayEnterSafepoint),
+                   CL_JIT_IndirectManagedCallWithRefMap_OPERANDS,
+                   CL_JIT_IndirectManagedCallWithRefMap_ATTRIBUTES)
+#undef CL_JIT_IndirectManagedCallWithRefMap_ATTRIBUTES
+#undef CL_JIT_DirectManagedCallWithRefMap_ATTRIBUTES
+#undef CL_JIT_IndirectManagedCall_ATTRIBUTES
+#undef CL_JIT_DirectManagedCall_ATTRIBUTES
+#undef CL_JIT_IndirectManagedCall_OPERANDS
+#undef CL_JIT_IndirectManagedCallWithRefMap_OPERANDS
+#undef CL_JIT_DirectManagedCall_OPERANDS
+#undef CL_JIT_DirectManagedCallWithRefMap_OPERANDS
 
 #define CL_JIT_CheckNotImplemented_OPERANDS(fixed, variadic, snapshot_values) \
     fixed(call_result, ProgramValue, TaggedValue)                              \

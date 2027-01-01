@@ -123,6 +123,8 @@ namespace cl::jit
                           fixture.code_object->n_temporaries);
         ASSERT_EQ(8u, fixture.code_object->get_interpreter_below_fp_slots());
         execution.frame_pointer[-8] = Value::from_smi(99);
+        execution.frame_pointer[0] = Value::from_smi(17);
+        execution.frame_pointer[1] = Value::from_smi(23);
         EXPECT_EQ(1u, program.front().scratch_slot_count());
         TransitionExecutionContext &context =
             fixture.context.thread()->transition_execution_context();
@@ -138,13 +140,16 @@ namespace cl::jit
                   decode_frame_payload_ptr<const uint8_t *>(
                       execution.frame_pointer[FrameHeaderSavedPcOffset]));
         EXPECT_EQ(Value::not_present(), execution.frame_pointer[-8]);
+        EXPECT_EQ(Value::from_smi(17), execution.frame_pointer[0]);
+        EXPECT_EQ(Value::from_smi(23), execution.frame_pointer[1]);
         for(size_t position = BytecodeStateOrder::FirstFramePosition;
             position < fixture.state_order->size(); ++position)
         {
-            EXPECT_EQ(
-                Value::from_smi(static_cast<int64_t>(position)),
-                execution.frame_pointer[fixture.state_order->frame_offset_at(
-                    position)]);
+            const int32_t offset =
+                fixture.state_order->frame_offset_at(position);
+            if(offset < 0)
+                EXPECT_EQ(Value::from_smi(static_cast<int64_t>(position)),
+                          execution.frame_pointer[offset]);
         }
     }
 
@@ -277,11 +282,11 @@ namespace cl::jit
             int32_t destination =
                 fixture.state_order->frame_offset_at(position);
             int32_t source = destination;
-            if(position == BytecodeStateOrder::FirstFramePosition)
+            if(destination == local_register(0))
             {
                 source = fixture.state_order->frame_offset_at(position + 1);
             }
-            else if(position == BytecodeStateOrder::FirstFramePosition + 1)
+            else if(destination == local_register(1))
             {
                 source = fixture.state_order->frame_offset_at(position - 1);
             }
@@ -310,10 +315,11 @@ namespace cl::jit
         for(size_t position = BytecodeStateOrder::FirstFramePosition;
             position < fixture.state_order->size(); ++position)
         {
-            EXPECT_EQ(
-                Value::from_smi(static_cast<int64_t>(position)),
-                execution.frame_pointer[fixture.state_order->frame_offset_at(
-                    position)]);
+            const int32_t offset =
+                fixture.state_order->frame_offset_at(position);
+            if(offset < 0)
+                EXPECT_EQ(Value::from_smi(static_cast<int64_t>(position)),
+                          execution.frame_pointer[offset]);
         }
     }
 
@@ -389,10 +395,10 @@ namespace cl::jit
         for(size_t i = BytecodeStateOrder::FirstFramePosition;
             i < fixture.state_order->size(); ++i)
         {
-            EXPECT_EQ(
-                Value::from_smi(i % 2 == 0 ? 41 : 73),
-                execution
-                    .frame_pointer[fixture.state_order->frame_offset_at(i)]);
+            const int32_t offset = fixture.state_order->frame_offset_at(i);
+            if(offset < 0)
+                EXPECT_EQ(Value::from_smi(i % 2 == 0 ? 41 : 73),
+                          execution.frame_pointer[offset]);
         }
     }
 

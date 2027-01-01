@@ -80,7 +80,8 @@ The backend ensures that distinct areas occupy disjoint memory in each frame.
   outgoing areas independently when computing the reservation below FP.
 
 The [driver errors](../src/jit/register_allocation_error.h) distinguish
-unsupported arities (`UnsupportedEntryArity` and `UnsupportedNativeCallArity`),
+an oversized recovery state (`UnsupportedRecoveryFrame`),
+an unsupported native arity (`UnsupportedNativeCallArity`),
 an unsupported scan (`UnsupportedSnapshotConsumer`) and
 a blocked assignment (`UnsatisfiableRegisterConstraints`).
 

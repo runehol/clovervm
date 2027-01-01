@@ -138,6 +138,11 @@ namespace cl::jit
                 {
                     int32_t frame_offset =
                         state_order_->frame_offset_at(position);
+                    // The side-exit thunk installs the machine record after
+                    // the parallel moves have read all overlapping spills.
+                    if(frame_offset == FrameHeaderPreviousFpOffset ||
+                       frame_offset == FrameHeaderCompiledReturnPcOffset)
+                        continue;
                     if(frame_offset < std::numeric_limits<int16_t>::min() ||
                        frame_offset > std::numeric_limits<int16_t>::max())
                     {

@@ -1,6 +1,11 @@
 #include "jit/core_bytecode_translator.h"
 
+#include "builtin_types/module_object.h"
+#include "import_system/module_global_cache.h"
+#include "object_model/function.h"
 #include "object_model/validity_cell.h"
+#include "runtime/call_adaptation.h"
+#include "runtime/call_target.h"
 #include "runtime/fatal.h"
 #include "runtime/virtual_machine.h"
 
@@ -89,8 +94,15 @@ namespace cl::jit
                            frame_offset)));
         }
 
-        ProgramValueRef incoming_accumulator = emplace_state_parameter(
-            block, BytecodeStateOrder::AccumulatorPosition);
+        // Only CopyFreeVars consumes the incoming function. Otherwise
+        // an early side exit recovers not_present for the accumulator.
+        ProgramValueRef incoming_accumulator =
+            code_object_.n_freevars != 0
+                ? emplace_state_parameter(
+                      block, BytecodeStateOrder::AccumulatorPosition)
+                : ProgramValueRef(
+                      builder_.emplace_instruction<UninitializedInstruction>(
+                          block));
         ProgramValueRef uninitialized_local(
             builder_.emplace_instruction<UninitializedInstruction>(block));
         ProgramValueRef uninitialized_temporary(
@@ -200,6 +212,50 @@ namespace cl::jit
                 assert(instruction.pc_offset() == 0);
                 return;
 
+            case Bytecode::LdaGlobal:
+            case Bytecode::LdaGlobalTo:
+                {
+                    const ModuleGlobalReadInlineCache *cache =
+                        instruction.module_global_read_cache();
+                    assert(cache != nullptr);
+                    if(!cache->matches())
+                    {
+                        emit_unsupported(block, instruction, state);
+                        return;
+                    }
+
+                    SnapshotRef snapshot =
+                        emit_snapshot(block, instruction.pc_offset(), state);
+                    ProgramValueRef owner = emit_constant(
+                        block, Value::from_oop(cache->slot.storage_owner));
+                    TaggedValueRef checked(
+                        builder_.emplace_instruction<
+                            RequiredValidityCellGuardInstruction>(
+                            block, tagged(owner), snapshot,
+                            cache->lookup_validity_cell));
+
+                    // The cell protects the slot location. Rebinding can
+                    // change its value while the cell remains valid.
+                    StorageLocation location = cache->slot.storage_location;
+                    const uint32_t index =
+                        static_cast<uint32_t>(location.physical_idx);
+                    if(location.kind == StorageKind::Inline)
+                    {
+                        outputs.emplace_back(
+                            builder_
+                                .emplace_instruction<LoadInlineSlotInstruction>(
+                                    block, checked, index));
+                    }
+                    else
+                    {
+                        auto storage = builder_.emplace_instruction<
+                            LoadOverflowStorageInstruction>(block, checked);
+                        outputs.emplace_back(builder_.emplace_instruction<
+                                             LoadOverflowSlotInstruction>(
+                            block, TaggedValueRef(storage), index));
+                    }
+                    break;
+                }
             case Bytecode::LdaConstant:
                 {
                     assert(instruction.operands().size() == 1);
@@ -403,6 +459,12 @@ namespace cl::jit
                     break;
                 }
 
+            case Bytecode::CallPositional:
+                if(!lower_call_positional(block, instruction, inputs, state,
+                                          outputs))
+                    return;
+                break;
+
             case Bytecode::Nop:
                 break;
 
@@ -412,6 +474,72 @@ namespace cl::jit
         }
 
         state_tracker_.write(state, instruction.destinations(), outputs);
+    }
+
+    bool CoreBytecodeTranslator::lower_call_positional(
+        Block *block, const BytecodeInstruction &instruction,
+        std::span<const ProgramValueRef> inputs, State &state,
+        std::vector<ProgramValueRef> &outputs)
+    {
+        const FunctionCallInlineCache *cache =
+            instruction.function_call_cache();
+        assert(cache != nullptr);
+        // Exception search skips suspended compiled frames. Let the
+        // interpreter execute protected calls and handle any exception.
+        if(cache->guard.kind != CallTargetGuardKind::ExactCallable ||
+           cache->receiver_binding != ReceiverBinding::None ||
+           adaptation_kind(cache->adaptation_entry) !=
+               FunctionCallAdaptation::FixedArity ||
+           code_object_.find_exception_handler(instruction.pc_offset()) ||
+           vm_.requires_interpreted_caller(
+               TValue<Function>::from_oop(cache->function)))
+        {
+            emit_unsupported(block, instruction, state);
+            return false;
+        }
+
+        SnapshotRef snapshot =
+            emit_snapshot(block, instruction.pc_offset(), state);
+        Object *identity = static_cast<Object *>(cache->guard.identity);
+        ProgramValueRef expected =
+            emit_constant(block, Value::from_oop(identity));
+        TaggedValueRef checked(
+            builder_.emplace_instruction<ValueGuardInstruction>(
+                block, tagged(inputs.front()), tagged(expected), snapshot));
+        ValidityCell *cell = cache->guard.validity_cell;
+        if(cell && cell->dependency_mutability() ==
+                       ValidityCellDependencyMutability::Mutable)
+            checked = TaggedValueRef(builder_.emplace_instruction<
+                                     EliminableValidityCellGuardInstruction>(
+                block, checked, snapshot, cell));
+
+        std::vector<TaggedValueRef> arguments;
+        arguments.reserve(inputs.size() - 1);
+        for(ProgramValueRef argument: inputs.subspan(1))
+            arguments.push_back(tagged(argument));
+
+        CodeObject *target = cache->function->code_object.extract();
+        if(target->has_jit_code() && target->n_freevars == 0)
+        {
+            outputs.emplace_back(
+                builder_.emplace_instruction<DirectManagedCallInstruction>(
+                    block, checked, arguments, target->get_jit_code(),
+                    instruction.next_pc_offset()));
+        }
+        else
+        {
+            // A constructor guards the class but calls its cached thunk.
+            TaggedValueRef function =
+                identity == cache->function
+                    ? checked
+                    : tagged(emit_constant(block,
+                                           Value::from_oop(cache->function)));
+            outputs.emplace_back(
+                builder_.emplace_instruction<IndirectManagedCallInstruction>(
+                    block, checked, function, arguments,
+                    instruction.next_pc_offset()));
+        }
+        return true;
     }
 
     bool CoreBytecodeTranslator::lower_non_fastpathed_operator(
@@ -517,8 +645,9 @@ namespace cl::jit
             }
             BytecodeValueLocation source = instruction.sources()[index];
             ProgramValueRef value = state_tracker_.value_at(state, source);
-            ValidityCellGuardInstruction guard =
-                builder_.emplace_instruction<ValidityCellGuardInstruction>(
+            EliminableValidityCellGuardInstruction guard =
+                builder_.emplace_instruction<
+                    EliminableValidityCellGuardInstruction>(
                     block, tagged(value), snapshot, validity);
             state_tracker_.replace_value(state, value, ProgramValueRef(guard));
         }
