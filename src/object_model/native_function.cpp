@@ -117,7 +117,6 @@ namespace cl
             code.extract()->jit_call_entry =
                 jit::select_aarch64_jit_to_intrinsic_entry(n_parameters);
         }
-#if defined(__aarch64__)
         else
         {
             static constexpr InterpreterEntry entries[]{
@@ -130,7 +129,6 @@ namespace cl
             code.extract()->jit_call_entry =
                 jit::select_aarch64_jit_to_extension_entry(n_parameters);
         }
-#endif
         code.extract()->trusted_handler_resolver = trusted_handler_resolver;
         return Expected<TValue<Function>>::ok(
             vm->make_immortal_object_value<Function>(
