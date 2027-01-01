@@ -4715,7 +4715,7 @@ target = make(42)
         StackHeapRoot<JitCodeObject> target =
             test_support::make_compiled_target(test::compiler_thread());
         for(auto kind: {InstructionKind::DirectManagedCallWithRefMap,
-                        InstructionKind::ManagedClosureCallWithRefMap})
+                        InstructionKind::IndirectManagedCallWithRefMap})
             for(size_t arity: {0u, 8u})
             {
                 SCOPED_TRACE(static_cast<unsigned>(kind));
@@ -4726,18 +4726,17 @@ target = make(42)
                 TaggedValueRef input(
                     builder.emplace_parameter<ParameterInstruction>(entry));
                 std::vector<TaggedValueRef> args(arity, input);
-                const bool has_closure =
-                    kind == InstructionKind::ManagedClosureCallWithRefMap;
+                const bool is_indirect =
+                    kind == InstructionKind::IndirectManagedCallWithRefMap;
                 const Instruction call = [&]() -> Instruction {
-                    if(has_closure)
+                    if(is_indirect)
                     {
-                        TaggedValueRef closure(
+                        TaggedValueRef function(
                             builder.emplace_parameter<ParameterInstruction>(
                                 entry));
-                        return builder
-                            .emplace_instruction<ManagedClosureCallInstruction>(
-                                entry, closure, args, target.get(),
-                                BytecodePCOffset{7});
+                        return builder.emplace_instruction<
+                            IndirectManagedCallInstruction>(
+                            entry, function, args, BytecodePCOffset{7});
                     }
                     return builder
                         .emplace_instruction<DirectManagedCallInstruction>(
@@ -4760,9 +4759,9 @@ target = make(42)
                     std::ranges::find(instructions, kind, &Instruction::kind);
                 ASSERT_NE(instructions.end(), found);
                 const Instruction mapped = *found;
-                const uint32_t first = has_closure ? 1 : 0;
+                const uint32_t first = is_indirect ? 1 : 0;
                 ASSERT_EQ(first + arity, mapped.operand_count());
-                if(has_closure)
+                if(is_indirect)
                     EXPECT_EQ(ResolvedLocation::reg({RegisterClass::GPR, 20}),
                               output.assignments.input(mapped, 0));
                 for(uint32_t i = 0; i < arity; ++i)
@@ -4784,22 +4783,19 @@ target = make(42)
             }
     }
 
-    TEST(AArch64Execution, ManagedCallsSharingCodeKeepDistinctClosures)
+    TEST(AArch64Execution, IndirectManagedCallsKeepDistinctFunctions)
     {
-        StackHeapRoot<JitCodeObject> target =
-            test_support::make_compiled_target(test::compiler_thread());
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         auto a = builder.emplace_parameter<ParameterInstruction>(entry);
         auto b = builder.emplace_parameter<ParameterInstruction>(entry);
         std::span<const TaggedValueRef> args;
-        builder.emplace_instruction<ManagedClosureCallInstruction>(
-            entry, TaggedValueRef(a), args, target.get(), BytecodePCOffset{7});
+        builder.emplace_instruction<IndirectManagedCallInstruction>(
+            entry, TaggedValueRef(a), args, BytecodePCOffset{7});
         auto result =
-            builder.emplace_instruction<ManagedClosureCallInstruction>(
-                entry, TaggedValueRef(b), args, target.get(),
-                BytecodePCOffset{13});
+            builder.emplace_instruction<IndirectManagedCallInstruction>(
+                entry, TaggedValueRef(b), args, BytecodePCOffset{13});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(result));
         auto *graph = builder.finalize();
@@ -4808,27 +4804,26 @@ target = make(42)
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &machine = *output.graph;
-        std::vector<ManagedClosureCallWithRefMapInstruction> calls;
+        std::vector<IndirectManagedCallWithRefMapInstruction> calls;
         for(Instruction instruction:
             machine.normal_entry_block()->instructions())
         {
             if(instruction.kind() ==
-               InstructionKind::ManagedClosureCallWithRefMap)
+               InstructionKind::IndirectManagedCallWithRefMap)
                 calls.push_back(
-                    instruction.as<ManagedClosureCallWithRefMapInstruction>());
+                    instruction.as<IndirectManagedCallWithRefMapInstruction>());
         }
         ASSERT_EQ(2u, calls.size());
         for(auto call: calls)
         {
-            EXPECT_EQ(target.get(), call.compiled_target());
             EXPECT_EQ(
                 ResolvedLocation::reg({RegisterClass::GPR, 20}),
-                output.assignments.input(call, call.closure_operand_index));
+                output.assignments.input(call, call.function_operand_index));
         }
-        EXPECT_EQ(a.id(), calls[0].closure().instruction_id());
-        EXPECT_EQ(b.id(), calls[1].closure().instruction_id());
+        EXPECT_EQ(a.id(), calls[0].function().instruction_id());
+        EXPECT_EQ(b.id(), calls[1].function().instruction_id());
         EXPECT_NE(calls[0].reference_map_id(), calls[1].reference_map_id());
-        // Only the second closure survives the first call.
+        // Only the second function survives the first call.
         const auto roots = machine.reference_map(calls[0].reference_map_id());
         ASSERT_EQ(1u, roots.size());
         ASSERT_TRUE(roots.front().is_stack());
@@ -4989,9 +4984,9 @@ target = make(42)
             BytecodePCOffset{7});
         TaggedValueRef result(first);
         auto second =
-            builder.emplace_instruction<ManagedClosureCallInstruction>(
+            builder.emplace_instruction<IndirectManagedCallInstruction>(
                 entry, result, std::vector<TaggedValueRef>(11, result),
-                target.get(), BytecodePCOffset{13});
+                BytecodePCOffset{13});
         auto last = builder.emplace_instruction<DirectManagedCallInstruction>(
             entry, std::vector<TaggedValueRef>(10, TaggedValueRef(second)),
             target.get(), BytecodePCOffset{19});
@@ -5002,7 +4997,7 @@ target = make(42)
         auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
-        // Neither the closure nor the alignment padding is an outgoing slot.
+        // Neither the function nor the alignment padding is an outgoing slot.
         EXPECT_EQ(3u, output.assignments.frame_layout().outgoing_slots());
         const auto &machine = *output.graph;
         constexpr std::array<uint32_t, 3> overflow = {1, 3, 2};
@@ -5013,11 +5008,12 @@ target = make(42)
                call.kind() == InstructionKind::PollWithRefMap)
                 continue;
             ASSERT_LT(index, overflow.size());
-            const bool closure = index == 1;
-            ASSERT_EQ(closure ? InstructionKind::ManagedClosureCallWithRefMap
-                              : InstructionKind::DirectManagedCallWithRefMap,
+            const bool is_indirect = index == 1;
+            ASSERT_EQ(is_indirect
+                          ? InstructionKind::IndirectManagedCallWithRefMap
+                          : InstructionKind::DirectManagedCallWithRefMap,
                       call.kind());
-            const uint32_t first_stack_operand = closure ? 9 : 8;
+            const uint32_t first_stack_operand = is_indirect ? 9 : 8;
             ASSERT_EQ(first_stack_operand + overflow[index],
                       call.operand_count());
             for(uint32_t slot = 0; slot < overflow[index]; ++slot)
@@ -5094,8 +5090,6 @@ target = make(42)
     {
         StackHeapRoot<JitCodeObject> plain_target =
             test_support::make_compiled_target(test::compiler_thread());
-        StackHeapRoot<JitCodeObject> closure_target =
-            test_support::make_compiled_target(test::compiler_thread());
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
@@ -5105,7 +5099,7 @@ target = make(42)
                 builder.emplace_parameter<ParameterInstruction>(entry));
         TaggedValueRef incoming(
             builder.emplace_parameter<ParameterInstruction>(entry));
-        const TaggedValueRef closure = args[1];
+        const TaggedValueRef function = args[1];
         args.push_back(args.front());
         builder.emplace_instruction<PollInstruction>(entry);
         auto plain = builder.emplace_instruction<DirectManagedCallInstruction>(
@@ -5118,12 +5112,12 @@ target = make(42)
         auto helper = builder.emplace_instruction<NoSafepointCallInstruction>(
             entry, std::array{TaggedValueRef(native), incoming},
             erase_trusted_handler_target(test_trusted_binary_handler));
-        auto closed =
-            builder.emplace_instruction<ManagedClosureCallInstruction>(
-                entry, closure, std::array{TaggedValueRef(helper), incoming},
-                closure_target.get(), BytecodePCOffset{23});
+        auto indirect =
+            builder.emplace_instruction<IndirectManagedCallInstruction>(
+                entry, function, std::array{TaggedValueRef(helper), incoming},
+                BytecodePCOffset{23});
         builder.emplace_instruction<BareReturnInstruction>(
-            entry, TaggedValueRef(closed));
+            entry, TaggedValueRef(indirect));
         auto *graph = builder.finalize();
         ASSERT_TRUE(optimize_core_ir(session, *graph));
         auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
@@ -5152,8 +5146,8 @@ target = make(42)
              "native_call_with_ref_map [%9@x1] {target = <trusted_handler>, "
              "reference_map_id = rm3 [[fp - 8], [fp + 16]]}",
              "no_safepoint_call [%10@x1, %8@x2] {target = <trusted_handler>}",
-             "managed_closure_call_with_ref_map %1@x20, [%11@x0, %8@x1] "
-             "{compiled_target = jit1, interpreter_return_pc_offset = 23, "
+             "indirect_managed_call_with_ref_map %1@x20, [%11@x0, %8@x1] "
+             "{interpreter_return_pc_offset = 23, "
              "reference_map_id = rm4 []}"})
         {
             next = dump.find(fragment, next);

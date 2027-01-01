@@ -437,14 +437,14 @@ namespace cl::jit
     }
 
     TEST(AArch64AllocationConstraints,
-         AssignsManagedArgumentsIndependentlyOfClosure)
+         AssignsManagedArgumentsIndependentlyOfFunction)
     {
         StackHeapRoot<JitCodeObject> target =
             test_support::make_compiled_target(test::compiler_thread());
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
-        TaggedValueRef closure(
+        TaggedValueRef function(
             builder.emplace_parameter<ParameterInstruction>(entry));
         std::vector<TaggedValueRef> arguments;
         for(int i = 0; i < 11; ++i)
@@ -470,11 +470,11 @@ namespace cl::jit
                 entry, args, target.get(), BytecodePCOffset{7},
                 builder.emplace_reference_map()));
             calls.push_back(builder.emplace_instruction<
-                            ManagedClosureCallWithRefMapInstruction>(
-                entry, closure, args, target.get(), BytecodePCOffset{9},
+                            IndirectManagedCallWithRefMapInstruction>(
+                entry, function, args, BytecodePCOffset{9},
                 builder.emplace_reference_map()));
         }
-        builder.emplace_instruction<BareReturnInstruction>(entry, closure);
+        builder.emplace_instruction<BareReturnInstruction>(entry, function);
         const auto &graph = *builder.finalize();
         auto result = make_aarch64_allocation_constraints(graph);
         ASSERT_TRUE(result);
@@ -497,9 +497,9 @@ namespace cl::jit
             ASSERT_NE(nullptr, boundary);
             const auto &inputs = boundary->input_overrides();
             ASSERT_EQ(call.operand_count(), inputs.size());
-            const bool has_closure =
-                call.kind() == InstructionKind::ManagedClosureCallWithRefMap;
-            const size_t first = has_closure ? 1 : 0;
+            const bool is_indirect =
+                call.kind() == InstructionKind::IndirectManagedCallWithRefMap;
+            const size_t first = is_indirect ? 1 : 0;
             for(size_t i = 0; i < inputs.size(); ++i)
             {
                 const auto &input = inputs[i];

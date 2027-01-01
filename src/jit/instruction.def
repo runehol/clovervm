@@ -438,8 +438,8 @@ CL_JIT_INSTRUCTION(NoSafepointCall, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
 
 #define CL_JIT_DirectManagedCall_OPERANDS(fixed, variadic, program_values)     \
     variadic(arguments, ProgramValue, TaggedValue)
-#define CL_JIT_ManagedClosureCall_OPERANDS(fixed, variadic, program_values)    \
-    fixed(closure, ProgramValue, TaggedValue)                                  \
+#define CL_JIT_IndirectManagedCall_OPERANDS(fixed, variadic, program_values)   \
+    fixed(function, ProgramValue, TaggedValue)                                 \
         CL_JIT_DirectManagedCall_OPERANDS(fixed, variadic, program_values)
 #define CL_JIT_DirectManagedCall_ATTRIBUTES(attribute)                         \
     attribute(compiled_target, JitCodeObject)                                  \
@@ -450,12 +450,14 @@ CL_JIT_INSTRUCTION(DirectManagedCall, CL_JIT_IR_LEVELS(Core),
                                                 MayEnterSafepoint),
                    CL_JIT_DirectManagedCall_OPERANDS,
                    CL_JIT_DirectManagedCall_ATTRIBUTES)
-CL_JIT_INSTRUCTION(ManagedClosureCall, CL_JIT_IR_LEVELS(Core),
+#define CL_JIT_IndirectManagedCall_ATTRIBUTES(attribute)                       \
+    attribute(interpreter_return_pc_offset, BytecodePCOffset)
+CL_JIT_INSTRUCTION(IndirectManagedCall, CL_JIT_IR_LEVELS(Core),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS_MAY_TWO(CallPython, CallPython,
                                                 MayEnterSafepoint),
-                   CL_JIT_ManagedClosureCall_OPERANDS,
-                   CL_JIT_DirectManagedCall_ATTRIBUTES)
+                   CL_JIT_IndirectManagedCall_OPERANDS,
+                   CL_JIT_IndirectManagedCall_ATTRIBUTES)
 #define CL_JIT_DirectManagedCallWithRefMap_ATTRIBUTES(attribute)               \
     CL_JIT_DirectManagedCall_ATTRIBUTES(attribute)                             \
         attribute(reference_map_id, ReferenceMapId)
@@ -466,16 +468,21 @@ CL_JIT_INSTRUCTION(DirectManagedCallWithRefMap,
                                                 MayEnterSafepoint),
                    CL_JIT_DirectManagedCall_OPERANDS,
                    CL_JIT_DirectManagedCallWithRefMap_ATTRIBUTES)
-CL_JIT_INSTRUCTION(ManagedClosureCallWithRefMap,
+#define CL_JIT_IndirectManagedCallWithRefMap_ATTRIBUTES(attribute)             \
+    CL_JIT_IndirectManagedCall_ATTRIBUTES(attribute)                           \
+        attribute(reference_map_id, ReferenceMapId)
+CL_JIT_INSTRUCTION(IndirectManagedCallWithRefMap,
                    CL_JIT_IR_LEVELS(MachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS_MAY_TWO(CallPython, CallPython,
                                                 MayEnterSafepoint),
-                   CL_JIT_ManagedClosureCall_OPERANDS,
-                   CL_JIT_DirectManagedCallWithRefMap_ATTRIBUTES)
+                   CL_JIT_IndirectManagedCall_OPERANDS,
+                   CL_JIT_IndirectManagedCallWithRefMap_ATTRIBUTES)
+#undef CL_JIT_IndirectManagedCallWithRefMap_ATTRIBUTES
 #undef CL_JIT_DirectManagedCallWithRefMap_ATTRIBUTES
+#undef CL_JIT_IndirectManagedCall_ATTRIBUTES
 #undef CL_JIT_DirectManagedCall_ATTRIBUTES
-#undef CL_JIT_ManagedClosureCall_OPERANDS
+#undef CL_JIT_IndirectManagedCall_OPERANDS
 #undef CL_JIT_DirectManagedCall_OPERANDS
 
 #define CL_JIT_CheckNotImplemented_OPERANDS(fixed, variadic, snapshot_values) \

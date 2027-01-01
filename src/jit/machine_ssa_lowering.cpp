@@ -412,15 +412,15 @@ namespace cl::jit
                             context.emplace_reference_map()));
                 }
 
-                if(instruction.kind() == InstructionKind::ManagedClosureCall)
+                if(instruction.kind() == InstructionKind::IndirectManagedCall)
                 {
-                    auto call = instruction.as<ManagedClosureCallInstruction>();
+                    auto call =
+                        instruction.as<IndirectManagedCallInstruction>();
                     return RewriteResult::replace(
                         context.make_instruction<
-                            ManagedClosureCallWithRefMapInstruction>(
-                            call.closure(),
+                            IndirectManagedCallWithRefMapInstruction>(
+                            call.function(),
                             copy_call_arguments(call.arguments()),
-                            call.compiled_target(),
                             call.interpreter_return_pc_offset(),
                             context.emplace_reference_map()));
                 }

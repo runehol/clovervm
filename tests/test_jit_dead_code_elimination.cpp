@@ -199,11 +199,10 @@ namespace cl::jit
         auto call = builder.emplace_instruction<DirectManagedCallInstruction>(
             entry, std::span<const TaggedValueRef>{}, target.get(),
             BytecodePCOffset{7});
-        auto closure_call =
-            builder.emplace_instruction<ManagedClosureCallInstruction>(
+        auto indirect_call =
+            builder.emplace_instruction<IndirectManagedCallInstruction>(
                 entry, TaggedValueRef(parameter),
-                std::span<const TaggedValueRef>{}, target.get(),
-                BytecodePCOffset{11});
+                std::span<const TaggedValueRef>{}, BytecodePCOffset{11});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(parameter));
         ControlFlowGraph *graph = builder.finalize();
@@ -213,7 +212,7 @@ namespace cl::jit
         ASSERT_TRUE(elimination);
         EXPECT_FALSE(std::move(elimination).value());
         EXPECT_FALSE(call.is_poisoned());
-        EXPECT_FALSE(closure_call.is_poisoned());
+        EXPECT_FALSE(indirect_call.is_poisoned());
         ASSERT_EQ(3u, entry->instructions().size());
     }
 

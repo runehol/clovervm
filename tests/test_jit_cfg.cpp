@@ -281,7 +281,7 @@ namespace cl::jit
                 EXPECT_NE(nullptr, builder.finalize());
         };
         for(auto kind: {InstructionKind::DirectManagedCallWithRefMap,
-                        InstructionKind::ManagedClosureCallWithRefMap})
+                        InstructionKind::IndirectManagedCallWithRefMap})
         {
             check(kind, ResolvedLocation::reg({RegisterClass::GPR, 1}));
 

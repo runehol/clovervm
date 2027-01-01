@@ -97,15 +97,14 @@ namespace cl::jit
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
-        auto closure = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto function = builder.emplace_parameter<ParameterInstruction>(entry);
         auto value = builder.emplace_parameter<ParameterInstruction>(entry);
         auto plain = builder.emplace_instruction<DirectManagedCallInstruction>(
             entry, std::span<const TaggedValueRef>{}, target.get(),
             BytecodePCOffset{17});
         std::array args{TaggedValueRef(value), TaggedValueRef(plain)};
-        auto call = builder.emplace_instruction<ManagedClosureCallInstruction>(
-            entry, TaggedValueRef(closure), args, target.get(),
-            BytecodePCOffset{37});
+        auto call = builder.emplace_instruction<IndirectManagedCallInstruction>(
+            entry, TaggedValueRef(function), args, BytecodePCOffset{37});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
         auto *graph = builder.finalize();
@@ -130,10 +129,9 @@ namespace cl::jit
         EXPECT_EQ(target.get(), first.compiled_target());
         EXPECT_EQ(17u, first.interpreter_return_pc_offset());
         auto second = entry->instruction_at(2)
-                          .as<ManagedClosureCallWithRefMapInstruction>();
-        EXPECT_EQ(target.get(), second.compiled_target());
+                          .as<IndirectManagedCallWithRefMapInstruction>();
         EXPECT_EQ(37u, second.interpreter_return_pc_offset());
-        EXPECT_EQ(closure.id(), second.closure().instruction_id());
+        EXPECT_EQ(function.id(), second.function().instruction_id());
         ASSERT_EQ(2u, second.arguments().size());
         EXPECT_EQ(value.id(), second.arguments()[0].instruction_id());
         EXPECT_EQ(first.id(), second.arguments()[1].instruction_id());

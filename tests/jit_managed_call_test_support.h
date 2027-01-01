@@ -52,11 +52,11 @@ namespace cl::jit::test_support
                 entry, args, target, BytecodePCOffset{7}, id);
         else
         {
-            assert(kind == InstructionKind::ManagedClosureCallWithRefMap);
+            assert(kind == InstructionKind::IndirectManagedCallWithRefMap);
             builder
-                .emplace_instruction<ManagedClosureCallWithRefMapInstruction>(
-                    entry, TaggedValueRef(value), args, target,
-                    BytecodePCOffset{7}, id);
+                .emplace_instruction<IndirectManagedCallWithRefMapInstruction>(
+                    entry, TaggedValueRef(value), args, BytecodePCOffset{7},
+                    id);
         }
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(value));

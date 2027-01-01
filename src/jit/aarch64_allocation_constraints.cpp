@@ -208,11 +208,11 @@ namespace cl::jit
         uint32_t first_managed_argument(Instruction instruction)
         {
             using Call = DirectManagedCallWithRefMapInstruction;
-            using ClosureCall = ManagedClosureCallWithRefMapInstruction;
+            using IndirectCall = IndirectManagedCallWithRefMapInstruction;
             assert(Call::accepts_kind(instruction.kind()) ||
-                   ClosureCall::accepts_kind(instruction.kind()));
-            return ClosureCall::accepts_kind(instruction.kind())
-                       ? ClosureCall::arguments_operand_index
+                   IndirectCall::accepts_kind(instruction.kind()));
+            return IndirectCall::accepts_kind(instruction.kind())
+                       ? IndirectCall::arguments_operand_index
                        : Call::arguments_operand_index;
         }
 
@@ -226,7 +226,7 @@ namespace cl::jit
                     if(instruction.kind() !=
                            InstructionKind::DirectManagedCallWithRefMap &&
                        instruction.kind() !=
-                           InstructionKind::ManagedClosureCallWithRefMap)
+                           InstructionKind::IndirectManagedCallWithRefMap)
                         continue;
                     const uint32_t arity = instruction.operand_count() -
                                            first_managed_argument(instruction);
@@ -242,11 +242,11 @@ namespace cl::jit
             std::vector<ProgramValueUseConstraint> input_overrides)
         {
             if(instruction.kind() ==
-               InstructionKind::ManagedClosureCallWithRefMap)
+               InstructionKind::IndirectManagedCallWithRefMap)
             {
                 input_overrides.emplace_back(
-                    ManagedClosureCallWithRefMapInstruction::
-                        closure_operand_index,
+                    IndirectManagedCallWithRefMapInstruction::
+                        function_operand_index,
                     AccessTiming::Early,
                     LocationRequirement::fixed(PhysicalLocation::reg(gpr(20))));
             }
@@ -521,7 +521,7 @@ namespace cl::jit
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
                         DirectManagedCallWithRefMap)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
-                        ManagedClosureCallWithRefMap)
+                        IndirectManagedCallWithRefMap)
                     {
                         overrides.push_back(managed_call_constraints(
                             instruction, outgoing_argument_slots,
