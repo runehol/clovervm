@@ -5177,6 +5177,108 @@ probe()
         EXPECT_FALSE(fixture.thread()->has_pending_exception());
     }
 
+    template <typename... Args>
+    static Value intrinsic_digits(ThreadState *, Args... args)
+    {
+        // Distinguish compiled dispatch from an interpreter fallback.
+        bool from_jit = false;
+        NativeStackWalk::from_native_safepoint().visit_frames(
+            [&](Value *, const char *pc, const Value *, const Value *) {
+                if(pc == &cl_resume_jit_from_intrinsic)
+                    from_jit = true;
+            });
+        if(!from_jit)
+            return Value::None();
+        int64_t digits = 0;
+        ((digits = digits * 10 + args.get_smi()), ...);
+        return Value::from_smi(digits);
+    }
+
+    TEST(AArch64Execution, JitCallsIntrinsicAtEveryArity)
+    {
+        auto check = []<typename... Args>(
+                         Value (*target)(ThreadState *, Args...)) {
+            SCOPED_TRACE(sizeof...(Args));
+            PythonJitExecutionFixture fixture;
+            std::wstring source = L"def caller(fn): return fn(";
+            int expected = 0;
+            for(size_t i = 1; i <= sizeof...(Args); ++i)
+            {
+                if(i > 1)
+                    source += L", ";
+                source += std::to_wstring(i);
+                expected = expected * 10 + int(i);
+            }
+            source += L")\n";
+            fixture.execute_module(source.c_str());
+            TValue<Function> fn =
+                make_intrinsic_function(fixture.thread()->get_machine(), target)
+                    .value();
+            EXPECT_EQ(Value::None(), fixture.call(L"caller", fn.raw_value()));
+
+            ManagedCallObserver observer;
+            ASSERT_TRUE(
+                fixture.jit_compile(L"caller", JitCompilerOptions{&observer}));
+            ASSERT_EQ(1u, observer.indirect_calls);
+            EXPECT_EQ(Value::from_smi(expected),
+                      fixture.call(L"caller", fn.raw_value()));
+        };
+#define CL_INTRINSIC_ADAPTER(n)                                                \
+    check(static_cast<IntrinsicFunction##n>(intrinsic_digits));
+#include "runtime/intrinsic_adapter.def"
+#undef CL_INTRINSIC_ADAPTER
+    }
+
+    TEST(AArch64Execution,
+         JitIntrinsicReentryMovesCallerRootAndPropagatesException)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+import gc
+def caller(fn, callback, held):
+    fn(callback)
+    return held
+
+def collect(): gc.collect()
+error = ValueError("from callback")
+def fail():
+    gc.collect()
+    raise error
+
+def invoke(fn):
+    try:
+        caller(fn, fail, None)
+    except ValueError as caught:
+        return caught is error
+    return False
+)");
+        ThreadState *thread = fixture.thread();
+        auto reenter = [](ThreadState *thread, Value callback) {
+            return thread->call_clovervm_function(
+                TValue<Function>::from_value_assumed(callback));
+        };
+        TValue<Function> fn =
+            make_intrinsic_function(thread->get_machine(), +reenter).value();
+        auto call = [&](Value held) {
+            return fixture.call(L"caller", fn.raw_value(),
+                                fixture.function(L"collect").raw_value(), held);
+        };
+        ASSERT_EQ(Value::None(), call(Value::None()));
+        ManagedCallObserver observer;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"caller", JitCompilerOptions{&observer}));
+        ASSERT_EQ(1u, observer.indirect_calls);
+
+        StackRoot<TValue<Float>> held(thread,
+                                      thread->make_object_value<Float>(42.0));
+        const int64_t before = held.raw_value().as.integer;
+        Value result = call(held.raw_value());
+        ASSERT_NE(before, held.raw_value().as.integer);
+        EXPECT_EQ(held.raw_value(), result);
+        EXPECT_EQ(Value::True(), fixture.call(L"invoke", fn.raw_value()));
+        EXPECT_FALSE(thread->has_pending_exception());
+    }
+
     TEST(AArch64Execution, ExceptionCrossesDirectAndIndirectManagedCalls)
     {
         PythonJitExecutionFixture fixture;

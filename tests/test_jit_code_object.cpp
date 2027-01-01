@@ -390,6 +390,9 @@ namespace cl::jit
         test::VmTestContext context;
         const VirtualMachine &vm = context.vm();
         const char *const labels[]{
+#if defined(__aarch64__)
+            &cl_resume_jit_from_intrinsic,
+#endif
 #define CL_INTRINSIC_ADAPTER(n) &cl_resume_interpreter_from_intrinsic##n,
 #include "runtime/intrinsic_adapter.def"
 #undef CL_INTRINSIC_ADAPTER
