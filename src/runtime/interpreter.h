@@ -65,12 +65,15 @@ namespace cl
     extern const char cl_resume_interpreter_from_intrinsic##n;
 #include "runtime/native_adapter_arity.def"
 #undef CL_NATIVE_ADAPTER_ARITY
-#if defined(__aarch64__)
 #define CL_NATIVE_ADAPTER_ARITY(n)                                             \
     [[nodiscard]] PRESERVE_NONE Value cl_interpreter_to_extension##n(          \
         Value callable, Value *arguments, const uint8_t *pc, void *dispatch,   \
         CodeObject *code, ThreadState *thread);                                \
-    extern const char cl_resume_interpreter_from_extension##n;                 \
+    extern const char cl_resume_interpreter_from_extension##n;
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
+#if defined(__aarch64__)
+#define CL_NATIVE_ADAPTER_ARITY(n)                                             \
     extern const char cl_resume_jit_from_extension##n;
 #include "runtime/native_adapter_arity.def"
 #undef CL_NATIVE_ADAPTER_ARITY

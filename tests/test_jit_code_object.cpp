@@ -407,7 +407,6 @@ namespace cl::jit
         }
     }
 
-#if defined(__aarch64__)
     TEST(ReferenceMapLookup, ExtensionMapsCoverOnlyArgumentAndHandleCells)
     {
         test::VmTestContext context;
@@ -435,10 +434,15 @@ namespace cl::jit
             EXPECT_EQ(bits, map.stack_bitmap.front());
         };
 #define CL_NATIVE_ADAPTER_ARITY(n)                                             \
-    check(&cl_resume_interpreter_from_extension##n, n, 2);                     \
+    check(&cl_resume_interpreter_from_extension##n, n, 2);
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
+#if defined(__aarch64__)
+#define CL_NATIVE_ADAPTER_ARITY(n)                                             \
     check(&cl_resume_jit_from_extension##n, n, -12 - n);
 #include "runtime/native_adapter_arity.def"
 #undef CL_NATIVE_ADAPTER_ARITY
+#endif
     }
 
     TEST(ReferenceMapLookup, ExtensionMapSurvivesJitCollisionAndSweep)
@@ -489,8 +493,6 @@ namespace cl::jit
         ASSERT_EQ(ReferenceMapLookup{}, vm.lookup_reference_map(pc));
         EXPECT_EQ(expected, vm.lookup_reference_map(adapter));
     }
-
-#endif
 
     TEST(JitCodeObject, CachedLookupMatchesUncachedThroughCollisionsAndSweep)
     {

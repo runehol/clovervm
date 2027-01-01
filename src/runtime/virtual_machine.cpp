@@ -523,40 +523,38 @@ namespace cl
         return begin <= pc && pc < end;
     }
 
-#if defined(__aarch64__)
+    // Both ports place the handle cells immediately below clover_context.
+    static constexpr int32_t first_extension_handle_slot =
+        -int32_t(sizeof(clover_context) / sizeof(Value)) -
+        int32_t(native_handle_detail::frame_handle_cell_count);
+
     template <size_t Arity>
-    static void add_extension_maps(ReferenceMapTableBuilder &builder,
-                                   const char *interpreter_pc,
-                                   const char *jit_pc)
+    static void add_extension_map(ReferenceMapTableBuilder &builder,
+                                  const char *pc, int32_t argument_base)
     {
-        // Both entries place handle storage immediately below clover_context.
         constexpr int32_t handles =
             native_handle_detail::frame_handle_cell_count;
-        constexpr int32_t first =
-            -int32_t(sizeof(clover_context) / sizeof(Value)) - handles;
         std::array<int32_t, handles + Arity> slots{};
         for(int32_t i = 0; i < handles; ++i)
-            slots[i] = first + i;
-
-        auto add = [&](const char *pc, int32_t argument_base) {
-            for(int32_t i = 0; i < int32_t(Arity); ++i)
-                slots[handles + i] = argument_base + i;
-            if(!builder.add(detail::MachineAddressAccess::from_pointer(pc),
-                            slots))
-                fatal("extension adapter reference map too large");
-        };
-        add(interpreter_pc, parameter_register(0));
-        add(jit_pc, first - int32_t(Arity));
+            slots[i] = first_extension_handle_slot + i;
+        for(int32_t i = 0; i < int32_t(Arity); ++i)
+            slots[handles + i] = argument_base + i;
+        if(!builder.add(detail::MachineAddressAccess::from_pointer(pc), slots))
+            fatal("extension adapter reference map too large");
     }
-#endif
 
     static ReferenceMapTable build_native_adapter_maps()
     {
         ReferenceMapTableBuilder builder;
+#define CL_NATIVE_ADAPTER_ARITY(n)                                             \
+    add_extension_map<n>(builder, &cl_resume_interpreter_from_extension##n,    \
+                         parameter_register(0));
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
 #if defined(__aarch64__)
 #define CL_NATIVE_ADAPTER_ARITY(n)                                             \
-    add_extension_maps<n>(builder, &cl_resume_interpreter_from_extension##n,   \
-                          &cl_resume_jit_from_extension##n);
+    add_extension_map<n>(builder, &cl_resume_jit_from_extension##n,            \
+                         first_extension_handle_slot - n);
 #include "runtime/native_adapter_arity.def"
 #undef CL_NATIVE_ADAPTER_ARITY
 #endif
