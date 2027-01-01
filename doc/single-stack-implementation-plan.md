@@ -208,8 +208,10 @@ predates that additional test.
   return with a return after a side exit at the same call site.
 - [x] Require a compiled function input only for bodies with free variables.
   Verify entry maps and early recovery with and without `CopyFreeVars`.
-- [ ] Replace the synthetic managed call forms with direct and indirect
-  calls. Pass the function in `x20` for indirect calls, including closures.
+- [x] Lower direct and indirect managed calls through allocated Machine IR.
+  Verify the indirect function input in `x20`, argument locations and maps.
+- [ ] Emit indirect calls through `jit_call_entry` and verify compiled and
+  interpreted callees, including closures.
 - [ ] Trace each compiled caller’s exact direct targets and enable direct
   calls to known compiled bodies without free variables. Repeat the nested
   callback case with compiled A. Collect while A is suspended and verify

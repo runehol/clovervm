@@ -244,9 +244,12 @@ be the successful action of an overloaded operator IC. State required for
 a continuing call must be available on the successful path, even when
 no speculative exit is taken.
 
-Core represents resolved targets with `ManagedCall` and
-`ManagedClosureCall`. Neither takes a snapshot. Only `ManagedClosureCall`
-takes a fixed closure input. [Lowering](jit-reference-maps.md#call-instructions-and-lowering)
+Core uses `DirectManagedCall` for an exact compiled version with no free
+variables. Guards and argument adaptation may use the function before
+the call. Once those uses die, the call itself needs only the adapted
+arguments. `IndirectManagedCall` takes the selected function as a fixed
+operand for dispatch, including calls to closures. Neither call takes
+a snapshot. [Lowering](jit-reference-maps.md#call-instructions-and-lowering)
 adds a reference map ID for GC while preserving the interpreter return PC
 as an instruction attribute. For ordinary calls and single-step protocols,
 it is the next bytecode PC after the logical call. For a step in a

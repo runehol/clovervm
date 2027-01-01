@@ -119,8 +119,8 @@ defines the same mapped variants for MachineSSA and Machine.
 | Core operation | MachineSSA and Machine | Map |
 |---|---|---|
 | `Poll` | `PollWithRefMap` | Required |
-| `ManagedCall` | `ManagedCallWithRefMap` | Required |
-| `ManagedClosureCall` | `ManagedClosureCallWithRefMap` | Required |
+| `DirectManagedCall` | `DirectManagedCallWithRefMap` | Required |
+| `IndirectManagedCall` | `IndirectManagedCallWithRefMap` | Required |
 | `NativeCall` | `NativeCallWithRefMap` | Required |
 | `NoSafepointCall` | `NoSafepointCall` | None |
 | `BoxF64` | `BoxF64` | None |
@@ -188,13 +188,13 @@ Their arguments are already adapted to the target's parameter order.
 Production bytecode translation does not yet perform the
 [specialization](#specialization-before-core) required to construct them.
 
-The `compiled_target` attribute holds a resolved
+The direct call’s `compiled_target` attribute holds a resolved
 [`JitCodeObject *`](../src/jit/jit_code_object.h). The heap-object attribute
 pool borrows the target. Its owner must keep it alive throughout compilation.
 The printer gives each distinct target a graph-local name such as `jit0`.
-Lowering preserves this attribute. Neither the `Function` nor the callee's
-`CodeObject` is a call operand. The target identifies the compiled entry and frame
-layout without imposing a register constraint. Both forms retain
+Lowering preserves the target without imposing a register constraint.
+An indirect call takes the selected `Function` as a tagged operand and
+has no compiled target attribute. Both forms retain
 the tagged result and `interpreter_return_pc_offset` attribute. The
 [interpreter continuation](jit-compiler-and-ir.md#planned-python-calls)
 identifies where the caller resumes in bytecode. The reference map
@@ -205,22 +205,22 @@ The examples pair each Core call with its lowered form.
 `NoSafepointCall` keeps the same form throughout.
 Parentheses contain value operands and braces contain attributes.
 Each managed form has its own [instruction family](jit-instruction-representation.md).
-`ManagedClosureCall` and its lowered form declare `closure` as a fixed,
+`IndirectManagedCall` and its lowered form declare `function` as a fixed,
 named `TaggedValue` operand before the variadic `arguments` range.
-`ManagedCall` and its lowered form have only the variadic range.
+`DirectManagedCall` and its lowered form have only the variadic range.
 In both cases `arguments()[0]` denotes the first adapted argument when
-present. A zero-argument closure call still has a closure operand.
+present. An indirect call with no arguments still takes the function.
 
 ```text
-ManagedCall(args...)
+DirectManagedCall(args...)
     { compiled_target, interpreter_return_pc_offset }
-ManagedCallWithRefMap(args...)
+DirectManagedCallWithRefMap(args...)
     { compiled_target, interpreter_return_pc_offset, reference_map_id }
 
-ManagedClosureCall(closure, args...)
-    { compiled_target, interpreter_return_pc_offset }
-ManagedClosureCallWithRefMap(closure, args...)
-    { compiled_target, interpreter_return_pc_offset, reference_map_id }
+IndirectManagedCall(function, args...)
+    { interpreter_return_pc_offset }
+IndirectManagedCallWithRefMap(function, args...)
+    { interpreter_return_pc_offset, reference_map_id }
 
 NativeCall(args...)                      { target }
 NativeCallWithRefMap(args...)            { target, reference_map_id }
@@ -351,21 +351,18 @@ collecting call is an allocation error.
 The first eight adapted arguments occupy `x0` through `x7`. Each
 subsequent argument `i` (zero-based) uses `OutgoingCallArgument(8 * (i - 8))`.
 All arguments are Early fixed uses.
-The tagged result is a Late definition in `x0`. The resolved target
-supplies the entry address. [Caller-owned frame setup](#caller-owned-frame-setup)
-accounts for the code object.
-
-The following table describes the synthetic call forms used by allocation
-tests. Executable calls will use the [compiled entry contract](closure-cells.md#jit-entry-accumulator-and-side-exits)
-and pass the function itself when the callee needs its closure.
+The tagged result is a Late definition in `x0`. The [compiled entry contract](closure-cells.md#jit-entry-accumulator-and-side-exits)
+allows direct calls to omit the function when the body has no free variables.
 
 | Target | Core family | Constraint on `x20` |
 |---|---|---|
-| No free variables | `ManagedCall` | No input |
-| Has free variables | `ManagedClosureCall` | Early fixed use of the tagged closure tuple |
+| Exact compiled version without free variables | `DirectManagedCall` | No input |
+| Closure or indirect dispatch | `IndirectManagedCall` | Early fixed use of the tagged function |
 
-Both forms clobber `x20` Late. The closure consumes no ordinary argument
-register.
+Both forms clobber `x20` Late. Passing the function consumes no ordinary
+argument register. If the caller uses the function after the call, its
+map must cover the surviving copy in the caller's frame. The Early use
+alone does not keep it live across the call.
 
 **There is no fixed `x24` input for a compiled managed call.** It remains
 allocatable and is clobbered Late. This leaves the
@@ -577,7 +574,7 @@ rewrite. The source array has four entries and #1 is unused.
 | Early position | Instruction | ID |
 |---|---|---|
 | 8 | `PollWithRefMap` | #2 |
-| 10 | `ManagedCallWithRefMap` | #0 |
+| 10 | `DirectManagedCallWithRefMap` | #0 |
 | 14 | `PollWithRefMap` | #3 |
 
 A tagged slice in `x3` covering `[6,10)` contributes to #2. Its successor
@@ -594,7 +591,7 @@ The inserted copies have no positions in the original site list.
 ```text
 PollWithRefMap         #2  { x3 }
 RegisterStoreStack     [fp - 8] <- x3
-ManagedCallWithRefMap  #0  { [fp - 8] }
+DirectManagedCallWithRefMap  #0  { [fp - 8] }
 RegisterLoadStack      x5 <- [fp - 8]
 ... last use of x5 ...
 PollWithRefMap         #3  {}
@@ -937,10 +934,10 @@ identity function still emits a single `ret`.
 The proposed specialization uses the Python call's inline cache before
 producing a managed Core call. A general `PythonCall` belongs above Core.
 
-- If the cache is cold, the compiled target is unavailable or the
-  required adaptation is unsupported, lower the call site to an
-  unconditional side exit at the original call. For example, a variadic
-  call may require tuple packing that specialization cannot yet perform.
+- If the cache is cold or the required adaptation is unsupported,
+  lower the call site to an unconditional side exit at the original call.
+  For example, a variadic call may require tuple packing that
+  specialization cannot yet perform.
 - Otherwise guard the cached assumptions, including callable identity
   or type and any relevant validity dependencies. A mismatch takes a
   pre-call side exit. Both paths resume with the original Python call

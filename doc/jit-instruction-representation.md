@@ -274,8 +274,10 @@ would exceed three words or misalign an attribute. Slot two always holds the
 32-bit operand offset into `InstructionOperandTable`. Attributes occupy
 slots zero and one when they fit there with the required alignment.
 
-Both `ManagedCallWithRefMap` and `ManagedClosureCallWithRefMap` need three
-attribute words. In this layout all attributes precede the operands in one
+`IndirectManagedCallWithRefMap` stores its interpreter return PC offset
+and reference map ID inline. `DirectManagedCallWithRefMap` also carries a
+compiled target, bringing its attribute count to three words.
+In this layout all attributes precede the operands in one
 table allocation. Slot zero holds the attribute offset and slot one is unused.
 The operand offset still points directly to the first operand, and the
 operand count excludes the attributes. Typed accessors select the layout at
@@ -284,8 +286,8 @@ compile time. Generic reference map and side exit accessors use the family's
 
 A variable operand range is always the final operand declaration. All fixed
 operands therefore occupy kind-constant leading indices in the indirect array,
-followed by the variable tail. `ManagedClosureCall` stores its closure at
-operand zero and starts its arguments at operand one. `ManagedCall` starts
+followed by the variable tail. `IndirectManagedCall` stores its function at
+operand zero and starts its arguments at operand one. `DirectManagedCall` starts
 at operand zero. In both cases `arguments()[0]` names the first adapted
 argument when present.
 
@@ -700,31 +702,29 @@ ValidityCellGuard
     validity: attr ValidityCell
     snapshot: Snapshot
 
-ManagedCall
+DirectManagedCall
     result: ProgramValue(TaggedValue)
     arguments[]: ProgramValue(TaggedValue)
     compiled_target: attr JitCodeObject
     interpreter_return_pc_offset: attr BytecodePCOffset
 
-ManagedCallWithRefMap
+DirectManagedCallWithRefMap
     result: ProgramValue(TaggedValue)
     arguments[]: ProgramValue(TaggedValue)
     compiled_target: attr JitCodeObject
     interpreter_return_pc_offset: attr BytecodePCOffset
     reference_map_id: attr ReferenceMapId
 
-ManagedClosureCall
+IndirectManagedCall
     result: ProgramValue(TaggedValue)
-    closure: ProgramValue(TaggedValue)
+    function: ProgramValue(TaggedValue)
     arguments[]: ProgramValue(TaggedValue)
-    compiled_target: attr JitCodeObject
     interpreter_return_pc_offset: attr BytecodePCOffset
 
-ManagedClosureCallWithRefMap
+IndirectManagedCallWithRefMap
     result: ProgramValue(TaggedValue)
-    closure: ProgramValue(TaggedValue)
+    function: ProgramValue(TaggedValue)
     arguments[]: ProgramValue(TaggedValue)
-    compiled_target: attr JitCodeObject
     interpreter_return_pc_offset: attr BytecodePCOffset
     reference_map_id: attr ReferenceMapId
 
@@ -1289,8 +1289,8 @@ Fixed operands are positional. A trailing variadic operand range is enclosed in
 brackets so fixed and variadic fields remain visually distinct:
 
 ```text
-%4 = managed_call [%1, %3] {compiled_target = jit0, interpreter_return_pc_offset = 24}
-%5 = managed_closure_call %0, [%1, %3] {compiled_target = jit1, interpreter_return_pc_offset = 32}
+%4 = direct_managed_call [%1, %3] {compiled_target = jit0, interpreter_return_pc_offset = 24}
+%5 = indirect_managed_call %0, [%1, %3] {interpreter_return_pc_offset = 32}
 ```
 
 Attributes follow the operands in a curly-brace dictionary. Attribute names and

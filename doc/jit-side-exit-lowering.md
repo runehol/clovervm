@@ -214,7 +214,7 @@ have a side-exit effect before it owns a region.
 `Snapshot` remains generic recovery/resume metadata. Not every Snapshot becomes
 a side exit.
 
-Core `ManagedCall` and `ManagedClosureCall` carry an interpreter return PC
+Core `DirectManagedCall` and `IndirectManagedCall` carry an interpreter return PC
 and no snapshot. The [call lowering design](jit-reference-maps.md#call-instructions-and-lowering)
 adds a reference map ID to managed and potentially safepointing native calls. This creates no side-exit
 region and introduces no recovery uses.

@@ -119,7 +119,7 @@ exit. Its recovery reshuffler reconstructs the original bytecode call state
 expected by the interpreter; it does not materialize the speculative adapted
 vector.
 
-## Planned Compiled-Call Allocation Contract
+## Compiled-Call Allocation Contract
 
 The AArch64 backend describes a compiled managed call with ordinary fixed
 locations:
@@ -139,11 +139,11 @@ managed previous fp     -> AnyLocation
 ```
 
 Ordinary arguments are Early uses and the result is defined Late in
-`x0`. The existing synthetic `ManagedClosureCall` tests use a closure tuple
-in `x20`. That form has no executable call emission. The planned indirect
-call passes the selected `Function` in `x20` for dispatch and interpreter
-adaptation. A direct call to a known compiled body without free variables
-omits this input. Both forms keep the same ordinary argument slots.
+`x0`. `IndirectManagedCall` takes the selected `Function` as an Early
+input in `x20` for dispatch and possible interpreter entry.
+`DirectManagedCall` targets an exact compiled version without free
+variables and omits the function. Both forms keep the same ordinary
+argument slots. Allocation supports both forms. Emission remains pending.
 
 For argument `i >= 8`, let `argument_offset = 8 * (i - 8)`. The
 [stack locations](jit-reference-maps.md#stack-areas) use different bases.
