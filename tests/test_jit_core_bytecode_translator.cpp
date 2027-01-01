@@ -75,7 +75,7 @@ namespace cl::jit
             GraphBuilder graph_builder;
         };
 
-        std::vector<Instruction> instructions_of_kind(Block *block,
+        std::vector<Instruction> instructions_of_kind(const Block *block,
                                                       InstructionKind kind)
         {
             std::vector<Instruction> matches;
@@ -87,6 +87,22 @@ namespace cl::jit
                 }
             }
             return matches;
+        }
+
+        void expect_conditional_loop_poll(const Block *block)
+        {
+            EXPECT_EQ(
+                1u, instructions_of_kind(block, InstructionKind::Poll).size());
+            const size_t end = block->instructions().size();
+            ASSERT_GE(end, 4u);
+            EXPECT_EQ(InstructionKind::Poll,
+                      block->instruction_at(end - 4).kind());
+            EXPECT_EQ(InstructionKind::Snapshot,
+                      block->instruction_at(end - 3).kind());
+            EXPECT_EQ(InstructionKind::InlineTagGuard,
+                      block->instruction_at(end - 2).kind());
+            EXPECT_EQ(InstructionKind::ConditionalBranch,
+                      block->instruction_at(end - 1).kind());
         }
 
         size_t bytecode_state_size(const ControlFlowGraph &graph)
@@ -1712,6 +1728,7 @@ namespace cl::jit
         ControlFlowGraph *graph = fixture.translate();
         ASSERT_EQ(3u, graph->blocks().size());
         Block *entry = graph->blocks()[0];
+        EXPECT_TRUE(instructions_of_kind(entry, InstructionKind::Poll).empty());
         ConditionalBranchInstruction branch =
             entry->instruction_at(entry->instructions().size() - 1)
                 .as<ConditionalBranchInstruction>();
@@ -1766,6 +1783,15 @@ namespace cl::jit
         EXPECT_EQ(1u, graph->blocks()[1]->loop_depth());
         EXPECT_EQ(2u, graph->blocks()[2]->loop_depth());
         EXPECT_EQ(1u, graph->blocks()[3]->loop_depth());
+        EXPECT_TRUE(
+            instructions_of_kind(graph->blocks()[1], InstructionKind::Poll)
+                .empty());
+        expect_conditional_loop_poll(graph->blocks()[2]);
+        const Block *backedge = graph->blocks()[3];
+        ASSERT_EQ(2u, backedge->instructions().size());
+        EXPECT_EQ(InstructionKind::Poll, backedge->instruction_at(0).kind());
+        EXPECT_EQ(InstructionKind::UnconditionalBranch,
+                  backedge->instruction_at(1).kind());
     }
 
     TEST(JitCoreBytecodeTranslator,
@@ -1796,6 +1822,7 @@ namespace cl::jit
         ASSERT_EQ(state_size, entry_branch.edge()->arguments().size());
         ASSERT_EQ(state_size, loop_block->parameters().size());
 
+        expect_conditional_loop_poll(loop_block);
         ConditionalBranchInstruction loop_branch =
             loop_block->instruction_at(loop_block->instructions().size() - 1)
                 .as<ConditionalBranchInstruction>();
