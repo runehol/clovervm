@@ -5,7 +5,7 @@
 | Document type | Design |
 | Status | Accepted |
 | Implementation | Implemented |
-| Scope | Disjoint interpreter frames, callee-owned parameters, root publication, and bounded AArch64 interpreter-to-JIT entry |
+| Scope | Disjoint interpreter frames, callee-owned parameters, root publication, and AArch64 interpreter-to-JIT entry |
 | Owning layers | Codegen keeps caller operands live. Call adaptation binds parameters. The interpreter owns managed frame entry and exit. The JIT owns compiled transport and recovery. |
 | Validated against | Single-stack runtime at `1f3fba7b` and AArch64 recovery at `8475550f` (2027-01-01) |
 | Supersedes | The overlapping frame placement and parameter-slot reuse in the [previous managed calling convention](https://github.com/runehol/clovervm/blob/5a0470ef/doc/function-calling-convention.md#call-argument-windows) |
@@ -90,12 +90,12 @@ The return address, saved PC and padding are outside the root set.
 
 [Automatic tiering](single-stack-interpreter.md#tiering-in-enter) publishes
 a successful compilation for subsequent calls. AArch64 vector entry loads
-up to eight arguments and releases the vector before establishing any
+up to eight arguments and pops only the loaded pairs before establishing a
 compiled frame. A guard exit may therefore shift FP. The [transition
 program](single-stack-interpreter.md#side-exits-with-different-frame-pointers)
 reads spills relative to the destination FP while both frame extents are
 protected. Normal return and side exit share the interpreter resume stub.
 
-Compiled code currently leaves collection to the interpreter. Stack-passed
-compiled arguments, compiled safepoints and direct JIT-to-JIT calls remain
+Compiled loop polls can collect with live stack arguments. Direct
+JIT-to-JIT calls remain
 [follow-up work](single-stack-implementation-plan.md#4-enable-compiled-safepoints-and-direct-calls).

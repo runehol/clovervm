@@ -57,7 +57,7 @@ that previously omitted the pair.
 
 | Slot | Interpreted frame | Framed JIT function |
 |---|---|---|
-| `fp[2]` and up | Parameter 0, parameter 1, …, then any padding | No stack arguments for register-only entry |
+| `fp[2]` and up | Parameter 0, parameter 1, …, then any padding | Argument 8 onward, then any padding for wide entry |
 | `fp[1]` | Incoming machine return address | Incoming machine return address |
 | `fp[0]` | Previous native FP | Previous native FP |
 | `fp[-1]` | This activation's suspended bytecode PC | Available for spills |
@@ -356,7 +356,7 @@ as the interpreter accumulator. Track it as a tagged root while live.
 Specializing the closure convention can wait.
 
 The vector entry loads up to eight arguments into `x0` through `x7`,
-releases the reservation and tail-branches to the compiled body. For
+pops the loaded pairs and tail-branches to the compiled body. For
 `add`, the thunk finishes with the body address in `x16`.
 
 ```asm
@@ -365,11 +365,10 @@ releases the reservation and tail-branches to the compiled body. For
     br      x16              // Preserve the caller's LR
 ```
 
-The AArch64 register entry can release the vector early because all
-arguments now live in registers. The compiled body sees the original SP.
-The same caller continuation restores SP from FP whether the vector is
-still present or already gone. Adding the argument size to the incoming
-SP would release the same space twice.
+For up to eight parameters the compiled body sees the original SP.
+For wider calls SP points to the ninth parameter. The caller continuation
+restores SP from FP in both cases. Adding the full argument size to the
+incoming SP would release the register prefix twice.
 
 A frameless leaf
 returns in `x0` through the incoming `x30`. A body with a guard exit
@@ -740,8 +739,8 @@ reloads the other three operands from caller slots.
 ## JIT frames and recovery
 
 The [AArch64 emitter](../src/jit/aarch64_cfg_emitter.cpp) decides frame
-setup after register allocation and materialization. Spills, calls that
-clobber LR and side exits require a frame record. A frameless leaf leaves
+setup after register allocation and materialization. Stack accesses, polls,
+calls that clobber LR and side exits require a frame record. A frameless leaf leaves
 FP and the incoming link intact. The [vector entry and side-exit thunks](../src/jit/aarch64_jit_entry.S)
 use the same machine stack as the interpreter.
 
@@ -776,8 +775,9 @@ FP and LR at `S - 16` and `S - 8`. Its FP is `S - 16` and the interpreter
 FP is `S - 32`. The delta is two slots. A spill at `JIT_FP[-1]` now
 overlaps `interpreter_FP[1]`, the incoming return address. Move the
 spill to its destination (for example, local `interpreter_FP[-5]`)
-before installing that link. With this JIT prologue the delta is exactly
-the padded parameter size, so zero-argument calls share an FP.
+before installing that link. The delta is the size of the
+[popped register prefix](aarch64-jit-calling-convention.md#entry-and-exit-thunks).
+Zero-argument calls share an FP and wide calls always shift by 64 bytes.
 
 At [stack location conversion](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/aarch64_transition.cpp#L18-L29),
 check alignment and signed 16-bit slot range **after** adding the delta

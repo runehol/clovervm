@@ -386,7 +386,7 @@ that need stack storage use spill slots.
 | Area | AArch64 byte displacement | First cell |
 |---|---|---|
 | `FrameHeader` | From FP, increasing | `FrameHeader(0)` |
-| `IncomingParameter` | From FP, above the four-word header | `IncomingParameter(32)` |
+| `IncomingParameter` | From FP, above saved FP and LR | `IncomingParameter(16)` |
 | `SpillSlot` | From FP, growing down | `SpillSlot(-8)` for an eight-byte spill |
 | `OutgoingCallArgument` | From the managed call-time SP, increasing | `OutgoingCallArgument(0)` |
 
@@ -397,17 +397,18 @@ and byte ranges for overlap. For example,
 `FrameHeader(0)` and `OutgoingCallArgument(0)` have different bases.
 
 Across a managed call, the caller's `OutgoingCallArgument(0)` and the
-callee's `IncomingParameter(32)` deliberately name the same address.
-The callee's FP is 32 bytes below the caller's call-time SP.
+callee's `IncomingParameter(16)` deliberately name the same address.
+The callee's FP is 16 bytes below the caller's call-time SP.
 
 ### Incoming parameters
 
 Both polls and suspended calls support live tagged
 `IncomingParameter` and `SpillSlot` cells. For managed argument `i >= 8`,
-the callee uses `IncomingParameter(32 + 8 * (i - 8))`.
+the callee uses `IncomingParameter(16 + 8 * (i - 8))`.
 Only live parameter cells qualify. Padding and stale argument homes
-contribute no roots. The interpreter entry path still limits compiled
-entry to eight arguments.
+contribute no roots. Interpreter vector entry leaves argument 8 onward
+in these slots. The map uses the compiled FP until a side exit restores
+the interpreter frame.
 
 For example, if a function receives a parameter on the stack and keeps
 it there across a nested call, its suspended map includes that incoming

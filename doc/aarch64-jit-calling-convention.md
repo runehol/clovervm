@@ -12,13 +12,13 @@
 | Builds on | [CloverVM Function Calling Convention](function-calling-convention.md) |
 
 The implemented boundary enters published AArch64 code from the interpreter
-and supports normal return and side-exit recovery. Entry accepts up to eight
-logical parameters. The interpreter and compiled layouts
+and supports normal return and side-exit recovery. The interpreter and
+compiled layouts
 [reuse the same storage](jit-register-allocation.md#managed-jit-frame).
 [Compiled entry](../src/runtime/interpreter.cpp) bypasses interpreted
 `Enter`. A pending safepoint request waits for the next poll.
-Automatic tiering is opt-in. Stack-passed parameters and direct calls
-between compiled Python functions are future work. The compiled-call
+Automatic tiering is opt-in. Direct calls between compiled Python
+functions are future work. The compiled-call
 transport sections below describe that future design.
 
 ## Boundary Representation
@@ -33,7 +33,7 @@ active ThreadState * -> x25
 native stack pointer  -> sp
 native frame pointer  -> x29
 parameter 0..7       -> x0..x7
-parameter 8..N       -> reserved for future stack-passed arguments
+parameter i >= 8     -> [entry SP + 8 * (i - 8)]
 result               -> x0
 ```
 
@@ -99,8 +99,8 @@ Keep register arguments out of the compiled stack argument area.
 canonical homes in ascending order. Entry adapters and recovery must
 establish the destination layout, including space for those homes, before
 publishing it. They cannot reinterpret the compiled argument area as a
-complete interpreter parameter window. The current eight-parameter limit
-remains until those paths support overflow.
+complete interpreter parameter window. The incoming stack arguments
+already occupy their interpreter homes once recovery restores FP.
 
 ## Planned Guarded Call Adaptation
 
@@ -142,7 +142,6 @@ Ordinary arguments are Early uses. Only a closure call has an additional
 Early input in `x20` for the closure tuple. Both families define their
 result Late in `x0`. The closure consumes no ordinary argument slot.
 Machine IR supports stack arguments for both managed call families.
-Interpreter entry remains limited to eight parameters.
 
 For argument `i >= 8`, let `argument_offset = 8 * (i - 8)`. The
 [stack locations](jit-reference-maps.md#stack-areas) use different bases.
@@ -251,7 +250,7 @@ in `x24` and the thread in `x25`.
 | [CodeObject](../src/bytecode/code_object.h) state | `interpreter_call_entry` | `jit_call_entry` |
 |---|---|---|
 | Finalized, interpreted | `cl_interpreter_enter` | `MachineAddress::null()` |
-| Compatible compiled version installed | Vector thunk for the padded arity | Compiled machine entry |
+| Compatible compiled version installed | Vector thunk for the register prefix | Compiled machine entry |
 
 [Publication](../src/bytecode/code_object.cpp) retains the version through
 `jit_code`, stores its executable address in `jit_call_entry`, then installs
@@ -262,11 +261,17 @@ entries unchanged.
 ## Entry And Exit Thunks
 
 Publication selects a [vector entry](../src/jit/aarch64_jit_entry.S) for
-zero, two, four, six or eight padded parameters. The thunk loads
-`jit_call_entry` directly from `x24` into `x16`, loads the argument pairs
-into `x0–x7`, releases the vector and branches through `x16`. With zero
-arguments only the target load and branch remain. The compiled callee
-owns its frame.
+zero, two, four, six or eight register slots. For N bound parameters,
+[entry and recovery](../src/jit/aarch64_jit_entry.cpp) both use
+`D = round_up_to_even(min(N, 8))`. The thunk loads `jit_call_entry` from
+`x24` into `x16`, loads D slots in pairs into `x0–x7`, advances SP by
+`8 * D` bytes and branches through `x16`. With zero arguments only the
+target load and branch remain. For N above eight, SP points to argument
+8 (zero-based). Any trailing padding stays above the last argument.
+
+The [compiler](../src/jit/jit_compiler.cpp) declines a recovery state
+that cannot fit alongside the two inputs of a binary side exit. The
+backend also checks the addressing range of emitted stack accesses.
 
 The [test adapter](../tests/aarch64_test_entry.S) loads register arguments
 from a padded array and branches directly to generated code with the C++
@@ -278,8 +283,11 @@ a sentinel to the test.
 
 The cold block reserves enough space for the spill sources and the
 interpreter destination. It sets `x21` to the recovered interpreter FP.
-Spill displacements in the transition program already include the padded
-argument count released at entry.
+The recovered FP is D slots below the compiled FP. The transition program
+rebases every stack source by D before resolving parallel moves. With
+eleven parameters, compiled `fp[2]` and recovered `fp[10]` both name
+argument 8. An unchanged argument needs no move. Reassigned arguments
+still participate in recovery, including cycles between stack slots.
 
 The side-exit thunk saves the allocator-visible registers, then calls the
 transition executor with the thread, program and destination FP. The

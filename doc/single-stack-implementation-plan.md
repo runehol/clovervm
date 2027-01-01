@@ -183,6 +183,10 @@ predates that additional test.
 - [x] Publish separate [interpreter and JIT entries](aarch64-jit-calling-convention.md#cross-engine-calls)
   on `CodeObject`. Verify the direct target load in all five vector thunks
   and [calls with zero through eight arguments](../tests/test_aarch64_execution.cpp).
+- [x] Leave stack arguments in place on [AArch64 vector entry](aarch64-jit-calling-convention.md#entry-and-exit-thunks).
+  [Execution tests](../tests/test_aarch64_execution.cpp) cover returns through
+  arity 16, a default ninth argument, odd and even side exits with permuted
+  parameters, and relocation of a stack argument before recovery.
 - [ ] Supply a JIT-to-interpreter adapter for interpreted callees before
   enabling indirect compiled calls through `jit_call_entry`.
 - [ ] Add entry and return polls for compiled non-leaf functions.

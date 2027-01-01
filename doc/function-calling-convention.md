@@ -20,7 +20,7 @@ inventories, copied implementation snippets, and helper signatures are not part
 of the contract.
 
 The [callee-owned frame convention](callee-owned-frame-convention.md) details
-frame placement, operator continuations, and bounded compiled entry.
+frame placement, operator continuations, and compiled entry.
 
 CloverVM uses register/accumulator bytecode over managed frame slots:
 
@@ -95,8 +95,8 @@ The shared call stub dispatches through the code object's executable entry.
   its frame. `Enter` clears locals, temporaries and continuation slots,
   handles [tiering](single-stack-interpreter.md#tiering-in-enter) and polls.
 - AArch64 compiled entry loads up to eight bound parameters into registers
-  and releases the vector. The function travels in `x20`. A side exit
-  reconstructs the interpreted frame before the interpreter resumes.
+  and leaves further arguments on the stack. The function travels in `x20`.
+  A side exit reconstructs the interpreted frame before the interpreter resumes.
 
 The caller owns argument cleanup on both architectures. A pending
 safepoint request does not change the selected tier.

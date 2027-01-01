@@ -304,9 +304,9 @@ countdown initialized to 100. Native entry adapters have a zero budget
 because they run directly in the interpreter.
 
 1. After binding, `cl_interpreter_call` calls the executable entry on the
-   code object. This enters compatible published code
-   for up to eight logical parameters, even when automatic tiering is
-   disabled. Compiled entry skips the interpreter's `Enter` poll.
+   code object. This enters compatible published code for both register
+   and stack arguments, even when automatic tiering is disabled. Compiled
+   entry skips the interpreter's `Enter` poll.
 2. Otherwise, `Enter` clears the ordinary slots and continuation pair.
    With automatic tiering enabled, it decrements the nonzero countdown.
    A transition from one to zero invokes the compiler synchronously.
