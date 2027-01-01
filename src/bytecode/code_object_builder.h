@@ -554,9 +554,6 @@ namespace cl
         Expected<uint32_t> emit_call_intrinsic(uint32_t source_offset,
                                                Bytecode op,
                                                uint32_t target_idx);
-        Expected<uint32_t> emit_call_extension(uint32_t source_offset,
-                                               Bytecode op,
-                                               uint32_t target_idx);
         Expected<uint32_t>
         emit_call_runtime_intrinsic0(uint32_t source_offset,
                                      RuntimeIntrinsic0 intrinsic);

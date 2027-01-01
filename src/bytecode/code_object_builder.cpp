@@ -1218,18 +1218,6 @@ namespace cl
     }
 
     Expected<uint32_t>
-    CodeObjectBuilder::emit_call_extension(uint32_t source_offset, Bytecode op,
-                                           uint32_t target_idx)
-    {
-        assert(
-            op == Bytecode::CallExtension0 || op == Bytecode::CallExtension1 ||
-            op == Bytecode::CallExtension2 || op == Bytecode::CallExtension3 ||
-            op == Bytecode::CallExtension4 || op == Bytecode::CallExtension5 ||
-            op == Bytecode::CallExtension6 || op == Bytecode::CallExtension7);
-        return emit_instruction(source_offset, op, {target_idx});
-    }
-
-    Expected<uint32_t>
     CodeObjectBuilder::emit_call_runtime_intrinsic0(uint32_t source_offset,
                                                     RuntimeIntrinsic0 intrinsic)
     {

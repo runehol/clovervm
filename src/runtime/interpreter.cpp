@@ -6259,17 +6259,11 @@ namespace cl
             self, fp, pc, cache.function, nullptr, thread);
     }
 
-    static ALWAYSINLINE Value *
-    get_native_arg_slot(Value *fp, CodeObject *code_object, uint32_t arg_idx)
-    {
-        assert(arg_idx < code_object->function_signature.n_parameters);
-        return &fp[parameter_register(arg_idx)];
-    }
-
     static ALWAYSINLINE Value get_native_arg(Value *fp, CodeObject *code_object,
                                              uint32_t arg_idx)
     {
-        return *get_native_arg_slot(fp, code_object, arg_idx);
+        assert(arg_idx < code_object->function_signature.n_parameters);
+        return fp[parameter_register(arg_idx)];
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -6370,156 +6364,6 @@ namespace cl
             get_native_arg(fp, code_object, 4),
             get_native_arg(fp, code_object, 5),
             get_native_arg(fp, code_object, 6));
-        COMPLETE();
-    }
-
-    template <const BytecodeFormatInfo &Layout>
-    static INTERP_CC Value op_call_extension0(PARAMS)
-    {
-        START(Layout.length());
-        uint32_t target_idx = read_operand<Layout, 0>(pc);
-        clover_context ctx = make_extension_context(thread, fp);
-        accumulator = resolve_handle(
-            code_object->native_function_targets[target_idx].extension0(&ctx));
-        COMPLETE();
-    }
-
-    template <const BytecodeFormatInfo &Layout>
-    static INTERP_CC Value op_call_extension1(PARAMS)
-    {
-        START(Layout.length());
-        uint32_t target_idx = read_operand<Layout, 0>(pc);
-        clover_context ctx = make_extension_context(thread, fp);
-        accumulator = resolve_handle(
-            code_object->native_function_targets[target_idx].extension1(
-                &ctx, handle_from_rooted_slot(
-                          &ctx, get_native_arg_slot(fp, code_object, 0))));
-        COMPLETE();
-    }
-
-    template <const BytecodeFormatInfo &Layout>
-    static INTERP_CC Value op_call_extension2(PARAMS)
-    {
-        START(Layout.length());
-        uint32_t target_idx = read_operand<Layout, 0>(pc);
-        clover_context ctx = make_extension_context(thread, fp);
-        accumulator = resolve_handle(
-            code_object->native_function_targets[target_idx].extension2(
-                &ctx,
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 0)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 1))));
-        COMPLETE();
-    }
-
-    template <const BytecodeFormatInfo &Layout>
-    static INTERP_CC Value op_call_extension3(PARAMS)
-    {
-        START(Layout.length());
-        uint32_t target_idx = read_operand<Layout, 0>(pc);
-        clover_context ctx = make_extension_context(thread, fp);
-        accumulator = resolve_handle(
-            code_object->native_function_targets[target_idx].extension3(
-                &ctx,
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 0)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 1)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 2))));
-        COMPLETE();
-    }
-
-    template <const BytecodeFormatInfo &Layout>
-    static INTERP_CC Value op_call_extension4(PARAMS)
-    {
-        START(Layout.length());
-        uint32_t target_idx = read_operand<Layout, 0>(pc);
-        clover_context ctx = make_extension_context(thread, fp);
-        accumulator = resolve_handle(
-            code_object->native_function_targets[target_idx].extension4(
-                &ctx,
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 0)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 1)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 2)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 3))));
-        COMPLETE();
-    }
-
-    template <const BytecodeFormatInfo &Layout>
-    static INTERP_CC Value op_call_extension5(PARAMS)
-    {
-        START(Layout.length());
-        uint32_t target_idx = read_operand<Layout, 0>(pc);
-        clover_context ctx = make_extension_context(thread, fp);
-        accumulator = resolve_handle(
-            code_object->native_function_targets[target_idx].extension5(
-                &ctx,
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 0)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 1)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 2)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 3)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 4))));
-        COMPLETE();
-    }
-
-    template <const BytecodeFormatInfo &Layout>
-    static INTERP_CC Value op_call_extension6(PARAMS)
-    {
-        START(Layout.length());
-        uint32_t target_idx = read_operand<Layout, 0>(pc);
-        clover_context ctx = make_extension_context(thread, fp);
-        accumulator = resolve_handle(
-            code_object->native_function_targets[target_idx].extension6(
-                &ctx,
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 0)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 1)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 2)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 3)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 4)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 5))));
-        COMPLETE();
-    }
-
-    template <const BytecodeFormatInfo &Layout>
-    static INTERP_CC Value op_call_extension7(PARAMS)
-    {
-        START(Layout.length());
-        uint32_t target_idx = read_operand<Layout, 0>(pc);
-        clover_context ctx = make_extension_context(thread, fp);
-        accumulator = resolve_handle(
-            code_object->native_function_targets[target_idx].extension7(
-                &ctx,
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 0)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 1)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 2)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 3)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 4)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 5)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 6))));
         COMPLETE();
     }
 
