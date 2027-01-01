@@ -88,17 +88,12 @@ def run_import():
 run_import()
 )");
     ASSERT_NE(nullptr, importer);
-    Value import_hook =
-        context.vm().global_builtins_module().extract()->get_own_property(
-            context.vm().get_or_create_interned_string_value(L"__import__"));
-    ASSERT_TRUE(has_native_layout<Function>(import_hook));
     StackRoot<TValue<Float>> replacement(
         thread, thread->make_object_value<Float>(381.75));
     struct Observation
     {
         TValue<String> importer_name;
         TValue<String> held_name;
-        CodeObject *import_hook;
         CodeObject *dict_set_item;
         CodeObject *dict_contains;
         Borrowed<TValue<Float>> replacement;
@@ -108,10 +103,8 @@ run_import()
     } observation{
         context.vm().get_or_create_interned_string_value(L"run_import"),
         context.vm().get_or_create_interned_string_value(L"held"),
-        import_hook.get_ptr<Function>()->code_object.extract(),
         builtin_dict_code(context.vm(), L"__setitem__"),
-        builtin_dict_code(context.vm(), L"__contains__"),
-        replacement.borrow()};
+        builtin_dict_code(context.vm(), L"__contains__"), replacement.borrow()};
 
     context.vm().set_safepoint_callback_for_testing(
         [](void *opaque, ThreadState *active_thread, Value, Value *fp,
@@ -149,11 +142,6 @@ run_import()
                                name)) == L"_test_native")
                             hook = frame;
                     }
-                    else if(classify_frame(site) ==
-                                StaticFrameKind::Interpreter &&
-                            frame[FrameHeaderCodeObjectOffset] ==
-                                Value::from_oop(observed.import_hook))
-                        hook = frame;
                 });
             ASSERT_NE(nullptr, hook);
             if(observed.initializer_polls == 0)

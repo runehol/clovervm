@@ -385,7 +385,6 @@ namespace cl::jit
         EXPECT_EQ(ReferenceMapLookup{}, vm.lookup_reference_map(pc));
     }
 
-#if defined(__aarch64__)
     TEST(ReferenceMapLookup, LinkedIntrinsicsMapOnlyBoundArguments)
     {
         test::VmTestContext context;
@@ -509,7 +508,6 @@ namespace cl::jit
         ASSERT_EQ(ReferenceMapLookup{}, vm.lookup_reference_map(pc));
         check_argument();
     }
-#endif
 
     TEST(JitCodeObject, CachedLookupMatchesUncachedThroughCollisionsAndSweep)
     {

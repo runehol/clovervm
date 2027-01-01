@@ -148,19 +148,23 @@ static Value native_weave_inner(ThreadState *thread)
     return Value::from_smi(23);
 }
 
-static Value native_weave_outer(ThreadState *thread, Value inner_function)
+// Both the object and the callback arrive on the stack under System V.
+static Value native_weave_outer(ThreadState *thread, Value, Value, Value, Value,
+                                Value, Value object, Value inner_function)
 {
     EXPECT_EQ(1u, thread->managed_entry_depth());
     EXPECT_NE(nullptr, innermost_interpreted_frame());
     Value *caller = innermost_interpreted_frame();
     EXPECT_TRUE(
         has_native_layout<CodeObject>(caller[FrameHeaderCodeObjectOffset]));
+    StackRoot<> held(thread, object);
     StackRoot<TValue<Function>> inner(
         thread, TValue<Function>::from_value_assumed(inner_function));
     Value result = Value::None();
     for(int call = 0; call < 2; ++call)
     {
-        result = thread->call_clovervm_function(inner.value());
+        result =
+            thread->call_clovervm_function(inner.value(), held.raw_value());
         EXPECT_EQ(1u, thread->managed_entry_depth());
         EXPECT_EQ(caller, innermost_interpreted_frame());
         if(result.is_exception_marker())
@@ -8573,12 +8577,12 @@ TEST(Interpreter, native_entry_links_survive_nested_reentry)
     EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
     EXPECT_EQ(nullptr, test_context.thread()->published_walk());
 
-    CodeObject *code_obj =
-        test_context.compile_file(L"def inner():\n"
-                                  L"    return native_inner()\n"
-                                  L"def outer():\n"
-                                  L"    return native_outer(inner)\n"
-                                  L"outer()\n");
+    CodeObject *code_obj = test_context.compile_file(
+        L"def inner(held):\n"
+        L"    return native_inner()\n"
+        L"def outer():\n"
+        L"    return native_outer(1, 2, 3, 4, 5, [], inner)\n"
+        L"outer()\n");
     store_global_to_module_for_test(
         test_context, code_obj, L"native_inner",
         make_intrinsic_function(&test_context.vm(), native_weave_inner));
@@ -8590,11 +8594,9 @@ TEST(Interpreter, native_entry_links_survive_nested_reentry)
     struct Observation
     {
         TValue<String> inner_name;
-        Value outer_code;
         Value *outer_fp = nullptr;
         int visits = 0;
-    } observed{test_context.vm().get_or_create_interned_string_value(L"inner"),
-               Value::from_oop(outer.extract()->code_object.extract())};
+    } observed{test_context.vm().get_or_create_interned_string_value(L"inner")};
     test_context.vm().set_safepoint_callback_for_testing(
         [](void *context, ThreadState *thread, Value, Value *fp,
            CodeObject *code, uint32_t offset,
@@ -8614,14 +8616,16 @@ TEST(Interpreter, native_entry_links_survive_nested_reentry)
             NativeStackWalk::from_native_safepoint().visit_frames(
                 [&](Value *frame, const char *site, const Value *,
                     const Value *) {
-                    if(site == &cl_resume_interpreter_from_intrinsic1 ||
-                       (classify_frame(site) == StaticFrameKind::Interpreter &&
-                        frame[FrameHeaderCodeObjectOffset] ==
-                            observation.outer_code))
+                    if(site == &cl_resume_interpreter_from_intrinsic7)
                         outer_fp = frame;
                 });
             ASSERT_NE(nullptr, outer_fp);
             EXPECT_GT(outer_fp, adapter_fp);
+            EXPECT_EQ(fp[parameter_register(0)],
+                      outer_fp[parameter_register(5)]);
+            EXPECT_EQ(code,
+                      native_cast<Function>(outer_fp[parameter_register(6)])
+                          ->code_object.extract());
             if(observation.visits++ == 0)
             {
                 observation.outer_fp = outer_fp;
@@ -8641,7 +8645,6 @@ TEST(Interpreter, native_entry_links_survive_nested_reentry)
     EXPECT_EQ(nullptr, test_context.thread()->published_walk());
 }
 
-#if defined(__aarch64__)
 template <typename... Args>
 static Value adapter_stop_iteration(ThreadState *thread, Args...)
 {
@@ -8708,7 +8711,6 @@ caught
     EXPECT_EQ(Value::True(), context.thread()->run_clovervm_code_object(code));
     EXPECT_FALSE(context.thread()->has_pending_exception());
 }
-#endif
 
 static Value native_call_and_cleanup(ThreadState *thread, Value callback)
 {
