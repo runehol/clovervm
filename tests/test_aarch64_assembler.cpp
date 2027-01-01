@@ -479,6 +479,46 @@ namespace cl::jit
         }
     }
 
+    TEST(AArch64Assembler, CompareAndBranchZeroSkipsRelaxedCallAndBranchesBack)
+    {
+        CacheAndPlatform fixture(16);
+        AArch64MacroAssembler a(AArch64ValuePoolMode::NearLiteral);
+        Label start = a.emitter().make_label();
+        Label resume = a.emitter().make_label();
+        a.emitter().resolve(start);
+        a.cbz(WRegister(16), resume);
+        a.bl(cl::detail::MachineAddressAccess::from_bits(0x1234000000005678));
+        a.emitter().resolve(resume);
+        a.cbz(WRegister(5), start);
+        a.cbnz(WRegister(7), start);
+        auto allocation = take_allocation(a.emitter().finalize(*fixture.cache));
+        const void *code = allocation.writable_code().data();
+        EXPECT_EQ(0x340000d0u, instruction_at(code, 0));  // cbz w16, +24
+        EXPECT_EQ(0xd63f0200u, instruction_at(code, 5));  // blr x16
+        EXPECT_EQ(0x34ffff45u, instruction_at(code, 6));  // cbz w5, -24
+        EXPECT_EQ(0x35ffff27u, instruction_at(code, 7));  // cbnz w7, -28
+    }
+
+    TEST(AArch64Assembler, RelaxesDistantCompareAndBranchZero)
+    {
+        constexpr size_t PaddingSize = 1024 * 1024;
+        CacheAndPlatform fixture(16, 2 * PaddingSize);
+        AArch64MacroAssembler a(AArch64ValuePoolMode::FarPageRelative);
+        Label target = a.emitter().make_label();
+        a.cbz(WRegister(7), target);
+        a.cbnz(WRegister(9), target);
+        std::vector<std::byte> padding(PaddingSize);
+        a.emitter().emit_bytes(padding.data(), padding.size());
+        a.emitter().resolve(target);
+        a.emit_ret();
+        auto allocation = take_allocation(a.emitter().finalize(*fixture.cache));
+        const void *code = allocation.writable_code().data();
+        EXPECT_EQ(0x35000047u, instruction_at(code, 0));  // cbnz w7, +8
+        EXPECT_EQ(0x14040003u, instruction_at(code, 1));  // b target
+        EXPECT_EQ(0x34000049u, instruction_at(code, 2));  // cbz w9, +8
+        EXPECT_EQ(0x14040001u, instruction_at(code, 3));  // b target
+    }
+
     TEST(AArch64Assembler, RelocatesNearValuePoolLoad)
     {
         CacheAndPlatform fixture(16);
