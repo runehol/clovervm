@@ -2964,7 +2964,7 @@ def run(fail):
                 }
                 Value *adapter = decode_frame_payload_ptr<Value *>(
                     fp[FrameHeaderPreviousFpOffset]);
-                ASSERT_EQ(&cl_interpreter_jit_resume,
+                ASSERT_EQ(&cl_resume_interpreter_from_jit,
                           decode_frame_payload_ptr<const char *>(
                               fp[FrameHeaderCompiledReturnPcOffset]));
                 Value *caller_fp = decode_frame_payload_ptr<Value *>(
@@ -4252,7 +4252,7 @@ def caller():
                     ++state.exits;
                     Value *adapter = decode_frame_payload_ptr<Value *>(
                         fp[FrameHeaderPreviousFpOffset]);
-                    ASSERT_EQ(&cl_interpreter_jit_resume,
+                    ASSERT_EQ(&cl_resume_interpreter_from_jit,
                               decode_frame_payload_ptr<const char *>(
                                   fp[FrameHeaderCompiledReturnPcOffset]));
                     Value *caller_fp = decode_frame_payload_ptr<Value *>(

@@ -17,7 +17,8 @@ namespace cl
         extern const char cl_interpreter_marker;
         extern const char cl_interpreter_resume;
 #if defined(__aarch64__)
-        extern const char cl_interpreter_jit_resume;
+        extern const char cl_resume_interpreter_from_jit;
+        extern const char cl_resume_jit_from_interpreter;
         const char *cl_strip_return_pc(const char *pc);
 #endif
     }
@@ -26,6 +27,7 @@ namespace cl
     {
         Interpreter,
         InterpreterToJit,
+        JitToInterpreter,
         NativeOrJit
     };
 
@@ -34,6 +36,8 @@ namespace cl
         Interpreter = static_cast<uint8_t>(StaticFrameKind::Interpreter),
         InterpreterToJit =
             static_cast<uint8_t>(StaticFrameKind::InterpreterToJit),
+        JitToInterpreter =
+            static_cast<uint8_t>(StaticFrameKind::JitToInterpreter),
         Native,
         Jit
     };
@@ -43,8 +47,10 @@ namespace cl
         if(pc == &cl_interpreter_marker || pc == &cl_interpreter_resume)
             return StaticFrameKind::Interpreter;
 #if defined(__aarch64__)
-        if(pc == &cl_interpreter_jit_resume)
+        if(pc == &cl_resume_interpreter_from_jit)
             return StaticFrameKind::InterpreterToJit;
+        if(pc == &cl_resume_jit_from_interpreter)
+            return StaticFrameKind::JitToInterpreter;
 #endif
         return StaticFrameKind::NativeOrJit;
     }

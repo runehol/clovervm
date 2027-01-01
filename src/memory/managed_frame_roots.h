@@ -86,6 +86,7 @@ namespace cl
                                                        visitor);
                     return;
                 case StaticFrameKind::InterpreterToJit:
+                case StaticFrameKind::JitToInterpreter:
                     return;
                 case StaticFrameKind::NativeOrJit:
                     break;

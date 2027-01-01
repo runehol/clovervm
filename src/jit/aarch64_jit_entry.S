@@ -78,15 +78,15 @@ vector_entry CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_8), 8
 
 Lcall_jit:
     blr x16
-.globl CL_ASM_SYMBOL(cl_interpreter_jit_resume)
-CL_ASM_HIDDEN(cl_interpreter_jit_resume)
-CL_ASM_SYMBOL(cl_interpreter_jit_resume):
+.globl CL_ASM_SYMBOL(cl_resume_interpreter_from_jit)
+CL_ASM_HIDDEN(cl_resume_interpreter_from_jit)
+CL_ASM_SYMBOL(cl_resume_interpreter_from_jit):
     mov sp, x29
     ldp x29, x30, [sp], #16
     ret
 
-// x20 is the function. Rebuild the bound vector below any overflow
-// arguments and forward the compiled caller's link to interpreter entry.
+// x20 is the function. Build the complete interpreter argument vector
+// below our frame record, leaving the caller's outgoing area intact.
 .macro interpreter_entry name, count
     .globl \name
 #if defined(__APPLE__)
@@ -96,6 +96,22 @@ CL_ASM_SYMBOL(cl_interpreter_jit_resume):
 #endif
 \name:
     ldr x24, [x20, #CL_FUNCTION_CODE_OBJECT]
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    .if \count == 8
+    // Incoming overflow starts immediately above the frame record.
+    ldr w9, [x24, #CL_CODE_ARGUMENT_BYTES]
+    subs w9, w9, #64
+    b.ls 2f
+    add x10, x29, #16
+    add x10, x10, x9
+1:
+    ldp x11, x12, [x10, #-16]!
+    stp x11, x12, [sp, #-16]!
+    subs w9, w9, #16
+    b.ne 1b
+2:
+    .endif
     .if \count
     sub sp, sp, #(\count * 8)
     stp x0, x1, [sp]
@@ -109,7 +125,9 @@ CL_ASM_SYMBOL(cl_interpreter_jit_resume):
     .if \count >= 8
     stp x6, x7, [sp, #48]
     .endif
-    b CL_ASM_SYMBOL(cl_interpreter_enter)
+    .if \count < 8
+    b Lcall_interpreter
+    .endif
 .endm
 
 interpreter_entry CL_ASM_SYMBOL(cl_aarch64_jit_tail_enter_interpreter_0), 0
@@ -117,6 +135,15 @@ interpreter_entry CL_ASM_SYMBOL(cl_aarch64_jit_tail_enter_interpreter_2), 2
 interpreter_entry CL_ASM_SYMBOL(cl_aarch64_jit_tail_enter_interpreter_4), 4
 interpreter_entry CL_ASM_SYMBOL(cl_aarch64_jit_tail_enter_interpreter_6), 6
 interpreter_entry CL_ASM_SYMBOL(cl_aarch64_jit_tail_enter_interpreter_8), 8
+
+Lcall_interpreter:
+    bl CL_ASM_SYMBOL(cl_interpreter_enter)
+.globl CL_ASM_SYMBOL(cl_resume_jit_from_interpreter)
+CL_ASM_HIDDEN(cl_resume_jit_from_interpreter)
+CL_ASM_SYMBOL(cl_resume_jit_from_interpreter):
+    mov sp, x29
+    ldp x29, x30, [sp], #16
+    ret
 
 // x16 points to BeginTransition. Preserve all allocated registers before
 // computing the interpreter frame and stack pointers.

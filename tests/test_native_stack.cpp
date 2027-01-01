@@ -25,7 +25,9 @@ TEST(NativeStack, ResolvesFrameKindsWithVm)
     EXPECT_EQ(FrameKind::Native, classify_frame(vm, &cl_recursive_return));
 #if defined(__aarch64__)
     EXPECT_EQ(FrameKind::InterpreterToJit,
-              classify_frame(vm, &cl_interpreter_jit_resume));
+              classify_frame(vm, &cl_resume_interpreter_from_jit));
+    EXPECT_EQ(FrameKind::JitToInterpreter,
+              classify_frame(vm, &cl_resume_jit_from_interpreter));
 #endif
 }
 

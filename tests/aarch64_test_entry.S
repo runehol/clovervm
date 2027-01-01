@@ -24,8 +24,6 @@ SYM(cl_test_call_interpreted):
     stp x29, x30, [sp, #-16]!
     mov x29, sp
     sub sp, sp, #16
-    sub x9, sp, x22
-    str x9, [sp]                // Expected SP after interpreter return
     ldp x0, x1, [x21]
     ldp x2, x3, [x21, #16]
     ldp x4, x5, [x21, #32]
@@ -42,6 +40,8 @@ SYM(cl_test_call_interpreted):
     b.ne 1b
 2:
     mov x24, xzr
+    mov x9, sp
+    stur x9, [x29, #-16]        // The adapter must restore this exact SP.
     blr x23
     ldur x9, [x29, #-16]
     cmp sp, x9
