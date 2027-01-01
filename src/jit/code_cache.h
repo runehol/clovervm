@@ -4,8 +4,8 @@
 #include "jit/code_cache_types.h"
 #include "jit/frame_layout.h"
 #include "jit/platform_code_memory.h"
-#include "jit/reference_map_table.h"
 #include "object_model/value.h"
+#include "runtime/reference_map_table.h"
 #include "util/result.h"
 
 #include <cstddef>
@@ -17,7 +17,6 @@
 namespace cl::jit
 {
     class CodeCache;
-    class CodeCacheSlab;
     class CodeAllocation;
 
     class PublishedCode
@@ -157,8 +156,10 @@ namespace cl::jit
         static constexpr size_t DefaultSlabSize = 1024 * 1024;
 
         explicit CodeCache(size_t standard_slab_size = DefaultSlabSize);
+        explicit CodeCache(CodeCacheSlabIndex &slab_index);
         explicit CodeCache(std::unique_ptr<PlatformCodeMemory> platform_memory,
-                           size_t standard_slab_size = DefaultSlabSize);
+                           size_t standard_slab_size = DefaultSlabSize,
+                           CodeCacheSlabIndex *slab_index = nullptr);
         ~CodeCache();
 
         bool fits_within_span(size_t pessimistic_code_size,
@@ -185,6 +186,8 @@ namespace cl::jit
 
         std::unique_ptr<PlatformCodeMemory> platform_memory_;
         size_t standard_slab_size_;
+        // Borrowed from the VM. Standalone caches have no slab index.
+        CodeCacheSlabIndex *slab_index_;
         std::vector<std::unique_ptr<CodeCacheSlab>> slabs_;
     };
 

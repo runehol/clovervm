@@ -1,13 +1,17 @@
 #ifndef CL_JIT_CODE_CACHE_TYPES_H
 #define CL_JIT_CODE_CACHE_TYPES_H
 
-#include "jit/machine_address.h"
+#include "runtime/machine_address.h"
+#include "runtime/machine_address_range_index.h"
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
 
 namespace cl::jit
 {
+    class CodeCacheSlab;
+    using CodeCacheSlabIndex = MachineAddressRangeIndex<CodeCacheSlab>;
+
     enum class JitCodeError : uint8_t
     {
         PoolOutOfRange,

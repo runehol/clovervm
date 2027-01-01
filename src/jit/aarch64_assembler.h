@@ -345,6 +345,8 @@ namespace cl::jit
         UnconditionalBranch,
         Call,
         ConditionalBranch,
+        CompareAndBranchZero,
+        PageAddress,
     };
 
     namespace aarch64_detail
@@ -607,9 +609,25 @@ namespace cl::jit
         static AArch64Relaxation conditional_branch(Label target,
                                                     AArch64Condition condition)
         {
-            return AArch64Relaxation(target,
-                                     AArch64RelaxationKind::ConditionalBranch,
-                                     static_cast<uint8_t>(condition));
+            return AArch64Relaxation(
+                target, AArch64RelaxationKind::ConditionalBranch, 0, condition);
+        }
+
+        static AArch64Relaxation
+        compare_and_branch_zero(WRegister source, AArch64Condition condition,
+                                Label target)
+        {
+            return AArch64Relaxation(
+                target, AArch64RelaxationKind::CompareAndBranchZero,
+                static_cast<uint8_t>(source.encoding()), condition);
+        }
+
+        static AArch64Relaxation page_address(XRegister destination,
+                                              MachineAddress target)
+        {
+            return AArch64Relaxation(
+                target, AArch64RelaxationKind::PageAddress,
+                static_cast<uint8_t>(destination.encoding()));
         }
 
         const CodeTarget &target() const { return target_; }
@@ -621,6 +639,9 @@ namespace cl::jit
                 case AArch64RelaxationKind::UnconditionalBranch:
                 case AArch64RelaxationKind::Call:
                     return 20;
+                case AArch64RelaxationKind::PageAddress:
+                    return 16;
+                case AArch64RelaxationKind::CompareAndBranchZero:
                 case AArch64RelaxationKind::ConditionalBranch:
                     return 8;
             }
@@ -638,14 +659,17 @@ namespace cl::jit
         static constexpr uint8_t FarMode = 2;
 
         AArch64Relaxation(CodeTarget target, AArch64RelaxationKind kind,
-                          uint8_t kind_data)
-            : target_(target), kind_(kind), kind_data_(kind_data)
+                          uint8_t register_number,
+                          AArch64Condition condition = AArch64Condition::Equal)
+            : target_(target), kind_(kind), register_number_(register_number),
+              condition_(condition)
         {
         }
 
         CodeTarget target_;
         AArch64RelaxationKind kind_;
-        uint8_t kind_data_;
+        uint8_t register_number_;
+        AArch64Condition condition_;
         uint8_t mode_ = UnselectedMode;
     };
 
@@ -1117,6 +1141,30 @@ namespace cl::jit
                 first.encoding());
         }
 
+        void emit_ldrb_unsigned_offset(WRegister destination,
+                                       XRegisterOrSP base, uint16_t byte_offset)
+        {
+            assert(byte_offset < 4096);
+            write_instruction(
+                0x39400000u | (uint32_t{byte_offset} << 10) |
+                aarch64_detail::register_field(base.encoding(), 5) |
+                destination.encoding());
+        }
+
+        void emit_compare_and_branch_zero_immediate(WRegister source,
+                                                    AArch64Condition condition,
+                                                    int32_t byte_displacement)
+        {
+            assert(condition == AArch64Condition::Equal ||
+                   condition == AArch64Condition::NotEqual);
+            const uint32_t opcode = condition == AArch64Condition::Equal
+                                        ? 0x34000000u
+                                        : 0x35000000u;
+            const uint32_t immediate =
+                aarch64_detail::signed_immediate(byte_displacement, 19, 2);
+            write_instruction(opcode | (immediate << 5) | source.encoding());
+        }
+
         void emit_b_conditional_immediate(AArch64Condition condition,
                                           int32_t byte_displacement)
         {
@@ -1249,6 +1297,11 @@ namespace cl::jit
         void cmn(WRegisterOrZero left, WRegisterOrZero right);
         void tst(XRegisterOrZero left, XRegisterOrZero right);
         void tst(XRegisterOrZero source, uint64_t immediate);
+        void ldrb(WRegister destination, XRegisterOrSP base,
+                  uint16_t byte_offset = 0)
+        {
+            emit_ldrb_unsigned_offset(destination, base, byte_offset);
+        }
         void ldr(XRegister destination, XRegisterOrSP base,
                  int64_t byte_offset);
         void ldr(WRegister destination, XRegisterOrSP base,
@@ -1262,6 +1315,8 @@ namespace cl::jit
         void ldr(XRegister destination, Value value);
         void ldr(XRegister destination, HeapObject *object);
         void adr(XRegister destination, ConstantPoolEntry target);
+        // Materialize the 4 KiB architectural page containing target.
+        void load_page_address(XRegister destination, MachineAddress target);
         ConstantPoolEntry
         add_transition_program(std::span<const TransitionInstruction> program);
         void str(XRegister source, XRegisterOrSP base, int64_t byte_offset);
@@ -1274,6 +1329,8 @@ namespace cl::jit
 
         void b(CodeTarget target, XRegister scratch = XRegister(16));
         void b(AArch64Condition condition, Label target);
+        void cbz(WRegister source, Label target);
+        void cbnz(WRegister source, Label target);
         void bl(CodeTarget target, XRegister scratch = XRegister(16));
 
     private:

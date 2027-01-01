@@ -91,6 +91,7 @@ target_sources(test_clovervm PRIVATE
 	test_aarch64_allocation_constraints.cpp
 	test_aarch64_transition.cpp
 	test_code_cache.cpp
+	test_direct_mapped_pc_cache.cpp
 	test_jit_allocation_constraints.cpp
 	test_jit_allocation_type.cpp
 	jit_allocation_histories.cpp
@@ -143,12 +144,14 @@ target_sources(test_clovervm PRIVATE
 	test_jit_materializer_resolver.cpp
 	test_jit_transfer_schedule.cpp
 	test_machine_address.cpp
+	test_machine_address_range_index.cpp
 	test_machine_code_emitter.cpp
 	test_native_module_build.cpp
 	test_extension_bytes.cpp
 	test_clover_api.cpp
 	test_file_io.cpp
 	test_python_source_files.cpp
+	test_reference_map_table.cpp
 	test_result.cpp
 	test_attr.cpp
 	test_dict.cpp

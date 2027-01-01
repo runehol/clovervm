@@ -551,9 +551,10 @@ dictionary. Compilation can also leave a request pending.
 
 **Pending collection does not affect tier selection.** No call instruction,
 reservation stub, binder or transfer stub services a safepoint. Interpreted
-entry polls after initialization and any compilation. Generated code cannot
-yet service a poll. The interpreter polls on return or side exit with its
-frame restored and the result in the accumulator.
+entry polls after initialization and any compilation. AArch64 polls at
+[loop jumps](jit-reference-maps.md#first-executable-poll) before testing
+the condition. The interpreter polls on return or side exit with its frame restored
+and the result in the accumulator.
 
 Stage 4 introduces compiled entry and return polls. A proven non-allocating
 leaf can omit both. A straight-line leaf needs no polls. A looping leaf
@@ -924,23 +925,24 @@ record. Reload repaired values after re-entry.
 ### Lifetime of compiled code
 
 Each [`JitCodeObject`](../src/jit/jit_code_object.h) owns a frame layout
-and a [return-PC reference map table](../src/jit/reference_map_table.h).
+and a [return-PC reference map table](../src/runtime/reference_map_table.h).
 The table identifies roots within a known version. The [AArch64 emitter](../src/jit/aarch64_cfg_emitter.cpp)
-currently rejects instructions that require a reference map.
+binds maps for explicit polls and still rejects collecting calls.
 
-The proposed **weak PC index** identifies the version that owns the PC.
+The [VM lookup](jit-reference-map-lookup.md) returns the exact owner
+with the map. The index and cache hold borrowed pointers.
 **Each active compiled frame roots that exact
 `JitCodeObject`.** Use the current safepoint PC for the top
 compiled frame and the saved return PC for each suspended compiled caller.
 Mark that version even when the reference map contains no live values.
 This requires no dedicated frame slot.
 
-Give each `JitCodeObject` a strong reference to its source `CodeObject`
-for interpreter recovery. Extend the [JIT scanner](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/jit_code_object.h#L59-L68)
-to visit that reference alongside the tagged pool constants. The
+The [JIT scanner](../src/jit/jit_code_object.h) traces the stable source
+`CodeObject` used for interpreter recovery alongside the tagged pool
+constants. Synthetic code can omit the source. The
 [`CodeObject` scanner](../src/bytecode/code_object_strong_slots.h)
-already retains the installed version. The tracing collector can reclaim
-the cycle when it becomes unreachable.
+retains the installed version. [Lifetime tests](../tests/test_jit_code_object.cpp)
+verify that the collector can reclaim the unreachable cycle.
 
 **Each compiled caller strongly references the exact `JitCodeObject`
 targeted by each direct call.** Trace these references alongside the

@@ -217,7 +217,7 @@ MachineAddress::displacement_to(MachineAddress target) -> int64_t
 MachineAddress::aligned_displacement_to(
     MachineAddress target, uint8_t alignment_shift) -> int64_t
 MachineAddress::offset_within(uint8_t alignment_shift) -> size_t
-MachineAddress::bits_for_indirect_target() -> uintptr_t
+MachineAddress::bits() -> uintptr_t
 ```
 
 `offset_by` performs checked address advancement for fragment and slot layout.
@@ -230,8 +230,8 @@ host OS page size. For example, an AArch64 4 KiB page uses a shift of 12.
 `aligned_displacement_to` shifts both addresses down, computes a checked signed
 difference, and returns that difference scaled back to bytes. Specifying a
 shift makes a non-power-of-two alignment unrepresentable.
-`bits_for_indirect_target` exists only so a target macro assembler can
-materialize an absolute address before an indirect jump or call. The type has
+`bits()` exposes the full address for materializing indirect targets and
+for hashing and comparing PC cache keys. The type has
 no implicit pointer or integer conversion and no general arithmetic operators.
 
 Writable instruction destinations use `void *`. The generic finalizer computes

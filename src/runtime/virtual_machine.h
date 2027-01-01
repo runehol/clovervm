@@ -36,6 +36,7 @@
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
 #include "object_model/value_tags.h"
+#include "runtime/direct_mapped_pc_cache.h"
 #include "runtime/operator_dispatch.h"
 #include "runtime/ordering_op.h"
 #include "runtime/thread_state.h"
@@ -47,6 +48,7 @@ namespace cl
     namespace jit
     {
         class CodeCache;
+        class JitCodeObject;
         class AArch64Stubs;
     }  // namespace jit
     namespace gc
@@ -59,8 +61,18 @@ namespace cl
     class Dict;
     class Function;
     class List;
+    class ReferenceMapTable;
     struct NativeLibraryHandleCache;
     struct PublishedFrameState;
+
+    // Both pointers are borrowed. Only JIT maps have an owner to trace.
+    struct ReferenceMapLookup
+    {
+        const uint32_t *map = nullptr;
+        const jit::JitCodeObject *owner = nullptr;
+
+        bool operator==(const ReferenceMapLookup &) const = default;
+    };
 
     using SafepointCallbackForTesting =
         void (*)(void *context, ThreadState *thread, Value accumulator,
@@ -98,6 +110,33 @@ namespace cl
 
         ThreadState *get_default_thread() { return threads[0].get(); }
 
+        // The slab is borrowed from its owning code cache.
+        jit::CodeCacheSlab *lookup_code_cache_slab(MachineAddress pc) const
+        {
+            return code_cache_slabs_.lookup(pc);
+        }
+
+        // Borrowed until the JIT code object is reclaimed.
+        const jit::JitCodeObject *
+        lookup_jit_code_object(MachineAddress pc) const;
+
+        // A miss returns two null pointers, even inside compiled code.
+        ReferenceMapLookup lookup_reference_map(MachineAddress pc) const
+        {
+            return reference_map_cache_.lookup(pc, [this](MachineAddress key) {
+                return lookup_reference_map_uncached(key);
+            });
+        }
+
+        ReferenceMapLookup
+        lookup_reference_map_uncached(MachineAddress pc) const;
+
+        // Require exclusive VM access outside stack walks.
+        void publish_reference_maps(const ReferenceMapTable &table,
+                                    const jit::JitCodeObject *owner);
+        void unpublish_reference_maps(const ReferenceMapTable &table,
+                                      const jit::JitCodeObject *owner);
+
         ThreadState *make_new_thread();
         [[nodiscard]] Result<const jit::AArch64Stubs *, jit::JitCodeError>
         aarch64_stubs(ThreadState &thread);
@@ -126,13 +165,13 @@ namespace cl
         std::optional<TrustedHandlerMetadata>
         trusted_handler_metadata(TrustedHandlerTarget target) const;
 
-        SafepointRequests &safepoint_requests() { return safepoint_requests_; }
+        SafepointRequests &safepoint_requests() { return *safepoint_requests_; }
         void request_collection(CollectionKind kind);
-        void clear_safepoint_request() { safepoint_requests_.clear(); }
+        void clear_safepoint_request() { safepoint_requests_->clear(); }
         void start_forcing_safepoints(SafepointAction action)
         {
             forced_safepoint_action_ = action;
-            safepoint_requests_.request(action);
+            safepoint_requests_->request(action);
         }
         void stop_forcing_safepoints() { forced_safepoint_action_.reset(); }
         std::optional<SafepointAction> forced_safepoint_action() const
@@ -571,6 +610,20 @@ namespace cl
         void initialize_builtins(std::span<const std::wstring> argv);
         char *allocate_immortal(size_t n_bytes);
 
+        struct SafepointRequestsDeleter
+        {
+            void operator()(SafepointRequests *requests) const noexcept;
+        };
+
+        // Keep the mapped poll flag alive through thread and JIT cache
+        // teardown.
+        std::unique_ptr<SafepointRequests, SafepointRequestsDeleter>
+            safepoint_requests_;
+
+        // Slabs unregister before this index is destroyed.
+        jit::CodeCacheSlabIndex code_cache_slabs_;
+        DirectMappedPcCache<ReferenceMapLookup, 1024> reference_map_cache_;
+
         // Declared before the slab pool so immortal JIT mappings are destroyed
         // after every heap object and thread that may still refer to them.
         std::once_flag stubs_once_;
@@ -579,10 +632,9 @@ namespace cl
         std::vector<std::unique_ptr<jit::CodeCache>> jit_code_caches;
         // The slab pool outlives the allocators that use it.
         SlabPool slab_pool;
-        SafepointRequests safepoint_requests_;
         std::mutex immortal_allocator_mutex;
         std::unique_ptr<BumpHeap> immortal_allocator;
-        gc::CollectionPolicy collection_policy_{safepoint_requests_};
+        gc::CollectionPolicy collection_policy_{*safepoint_requests_};
         CollectionClock::time_point mutator_start_ = CollectionClock::now();
         BumpHeap old_heap{slab_pool, value_collectible_ptr_tag};
         // Thread exit leaves its allocations available to future collections.

@@ -3034,21 +3034,17 @@ The [JIT code object](../src/jit/jit_code_object.h) retains the compiled
 
 #### Frame visibility at safepoints
 
-Whenever the [root visitor](../src/memory/managed_frame_roots.h) can inspect
-a frame, its interpreter root slots must contain valid tagged values.
-Compiled entry skips the interpreter's `Enter` poll. Requests remain
-pending through compiled execution and the transition executor.
+The [root visitor](../src/memory/managed_frame_roots.h) scans tagged
+interpreter slots in interpreted frames. Compiled entry skips the
+interpreter's `Enter` poll. At a [compiled loop poll](jit-reference-maps.md#first-executable-poll)
+the exact PC selects a map of writable stack and saved register cells.
+Raw spills outside the map remain invisible to the collector.
 
 On normal return, the compiled callee has left the frame chain before the
 interpreter can service the request. On a side exit, the executor restores
 the captured values and clears padding and continuation slots before
 resuming the interpreter. In both cases raw spills are invisible to the
 interpreter root visitor.
-
-A [continuing compiled poll](jit-reference-maps.md#first-executable-poll)
-requires a walker that uses the compiled frame's reference map to select
-writable cells. Python calls from compiled code and return adapters remain
-separate work.
 
 ### Spill-slot frame layout
 
@@ -3706,9 +3702,7 @@ reported only `propext`, `Quot.sound` and `Classical.choice`.
   timing. For each backend, prove that instruction lowering respects those
   constraints, including preservation of recovery inputs when an instruction
   overwrites a reused operand.
-- **Runtime integration.** Continuing compiled safepoints need
-  [publication and scanning](jit-reference-maps.md#executable-integration)
-  of compiled frames. Compiled Python calls and return adapters
+- **Runtime integration.** Compiled Python calls and return adapters
   remain part of the [calling convention work](aarch64-jit-calling-convention.md#cross-engine-calls).
 - **Coverage and performance.** Extend generated testing from scanned
   problems to whole MachineSSA graphs. Measure compilation time and emitted

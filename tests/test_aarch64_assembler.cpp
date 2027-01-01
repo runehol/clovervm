@@ -1,6 +1,6 @@
 #include "jit/aarch64_assembler.h"
-#include "jit/machine_address_internal.h"
 #include "jit_code_cache_test_support.h"
+#include "runtime/machine_address_internal.h"
 
 #include <gtest/gtest.h>
 
@@ -426,6 +426,19 @@ namespace cl::jit
         EXPECT_EQ(0xf81f80c5, instruction_at(code, 6));
     }
 
+    TEST(AArch64Assembler, LoadsUnsignedByteAtPageBoundaries)
+    {
+        CacheAndPlatform fixture(16);
+        AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
+        assembler.ldrb(WRegister(16), XRegister(16));
+        assembler.ldrb(WRegister(5), xsp, 4095);
+        CodeAllocation allocation =
+            take_allocation(assembler.emitter().finalize(*fixture.cache));
+        const void *code = allocation.writable_code().data();
+        EXPECT_EQ(0x39400210u, instruction_at(code, 0));
+        EXPECT_EQ(0x397fffe5u, instruction_at(code, 1));
+    }
+
     TEST(AArch64Assembler, RelaxesNearAndFarConditionalBranches)
     {
         {
@@ -464,6 +477,46 @@ namespace cl::jit
                 (static_cast<uint32_t>((PaddingSize + 4) >> 2) & 0x3ffffffu);
             EXPECT_EQ(expected_branch, instruction_at(code, 1));
         }
+    }
+
+    TEST(AArch64Assembler, CompareAndBranchZeroSkipsRelaxedCallAndBranchesBack)
+    {
+        CacheAndPlatform fixture(16);
+        AArch64MacroAssembler a(AArch64ValuePoolMode::NearLiteral);
+        Label start = a.emitter().make_label();
+        Label resume = a.emitter().make_label();
+        a.emitter().resolve(start);
+        a.cbz(WRegister(16), resume);
+        a.bl(cl::detail::MachineAddressAccess::from_bits(0x1234000000005678));
+        a.emitter().resolve(resume);
+        a.cbz(WRegister(5), start);
+        a.cbnz(WRegister(7), start);
+        auto allocation = take_allocation(a.emitter().finalize(*fixture.cache));
+        const void *code = allocation.writable_code().data();
+        EXPECT_EQ(0x340000d0u, instruction_at(code, 0));  // cbz w16, +24
+        EXPECT_EQ(0xd63f0200u, instruction_at(code, 5));  // blr x16
+        EXPECT_EQ(0x34ffff45u, instruction_at(code, 6));  // cbz w5, -24
+        EXPECT_EQ(0x35ffff27u, instruction_at(code, 7));  // cbnz w7, -28
+    }
+
+    TEST(AArch64Assembler, RelaxesDistantCompareAndBranchZero)
+    {
+        constexpr size_t PaddingSize = 1024 * 1024;
+        CacheAndPlatform fixture(16, 2 * PaddingSize);
+        AArch64MacroAssembler a(AArch64ValuePoolMode::FarPageRelative);
+        Label target = a.emitter().make_label();
+        a.cbz(WRegister(7), target);
+        a.cbnz(WRegister(9), target);
+        std::vector<std::byte> padding(PaddingSize);
+        a.emitter().emit_bytes(padding.data(), padding.size());
+        a.emitter().resolve(target);
+        a.emit_ret();
+        auto allocation = take_allocation(a.emitter().finalize(*fixture.cache));
+        const void *code = allocation.writable_code().data();
+        EXPECT_EQ(0x35000047u, instruction_at(code, 0));  // cbnz w7, +8
+        EXPECT_EQ(0x14040003u, instruction_at(code, 1));  // b target
+        EXPECT_EQ(0x34000049u, instruction_at(code, 2));  // cbz w9, +8
+        EXPECT_EQ(0x14040001u, instruction_at(code, 3));  // b target
     }
 
     TEST(AArch64Assembler, RelocatesNearValuePoolLoad)
@@ -560,9 +613,10 @@ namespace cl::jit
             owner.emitter().add_value_to_constant_pool(Value::None());
 
         uint32_t instruction = 0;
-        MachineAddress pc = detail::MachineAddressAccess::from_bits(0x00001000);
+        MachineAddress pc =
+            cl::detail::MachineAddressAccess::from_bits(0x00001000);
         MachineAddress target =
-            detail::MachineAddressAccess::from_bits(0x00001100);
+            cl::detail::MachineAddressAccess::from_bits(0x00001100);
 
         AArch64BufferAssembler(&instruction)
             .emit_ldr_literal_immediate_19(XRegister(5), 8);
@@ -579,7 +633,7 @@ namespace cl::jit
 
         AArch64BufferAssembler(&instruction)
             .emit_adrp_page_immediate_21(XRegister(5), -4096);
-        target = detail::MachineAddressAccess::from_bits(0x00003000);
+        target = cl::detail::MachineAddressAccess::from_bits(0x00003000);
         AArch64Relocation(target_entry, AArch64RelocationKind::PageRelative21)
             .apply(&instruction, pc, target);
         EXPECT_EQ(0xb0000005, instruction);
@@ -587,7 +641,7 @@ namespace cl::jit
         AArch64BufferAssembler(&instruction)
             .emit_arithmetic_imm12(ArithmeticOp::Add, XRegister(5),
                                    XRegister(5), 24);
-        target = detail::MachineAddressAccess::from_bits(0x00002100);
+        target = cl::detail::MachineAddressAccess::from_bits(0x00002100);
         AArch64Relocation(target_entry, AArch64RelocationKind::PageOffset12)
             .apply(&instruction, pc, target);
         EXPECT_EQ(0x910460a5, instruction);
@@ -595,7 +649,7 @@ namespace cl::jit
         AArch64BufferAssembler(&instruction)
             .emit_load_store_unsigned_offset(LoadStoreOp::Load, XRegister(5),
                                              XRegister(5), 24);
-        target = detail::MachineAddressAccess::from_bits(0x00002100);
+        target = cl::detail::MachineAddressAccess::from_bits(0x00002100);
         AArch64Relocation(target_entry,
                           AArch64RelocationKind::PageOffset12Scaled8)
             .apply(&instruction, pc, target);
@@ -607,9 +661,9 @@ namespace cl::jit
         CacheAndPlatform fixture(16);
         AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
         AArch64Emitter &emitter = assembler.emitter();
-        assembler.b(detail::MachineAddressAccess::from_bits(0x10000010));
+        assembler.b(cl::detail::MachineAddressAccess::from_bits(0x10000010));
         assembler.bl(
-            detail::MachineAddressAccess::from_bits(0x1234000000005678));
+            cl::detail::MachineAddressAccess::from_bits(0x1234000000005678));
 
         CodeAllocation allocation =
             take_allocation(emitter.finalize(*fixture.cache));
@@ -622,12 +676,58 @@ namespace cl::jit
         EXPECT_EQ(0xd63f0200, instruction_at(code, 5));
     }
 
+    TEST(AArch64Assembler, PageAddressUsesArchitecturalPageOfInstruction)
+    {
+        using cl::detail::MachineAddressAccess;
+        constexpr int64_t Base = 0x1234000200000000;
+        constexpr int64_t Limit = int64_t{1} << 32;
+        const MachineAddress source =
+            MachineAddressAccess::from_bits(Base + 4092);
+        struct PageCase
+        {
+            int64_t offset;
+            uint32_t instruction;
+        };
+        // Byte distances differ from the displacement between page bases.
+        constexpr PageCase cases[] = {{-Limit, 0x90800005u},
+                                      {4096, 0xb0000005u},
+                                      {-1, 0xf0ffffe5u},
+                                      {Limit - 1, 0xf07fffe5u}};
+        for(const auto &[offset, instruction]: cases)
+        {
+            SCOPED_TRACE(offset);
+            auto target = MachineAddressAccess::from_bits(Base + offset);
+            auto page = AArch64Relaxation::page_address(XRegister(5), target);
+            ASSERT_EQ(4u, page.select(source, target));
+            uint32_t word;
+            page.encode(&word, source, target);
+            EXPECT_EQ(instruction, word);
+        }
+
+        for(int64_t offset: {-Limit - 1, Limit + 123})
+        {
+            SCOPED_TRACE(offset);
+            auto target = MachineAddressAccess::from_bits(Base + offset);
+            auto page = AArch64Relaxation::page_address(XRegister(5), target);
+            ASSERT_EQ(16u, page.select(source, target));
+            std::array<uint32_t, 4> code{};
+            page.encode(code.data(), source, target);
+            uintptr_t address = target.bits() & ~uintptr_t{4095};
+            for(unsigned i = 0; i < 4; ++i)
+            {
+                const uint32_t opcode = i == 0 ? 0xd2800005u : 0xf2800005u;
+                const uint32_t part = (address >> (16 * i)) & 0xffffu;
+                EXPECT_EQ(opcode | (i << 21) | (part << 5), code[i]);
+            }
+        }
+    }
+
     TEST(AArch64Assembler, SelectsCallEncodingAtDisplacementLimits)
     {
         constexpr uintptr_t Base = 0x10000000;
         constexpr int64_t Limit = 128 * 1024 * 1024;
         const MachineAddress source =
-            detail::MachineAddressAccess::from_bits(Base);
+            cl::detail::MachineAddressAccess::from_bits(Base);
         struct CallCase
         {
             int64_t displacement;
@@ -642,7 +742,7 @@ namespace cl::jit
             const uintptr_t target_bits = static_cast<uintptr_t>(
                 static_cast<int64_t>(Base) + call_case.displacement);
             const MachineAddress target =
-                detail::MachineAddressAccess::from_bits(target_bits);
+                cl::detail::MachineAddressAccess::from_bits(target_bits);
             auto call = AArch64Relaxation::call(target, XRegister(16));
             ASSERT_EQ(call_case.size, call.select(source, target));
 

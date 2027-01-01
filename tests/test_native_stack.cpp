@@ -7,12 +7,67 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
 
 using namespace cl;
+
+TEST(NativeStack, ReferenceMapRewritesOnlySelectedCells)
+{
+    test::VmTestContext context;
+    ThreadState &thread = *context.thread();
+    ThreadState::ActivationScope activation(&thread);
+    TValue<Float> original(thread.make_object_value<Float>(1));
+    TValue<Float> replacement(thread.make_object_value<Float>(2));
+    Value stack[100];
+    Value *fp = stack + 96;
+    auto &save = thread.transition_execution_context();
+    auto words = save.register_file();
+    const uint32_t bitmap[] = {1u | (1u << 31), 1u, 0, 1u};
+    constexpr size_t last_gpr =
+        jit::TransitionExecutionContext::GprSlotCount - 1;
+    constexpr uint32_t mask = 1u | (1u << last_gpr);
+
+    for(bool stack_roots: {false, true})
+    {
+        for(bool register_roots: {false, true})
+        {
+            std::ranges::fill(stack, original.raw_value());
+            std::ranges::fill(words,
+                              std::bit_cast<uint64_t>(original.raw_value()));
+            ReferenceMapView map{3, register_roots ? mask : 0, {}};
+            if(stack_roots)
+                map.stack_bitmap = bitmap;
+            unsigned visited = 0;
+            visit_reference_map_root_slots(
+                map, fp, save.saved_gprs(), [&](HeapReferenceSlot slot) {
+                    ++visited;
+                    EXPECT_EQ(original.extract(), slot.load_pointer());
+                    slot.rewrite_pointer(replacement.extract());
+                });
+            EXPECT_EQ(visited,
+                      (stack_roots ? 4u : 0u) + (register_roots ? 2u : 0u));
+            for(int i = -96; i <= 3; ++i)
+            {
+                bool selected =
+                    stack_roots && (i == 3 || i == -28 || i == -29 || i == -93);
+                EXPECT_EQ(fp[i], selected ? replacement.raw_value()
+                                          : original.raw_value());
+            }
+            for(size_t i = 0; i < words.size(); ++i)
+            {
+                bool selected = register_roots && (i == 0 || i == last_gpr);
+                EXPECT_EQ(words[i], std::bit_cast<uint64_t>(
+                                        selected ? replacement.raw_value()
+                                                 : original.raw_value()));
+            }
+        }
+    }
+}
 
 TEST(NativeStack, RewritesBothFramesAndSkipsPadding)
 {
@@ -57,7 +112,7 @@ TEST(NativeStack, RewritesBothFramesAndSkipsPadding)
     NativeStackWalk walk{inner, &cl_interpreter_marker,
                          reinterpret_cast<uintptr_t>(stack)};
     unsigned visited = 0;
-    visit_native_stack_root_slots(walk, [&](HeapReferenceSlot slot) {
+    visit_native_stack_root_slots(thread, walk, [&](HeapReferenceSlot slot) {
         ++visited;
         if(slot.load_pointer() == original.extract())
             slot.rewrite_pointer(replacement.extract());
@@ -75,21 +130,52 @@ TEST(NativeStack, RewritesBothFramesAndSkipsPadding)
     }
 }
 
+TEST(NativeStack, AssociatesEachReturnPcWithItsCaller)
+{
+    alignas(FrameAlignmentBytes) Value stack[12]{};
+    Value *inner = stack + 2;
+    Value *middle = stack + 6;
+    Value *outer = stack + 10;
+    inner[0] = encode_frame_payload_ptr(middle);
+    inner[1] = encode_frame_payload_ptr(&cl_recursive_return);
+    middle[0] = encode_frame_payload_ptr(outer);
+    middle[1] = encode_frame_payload_ptr(&cl_interpreter_resume);
+    outer[0] = encode_frame_payload_ptr(std::end(stack));
+    outer[1] = encode_frame_payload_ptr(&cl_outermost_return);
+
+    NativeStackWalk walk{inner, &cl_interpreter_marker,
+                         reinterpret_cast<uintptr_t>(stack)};
+    const char *sites[] = {&cl_interpreter_marker, &cl_recursive_return,
+                           &cl_interpreter_resume};
+    size_t count = 0;
+    walk.visit_frames(
+        [&](Value *fp, const char *site, const Value *lower, Value *previous) {
+            ASSERT_LT(count, std::size(sites));
+            EXPECT_EQ(inner + 4 * count, fp);
+            EXPECT_EQ(sites[count], site);
+            EXPECT_EQ(fp != middle, NativeStackWalk::is_interpreter_pc(site));
+            EXPECT_EQ(fp - 2, lower);
+            EXPECT_EQ(fp == outer ? std::end(stack) : fp + 4, previous);
+            ++count;
+        });
+    EXPECT_EQ(count, 3u);
+}
+
 TEST(NativeStackDeathTest, RejectsBrokenLinks)
 {
     alignas(FrameAlignmentBytes) Value record[4];
     record[1] = encode_frame_payload_ptr(&cl_recursive_return);
     NativeStackWalk walk{record, &cl_recursive_return,
                          reinterpret_cast<uintptr_t>(record)};
-    auto visit = [](Value *, const Value *, const Value *) {};
+    auto visit = [](Value *, const char *, const Value *, const Value *) {};
     record[0] = encode_frame_payload_ptr(record);
-    EXPECT_DEATH(walk.visit_interpreted_frames(visit), "");
+    EXPECT_DEATH(walk.visit_frames(visit), "");
     // A readable, terminating record that fails only the alignment check.
     NativeFrameRecord terminal{std::end(record), &cl_outermost_return};
     auto *misaligned = reinterpret_cast<std::byte *>(record) + 1;
     std::memcpy(misaligned, &terminal, sizeof(terminal));
     walk.fp = reinterpret_cast<Value *>(misaligned);
-    EXPECT_DEATH(walk.visit_interpreted_frames(visit), "");
+    EXPECT_DEATH(walk.visit_frames(visit), "");
 }
 
 TEST(NativeStack, CountsOnlyCallsDiscardedBeforeTheCatchingFrame)

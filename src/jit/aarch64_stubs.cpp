@@ -2,8 +2,9 @@
 #include "builtin_types/float.h"
 #include "jit/aarch64_assembler.h"
 #include "jit/aarch64_jit_registers.h"
-#include "jit/machine_address_internal.h"
+#include "jit/aarch64_transition.h"
 #include "object_model/class_object.h"
+#include "runtime/machine_address_internal.h"
 #include "runtime/thread_state.h"
 #include <cstring>
 
@@ -18,29 +19,26 @@ namespace cl::jit
             return CodeCache(std::move(memory), page_size);
         }
 
-        // The transition register file is idle in managed code. box_float
-        // can request collection but cannot poll, collect or reenter the VM.
-        // These are untraced saves, valid only across that leaf runtime call.
+        // LR, X1-X15, D0-D7 and D16-D29. box_float can request collection
+        // but cannot poll, collect or reenter while these saves are untraced.
+        constexpr int BoxSaveBytes = (16 + 8 + 14) * 8;
+        static_assert(BoxSaveBytes % 16 == 0);
+
         void transfer_callers(AArch64MacroAssembler &a, LoadStoreOp op)
         {
-            static_assert(ThreadState::transition_execution_context_offset() ==
-                          0);
-            static_assert(TransitionExecutionContext::register_file_offset() ==
-                          0);
-            static_assert(TransitionExecutionContext::RegisterFileSlotCount >=
-                          62);
-            constexpr XRegister thread = AArch64ThreadStateRegister;
-            // Slot zero is free since X0 is the result. Use it for the stub LR.
-            a.emit_load_store_pair(op, XRegister(30), XRegister(1), thread, 0);
+            // X0 carries the result. Save LR in its place.
+            a.emit_load_store_pair(op, XRegister(30), XRegister(1), xsp, 0);
             for(int i = 2; i < 16; i += 2)
-                a.emit_load_store_pair(op, XRegister(i), XRegister(i + 1),
-                                       thread, i * 8);
+                a.emit_load_store_pair(op, XRegister(i), XRegister(i + 1), xsp,
+                                       i * 8);
+            int offset = 16 * 8;
             for(int i = 0; i < 30; i += 2)
             {
                 if(i >= 8 && i < 16)
                     continue;  // D8-D15 are callee-saved.
-                a.emit_load_store_pair(op, DRegister(i), DRegister(i + 1),
-                                       thread, (32 + i) * 8);
+                a.emit_load_store_pair(op, DRegister(i), DRegister(i + 1), xsp,
+                                       offset);
+                offset += 16;
             }
         }
 
@@ -99,11 +97,58 @@ namespace cl::jit
             a.emitter().emit_bytes(words, sizeof(words));
 
             a.emitter().resolve(slow);
+            a.emit_arithmetic_imm12(ArithmeticOp::Sub, xsp, xsp, BoxSaveBytes);
             transfer_callers(a, LoadStoreOp::Store);
             a.mov(result, ts);
-            a.bl(detail::MachineAddressAccess::from_pointer(
+            a.bl(cl::detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&box_float)));
             transfer_callers(a, LoadStoreOp::Load);
+            a.emit_arithmetic_imm12(ArithmeticOp::Add, xsp, xsp, BoxSaveBytes);
+            a.emit_ret();
+        }
+
+        // Save every allocator-visible register at its architectural index.
+        // Even callee-saved GPRs must reload any pointers rewritten by GC.
+        void transfer_poll_registers(AArch64MacroAssembler &a, LoadStoreOp op)
+        {
+            static_assert(ThreadState::transition_execution_context_offset() ==
+                          0);
+            static_assert(TransitionExecutionContext::register_file_offset() ==
+                          0);
+            static_assert(TransitionExecutionContext::GprSlotCount ==
+                          AArch64TransitionSIMDBase);
+            constexpr XRegister thread = AArch64ThreadStateRegister;
+            for(int i = 0; i < 16; i += 2)
+                a.emit_load_store_pair(op, XRegister(i), XRegister(i + 1),
+                                       thread, i * 8);
+            for(int i: {19, 22, 26})
+                a.emit_load_store_pair(op, XRegister(i), XRegister(i + 1),
+                                       thread, i * 8);
+            for(int i: {24, 28})
+                a.emit_load_store_unsigned_offset(op, XRegister(i), thread,
+                                                  i * 8);
+            for(int i = 0; i < 30; i += 2)
+            {
+                if(i >= 8 && i < 16)
+                    continue;
+                a.emit_load_store_pair(op, DRegister(i), DRegister(i + 1),
+                                       thread,
+                                       (AArch64TransitionSIMDBase + i) * 8);
+            }
+        }
+
+        void poll_safepoint(ThreadState *thread) { thread->poll_safepoint(); }
+
+        void emit_poll(AArch64MacroAssembler &a)
+        {
+            // The saved LR identifies the compiled caller's exact map.
+            a.push_frame_record();
+            transfer_poll_registers(a, LoadStoreOp::Store);
+            a.mov(XRegister(0), AArch64ThreadStateRegister);
+            a.bl(cl::detail::MachineAddressAccess::from_pointer(
+                reinterpret_cast<const void *>(&poll_safepoint)));
+            transfer_poll_registers(a, LoadStoreOp::Load);
+            a.pop_frame_record();
             a.emit_ret();
         }
     }  // namespace
@@ -125,7 +170,12 @@ namespace cl::jit
     {
         AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
         emit_box_f64(assembler, thread);
-        box_f64_ = CL_TRY(publish(assembler));
+        const MachineAddress box_f64 = CL_TRY(publish(assembler));
+
+        AArch64MacroAssembler poll_assembler(AArch64ValuePoolMode::NearLiteral);
+        emit_poll(poll_assembler);
+        const MachineAddress poll = CL_TRY(publish(poll_assembler));
+        entries_ = AArch64StubEntries{box_f64, poll};
         return Result<void, JitCodeError>::ok();
     }
 }  // namespace cl::jit

@@ -700,7 +700,7 @@ namespace
                 EXPECT_TRUE(pool.contains_active_address_for_testing(large));
                 ASSERT_EQ(1u,
                           pending.erase(reinterpret_cast<HeapObject *>(slot)));
-                destroy_stable_object(slot);
+                destroy_stable_object(&vm, slot);
             });
             EXPECT_TRUE(pending.empty());
         }
@@ -719,7 +719,7 @@ namespace
         std::unordered_set<HeapObject *> pending{live, replacement};
         selected.sweep([&](char *slot) {
             ASSERT_EQ(1u, pending.erase(reinterpret_cast<HeapObject *>(slot)));
-            destroy_stable_object(slot);
+            destroy_stable_object(&vm, slot);
         });
         EXPECT_TRUE(pending.empty());
         EXPECT_FALSE(pool.contains_active_address_for_testing(live));

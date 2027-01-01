@@ -210,8 +210,6 @@ add_library(libclovervm_objects OBJECT
     jit/physical_location.h
     jit/resolved_location.h
     jit/reference_map.h
-    jit/reference_map_table.cpp
-    jit/reference_map_table.h
     jit/allocation_target.h
     jit/regalloc/allocation_state.cpp
     jit/regalloc/allocation_state.h
@@ -312,8 +310,6 @@ add_library(libclovervm_objects OBJECT
     jit/jit_code_object.cpp
     jit/jit_code_object.h
     jit/code_cache_types.h
-    jit/machine_address.h
-    jit/machine_address_internal.h
     jit/machine_code_emitter.h
     jit/machine_ssa_lowering.cpp
     jit/machine_ssa_lowering.h
@@ -345,7 +341,11 @@ add_library(libclovervm_objects OBJECT
     jit/use_lists.h
     runtime/interpreter.cpp
     runtime/interpreter.h
+    runtime/machine_address.h
+    runtime/machine_address_internal.h
     runtime/native_stack.h
+    runtime/reference_map_table.cpp
+    runtime/reference_map_table.h
     builtin_types/bool.cpp
     builtin_types/bool.h
     bootstrap/builtins.cpp

@@ -4,17 +4,17 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Accepted |
-| Implementation | Stages 1–3 implemented in [#357](https://github.com/runehol/clovervm/pull/357). Stage 4 is planned. |
+| Implementation | Stages 1–3 implemented in [#357](https://github.com/runehol/clovervm/pull/357). Stage 4 is in progress. |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
-| Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns walking and unwinding. The JIT owns compiled frames, maps and recovery. |
+| Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns map lookup, walking and unwinding. The JIT owns compiled frames, map emission and recovery. |
 | Validated against | [Linux CI at `1f3fba7b`](https://github.com/runehol/clovervm/actions/runs/53061180438) and macOS ARM64 recovery tests at `8475550f` (2027-01-01) |
 | Supersedes | N/A |
 
 **The interpreter and AArch64 JIT now share the native stack.** The
 [calling convention](single-stack-interpreter.md) also applies to x86-64
-interpreter-only builds. Compiled code returns or side-exits before the
-interpreter services a pending collection. [Stage 4](#4-enable-compiled-safepoints-and-direct-calls)
-will allow collection with compiled frames on the stack.
+interpreter-only builds. AArch64 loops can now service a pending collection
+and resume the same compiled activation. [Stage 4](#4-enable-compiled-safepoints-and-direct-calls)
+also covers static adapters and direct managed calls.
 
 | Scope | Status |
 |---|---|
@@ -144,11 +144,43 @@ predates that additional test.
 
 ## 4. Enable compiled safepoints and direct calls
 
-- [ ] Emit reference maps and index machine PCs weakly. Trace each active
-  `JitCodeObject` and its source.
-- [ ] Implement compiled polling with writable roots and a preserved
-  return address. Inspect a straight-line non-allocating leaf for zero
-  polls and a looping leaf for backedge polls only.
+- [x] Move the [reference map table, builder and reader](jit-reference-map-lookup.md#implementation-plan)
+  into the runtime for both JIT-enabled and interpreter-only builds.
+- [x] Implement the [shared range index](jit-reference-map-lookup.md#shared-executable-range-lookup).
+  Use it in the VM to locate JIT code cache slabs by PC.
+- [x] Use the same index in each slab to locate a `JitCodeObject` by PC.
+  Remove the object from its slab before freeing its metadata.
+- [x] Connect uncached JIT reference map lookup. Keep compiled code
+  resolution reusable for future exception table lookup.
+- [x] Add the VM's direct-mapped reference map cache. Keep lookups read-only
+  throughout stack walks. Require exclusive access to publish and
+  unpublish entries. Verify that tombstones preserve colliding maps.
+- [x] Return the exact borrowed `JitCodeObject` alongside a JIT map on
+  both lookup paths. Allow maps without an owner in the cache.
+- [x] Scan selected stack and saved GPR cells in place. Verify writable
+  repair and untouched gaps in [scanner tests](../tests/test_native_stack.cpp).
+- [x] Pair each native FP with its own PC. During collection skip unmapped
+  frames, scan ownerless maps and visit the exact stable JIT owner even
+  for an empty map. Verify [synthetic walks](../tests/test_jit_code_object.cpp).
+- [ ] Check the linked static adapter range before slab lookup. Verify
+  adapter lookup on both ports without JIT slabs.
+- [ ] Use static intrinsic and extension adapters on both ports. Verify
+  writable roots across native re-entry and exceptional returns.
+- [x] Emit maps for compiled polls and trace the source `CodeObject`
+  from its compiled version. Verify [collection of the unreachable
+  cycle](../tests/test_jit_code_object.cpp).
+- [x] Publish the [shared AArch64 poll stub](aarch64-jit-calling-convention.md#shared-poll-stub).
+  Verify register preservation and [moving collection through a generated
+  caller](../tests/test_aarch64_execution.cpp), including owner tracing
+  and repair of caller-saved, callee-saved and stack roots.
+- [x] Emit explicit AArch64 `PollWithRefMap` instructions. Verify exact
+  continuations after relaxation and pool retry, the clear and pending
+  paths, and return of a relocated parameter after full collection.
+- [x] Insert polls at all three [loop jumps](../src/jit/core_bytecode_translator.cpp).
+  [Execution tests](../tests/test_aarch64_execution.cpp) verify a frameless
+  identity function, relocation on taken and fall-through loop jumps,
+  and recovery of relocated aliases on a subsequent side exit.
+- [ ] Add entry and return polls for compiled non-leaf functions.
 - [ ] Run the [code lifetime test](single-stack-interpreter.md#verification).
   Replace a suspended version and collect at a compiled safepoint. Check
   that its PC still resolves until the version becomes unreachable.

@@ -196,9 +196,9 @@ by itself make that value visible to the collector.
 
 The [emitter](../src/jit/aarch64_cfg_emitter.cpp) decides whether to
 build a frame while validating the allocated Machine graph. A nonempty
-stack area, explicit stack access, helper call (including `BoxF64`) or
-side exit requires a frame. Both constant-pool layouts use the same
-decision. Calls with reference maps and compiled polls are still rejected.
+stack area, explicit stack access, helper call (including `BoxF64`),
+poll or side exit requires a frame. Both constant-pool layouts use the
+same decision. Collecting calls remain unsupported.
 
 Framed functions save `x29` and `x30` on entry. Both `Return` and
 `BareReturn` restore the pair before `ret`. A register-only leaf returns
@@ -217,11 +217,29 @@ The young allocation cursor already carries the collectible pointer tag.
 One Float consumes exactly one granule, so equal bounds mean refill.
 
 On exhaustion the stub saves LR and the allocator-visible caller-save
-registers in the thread's idle transition register file, calls `box_float`
+registers in 304 bytes on the native stack, calls `box_float`
 with `x0 = x25`, and restores the saved state including `d0`. This helper
 can request GC but cannot collect, poll, raise or reenter. The saved words
 are untraced. Introducing a safepoint here would require publishing and
 repairing all live roots before resuming.
+
+## Shared poll stub
+
+The VM publishes [one poll stub](../src/jit/aarch64_stubs.cpp) alongside
+the boxing stub. A framed caller supplies the thread in `x25` and calls
+the stub at a site with an exact continuation map. The stub pushes
+`x29` and `x30` as a frame record. That record links the stack walker to
+the caller's FP and map, even when the assembler expands the call to
+a far `blr`. The caller preserves its own incoming link separately.
+
+The stub saves all allocator-visible registers in the thread's transition
+register file before passing the thread in `x0` to the runtime. GPRs use
+their architectural indices. The low 64 bits of each allocatable SIMD
+register use the corresponding index in the SIMD area. The stub reloads
+the entire saved set after `ThreadState::poll_safepoint()`, including
+callee-saved GPRs that may contain relocated pointers. There is no result
+register. Scratch registers and NZCV may change. The register file must
+remain available exclusively to this poll until restoration finishes.
 
 ## Cross-Engine Calls
 
@@ -265,12 +283,13 @@ marker and dispatch state. Caller cleanup works for every supported arity.
 ## Safepoints and Side Exits
 
 Interpreted `Enter` polls after initializing the frame. Compiled entry
-bypasses that instruction. Today a request waits for a poll after return
-or recovery. On a side exit, the transition executor restores the logical
-frame state and clears below-FP padding and continuation slots omitted
-from the snapshot before the interpreter can poll.
+bypasses that instruction. A pending request can be serviced at a compiled
+loop jump, on interpreter return or after recovery. On a side exit,
+the transition executor restores the logical frame state and clears
+below-FP padding and continuation slots omitted from the snapshot
+before the interpreter can poll.
 
-The [proposed compiled poll](jit-reference-maps.md#first-executable-poll)
+The [explicit IR poll](jit-reference-maps.md#executable-integration)
 uses the reference map for its machine continuation and resumes in the
 same activation. A failed call guard uses its own snapshot to reconstruct
 the interpreter state. The two operations have independent metadata.

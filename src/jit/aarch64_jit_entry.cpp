@@ -1,7 +1,7 @@
 #include "jit/aarch64_jit_entry.h"
 
 #include "bytecode/code_object.h"
-#include "jit/machine_address_internal.h"
+#include "runtime/machine_address_internal.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -29,7 +29,7 @@ namespace cl::jit
     {
         template <typename Thunk> MachineAddress thunk_address(Thunk thunk)
         {
-            return detail::MachineAddressAccess::from_pointer(
+            return cl::detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(thunk));
         }
     }  // namespace
@@ -60,17 +60,17 @@ namespace cl::jit
         }
 #else
         (void)logical_arity;
-        return detail::MachineAddressAccess::from_bits(0);
+        return cl::detail::MachineAddressAccess::from_bits(0);
 #endif
     }
 
     MachineAddress aarch64_jit_side_exit_target()
     {
 #if defined(__aarch64__)
-        return detail::MachineAddressAccess::from_pointer(
+        return cl::detail::MachineAddressAccess::from_pointer(
             reinterpret_cast<const void *>(&cl_aarch64_jit_side_exit));
 #else
-        return detail::MachineAddressAccess::from_bits(0);
+        return cl::detail::MachineAddressAccess::from_bits(0);
 #endif
     }
 

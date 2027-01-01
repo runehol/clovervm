@@ -28,6 +28,14 @@ namespace cl::jit
     public:
         static constexpr size_t RegisterFileSlotCount = 64;
 
+        static constexpr size_t GprSlotCount = 32;
+        using SavedGprSpan = std::span<uint64_t, GprSlotCount>;
+
+        SavedGprSpan saved_gprs()
+        {
+            return std::span(register_file_).first<GprSlotCount>();
+        }
+
         std::span<uint64_t> register_file() { return register_file_; }
         std::span<const uint64_t> register_file() const
         {

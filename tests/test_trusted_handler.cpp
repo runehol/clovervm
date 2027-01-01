@@ -198,8 +198,10 @@ namespace
     Value check_published_caller(ThreadState *thread, Value)
     {
         Value code = Value::not_present();
-        NativeStackWalk::from_native_safepoint().visit_interpreted_frames(
-            [&](Value *fp, const Value *, const Value *) {
+        NativeStackWalk::from_native_safepoint().visit_frames(
+            [&](Value *fp, const char *site, const Value *, const Value *) {
+                if(!NativeStackWalk::is_interpreter_pc(site))
+                    return;
                 if(code.is_not_present())
                     code = fp[FrameHeaderCodeObjectOffset];
             });

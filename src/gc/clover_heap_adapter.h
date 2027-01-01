@@ -23,13 +23,13 @@ namespace cl::gc
 
     // Stable slots retire in slab order. Destructors cannot rely on other
     // managed objects still being alive.
-    inline void destroy_stable_object(char *slot)
+    inline void destroy_stable_object(VirtualMachine *vm, char *slot)
     {
         auto *object = reinterpret_cast<HeapObject *>(slot);
         const auto &descriptor =
             native_layout_descriptor_for(object->native_layout_id());
         if(descriptor.destroy)
-            descriptor.destroy(object);
+            descriptor.destroy(vm, object);
     }
 
     enum class CopyDestination

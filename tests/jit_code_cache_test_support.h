@@ -2,7 +2,7 @@
 #define CL_TESTS_JIT_CODE_CACHE_TEST_SUPPORT_H
 
 #include "jit/code_cache.h"
-#include "jit/machine_address_internal.h"
+#include "runtime/machine_address_internal.h"
 
 #include <cassert>
 #include <cstddef>
@@ -37,15 +37,15 @@ namespace cl::jit::test_support
         MachineAddress executable_address_at(size_t offset) const override
         {
             assert(offset <= size_);
-            return detail::MachineAddressAccess::from_bits(machine_base_ +
-                                                           offset);
+            return cl::detail::MachineAddressAccess::from_bits(machine_base_ +
+                                                               offset);
         }
 
         MachineAddress data_address_at(size_t offset) const override
         {
             assert(offset <= size_);
-            return detail::MachineAddressAccess::from_bits(machine_base_ +
-                                                           offset);
+            return cl::detail::MachineAddressAccess::from_bits(machine_base_ +
+                                                               offset);
         }
 
         Result<void, JitCodeError> commit(size_t code_offset, size_t code_size,

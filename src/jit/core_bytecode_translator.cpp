@@ -808,6 +808,7 @@ namespace cl::jit
 
             case Bytecode::LoopJump:
                 loop_jump_sources_.push_back(bytecode_block.id());
+                builder_.emplace_instruction<PollInstruction>(block);
                 [[fallthrough]];
             case Bytecode::Jump:
                 {
@@ -823,6 +824,7 @@ namespace cl::jit
             case Bytecode::LoopJumpIfTrue:
             case Bytecode::LoopJumpIfFalse:
                 loop_jump_sources_.push_back(bytecode_block.id());
+                builder_.emplace_instruction<PollInstruction>(block);
                 [[fallthrough]];
             case Bytecode::JumpIfTrue:
             case Bytecode::JumpIfFalse:

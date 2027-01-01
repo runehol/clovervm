@@ -63,7 +63,7 @@ namespace cl
         // Exercise a poll without scheduling any work.
         void request_poll_for_testing() { request(SafepointAction::TestPoll); }
 
-        std::atomic<bool> *pending_address_for_testing() { return &pending_; }
+        std::atomic<bool> *pending_address() { return &pending_; }
 
     private:
         std::atomic<bool> pending_{false};

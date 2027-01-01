@@ -18,7 +18,7 @@ namespace cl
         assert(next_shape.extract() != nullptr);
     }
 
-    void Shape::destroy(HeapObject *obj)
+    void Shape::destroy(VirtualMachine *, HeapObject *obj)
     {
         assert(obj->native_layout_id() == native_layout);
         Shape *shape = static_cast<Shape *>(obj);

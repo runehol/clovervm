@@ -1,10 +1,11 @@
 #ifndef CL_JIT_AARCH64_CFG_EMITTER_H
 #define CL_JIT_AARCH64_CFG_EMITTER_H
 
+#include "jit/aarch64_stubs.h"
 #include "jit/code_cache.h"
 #include "jit/machine_code_emitter.h"
 #include "jit/reference_map.h"
-#include "jit/reference_map_table.h"
+#include "runtime/reference_map_table.h"
 
 #include <span>
 #include <vector>
@@ -24,7 +25,8 @@ namespace cl::jit
     class ReferenceMapBindings
     {
     public:
-        void bind(AArch64MacroAssembler &assembler, ReferenceMapId id);
+        void bind(AArch64MacroAssembler &assembler, Label continuation,
+                  ReferenceMapId id);
 
         [[nodiscard]] Result<ReferenceMapTable, JitCodeError>
         finalize(const ControlFlowGraph &graph,
@@ -44,7 +46,8 @@ namespace cl::jit
     struct AArch64RuntimeTargets
     {
         MachineAddress side_exit_thunk;
-        MachineAddress box_f64;
+        AArch64StubEntries stubs;
+        MachineAddress safepoint_pending;
     };
 
     [[nodiscard]] Result<PublishedCode, JitCodeError>

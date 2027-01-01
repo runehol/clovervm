@@ -1,6 +1,6 @@
-#include "jit/machine_address_internal.h"
 #include "jit/machine_code_emitter.h"
 #include "jit_code_cache_test_support.h"
+#include "runtime/machine_address_internal.h"
 
 #include <gtest/gtest.h>
 
@@ -88,9 +88,8 @@ namespace cl::jit
                        MachineAddress target) const
             {
                 observation_->write_pointer = write_pointer;
-                observation_->instruction_pc =
-                    instruction_pc.bits_for_indirect_target();
-                observation_->target = target.bits_for_indirect_target();
+                observation_->instruction_pc = instruction_pc.bits();
+                observation_->target = target.bits();
                 *static_cast<uint8_t *>(write_pointer) = 0xcc;
             }
 
@@ -153,7 +152,7 @@ namespace cl::jit
 
         emitter.emit_relaxation(TestRelaxation(target, 5));
         emitter.emit_relaxation(TestRelaxation(
-            detail::MachineAddressAccess::from_bits(0x10000004), 1));
+            cl::detail::MachineAddressAccess::from_bits(0x10000004), 1));
         emitter.resolve(target);
 
         CodeAllocation allocation =
@@ -198,14 +197,13 @@ namespace cl::jit
 
         EXPECT_EQ(0xcc, *reinterpret_cast<uint8_t *>(
                             allocation.writable_code().data()));
-        EXPECT_EQ(allocation.code.execute_address().bits_for_indirect_target(),
+        EXPECT_EQ(allocation.code.execute_address().bits(),
                   observation.instruction_pc);
         EXPECT_NE(reinterpret_cast<uintptr_t>(observation.write_pointer),
                   observation.instruction_pc);
-        EXPECT_EQ(allocation.constant_pool_address()
-                      .offset_by(sizeof(Value))
-                      .bits_for_indirect_target(),
-                  observation.target);
+        EXPECT_EQ(
+            allocation.constant_pool_address().offset_by(sizeof(Value)).bits(),
+            observation.target);
         EXPECT_EQ(Value::None(), pool_values(allocation)[0]);
         EXPECT_EQ(Value::True(), pool_values(allocation)[1]);
     }
@@ -239,8 +237,7 @@ namespace cl::jit
 
         CodeAllocation allocation =
             take_allocation(emitter.finalize(*fixture.cache));
-        uintptr_t pool_address =
-            allocation.constant_pool_address().bits_for_indirect_target();
+        uintptr_t pool_address = allocation.constant_pool_address().bits();
 
         EXPECT_EQ(2u, pool_values(allocation).size());
         EXPECT_EQ(pool_address, first_observation.target);
@@ -286,8 +283,7 @@ namespace cl::jit
         CodeAllocation allocation =
             take_allocation(emitter.finalize(*fixture.cache));
         std::span<std::byte> pool = allocation.constant_pool();
-        uintptr_t pool_address =
-            allocation.constant_pool_address().bits_for_indirect_target();
+        uintptr_t pool_address = allocation.constant_pool_address().bits();
 
         EXPECT_EQ(2u, emitter.tagged_value_count());
         EXPECT_EQ(26u, pool.size());

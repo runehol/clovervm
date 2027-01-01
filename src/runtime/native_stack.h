@@ -49,8 +49,13 @@ namespace cl
                 reinterpret_cast<uintptr_t>(frame) + sizeof(NativeFrameRecord)};
         }
 
-        template <typename Visitor>
-        void visit_interpreted_frames(Visitor &&visitor) const
+        static bool is_interpreter_pc(const char *site)
+        {
+            return site == &cl_interpreter_marker ||
+                   site == &cl_interpreter_resume;
+        }
+
+        template <typename Visitor> void visit_frames(Visitor &&visitor) const
         {
             Value *current = fp;
             const char *site = pc;
@@ -69,10 +74,8 @@ namespace cl
                 if(previous < address + sizeof(record))
                     std::abort();
 
-                if(site == &cl_interpreter_marker ||
-                   site == &cl_interpreter_resume)
-                    visitor(current, reinterpret_cast<const Value *>(lower),
-                            record.previous);
+                visitor(current, site, reinterpret_cast<const Value *>(lower),
+                        record.previous);
 
                 // The saved PC identifies the caller. Recursive entry is
                 // ordinary native code. Only the outermost entry ends the walk.

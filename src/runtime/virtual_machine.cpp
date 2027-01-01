@@ -53,6 +53,8 @@
 #include "import_system/native_extension_loader_internal.h"
 #include "jit/aarch64_stubs.h"
 #include "jit/code_cache.h"
+#include "jit/code_cache_slab.h"
+#include "jit/jit_code_object.h"
 #include "jit/jit_config.h"
 #include "memory/bump_heap.h"
 #include "memory/managed_frame_roots.h"
@@ -66,12 +68,14 @@
 #include "object_model/slot_dict.h"
 #include "object_model/static_method.h"
 #include "object_model/typed_value.h"
+#include "platform/virtual_memory.h"
 #include "runtime/exception_object.h"
 #include "runtime/exception_propagation.h"
 #include "runtime/fatal.h"
 #include "runtime/operator_walk.h"
 #include "runtime/os_error.h"
 #include "runtime/protocol_helper_functions.h"
+#include "runtime/reference_map_table.h"
 #include "runtime/thread_state.h"
 #include "runtime/unicode_error.h"
 #include <bit>
@@ -79,6 +83,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <initializer_list>
+#include <memory>
 #include <string>
 
 #include "builtins.inc"
@@ -488,8 +493,26 @@ namespace cl
                           ->get_item_for_str(thread, top_name));
     }
 
+    static SafepointRequests *allocate_safepoint_requests()
+    {
+        void *storage = platform::allocate_virtual_memory(
+            sizeof(SafepointRequests), alignof(SafepointRequests));
+        if(!storage)
+            fatal("failed to allocate safepoint requests");
+        return std::construct_at(static_cast<SafepointRequests *>(storage));
+    }
+
+    void VirtualMachine::SafepointRequestsDeleter::operator()(
+        SafepointRequests *requests) const noexcept
+    {
+        std::destroy_at(requests);
+        platform::deallocate_virtual_memory(requests,
+                                            sizeof(SafepointRequests));
+    }
+
     VirtualMachine::VirtualMachine(std::span<const std::wstring> argv)
-        : range_builtin(Value::None()),
+        : safepoint_requests_(allocate_safepoint_requests()),
+          range_builtin(Value::None()),
           hash_value_helper_function_(Optional<TValue<Function>>::none()),
           test_equal_helper_function_(Optional<TValue<Function>>::none()),
           membership_iter_fallback_function_(
@@ -668,10 +691,44 @@ namespace cl
 
     jit::CodeCache *VirtualMachine::make_code_cache()
     {
-        auto code_cache = std::make_unique<jit::CodeCache>();
+        auto code_cache = std::make_unique<jit::CodeCache>(code_cache_slabs_);
         jit::CodeCache *result = code_cache.get();
         jit_code_caches.push_back(std::move(code_cache));
         return result;
+    }
+
+    const jit::JitCodeObject *
+    VirtualMachine::lookup_jit_code_object(MachineAddress pc) const
+    {
+        const jit::CodeCacheSlab *slab = lookup_code_cache_slab(pc);
+        return slab ? slab->lookup_jit_code_object(pc) : nullptr;
+    }
+
+    ReferenceMapLookup
+    VirtualMachine::lookup_reference_map_uncached(MachineAddress pc) const
+    {
+        const jit::JitCodeObject *code = lookup_jit_code_object(pc);
+        if(!code)
+            return {};
+        const uint32_t *map = code->reference_maps().lookup(pc);
+        if(!map)
+            return {};
+        return {map, code};
+    }
+
+    void VirtualMachine::publish_reference_maps(const ReferenceMapTable &table,
+                                                const jit::JitCodeObject *owner)
+    {
+        for(const ReferenceMapEntry &entry: table.entries())
+            reference_map_cache_.publish(entry.pc, {entry.map, owner});
+    }
+
+    void
+    VirtualMachine::unpublish_reference_maps(const ReferenceMapTable &table,
+                                             const jit::JitCodeObject *owner)
+    {
+        for(const ReferenceMapEntry &entry: table.entries())
+            reference_map_cache_.unpublish(entry.pc, {entry.map, owner});
     }
 
     BumpSpace &VirtualMachine::make_young_space()
@@ -723,7 +780,8 @@ namespace cl
         reset_remembered_sets();
         // No survivors at shutdown. Only invoke native destruction.
         gc::StableSpaces spaces(stable_heap_inventory());
-        spaces.sweep(gc::destroy_stable_object);
+        spaces.sweep(
+            [this](char *slot) { gc::destroy_stable_object(this, slot); });
     }
 
     ThreadState *VirtualMachine::make_new_thread()
@@ -747,7 +805,7 @@ namespace cl
         for(const auto &thread: threads)
         {
             if(const NativeStackWalk *walk = thread->published_walk())
-                visit_native_stack_root_slots(*walk, add_root);
+                visit_native_stack_root_slots(*thread, *walk, add_root);
             thread->visit_native_root_slots(add_root);
             thread->visit_persistent_root_slots(add_root);
         }
@@ -854,7 +912,8 @@ namespace cl
                 [&](HeapReferenceSlot slot) { collector.add_root(slot); });
             collector.finish();
             observe_collection(adapter, start);
-            selected.sweep(gc::destroy_stable_object);
+            selected.sweep(
+                [this](char *slot) { gc::destroy_stable_object(this, slot); });
         }
 
         // The source flags are clear and all source borrows have ended.
@@ -870,11 +929,11 @@ namespace cl
         switch(kind)
         {
             case CollectionKind::Minor:
-                safepoint_requests_.request(
+                safepoint_requests_->request(
                     SafepointAction::ExplicitMinorCollection);
                 break;
             case CollectionKind::Full:
-                safepoint_requests_.request(
+                safepoint_requests_->request(
                     SafepointAction::ExplicitFullCollection);
                 break;
         }
@@ -927,14 +986,14 @@ namespace cl
 
     void VirtualMachine::complete_safepoint()
     {
-        auto kind = collection_policy_.select(safepoint_requests_);
+        auto kind = collection_policy_.select(*safepoint_requests_);
         // Consume this poll's reasons before any new requests can be posted.
         clear_safepoint_request();
         if(kind)
             collect(*kind);
         if(forced_safepoint_action_)
         {
-            safepoint_requests_.request(*forced_safepoint_action_);
+            safepoint_requests_->request(*forced_safepoint_action_);
         }
     }
 

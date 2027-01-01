@@ -9,13 +9,13 @@
 #include "jit/control_flow_graph.h"
 #include "jit/emission_assignments.h"
 #include "jit/instruction.h"
-#include "jit/machine_address_internal.h"
-#include "jit/reference_map_table.h"
 #include "jit/transition_program_emitter.h"
 #include "object_model/object.h"
 #include "object_model/shape.h"
 #include "object_model/validity_cell.h"
 #include "runtime/fatal.h"
+#include "runtime/machine_address_internal.h"
+#include "runtime/reference_map_table.h"
 
 #include <absl/container/flat_hash_map.h>
 
@@ -55,15 +55,16 @@ namespace cl::jit
                 slots.push_back(offset / slot_bytes);
             }
         }
-        return builder.add(pc, slots, mask);
+        if(!builder.add(pc, slots, mask))
+            return Result<void, JitCodeError>::error(
+                JitCodeError::ReferenceMapTooLarge);
+        return Result<void, JitCodeError>::ok();
     }
 
     void ReferenceMapBindings::bind(AArch64MacroAssembler &assembler,
-                                    ReferenceMapId id)
+                                    Label continuation, ReferenceMapId id)
     {
-        auto &emitter = assembler.emitter();
-        const Label continuation = emitter.make_label();
-        emitter.resolve(continuation);
+        assembler.emitter().resolve(continuation);
         pending_.push_back({continuation, id});
     }
 
@@ -165,7 +166,7 @@ namespace cl::jit
         MachineAddress trusted_handler_address(TrustedHandlerTarget handler)
         {
             assert(handler != nullptr);
-            return detail::MachineAddressAccess::from_pointer(
+            return cl::detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(handler));
         }
 
@@ -780,6 +781,22 @@ namespace cl::jit
                     break;
                 }
 
+                CL_JIT_MACHINE_INSTRUCTION_CASE(PollWithRefMap, poll)
+                {
+                    const Label resume = assembler.emitter().make_label();
+                    constexpr WRegister pending(Scratch0.encoding());
+                    assembler.load_page_address(Scratch0,
+                                                targets.safepoint_pending);
+                    assembler.ldrb(pending, Scratch0,
+                                   targets.safepoint_pending.offset_within(12));
+                    assembler.cbz(pending, resume);
+                    assembler.bl(targets.stubs.poll);
+                    // The fast path rejoins at the exact LR saved by the stub.
+                    reference_maps.bind(assembler, resume,
+                                        poll.reference_map_id());
+                    break;
+                }
+
                 CL_JIT_MACHINE_INSTRUCTION_CASE(BoxF64, box_instruction)
                 {
                     ResolvedLocation source = assignments.input(
@@ -801,7 +818,7 @@ namespace cl::jit
                     }
                     assert(gpr(assignments.result(box_instruction.id()))
                                .encoding() == 0);
-                    assembler.bl(targets.box_f64);
+                    assembler.bl(targets.stubs.box_f64);
                     break;
                 }
 
@@ -1167,15 +1184,16 @@ namespace cl::jit
         {
             for(Instruction instruction: block->instructions())
             {
-                if(instruction.has_reference_map())
+                if(instruction.has_reference_map() &&
+                   instruction.kind() != InstructionKind::PollWithRefMap)
                 {
                     return Result<PublishedCode, JitCodeError>::error(
                         JitCodeError::UnsupportedInstruction);
                 }
-                // Calls with reference maps are rejected above. Both of
-                // these remaining call sites can overwrite the incoming LR.
+                // A poll may overwrite the incoming LR even in a leaf.
                 switch(instruction.kind())
                 {
+                    case InstructionKind::PollWithRefMap:
                     case InstructionKind::BoxF64:
                     case InstructionKind::NoSafepointCall:
                     case InstructionKind::RegisterLoadStack:

@@ -14,6 +14,12 @@ namespace cl::jit
 {
     class AArch64MacroAssembler;
 
+    struct AArch64StubEntries
+    {
+        MachineAddress box_f64;
+        MachineAddress poll;
+    };
+
     // A VM owns one immutable set of entries. The private cache keeps their
     // executable addresses valid independently of the compiling thread.
     class AArch64Stubs
@@ -22,7 +28,7 @@ namespace cl::jit
 
     public:
         AArch64Stubs();
-        MachineAddress box_f64() const { return box_f64_.value(); }
+        AArch64StubEntries entries() const { return entries_.value(); }
 
     private:
         [[nodiscard]] Result<void, JitCodeError>
@@ -30,7 +36,7 @@ namespace cl::jit
         [[nodiscard]] Result<MachineAddress, JitCodeError>
         publish(AArch64MacroAssembler &assembler);
         CodeCache cache_;
-        std::optional<MachineAddress> box_f64_;
+        std::optional<AArch64StubEntries> entries_;
     };
 }  // namespace cl::jit
 #endif

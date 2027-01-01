@@ -714,18 +714,25 @@ assert ref() is None
     TEST(ThreadState, SafepointRequestReadsVmFlag)
     {
         test::VmTestContext context;
+        test::VmTestContext other;
         ThreadState *thread = context.thread();
+        ThreadState *second = context.vm().make_new_thread();
 
         // Bootstrap allocations may already have requested collection. This
         // test checks forwarding of an explicitly controlled VM flag.
+        other.vm().clear_safepoint_request();
         context.vm().clear_safepoint_request();
         EXPECT_FALSE(thread->safepoint_requested());
 
         context.vm().safepoint_requests().request_poll_for_testing();
         EXPECT_TRUE(thread->safepoint_requested());
+        EXPECT_TRUE(second->safepoint_requested());
+        EXPECT_FALSE(other.thread()->safepoint_requested());
 
         context.vm().clear_safepoint_request();
         EXPECT_FALSE(thread->safepoint_requested());
+        EXPECT_FALSE(second->safepoint_requested());
+        context.vm().pop_thread_for_testing();
 
         auto &requests = context.vm().safepoint_requests();
         requests.request(SafepointAction::ExplicitFullCollection);
