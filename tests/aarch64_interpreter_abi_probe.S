@@ -1,5 +1,3 @@
-#include "interpreter_offsets.h"
-
 #if defined(__APPLE__)
 #define SYM(name) _##name
 #else
@@ -27,18 +25,14 @@
 .endm
 
 .p2align 2
-.macro start_frame
+.globl SYM(cl_probe_start)
+SYM(cl_probe_start):
     // Keep the genuine return in the interpreter record. Give the C++
     // handler a distinct return PC without issuing another machine call.
     stp x29, x30, [sp, #-16]!
     mov x29, sp
     adr x30, SYM(cl_probe_marker)
     snapshot 0
-.endm
-
-.globl SYM(cl_probe_start)
-SYM(cl_probe_start):
-    start_frame
     b SYM(cl_probe_opcode)
 
 .globl SYM(cl_probe_reserve)
@@ -52,62 +46,6 @@ SYM(cl_probe_transfer):
     ldp x29, x30, [sp], #16
     mov x0, x20
     ret
-
-// The probe's thread argument points at the selected reservation entry.
-// Branch with all six arguments intact and the simulated frame installed.
-.globl SYM(cl_probe_start_reservation)
-SYM(cl_probe_start_reservation):
-    start_frame
-    ldr x9, [x25]
-    br x9
-
-// Link the real stubs against distinct probe endpoints. Return the address
-// of the binder reached, independently of the six arguments we snapshot.
-.macro probe_binder name
-    .globl \name
-#if defined(__ELF__)
-    .hidden \name
-#endif
-\name:
-    adr x0, \name
-    b L_probe_reserved
-.endm
-
-#define CL_RESERVATION(entry, binder) probe_binder SYM(binder)
-#define CL_IMPLICIT_RESERVATION CL_RESERVATION
-#include "runtime/call_reservation.def"
-#undef CL_IMPLICIT_RESERVATION
-#undef CL_RESERVATION
-
-L_probe_reserved:
-    // The round trip uses the null cache of a prepared call.
-    cbnz x24, 1f
-    b SYM(cl_probe_bind_arguments)
-1:
-    snapshot 72
-    mov sp, x29
-    ldp x29, x30, [sp], #16
-    ret
-
-// Stand in for the VM's C++ endpoints. Record machine state before any
-// compiler prologue and tail-jump through the probe thread's callbacks.
-.globl SYM(op_enter_interpreter)
-SYM(op_enter_interpreter):
-    snapshot 0
-    ldr x9, [x25]
-    br x9
-
-.globl SYM(op_resume_interpreter)
-SYM(op_resume_interpreter):
-    snapshot 72
-    ldr x9, [x25, #8]
-    br x9
-
-.globl SYM(op_dispatch_catch)
-SYM(op_dispatch_catch):
-    snapshot 144
-    ldr x9, [x25, #16]
-    br x9
 
 .globl SYM(cl_probe_marker)
 #if defined(__ELF__)

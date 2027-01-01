@@ -20,9 +20,11 @@ if(NOT CLOVERVM_USES_PRESERVE_NONE)
     message(STATUS "Skipping interpreter ABI probe: preserve_none is inactive")
 elseif(CL_ARCH)
     add_executable(interpreter_abi_probe interpreter_abi_probe.cpp
-        ${CL_ARCH}_interpreter_abi_probe.S
-        "${PROJECT_SOURCE_DIR}/src/runtime/${CL_ARCH}_interpreter.S")
-    add_dependencies(interpreter_abi_probe interpreter_offsets)
+        ${CL_ARCH}_interpreter_abi_probe.S)
+    if(CL_AARCH64)
+        target_sources(interpreter_abi_probe PRIVATE
+            "${PROJECT_SOURCE_DIR}/src/runtime/aarch64_strip_return_pc.S")
+    endif()
     target_include_directories(interpreter_abi_probe PRIVATE
         "${PROJECT_SOURCE_DIR}/src" "${PROJECT_BINARY_DIR}/src")
     target_link_libraries(interpreter_abi_probe PRIVATE project_options project_warnings

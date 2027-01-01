@@ -1,5 +1,3 @@
-#include "interpreter_offsets.h"
-
 #if defined(__APPLE__)
 #define SYM(name) _##name
 #else
@@ -24,7 +22,8 @@
 .endm
 
 .p2align 2
-.macro start_frame
+.globl SYM(cl_probe_start)
+SYM(cl_probe_start):
     // Keep the genuine return in the interpreter record. Give the C++
     // handler a distinct return PC without issuing another machine call.
     pushq %rbp
@@ -32,11 +31,6 @@
     leaq SYM(cl_probe_marker)(%rip), %r11
     pushq %r11
     snapshot 0
-.endm
-
-.globl SYM(cl_probe_start)
-SYM(cl_probe_start):
-    start_frame
     jmp SYM(cl_probe_opcode)
 
 .globl SYM(cl_probe_reserve)
@@ -51,61 +45,6 @@ SYM(cl_probe_transfer):
     popq %rbp
     movq %r12, %rax
     ret
-
-// The probe's thread argument points at the selected reservation entry.
-// Branch with all six arguments intact and the simulated frame installed.
-.globl SYM(cl_probe_start_reservation)
-SYM(cl_probe_start_reservation):
-    start_frame
-    // Seed the two possible nonempty return slots in the SysV red zone.
-    // Copying the marker into either slot would overwrite the sentinel.
-    movq $-1, -16(%rsp)
-    movq $-1, -32(%rsp)
-    jmp *(%rsi)
-
-// Link the real stubs against distinct probe endpoints. Return the address
-// of the binder reached, independently of the six arguments we snapshot.
-.macro probe_binder name
-    .globl \name
-#if defined(__ELF__)
-    .hidden \name
-#endif
-\name:
-    leaq \name(%rip), %rax
-    jmp L_probe_reserved
-.endm
-
-#define CL_RESERVATION(entry, binder) probe_binder SYM(binder)
-#define CL_IMPLICIT_RESERVATION CL_RESERVATION
-#include "runtime/call_reservation.def"
-#undef CL_IMPLICIT_RESERVATION
-#undef CL_RESERVATION
-
-L_probe_reserved:
-    // The round trip uses the null cache of a prepared call.
-    testq %rdi, %rdi
-    jz SYM(cl_probe_bind_arguments)
-    snapshot 72
-    movq %rbp, %rsp
-    popq %rbp
-    ret
-
-// Stand in for the VM's C++ endpoints. Record machine state before any
-// compiler prologue and tail-jump through the probe thread's callbacks.
-.globl SYM(op_enter_interpreter)
-SYM(op_enter_interpreter):
-    snapshot 0
-    jmp *(%rsi)
-
-.globl SYM(op_resume_interpreter)
-SYM(op_resume_interpreter):
-    snapshot 72
-    jmp *8(%rsi)
-
-.globl SYM(op_dispatch_catch)
-SYM(op_dispatch_catch):
-    snapshot 144
-    jmp *16(%rsi)
 
 .globl SYM(cl_probe_marker)
 #if defined(__ELF__)

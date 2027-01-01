@@ -480,6 +480,10 @@ if(CL_ARCH)
         COMPILE_DEFINITIONS CL_HAS_INTERPRETER_STUBS)
 endif()
 
+if(CL_AARCH64)
+    target_sources(libclovervm_objects PRIVATE runtime/aarch64_strip_return_pc.S)
+endif()
+
 if(APPLE AND CL_AARCH64)
     target_sources(libclovervm_objects PRIVATE
         jit/map_jit_code_memory.cpp
