@@ -17,6 +17,7 @@
 #include "jit/core_ir_optimization.h"
 #include "jit/emission_assignments.h"
 #include "jit/graph_builder.h"
+#include "jit/graph_rewriter.h"
 #include "jit/ir_print.h"
 #include "jit/jit_code_object.h"
 #include "jit/jit_compiler.h"
@@ -248,6 +249,9 @@ namespace cl::jit
             }
             assembler.emit_arithmetic_imm12(ArithmeticOp::Add, xsp, xsp,
                                             reserve);
+            // Model a direct caller that leaves unrelated bits in x20.
+            if(code.n_freevars == 0)
+                assembler.mov(XRegister(20), XRegister(17));
             assembler.mov(XRegister(16), compiled.entry().bits());
             assembler.emit_br(XRegister(16));
 
@@ -2687,6 +2691,59 @@ def run(): return reduce(subtract, [10, 2, 3])
         EXPECT_EQ(Value::from_smi(5), fixture.call(L"run"));
     }
 
+    TEST(AArch64Execution, EntryPollNeedsFunctionOnlyForCopyFreeVars)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+value = 42
+def plain():
+    return value
+def make(captured):
+    return lambda: captured
+reader = make(value)
+)");
+        // Both bodies exit immediately. Insert a poll before recovery to
+        // inspect the live inputs of the translated entry itself.
+        struct InsertPoll
+        {
+            RewriteInsertion at_block_entry(RewriteContext &context,
+                                            const GraphQueries &queries,
+                                            const Block &block)
+            {
+                if(&block != queries.graph().normal_entry_block())
+                    return RewriteInsertion::none();
+                return RewriteInsertion::insert(
+                    {context.make_instruction<PollInstruction>()});
+            }
+        } insert_poll;
+
+        for(const wchar_t *name: {L"plain", L"reader"})
+        {
+            const CodeObject *code = fixture.code_object(name);
+            const bool closure = code == fixture.code_object(L"reader");
+            ASSERT_EQ(closure ? 1u : 0u, code->n_freevars);
+            CompilationSession session{*fixture.thread()};
+            auto builder = GraphBuilder::core(session);
+            CoreBytecodeTranslator translator(*fixture.thread()->get_machine(),
+                                              *code, builder);
+            ControlFlowGraph *graph = translator.translate();
+            ASSERT_EQ(FrameAboveFpSlots + (closure ? 1u : 0u),
+                      graph->normal_entry_block()->parameters().size());
+            GraphRewriter rewriter(session, *graph);
+            rewriter.rewrite_instructions(InstructionTraversal(), insert_poll);
+            ASSERT_TRUE(optimize_core_ir(session, *graph));
+            auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
+            ASSERT_TRUE(allocation);
+            const auto &machine = *allocation.value().graph;
+            ASSERT_EQ(1u, machine.reference_map_count());
+            const auto roots = machine.reference_map(ReferenceMapId(0));
+            ASSERT_EQ(closure ? 1u : 0u, roots.size());
+            if(closure)
+                EXPECT_EQ(ResolvedLocation::reg({RegisterClass::GPR, 20}),
+                          roots.front());
+        }
+    }
+
     TEST(AArch64Execution, RecoversLiveAccumulatorAtEarlySideExit)
     {
         struct Observation
@@ -4538,6 +4595,8 @@ target = make(42)
         ThreadState::ActivationScope active(context.thread());
         CodeObject *code = context.compile_file(L"pass\n");
         code->function_signature.n_parameters = 11;
+        code->n_freevars = 1;
+        code->n_locals = 1;
         CompilationSession session{*context.thread()};
         auto builder = GraphBuilder::core(session);
         builder.set_bytecode_state_order(BytecodeStateOrder(*code));
