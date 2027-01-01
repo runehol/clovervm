@@ -102,7 +102,9 @@ namespace cl
         const ReferenceMapTable table = builder.finalize();
         EXPECT_EQ(0u, decode_reference_map(table.lookup(pc)).register_mask);
         EXPECT_EQ(1u, decode_reference_map(table.lookup(other)).register_mask);
-        EXPECT_DEATH(table.lookup(pc.offset_by(4)), "missing reference map");
+        EXPECT_EQ(nullptr, table.lookup(pc.offset_by(4)));
+        EXPECT_EQ(nullptr, table.lookup(other.offset_by(1)));
+        EXPECT_EQ(nullptr, ReferenceMapTable{}.lookup(pc));
         ASSERT_TRUE(builder.add(pc, {}));
         ASSERT_TRUE(builder.add(pc, {}));
         EXPECT_DEATH(builder.finalize(), "duplicate reference map");

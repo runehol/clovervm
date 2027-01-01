@@ -15,7 +15,7 @@ namespace cl
         auto entry = std::ranges::lower_bound(entries_, return_pc, {},
                                               &ReferenceMapEntry::pc);
         if(entry == entries_.end() || entry->pc != return_pc)
-            fatal("missing reference map for continuation");
+            return nullptr;
         return entry->map;
     }
 

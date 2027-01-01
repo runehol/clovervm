@@ -48,7 +48,8 @@ namespace cl
     class ReferenceMapTable
     {
     public:
-        // The returned header and its following words belong to this table.
+        // Returns nullptr on a miss. Even a map with no roots has a header.
+        // The header and its following words belong to this table.
         const uint32_t *lookup(MachineAddress return_pc) const;
         bool empty() const { return entries_.empty(); }
 
